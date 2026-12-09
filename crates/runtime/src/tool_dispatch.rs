@@ -5,6 +5,7 @@ use super::{
     NativeSearchContext, PreToolUseSpec, Runtime, RuntimeError, ToolExecutionContext, ToolFailure,
     tool_outcome_class,
 };
+use crate::ToolRegistration;
 use crate::{
     tool_schema,
     tools::{RuntimeTool, ToolBackend, invalid_tool_arguments},
@@ -12,7 +13,7 @@ use crate::{
 use hull_core::{ProjectId, ToolCall, ToolOutcome};
 use hull_mcp::{McpError, McpSession};
 use hull_providers::ProviderError;
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path};
 use tokio_util::sync::CancellationToken;
 use validation::validate_tool_backend;
 
@@ -47,15 +48,170 @@ async fn dispatch_host_tool(
     runtime: &Runtime,
     context: ToolExecutionContext,
     call: ToolCall,
+    schema: &hull_core::ToolSchema,
     cancellation: CancellationToken,
     native_search: Option<NativeSearchContext>,
 ) -> Result<(ToolCall, hull_core::ToolResult), RuntimeError> {
     let (call, outcome) =
-        crate::tools::host::dispatch(runtime, context, call, cancellation, native_search).await?;
+        crate::tools::host::dispatch(runtime, context, call, schema, cancellation, native_search)
+            .await?;
     finish_tool_call(call, outcome)
 }
 
 impl Runtime {
+    /// Every tool a run in this scope can execute, by name. A run's tool list and its dispatch
+    /// both read this, so the model is offered exactly what can run.
+    pub(crate) fn scope_tools(
+        &self,
+        project: Option<ProjectId>,
+    ) -> Result<BTreeMap<String, ToolRegistration>, RuntimeError> {
+        let mut tools = BTreeMap::new();
+        let mut add = |registration: ToolRegistration| {
+            tools.insert(registration.schema().name.clone(), registration);
+        };
+        crate::tools::host::tool_schemas()
+            .into_iter()
+            .filter(|schema| project.is_none() || schema.name != "send_message")
+            .chain([crate::tools::skill_install::schema()])
+            .for_each(|schema| add(ToolRegistration::lead(schema)));
+        // Hull chat shares the seats' catalog: it aims a targetable project tool at a project
+        // by ID, and a seat uses its own project's registrations.
+        if project.is_none() {
+            crate::tools::targetable_tool_schemas()
+                .into_iter()
+                .chain(crate::tools::project_run_tool_schemas())
+                .for_each(|schema| add(ToolRegistration::project_required(schema)));
+        }
+        self.inner
+            .host_mcp
+            .read()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?
+            .tools
+            .values()
+            .cloned()
+            .for_each(&mut add);
+        // Host registrations first, so a project's own registration replaces one of the same name.
+        for scope in std::iter::once(None).chain(project.map(Some)) {
+            self.inner
+                .tools
+                .iter()
+                .filter(|((tool_project, _), _)| *tool_project == scope)
+                .for_each(|(_, registration)| add(registration.clone()));
+        }
+        if let Some(project) = project
+            && let Some(context) = self
+                .inner
+                .project_host_contexts
+                .read()
+                .map_err(|_| RuntimeError::StoreWorkerFailed)?
+                .get(&project)
+        {
+            context.tools.values().cloned().for_each(&mut add);
+        }
+        Ok(tools)
+    }
+
+    /// Opens a project a call targets so its own registrations can run the call.
+    async fn open_targeted_project(&self, project: ProjectId) -> Result<(), ToolOutcome> {
+        if self.has_project_context(project) {
+            return Ok(());
+        }
+        // Without a host data folder, the Runtime's project tools were registered at startup.
+        let Some(data_dir) = self.inner.data_dir.clone() else {
+            return Ok(());
+        };
+        self.register_host_project_context(&data_dir, project)
+            .await
+            .map_err(|error| {
+                tracing::warn!(%project, %error, "targeted project could not open");
+                crate::tools::tool_error(
+                    "invalid_project_root",
+                    "The target project could not be opened; no tool was run.",
+                )
+            })
+    }
+
+    fn unavailable_tool(
+        &self,
+        scope: Option<ProjectId>,
+        call: ToolCall,
+    ) -> Result<(ToolCall, hull_core::ToolResult), RuntimeError> {
+        let registered_elsewhere = self
+            .inner
+            .project_host_contexts
+            .read()
+            .is_ok_and(|contexts| {
+                contexts.iter().any(|(project, context)| {
+                    Some(*project) != scope && context.tools.contains_key(call.name())
+                })
+            })
+            || self
+                .inner
+                .tools
+                .keys()
+                .any(|(project, name)| *project != scope && name == call.name());
+        if registered_elsewhere {
+            return finish_tool_call(
+                call,
+                ToolOutcome::Denied {
+                    reason: "tool is not authorized for this project".into(),
+                },
+            );
+        }
+        if scope.is_none() {
+            // Hull chat keeps running when a tool disappears between offer and call.
+            let name = call.name().to_owned();
+            return finish_tool_call(
+                call,
+                crate::tools::tool_error("unknown_tool", format!("`{name}` is unavailable.")),
+            );
+        }
+        Err(RuntimeError::UnknownTool)
+    }
+
+    /// The project root a project tool runs in. File tools given an absolute path run without a
+    /// bound root, from the project's stored root.
+    async fn tool_project_root(
+        &self,
+        project: ProjectId,
+        backend: &ToolBackend,
+        call: &ToolCall,
+    ) -> Result<Result<std::path::PathBuf, ToolOutcome>, RuntimeError> {
+        let root_independent_file_tool = match call.name() {
+            "project.read_file" | "project.write_file" | "project.edit" => call
+                .arguments()
+                .get("path")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|path| Path::new(path).is_absolute()),
+            "project.apply_patch" => call
+                .arguments()
+                .get("patch")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(crate::project_apply_patch::patch_targets_are_absolute),
+            _ => false,
+        };
+        if root_independent_file_tool {
+            return match backend {
+                ToolBackend::Host(_) => Ok(Ok(self
+                    .project_roster_internal(project, 1)
+                    .await?
+                    .project
+                    .root)),
+                _ => Err(RuntimeError::ProjectRootChanged),
+            };
+        }
+        match self.bound_project_root(project).await {
+            Ok(root) => Ok(Ok(root.path().to_path_buf())),
+            Err(RuntimeError::ProjectRootChanged) => Ok(Err(ToolOutcome::Error {
+                code: "invalid_project_root".into(),
+                message:
+                    "The registered project root has changed or is unavailable; no tool was run."
+                        .into(),
+            })),
+            Err(error) => Err(error),
+        }
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "One linear validate-then-dispatch path."
@@ -79,19 +235,9 @@ impl Runtime {
     ) -> Result<(ToolCall, hull_core::ToolResult), RuntimeError> {
         let context = &execution_context.run;
         let attempt = execution_context.attempt;
-        let targetable_tool = matches!(
-            call.name(),
-            "project.read_file"
-                | "project.write_file"
-                | "project.edit"
-                | "project.apply_patch"
-                | "project.grep"
-                | "project.glob"
-                | "project.list_missions"
-                | "project.rename_pod"
-                | "project.set_seat_pod"
-                | "shell"
-        );
+        let targetable_tool = crate::tools::targetable_tool_schemas()
+            .iter()
+            .any(|schema| schema.name == call.name());
         let target_argument = targetable_tool
             .then(|| call.arguments().get("project_id").cloned())
             .flatten();
@@ -127,228 +273,57 @@ impl Runtime {
                     ),
                 );
             }
+            if let Err(outcome) = self.open_targeted_project(project).await {
+                return finish_tool_call(call, outcome);
+            }
         }
-        if matches!(
-            call.name(),
-            "todo" | "github_skill_install" | "code_mode" | "mcp_servers"
-        ) {
-            return dispatch_host_tool(self, execution_context, call, cancellation, native_search)
-                .await;
-        }
-        let host_mcp = self
-            .inner
-            .host_mcp
-            .read()
-            .map_err(|_| RuntimeError::StoreWorkerFailed)?
-            .tools
-            .get(call.name())
-            .cloned();
-        let (registration, project_root) = match host_mcp {
-            Some(registration) => (registration, None),
-            None => {
-                let project = match targeted_project.or_else(|| context.project()) {
-                    Some(project) => project,
-                    None if targetable_tool => {
-                        return finish_tool_call(
-                            call,
-                            crate::tools::tool_error(
-                                "project_required",
-                                "Select a target project using project_id.",
-                            ),
-                        );
-                    }
-                    None if matches!(
-                        call.name(),
-                        "project.cancel_own_routine"
-                            | "project.cancel_work"
-                            | "project.complete_work"
-                            | "project.create_own_routine"
-                            | "project.create_routine"
-                            | "project.list_own_routines"
-                            | "project.read_work_outcome"
-                            | "project.set_working_directory"
-                            | "project.update_lead_seat_instructions"
-                    ) =>
-                    {
-                        return finish_tool_call(
-                            call,
-                            crate::tools::tool_error(
-                                "project_required",
-                                "This tool requires an active project seat run.",
-                            ),
-                        );
-                    }
-                    None => {
-                        return dispatch_host_tool(
-                            self,
-                            execution_context,
-                            call,
-                            cancellation,
-                            native_search,
-                        )
-                        .await;
-                    }
-                };
-                let root_independent_file_tool = match call.name() {
-                    "project.read_file" | "project.write_file" | "project.edit" => call
-                        .arguments()
-                        .get("path")
-                        .and_then(serde_json::Value::as_str)
-                        .is_some_and(|path| Path::new(path).is_absolute()),
-                    "project.apply_patch" => call
-                        .arguments()
-                        .get("patch")
-                        .and_then(serde_json::Value::as_str)
-                        .is_some_and(crate::project_apply_patch::patch_targets_are_absolute),
-                    _ => false,
-                };
-                let bound_project_root = if root_independent_file_tool {
-                    None
-                } else {
-                    Some(match self.bound_project_root(project).await {
-                        Ok(root) => root,
-                        Err(RuntimeError::ProjectRootChanged) => {
-                            return finish_tool_call(call, ToolOutcome::Error {
-                        code: "invalid_project_root".into(),
-                        message: "The registered project root has changed or is unavailable; no tool was run.".into(),
-                    });
-                        }
-                        Err(error) => return Err(error),
-                    })
-                };
-                let stored_root = if root_independent_file_tool {
-                    Some(self.project_roster_internal(project, 1).await?.project.root)
-                } else {
-                    None
-                };
-                if matches!(
-                    call.name(),
-                    "list_projects"
-                        | "search_chat_history"
-                        | "answer_decision"
-                        | "project.list_dir"
-                        | "project.create_pod"
-                        | "project.create_seat"
-                        | "project.create_mission"
-                        | "project.create_slice"
-                        | "project.rename_seat"
-                        | "project.remove_seat"
-                ) {
-                    return dispatch_host_tool(
-                        self,
-                        execution_context,
+        // A targeted call runs the target project's own registration.
+        let scope = if targetable_tool {
+            match targeted_project.or_else(|| context.project()) {
+                Some(project) => Some(project),
+                None => {
+                    return finish_tool_call(
                         call,
-                        cancellation,
-                        native_search,
-                    )
-                    .await;
+                        crate::tools::tool_error(
+                            "project_required",
+                            "Select a target project using project_id.",
+                        ),
+                    );
                 }
-                let project_registration =
-                    self.inner
-                        .project_host_contexts
-                        .read()
-                        .ok()
-                        .and_then(|contexts| {
-                            contexts
-                                .get(&project)
-                                .and_then(|context| context.tools.get(call.name()).cloned())
-                        });
-                let registration = project_registration.or_else(|| {
-                    self.inner
-                        .tools
-                        .get(&(Some(project), call.name().to_owned()))
-                        .cloned()
-                });
-                let registration = if registration.is_none() && call.name() == "skill" {
-                    self.project_skill_registration(project).await
-                } else {
-                    registration
-                };
-                let registration = registration.or_else(|| {
-                    self.inner
-                        .tools
-                        .get(&(None, call.name().to_owned()))
-                        .cloned()
-                });
-                let registration = registration.or_else(|| {
-                    if targeted_project.is_some() {
-                        bound_project_root
-                            .as_ref()
-                            .map(|root| root.path())
-                            .or(stored_root.as_deref())
-                            .and_then(|root| match call.name() {
-                                "project.read_file" => {
-                                    Some(crate::ToolRegistration::project_file_read(project, root))
-                                }
-                                "project.write_file" => {
-                                    Some(crate::ToolRegistration::project_file_write(project, root))
-                                }
-                                "project.edit" => {
-                                    Some(crate::ToolRegistration::project_edit(project, root))
-                                }
-                                "project.apply_patch" => Some(
-                                    crate::ToolRegistration::project_apply_patch(project, root),
-                                ),
-                                "project.claim_file" => {
-                                    Some(crate::ToolRegistration::project_claim_file(project))
-                                }
-                                "project.grep" => {
-                                    Some(crate::ToolRegistration::project_grep(project, root))
-                                }
-                                "project.glob" => {
-                                    Some(crate::ToolRegistration::project_glob(project, root))
-                                }
-                                "project.list_missions" => {
-                                    Some(crate::ToolRegistration::project_list_missions(project))
-                                }
-                                "project.rename_pod" => {
-                                    Some(crate::ToolRegistration::project_rename_pod(project))
-                                }
-                                "project.set_seat_pod" => {
-                                    Some(crate::ToolRegistration::project_set_seat_pod(project))
-                                }
-                                "shell" => Some(crate::ToolRegistration::project_shell(project)),
-                                _ => None,
-                            })
-                    } else {
-                        None
-                    }
-                });
-                let Some(registration) = registration else {
-                    let context_has_other_tool =
-                        self.inner
-                            .project_host_contexts
-                            .read()
-                            .is_ok_and(|contexts| {
-                                contexts.iter().any(|(tool_project, context)| {
-                                    *tool_project != project
-                                        && context.tools.contains_key(call.name())
-                                })
-                            });
-                    if context_has_other_tool
-                        || self.inner.tools.keys().any(|(tool_project, name)| {
-                            *tool_project != Some(project) && name == call.name()
-                        })
-                    {
-                        return finish_tool_call(
-                            call,
-                            ToolOutcome::Denied {
-                                reason: "tool is not authorized for this project".into(),
-                            },
-                        );
-                    }
-                    return Err(RuntimeError::UnknownTool);
-                };
-                let project_root = match bound_project_root.as_ref() {
-                    Some(root) => root.path().to_path_buf(),
-                    None => match &registration.backend {
-                        ToolBackend::Host(_) => {
-                            stored_root.ok_or(RuntimeError::ProjectRootChanged)?
-                        }
-                        _ => return Err(RuntimeError::ProjectRootChanged),
-                    },
-                };
-                (registration, Some(project_root))
+            }
+        } else {
+            context.project()
+        };
+        let Some(registration) = self.scope_tools(scope)?.remove(call.name()) else {
+            return self.unavailable_tool(scope, call);
+        };
+        if matches!(registration.backend, ToolBackend::ProjectRequired) {
+            return finish_tool_call(
+                call,
+                crate::tools::tool_error(
+                    "project_required",
+                    "This tool requires an active project seat run.",
+                ),
+            );
+        }
+        if matches!(registration.backend, ToolBackend::Lead) {
+            return dispatch_host_tool(
+                self,
+                execution_context,
+                call,
+                registration.schema(),
+                cancellation,
+                native_search,
+            )
+            .await;
+        }
+        let project_root = match (scope, &registration.backend) {
+            (None, _) | (_, ToolBackend::Mcp { project: None, .. }) => None,
+            (Some(project), backend) => {
+                match self.tool_project_root(project, backend, &call).await? {
+                    Ok(root) => Some(root),
+                    Err(outcome) => return finish_tool_call(call, outcome),
+                }
             }
         };
         let is_mcp = matches!(&registration.backend, ToolBackend::Mcp { .. });
@@ -423,21 +398,11 @@ impl Runtime {
         let activity_guard = if cancellation.is_cancelled() || is_mcp {
             None
         } else {
-            let description = if !targetable_tool
-                && registration.skill_user_root.is_none()
-                && matches!(
-                    &registration.backend,
-                    ToolBackend::Host(_) | ToolBackend::BuiltinWeb(_)
-                ) {
-                None
-            } else {
-                crate::tool_activity::description(call.name())
-            };
             self.inner.tool_activity.begin(
                 context.run,
                 attempt,
                 call.id(),
-                description.map(str::to_owned),
+                crate::tool_activity::description(call.name()).map(str::to_owned),
             )
         };
         let outcome = match &registration.backend {
@@ -465,6 +430,10 @@ impl Runtime {
                     native_search,
                 )
                 .await
+            }
+            // Returned above: lead tools run through `tools::host`.
+            ToolBackend::Lead | ToolBackend::ProjectRequired => {
+                return Err(RuntimeError::UnknownTool);
             }
         };
         drop(activity_guard);

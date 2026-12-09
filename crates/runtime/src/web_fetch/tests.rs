@@ -80,6 +80,77 @@ async fn fetch_returns_readable_content_without_exposing_query_secrets() {
     assert!(!output.final_url.contains("secret"));
 }
 
+async fn fetch_html(html: &'static str) -> String {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        read_request(&mut stream).await;
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{html}",
+            html.len()
+        );
+        stream.write_all(response.as_bytes()).await.unwrap();
+    });
+    let url = Url::parse(&format!("http://127.0.0.1:{}/docs/page", address.port())).unwrap();
+    let output = fetch(&url, &resolver_for(address), &CancellationToken::new())
+        .await
+        .unwrap();
+    server.await.unwrap();
+    output.markdown
+}
+
+const FILLER: &str = "Hull teams share one harness, so every agent reads the same transcript and tools, which keeps handoffs short and reviews honest across a long project.";
+
+#[tokio::test]
+async fn html_pages_return_the_article_without_navigation_or_scripts() {
+    let html = Box::leak(
+        format!(
+            r#"<!doctype html><html><head><title>Guide</title><style>.x{{color:red}}</style>
+<script>window.__CONFIG__ = {{"apiKey":"NAVSECRET"}};</script></head><body>
+<nav><a href="/home">NAVLINK</a><a href="/pricing">Pricing</a></nav>
+<my-widget data-config='{{"raw":"WIDGETCONFIG"}}'></my-widget>
+<article><h1>Guide</h1><h2>Install</h2><p>{FILLER} See <a href="/docs/more">the docs</a>.</p>
+<p>{FILLER}</p><pre><code>cargo install hull</code></pre><p>{FILLER}</p></article>
+<footer>FOOTERTEXT</footer><script>track("SCRIPTBODY")</script></body></html>"#
+        )
+        .into_boxed_str(),
+    );
+    let markdown = fetch_html(html).await;
+    assert!(markdown.contains("Install"));
+    assert!(markdown.contains("[the docs](http://127.0.0.1"));
+    assert!(markdown.contains("cargo install hull"));
+    for dropped in [
+        "NAVLINK",
+        "NAVSECRET",
+        "WIDGETCONFIG",
+        "SCRIPTBODY",
+        "color:red",
+    ] {
+        assert!(!markdown.contains(dropped), "{dropped} leaked: {markdown}");
+    }
+    assert!(markdown.starts_with(super::SAFETY_NOTE));
+}
+
+#[tokio::test]
+async fn html_pages_without_an_article_element_still_return_their_content() {
+    let html = Box::leak(
+        format!(
+            r#"<html><head><title>Notes</title></head><body>
+<div id="menu"><a href="/a">MENUITEM</a></div>
+<div id="content"><h2>Release notes</h2><p>{FILLER}</p><p>{FILLER}</p><p>{FILLER}</p></div>
+</body></html>"#
+        )
+        .into_boxed_str(),
+    );
+    let markdown = fetch_html(html).await;
+    assert!(markdown.contains("Release notes"));
+    assert!(markdown.contains("share one harness"));
+    assert!(!markdown.contains("MENUITEM"), "{markdown}");
+    let short = fetch_html("<html><body><p>Hello from Hull</p></body></html>").await;
+    assert!(short.contains("Hello from Hull"), "{short}");
+}
+
 #[tokio::test]
 async fn fetch_pins_connections_to_the_validated_dns_addresses() {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();

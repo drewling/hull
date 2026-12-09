@@ -6,57 +6,6 @@ use hull_core::{
 use hull_runtime::Runtime;
 use std::{fs, path::Path};
 
-pub(super) async fn seed_instruction(
-    runtime: &Runtime,
-    root: &Path,
-    project: ProjectId,
-    complex: bool,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let target = SeatId::new();
-    runtime
-        .create_seat(project, target, "Builder".into(), "implementer".into())
-        .await?;
-    let payload = if complex {
-        let messages = ["Review the release checklist.", "Summarize the result."]
-            .into_iter()
-            .map(|text| {
-                Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text { text: text.into() }],
-                )
-            })
-            .collect();
-        runtime
-            .write_task_execution_input_artifact(project, hull_core::TaskId::new(), messages)
-            .await?
-    } else {
-        runtime
-            .author_routine_input(project, "Review the release checklist.".into())
-            .await?
-    };
-    let path = root.join("artifacts").join(payload.path.as_str());
-    let definition = definition(project, target, payload, "Daily release review".into())?;
-    let routine = definition.id;
-    runtime
-        .create_routine(CreateRoutineInput {
-            scheduled_at: Timestamp::now(),
-            definition,
-        })
-        .await?;
-    runtime
-        .set_routine_paused(hull_core::SetRoutinePausedInput {
-            routine,
-            paused_at: Timestamp::now(),
-            paused: true,
-        })
-        .await?;
-    if !complex {
-        fs::write(path, b"corrupt scratch instruction")?;
-    }
-    set_destination(root, project)
-}
-
 pub(super) async fn seed_result(
     runtime: &Runtime,
     root: &Path,
@@ -66,10 +15,7 @@ pub(super) async fn seed_result(
     runtime
         .create_seat(project, target, "Builder".into(), "worker".into())
         .await?;
-    let payload = runtime
-        .author_routine_input(project, "Review the release checklist.".into())
-        .await?;
-    let mut definition = definition(project, target, payload, "Daily release review".into())?;
+    let mut definition = definition(project, target, "Daily release review".into())?;
     let routine = definition.id;
     let now = Timestamp::now();
     definition.recurrence = Recurrence::OneOff { at: now };
@@ -85,7 +31,7 @@ pub(super) async fn seed_result(
     let task = runtime
         .admit_scheduled_occurrence(project, candidate)
         .await?
-        .task
+        .and_then(|run| run.task)
         .ok_or("routine was not admitted")?;
     let run = RunId::new();
     let text = "The release checklist is reviewed and the summary is ready.".into();
@@ -127,17 +73,9 @@ pub(super) async fn seed_page_failure(
     runtime
         .create_seat(project, target, "Builder".into(), "implementer".into())
         .await?;
-    let payload = runtime
-        .author_routine_input(project, "Review the release checklist.".into())
-        .await?;
     // The app displays 50 routines per page; one more is needed to reach continuation.
     for index in 0..51 {
-        let definition = definition(
-            project,
-            target,
-            payload.clone(),
-            format!("Routine {index:02}"),
-        )?;
+        let definition = definition(project, target, format!("Routine {index:02}"))?;
         runtime
             .create_routine(CreateRoutineInput {
                 scheduled_at: Timestamp::now(),
@@ -228,7 +166,6 @@ pub(super) fn corrupt_second_page(
 fn definition(
     project: ProjectId,
     target: SeatId,
-    payload: hull_core::ArtifactRef,
     outcome: String,
 ) -> Result<RoutineDefinition, hull_core::RoutineError> {
     Ok(RoutineDefinition {
@@ -239,7 +176,7 @@ fn definition(
         work: PinnedRoutineWork {
             outcome,
             done_condition: "The checklist is reviewed".into(),
-            payload,
+            instruction: "Review the release checklist.".into(),
         },
         recurrence: Recurrence::Daily {
             at_local: jiff::civil::time(9, 0, 0, 0),

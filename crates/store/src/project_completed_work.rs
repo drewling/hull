@@ -58,7 +58,7 @@ fn load_completed_work_page(
             "SELECT rowid,id,revision,octet_length(title),accepted_at,outcome_revision,
                     CASE WHEN outcome_revision IS NOT NULL THEN octet_length(outcome_result) END,
                     outcome_source_task_id
-             FROM tasks WHERE project_id=?1 AND state='completed'
+             FROM tasks WHERE project_id=?1 AND state='completed' AND outcome_revision IS NOT NULL
              ORDER BY accepted_at IS NOT NULL,outcome_declared_at DESC,id DESC LIMIT ?2 OFFSET ?3",
         )?;
         statement

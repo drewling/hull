@@ -8,7 +8,7 @@ use hull_runtime::{
     WakeDispatchOutcome,
 };
 
-async fn completed_unpinned_task(garden: &Garden) -> TaskId {
+async fn completed_task(garden: &Garden) -> TaskId {
     let task = TaskId::new();
     garden
         .runtime
@@ -19,21 +19,28 @@ async fn completed_unpinned_task(garden: &Garden) -> TaskId {
             outcome: "Complete the earlier work".into(),
             done_condition: "Work completed".into(),
             owner: garden.lead,
+            input: vec![hull_core::Message::new(
+                hull_core::MessageId::new(),
+                hull_core::Role::User,
+                vec![hull_core::ContentBlock::Text {
+                    text: "Do the requested work.".into(),
+                }],
+            )],
         })
         .await
         .unwrap();
     let evidence = garden
         .runtime
-        .write_work_execution_input_artifact(
+        .write_work_evidence_artifact(
             garden.project,
-            task,
-            vec![Message::new(
+            hull_core::RunId::new(),
+            &Message::new(
                 MessageId::new(),
-                Role::User,
+                Role::Assistant,
                 vec![ContentBlock::Text {
                     text: "Earlier evidence".into(),
                 }],
-            )],
+            ),
         )
         .await
         .unwrap();
@@ -42,13 +49,6 @@ async fn completed_unpinned_task(garden: &Garden) -> TaskId {
         .complete_work_with_evidence(garden.project, task, garden.lead, vec![evidence])
         .await
         .unwrap();
-    assert!(
-        garden
-            .runtime
-            .task_execution_input(garden.project, task)
-            .await
-            .is_err()
-    );
     task
 }
 
@@ -179,7 +179,7 @@ async fn unpinned_completed_project_chat_question_resumes_once_after_answer() {
         provider.clone(),
     )
     .await;
-    let task = completed_unpinned_task(&garden).await;
+    let task = completed_task(&garden).await;
     let question = ask_from_project_chat(&garden, task).await;
     let wake = answer_project_chat(&garden, &question).await;
     let input = pending_dispatch(&garden, wake).await;
@@ -236,7 +236,7 @@ async fn project_chat_question_is_answered_and_continued_once_while_away() {
     ]));
     let garden =
         garden_with_providers(root.path(), hull_provider.clone(), lead_provider.clone()).await;
-    let task = completed_unpinned_task(&garden).await;
+    let task = completed_task(&garden).await;
     let question = ask_from_project_chat(&garden, task).await;
     let selected_option = question.request.response_options[0].clone();
     assert_eq!(selected_option.label, "North");

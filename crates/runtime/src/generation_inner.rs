@@ -82,19 +82,14 @@ impl Runtime {
         {
             let project = context.project();
             let mut pre_dispatch_error = pre_dispatch_error.take();
-            let (mut tool_schemas, mut code_tools) = match setup::prepare_tool_schemas(
-                self,
-                project,
-                pre_dispatch_error.is_none(),
-            )
-            .await
-            {
-                Ok(prepared) => prepared,
-                Err(error) => {
-                    pre_dispatch_error.get_or_insert(error);
-                    (Vec::new(), Vec::new())
-                }
-            };
+            let (mut tool_schemas, mut code_tools) =
+                match setup::prepare_tool_schemas(self, project).await {
+                    Ok(prepared) => prepared,
+                    Err(error) => {
+                        pre_dispatch_error.get_or_insert(error);
+                        (Vec::new(), Vec::new())
+                    }
+                };
             let context::RouteContext {
                 mut conversation,
                 raw_projected_transcript,
@@ -533,7 +528,7 @@ impl Runtime {
                     }
                     if refresh_tools {
                         (tool_schemas, code_tools) =
-                            setup::prepare_tool_schemas(self, project, true).await?;
+                            setup::prepare_tool_schemas(self, project).await?;
                     }
                 }
                 Ok(())

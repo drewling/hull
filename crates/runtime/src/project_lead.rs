@@ -1,6 +1,5 @@
 use hull_core::{ProjectId, ProjectLeadDesignation, ProjectLeadProvision, RunId, SeatId};
 
-use crate::team_definition_file::ProjectTeamDefinitionWritePolicy;
 use crate::{Runtime, RuntimeError};
 
 impl Runtime {
@@ -37,7 +36,7 @@ impl Runtime {
         caller: Option<(RunId, SeatId)>,
     ) -> Result<ProjectLeadProvision, RuntimeError> {
         let seat = SeatId::new();
-        let preparation = self.prepare_project_team_definition(project).await?;
+        let preparation = self.prepare_project_team_export(project).await?;
         let provision = self
             .store_call(move |store| {
                 if let Some(caller) = caller {
@@ -48,12 +47,8 @@ impl Runtime {
             })
             .await?;
         if provision.created {
-            self.write_project_team_definition_after_change(
-                project,
-                preparation,
-                ProjectTeamDefinitionWritePolicy::KeepStoreChangesOnFailure,
-            )
-            .await?;
+            self.write_project_team_definition_after_change(project, preparation)
+                .await?;
             self.notify_project_team_definition_change(Some(project));
         }
         Ok(provision)
@@ -71,13 +66,9 @@ impl Runtime {
         expected_current: SeatId,
         next_lead: SeatId,
     ) -> Result<(), RuntimeError> {
-        self.store_change_with_team_definition(
-            project,
-            Some(project),
-            None,
-            ProjectTeamDefinitionWritePolicy::RollbackOnFailure,
-            move |store| store.transfer_project_lead(project, expected_current, next_lead),
-        )
+        self.store_change_with_team_definition(project, Some(project), None, move |store| {
+            store.transfer_project_lead(project, expected_current, next_lead)
+        })
         .await
         .map(|_| ())
     }

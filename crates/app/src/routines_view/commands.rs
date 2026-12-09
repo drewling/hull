@@ -53,26 +53,20 @@ fn expired_paused_one_off(recurrence: &Recurrence, enabled: bool, now: Timestamp
 }
 
 impl RoutinesView {
-    pub(super) fn matches_author_draft(&self, author: &PendingAuthor, cx: &Context<Self>) -> bool {
-        self.outcome_input.read(cx).value().trim() == author.title
-            && (author.editing.is_some() || self.create_enabled == author.enabled)
-            && self.instruction_input.read(cx).value() == author.instruction
-            && self.selected_target == Some(author.target)
-            && parse_clock(&self.time_input.read(cx).value()).is_some_and(|(hour, minute)| {
-                self.build_editor_recurrence(hour, minute, cx).as_ref() == Ok(&author.recurrence)
-            })
-    }
-
-    fn matches_edit_draft(&self, input: &EditRoutineInput, cx: &Context<Self>) -> bool {
-        self.outcome_input.read(cx).value().trim() == input.definition.work.outcome
-            && self
-                .pending_author
-                .as_ref()
-                .is_none_or(|author| self.matches_author_draft(author, cx))
-            && self.selected_target == Some(input.definition.target)
+    /// Whether the editor still shows the routine this save command submits.
+    fn matches_draft(&self, command: &PendingCommand, cx: &Context<Self>) -> bool {
+        let (definition, creating) = match command {
+            PendingCommand::Create(input) => (&input.definition, true),
+            PendingCommand::Edit(input) => (&input.definition, false),
+            _ => return false,
+        };
+        self.outcome_input.read(cx).value().trim() == definition.work.outcome
+            && (!creating || self.create_enabled == definition.enabled)
+            && self.instruction_input.read(cx).value() == definition.work.instruction
+            && self.selected_target == Some(definition.target)
             && parse_clock(&self.time_input.read(cx).value()).is_some_and(|(hour, minute)| {
                 self.build_editor_recurrence(hour, minute, cx).as_ref()
-                    == Ok(&input.definition.recurrence)
+                    == Ok(&definition.recurrence)
             })
     }
 
@@ -195,10 +189,13 @@ impl RoutinesView {
             cx.notify();
             return;
         }
-        if !self.instruction_editable {
-            let Some(mut original) = self.editing.clone() else {
-                return;
-            };
+        let instruction = self.instruction_input.read(cx).value().to_string();
+        if instruction.trim().is_empty() {
+            self.editor_error = Some("Describe the work this routine should run.");
+            cx.notify();
+            return;
+        }
+        let command = if let Some(mut original) = self.editing.clone() {
             let Some(revision) = original.revision.next() else {
                 self.editor_error = Some("This routine has reached its revision limit.");
                 cx.notify();
@@ -208,206 +205,56 @@ impl RoutinesView {
             original.revision = revision;
             original.target = target;
             original.work.outcome = title.trim().to_owned();
+            original.work.instruction = instruction;
             original.recurrence = recurrence;
             original.next_due = None;
-            self.discard_failed_save(window, cx);
-            self.editor_error = None;
-            self.submit_command(
-                PendingCommand::Edit(EditRoutineInput {
-                    routine: original.id,
-                    expected_revision,
-                    scheduled_at: Timestamp::now(),
-                    definition: original,
-                }),
-                cx,
-            );
-            return;
-        }
-        let instruction = self.instruction_input.read(cx).value().to_string();
-        if instruction.trim().is_empty() {
-            self.editor_error = Some("Describe the work this routine should run.");
-            cx.notify();
-            return;
-        }
-        if self
-            .editing
-            .as_ref()
-            .is_some_and(|item| item.revision.next().is_none())
-        {
-            self.editor_error = Some("This routine has reached its revision limit.");
-            cx.notify();
-            return;
-        }
+            PendingCommand::Edit(EditRoutineInput {
+                routine: original.id,
+                expected_revision,
+                scheduled_at: Timestamp::now(),
+                definition: original,
+            })
+        } else {
+            let Ok(scope) = Scope::new(self.data.project(), None, None) else {
+                self.editor_error = Some("Couldn't prepare the routine. Try again.");
+                cx.notify();
+                return;
+            };
+            PendingCommand::Create(CreateRoutineInput {
+                scheduled_at: Timestamp::now(),
+                definition: RoutineDefinition {
+                    id: RoutineId::new(),
+                    revision: RoutineRevision::FIRST,
+                    scope,
+                    target,
+                    work: PinnedRoutineWork {
+                        outcome: title.trim().to_owned(),
+                        done_condition: "The requested work is complete.".to_owned(),
+                        instruction,
+                    },
+                    recurrence,
+                    enabled: self.create_enabled,
+                    missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
+                    paused_ranges: Vec::new(),
+                    next_due: None,
+                },
+            })
+        };
         self.discard_failed_save(window, cx);
         self.editor_error = None;
-        let author = PendingAuthor {
-            editor_intent: self
-                .editor_dialog
-                .as_ref()
-                .map(|(_, intent)| intent.clone()),
-            selection: self.selection,
-            request: CommandId::new(),
-            instruction,
-            target,
-            title: title.trim().to_owned(),
-            recurrence,
-            editing: self.editing.clone(),
-            enabled: self.create_enabled,
-        };
-        self.pending_author = Some(author.clone());
-        self.author_new_routine(author, cx);
-    }
-
-    pub(super) fn author_new_routine(&mut self, author: PendingAuthor, cx: &mut Context<Self>) {
-        let selection = author.selection;
-        let data = self.data.clone();
-        let project = self.data.project();
-        self.mutation_busy = true;
-        self.editor_error = None;
-        self.save_failure = None;
-        self.stale_save_failure = None;
-        let window_handle = self.window_handle;
-        cx.spawn(async move |this, cx| {
-            let artifact = data
-                .author_routine_input(selection, author.request, author.instruction.clone())
-                .await;
-            // The view or window may already be closed.
-            let show_error = this
-                .update(cx, |view, cx| {
-                    if view.selection != selection {
-                        return None;
-                    }
-                    if artifact.selection != selection || artifact.request != author.request {
-                        return None;
-                    }
-                    let Ok(pins) = artifact.result else {
-                        view.mutation_busy = false;
-                        let current_editor = view.editor_open
-                            && view
-                                .editor_dialog
-                                .as_ref()
-                                .zip(author.editor_intent.as_ref())
-                                .is_some_and(|((_, current), submitted)| {
-                                    Rc::ptr_eq(current, submitted)
-                                });
-                        let retry = current_editor && view.matches_author_draft(&author, cx);
-                        if !retry {
-                            view.pending_author = None;
-                        }
-                        view.save_failure = retry.then(|| Rc::new(()));
-                        view.stale_save_failure = (current_editor && !retry).then(|| Rc::new(()));
-                        cx.notify();
-                        return Some((
-                            view.save_failure.clone(),
-                            view.pending_command.clone(),
-                            view.pending_author.as_ref().map(|author| author.request),
-                            view.stale_save_failure.clone(),
-                        ));
-                    };
-                    if author.editing.is_none()
-                        && expired_paused_one_off(
-                            &author.recurrence,
-                            author.enabled,
-                            Timestamp::now(),
-                        )
-                    {
-                        view.mutation_busy = false;
-                        view.pending_author = None;
-                        if view.editor_open
-                            && view
-                                .editor_dialog
-                                .as_ref()
-                                .zip(author.editor_intent.as_ref())
-                                .is_some_and(|((_, current), submitted)| {
-                                    Rc::ptr_eq(current, submitted)
-                                })
-                        {
-                            view.editor_error =
-                                Some("Choose a future time for a paused one-off routine.");
-                        }
-                        cx.notify();
-                        return None;
-                    }
-                    let command = if let Some(mut original) = author.editing {
-                        let Some(revision) = original.revision.next() else {
-                            view.mutation_busy = false;
-                            view.editor_error =
-                                Some("This routine has reached its revision limit.");
-                            cx.notify();
-                            return None;
-                        };
-                        let expected_revision = original.revision;
-                        original.revision = revision;
-                        original.target = author.target;
-                        original.work.outcome = author.title;
-                        original.work.payload = pins;
-                        original.recurrence = author.recurrence;
-                        original.next_due = None;
-                        PendingCommand::Edit(EditRoutineInput {
-                            routine: original.id,
-                            expected_revision,
-                            scheduled_at: Timestamp::now(),
-                            definition: original,
-                        })
-                    } else {
-                        let Ok(scope) = Scope::new(project, None, None) else {
-                            view.mutation_busy = false;
-                            view.mutation_error =
-                                Some(Rc::from("Couldn't prepare the routine. Try again."));
-                            cx.notify();
-                            return None;
-                        };
-                        PendingCommand::Create(CreateRoutineInput {
-                            scheduled_at: Timestamp::now(),
-                            definition: RoutineDefinition {
-                                id: RoutineId::new(),
-                                revision: RoutineRevision::FIRST,
-                                scope,
-                                target: author.target,
-                                work: PinnedRoutineWork {
-                                    outcome: author.title,
-                                    done_condition: "The requested work is complete.".to_owned(),
-                                    payload: pins,
-                                },
-                                recurrence: author.recurrence,
-                                enabled: author.enabled,
-                                missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
-                                paused_ranges: Vec::new(),
-                                next_due: None,
-                            },
-                        })
-                    };
-                    view.mutation_busy = false;
-                    view.submit_command(command, cx);
-                    None
-                })
-                .ok()
-                .flatten();
-            if let Some(retry) = show_error {
-                cx.update_window(window_handle, |_, window, cx| {
-                    super::editor::show_save_error(this, selection, retry, window, cx);
-                })
-                .ok();
-            }
-        })
-        .detach();
+        self.submit_command(command, cx);
     }
 
     pub(super) fn editor_retry_matches(&self, cx: &Context<Self>) -> bool {
-        match self.pending_command.as_ref() {
-            Some(PendingCommand::Edit(input)) => self.matches_edit_draft(input, cx),
-            Some(PendingCommand::Create(_)) | None => self
-                .pending_author
-                .as_ref()
-                .is_some_and(|author| self.matches_author_draft(author, cx)),
-            _ => false,
-        }
+        self.pending_command
+            .as_ref()
+            .is_some_and(|command| self.matches_draft(command, cx))
     }
 
     pub(super) fn retry_save(
         &mut self,
         selection: ProjectSelection,
-        (failure, command, author): (&Rc<()>, &Option<PendingCommand>, Option<CommandId>),
+        (failure, command): (&Rc<()>, &Option<PendingCommand>),
         cx: &mut Context<Self>,
     ) -> bool {
         if self.selection != selection
@@ -422,18 +269,19 @@ impl RoutinesView {
                 .as_ref()
                 .is_some_and(|live| Rc::ptr_eq(live, failure))
             || &self.pending_command != command
-            || self.pending_author.as_ref().map(|author| author.request) != author
             || !self.editor_retry_matches(cx)
         {
             return false;
         }
-        if self.pending_author.as_ref().is_some_and(|author| {
-            author.editing.is_none()
-                && expired_paused_one_off(&author.recurrence, author.enabled, Timestamp::now())
-        }) {
+        if let Some(PendingCommand::Create(input)) = command
+            && expired_paused_one_off(
+                &input.definition.recurrence,
+                input.definition.enabled,
+                Timestamp::now(),
+            )
+        {
             self.save_failure = None;
             self.pending_command = None;
-            self.pending_author = None;
             self.editor_error = Some("Choose a future time for a paused one-off routine.");
             cx.notify();
             return true;
@@ -454,7 +302,6 @@ impl RoutinesView {
                     now,
                 ) {
                     self.pending_command = None;
-                    self.pending_author = None;
                     self.mutation_error = Some(Rc::from(
                         "Choose a future time for a paused one-off routine.",
                     ));
@@ -465,8 +312,6 @@ impl RoutinesView {
                 self.pending_command = Some(command.clone());
             }
             self.submit_command(command, cx);
-        } else if let Some(author) = self.pending_author.clone() {
-            self.author_new_routine(author, cx);
         }
     }
 
@@ -505,14 +350,9 @@ impl RoutinesView {
         let data = self.data.clone();
         let window_handle = self.window_handle;
         let editor_intent = self
-            .pending_author
+            .editor_dialog
             .as_ref()
-            .and_then(|author| author.editor_intent.clone())
-            .or_else(|| {
-                self.editor_dialog
-                    .as_ref()
-                    .map(|(_, intent)| intent.clone())
-            });
+            .map(|(_, intent)| intent.clone());
         cx.spawn(async move |this, cx| {
             let submitted = command.clone();
             let is_save = matches!(submitted, PendingCommand::Create(_) | PendingCommand::Edit(_));
@@ -534,18 +374,12 @@ impl RoutinesView {
                 let mut closed_owner = None;
                 let current_editor = view.editor_dialog.as_ref().zip(editor_intent.as_ref())
                     .is_some_and(|((_, current), submitted)| Rc::ptr_eq(current, submitted));
-                let draft_changed = match &submitted {
-                    PendingCommand::Create(_) => view.pending_author.as_ref()
-                        .is_some_and(|author| !view.matches_author_draft(author, cx)),
-                    PendingCommand::Edit(input) => !view.matches_edit_draft(input, cx),
-                    _ => false,
-                };
+                let draft_changed = is_save && !view.matches_draft(&submitted, cx);
                 view.mutation_busy = false;
                 match result {
                     Ok(()) => {
                         view.pending_command = None;
                         if is_save {
-                            view.pending_author = None;
                             if view.editor_open && current_editor && draft_changed {
                                 match &submitted {
                                     PendingCommand::Create(input) => view.editing = Some(input.definition.clone()),
@@ -575,7 +409,6 @@ impl RoutinesView {
                             let retry = view.editor_open && current_editor && !draft_changed;
                             if !retry {
                                 view.pending_command = None;
-                                view.pending_author = None;
                             }
                             view.save_failure = retry.then(|| Rc::new(()));
                             view.stale_save_failure = (view.editor_open && current_editor && draft_changed)
@@ -584,7 +417,6 @@ impl RoutinesView {
                             return (Some((
                                 view.save_failure.clone(),
                                 view.pending_command.clone(),
-                                view.pending_author.as_ref().map(|author| author.request),
                                 view.stale_save_failure.clone(),
                             )), None, None);
                         }

@@ -4,11 +4,10 @@ mod task_result;
 
 use hull_core::CreateWorkInput;
 use hull_core::{
-    Actor, ArtifactRef, AttemptId, BlockedWorkContext, CommandId, ContentHash, DecisionId,
-    DecisionInboxFilter, DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind,
-    DecisionRequest, DecisionResponseKind, DecisionRevision, DecisionState, DecisionUrgency,
-    MissionId, ProjectId, ProjectRelativePath, RunId, RunState, Scope, SeatId, TaskId, Timestamp,
-    WakeId,
+    Actor, AttemptId, BlockedWorkContext, CommandId, DecisionId, DecisionInboxFilter,
+    DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest,
+    DecisionResponseKind, DecisionRevision, DecisionState, DecisionUrgency, MissionId, ProjectId,
+    RunId, RunState, Scope, SeatId, TaskId, Timestamp, WakeId,
 };
 use hull_store::{
     CreateDecisionForRunInput, CreateTaskWithInput, StopRunWithDecisionInput, Store, StoreError,
@@ -36,6 +35,13 @@ fn create_run(store: &Store, project: ProjectId, owner: SeatId) -> (TaskId, hull
             outcome: "Complete the replay task".into(),
             done_condition: "The task is complete".into(),
             owner,
+            input: vec![hull_core::Message::new(
+                hull_core::MessageId::new(),
+                hull_core::Role::User,
+                vec![hull_core::ContentBlock::Text {
+                    text: "Do the requested work.".into(),
+                }],
+            )],
         })
         .unwrap();
     let run = hull_store::NewRun {
@@ -151,20 +157,23 @@ fn run_decision_request(project: ProjectId, owner: SeatId, task: TaskId) -> Deci
     }
 }
 
+fn authored(text: &str) -> Vec<hull_core::Message> {
+    vec![hull_core::Message::new(
+        hull_core::MessageId::new(),
+        hull_core::Role::User,
+        vec![hull_core::ContentBlock::Text { text: text.into() }],
+    )]
+}
+
 #[test]
-fn task_input_creation_persists_the_exact_artifact() {
+fn task_input_creation_persists_the_exact_messages() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
     let project = create_project(&store);
     let owner = SeatId::new();
     super::ensure_test_seat(&store, project, owner).unwrap();
     let task = TaskId::new();
-    let input = ArtifactRef {
-        path: ProjectRelativePath::new(format!("{project}/work-execution-inputs/{task}.json"))
-            .unwrap(),
-        content_hash: ContentHash::sha256(b"exact authored prompt bytes"),
-        media_type: Some("application/json".into()),
-    };
+    let input = authored("exact authored prompt");
 
     store
         .create_task_with_input(CreateTaskWithInput {
@@ -176,13 +185,9 @@ fn task_input_creation_persists_the_exact_artifact() {
         })
         .unwrap();
     assert_eq!(
-        store.task_execution_input(project, task).unwrap(),
+        store.task_input(project, task).unwrap(),
         Some(input.clone())
     );
-    let different_input = ArtifactRef {
-        content_hash: ContentHash::sha256(b"different prompt bytes"),
-        ..input.clone()
-    };
     assert!(
         store
             .create_task_with_input(CreateTaskWithInput {
@@ -190,26 +195,18 @@ fn task_input_creation_persists_the_exact_artifact() {
                 task,
                 title: "Different request".into(),
                 owner,
-                input: different_input,
+                input: authored("different prompt"),
             })
             .is_err()
     );
     assert_eq!(
-        store.task_execution_input(project, task).unwrap(),
-        Some(input)
+        store.task_input(project, task).unwrap(),
+        Some(input.clone())
     );
 
     drop(store);
     let reopened = Store::open(directory.path().join("hull.sqlite3")).unwrap();
-    assert_eq!(
-        reopened.task_execution_input(project, task).unwrap(),
-        Some(ArtifactRef {
-            path: ProjectRelativePath::new(format!("{project}/work-execution-inputs/{task}.json"))
-                .unwrap(),
-            content_hash: ContentHash::sha256(b"exact authored prompt bytes"),
-            media_type: Some("application/json".into()),
-        })
-    );
+    assert_eq!(reopened.task_input(project, task).unwrap(), Some(input));
 }
 
 #[test]
@@ -223,12 +220,6 @@ fn failed_task_input_creation_does_not_replace_existing_task_input() {
     store
         .create_task(project, task, "Existing task", owner)
         .unwrap();
-    let input = ArtifactRef {
-        path: ProjectRelativePath::new(format!("{project}/work-execution-inputs/{task}.json"))
-            .unwrap(),
-        content_hash: ContentHash::sha256(b"exact authored prompt bytes"),
-        media_type: Some("application/json".into()),
-    };
 
     assert!(
         store
@@ -237,11 +228,11 @@ fn failed_task_input_creation_does_not_replace_existing_task_input() {
                 task,
                 title: "Should roll back".into(),
                 owner,
-                input,
-            },)
+                input: authored("exact authored prompt"),
+            })
             .is_err()
     );
-    assert_eq!(store.task_execution_input(project, task).unwrap(), None);
+    assert_eq!(store.task_input(project, task).unwrap(), None);
 }
 
 fn max_turns_stop_input(

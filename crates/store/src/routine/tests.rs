@@ -1,8 +1,8 @@
 use super::*;
 use hull_core::{
-    ArtifactRef, CommandId, ContentHash, MissedRunPolicy, NextDue, NominalScheduledOccurrenceKey,
-    Occurrence, OccurrenceId, OccurrenceKey, OccurrenceTiming, ProjectId, ProjectRelativePath,
-    Recurrence, RoutineDefinition, RoutineRevision, Scope, SeatId, TaskId, WakeId,
+    CommandId, MissedRunPolicy, NextDue, NominalScheduledOccurrenceKey, Occurrence, OccurrenceId,
+    OccurrenceKey, OccurrenceTiming, ProjectId, Recurrence, RoutineDefinition, RoutineRevision,
+    Scope, SeatId, TaskId, WakeId,
 };
 use std::path::PathBuf;
 
@@ -29,11 +29,6 @@ fn fixture() -> Fixture {
 
     let routine = RoutineId::new();
     let at = Timestamp::now();
-    let payload = ArtifactRef {
-        path: ProjectRelativePath::new(".hull/work-inputs/plan.json").unwrap(),
-        content_hash: ContentHash::sha256(b"authored work input"),
-        media_type: Some("application/json".to_owned()),
-    };
     let scope = Scope::new(project, None, None).unwrap();
     let definition = RoutineDefinition {
         id: routine,
@@ -43,7 +38,7 @@ fn fixture() -> Fixture {
         work: hull_core::PinnedRoutineWork {
             outcome: "routine work completed".to_owned(),
             done_condition: "completion is recorded".to_owned(),
-            payload,
+            instruction: "Do the routine work".to_owned(),
         },
         recurrence: Recurrence::OneOff { at },
         enabled: true,
@@ -104,7 +99,7 @@ impl Fixture {
     fn admit_scheduled(
         &self,
         input: AdmitScheduledOccurrenceInput,
-    ) -> Result<Occurrence, StoreError> {
+    ) -> Result<Option<Occurrence>, StoreError> {
         self.store.admit_scheduled_occurrence(input, self.project)
     }
 }
@@ -273,7 +268,7 @@ fn scheduled_input(
     AdmitScheduledOccurrenceInput {
         expected_due: due.clone(),
         following_due: None,
-        occurrence: Occurrence {
+        occurrence: Some(Occurrence {
             id: OccurrenceId::new(),
             key: OccurrenceKey::Scheduled(due.nominal),
             routine: fixture.input.routine,
@@ -292,8 +287,7 @@ fn scheduled_input(
             started_at: None,
             finished_at: None,
             result: None,
-        },
-        history: Vec::new(),
+        }),
     }
 }
 
@@ -548,7 +542,7 @@ fn routine_run_admissions_reject_missing_task_identity() {
         .next_due
         .unwrap();
     let mut missing_scheduled_task = scheduled_input(&fixture, due.clone(), Timestamp::now());
-    missing_scheduled_task.occurrence.task = None;
+    missing_scheduled_task.occurrence.as_mut().unwrap().task = None;
     assert!(matches!(
         fixture.admit_scheduled(missing_scheduled_task),
         Err(StoreError::Routine(crate::RoutineErrorKind::Invalid))

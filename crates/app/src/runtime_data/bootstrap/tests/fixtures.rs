@@ -150,6 +150,9 @@ impl ComposerStartFixture {
         executor
             .block_on(runtime.create_project(project, "Start proof".into(), root.to_path_buf()))
             .unwrap();
+        executor
+            .block_on(runtime.register_host_project_context(root, project))
+            .unwrap();
         (runtime, executor)
     }
 
@@ -163,7 +166,6 @@ impl ComposerStartFixture {
             host: super::super::RuntimeHostData::for_test(
                 runtime,
                 executor.handle().clone(),
-                project,
                 route_settings,
             ),
             project,
@@ -180,15 +182,15 @@ impl ComposerStartFixture {
                 outcome: "A different outcome field that is not the prompt".into(),
                 done_condition: "The requested output is returned".into(),
                 owner: self.owner,
+                input: vec![Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: authored.into(),
+                    }],
+                )],
             },
             explicit_seat: None,
-            authored_message: Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: authored.into(),
-                }],
-            ),
             run: RunId::new(),
         }
     }

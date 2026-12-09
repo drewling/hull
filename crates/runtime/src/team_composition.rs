@@ -1,5 +1,4 @@
 use crate::runtime_error::RuntimeStoreFailure;
-use crate::team_definition_file::ProjectTeamDefinitionWritePolicy;
 use crate::tools::{tool_error, tool_success as success};
 use crate::{
     Actor, CreateMissionInput, CreatePodInput, CreateSliceInput, CreateWorkInput, PodId, ProjectId,
@@ -105,13 +104,9 @@ pub(super) async fn create_mission(
         done_condition: arguments.done_condition,
     };
     match runtime
-        .store_change_with_team_definition(
-            project,
-            Some(project),
-            None,
-            ProjectTeamDefinitionWritePolicy::KeepStoreChangesOnFailure,
-            move |store| store.create_mission_for_run_owner(input, run, owner),
-        )
+        .store_change_with_team_definition(project, Some(project), None, move |store| {
+            store.create_mission_for_run_owner(input, run, owner)
+        })
         .await
     {
         Ok(_) => success(format!("Created mission {mission}.")),
@@ -150,13 +145,9 @@ pub(super) async fn create_slice(
         name: arguments.name,
     };
     match runtime
-        .store_change_with_team_definition(
-            project,
-            Some(project),
-            None,
-            ProjectTeamDefinitionWritePolicy::KeepStoreChangesOnFailure,
-            move |store| store.create_slice_for_run_owner(input, run, owner),
-        )
+        .store_change_with_team_definition(project, Some(project), None, move |store| {
+            store.create_slice_for_run_owner(input, run, owner)
+        })
         .await
     {
         Ok(_) => success(format!("Created slice {slice}.")),
@@ -226,47 +217,28 @@ pub(super) async fn create_seat(
 
     let call_uuid = call.id().as_uuid();
     let seat = SeatId::from_uuid(call_uuid);
-    let work = match prepare_first_instruction_work(
-        runtime,
-        project,
-        seat,
-        run,
-        owner,
-        call_uuid,
-        instructions,
-    )
-    .await
-    {
+    let work = match first_instruction_work(project, seat, run, owner, call_uuid, instructions) {
         Ok(work) => work,
         Err(outcome) => return outcome,
     };
-    if cancellation.is_cancelled() {
-        return ToolOutcome::Cancelled;
-    }
     let task = work.work.task;
     let created = runtime
-        .store_change_with_team_definition(
-            project,
-            Some(project),
-            None,
-            ProjectTeamDefinitionWritePolicy::KeepStoreChangesOnFailure,
-            move |store| {
-                store.create_seat_for_run(
-                    hull_core::CreateSeatInput {
-                        project,
-                        seat,
-                        name: arguments.name,
-                        role: "worker".into(),
-                        icon: arguments.icon,
-                        role_prompt: arguments.role_prompt,
-                        actor: Actor::Seat(creator.1),
-                        initial_model,
-                    },
-                    arguments.pod,
-                    &work,
-                )
-            },
-        )
+        .store_change_with_team_definition(project, Some(project), None, move |store| {
+            store.create_seat_for_run(
+                hull_core::CreateSeatInput {
+                    project,
+                    seat,
+                    name: arguments.name,
+                    role: "worker".into(),
+                    icon: arguments.icon,
+                    role_prompt: arguments.role_prompt,
+                    actor: Actor::Seat(creator.1),
+                    initial_model,
+                },
+                arguments.pod,
+                &work,
+            )
+        })
         .await;
     if let Err(error) = created {
         return team_failure(error, "seat_creation_failed");
@@ -347,8 +319,7 @@ async fn resolve_seat_instructions(
     Ok(instructions)
 }
 
-async fn prepare_first_instruction_work(
-    runtime: &Runtime,
+fn first_instruction_work(
     project: ProjectId,
     seat: SeatId,
     run: RunId,
@@ -365,18 +336,6 @@ async fn prepare_first_instruction_work(
     let Ok(scope) = Scope::new(project, None, None) else {
         return Err(invalid_seat_arguments());
     };
-    let execution_input = runtime
-        .write_task_execution_input_artifact(project, task, vec![message])
-        .await
-        .map_err(|error| tool_error("initial_work_failed", error.to_string()))?;
-    let artifact_root = runtime.inner.artifact_root.clone();
-    let artifact = execution_input.clone();
-    runtime
-        .blocking_call(move || {
-            crate::workflows::read_work_execution_input(&artifact_root, project, &artifact)
-        })
-        .await
-        .map_err(|error| tool_error("initial_work_failed", error.to_string()))?;
     Ok(hull_core::CreateProjectLeadWorkInput {
         work: CreateWorkInput {
             task,
@@ -386,8 +345,8 @@ async fn prepare_first_instruction_work(
             done_condition: "Read the instructions and be ready for the next delegated assignment."
                 .into(),
             owner: seat,
+            input: vec![message],
         },
-        execution_input,
         run,
         owner,
         wake: WakeId::from_uuid(uuid::Uuid::new_v5(&call_uuid, b"seat-first-message-wake")),
@@ -451,24 +410,18 @@ pub(super) async fn create_pod(
     };
     let name = name.to_owned();
     match runtime
-        .store_change_with_team_definition(
-            project,
-            Some(project),
-            None,
-            ProjectTeamDefinitionWritePolicy::KeepStoreChangesOnFailure,
-            move |store| {
-                store.create_pod_for_run_owner(
-                    CreatePodInput {
-                        project,
-                        pod,
-                        name,
-                        actor: Actor::Seat(actor),
-                    },
-                    run,
-                    owner,
-                )
-            },
-        )
+        .store_change_with_team_definition(project, Some(project), None, move |store| {
+            store.create_pod_for_run_owner(
+                CreatePodInput {
+                    project,
+                    pod,
+                    name,
+                    actor: Actor::Seat(actor),
+                },
+                run,
+                owner,
+            )
+        })
         .await
     {
         Ok(_) => success(format!("Created pod {pod}.")),
@@ -496,24 +449,18 @@ pub(super) async fn set_seat_pod(
         .pod
         .map_or_else(|| "Ungrouped".to_owned(), |pod| pod.to_string());
     match runtime
-        .store_change_with_team_definition(
-            project,
-            Some(project),
-            None,
-            ProjectTeamDefinitionWritePolicy::RollbackOnFailure,
-            move |store| {
-                store.set_seat_pod_for_run_owner(
-                    SetSeatPodInput {
-                        project,
-                        seat: arguments.seat,
-                        pod: arguments.pod,
-                        actor: Actor::Seat(actor),
-                    },
-                    run,
-                    owner,
-                )
-            },
-        )
+        .store_change_with_team_definition(project, Some(project), None, move |store| {
+            store.set_seat_pod_for_run_owner(
+                SetSeatPodInput {
+                    project,
+                    seat: arguments.seat,
+                    pod: arguments.pod,
+                    actor: Actor::Seat(actor),
+                },
+                run,
+                owner,
+            )
+        })
         .await
     {
         Ok(_) => success(format!("Seat {} is now in {assignment}.", arguments.seat)),
@@ -539,24 +486,18 @@ pub(super) async fn rename_pod(
     };
     let pod = arguments.pod;
     match runtime
-        .store_change_with_team_definition(
-            project,
-            Some(project),
-            None,
-            ProjectTeamDefinitionWritePolicy::RollbackOnFailure,
-            move |store| {
-                store.rename_pod_for_run_owner(
-                    RenamePodInput {
-                        project,
-                        pod,
-                        name: arguments.name,
-                        actor: Actor::Seat(actor),
-                    },
-                    run,
-                    owner,
-                )
-            },
-        )
+        .store_change_with_team_definition(project, Some(project), None, move |store| {
+            store.rename_pod_for_run_owner(
+                RenamePodInput {
+                    project,
+                    pod,
+                    name: arguments.name,
+                    actor: Actor::Seat(actor),
+                },
+                run,
+                owner,
+            )
+        })
         .await
     {
         Ok(_) => success(format!("Renamed pod {pod}.")),
@@ -582,24 +523,18 @@ pub(super) async fn rename_seat(
     };
     let seat = arguments.seat;
     match runtime
-        .store_change_with_team_definition(
-            project,
-            Some(project),
-            None,
-            ProjectTeamDefinitionWritePolicy::RollbackOnFailure,
-            move |store| {
-                store.rename_seat_for_run_owner(
-                    RenameSeatInput {
-                        project,
-                        seat,
-                        name: arguments.name,
-                        actor: Actor::Seat(actor),
-                    },
-                    run,
-                    owner,
-                )
-            },
-        )
+        .store_change_with_team_definition(project, Some(project), None, move |store| {
+            store.rename_seat_for_run_owner(
+                RenameSeatInput {
+                    project,
+                    seat,
+                    name: arguments.name,
+                    actor: Actor::Seat(actor),
+                },
+                run,
+                owner,
+            )
+        })
         .await
     {
         Ok(_) => success(format!("Renamed seat {seat}.")),
@@ -624,13 +559,9 @@ pub(super) async fn remove_seat(
     };
     let seat = arguments.seat;
     match runtime
-        .store_change_with_team_definition(
-            project,
-            Some(project),
-            None,
-            ProjectTeamDefinitionWritePolicy::RollbackOnFailure,
-            move |store| store.remove_seat_for_run_owner(project, seat, run, owner),
-        )
+        .store_change_with_team_definition(project, Some(project), None, move |store| {
+            store.remove_seat_for_run_owner(project, seat, run, owner)
+        })
         .await
     {
         Ok(()) => success(format!(

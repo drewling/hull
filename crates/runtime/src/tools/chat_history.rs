@@ -4,7 +4,6 @@ use hull_store::{ChatHistoryPosition, ChatHistorySource, Store};
 use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::path::Path;
 
 const PAGE_MATCHES: usize = 50;
 const SCAN_RECORDS: u16 = 64;
@@ -56,11 +55,10 @@ pub(super) async fn search(
             );
         }
     };
-    let root = runtime.inner.artifact_root.clone();
     match crate::store_workers::call(
         &runtime.inner.store_workers,
         runtime.inner.store.clone(),
-        move |store| search_page(&store, &root, project, request.seat_id, &matcher, cursor),
+        move |store| search_page(&store, project, request.seat_id, &matcher, cursor),
     )
     .await
     {
@@ -74,7 +72,6 @@ pub(super) async fn search(
 
 fn search_page(
     store: &Store,
-    root: &Path,
     project: Option<ProjectId>,
     seat: Option<SeatId>,
     matcher: &Regex,
@@ -104,10 +101,9 @@ fn search_page(
             .map_or(0, |c| c.skip_blocks);
         let messages = match row.source {
             ChatHistorySource::Transcript(message) => vec![message],
-            ChatHistorySource::TaskInput { project, artifact } => {
-                let input = crate::workflows::read_work_execution_input(root, project, &artifact)?;
+            ChatHistorySource::TaskInput(input) => {
                 let mut authored = Vec::new();
-                for message in input.messages {
+                for message in input {
                     if message.role() == Role::User
                         && !store
                             .task_transcript_contains(row.run, message.id())

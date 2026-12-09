@@ -216,17 +216,17 @@ impl Store {
             if work.work.scope.project() != input.project || work.work.owner != input.seat {
                 return Err(StoreError::Work(crate::WorkErrorKind::InvalidExecutionInput));
             }
-            crate::work_creation::validate_task_input_artifact(input.project, &work.execution_input)?;
+            let task_input = crate::work_creation::task_input_json(&work.work.input)?;
             crate::work_validation::validate_scope_mission_and_slice(&transaction, &work.work.scope)?;
             ensure_unique_seat_name(&transaction, input.project, &input.name, input.seat)?;
             insert_seat(&transaction, input, pod)?;
             let first = &work.work;
             transaction.execute(
-                "INSERT INTO tasks(id,project_id,title,owner,mission_id,slice_id,outcome,done_condition,execution_input_revision,execution_input_json)
-                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,1,?9)",
+                "INSERT INTO tasks(id,project_id,title,owner,mission_id,slice_id,outcome,done_condition,input_json)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
                 params![first.task.to_string(), first.scope.project().to_string(), first.title, first.owner.to_string(),
                     first.scope.mission().map(|id| id.to_string()), first.scope.slice().map(|id| id.to_string()),
-                    first.outcome, first.done_condition, serde_json::to_string(&work.execution_input)?],
+                    first.outcome, first.done_condition, task_input],
             )?;
             transaction.execute(
                 "INSERT INTO wake_intents(id,project_id,task_id,target_seat,state) VALUES(?1,?2,?3,?4,'pending')",

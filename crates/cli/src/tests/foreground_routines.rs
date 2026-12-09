@@ -91,10 +91,6 @@ async fn create_routine(
 ) -> RoutineId {
     use hull_core::{PinnedRoutineWork, RoutineDefinition, RoutineRevision};
 
-    let authored = runtime
-        .author_routine_input(project, "Reply with hi.".into())
-        .await
-        .expect("author routine input");
     let routine = RoutineId::new();
     runtime
         .create_routine(hull_core::CreateRoutineInput {
@@ -107,7 +103,7 @@ async fn create_routine(
                 work: PinnedRoutineWork {
                     outcome: "Reply with hi".into(),
                     done_condition: "A short reply is recorded".into(),
-                    payload: authored,
+                    instruction: "Reply with hi.".into(),
                 },
                 recurrence: Recurrence::OneOff { at: scheduled_at },
                 enabled: true,
@@ -136,6 +132,7 @@ async fn admit_routine(
         .admit_scheduled_occurrence(project, occurrence)
         .await
         .expect("admit routine occurrence")
+        .expect("routine run starts")
         .wake
         .expect("routine occurrence creates a wake")
 }

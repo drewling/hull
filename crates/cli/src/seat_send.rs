@@ -8,10 +8,6 @@ use super::{
 use serde_json::{Value, json};
 use std::env;
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "Slash-command handling and route preflight precede durable task creation and generation."
-)]
 pub(super) async fn send(
     runtime: &Runtime,
     project: ProjectId,
@@ -23,13 +19,12 @@ pub(super) async fn send(
         seat: seat_id,
         text,
         route,
-        effort: effort_override,
-        max_output_tokens: max_output_tokens_override,
+        effort,
+        max_output_tokens,
     } = command
     else {
         return Err(CliError("expected a seat-send command".into()));
     };
-    let route_id = route.as_deref();
     if text.trim().is_empty() {
         return Err(CliError(
             "seat message must not be empty; no task was created".into(),
@@ -55,146 +50,112 @@ pub(super) async fn send(
     let clear = hull_runtime::commands::parse_clear_command(text)
         .map_err(|error| CliError(error.to_string()))?;
     let compact = hull_runtime::commands::parse_compact_command(text);
-    let message = if compact.is_none() && !clear {
-        Some(message_for_send(runtime, project, text).await?)
-    } else {
-        None
+    let request = SeatTurnRequest {
+        seat: parse_id::<SeatId>(seat_id, "seat")?,
+        text,
+        route: route.as_deref(),
+        effort: effort.clone(),
+        max_output_tokens: *max_output_tokens,
     };
-    let seat_id = parse_id::<SeatId>(seat_id, "seat")?;
     if clear {
         runtime
-            .clear_transcript_context(Some(project), seat_id)
+            .clear_transcript_context(Some(project), request.seat)
             .await?;
-        return Ok(json!({ "seat": seat_id, "cleared": true }));
+        return Ok(json!({ "seat": request.seat, "cleared": true }));
     }
+    if let Some(compact) = compact {
+        return compact_seat(runtime, project, artifact_root, &request, compact).await;
+    }
+    let turn = send_message(runtime, project, artifact_root, &request, cancellation).await?;
+    Ok(json!({ "seat": turn.seat, "task": turn.task, "run": turn.run, "completed": true }))
+}
+
+/// A message for one seat, with optional route and request-limit overrides.
+pub(super) struct SeatTurnRequest<'a> {
+    pub(super) seat: SeatId,
+    pub(super) text: &'a str,
+    pub(super) route: Option<&'a str>,
+    pub(super) effort: Option<ProviderEffort>,
+    pub(super) max_output_tokens: Option<u32>,
+}
+
+/// The task and run a seat message started.
+pub(super) struct SentTurn {
+    pub(super) seat: SeatId,
+    pub(super) task: TaskId,
+    pub(super) run: RunId,
+}
+
+async fn require_seat(runtime: &Runtime, project: ProjectId, seat: SeatId) -> Result<(), CliError> {
     let snapshot = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
     snapshot
         .seats
         .iter()
-        .find(|seat| seat.seat == seat_id)
-        .ok_or_else(|| CliError("seat was not found in this project".into()))?;
-    let explicit_route_override = route_id.is_some();
-    let operation_name = if compact.is_some() { "compact" } else { "send" };
-    let route_config = if explicit_route_override || compact.is_some() {
-        let data_dir = artifact_root
-            .parent()
-            .ok_or_else(|| CliError("artifact directory has no data directory".into()))?;
-        Some(super::load_host_routes(data_dir).await?)
+        .any(|row| row.seat == seat)
+        .then_some(())
+        .ok_or_else(|| CliError("seat was not found in this project".into()))
+}
+
+fn data_dir(artifact_root: &Path) -> Result<&Path, CliError> {
+    artifact_root
+        .parent()
+        .ok_or_else(|| CliError("artifact directory has no data directory".into()))
+}
+
+/// Starts a task for the message on the seat and returns after its run finishes.
+pub(super) async fn send_message(
+    runtime: &Runtime,
+    project: ProjectId,
+    artifact_root: &Path,
+    request: &SeatTurnRequest<'_>,
+    cancellation: &tokio_util::sync::CancellationToken,
+) -> Result<SentTurn, CliError> {
+    let SeatTurnRequest {
+        seat,
+        text,
+        route,
+        effort,
+        max_output_tokens,
+    } = request;
+    let (seat, text) = (*seat, *text);
+    let message = message_for_send(runtime, project, text).await?;
+    require_seat(runtime, project, seat).await?;
+    let route = if let Some(route) = route {
+        let route = hull_runtime::RouteId::from(*route);
+        if !runtime
+            .is_route_registered(&route)
+            .map_err(|error| CliError(format!("route preflight failed: {error}")))?
+        {
+            return Err(CliError(format!(
+                "route {} is unavailable; no task was created",
+                route.as_str()
+            )));
+        }
+        Some(route)
     } else {
+        let selection = runtime.seat_model_selection(project, seat).await?;
+        if !matches!(
+            selection.current_route,
+            hull_runtime::SeatModelRouteStatus::Configured { .. }
+        ) {
+            return Err(CliError(
+                "the seat's selected route is unavailable; no task was created".into(),
+            ));
+        }
         None
     };
-    let configured_default = route_config
-        .as_ref()
-        .and_then(|config| config.default_route.as_ref())
-        .map(|route| route.as_str().to_owned());
-    let (selected_compaction_route, compaction_route_error) =
-        if compact.is_some() && !explicit_route_override {
-            let selection = runtime.seat_model_selection(project, seat_id).await?;
-            let missing_host_default = selection
-                .route_settings
-                .as_ref()
-                .and_then(|settings| settings.default_route.as_ref())
-                .is_none()
-                && selection.selection.current.is_none();
-            let route_status = Some(&selection.current_route);
-            let selected_route = match route_status {
-                Some(hull_runtime::SeatModelRouteStatus::Configured { route_id, .. }) => {
-                    Some(route_id.as_str().to_owned())
-                }
-                Some(hull_runtime::SeatModelRouteStatus::Unavailable { .. }) | None => None,
-            };
-            let error = selected_route.is_none().then_some(if missing_host_default {
-                "compact needs a default route in provider-routes.json or --route ID"
-            } else {
-                "the seat's selected route is unavailable; no compaction was started"
-            });
-            (selected_route, error)
-        } else {
-            (None, None)
-        };
-    let route_id = route_id
-        .map(str::to_owned)
-        .or(selected_compaction_route)
-        .or_else(|| {
-            (compact.is_none() && !explicit_route_override)
-                .then(|| configured_default.clone())
-                .flatten()
-        })
-        .or_else(|| {
-            (compact.is_none() && !explicit_route_override).then_some("seat-model-selection".into())
-        })
-        .ok_or_else(|| {
-            CliError(if compact.is_some() {
-                compaction_route_error
-                    .unwrap_or(
-                        "the seat's selected route is unavailable; no compaction was started",
-                    )
-                    .into()
-            } else {
-                format!(
-                    "{operation_name} needs a default route in provider-routes.json or --route ID"
-                )
-            })
-        })?;
-    let route = hull_runtime::RouteId::from(route_id.as_str());
-    let defaults = route_config
-        .as_ref()
-        .into_iter()
-        .flat_map(|config| config.request_defaults.iter())
-        .find(|(configured_route, _)| configured_route == &route)
-        .map(|(_, defaults)| defaults.clone())
-        .unwrap_or_default();
-    let (effort, max_output_tokens) = send_request_defaults(
-        defaults,
-        explicit_route_override,
-        compact.is_some(),
-        effort_override.clone(),
-        *max_output_tokens_override,
-    );
-    if compact.is_none() {
-        if explicit_route_override {
-            let registered = runtime
-                .is_route_registered(&route)
-                .map_err(|error| CliError(format!("route preflight failed: {error}")))?;
-            if !registered {
-                return Err(CliError(format!(
-                    "route {} is unavailable; no task was created",
-                    route.as_str()
-                )));
-            }
-        } else {
-            let selection = runtime.seat_model_selection(project, seat_id).await?;
-            if !matches!(
-                selection.current_route,
-                hull_runtime::SeatModelRouteStatus::Configured { .. }
-            ) {
-                return Err(CliError(
-                    "the seat's selected route is unavailable; no task was created".into(),
-                ));
-            }
+    let (effort, max_output_tokens) = match &route {
+        Some(route) => {
+            let defaults = request_defaults(data_dir(artifact_root)?, route).await?;
+            (
+                effort.clone().or(defaults.effort),
+                max_output_tokens.or(defaults.max_output_tokens),
+            )
         }
-    }
-    if let Some(compact) = compact {
-        return super::compact::dispatch(
-            runtime,
-            hull_runtime::CompactContextInput {
-                project,
-                seat: seat_id,
-                route,
-                what_to_keep: compact.what_to_keep,
-                effort,
-                max_output_tokens,
-                cancellation: tokio_util::sync::CancellationToken::new(),
-            },
-        )
-        .await;
-    }
-    let message = message.ok_or_else(|| CliError("seat message is unavailable".into()))?;
+        None => (effort.clone(), *max_output_tokens),
+    };
     let task = TaskId::new();
     let run = RunId::new();
-    let input = runtime
-        .write_task_execution_input_artifact(project, task, vec![message.clone()])
-        .await?;
     if let Err(error) = runtime
         .create_task_with_input(
             project,
@@ -205,8 +166,8 @@ pub(super) async fn send(
                 .chars()
                 .take(160)
                 .collect(),
-            seat_id,
-            input,
+            seat,
+            vec![message.clone()],
         )
         .await
     {
@@ -214,35 +175,15 @@ pub(super) async fn send(
     }
     let scope = Scope::new(project, None, None).map_err(|error| CliError(error.to_string()))?;
     let progress = skill_install_progress(runtime, run)?;
-    let generation = async {
-        if explicit_route_override {
-            runtime
-                .generate(
-                    seat_id,
-                    hull_runtime::SeatMessageExecution {
-                        run,
-                        work: Some((scope, task)),
-                        route,
-                        max_output_tokens,
-                    },
-                    vec![message],
-                    effort,
-                )
-                .await
-        } else {
-            runtime
-                .generate_with_seat_model_selection(
-                    run,
-                    task,
-                    scope,
-                    seat_id,
-                    vec![message],
-                    max_output_tokens,
-                    effort,
-                )
-                .await
-        }
-    };
+    let generation = runtime.run_work_turn(hull_runtime::WorkTurn {
+        run,
+        work: (scope, task),
+        owner: seat,
+        message,
+        route,
+        effort,
+        max_output_tokens,
+    });
     tokio::pin!(generation);
     // A cancelled caller stops this run only; keep polling so the run can finish its cancellation.
     let result = tokio::select! {
@@ -250,8 +191,70 @@ pub(super) async fn send(
         () = stop_run_when_cancelled(runtime, run, cancellation) => generation.await,
     };
     progress.abort();
-    result.map_err(|error| generation_cli_error(error, task, seat_id))?;
-    Ok(json!({ "seat": seat_id, "task": task, "run": run, "completed": true }))
+    result.map_err(|error| generation_cli_error(error, task, seat))?;
+    Ok(SentTurn { seat, task, run })
+}
+
+async fn request_defaults(
+    data_dir: &Path,
+    route: &hull_runtime::RouteId,
+) -> Result<ProviderRequestDefaults, CliError> {
+    let config = super::load_host_routes(data_dir).await?;
+    Ok(config
+        .request_defaults
+        .iter()
+        .find(|(configured, _)| configured == route)
+        .map(|(_, defaults)| defaults.clone())
+        .unwrap_or_default())
+}
+
+async fn compact_seat(
+    runtime: &Runtime,
+    project: ProjectId,
+    artifact_root: &Path,
+    request: &SeatTurnRequest<'_>,
+    compact: hull_runtime::commands::CompactCommand,
+) -> Result<Value, CliError> {
+    let seat = request.seat;
+    require_seat(runtime, project, seat).await?;
+    let route = if let Some(route) = request.route {
+        hull_runtime::RouteId::from(route)
+    } else {
+        let selection = runtime.seat_model_selection(project, seat).await?;
+        match selection.current_route {
+            hull_runtime::SeatModelRouteStatus::Configured { route_id, .. } => route_id,
+            hull_runtime::SeatModelRouteStatus::Unavailable { .. } => {
+                let missing_host_default = selection
+                    .route_settings
+                    .as_ref()
+                    .and_then(|settings| settings.default_route.as_ref())
+                    .is_none()
+                    && selection.selection.current.is_none();
+                return Err(CliError(
+                    if missing_host_default {
+                        "compact needs a default route in provider-routes.json or --route ID"
+                    } else {
+                        "the seat's selected route is unavailable; no compaction was started"
+                    }
+                    .into(),
+                ));
+            }
+        }
+    };
+    let defaults = request_defaults(data_dir(artifact_root)?, &route).await?;
+    super::compact::dispatch(
+        runtime,
+        hull_runtime::CompactContextInput {
+            project,
+            seat,
+            route,
+            what_to_keep: compact.what_to_keep,
+            effort: request.effort.clone().or(defaults.effort),
+            max_output_tokens: request.max_output_tokens.or(defaults.max_output_tokens),
+            cancellation: tokio_util::sync::CancellationToken::new(),
+        },
+    )
+    .await
 }
 
 async fn stop_run_when_cancelled(
@@ -346,24 +349,6 @@ fn generation_cli_error(error: hull_runtime::RuntimeError, task: TaskId, seat: S
             "task {task} was created with the full request saved, but execution failed: {error}"
         )),
     }
-}
-
-fn send_request_defaults(
-    defaults: ProviderRequestDefaults,
-    explicit_route_override: bool,
-    compact: bool,
-    effort_override: Option<ProviderEffort>,
-    max_output_tokens_override: Option<u32>,
-) -> (Option<ProviderEffort>, Option<u32>) {
-    let use_configured_defaults = explicit_route_override || compact;
-    (
-        effort_override.or_else(|| use_configured_defaults.then_some(defaults.effort).flatten()),
-        max_output_tokens_override.or_else(|| {
-            use_configured_defaults
-                .then_some(defaults.max_output_tokens)
-                .flatten()
-        }),
-    )
 }
 
 pub(super) async fn message_for_send(

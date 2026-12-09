@@ -21,6 +21,8 @@ pub struct HostMcpFieldPresence {
     pub endpoint: bool,
     pub env: bool,
     pub headers: bool,
+    pub client_id: bool,
+    pub client_secret: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -77,41 +79,8 @@ pub struct HostMcpEdit {
     pub endpoint: McpFieldChange<String>,
     pub env: McpFieldChange<BTreeMap<String, String>>,
     pub headers: McpFieldChange<BTreeMap<String, String>>,
+    /// OAuth client registered by hand with the server's authorization server.
+    pub client_id: McpFieldChange<String>,
+    pub client_secret: McpFieldChange<String>,
     pub enabled: bool,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct HostMcpImportPreview {
-    pub token: String,
-    pub entries: Vec<HostMcpImportEntry>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct HostMcpImportEntry {
-    pub name: String,
-    pub transport: HostMcpTransport,
-    pub classification: HostMcpImportClassification,
-    pub cwd_display: Option<String>,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum HostMcpImportClassification {
-    New,
-    Identical,
-    Conflict,
-    Invalid,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct HostMcpImportDecision {
-    pub source_name: String,
-    pub action: HostMcpImportAction,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum HostMcpImportAction {
-    Skip,
-    Import,
-    Rename(String),
-    Replace,
 }

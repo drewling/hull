@@ -53,7 +53,6 @@ fn skills_test_fixture() -> SkillsTestFixture {
     let data = RuntimeHostData::for_test(
         runtime.clone(),
         executor.handle().clone(),
-        project_a,
         HostProviderRouteSettings::default(),
     );
     SkillsTestFixture {

@@ -174,25 +174,16 @@ fn task_result_page_response(
     task: TaskId,
     page: TaskResultPage,
 ) -> ToolOutcome {
-    let (record, result, scan_complete, next_cursor, page_guidance) = match page {
-        TaskResultPage::Scanning { run, cursor } => (
-            run,
-            None,
-            false,
-            Some(cursor),
-            Some(
-                "The transcript scan is incomplete. Pass next_cursor unchanged to continue; do not report that no result exists yet.",
-            ),
-        ),
+    let (record, result, next_cursor) = match page {
         TaskResultPage::Text {
             run,
             text,
             next_cursor,
             ..
-        } => (run, Some(text), true, next_cursor, None),
-        TaskResultPage::NoResult { run } => (run, None, true, None, None),
+        } => (run, Some(text), next_cursor),
+        TaskResultPage::NoResult { run } => (run, None, None),
     };
-    let guidance = page_guidance.or_else(|| task_result_guidance(record.state, result.is_some()));
+    let guidance = task_result_guidance(record.state, result.is_some());
     let mut response = serde_json::json!({
         "project": project,
         "task": task,
@@ -200,7 +191,6 @@ fn task_result_page_response(
         "owner": record.context.owner,
         "run_state": record.state,
         "result": result,
-        "scan_complete": scan_complete,
         "guidance": guidance,
     });
     if let Some(cursor) = next_cursor {

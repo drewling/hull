@@ -1,28 +1,29 @@
 use super::{
-    Actor, ArtifactRef, CreateWorkInput, ProjectId, RunId, SeatId, Store, StoreError, TaskId,
-    parse_id, validate_project_exists, validate_scope_parents, validate_seat_membership,
+    Actor, CreateWorkInput, Message, ProjectId, RunId, SeatId, Store, StoreError, TaskId, parse_id,
+    validate_project_exists, validate_scope_parents, validate_seat_membership,
 };
 use hull_core::{CreateMissionInput, CreateSliceInput};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
-/// Input for atomically creating a task and its pinned user message.
+/// Input for atomically creating a task and the messages its seat starts from.
 pub struct CreateTaskWithInput {
     pub project: ProjectId,
     pub task: TaskId,
     pub title: String,
     pub owner: SeatId,
-    pub input: ArtifactRef,
+    pub input: Vec<Message>,
 }
 
 pub(super) fn persist_create_work(
     transaction: &rusqlite::Transaction<'_>,
     input: &CreateWorkInput,
 ) -> Result<(), StoreError> {
+    let task_input = task_input_json(&input.input)?;
     validate_scope_parents(transaction, &input.scope)?;
     validate_seat_membership(transaction, input.scope.project(), input.owner)?;
     transaction.execute(
-        "INSERT INTO tasks(id,project_id,title,accepted_at,owner,mission_id,slice_id,outcome,done_condition)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+        "INSERT INTO tasks(id,project_id,title,accepted_at,owner,mission_id,slice_id,outcome,done_condition,input_json)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
         params![
             input.task.to_string(),
             input.scope.project().to_string(),
@@ -32,7 +33,8 @@ pub(super) fn persist_create_work(
             input.scope.mission().map(|id| id.to_string()),
             input.scope.slice().map(|id| id.to_string()),
             input.outcome,
-            input.done_condition
+            input.done_condition,
+            task_input
         ],
     )?;
     Ok(())
@@ -208,14 +210,13 @@ impl Store {
         })
     }
 
-    /// Creates a project-scoped task and its exact input pin in one
-    /// transaction. The artifact itself must already be durable and is verified by Runtime before
-    /// this method is called.
+    /// Creates a project-scoped task and the exact messages its seat starts from in one
+    /// transaction.
     ///
     /// # Errors
     ///
-    /// Returns an error if the task ID already exists, the project or artifact scope is invalid,
-    /// or any database or serialization operation fails.
+    /// Returns an error if the task ID already exists, the project or input is invalid, or
+    /// persistence fails.
     pub fn create_task_with_input(&self, input: CreateTaskWithInput) -> Result<(), StoreError> {
         let CreateTaskWithInput {
             project,
@@ -224,38 +225,44 @@ impl Store {
             owner,
             input,
         } = input;
+        let input = task_input_json(&input)?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            validate_task_input_artifact(project, &input)?;
             validate_project_exists(&transaction, project)?;
             validate_seat_membership(&transaction, project, owner)?;
             transaction.execute(
-                "INSERT INTO tasks(id,project_id,title,accepted_at,owner,execution_input_revision,execution_input_json)
-                 VALUES(?1,?2,?3,?4,?5,1,?6)",
-                params![task.to_string(), project.to_string(), title, None::<String>,
-                    owner.to_string(), serde_json::to_string(&input)?],
+                "INSERT INTO tasks(id,project_id,title,accepted_at,owner,input_json)
+                 VALUES(?1,?2,?3,?4,?5,?6)",
+                params![
+                    task.to_string(),
+                    project.to_string(),
+                    title,
+                    None::<String>,
+                    owner.to_string(),
+                    input
+                ],
             )?;
             transaction.commit()?;
             Ok(())
         })
     }
 
-    /// Returns the durable input artifact pinned to a task in the requested project.
+    /// Returns the messages saved with a task in the requested project.
     ///
     /// # Errors
     ///
     /// Returns [`StoreError::Work(crate::WorkErrorKind::TaskNotFound)`] or [`StoreError::Project(crate::ProjectErrorKind::NotFound)`] when the task is
     /// absent or belongs to another project, and a database or decoding error on corrupt state.
-    pub fn task_execution_input(
+    pub fn task_input(
         &self,
         project: ProjectId,
         task: TaskId,
-    ) -> Result<Option<ArtifactRef>, StoreError> {
+    ) -> Result<Option<Vec<Message>>, StoreError> {
         self.with_connection(|connection| {
-            let (task_project, artifact): (String, Option<String>) = connection
+            let (task_project, input): (String, Option<String>) = connection
                 .query_row(
-                    "SELECT project_id,execution_input_json FROM tasks WHERE id=?1",
+                    "SELECT project_id,input_json FROM tasks WHERE id=?1",
                     [task.to_string()],
                     |row| Ok((row.get(0)?, row.get(1)?)),
                 )
@@ -264,65 +271,23 @@ impl Store {
             if parse_id::<ProjectId>(&task_project)? != project {
                 return Err(StoreError::Project(crate::ProjectErrorKind::NotFound));
             }
-            artifact
-                .map(|artifact| serde_json::from_str(&artifact).map_err(StoreError::from))
-                .transpose()
-        })
-    }
-
-    /// Returns the revisioned input pin for a persisted task.
-    ///
-    /// # Errors
-    /// Returns [`StoreError::Work(crate::WorkErrorKind::TaskNotFound)`] or [`StoreError::Project(crate::ProjectErrorKind::NotFound)`] when the task is
-    /// absent or belongs to another project, and a database or decoding error on corrupt state.
-    pub fn task_execution_input_pin(
-        &self,
-        project: ProjectId,
-        task: TaskId,
-    ) -> Result<Option<hull_core::WorkExecutionInputPin>, StoreError> {
-        self.with_connection(|connection| {
-            let (task_project, revision, artifact): (String, Option<i64>, Option<String>) = connection
-                .query_row(
-                    "SELECT project_id,execution_input_revision,execution_input_json FROM tasks WHERE id=?1",
-                    [task.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-                )
-                .optional()?
-                .ok_or(StoreError::Work(crate::WorkErrorKind::TaskNotFound))?;
-            if parse_id::<ProjectId>(&task_project)? != project {
-                return Err(StoreError::Project(crate::ProjectErrorKind::NotFound));
-            }
-            artifact
-                .map(|artifact| {
-                    let revision = revision.ok_or(StoreError::Persistence(crate::PersistenceError::MalformedRecord))?;
-                    Ok(hull_core::WorkExecutionInputPin {
-                        revision: u64::try_from(revision)
-                            .map_err(|source| StoreError::caused(StoreError::Persistence(crate::PersistenceError::MalformedRecord), source))?,
-                        artifact: serde_json::from_str(&artifact)?,
-                    })
-                })
+            input
+                .map(|input| serde_json::from_str(&input).map_err(StoreError::from))
                 .transpose()
         })
     }
 }
 
-pub(super) fn validate_task_input_artifact(
-    project: ProjectId,
-    input: &ArtifactRef,
-) -> Result<(), StoreError> {
-    let artifact_path = input.path.as_str();
-    let project_namespace = project.to_string();
-    if artifact_path
-        .split_once('/')
-        .is_none_or(|(namespace, relative)| namespace != project_namespace || relative.is_empty())
-        || input
-            .media_type
-            .as_deref()
-            .is_some_and(|media_type| media_type != "application/json")
-    {
+/// The largest saved task input, matching the largest project file a seat may write.
+const MAX_TASK_INPUT_BYTES: usize = 1_048_576;
+
+/// Encodes the messages a task's seat starts from, rejecting empty or oversized input.
+pub(super) fn task_input_json(messages: &[Message]) -> Result<String, StoreError> {
+    let json = serde_json::to_string(messages)?;
+    if messages.is_empty() || messages.len() > 128 || json.len() > MAX_TASK_INPUT_BYTES {
         return Err(StoreError::Work(
             crate::WorkErrorKind::InvalidExecutionInput,
         ));
     }
-    Ok(())
+    Ok(json)
 }

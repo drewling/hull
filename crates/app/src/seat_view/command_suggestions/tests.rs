@@ -71,7 +71,6 @@ impl ScriptedHost {
         let data = crate::runtime_data::RuntimeHostData::for_test(
             runtime.clone(),
             executor.handle().clone(),
-            hull_core::ProjectId::new(),
             route_settings,
         );
         Self {
@@ -365,7 +364,7 @@ async fn hidden_slash_menu_does_not_capture_enter_while_history_loads(
                 None,
                 "Earlier prompt".into(),
                 hull_core::RunId::new(),
-                None,
+                Vec::new(),
             )
             .await
             .unwrap()

@@ -44,9 +44,6 @@ impl RoutinesView {
     pub(super) fn review_conflict_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(draft) = self.conflict_draft.clone() {
             self.editing = Some(draft.editing);
-            self.instruction_editable = draft.instruction_editable;
-            self.instruction_loaded = true;
-            self.instruction_failure = None;
             self.selected_target = draft.selected_target;
             self.frequency = draft.frequency;
             self.frequency_change = draft.frequency_change;
@@ -93,7 +90,6 @@ impl RoutinesView {
             time: self.time_input.read(cx).value().to_string(),
             date: self.date_picker.read(cx).date(),
             instruction: self.instruction_input.read(cx).value().to_string(),
-            instruction_editable: self.instruction_editable,
         })
     }
 

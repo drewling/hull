@@ -125,18 +125,17 @@ async fn add_large_team(runtime: &Runtime, project: ProjectId, added: SeatId) {
         .await
         .unwrap();
     runtime
-        .store_change_with_team_definition(
-            project,
-            Some(project),
-            None,
-            crate::team_definition_file::ProjectTeamDefinitionWritePolicy::KeepStoreChangesOnFailure,
-            move |store| {
-                for index in 0..499 {
-                    store.create_seat(project, SeatId::new(), &format!("Teammate {index}"), "worker")?;
-                }
-                Ok(())
-            },
-        )
+        .store_change_with_team_definition(project, Some(project), None, move |store| {
+            for index in 0..499 {
+                store.create_seat(
+                    project,
+                    SeatId::new(),
+                    &format!("Teammate {index}"),
+                    "worker",
+                )?;
+            }
+            Ok(())
+        })
         .await
         .unwrap();
 }

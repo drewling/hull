@@ -1,12 +1,15 @@
 use super::{AppDestination, AppShell, WideFocusTarget};
+use crate::dialogs::WindowDialogExt as _;
 use crate::project_home::{ProjectHomeModel, ProjectHomeSection};
 use crate::runtime_data::ProjectRecoveryIssue;
 use crate::sidebar::{Active, SeatList, Sidebar, SidebarEvent, SidebarProps, WideFocus};
 use crate::toast_stack::{Notice, ToastWindowExt as _};
-use gpui::{AppContext as _, Context, Entity, Window};
+use gpui::{AppContext as _, Context, Entity, ParentElement as _, Styled as _, Window};
+use gpui_component::WindowExt as _;
 use hull_core::ProjectId;
 
 struct ArchiveFailureToast;
+struct DeleteFailureToast;
 
 impl AppShell {
     pub(super) fn on_sidebar_event(
@@ -39,6 +42,7 @@ impl AppShell {
                     cx,
                 );
             }
+            SidebarEvent::DeleteProject(id) => self.confirm_delete_project(*id, window, cx),
             SidebarEvent::StopTeam(id) => {
                 if self.sidebar.read(cx).project_is_running(*id) {
                     self.stop_project_team(*id, window, cx);
@@ -156,6 +160,121 @@ impl AppShell {
             .ok();
         });
         self.project_command_task = Some(task);
+        cx.notify();
+    }
+
+    fn confirm_delete_project(
+        &mut self,
+        project: ProjectId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.project_command_task.is_some() {
+            return;
+        }
+        let name = self.project_name(project, cx);
+        let shell = cx.weak_entity();
+        window.open_owned_dialog(cx, move |dialog, _, app| {
+            let shell = shell.clone();
+            dialog
+                .title(format!("Delete {name} from Hull?"))
+                .width(gpui::px(crate::components::STANDARD_DIALOG_WIDTH))
+                .keyboard(false)
+                .close_button(false)
+                .on_ok(|_, _, _| false)
+                .child(
+                    gpui::div()
+                        .text_size(gpui::px(crate::theme::META_SIZE))
+                        .line_height(gpui::px(15.0))
+                        .child(
+                            "Its seats and history will be permanently removed from Hull. The project folder and all its files stay on disk.",
+                        ),
+                )
+                .footer(
+                    crate::components::dialog_footer(app)
+                        .child(crate::components::dialog_close_action("Cancel", false))
+                        .child(
+                            crate::components::action_button(
+                                "confirm-delete-project",
+                                crate::components::ActionVariant::Destructive,
+                                crate::components::ActionSize::Default,
+                            )
+                            .label("Delete from Hull")
+                            .on_click(move |_, window, app| {
+                                window.close_dialog(app);
+                                shell
+                                    .update(app, |shell, cx| {
+                                        shell.submit_delete_project(project, window, cx)
+                                    })
+                                    .ok();
+                            }),
+                        ),
+                )
+        });
+    }
+
+    fn submit_delete_project(
+        &mut self,
+        project: ProjectId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.project_command_task.is_some() {
+            return;
+        }
+        window.remove_toast::<DeleteFailureToast>(cx);
+        let Some(data) = self.host_runtime_data() else {
+            self.show_delete_failure(window, cx);
+            return;
+        };
+        let window_handle = self.window_handle;
+        self.project_command_task = Some(cx.spawn(async move |this, cx| {
+            let result = data
+                .submit_project_command(move |runtime| async move {
+                    runtime.delete_project(project).await
+                })
+                .await;
+            cx.update_window(window_handle, |_, window, cx| {
+                this.update(cx, |shell, cx| {
+                    shell.project_command_task = None;
+                    match result {
+                        Ok(()) => shell.finish_delete_project(project, window, cx),
+                        Err(_) => shell.show_delete_failure(window, cx),
+                    }
+                })
+                .ok();
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
+    /// Leaves the deleted project if it was open, then reloads the project list.
+    fn finish_delete_project(
+        &mut self,
+        project: ProjectId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.runtime_data.as_ref().map(|data| data.project()) == Some(project) {
+            self.reset_project_event_consumer();
+            self.runtime_data = None;
+            self.project_home = None;
+            self.snapshot = crate::view_model::SeatRoster::loading("Hull".to_owned());
+            self.open_hull_conversation(window, cx);
+        }
+        self.request_project_list(cx);
+        cx.notify();
+    }
+
+    fn show_delete_failure(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.push_toast(
+            Notice::error()
+                .id::<DeleteFailureToast>()
+                .message("Could not delete the project.")
+                .with_dismiss("dismiss-delete-project-error"),
+            cx,
+        );
         cx.notify();
     }
 

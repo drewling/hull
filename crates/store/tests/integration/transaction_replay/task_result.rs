@@ -16,6 +16,10 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
+        Self::with_blocks(vec!["Actual worker result".into()])
+    }
+
+    fn with_blocks(blocks: Vec<String>) -> Self {
         let directory = TempDir::new().unwrap();
         let store = open_store(&directory);
         let project = create_project(&store);
@@ -26,9 +30,10 @@ impl Fixture {
         let message = Message::new(
             MessageId::new(),
             Role::Assistant,
-            vec![ContentBlock::Text {
-                text: "Actual worker result".into(),
-            }],
+            blocks
+                .into_iter()
+                .map(|text| ContentBlock::Text { text })
+                .collect(),
         );
         let first = message.id();
         store
@@ -65,7 +70,6 @@ impl Fixture {
     fn read(&self) -> Result<Option<String>, StoreError> {
         let mut request = hull_store::TaskResultPageRequest::Start;
         let mut text = String::new();
-        let mut previous_scan = None;
         loop {
             let page = self
                 .store
@@ -80,13 +84,6 @@ impl Fixture {
                     hull_store::PersistenceError::MalformedRecord,
                 ))?;
             match page {
-                hull_store::TaskResultPage::Scanning { cursor, .. } => {
-                    if previous_scan.as_ref() == Some(&cursor) {
-                        return Err(StoreError::Read(hull_store::ReadErrorKind::InvalidCursor));
-                    }
-                    previous_scan = Some(cursor.clone());
-                    request = hull_store::TaskResultPageRequest::Continue(cursor);
-                }
                 hull_store::TaskResultPage::NoResult { .. } => return Ok(None),
                 hull_store::TaskResultPage::Text {
                     text: page_text,
@@ -108,38 +105,48 @@ impl Fixture {
 }
 
 #[test]
-fn task_result_resumes_after_the_raw_json_byte_budget() {
-    let fixture = Fixture::new();
-    for _ in 0..5 {
-        fixture.append_summary("x".repeat(250_000));
-    }
-    assert_eq!(
-        fixture.read().unwrap().as_deref(),
-        Some("Actual worker result")
-    );
+fn task_result_pages_return_the_exact_multi_block_reply() {
+    let blocks = vec!["é".repeat(5000), "ü\n\"".repeat(3000), "end".into()];
+    let fixture = Fixture::with_blocks(blocks.clone());
+    assert_eq!(fixture.read().unwrap(), Some(blocks.concat()));
 }
 
 #[test]
-fn task_result_rejects_malformed_newer_message() {
-    let fixture = Fixture::new();
-    fixture.append_summary("A valid summary".into());
-    let connection =
-        rusqlite::Connection::open(fixture.directory.path().join("hull.sqlite3")).unwrap();
-    connection
-        .execute(
-            "UPDATE transcripts SET message_json='not-json' WHERE run_id=?1 AND sequence=1",
-            [fixture.target_run.to_string()],
+fn task_result_tokens_are_bound_to_the_page_and_the_transcript() {
+    let fixture = Fixture::with_blocks(vec!["x".repeat(20_000)]);
+    let read = |request| {
+        fixture.store.latest_task_result_page_for_owner(
+            fixture.caller_run,
+            fixture.caller,
+            fixture.project,
+            fixture.target_task,
+            request,
         )
-        .unwrap();
-    assert!(fixture.read().is_err());
-    connection.execute(
-        "UPDATE transcripts SET message_json=?1 WHERE run_id=?2 AND sequence=1",
-        rusqlite::params![r#"{"id":"00000000-0000-0000-0000-000000000000","role":"assistant","role":"user","content":[]}"#, fixture.target_run.to_string()],
-    ).unwrap();
-    assert!(
-        fixture.read().is_err(),
-        "duplicate role fields must not select an unverified message"
-    );
+    };
+    let hull_store::TaskResultPage::Text {
+        next_cursor: Some(cursor),
+        ..
+    } = read(hull_store::TaskResultPageRequest::Start)
+        .unwrap()
+        .unwrap()
+    else {
+        panic!("a long reply continues")
+    };
+    let token = serde_json::to_string(&cursor).unwrap();
+    let token = token.trim_matches('"');
+    let (offset, mac) = token.split_once('.').unwrap();
+    let forged: hull_store::TaskResultCursor =
+        serde_json::from_value(format!("{}.{mac}", offset.parse::<u64>().unwrap() + 1).into())
+            .unwrap();
+    assert!(matches!(
+        read(hull_store::TaskResultPageRequest::Continue(forged)),
+        Err(StoreError::Read(hull_store::ReadErrorKind::InvalidCursor))
+    ));
+    fixture.append_summary("A later summary".into());
+    assert!(matches!(
+        read(hull_store::TaskResultPageRequest::Continue(cursor)),
+        Err(StoreError::Read(hull_store::ReadErrorKind::InvalidCursor))
+    ));
 }
 
 #[test]
@@ -189,30 +196,8 @@ fn task_result_accepts_an_admitted_transcript_starting_at_sequence_one() {
 }
 
 #[test]
-fn task_result_rejects_a_gap_in_reverse_transcript_sequence() {
-    let fixture = Fixture::new();
-    fixture.append_summary("First summary".into());
-    fixture.append_summary("Second summary".into());
-    let connection =
-        rusqlite::Connection::open(fixture.directory.path().join("hull.sqlite3")).unwrap();
-    connection
-        .execute(
-            "UPDATE transcripts SET sequence=3 WHERE run_id=?1 AND sequence=2",
-            [fixture.target_run.to_string()],
-        )
-        .unwrap();
-    assert!(matches!(
-        fixture.read(),
-        Err(StoreError::Read(hull_store::ReadErrorKind::TranscriptGap))
-    ));
-}
-
-#[test]
 fn malformed_cursor_key_does_not_block_store_reopen_or_get_replaced() {
-    let fixture = Fixture::new();
-    for _ in 0..101 {
-        fixture.append_summary("summary".into());
-    }
+    let fixture = Fixture::with_blocks(vec!["x".repeat(20_000)]);
     let database = fixture.directory.path().join("hull.sqlite3");
     let key_path = fixture
         .directory

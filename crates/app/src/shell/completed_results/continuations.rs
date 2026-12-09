@@ -26,30 +26,20 @@ impl CompletedResults {
         let task = item.task;
         let revision = item.task_revision;
         let expected_outcome_revision = item.outcome_revision;
-        let binding = ContinuationBinding {
-            project: selection.project(),
-            task,
-            revision,
-        };
         let state = self
             .details
             .entry(task)
             .or_default()
             .title
             .get_or_insert_with(TitleContinuation::default);
-        if state.loading
-            || state.error.as_deref() == Some(&ContinuationError::Changed)
-            || (state.loaded && state.next.is_none())
-        {
+        if state.loading || state.loaded {
             return;
         }
-        let offset = state.text.len() as u64;
-        let cursor = state.next.clone();
         state.loading = true;
         state.error = None;
         let data = self.data.clone();
         state.task = Some(cx.spawn(async move |this, cx| {
-            let result = data.project_task_title_page(task, cursor).await;
+            let result = data.project_task_title(task).await;
             this.update(cx, |view, cx| {
                 if !view.has_current_item(selection, task, revision, expected_outcome_revision) {
                     return;
@@ -63,8 +53,11 @@ impl CompletedResults {
                 };
                 state.loading = false;
                 match result {
-                    Ok(page) => apply_title_page(state, page, binding, offset),
-                    Err(error) => apply_title_error(state, &error),
+                    Ok(text) => {
+                        state.text = text;
+                        state.loaded = true;
+                    }
+                    Err(_) => state.error = Some(Rc::new(ContinuationError::Request)),
                 }
                 cx.notify();
             })
@@ -166,67 +159,6 @@ impl CompletedResults {
                     && item.task_revision == task_revision
                     && item.outcome_revision == outcome_revision))
     }
-}
-
-fn apply_title_page(
-    state: &mut TitleContinuation,
-    page: hull_core::ProjectTaskTitlePage,
-    binding: ContinuationBinding,
-    expected_offset: u64,
-) {
-    if !title_page_is_consistent(state, &page, binding, expected_offset) {
-        clear_title_state(state, ContinuationError::Changed);
-        return;
-    }
-    state.text.push_str(&page.title);
-    state.total_bytes = Some(page.total_title_bytes);
-    state.next = page.next_cursor;
-    state.loaded = true;
-    state.error = None;
-}
-
-fn title_page_is_consistent(
-    state: &TitleContinuation,
-    page: &hull_core::ProjectTaskTitlePage,
-    binding: ContinuationBinding,
-    expected_offset: u64,
-) -> bool {
-    let end = page.byte_offset.saturating_add(page.title.len() as u64);
-    page.project == binding.project
-        && page.task == binding.task
-        && page.task_revision == binding.revision
-        && page.byte_offset == expected_offset
-        && state
-            .total_bytes
-            .is_none_or(|total| total == page.total_title_bytes)
-        && page.has_more == (end < page.total_title_bytes)
-        && page.has_more == page.next_cursor.is_some()
-        && page.next_cursor.as_ref().is_none_or(|cursor| {
-            cursor.project == binding.project
-                && cursor.task == binding.task
-                && cursor.task_revision == binding.revision
-                && cursor.byte_offset == end
-        })
-        && page
-            .next_cursor
-            .as_ref()
-            .is_none_or(|next| state.next.as_ref() != Some(next))
-}
-
-fn apply_title_error(state: &mut TitleContinuation, error: &ProjectLoadError) {
-    if error.is_revision_conflict() {
-        clear_title_state(state, ContinuationError::Changed);
-    } else {
-        state.error = Some(Rc::new(ContinuationError::Request));
-    }
-}
-
-fn clear_title_state(state: &mut TitleContinuation, error: ContinuationError) {
-    state.text.clear();
-    state.total_bytes = None;
-    state.next = None;
-    state.loaded = false;
-    state.error = Some(Rc::new(error));
 }
 
 fn apply_outcome_page(

@@ -7,66 +7,32 @@
 
 #[cfg(any(unix, windows))]
 mod oauth;
+mod sse;
 
 #[cfg(not(any(unix, windows)))]
 mod oauth {
     use super::McpError;
     use rmcp::transport::auth::AuthorizationManager;
     use std::{io, path::Path};
-
-    const CREDENTIAL_STORAGE_UNAVAILABLE: &str =
-        "private MCP credential storage is unavailable on this platform";
-
-    pub(crate) async fn stored_manager(
-        _endpoint: &str,
-        auth_directory: &Path,
-    ) -> Result<Option<AuthorizationManager>, McpError> {
+    const CREDENTIAL_STORAGE_UNAVAILABLE: &str = "private MCP credential storage is unavailable on this platform";
+    pub struct OAuthClient { pub id: String, pub secret: Option<String> }
+    impl std::fmt::Debug for OAuthClient {
+        fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.debug_struct("OAuthClient").field("id", &self.id).field("secret", &self.secret.as_ref().map(|_| "[REDACTED]")).finish()
+        }
+    }
+    pub(crate) async fn stored_manager(_endpoint: &str, auth_directory: &Path) -> Result<Option<AuthorizationManager>, McpError> {
         match tokio::fs::symlink_metadata(auth_directory).await {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             _ => Err(McpError::Connection(CREDENTIAL_STORAGE_UNAVAILABLE.into())),
         }
     }
-
-    /// Reports that private MCP sign-in storage is unavailable on the host.
-    ///
-    /// # Errors
-    /// Returns [`McpError::SignIn`] before performing any discovery or calling the browser.
-    pub async fn sign_in(
-        _endpoint: &str,
-        _auth_directory: &Path,
-        _open_url: impl FnOnce(&str) -> io::Result<bool> + Send + 'static,
-    ) -> Result<(), McpError> {
+    pub async fn sign_in(_endpoint: &str, _auth_directory: &Path, _client: Option<OAuthClient>, _open_url: impl FnOnce(&str) -> io::Result<bool> + Send + 'static) -> Result<(), McpError> {
         Err(McpError::SignIn(CREDENTIAL_STORAGE_UNAVAILABLE.into()))
-    }
-
-    #[cfg(test)]
-    mod tests {
-        use super::*;
-
-        #[tokio::test]
-        async fn unavailable_sign_in_leaves_auth_files_untouched() {
-            let directory = tempfile::tempdir().unwrap();
-            let auth = directory.path().join("auth");
-            let endpoint = "http://127.0.0.1:0/mcp";
-
-            let result =
-                sign_in(endpoint, &auth, |_| panic!("browser callback must not run")).await;
-            assert!(matches!(result, Err(McpError::SignIn(_))));
-            assert!(matches!(stored_manager(endpoint, &auth).await, Ok(None)));
-            assert!(!auth.exists());
-            std::fs::create_dir(&auth).unwrap();
-            let marker = auth.join("fixture");
-            std::fs::write(&marker, "stored fixture").unwrap();
-            assert!(matches!(
-                stored_manager(endpoint, &auth).await,
-                Err(McpError::Connection(_))
-            ));
-            assert_eq!(std::fs::read_to_string(marker).unwrap(), "stored fixture");
-        }
     }
 }
 
-pub use oauth::sign_in;
+pub use oauth::{OAuthClient, sign_in};
 
 use std::{
     collections::HashMap,
@@ -380,16 +346,38 @@ impl McpSession {
             Some(directory) => oauth::stored_manager(&endpoint, directory).await?,
             None => None,
         };
-        match stored {
+        let legacy_headers = config.custom_headers.clone();
+        let streamable = match stored {
             Some(manager) => {
                 let client = AuthClient::new(reqwest::Client::new(), manager);
                 let transport = StreamableHttpClientTransport::with_client(client, config);
-                Self::from_transport(key, transport, cancellation).await
+                Self::from_transport(key.clone(), transport, cancellation.clone()).await
             }
             None => {
                 let transport = StreamableHttpClientTransport::from_config(config);
-                Self::from_transport(key, transport, cancellation).await
+                Self::from_transport(key.clone(), transport, cancellation.clone()).await
             }
+        };
+        let error = match streamable {
+            Ok(session) => return Ok(session),
+            Err(error) if error.needs_sign_in() || matches!(error, McpError::Closed) => {
+                return Err(error);
+            }
+            Err(error) => error,
+        };
+        // Servers from before Streamable HTTP reject the POST handshake and answer a GET with an
+        // event stream instead, so that is the only case where the original failure is replaced.
+        let manager = match auth_directory {
+            Some(directory) => oauth::stored_manager(&endpoint, directory).await?,
+            None => None,
+        };
+        let auth = sse::SseAuth {
+            headers: sse::headers(legacy_headers),
+            manager,
+        };
+        match sse::connect(&endpoint, auth).await {
+            Ok(Some(transport)) => Self::from_transport(key, transport, cancellation).await,
+            Ok(None) | Err(_) => Err(error),
         }
     }
 

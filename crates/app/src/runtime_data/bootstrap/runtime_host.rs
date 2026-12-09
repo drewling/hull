@@ -369,9 +369,7 @@ fn initialize_runtime(
     recover_selected_project(tokio, &runtime, selected_project.as_ref());
     let project_contexts = Arc::new(ProjectRuntimeContexts::new(
         Some(root.to_owned()),
-        None,
         runtime.clone(),
-        route_settings.clone(),
     ));
     eprintln!("hull: starting routine scheduler");
     tokio

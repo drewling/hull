@@ -33,6 +33,13 @@ fn create_work(store: &Store, project: ProjectId, owner: SeatId) -> TaskId {
             outcome: "Feature is usable".to_owned(),
             done_condition: "Public behavior is verified".to_owned(),
             owner,
+            input: vec![hull_core::Message::new(
+                hull_core::MessageId::new(),
+                hull_core::Role::User,
+                vec![hull_core::ContentBlock::Text {
+                    text: "Do the requested work.".into(),
+                }],
+            )],
         })
         .unwrap();
     task
@@ -56,6 +63,13 @@ fn foreign_scope_and_owner_rejections_leave_no_work() {
         outcome: "Outcome".to_owned(),
         done_condition: "Done".to_owned(),
         owner,
+        input: vec![hull_core::Message::new(
+            hull_core::MessageId::new(),
+            hull_core::Role::User,
+            vec![hull_core::ContentBlock::Text {
+                text: "Do the requested work.".into(),
+            }],
+        )],
     });
     assert!(result.is_err());
     assert_eq!(store.project_work_page(project, None, 10).unwrap(), before);

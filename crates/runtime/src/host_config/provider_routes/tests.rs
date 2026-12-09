@@ -120,14 +120,7 @@ async fn concurrent_project_registration_reuses_one_host_mcp_child() {
     );
     first.unwrap();
     second.unwrap();
-    assert!(
-        runtime
-            .inner
-            .project_host_contexts
-            .read()
-            .unwrap()
-            .contains_key(&project)
-    );
+    assert!(runtime.has_project_context(project));
     assert_eq!(
         fs::read_to_string(&start_marker)
             .unwrap_or_default()

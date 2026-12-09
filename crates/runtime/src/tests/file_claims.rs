@@ -309,7 +309,12 @@ async fn edit_refuses_a_cross_seat_claim_acquired_after_the_authorized_read() {
             .unwrap()
             .identity;
     runtime
-        .set_file_claim(&identity, (kit, RunId::new()), true)
+        .set_file_claim_if_active(
+            &identity,
+            (kit, RunId::new()),
+            true,
+            &CancellationToken::new(),
+        )
         .expect("Kit acquires the claim after Rowan's read receipt is recorded");
     release_provider.notify_one();
     tokio::time::timeout(std::time::Duration::from_secs(5), generation)
@@ -325,5 +330,52 @@ async fn edit_refuses_a_cross_seat_claim_acquired_after_the_authorized_read() {
     assert!(transcript.iter().any(|message| message.content().iter().any(|block| matches!(block,
         ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Error { code, message } if code == "file_claimed" && message.contains("is editing this file"))
     ))));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn queued_write_respects_a_claim_acquired_before_installation() {
+    use futures_util::FutureExt as _;
+
+    let root = tempfile::tempdir().unwrap();
+    let runtime = test_runtime(root.path());
+    let path = root.path().join("shared.txt");
+    fs::write(&path, "original").unwrap();
+    let target = crate::project_file_write::resolve_project_mutation_target(
+        root.path(),
+        "shared.txt",
+        false,
+    )
+    .unwrap();
+    let identity = target.identity.clone();
+    let holder = SeatId::new();
+    let cancellation = CancellationToken::new();
+    let write = runtime.write_project_file(
+        target,
+        SeatId::new(),
+        Some(ContentHash::sha256(b"original")),
+        Some(&b"replacement"[..]),
+        cancellation.clone(),
+    );
+    tokio::pin!(write);
+    {
+        let _mutation = runtime.inner.project_mutation_lock.lock().unwrap();
+        // Queue the write before granting the claim, so checking only at tool entry fails.
+        assert!(write.as_mut().now_or_never().is_none());
+        assert_eq!(
+            runtime.set_file_claim_if_active(
+                &identity,
+                (holder, RunId::new()),
+                true,
+                &cancellation
+            ),
+            Ok(Some(()))
+        );
+    }
+    assert!(
+        matches!(write.await, Err(crate::project_mutation::ProjectMutationWriteError::Claimed(seat)) if seat == holder)
+    );
+    assert_eq!(fs::read(path).unwrap(), b"original");
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

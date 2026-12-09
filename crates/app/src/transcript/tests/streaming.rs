@@ -75,7 +75,7 @@ async fn streamed_response_stays_visible_until_durable_completion(
     });
     let run = RunId::new();
     let result = data
-        .send_seat_message(target, None, "hello".to_owned(), run, None)
+        .send_seat_message(target, None, "hello".to_owned(), run, Vec::new())
         .await
         .unwrap();
     let crate::runtime_data::SeatMessageResult::Started(started) = result else {
@@ -408,7 +408,10 @@ async fn per_run_stream_close_keeps_completion_listener_for_transcript_finalizat
         .send(Ok(hull_core::RunState::Completed))
         .unwrap();
     window.run_until_parked();
-    window.update(|_, cx| assert!(view.read(cx).provisional_text.is_empty()));
+    // The live reply stays until the run's refreshed page lands, then clears.
+    window
+        .condition(&view, |view, _| view.provisional_text.is_empty())
+        .await;
     drop(data);
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
 }

@@ -36,6 +36,13 @@ fn setup() -> (TempDir, Store, ProjectId, SeatId, TaskId, TaskId, SeatId) {
             outcome: "Outcome".to_owned(),
             done_condition: "Done".to_owned(),
             owner: requester,
+            input: vec![hull_core::Message::new(
+                hull_core::MessageId::new(),
+                hull_core::Role::User,
+                vec![hull_core::ContentBlock::Text {
+                    text: "Do the requested work.".into(),
+                }],
+            )],
         })
         .unwrap();
     super::ensure_test_seat(&store, project, requester).unwrap();

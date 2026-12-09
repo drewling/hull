@@ -1,4 +1,4 @@
-use crate::{HostProviderRouteSettings, OpenHostRuntimeError, RootHealth, Runtime, ShutdownMode};
+use crate::{OpenHostRuntimeError, RootHealth, Runtime, ShutdownMode};
 use hull_core::ProjectId;
 use std::{
     collections::HashMap,
@@ -49,44 +49,20 @@ impl ProjectRecoveryIssue {
     }
 }
 
-#[derive(Clone)]
-pub struct ProjectRuntimeContext {
-    pub project: ProjectId,
-    pub route_settings: HostProviderRouteSettings,
-}
-
-/// Project contexts opened by one local host, keyed to their project identity.
+/// Opens project contexts for one local host and remembers why a project could not open.
+/// Whether a project is open is the Runtime's own record of its registered context.
 pub struct ProjectRuntimeContexts {
     data_dir: Option<PathBuf>,
-    route_settings: HostProviderRouteSettings,
     root_runtime: Runtime,
-    contexts: RwLock<HashMap<ProjectId, ProjectRuntimeContext>>,
     recovery_issues: RwLock<HashMap<ProjectId, ProjectRecoveryIssue>>,
     closed: AtomicBool,
 }
 
 impl ProjectRuntimeContexts {
-    pub fn new(
-        data_dir: Option<PathBuf>,
-        startup_project: Option<ProjectId>,
-        runtime: Runtime,
-        route_settings: HostProviderRouteSettings,
-    ) -> Self {
-        let mut contexts = HashMap::new();
-        if let Some(project) = startup_project {
-            contexts.insert(
-                project,
-                ProjectRuntimeContext {
-                    project,
-                    route_settings: route_settings.clone(),
-                },
-            );
-        }
+    pub fn new(data_dir: Option<PathBuf>, runtime: Runtime) -> Self {
         Self {
             data_dir,
-            route_settings,
             root_runtime: runtime,
-            contexts: RwLock::new(contexts),
             recovery_issues: RwLock::new(HashMap::new()),
             closed: AtomicBool::new(false),
         }
@@ -137,7 +113,7 @@ impl ProjectRuntimeContexts {
         if self.closed.load(Ordering::SeqCst) {
             return Err(ProjectRecoveryIssue::ContextUnavailable);
         }
-        if self.contexts.read().await.contains_key(&project) {
+        if self.is_open(project) {
             return Ok(());
         }
         let data_dir = self
@@ -154,7 +130,7 @@ impl ProjectRuntimeContexts {
             .register_observed_project_context(data_dir, project, &project_root)
             .await
         {
-            Ok(true) => self.cache_registered_context(project).await,
+            Ok(true) => self.still_open(),
             Ok(false) | Err(OpenHostRuntimeError::ProjectRoot(_)) => {
                 Err(ProjectRecoveryIssue::RootUnavailable)
             }
@@ -162,26 +138,11 @@ impl ProjectRuntimeContexts {
         }
     }
 
-    async fn cache_registered_context(
-        &self,
-        project: ProjectId,
-    ) -> Result<(), ProjectRecoveryIssue> {
-        let route_settings = self.route_settings.clone();
-
-        let context = ProjectRuntimeContext {
-            project,
-            route_settings,
-        };
-        let mut contexts = self.contexts.write().await;
+    /// Shutdown may have started while the context was registering.
+    fn still_open(&self) -> Result<(), ProjectRecoveryIssue> {
         if self.closed.load(Ordering::SeqCst) {
-            drop(contexts);
             return Err(ProjectRecoveryIssue::ContextUnavailable);
         }
-        if contexts.contains_key(&project) {
-            return Ok(());
-        }
-        contexts.insert(project, context);
-        drop(contexts);
         Ok(())
     }
 
@@ -253,7 +214,7 @@ impl ProjectRuntimeContexts {
             }
         }
 
-        if let Err(issue) = self.cache_registered_context(project).await {
+        if let Err(issue) = self.still_open() {
             self.recovery_issues.write().await.insert(project, issue);
             return ProjectRootRecoveryOutcome::CouldNotFinishRecovery;
         }
@@ -261,8 +222,9 @@ impl ProjectRuntimeContexts {
         ProjectRootRecoveryOutcome::Recovered
     }
 
-    pub async fn opened(&self) -> Vec<ProjectRuntimeContext> {
-        self.contexts.read().await.values().cloned().collect()
+    /// Whether the project's tools and hooks are registered with the host Runtime.
+    pub fn is_open(&self, project: ProjectId) -> bool {
+        self.root_runtime.has_project_context(project)
     }
 
     pub async fn record_reconciliation(
@@ -291,7 +253,6 @@ impl ProjectRuntimeContexts {
 
     pub async fn shutdown(&self) {
         self.closed.store(true, Ordering::SeqCst);
-        drop(std::mem::take(&mut *self.contexts.write().await));
         if self
             .root_runtime
             .shutdown(ShutdownMode::Drain)
@@ -344,12 +305,7 @@ mod tests {
                 .await
                 .unwrap()
                 .runtime;
-        let contexts = ProjectRuntimeContexts::new(
-            Some(data_dir),
-            None,
-            runtime,
-            HostProviderRouteSettings::default(),
-        );
+        let contexts = ProjectRuntimeContexts::new(Some(data_dir), runtime);
 
         assert!(contexts.ensure(project).await.is_err());
         assert_eq!(
@@ -368,7 +324,7 @@ mod tests {
             ProjectRootRecoveryOutcome::Recovered
         ));
         assert_eq!(contexts.recovery_issue(project).await, None);
-        assert_eq!(contexts.opened().await.len(), 1);
+        assert!(contexts.is_open(project));
         contexts.shutdown().await;
     }
 
@@ -392,17 +348,12 @@ mod tests {
         runtime.pin_project_roots().await.unwrap();
         std::fs::rename(&project_root, temp.path().join("original")).unwrap();
         std::fs::create_dir(&project_root).unwrap();
-        let contexts = ProjectRuntimeContexts::new(
-            Some(data_dir),
-            None,
-            runtime,
-            HostProviderRouteSettings::default(),
-        );
+        let contexts = ProjectRuntimeContexts::new(Some(data_dir), runtime);
         assert!(matches!(
             contexts.retry_project_root_recovery(project).await,
             ProjectRootRecoveryOutcome::StillUnavailable
         ));
-        assert!(contexts.opened().await.is_empty());
+        assert!(!contexts.is_open(project));
         contexts.shutdown().await;
     }
 }

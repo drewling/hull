@@ -2,13 +2,10 @@ use super::*;
 use crate::runtime_data::RuntimeProjectData;
 use gpui::AppContext as _;
 use hull_core::CreateWorkInput;
-use hull_core::{
-    ArtifactRef, ContentHash, DecisionState, MessageId, ProjectId, ProjectRelativePath, Scope,
-    SeatId, Timestamp,
-};
+use hull_core::{DecisionState, MessageId, ProjectId, Scope, SeatId, Timestamp};
 use hull_runtime::{
     DecisionInboxFilter, DecisionReadContext, ProviderId, ProviderRegistration, Route, RouteId,
-    Runtime, SeatMessageExecution, WakeDispatchInput, WakeDispatchOutcome, WorkExecutionInputV1,
+    Runtime, SeatMessageExecution, WakeDispatchInput, WakeDispatchOutcome,
     testing::{ScriptedProvider, text_turn, tool_calls_turn},
 };
 use std::sync::Arc;
@@ -58,7 +55,6 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, cas
     test_cx.update(crate::theme::init_test_app);
     test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
     let root = tempfile::tempdir().unwrap();
-    let artifacts = root.path().join("artifacts");
     let mut turns = Vec::new();
     if completed {
         turns.push(text_turn("original work completed"));
@@ -111,6 +107,13 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, cas
     let project = ProjectId::new();
     let seat = SeatId::new();
     let task = hull_core::TaskId::new();
+    let original = Message::new(
+        MessageId::new(),
+        Role::User,
+        vec![ContentBlock::Text {
+            text: "Original task".into(),
+        }],
+    );
     executor.block_on(async {
         runtime
             .create_project(project, "Inline".into(), root.path().to_owned())
@@ -128,34 +131,11 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, cas
                 outcome: "Continue".into(),
                 done_condition: "Reply after the answer".into(),
                 owner: seat,
+                input: vec![original.clone()],
             })
             .await
             .unwrap();
     });
-    let original = Message::new(
-        MessageId::new(),
-        Role::User,
-        vec![ContentBlock::Text {
-            text: "Original task".into(),
-        }],
-    );
-    let bytes = serde_json::to_vec(&WorkExecutionInputV1 {
-        version: 1,
-        messages: vec![original.clone()],
-    })
-    .unwrap();
-    let path = ProjectRelativePath::new(format!("{project}/work/input.json")).unwrap();
-    let artifact_path = artifacts.join(path.as_str());
-    std::fs::create_dir_all(artifact_path.parent().unwrap()).unwrap();
-    std::fs::write(&artifact_path, &bytes).unwrap();
-    let artifact = ArtifactRef {
-        path,
-        content_hash: ContentHash::sha256(&bytes),
-        media_type: Some("application/json".into()),
-    };
-    executor
-        .block_on(runtime.set_work_execution_input(project, task, 0, artifact))
-        .unwrap();
     if completed {
         let finished_run = RunId::new();
         executor
@@ -389,7 +369,6 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, cas
         let consumer_data = crate::runtime_data::RuntimeHostData::for_test(
             runtime.clone(),
             executor.handle().clone(),
-            project,
             hull_runtime::HostProviderRouteSettings {
                 default_route: Some(route.clone()),
                 ..Default::default()

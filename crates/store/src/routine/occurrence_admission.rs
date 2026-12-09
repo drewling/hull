@@ -4,11 +4,10 @@ use super::occurrence_input::{
 };
 use super::{
     AdmitScheduledOccurrenceInput, Store, StoreError, Timestamp, TransactionBehavior,
-    decode_routine, load_routine, occurrence_disposition_label, routine_project,
-    routine_task_title, timestamp_text, validate_routine_definition, validate_scope_parents,
-    validate_seat_membership,
+    decode_routine, load_routine, routine_project, routine_task_title, timestamp_text,
+    validate_routine_definition, validate_scope_parents, validate_seat_membership,
 };
-use hull_core::{Occurrence, OccurrenceDisposition, RoutineDefinition};
+use hull_core::{Occurrence, RoutineDefinition};
 use rusqlite::{Transaction, params};
 
 fn persist_routine_work(
@@ -30,12 +29,20 @@ fn persist_routine_work(
     let work = &definition.work;
     let scope = &definition.scope;
 
+    // The task keeps its own copy, so a later routine edit leaves this task's instruction intact.
+    let input = crate::work_creation::task_input_json(&[hull_core::Message::new(
+        hull_core::MessageId::new(),
+        hull_core::Role::User,
+        vec![hull_core::ContentBlock::Text {
+            text: work.instruction.clone(),
+        }],
+    )])?;
     transaction.execute(
-        "INSERT INTO tasks(id,project_id,title,owner,mission_id,slice_id,outcome,done_condition,execution_input_revision,execution_input_json)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,1,?9)",
+        "INSERT INTO tasks(id,project_id,title,owner,mission_id,slice_id,outcome,done_condition,input_json)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
         params![task, project, title, target, scope.mission().map(|id| id.to_string()),
             scope.slice().map(|id| id.to_string()), work.outcome, work.done_condition,
-            serde_json::to_string(&work.payload)?],
+            input],
     )?;
     transaction.execute(
         "INSERT INTO wake_intents(id,project_id,task_id,target_seat,state) VALUES(?1,?2,?3,?4,'pending')",
@@ -46,9 +53,7 @@ fn persist_routine_work(
 }
 
 impl Store {
-    /// Creates a `RunNow` occurrence, task, wake, and pinned execution input atomically.
-    ///
-    /// Runtime must verify the authored payload artifact before calling this method.
+    /// Creates a `RunNow` occurrence, task, wake, and the task's copy of the instruction atomically.
     ///
     /// # Errors
     /// Returns an error if validation, caller ID uniqueness, revision checks, or any transactional
@@ -118,25 +123,26 @@ impl Store {
         })
     }
 
-    /// Atomically admits one resolved scheduled occurrence and advances its pinned due projection.
+    /// Atomically advances the routine's next due time and starts the given run, if any.
     ///
-    /// Runtime resolves civil time and verifies the authored payload before calling this method.
+    /// Runtime resolves civil time before calling this method. Returns the started run, or `None`
+    /// when none was given or another run of this routine is still active.
     ///
     /// # Errors
-    /// Returns an error if the due/revision CAS is stale, the occurrence is not a resolved scheduled
-    /// run, an active occurrence already exists, or any linked write fails. All writes roll back.
+    /// Returns an error if the due/revision CAS is stale, the run is not a resolved scheduled run,
+    /// or any linked write fails. All writes roll back.
     #[expect(
         clippy::too_many_lines,
-        reason = "Due CAS, linked work, and history share one immediate transaction."
+        reason = "Due CAS and linked work share one immediate transaction."
     )]
     pub fn admit_scheduled_occurrence(
         &self,
         input: AdmitScheduledOccurrenceInput,
         project_scope: super::ProjectId,
-    ) -> Result<hull_core::Occurrence, StoreError> {
+    ) -> Result<Option<hull_core::Occurrence>, StoreError> {
         validate_scheduled_occurrence_input(&input)?;
-        let routine = input.occurrence.routine;
-        let expected_revision = input.occurrence.routine_revision;
+        let (routine, expected_revision) = input.expected_due.nominal.routine_revision();
+        let now = Timestamp::now();
 
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -173,27 +179,36 @@ impl Store {
             validate_scope_parents(&transaction, &definition.scope)?;
             validate_seat_membership(&transaction, project, definition.target)?;
 
-            let mut occurrence = input.occurrence;
-            if occurrence.disposition == OccurrenceDisposition::Pending
-                && transaction.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM routine_occurrences
-                     WHERE project_id=?1 AND routine_id=?2
-                       AND disposition IN ('pending','running','interrupted'))",
-                    params![project.to_string(), routine.to_string()],
-                    |row| row.get::<_, bool>(0),
-                )?
-            {
-                occurrence.disposition = OccurrenceDisposition::Held {
-                    reason: hull_core::HoldReason::ActiveOccurrence,
-                };
-                occurrence.task = None;
-                occurrence.wake = None;
-            }
-            let creates_work = occurrence.disposition == OccurrenceDisposition::Pending;
-            let task = occurrence.task;
-            let wake = occurrence.wake;
-            if creates_work {
-                let (Some(task), Some(wake)) = (task, wake) else {
+            // A run that is still active keeps this time from starting a second one.
+            let occurrence = match input.occurrence {
+                Some(occurrence)
+                    if !transaction.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM routine_occurrences
+                         WHERE project_id=?1 AND routine_id=?2
+                           AND disposition IN ('pending','running','interrupted'))",
+                        params![project.to_string(), routine.to_string()],
+                        |row| row.get::<_, bool>(0),
+                    )? =>
+                {
+                    Some(occurrence)
+                }
+                _ => None,
+            };
+
+            let mut advanced = record.definition;
+            advanced.next_due = input.following_due;
+            validate_routine_definition(&advanced)?;
+            transaction.execute(
+                "UPDATE routines SET definition_json=?2,updated_at=?3 WHERE routine_id=?1",
+                params![
+                    routine.to_string(),
+                    serde_json::to_string(&advanced)?,
+                    timestamp_text(now),
+                ],
+            )?;
+
+            if let Some(occurrence) = &occurrence {
+                let (Some(task), Some(wake)) = (occurrence.task, occurrence.wake) else {
                     return Err(StoreError::Routine(crate::RoutineErrorKind::Invalid));
                 };
                 let identifiers_exist: bool = transaction.query_row(
@@ -206,56 +221,22 @@ impl Store {
                 if identifiers_exist {
                     return Err(StoreError::Command(crate::CommandErrorKind::Conflict("a caller-supplied routine run identifier is already in use")));
                 }
-            } else if occurrence.task.is_some()
-                || occurrence.wake.is_some()
-            {
-                return Err(StoreError::Routine(crate::RoutineErrorKind::Invalid));
-            }
-
-            let mut advanced = record.definition;
-            advanced.next_due = input.following_due;
-            validate_routine_definition(&advanced)?;
-            let project_id = project.to_string();
-            let routine_id = routine.to_string();
-            let created_at = timestamp_text(occurrence.created_at);
-            transaction.execute(
-                "UPDATE routines SET definition_json=?2,updated_at=?3 WHERE routine_id=?1",
-                params![
-                    routine_id,
-                    serde_json::to_string(&advanced)?,
-                    created_at,
-                ],
-            )?;
-
-            let revision = i64::try_from(expected_revision.get())
-                .map_err(|source| StoreError::caused(StoreError::Read(crate::ReadErrorKind::LimitExceeded), source))?;
-            let mut insert_occurrence = transaction.prepare(
-                "INSERT INTO routine_occurrences(project_id,occurrence_id,routine_id,revision,occurrence_key_json,disposition,command_id,occurrence_json,created_at)
-                 VALUES(?1,?2,?3,?4,?5,?6,'scheduled:'||?2,?7,?8)",
-            )?;
-            for row in std::iter::once(&occurrence).chain(&input.history) {
-                insert_occurrence.execute(params![
-                    project_id,
-                    row.id.to_string(),
-                    routine_id,
-                    revision,
-                    serde_json::to_string(&row.key)?,
-                    occurrence_disposition_label(&row.disposition),
-                    serde_json::to_string(row)?,
-                    created_at,
-                ])?;
-            }
-            drop(insert_occurrence);
-
-            if creates_work {
-                let title = routine_task_title(&advanced.work.outcome);
-                persist_routine_work(
-                    &transaction,
-                    project,
-                    &advanced,
-                    &occurrence,
-                    &title,
+                transaction.execute(
+                    "INSERT INTO routine_occurrences(project_id,occurrence_id,routine_id,revision,occurrence_key_json,disposition,command_id,occurrence_json,created_at)
+                     VALUES(?1,?2,?3,?4,?5,'pending','scheduled:'||?2,?6,?7)",
+                    params![
+                        project.to_string(),
+                        occurrence.id.to_string(),
+                        routine.to_string(),
+                        i64::try_from(expected_revision.get())
+                            .map_err(|source| StoreError::caused(StoreError::Read(crate::ReadErrorKind::LimitExceeded), source))?,
+                        serde_json::to_string(&occurrence.key)?,
+                        serde_json::to_string(occurrence)?,
+                        timestamp_text(occurrence.created_at),
+                    ],
                 )?;
+                let title = routine_task_title(&advanced.work.outcome);
+                persist_routine_work(&transaction, project, &advanced, occurrence, &title)?;
             }
             transaction.commit()?;
             Ok(occurrence)

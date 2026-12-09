@@ -7,11 +7,28 @@ Open [product.figcraft](product.figcraft) or [website.figcraft](website.figcraft
 | Product | [Inbox in light mode](previews/inbox-light.png) · [Dark mode](previews/inbox-dark.png) |
 | Project home > Stop team and pods | [Light mode](previews/stop-team-pods-light.png) · [Dark mode](previews/stop-team-pods-dark.png) |
 | Composer > Effort menu | [Light mode](previews/effort-menu-levels-light.png) · [Dark mode](previews/effort-menu-levels-dark.png) |
+| Away is on (floating badge) | [Light mode](previews/away-on-light.png) · [Dark mode](previews/away-on-dark.png) · Narrow: [Light](previews/away-on-narrow-light.png) · [Dark](previews/away-on-narrow-dark.png) |
+| Several attached files | [Light mode](previews/several-attachments-light.png) · [Dark mode](previews/several-attachments-dark.png) · [Narrow, wrapping](previews/several-attachments-narrow.png) |
 | Settings > Tools | [Light mode](previews/settings-tools-light.png) · [Dark mode](previews/settings-tools-dark.png) |
 | Settings > Appearance | [Light mode](previews/settings-appearance-light.png) · [Dark mode](previews/settings-appearance-dark.png) |
 | Settings > Instructions | [Light mode](previews/settings-instructions-light.png) · [Dark mode](previews/settings-instructions-dark.png) |
 | About and updates | [Light mode](previews/about-updates-light.png) · [Dark mode](previews/about-updates-dark.png) · Update failed: [Light](previews/about-update-failed-light.png) · [Dark](previews/about-update-failed-dark.png) |
-| Website | [Desktop](previews/website-desktop.png) · [Mobile](previews/website-mobile.png) |
+| Sidebar footer > Briefing visible | [Light mode](previews/sidebar-footer-briefing-light.png) · [Dark mode](previews/sidebar-footer-briefing-dark.png) |
+| Sidebar footer > Briefing hidden | [Light mode](previews/sidebar-footer-no-briefing-light.png) · [Dark mode](previews/sidebar-footer-no-briefing-dark.png) |
+| About > Update downloading, size known | [Light mode](previews/about-downloading-light.png) · [Dark mode](previews/about-downloading-dark.png) |
+| About > Update downloading, size unknown | [Light mode](previews/about-downloading-unknown-light.png) · [Dark mode](previews/about-downloading-unknown-dark.png) |
+| Project menu > Delete project, active project | [Light mode](previews/project-menu-active-delete-light.png) · [Dark mode](previews/project-menu-active-delete-dark.png) |
+| Project menu > Delete project, archived project | [Light mode](previews/project-menu-archived-delete-light.png) · [Dark mode](previews/project-menu-archived-delete-dark.png) |
+| Project > Delete from Hull confirmation | [Light mode](previews/project-delete-confirm-light.png) · [Dark mode](previews/project-delete-confirm-dark.png) |
+| Composer > Pasted image | [Light mode](previews/composer-pasted-image-light.png) · [Dark mode](previews/composer-pasted-image-dark.png) |
+| Seat chat > Queued message with Take back | [Light mode](previews/seat-queued-take-back-light.png) · [Dark mode](previews/seat-queued-take-back-dark.png) |
+| Seat chat > Message taken back, draft kept | [Light mode](previews/seat-take-back-draft-light.png) · [Dark mode](previews/seat-take-back-draft-dark.png) |
+| Seat chat > Queued message already picked up | [Light mode](previews/seat-queued-picked-up-light.png) · [Dark mode](previews/seat-queued-picked-up-dark.png) |
+| Seat chat > Terminal panel | [Light mode](previews/seat-terminal-panel-light.png) · [Dark mode](previews/seat-terminal-panel-dark.png) |
+| Command palette > Open Terminal in seat folder | [Light mode](previews/palette-open-terminal-light.png) · [Dark mode](previews/palette-open-terminal-dark.png) |
+| Settings > Tools > Add MCP server with OAuth app | [Light mode](previews/mcp-add-server-oauth-light.png) · [Dark mode](previews/mcp-add-server-oauth-dark.png) |
+| Settings > MCP > Row actions (toggle, Test, trash, Sign in) | [Light mode](previews/mcp-row-actions-light.png) · [Dark mode](previews/mcp-row-actions-dark.png) |
+| Website | [Desktop](previews/website-desktop.png) · [Mobile](previews/website-mobile.png) · Changelog: [Desktop](previews/changelog-desktop.png) · [Mobile](previews/changelog-mobile.png) |
 
 ## Edit a branch copy
 

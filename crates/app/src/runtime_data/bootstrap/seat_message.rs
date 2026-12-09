@@ -1,5 +1,6 @@
 use super::{
-    RunProvisionalReceiver, RuntimeProjectData, SeatMessageResult, StartedRun, message_blocks,
+    QueuedSeatMessage, RunProvisionalReceiver, RuntimeProjectData, SeatMessageResult, StartedRun,
+    prompt_commands::message_blocks,
 };
 use hull_core::{Message, MessageId, Role, RunId, ViewError};
 use hull_runtime::{DeliverSeatMessageInput, SeatMessageExecution};
@@ -122,7 +123,7 @@ impl super::RuntimeHostData {
         project_seat: Option<(RuntimeProjectData, hull_core::SeatView)>,
         text: String,
         run: RunId,
-        attachment: Option<hull_core::ContentBlock>,
+        attachments: Vec<hull_core::ContentBlock>,
     ) -> Result<SeatMessageResult, String> {
         match (target.project, project_seat) {
             (Some(project), Some((data, seat)))
@@ -131,14 +132,14 @@ impl super::RuntimeHostData {
                     && seat.project == project
                     && seat.seat == target.seat =>
             {
-                data.send_seat_message(seat, text, run, attachment).await
+                data.send_seat_message(seat, text, run, attachments).await
             }
             (None, None) if target.seat == self.hull_seat_id() => {
                 let text = text.trim().to_owned();
-                if text.is_empty() && attachment.is_none() {
+                if text.is_empty() && attachments.is_empty() {
                     return Err("Write a message for Hull.".to_owned());
                 }
-                if attachment.is_none()
+                if attachments.is_empty()
                     && hull_runtime::commands::parse_clear_command(&text)
                         .map_err(|error| error.to_string())?
                 {
@@ -153,9 +154,7 @@ impl super::RuntimeHostData {
                 } else {
                     message_blocks(None, text)
                 };
-                if let Some(attachment) = attachment {
-                    blocks.push(attachment);
-                }
+                blocks.extend(attachments);
                 self.dispatch_seat_message(DeliverSeatMessageInput {
                     seat: target.seat,
                     message: Message::new(MessageId::new(), Role::User, blocks),
@@ -170,6 +169,16 @@ impl super::RuntimeHostData {
             }
             _ => Err("This chat no longer matches the selected seat.".to_owned()),
         }
+    }
+
+    /// Takes back a message still waiting for its busy seat; false once the seat has read it.
+    pub(crate) async fn take_back_seat_message(&self, run: RunId) -> Result<bool, String> {
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move { runtime.take_back_seat_message(run) })
+            .await
+            .map_err(|_| "Hull stopped before the message could be taken back.".to_owned())?
+            .map_err(|error| error.to_string())
     }
 
     pub(crate) async fn seat_run_state(
@@ -193,11 +202,12 @@ impl super::RuntimeHostData {
         cancellation: tokio_util::sync::CancellationToken,
         guard: impl Send + 'static,
         channels: (
+            oneshot::Sender<()>,
             oneshot::Sender<StartedSeatMessage>,
             oneshot::Sender<SeatMessageCompletion>,
         ),
     ) {
-        let (started_tx, completion_tx) = channels;
+        let (queued_tx, started_tx, completion_tx) = channels;
         let runtime = self.runtime.clone();
         self.executor.spawn(async move {
             let _guard = guard;
@@ -206,11 +216,17 @@ impl super::RuntimeHostData {
                     .send_to_seat_with_cancellation(input, cancellation)
                     .await;
                 let (started_receipt, run_completion, provisional) = match handle {
-                    Ok(handle) => (
-                        handle.admitted,
-                        handle.completion,
-                        RunProvisionalReceiver::PerRun(handle.deltas),
-                    ),
+                    Ok(handle) => {
+                        if handle.queued {
+                            // The sender's caller may have stopped waiting; it then needs no notice.
+                            queued_tx.send(()).ok();
+                        }
+                        (
+                            handle.admitted,
+                            handle.completion,
+                            RunProvisionalReceiver::PerRun(handle.deltas),
+                        )
+                    }
                     Err(error) => {
                         drop(started_tx.send(Err(error)));
                         return Err(hull_runtime::RuntimeError::StoreWorkerFailed);
@@ -259,11 +275,18 @@ impl super::RuntimeHostData {
         if let Some(activity) = &tool_activity {
             activity.expect_skill_install_presenter();
         }
+        let (queued_tx, queued) = oneshot::channel();
         let (started_tx, started) = oneshot::channel::<StartedSeatMessage>();
         let (completion_tx, completion) = oneshot::channel();
-        self.spawn_seat_message_delivery(input, cancellation, guard, (started_tx, completion_tx));
+        self.spawn_seat_message_delivery(
+            input,
+            cancellation,
+            guard,
+            (queued_tx, started_tx, completion_tx),
+        );
         receive_seat_message(
             (project, task, owner, run),
+            queued,
             started,
             completion,
             tool_activity,
@@ -272,17 +295,42 @@ impl super::RuntimeHostData {
     }
 }
 
+/// Returns once the seat has read the message, or as soon as the runtime says the seat is busy
+/// and the message waits for its turn.
 async fn receive_seat_message(
-    expected: (
-        Option<hull_core::ProjectId>,
-        Option<hull_core::TaskId>,
-        hull_core::SeatId,
-        RunId,
-    ),
+    expected: SeatMessageIdentity,
+    mut queued: oneshot::Receiver<()>,
+    started: oneshot::Receiver<StartedSeatMessage>,
+    completion: oneshot::Receiver<SeatMessageCompletion>,
+    tool_activity: Option<hull_runtime::ToolActivitySubscription>,
+) -> Result<SeatMessageResult, String> {
+    let run = expected.3;
+    let mut admission = Box::pin(await_admission(
+        expected,
+        started,
+        completion,
+        tool_activity,
+    ));
+    // A closed `queued` channel means the seat took the message at once.
+    tokio::select! {
+        started = &mut admission => started.map(SeatMessageResult::Started),
+        Ok(()) = &mut queued => Ok(SeatMessageResult::Queued(QueuedSeatMessage { run, admission })),
+    }
+}
+
+type SeatMessageIdentity = (
+    Option<hull_core::ProjectId>,
+    Option<hull_core::TaskId>,
+    hull_core::SeatId,
+    RunId,
+);
+
+async fn await_admission(
+    expected: SeatMessageIdentity,
     mut started: oneshot::Receiver<StartedSeatMessage>,
     mut completion: oneshot::Receiver<SeatMessageCompletion>,
     tool_activity: Option<hull_runtime::ToolActivitySubscription>,
-) -> Result<SeatMessageResult, String> {
+) -> Result<StartedRun, String> {
     const UNCONFIRMED: &str =
         "Couldn't confirm the message. Check the transcript before sending again.";
     // Stop drops a message still waiting for the seat's turn; it never reached the seat.
@@ -298,9 +346,9 @@ async fn receive_seat_message(
     tokio::select! {
         receipt = &mut started => match receipt {
             Ok(Ok((event, provisional))) if event.project == project && event.task == task && event.owner == owner && event.run == run => {
-                Ok(SeatMessageResult::Started(StartedRun {
+                Ok(StartedRun {
                     project, task, owner, run, attempt: event.attempt, tool_activity, provisional, completion,
-                }))
+                })
             }
             Ok(Ok(_)) => Err("Hull stopped before the run could be observed.".to_owned()),
             Ok(Err(error)) => Err(unconfirmed(&error)),
@@ -315,7 +363,7 @@ async fn receive_seat_message(
             };
             let (sender, completion) = oneshot::channel();
             drop(sender.send(result));
-            Ok(SeatMessageResult::Started(StartedRun {
+            Ok(StartedRun {
                 project,
                 task,
                 owner,
@@ -324,7 +372,7 @@ async fn receive_seat_message(
                 tool_activity,
                 provisional,
                 completion,
-            }))
+            })
         }
     }
 }
@@ -341,8 +389,10 @@ mod tests {
         let (completion_tx, completion) = oneshot::channel::<SeatMessageCompletion>();
         drop(started_tx.send(Err(hull_runtime::RuntimeError::RunNotActive)));
         drop(completion_tx.send(Err(hull_runtime::RuntimeError::RunNotActive)));
+        let (_queued_tx, queued) = oneshot::channel();
         let result = receive_seat_message(
             (None, None, hull_core::SeatId::HULL_LEAD, RunId::new()),
+            queued,
             started,
             completion,
             None,

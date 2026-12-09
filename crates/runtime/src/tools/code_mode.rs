@@ -471,7 +471,9 @@ fn run(
 const output = [];
 globalThis.text = value => output.push(typeof value === 'string' ? value : JSON.stringify(value));
 globalThis.tools = new Proxy(Object.create(null), {{
-  get: (_, name) => args => JSON.parse(__tool(String(name), JSON.stringify(args ?? {{}})))
+  get: (_, name) => args => JSON.parse(__tool(String(name), JSON.stringify(args ?? {{}}))),
+  ownKeys: () => ALL_TOOLS,
+  getOwnPropertyDescriptor: (_, name) => ALL_TOOLS.includes(name) ? {{ configurable: true, enumerable: true, value: undefined }} : undefined
 }});"#
         );
         ctx.eval::<(), _>(prelude)

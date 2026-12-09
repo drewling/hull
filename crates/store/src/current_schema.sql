@@ -115,7 +115,7 @@ CREATE TABLE routine_occurrences(
     routine_id TEXT NOT NULL,
     revision INTEGER NOT NULL CHECK(revision > 0),
     occurrence_key_json TEXT NOT NULL,
-    disposition TEXT NOT NULL CHECK(disposition IN ('pending','held','skipped','coalesced','running','interrupted','completed','cancelled','failed')),
+    disposition TEXT NOT NULL CHECK(disposition IN ('pending','running','interrupted','completed','cancelled','failed')),
     command_id TEXT NOT NULL UNIQUE,
     occurrence_json TEXT NOT NULL,
     created_at TEXT NOT NULL,
@@ -189,16 +189,13 @@ CREATE TABLE tasks(
     done_condition TEXT,
     source_revision_json TEXT,
     revision INTEGER NOT NULL DEFAULT 1 CHECK(revision > 0),
-    execution_input_revision INTEGER CHECK(execution_input_revision IS NULL OR execution_input_revision > 0),
-    execution_input_json TEXT,
+    input_json TEXT,
     evidence_json TEXT NOT NULL DEFAULT '[]',
     outcome_revision INTEGER CHECK(outcome_revision IS NULL OR outcome_revision > 0),
     outcome_source_task_id TEXT REFERENCES tasks(id),
     outcome_result TEXT,
     outcome_actor_json TEXT,
     outcome_declared_at TEXT,
-    outcome_evidence_json TEXT,
-    outcome_evidence_index BLOB NOT NULL DEFAULT X'',
     cancellation_source_task_id TEXT REFERENCES tasks(id),
     cancellation_source_run_id TEXT REFERENCES runs(id),
     cancellation_source_attempt INTEGER CHECK(cancellation_source_attempt IS NULL OR cancellation_source_attempt > 0),
@@ -206,17 +203,27 @@ CREATE TABLE tasks(
     cancellation_reason TEXT,
     cancellation_actor_json TEXT,
     cancellation_declared_at TEXT,
-    cancellation_evidence_json TEXT,
-    cancellation_evidence_index BLOB NOT NULL DEFAULT X'',
     -- The seat whose message created this task; its final answer goes back to it.
     requester_seat TEXT,
     FOREIGN KEY(project_id,mission_id) REFERENCES missions(project_id,id),
     FOREIGN KEY(project_id,mission_id,slice_id) REFERENCES slices(project_id,mission_id,id),
     CHECK((outcome IS NULL)=(done_condition IS NULL)),
     CHECK(json_valid(evidence_json)),
-    CHECK((execution_input_revision IS NULL)=(execution_input_json IS NULL)),
-    CHECK((outcome_revision IS NULL AND outcome_source_task_id IS NULL AND outcome_result IS NULL AND outcome_actor_json IS NULL AND outcome_declared_at IS NULL AND outcome_evidence_json IS NULL) OR (outcome_revision IS NOT NULL AND outcome_source_task_id IS NOT NULL AND outcome_result IS NOT NULL AND outcome_actor_json IS NOT NULL AND outcome_declared_at IS NOT NULL AND outcome_evidence_json IS NOT NULL)),
-    CHECK((cancellation_revision IS NULL AND cancellation_source_task_id IS NULL AND cancellation_source_run_id IS NULL AND cancellation_source_attempt IS NULL AND cancellation_reason IS NULL AND cancellation_actor_json IS NULL AND cancellation_declared_at IS NULL AND cancellation_evidence_json IS NULL) OR (cancellation_revision IS NOT NULL AND cancellation_source_task_id IS NOT NULL AND cancellation_source_run_id IS NOT NULL AND cancellation_source_attempt IS NOT NULL AND cancellation_reason IS NOT NULL AND cancellation_actor_json IS NOT NULL AND cancellation_declared_at IS NOT NULL AND cancellation_evidence_json IS NOT NULL))
+    CHECK(outcome IS NULL OR input_json IS NOT NULL),
+    CHECK((outcome_revision IS NULL AND outcome_source_task_id IS NULL AND outcome_result IS NULL AND outcome_actor_json IS NULL AND outcome_declared_at IS NULL ) OR (outcome_revision IS NOT NULL AND outcome_source_task_id IS NOT NULL AND outcome_result IS NOT NULL AND outcome_actor_json IS NOT NULL AND outcome_declared_at IS NOT NULL )),
+    CHECK((cancellation_revision IS NULL AND cancellation_source_task_id IS NULL AND cancellation_source_run_id IS NULL AND cancellation_source_attempt IS NULL AND cancellation_reason IS NULL AND cancellation_actor_json IS NULL AND cancellation_declared_at IS NULL ) OR (cancellation_revision IS NOT NULL AND cancellation_source_task_id IS NOT NULL AND cancellation_source_run_id IS NOT NULL AND cancellation_source_attempt IS NOT NULL AND cancellation_reason IS NOT NULL AND cancellation_actor_json IS NOT NULL AND cancellation_declared_at IS NOT NULL ))
+);
+CREATE TABLE task_outcome_evidence(
+    task_id TEXT NOT NULL REFERENCES tasks(id),
+    kind TEXT NOT NULL CHECK(kind IN ('completion','cancellation')),
+    ordinal INTEGER NOT NULL CHECK(ordinal >= 0),
+    artifact_json TEXT NOT NULL CHECK(json_valid(artifact_json)),
+    PRIMARY KEY(task_id,kind,ordinal)
+) WITHOUT ROWID;
+CREATE TABLE run_final_replies(
+    run_id TEXT PRIMARY KEY REFERENCES runs(id),
+    message_id TEXT NOT NULL,
+    text TEXT NOT NULL CHECK(trim(text) <> '')
 );
 CREATE TABLE transcripts(
     id INTEGER PRIMARY KEY,

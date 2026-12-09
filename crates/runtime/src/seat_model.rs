@@ -1,4 +1,3 @@
-use crate::team_definition_file::ProjectTeamDefinitionWritePolicy;
 use crate::{HostProviderRouteSettings, RouteRegistry, Runtime, RuntimeError};
 use hull_core::{ProjectId, SeatId, SeatModelRoute, SeatModelSelection};
 use hull_providers::{FailureKind, ModelListCompleteness, ProviderError, RouteId};
@@ -102,15 +101,6 @@ pub struct SeatModelSelectionView {
     /// The exact route-settings snapshot used to resolve `current_route`.
     pub route_settings: Option<HostProviderRouteSettings>,
     pub current_route: SeatModelRouteStatus,
-}
-
-/// A catalog candidate offered for a seat.
-#[derive(Clone, Debug)]
-pub struct CatalogModelRequest {
-    pub project: Option<ProjectId>,
-    pub seat: SeatId,
-    pub source_route: RouteId,
-    pub model: String,
 }
 
 /// Hull's static model catalog for a provider; this is not account entitlement information.
@@ -283,30 +273,6 @@ impl Runtime {
         Ok(models)
     }
 
-    /// Creates or reuses the catalog route, refreshes configuration, and saves the seat selection.
-    /// A failed selection can leave an unused route, but never automatically repeats a turn.
-    ///
-    /// # Errors
-    /// Returns an error if the base route is unavailable or selection fails.
-    pub async fn request_catalog_model_change(
-        &self,
-        data_dir: &std::path::Path,
-        request: CatalogModelRequest,
-    ) -> Result<SeatModelSelection, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        let route = self
-            .ensure_catalog_route_admitted(data_dir, request.source_route, request.model, None)
-            .await?;
-        self.request_seat_model_change_admitted(
-            request.project,
-            request.seat,
-            SeatModelRoute {
-                route_id: route.as_str().to_owned(),
-            },
-        )
-        .await
-    }
-
     /// Finds or adds the route for `model` on `source_route`'s credentials and reloads routes.
     pub(crate) async fn ensure_catalog_route_admitted(
         &self,
@@ -420,7 +386,6 @@ impl Runtime {
                     project_id,
                     Some(project_id),
                     None,
-                    ProjectTeamDefinitionWritePolicy::RollbackOnFailure,
                     move |store| store.set_seat_model(Some(project_id), seat, target),
                 )
                 .await

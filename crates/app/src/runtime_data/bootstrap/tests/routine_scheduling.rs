@@ -56,6 +56,10 @@ impl RoutineProofFixture {
                 .create_seat(project, target, "Support triage".into(), "worker".into())
                 .await
                 .expect("requested routine seat");
+            runtime
+                .register_host_project_context(&root, project)
+                .await
+                .expect("project opens");
         });
         let lead = executor
             .block_on(runtime.ensure_default_project_lead(project))
@@ -64,12 +68,7 @@ impl RoutineProofFixture {
             .seat
             .expect("lead seat");
         let data = RuntimeProjectData {
-            host: RuntimeHostData::for_test(
-                runtime.clone(),
-                executor.handle().clone(),
-                project,
-                settings,
-            ),
+            host: RuntimeHostData::for_test(runtime.clone(), executor.handle().clone(), settings),
             project,
             project_name: "Routine proof".into(),
         };
@@ -170,7 +169,8 @@ async fn prepare_due_wake(fixture: &RoutineProofFixture, routine: RoutineId) -> 
         .runtime
         .admit_scheduled_occurrence(fixture.project, candidate)
         .await
-        .expect("admit due one-off occurrence");
+        .expect("admit due one-off occurrence")
+        .expect("due one-off starts a run");
     assert_eq!(occurrence.routine, routine);
     let task = occurrence.task.expect("scheduled occurrence has task");
     let wake_id = occurrence.wake.expect("scheduled occurrence has wake");
@@ -270,7 +270,7 @@ fn lead_one_off_routine_runs_through_the_app_scheduler_once() {
                 Some(fixture.target),
                 Some(fixture.lead),
                 submitted_run,
-                None,
+                Vec::new(),
             )
             .await
             .expect("routine intent reaches current project lead");

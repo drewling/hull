@@ -1,6 +1,6 @@
 use super::{
-    ArtifactRef, ProjectId, RUN_COLUMNS, RunId, RunRecord, SeatId, Store, StoreError,
-    TranscriptRecord, parse_id, parse_run, raw_run, validate_project_seat,
+    ProjectId, RUN_COLUMNS, RunId, RunRecord, SeatId, Store, StoreError, TranscriptRecord,
+    parse_id, parse_run, raw_run, validate_project_seat,
 };
 use hull_core::{Message, MessageId, TaskId};
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
@@ -11,9 +11,9 @@ mod tests;
 
 const MAX_CHAT_HISTORY_PROJECTION_MESSAGES: i64 = 1_024;
 
-/// One chat task's authored input (absent once the context start moved past it) and the
+/// One chat task's saved input messages (absent once the context start moved past it) and the
 /// transcript messages that are still in context.
-pub type ChatHistory = (Option<ArtifactRef>, Vec<TranscriptRecord>);
+pub type ChatHistory = (Option<Vec<Message>>, Vec<TranscriptRecord>);
 
 impl Store {
     /// Moves the seat's context start past every run written so far, so history loads only what
@@ -235,7 +235,7 @@ fn capture_chat_history(
     let start = context_start(transaction, seat)?;
     let transcript_start = start.max(0);
     let mut statement = transaction.prepare(
-        "SELECT r.id,t.id,t.execution_input_json,
+        "SELECT r.id,t.id,t.input_json,
                 EXISTS(SELECT 1 FROM transcripts prior WHERE prior.run_id=r.id AND prior.id<?3)
            FROM runs r
            JOIN tasks t ON t.id=r.task_id
@@ -380,12 +380,12 @@ fn capture_chat_history_suffix(
 fn decode_chat_history(rows: Vec<RawChatHistory>) -> Result<Vec<ChatHistory>, StoreError> {
     let mut history = Vec::new();
     let mut seen_tasks = HashSet::<TaskId>::new();
-    for (run_id, task_id, artifact_json, before_start, raw_transcripts) in rows {
+    for (run_id, task_id, input_json, before_start, raw_transcripts) in rows {
         let task = parse_id::<TaskId>(&task_id)?;
         let run = parse_id(&run_id)?;
         let transcripts = decode_chat_history_transcripts(run, raw_transcripts)?;
         let input = if seen_tasks.insert(task) && !before_start {
-            artifact_json
+            input_json
                 .as_deref()
                 .map(serde_json::from_str)
                 .transpose()?

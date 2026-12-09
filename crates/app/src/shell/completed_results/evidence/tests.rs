@@ -87,17 +87,6 @@ async fn completed_result_links_open_safely_and_evidence_retries_reject_stale_ou
             .create_seat(project, seat, "Reviewer".into(), "worker".into())
             .await
             .unwrap();
-        runtime
-            .create_work(hull_core::CreateWorkInput {
-                task,
-                scope,
-                title: "Review".into(),
-                outcome: "Done".into(),
-                done_condition: "Done".into(),
-                owner: seat,
-            })
-            .await
-            .unwrap();
         let messages = vec![Message::new(
             MessageId::new(),
             Role::User,
@@ -105,12 +94,14 @@ async fn completed_result_links_open_safely_and_evidence_retries_reject_stale_ou
                 text: "Record the review".into(),
             }],
         )];
-        let input = runtime
-            .write_work_execution_input_artifact(project, task, messages.clone())
-            .await
-            .unwrap();
         runtime
-            .set_work_execution_input(project, task, 0, input)
+            .create_work(hull_core::CreateWorkInput {
+                task,
+                scope,
+                title: "Review".into(),
+                outcome: "Done".into(),
+                done_condition: "Done".into(),
+                owner: seat, input: messages.clone(), })
             .await
             .unwrap();
         runtime

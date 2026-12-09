@@ -103,17 +103,15 @@ async fn transcript_keeps_recorded_hook_warnings_across_runs(test_cx: &mut gpui:
                 }],
             );
             runtime
-                .create_work_with_message(
-                    CreateWorkInput {
-                        task,
-                        scope,
-                        title: "Check hooks".into(),
-                        outcome: "Record the warnings".into(),
-                        done_condition: "Warnings are in the transcript".into(),
-                        owner: seat,
-                    },
-                    message.clone(),
-                )
+                .create_work(CreateWorkInput {
+                    task,
+                    scope,
+                    title: "Check hooks".into(),
+                    outcome: "Record the warnings".into(),
+                    done_condition: "Warnings are in the transcript".into(),
+                    owner: seat,
+                    input: vec![message.clone()],
+                })
                 .await
                 .unwrap();
             runtime

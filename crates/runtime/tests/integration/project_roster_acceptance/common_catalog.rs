@@ -424,8 +424,8 @@ fn assert_catalog_and_results(
         assert_eq!(project_result, schema(32, "project.read_task_result"));
         assert!(host_result["required"].as_array().unwrap().contains(&serde_json::json!("project_id")));
         assert!(project_result["properties"].get("project_id").is_none());
-        assert_eq!(host_result["properties"]["cursor"]["oneOf"][0]["properties"]["version"]["enum"], serde_json::json!([4]));
-        assert_eq!(project_result["properties"]["cursor"]["oneOf"][0]["properties"]["version"]["enum"], serde_json::json!([3]));
+        assert_eq!(host_result["properties"]["cursor"]["type"], "string");
+        assert_eq!(host_result["properties"]["cursor"], project_result["properties"]["cursor"]);
         for index in [1, 17, 33] {
             assert!(requests[index].messages.iter().flat_map(Message::content).any(|block| matches!(block,
                 ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Success { content }
@@ -468,9 +468,7 @@ fn assert_catalog_and_results(
                     if content.iter().any(|block| matches!(block, ContentBlock::Text { text }
                         if serde_json::from_str::<serde_json::Value>(text).ok()
                             .and_then(|page| page["output"].as_str().map(str::to_owned))
-                            .and_then(|output| output.strip_prefix("[stdout] ")
-                                .map(str::trim)
-                                .and_then(|path| std::path::Path::new(path).canonicalize().ok()))
+                            .and_then(|output| std::path::Path::new(output.trim()).canonicalize().ok())
                             .is_some_and(|path| path == target_root.canonicalize().unwrap())))))));
         }
         for index in [15, 31, 47] {

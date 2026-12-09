@@ -6,6 +6,20 @@ use hull_core::{
 use hull_store::{GenerateAdmissionOptions, NewRun, PendingMessage};
 use std::sync::{Arc, Barrier};
 
+fn framed(store: &Store, pending: &PendingMessage) -> Message {
+    let (sender, label) = store
+        .message_sender_label(pending.work.map(|(project, _)| project), pending.from_seat)
+        .unwrap();
+    Message::new(
+        pending.id,
+        Role::User,
+        vec![ContentBlock::Text {
+            text: format!("Message from {sender}:\n\n{}", pending.text),
+        }],
+    )
+    .with_sender_label(label)
+}
+
 #[test]
 #[expect(
     clippy::too_many_lines,
@@ -40,10 +54,10 @@ fn pending_message_is_consumed_with_run_admission_and_cannot_be_replayed_after_r
         outcome: "do work once".into(),
         done_condition: "Done".into(),
         owner,
+        // The task starts from the framed message the Store derives from the pending message.
+        input: vec![framed(&store, &pending)],
     };
-    store
-        .insert_pending_message(&pending, Some(&work), None)
-        .unwrap();
+    store.insert_pending_message(&pending, Some(&work)).unwrap();
     let initial = Message::new(
         pending.id,
         Role::User,
@@ -253,7 +267,7 @@ fn host_pending_message_is_consumed_only_by_its_host_run() {
         display_text: Some("Away: reviewing a question from Sender in Source.".into()),
         created_at: Timestamp::now(),
     };
-    store.insert_pending_message(&pending, None, None).unwrap();
+    store.insert_pending_message(&pending, None).unwrap();
     drop(store);
     let store = open_store(&directory);
     assert_eq!(store.pending_messages(None).unwrap(), vec![pending.clone()]);

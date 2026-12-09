@@ -27,9 +27,9 @@ impl Runtime {
     pub(crate) async fn write_project_file<R>(
         &self,
         target: ProjectMutationTarget,
+        seat: SeatId,
         expected_hash: Option<ContentHash>,
         after: Option<R>,
-        claim_owner: Option<SeatId>,
         cancellation: CancellationToken,
     ) -> Result<Option<ProjectMutationWriteResult>, ProjectMutationWriteError>
     where
@@ -52,9 +52,7 @@ impl Runtime {
                         hull_providers::ProviderError::Cancelled,
                     ));
                 }
-                if let Some(owner) = claim_owner
-                    && let Some(holder) = runtime.other_file_claim_holder(&identity, owner)
-                {
+                if let Some(holder) = runtime.file_claim_holder(&identity, seat) {
                     return Ok(InstallResult::Claimed(holder));
                 }
                 #[cfg(windows)]
@@ -62,8 +60,8 @@ impl Runtime {
                     atomic_replace_project_file_for_edit(&target, expected_hash.as_ref(), after);
                 #[cfg(not(windows))]
                 let installed = atomic_replace_project_file(&target, expected_hash.as_ref(), after);
-                if let (Some(owner), Ok(Some(new_hash))) = (claim_owner, &installed) {
-                    runtime.record_file_saved(&identity, owner, Some(new_hash.clone()));
+                if let Ok(Some(new_hash)) = &installed {
+                    runtime.record_file_saved(&identity, seat, Some(new_hash.clone()));
                 }
                 Ok(InstallResult::Written(installed))
             })

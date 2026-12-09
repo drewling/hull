@@ -1,6 +1,6 @@
 use super::{
-    ArtifactRef, Deserialize, OptionalExtension, ProjectId, RunId, SeatId, Serialize, Store,
-    StoreError, TaskId, Timestamp, Transaction, TransactionBehavior, params, parse_id,
+    Deserialize, OptionalExtension, ProjectId, RunId, SeatId, Serialize, Store, StoreError, TaskId,
+    Timestamp, Transaction, TransactionBehavior, params, parse_id,
 };
 use hull_core::{
     ExecutionState, LastActivity, SeatAttention, SeatTaskSummary, SeatView, SeatViewSnapshot,
@@ -11,6 +11,7 @@ use hull_core::{
 pub(crate) mod active_work;
 mod queries;
 mod run_queries;
+pub(crate) use run_queries::capture_final_reply;
 pub use run_queries::{TaskResultCursor, TaskResultPage, TaskResultPageRequest};
 mod start;
 mod transcript_fragments;
@@ -19,12 +20,12 @@ mod transcript_fragments;
 ///
 /// Store returns these in durable run insertion order, oldest first, so Runtime can attach a
 /// task's original prompt to its earliest run before presenting the list newest first.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SeatTranscriptRunSource {
     pub run: RunId,
     pub state: super::RunState,
     pub task: Option<TaskId>,
-    pub input: Option<ArtifactRef>,
+    pub input: Option<Vec<hull_core::Message>>,
 }
 
 const MAX_SEAT_VIEW_LIMIT: usize = 500;

@@ -141,7 +141,7 @@ impl Runtime {
         expected_revision: Option<String>,
     ) -> Result<(), RuntimeError> {
         self.update_host_mcp(move |registry| {
-            if name.trim() != name || !crate::host_mcp_import::valid_import_name(&name) {
+            if name.trim() != name || !crate::project_mcp_config::valid_server_name(&name) {
                 return Err(RuntimeError::InvalidToolRegistration);
             }
             let mut changes = HostMcpChanges::new();
@@ -177,15 +177,15 @@ impl Runtime {
         let runtime = self.clone();
         tokio::spawn(async move {
             let _operation = operation;
-            let endpoint = runtime
-                .read_mcp_registry(directory.clone())
-                .await?
+            let registry = runtime.read_mcp_registry(directory.clone()).await?;
+            let (endpoint, client) = registry
                 .get(&name)
-                .and_then(|server| server.get("url")?.as_str().map(str::to_owned))
+                .and_then(sign_in_target)
                 .ok_or(RuntimeError::McpRegistryChanged)?;
             hull_mcp::sign_in(
                 &endpoint,
                 &crate::host_mcp_lifecycle::auth_directory(&directory),
+                client,
                 crate::auth::launch_browser,
             )
             .await
@@ -397,6 +397,8 @@ fn summarize(
             endpoint: present("url"),
             env: present("env"),
             headers: present("headers"),
+            client_id: present("client_id"),
+            client_secret: present("client_secret"),
         },
     })
 }
@@ -406,6 +408,16 @@ fn is_builtin(name: &str, saved: &Registry) -> bool {
         && saved
             .get(name)
             .is_none_or(|server| server.get("command").is_none() && server.get("url").is_none())
+}
+
+/// The URL to sign in to and the OAuth client saved on the server entry, if any.
+fn sign_in_target(server: &Value) -> Option<(String, Option<hull_mcp::OAuthClient>)> {
+    let text = |key: &str| server.get(key)?.as_str().map(str::to_owned);
+    let client = text("client_id").map(|id| hull_mcp::OAuthClient {
+        id,
+        secret: text("client_secret"),
+    });
+    Some((text("url")?, client))
 }
 
 fn edited_server(
@@ -430,6 +442,8 @@ fn edited_server(
     apply_field(&mut fields, "url", edit.endpoint)?;
     apply_field(&mut fields, "env", edit.env)?;
     apply_field(&mut fields, "headers", edit.headers)?;
+    apply_field(&mut fields, "client_id", edit.client_id)?;
+    apply_field(&mut fields, "client_secret", edit.client_secret)?;
     let server = Value::Object(fields);
     if !validate_host_mcp_import(name, &server) {
         return Err(RuntimeError::InvalidToolRegistration);
@@ -455,4 +469,28 @@ fn apply_field<T: Serialize>(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sign_in_uses_the_client_saved_on_the_server_entry() {
+        let entry = serde_json::json!({
+            "type": "http", "url": "https://mcp.example/drive",
+            "client_id": "id-1", "client_secret": "secret-1"
+        });
+        let (endpoint, client) = sign_in_target(&entry).unwrap();
+        let client = client.unwrap();
+        assert_eq!(endpoint, "https://mcp.example/drive");
+        assert_eq!(
+            (client.id.as_str(), client.secret.as_deref()),
+            ("id-1", Some("secret-1"))
+        );
+
+        let plain = serde_json::json!({"type": "http", "url": "https://mcp.example/drive"});
+        assert!(sign_in_target(&plain).unwrap().1.is_none());
+        assert!(sign_in_target(&serde_json::json!({"command": "x"})).is_none());
+    }
 }

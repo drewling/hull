@@ -263,11 +263,9 @@ pub enum RuntimeError {
     InvalidProjectRoot,
     #[error("Project folder changed or is unavailable. Reopen it before trying again.")]
     ProjectRootChanged,
-    #[error("the project team file could not be synchronized; check the Project Home notice")]
-    ProjectTeamDefinitionSyncFailed,
     #[error("command is not a project-list mutation")]
     InvalidProjectCommand,
-    #[error("task execution input artifact is invalid or unsupported")]
+    #[error("task input is missing or does not match its message")]
     InvalidWorkExecutionInput,
     #[error("user-model rewrite has no eligible evidence or another rewrite is already active")]
     UserModelRewriteUnavailable,

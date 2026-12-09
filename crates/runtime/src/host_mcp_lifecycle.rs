@@ -160,19 +160,9 @@ impl Runtime {
         sessions: &mut Vec<Arc<McpSession>>,
         failures: &mut Vec<McpServerFailure>,
     ) {
-        let mut host_schemas = crate::tools::host::tool_schemas();
-        host_schemas.extend(
-            crate::tools::project_scoped_tool_registrations(hull_core::ProjectId::new())
-                .into_iter()
-                .map(|tool| tool.schema().clone()),
-        );
         for entry in connected {
             let collision = entry.catalog.tools.iter().any(|schema| {
-                host_schemas.iter().any(|host| host.name == schema.name)
-                    || matches!(
-                        schema.name.as_str(),
-                        "github_skill_install" | "project.ask_user" | "todo"
-                    )
+                crate::tools::reserved_tool_name(&schema.name)
                     || tools.contains_key(&schema.name)
                     || self
                         .inner

@@ -1,13 +1,13 @@
 use base64::Engine as _;
 
 use super::{
-    BTreeMap, BTreeSet, ContentBlock, ProviderError, ProviderRequest, Role, Value, json,
-    tool_result_images, tool_result_text, wire_tool_name, wire_tool_names,
+    BTreeMap, BTreeSet, ContentBlock, ProviderError, ProviderRequest, Role, Value, WireToolNames,
+    json, tool_description, tool_parameters, tool_result_images, tool_result_text,
 };
 
 pub(super) fn request_body(request: &ProviderRequest, siwc: bool) -> Result<Value, ProviderError> {
-    wire_tool_names(request.tools())?;
-    let input = request_input(request, siwc)?;
+    let names = WireToolNames::new(request.tools())?;
+    let input = request_input(request, siwc, &names)?;
     let mut body = json!({
         "model": request.route().model,
         "input": input,
@@ -48,8 +48,9 @@ pub(super) fn request_body(request: &ProviderRequest, siwc: bool) -> Result<Valu
                 .map(|tool| {
                     json!({
                         "type": "function",
-                        "name": wire_tool_name(&tool.name),
-                        "parameters": tool.schema,
+                        "name": names.wire(&tool.name),
+                        "description": tool_description(tool),
+                        "parameters": tool_parameters(tool),
                         "strict": false,
                     })
                 })
@@ -59,7 +60,11 @@ pub(super) fn request_body(request: &ProviderRequest, siwc: bool) -> Result<Valu
     Ok(body)
 }
 
-fn request_input(request: &ProviderRequest, siwc: bool) -> Result<Vec<Value>, ProviderError> {
+fn request_input(
+    request: &ProviderRequest,
+    siwc: bool,
+    names: &WireToolNames,
+) -> Result<Vec<Value>, ProviderError> {
     let mut input = Vec::new();
     let mut call_ids = BTreeMap::new();
     let mut provider_ids = BTreeSet::new();
@@ -116,10 +121,11 @@ fn request_input(request: &ProviderRequest, siwc: bool) -> Result<Vec<Value>, Pr
                     {
                         return Err(ProviderError::InvalidRequest);
                     }
+                    input.extend(call.provider_reasoning().iter().cloned());
                     input.push(json!({
                         "type": "function_call",
                         "call_id": call_id,
-                        "name": wire_tool_name(call.name()),
+                        "name": names.wire(call.name()),
                         "arguments": call.arguments().to_string(),
                     }));
                 }

@@ -8,7 +8,6 @@ crate::ids::revision!(RoutineRevision);
 pub mod decision;
 pub mod occurrence;
 pub mod routine;
-pub mod work_execution;
 
 pub use decision::{
     AnswerOrigin, BlockedWorkContext, BlockedWorkItem, DecisionAnswer, DecisionConstraint,
@@ -17,15 +16,14 @@ pub use decision::{
     DecisionUrgency, DecisionValue, PinnedProposal, ReviewLink,
 };
 pub use occurrence::{
-    HoldReason, NominalRange, NominalScheduledOccurrenceKey, Occurrence, OccurrenceDisposition,
-    OccurrenceError, OccurrenceFailureReason, OccurrenceKey, OccurrenceResolution,
-    OccurrenceResolutionError, OccurrenceTiming, SkipReason,
+    NominalScheduledOccurrenceKey, Occurrence, OccurrenceDisposition, OccurrenceError,
+    OccurrenceFailureReason, OccurrenceKey, OccurrenceResolution, OccurrenceResolutionError,
+    OccurrenceTiming,
 };
 pub use routine::{
     MissedRunPolicy, NextDue, PausedRange, PinnedRoutineWork, Recurrence, RoutineDefinition,
     RoutineError, ValidatedZone,
 };
-pub use work_execution::{WorkExecutionInputPin, WorkExecutionInputV1};
 
 /// A request to create a decision for its owner.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

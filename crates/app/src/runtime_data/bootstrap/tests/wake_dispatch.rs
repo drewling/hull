@@ -1,12 +1,12 @@
 //! The runtime scheduler is the desktop app's only wake dispatcher.
 use crate::runtime_data::bootstrap::test_support::scripted_host_runtime;
 use hull_core::{
-    ArtifactRef, ContentBlock, ContentHash, CreateWorkInput, Message, MessageId, ProjectId,
-    ProjectRelativePath, Role, RunState, Scope, SeatId, TaskId, Timestamp, WakeId,
+    ContentBlock, CreateWorkInput, Message, MessageId, ProjectId, Role, RunState, Scope, SeatId,
+    TaskId, Timestamp, WakeId,
 };
 use hull_runtime::{
     HostProviderRouteSettings, ProjectRecoveryIssue, ProjectRootRecoveryOutcome,
-    ProjectRuntimeContexts, ProviderError, RouteId, Runtime, RuntimeChange, WorkExecutionInputV1,
+    ProjectRuntimeContexts, ProviderError, RouteId, Runtime, RuntimeChange,
     testing::{ScriptedProvider, answered_host_wake, run_starts, scripted_question, text_turn},
 };
 use std::{path::Path, sync::Arc, time::Duration};
@@ -57,35 +57,14 @@ async fn seed_project_wake(
             outcome: "Done".into(),
             done_condition: "Done".into(),
             owner: seat,
+            input: vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "project work".into(),
+                }],
+            )],
         })
-        .await
-        .unwrap();
-    let bytes = serde_json::to_vec(&WorkExecutionInputV1 {
-        version: 1,
-        messages: vec![Message::new(
-            MessageId::new(),
-            Role::User,
-            vec![ContentBlock::Text {
-                text: "project work".into(),
-            }],
-        )],
-    })
-    .unwrap();
-    let path = ProjectRelativePath::new(format!("{project}/work/input.json")).unwrap();
-    let file = data.join("artifacts").join(path.as_str());
-    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-    std::fs::write(file, &bytes).unwrap();
-    runtime
-        .set_work_execution_input(
-            project,
-            task,
-            0,
-            ArtifactRef {
-                path,
-                content_hash: ContentHash::sha256(&bytes),
-                media_type: Some("application/json".into()),
-            },
-        )
         .await
         .unwrap();
     let sql = format!(
@@ -134,16 +113,14 @@ async fn due_wake_in_an_unopened_project_starts_once() {
     runtime.pin_project_roots().await.unwrap();
     let contexts = Arc::new(ProjectRuntimeContexts::new(
         Some(root.path().to_owned()),
-        None,
         runtime.clone(),
-        host_route_settings(),
     ));
-    assert!(contexts.opened().await.is_empty());
+    assert!(!contexts.is_open(project));
 
     runtime.start_routine_scheduler(Some(&contexts)).unwrap();
     wait_until(|| provider.request_count() == 1).await;
 
-    assert_eq!(contexts.opened().await.len(), 1);
+    assert!(contexts.is_open(project));
     wait_until_no_pending(&runtime, project).await;
     contexts.shutdown().await;
     assert_eq!(provider.request_count(), 1, "the wake starts only once");
@@ -165,9 +142,7 @@ async fn project_with_a_moved_folder_stays_paused_until_recovered() {
     std::fs::rename(&project_root, &moved_root).unwrap();
     let contexts = Arc::new(ProjectRuntimeContexts::new(
         Some(root.path().to_owned()),
-        None,
         runtime.clone(),
-        host_route_settings(),
     ));
 
     runtime.start_routine_scheduler(Some(&contexts)).unwrap();
@@ -230,9 +205,7 @@ async fn held_runs_do_not_block_other_wakes_and_quitting_drains_them() {
     runtime.pin_project_roots().await.unwrap();
     let contexts = Arc::new(ProjectRuntimeContexts::new(
         Some(root.path().to_owned()),
-        None,
         runtime.clone(),
-        host_route_settings(),
     ));
     let mut admitted = run_starts(&runtime);
     let mut changes = runtime.subscribe_changes();

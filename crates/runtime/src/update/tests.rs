@@ -294,8 +294,9 @@ async fn a_windows_release_cannot_enter_the_macos_bundle_installer() {
     )
     .unwrap()
     .unwrap();
+    let (progress, _) = tokio::sync::watch::channel(DownloadProgress::default());
     assert!(matches!(
-        download_update(&update).await,
+        download_update(&update, &progress).await,
         Err(UpdateError::UnsupportedPlatform)
     ));
 }

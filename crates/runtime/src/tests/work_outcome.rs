@@ -1,5 +1,6 @@
 use super::*;
 use crate::runtime_error::RuntimeStoreFailure;
+use hull_core::ArtifactRef;
 
 /// Bespoke wrapper: the token count depends on the request and is counted, which
 /// `ScriptedProvider`'s fixed count cannot express. Streaming is delegated.
@@ -174,6 +175,13 @@ async fn completion_fixture(
             outcome: "An attributed recorded result".into(),
             done_condition: "Declare the result".into(),
             owner: seat,
+            input: vec![hull_core::Message::new(
+                hull_core::MessageId::new(),
+                hull_core::Role::User,
+                vec![hull_core::ContentBlock::Text {
+                    text: "Do the requested work.".into(),
+                }],
+            )],
         })
         .await
         .unwrap();
@@ -233,6 +241,13 @@ async fn cancellation_tool_records_work_without_closing_assignment_or_stopping_r
             outcome: "A durable cancellation reason".into(),
             done_condition: "Declare the cancellation".into(),
             owner: seat,
+            input: vec![hull_core::Message::new(
+                hull_core::MessageId::new(),
+                hull_core::Role::User,
+                vec![hull_core::ContentBlock::Text {
+                    text: "Do the requested work.".into(),
+                }],
+            )],
         })
         .await
         .unwrap();
@@ -518,4 +533,88 @@ async fn accept_completed_task(
         Some(accepted_at)
     );
     accepted_at
+}
+
+#[tokio::test]
+async fn a_final_reply_without_a_declared_result_is_not_a_completed_result() {
+    let data = tempfile::tempdir().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![text_turn(
+        "I read the guide and haven't made the change.",
+    )]));
+    let runtime = test_runtime_with(data.path(), provider);
+    let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
+    create_project_and_task(&runtime, project, seat, task).await;
+    generate_command(
+        &runtime,
+        CommandId::new(),
+        RunId::new(),
+        task,
+        Scope::new(project, None, None).unwrap(),
+        seat,
+        MessageId::new(),
+        "make the change",
+        Some(64),
+    )
+    .await
+    .unwrap();
+    let page = runtime
+        .project_completed_work_page(project, 0)
+        .await
+        .unwrap();
+    assert!(page.items.is_empty(), "{:?}", page.items);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_declared_result_appears_while_other_work_is_still_open() {
+    let data = tempfile::tempdir().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "deliver",
+            "project.complete_work",
+            serde_json::json!({"result": "Delivered the report"}),
+        ),
+        text_turn("done"),
+    ]));
+    let project = ProjectId::new();
+    let runtime = test_runtime_with_tools(
+        data.path(),
+        provider,
+        vec![ToolRegistration::project_complete_work(project)],
+    );
+    let (seat, task) = (SeatId::new(), TaskId::new());
+    runtime
+        .create_project(project, "Results".into(), data.path().to_path_buf())
+        .await
+        .unwrap();
+    create_test_seat(&runtime, project, seat).await;
+    for id in [task, TaskId::new()] {
+        runtime
+            .create_task(project, id, "work".into(), seat)
+            .await
+            .unwrap();
+    }
+    generate_command(
+        &runtime,
+        CommandId::new(),
+        RunId::new(),
+        task,
+        Scope::new(project, None, None).unwrap(),
+        seat,
+        MessageId::new(),
+        "deliver the report",
+        Some(64),
+    )
+    .await
+    .unwrap();
+    let page = runtime
+        .project_completed_work_page(project, 0)
+        .await
+        .unwrap();
+    let [item] = page.items.as_slice() else {
+        panic!("expected one card, got {:?}", page.items)
+    };
+    assert_eq!(item.task, task);
+    assert_eq!(item.result_preview.as_deref(), Some("Delivered the report"));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

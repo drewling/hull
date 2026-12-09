@@ -188,7 +188,7 @@ async fn project_rename_is_written_through_before_the_next_roster_read() {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn team_file_write_failure_rolls_back_and_clears_stale_sync_issue() {
+async fn failed_team_file_export_keeps_the_committed_change() {
     use std::os::unix::fs::PermissionsExt;
 
     let directory = tempfile::tempdir().expect("runtime directory");
@@ -205,27 +205,65 @@ async fn team_file_write_failure_rolls_back_and_clears_stale_sync_issue() {
         .await
         .expect("materialize team file");
     let path = root.join(TEAM_DEFINITION_FILE_PATH);
-    let original = fs::read(&path).expect("team file bytes");
     let parent = path.parent().expect("team file directory");
     fs::set_permissions(parent, fs::Permissions::from_mode(0o555))
         .expect("make team file directory read-only");
 
     let result = runtime
-        .rename_project(project, "Unpersisted project".to_owned())
+        .rename_project(project, "Renamed project".to_owned())
         .await;
     fs::set_permissions(parent, fs::Permissions::from_mode(0o755))
         .expect("restore team file directory permissions");
-    assert!(matches!(
-        result,
-        Err(RuntimeError::ProjectTeamDefinitionSyncFailed)
-    ));
-    assert_eq!(fs::read(path).expect("preserved team file"), original);
+    result.expect("the store change commits even when the export fails");
+
     let (roster, issue) = runtime
         .project_roster_with_team_definition_issue(project, 10)
         .await
-        .expect("read project after failed write");
-    assert_eq!(roster.project.name, "Store graph");
+        .expect("read project after failed export");
+    assert_eq!(roster.project.name, "Renamed project");
     assert_eq!(issue, None);
+    let ProjectTeamFileStatus::Found(definition) =
+        read_project_team_file(&bound_root(&root)).status
+    else {
+        panic!("the next open should export the committed change");
+    };
+    assert_eq!(definition.name, "Renamed project");
+    runtime
+        .shutdown(ShutdownMode::Drain)
+        .await
+        .expect("shutdown Runtime");
+}
+
+#[tokio::test]
+async fn hand_edited_team_file_is_kept_until_the_project_opens() {
+    let directory = tempfile::tempdir().expect("runtime directory");
+    let root = directory.path().join("project");
+    fs::create_dir(&root).expect("project root");
+    let runtime = open_runtime(&directory);
+    let project = ProjectId::new();
+    runtime
+        .create_project(project, "Store graph".to_owned(), root.clone())
+        .await
+        .expect("create project");
+    runtime
+        .project_roster(project, 10)
+        .await
+        .expect("materialize team file");
+    write_authored_team_file(&root, project, "Hand edit");
+    let path = root.join(TEAM_DEFINITION_FILE_PATH);
+    let edited = fs::read(&path).expect("hand-edited bytes");
+
+    runtime
+        .rename_project(project, "Committed in the app".to_owned())
+        .await
+        .expect("ordinary change");
+    assert_eq!(fs::read(&path).expect("team file"), edited);
+
+    let (roster, _) = runtime
+        .project_roster_with_team_definition_issue(project, 10)
+        .await
+        .expect("open project");
+    assert_eq!(roster.project.name, "Hand edit");
     runtime
         .shutdown(ShutdownMode::Drain)
         .await

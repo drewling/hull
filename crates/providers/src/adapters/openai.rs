@@ -1,6 +1,8 @@
 use super::{
     AuthError, CredentialSource, OpenAiSiwcSessionManager, Secret,
-    shared::{tool_result_images, tool_result_text, wire_tool_name, wire_tool_names},
+    shared::{
+        WireToolNames, tool_description, tool_parameters, tool_result_images, tool_result_text,
+    },
 };
 use crate::{
     FailureKind, Provider, ProviderError, ProviderFuture, ProviderId, ProviderRequest,
@@ -442,7 +444,7 @@ impl Provider for OpenAiAdapter {
                 return Err(ProviderError::InvalidRequest);
             }
             let client = client?;
-            let tool_names = wire_tool_names(request.tools())?;
+            let tool_names = WireToolNames::new(request.tools())?;
             let credential_ref = request
                 .route()
                 .credential
@@ -452,6 +454,7 @@ impl Provider for OpenAiAdapter {
             let (secret, account) = credentials.resolve_access_token(credential_ref).await?;
             let mut body = request_body(&request, siwc)?;
             body["store"] = json!(false);
+            body["include"] = json!(["reasoning.encrypted_content"]);
             let request = self.responses_request(&client, &secret, account, &body)?;
             let response = super::shared::send_cancellable(request, &cancellation).await?;
             let response = super::shared::checked_response(response, &cancellation, false).await?;

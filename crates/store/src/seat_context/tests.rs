@@ -1,5 +1,5 @@
 use super::*;
-use crate::{AttemptId, ContentHash, CreateTaskWithInput, ProjectRelativePath, RunState};
+use crate::{AttemptId, CreateTaskWithInput, RunState};
 use hull_core::{ContentBlock, Message, MessageId, Role};
 use tempfile::TempDir;
 
@@ -25,12 +25,13 @@ fn source_fixture(completed: bool) -> SourceFixture {
         .create_seat(project, seat, "Worker", "worker")
         .unwrap();
 
-    let input = ArtifactRef {
-        path: ProjectRelativePath::new(format!("{project}/work-execution-inputs/{task}.json"))
-            .unwrap(),
-        content_hash: ContentHash::sha256(b"the authored chat prompt"),
-        media_type: Some("application/json".to_owned()),
-    };
+    let input = vec![Message::new(
+        MessageId::new(),
+        Role::User,
+        vec![ContentBlock::Text {
+            text: "the authored chat prompt".to_owned(),
+        }],
+    )];
     store
         .create_task_with_input(CreateTaskWithInput {
             project,

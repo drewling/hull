@@ -14,12 +14,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 #[cfg(unix)]
 use serde_json::json;
+#[cfg(unix)]
+use std::io::ErrorKind;
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
-#[cfg(unix)]
-use std::io::ErrorKind;
 use tokio::io::{AsyncRead, AsyncReadExt};
 #[cfg(unix)]
 use tokio::{
@@ -113,9 +113,9 @@ async fn request_in_app(
     let (read, mut write) = stream.into_split();
     let io_error = |error: std::io::Error| CliError(format!("talk to the Hull app: {error}"));
     write.write_all(&request).await.map_err(io_error)?;
-    // A waiting or prompting client keeps its side open so the app can see it give up (Ctrl-C).
+    // A prompting client keeps its side open so the app can see it give up (Ctrl-C).
     // Every other request half-closes, and the app finishes it whether or not the client stays.
-    if !waits(args) {
+    if !prompts(args) {
         write.shutdown().await.map_err(io_error)?;
     }
     let mut line = String::new();
@@ -259,11 +259,10 @@ async fn handle(
     }
 }
 
-#[cfg(unix)]
-fn waits(args: &[String]) -> bool {
+fn prompts(args: &[String]) -> bool {
     matches!(
         parse_args(args).map(|parsed| parsed.command),
-        Ok(CliCommand::WorkWait { .. } | CliCommand::Pipe { .. })
+        Ok(CliCommand::Pipe { .. })
     )
 }
 
@@ -296,15 +295,21 @@ async fn respond<R: AsyncRead + Unpin + Send + 'static>(
     let project = runtime
         .ensure_workspace_project(project, "My workspace", request.cwd)
         .await?;
-    contexts.ensure(project).await.map_err(CliError)?;
-    if let Err(error) = runtime.ensure_default_project_lead(project).await {
-        tracing::warn!(%error, "lead team management is unavailable for a CLI request");
+    let local_pipe = matches!(command, CliCommand::Pipe { .. })
+        && request
+            .prompt
+            .as_deref()
+            .is_some_and(|prompt| super::is_help_request(prompt) || super::is_init_request(prompt));
+    if !local_pipe {
+        contexts.ensure(project).await.map_err(CliError)?;
+        if let Err(error) = runtime.ensure_default_project_lead(project).await {
+            tracing::warn!(%error, "lead team management is unavailable for a CLI request");
+        }
     }
-    // A wait or a `hull -p` prompt ends when the client closes its end (Ctrl-C); the prompt's run
-    // is the only thing stopped. Any other request runs to completion.
+    // A `hull -p` prompt ends when the client closes its end (Ctrl-C); the prompt's run is the
+    // only thing stopped. Any other request runs to completion.
     let gone = cancellation.child_token();
-    let ends_with_client = matches!(command, CliCommand::WorkWait { .. })
-        || matches!(command, CliCommand::Pipe { .. });
+    let ends_with_client = matches!(command, CliCommand::Pipe { .. });
     let watcher = ends_with_client.then(|| {
         let gone = gone.clone();
         tokio::spawn(async move {

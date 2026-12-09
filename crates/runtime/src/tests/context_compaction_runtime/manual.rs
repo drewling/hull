@@ -31,29 +31,22 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
         .create_seat(project, seat, "Builder".into(), "assistant".into())
         .await
         .unwrap();
-    let authored_input = runtime
-        .write_task_execution_input_artifact(
-            project,
-            task,
-            vec![
-                Message::new(
-                    MessageId::new(),
-                    Role::System,
-                    vec![ContentBlock::Text {
-                        text: "System context from authored input".into(),
-                    }],
-                ),
-                Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "Authored compact intent".into(),
-                    }],
-                ),
-            ],
-        )
-        .await
-        .unwrap();
+    let authored_input = vec![
+        Message::new(
+            MessageId::new(),
+            Role::System,
+            vec![ContentBlock::Text {
+                text: "System context from authored input".into(),
+            }],
+        ),
+        Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text {
+                text: "Authored compact intent".into(),
+            }],
+        ),
+    ];
     runtime
         .create_task_with_input(
             project,

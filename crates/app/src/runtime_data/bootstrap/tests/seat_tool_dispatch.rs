@@ -63,6 +63,10 @@ async fn different_seats_start_while_a_long_shell_tool_is_running() {
         .create_project(project, "Parallel seat test".into(), project_root.clone())
         .await
         .unwrap();
+    runtime
+        .register_host_project_context(&data_dir, project)
+        .await
+        .unwrap();
     for (seat, name, role) in [(seat_a, "Seat A", "lead"), (seat_b, "Seat B", "worker")] {
         runtime
             .create_seat(project, seat, name.to_owned(), role.to_owned())
@@ -108,13 +112,13 @@ async fn different_seats_start_while_a_long_shell_tool_is_running() {
                 outcome: text.into(),
                 done_condition: "The task completes".into(),
                 owner: seat,
+                input: vec![Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text { text: text.into() }],
+                )],
             },
             explicit_seat: Some(seat),
-            authored_message: Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text { text: text.into() }],
-            ),
             run: RunId::new(),
         }
     };
@@ -313,15 +317,15 @@ fn app_hook_work_plan(project: ProjectId, title: &str, prompt: &str) -> WorkStar
             outcome: "A configured prompt hook controls provider dispatch".into(),
             done_condition: "The applied hook result is visible in the transcript".into(),
             owner: SeatId::new(),
+            input: vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: prompt.into(),
+                }],
+            )],
         },
         explicit_seat: None,
-        authored_message: Message::new(
-            MessageId::new(),
-            Role::User,
-            vec![ContentBlock::Text {
-                text: prompt.into(),
-            }],
-        ),
         run: RunId::new(),
     }
 }

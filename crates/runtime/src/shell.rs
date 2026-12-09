@@ -35,6 +35,9 @@ struct ShellTaskState {
     output_failed: bool,
     pending_output: HashMap<String, Vec<u8>>,
     next_offset: u64,
+    /// Stream of the last bytes written and whether they ended a line, so labels appear only on switches.
+    last_stream: String,
+    at_line_start: bool,
     active_permit: Option<OwnedSemaphorePermit>,
     finished_at: Option<std::time::Instant>,
 }
@@ -124,6 +127,8 @@ impl ShellTasks {
                 output_failed: false,
                 pending_output: HashMap::new(),
                 next_offset: 0,
+                last_stream: "stdout".to_owned(),
+                at_line_start: true,
                 active_permit: None,
                 finished_at: None,
             }),
@@ -477,20 +482,28 @@ fn append_output_bytes(state: &mut ShellTaskState, stream: &str, bytes: &[u8]) {
     if state.output_failed {
         return;
     }
-    let prefix = format!("[{stream}] ");
-    let offset = state.next_offset;
-    let body_offset = offset.saturating_add(prefix.len() as u64);
+    // Stdout is the unlabelled default so JSON and URLs stay intact across reads;
+    // a label marks each switch of stream, starting on a fresh line.
+    let mut chunk = Vec::with_capacity(bytes.len() + stream.len() + 4);
+    if state.last_stream != stream {
+        if !state.at_line_start {
+            chunk.push(b'\n');
+        }
+        chunk.extend_from_slice(format!("[{stream}] ").as_bytes());
+        state.last_stream = stream.to_owned();
+    }
+    chunk.extend_from_slice(bytes);
     if state
         .output
-        .seek(SeekFrom::Start(offset))
-        .and_then(|_| state.output.write_all(prefix.as_bytes()))
-        .and_then(|_| state.output.write_all(bytes))
+        .seek(SeekFrom::Start(state.next_offset))
+        .and_then(|_| state.output.write_all(&chunk))
         .is_err()
     {
         state.output_failed = true;
         return;
     }
-    state.next_offset = body_offset.saturating_add(bytes.len() as u64);
+    state.next_offset = state.next_offset.saturating_add(chunk.len() as u64);
+    state.at_line_start = bytes.ends_with(b"\n");
 }
 
 fn flush_pending_output(state: &mut ShellTaskState) {

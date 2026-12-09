@@ -41,9 +41,8 @@ async fn project_home_retries_missing_and_unavailable_roots_before_recovery() {
         Some(super::super::ProjectRecoveryIssue::MissingRoot)
     );
     assert_eq!(outcome.recovery_issue, None);
-    let opened = data.project_contexts.opened().await;
-    assert_eq!(opened.len(), 1);
-    assert_eq!(opened[0].project, data.project());
+    assert!(data.project_contexts.is_open(data.project()));
+    assert!(!data.project_contexts.is_open(secondary_project));
     assert!(
         data.project_contexts
             .ensure(secondary_project)
@@ -103,7 +102,7 @@ async fn project_home_retries_missing_and_unavailable_roots_before_recovery() {
         .await;
     assert_eq!(reconciled.recovery_issue, None);
     assert_eq!(reconciled.folder_issue, None);
-    assert_eq!(data.project_contexts.opened().await.len(), 2);
+    assert!(data.project_contexts.is_open(secondary_project));
 
     host.shutdown_and_join();
 }

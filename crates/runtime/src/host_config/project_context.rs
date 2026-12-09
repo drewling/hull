@@ -127,6 +127,14 @@ impl Runtime {
         Ok(())
     }
 
+    /// Whether the project's tools and hooks are registered with this Runtime.
+    pub(crate) fn has_project_context(&self, project: ProjectId) -> bool {
+        self.inner
+            .project_host_contexts
+            .read()
+            .is_ok_and(|contexts| contexts.contains_key(&project))
+    }
+
     /// Returns the configured MCP servers that were skipped when this project opened.
     pub fn project_mcp_failures(
         &self,

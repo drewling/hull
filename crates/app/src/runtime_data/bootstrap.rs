@@ -54,7 +54,6 @@ pub const PROJECT_SEAT_LIMIT: usize = 500;
 pub(crate) struct WorkStartPlan {
     pub create: CreateWorkInput,
     pub explicit_seat: Option<SeatId>,
-    pub authored_message: Message,
     pub run: RunId,
 }
 
@@ -104,8 +103,18 @@ pub(crate) struct StartedRun {
     pub completion: oneshot::Receiver<Result<RunState, RuntimeError>>,
 }
 
+/// A message the user sent while its seat was busy. It waits for the seat's current turn and can be
+/// taken back until then.
+pub(crate) struct QueuedSeatMessage {
+    pub run: RunId,
+    /// Resolves when the seat reads the message, or says why it never will.
+    pub admission:
+        std::pin::Pin<Box<dyn std::future::Future<Output = Result<StartedRun, String>> + Send>>,
+}
+
 pub(crate) enum SeatMessageResult {
     Started(StartedRun),
+    Queued(QueuedSeatMessage),
     Compacted,
     Cleared,
 }
@@ -146,7 +155,7 @@ pub(crate) use project_load::ProjectCommandError;
 pub use project_load::{
     ProjectLoadError, ProjectLoadOutcome, ProjectSelection, ProjectSelectionEpoch,
 };
-use prompt_commands::{message_blocks, user_message};
+use prompt_commands::user_message;
 
 impl RuntimeProjectData {
     pub fn project(&self) -> ProjectId {
@@ -302,9 +311,9 @@ impl RuntimeProjectData {
         seat: RuntimeSeatView,
         text: String,
         run: RunId,
-        attachment: Option<hull_core::ContentBlock>,
+        attachments: Vec<hull_core::ContentBlock>,
     ) -> Result<SeatMessageResult, String> {
-        let instruction = if attachment.is_none() && text.trim_start().starts_with('/') {
+        let instruction = if attachments.is_empty() && text.trim_start().starts_with('/') {
             let registry = self.discover_commands().await?;
             let original = text.clone();
             let (result, invalid_invocation) = self
@@ -345,7 +354,7 @@ impl RuntimeProjectData {
         };
         let authored_text = text.trim().to_owned();
         let display_text = instruction.as_ref().map(|_| authored_text.clone());
-        let message = user_message(instruction, authored_text, display_text, attachment);
+        let message = user_message(instruction, authored_text, display_text, attachments);
         self.send_seat_message_with_instruction_inner(seat, text, message, run)
             .await
     }
@@ -356,7 +365,7 @@ impl RuntimeProjectData {
         requested_seat: Option<SeatId>,
         expected_lead: Option<SeatId>,
         run: RunId,
-        attachment: Option<hull_core::ContentBlock>,
+        attachments: Vec<hull_core::ContentBlock>,
     ) -> Result<(SeatId, SeatMessageResult), String> {
         let project = self.project;
         self.project_runtime_context(project).await?;
@@ -454,7 +463,7 @@ impl RuntimeProjectData {
             Some(instruction),
             text.trim().to_owned(),
             Some(display_text),
-            attachment,
+            attachments,
         );
         let result = self
             .send_seat_message_with_instruction_inner(seat, text, message, run)
@@ -498,9 +507,9 @@ impl RuntimeProjectData {
                     outcome: text,
                     done_condition: "The requested work is complete and verified.".to_owned(),
                     owner: seat.seat,
+                    input: vec![authored_message],
                 },
                 explicit_seat: Some(seat.seat),
-                authored_message,
                 run,
             },
             None,
@@ -606,7 +615,12 @@ impl RuntimeProjectData {
         plan: WorkStartPlan,
         seat_ready: Option<oneshot::Sender<()>>,
     ) -> Result<StartedRun, String> {
-        if plan.create.scope.project() != self.project || plan.authored_message.content().is_empty()
+        if plan.create.scope.project() != self.project
+            || plan
+                .create
+                .input
+                .iter()
+                .all(|message| message.content().is_empty())
         {
             return Err(String::from(
                 "The work request is invalid. Review it and try again.",
@@ -654,16 +668,11 @@ impl RuntimeProjectData {
             .ok_or_else(|| String::from("Hull is shutting down. Reopen the project to retry."))?;
         let runtime_for_work = runtime.clone();
         let create = dispatch_plan.create.clone();
-        let message = dispatch_plan.authored_message.clone();
         execute_work_start_operation(
             &self.executor,
             "The work or its request could not be saved. Retry the same request.",
             "Hull stopped before saving this work.",
-            async move {
-                runtime_for_work
-                    .create_work_with_message(create, message)
-                    .await
-            },
+            async move { runtime_for_work.create_work(create).await },
         )
         .await?;
         self.dispatch_start_run(runtime, dispatch_plan, guard).await
@@ -742,7 +751,7 @@ async fn prepare_start_work_run(
             plan.run,
             (plan.create.scope, plan.create.task),
             plan.create.owner,
-            vec![plan.authored_message],
+            plan.create.input,
         )
         .map_err(|_| not_started.to_owned())?;
     let admitted = hull_runtime::confirm_run_admission(admitted, &mut completion)

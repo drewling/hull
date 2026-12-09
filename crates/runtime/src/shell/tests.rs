@@ -188,35 +188,34 @@ fn paged_output_retains_utf8_before_the_old_ring_limit() {
         .read(&handle.id, project, owner, run, 0, MAX_READ_BYTES)
         .unwrap();
     assert!(!view.gap);
-    assert!(view.output.starts_with("[stdout] 🦀"));
+    assert!(view.output.starts_with("🦀"));
     assert!(!view.output.contains('\u{FFFD}'));
     assert!(view.next_offset < handle.output.task.state.lock().unwrap().next_offset);
 }
 
 #[test]
-fn reading_a_page_does_not_move_the_next_append_position() {
+fn stdout_stays_contiguous_across_reads_and_stderr_is_labelled_on_switches() {
     let tasks = ShellTasks::default();
     let project = ProjectId::new();
     let owner = owner();
     let run = RunId::new();
     let handle = start_task(&tasks, project, owner, run);
-    handle.output.append("stdout", b"first");
-
-    let first_page = tasks.read(&handle.id, project, owner, run, 0, 5).unwrap();
-    assert_eq!(first_page.output, "[stdo");
-    assert!(first_page.has_more);
-
-    handle.output.append("stderr", b"second");
-    let remaining = tasks
-        .read(&handle.id, project, owner, run, first_page.next_offset, 128)
+    for piece in [
+        r#"{"url":"https://exa"#,
+        "mple.com/a?b=1&",
+        r#"c=2","n":1}"#,
+    ] {
+        handle.output.append("stdout", piece.as_bytes());
+    }
+    handle.output.append("stderr", b"warn");
+    handle.output.append("stdout", b"\nlater");
+    let view = tasks
+        .read(&handle.id, project, owner, run, 0, MAX_READ_BYTES)
         .unwrap();
-    let expected = "[stdout] first[stderr] second";
-    assert_eq!(
-        format!("{}{}", first_page.output, remaining.output),
-        expected
-    );
-    assert_eq!(remaining.next_offset, expected.len() as u64);
-    assert!(!remaining.has_more);
+    let (json, rest) = view.output.split_once("\n[stderr] ").unwrap();
+    let value: serde_json::Value = serde_json::from_str(json).unwrap();
+    assert_eq!(value["url"], "https://example.com/a?b=1&c=2");
+    assert_eq!(rest, "warn\n[stdout] \nlater");
 }
 
 #[tokio::test]

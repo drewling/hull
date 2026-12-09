@@ -1,7 +1,7 @@
 use super::{Runtime, RuntimeError};
 use crate::{ProvisionalOutput, RunAdmitted, generation_payload};
 use hull_core::{Message, RunId, Scope, SeatId, TaskId};
-use hull_providers::ProviderEffort;
+use hull_providers::{ProviderEffort, RouteId};
 use tokio::sync::{mpsc, oneshot};
 
 struct FinalizationNotification {
@@ -55,7 +55,55 @@ pub async fn confirm_run_admission(
     }
 }
 
+/// One generation on a task: the message the run answers and the route it uses.
+pub struct WorkTurn {
+    pub run: RunId,
+    pub work: (Scope, TaskId),
+    pub owner: SeatId,
+    pub message: Message,
+    /// None follows the seat's saved model selection.
+    pub route: Option<RouteId>,
+    pub effort: Option<ProviderEffort>,
+    pub max_output_tokens: Option<u32>,
+}
+
 impl Runtime {
+    /// Runs one work turn on the seat's saved model selection or on an explicit route.
+    ///
+    /// # Errors
+    /// Returns an error if admission, provider execution, or finalization fails.
+    pub async fn run_work_turn(&self, turn: WorkTurn) -> Result<(), RuntimeError> {
+        let (scope, task) = turn.work;
+        match turn.route {
+            Some(route) => {
+                self.generate(
+                    turn.owner,
+                    crate::SeatMessageExecution {
+                        run: turn.run,
+                        work: Some(turn.work),
+                        route,
+                        max_output_tokens: turn.max_output_tokens,
+                    },
+                    vec![turn.message],
+                    turn.effort,
+                )
+                .await
+            }
+            None => {
+                self.generate_with_seat_model_selection(
+                    turn.run,
+                    task,
+                    scope,
+                    turn.owner,
+                    vec![turn.message],
+                    turn.max_output_tokens,
+                    turn.effort,
+                )
+                .await
+            }
+        }
+    }
+
     /// Generates a fresh turn using the seat's saved route selection, applying any pending target
     /// atomically with Store admission.
     ///

@@ -113,7 +113,7 @@ impl Runtime {
         let entries = self
             .store_call(move |store| store.completed_chat_history(project, seat))
             .await?;
-        self.chat_history_messages(Some(project), entries).await
+        Ok(Self::chat_history_messages(entries))
     }
 
     /// Uses a Store summary projection only when its coverage marker survives Runtime filtering.
@@ -131,7 +131,7 @@ impl Runtime {
         let Some((summary_id, covered_up_to, history)) = candidate else {
             return self.load_completed_chat_history(project, seat).await;
         };
-        let history = self.chat_history_messages(Some(project), history).await?;
+        let history = Self::chat_history_messages(history);
         if summary_projection_resolves(&history, summary_id, covered_up_to) {
             let projected = crate::context_compaction::covered_summary_projection(&history);
             if projected.iter().any(|message| message.id() == summary_id) {
@@ -144,42 +144,24 @@ impl Runtime {
     /// The Hull lead's earlier completed turns, which form one continuous conversation.
     pub(super) async fn load_host_chat_history(&self) -> Result<Vec<Message>, RuntimeError> {
         let entries = self.store_call(|store| store.host_chat_history()).await?;
-        self.chat_history_messages(None, entries).await
+        Ok(Self::chat_history_messages(entries))
     }
 
-    pub(super) async fn chat_history_messages(
-        &self,
-        project: Option<ProjectId>,
-        entries: Vec<ChatHistory>,
-    ) -> Result<Vec<Message>, RuntimeError> {
-        let artifact_root = self.inner.artifact_root.clone();
-        self.blocking_call(move || {
-            let mut history = Vec::new();
-            for (input, transcripts) in entries {
-                if let (Some(input), Some(project)) = (input, project) {
-                    history.extend(
-                        crate::workflows::read_work_execution_input(
-                            &artifact_root,
-                            project,
-                            &input,
-                        )?
-                        .messages,
-                    );
-                }
-                history.extend(transcripts.into_iter().map(|transcript| transcript.message));
-            }
-            Ok(unique_messages_by_id(
-                history
-                    .into_iter()
-                    .filter(|message| {
-                        message.role() != hull_core::Role::System
-                            || message.covered_up_to().is_some()
-                    })
-                    .filter(|message| !crate::prompt_context::is_instruction_warning(message))
-                    .collect(),
-            ))
-        })
-        .await
+    pub(super) fn chat_history_messages(entries: Vec<ChatHistory>) -> Vec<Message> {
+        let mut history = Vec::new();
+        for (input, transcripts) in entries {
+            history.extend(input.into_iter().flatten());
+            history.extend(transcripts.into_iter().map(|transcript| transcript.message));
+        }
+        unique_messages_by_id(
+            history
+                .into_iter()
+                .filter(|message| {
+                    message.role() != hull_core::Role::System || message.covered_up_to().is_some()
+                })
+                .filter(|message| !crate::prompt_context::is_instruction_warning(message))
+                .collect(),
+        )
     }
 
     pub(super) async fn persist_transcript(

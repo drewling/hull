@@ -165,14 +165,6 @@ impl SeatView {
                 .relative()
                 .children(back)
                 .children(hull_actions)
-                .when(self.away, |view| {
-                    view.child(
-                        div()
-                            .px(px(spacing::MD))
-                            .py(px(spacing::XS))
-                            .child(crate::away::status_badge(cx)),
-                    )
-                })
                 .into_any_element();
         };
         self.render_active_header(seat, window, cx)

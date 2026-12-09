@@ -44,8 +44,6 @@ mod project_output_pages;
 mod provider_dispatch;
 pub use project_file_read::open_project_file;
 mod host_mcp_api;
-mod host_mcp_import;
-mod host_mcp_import_management;
 mod host_mcp_lifecycle;
 mod host_mcp_management;
 mod host_mcp_registry;
@@ -53,9 +51,8 @@ mod project_lead;
 mod project_list_dir;
 mod project_mcp_config;
 pub use host_mcp_api::{
-    HostMcpEdit, HostMcpFieldPresence, HostMcpImportAction, HostMcpImportClassification,
-    HostMcpImportDecision, HostMcpImportEntry, HostMcpImportPreview, HostMcpRecordedStatus,
-    HostMcpSummary, HostMcpTestFailure, HostMcpTestResult, HostMcpTransport, McpFieldChange,
+    HostMcpEdit, HostMcpFieldPresence, HostMcpRecordedStatus, HostMcpSummary, HostMcpTestFailure,
+    HostMcpTestResult, HostMcpTransport, McpFieldChange,
 };
 mod project_mutation;
 mod project_root;
@@ -114,7 +111,9 @@ pub use web_search::{WebSearchProvider, save_web_search_key, web_search_key_save
 mod work_evidence_pages;
 mod workflows;
 pub use generation_activation::is_default_seat_system_message;
-pub use generation_commands::{PreparedWorkDelivery, RunAdmissionFailure, confirm_run_admission};
+pub use generation_commands::{
+    PreparedWorkDelivery, RunAdmissionFailure, WorkTurn, confirm_run_admission,
+};
 #[cfg(all(windows, feature = "test-support"))]
 pub use host_config::open_gated_update_host_runtime;
 pub use host_config::{
@@ -126,9 +125,8 @@ pub use host_config::{
 };
 pub use hull_core::{
     AwayBriefing, AwayIntervalId, AwayPolicy, AwayPolicyRevision, CommandId, DecisionHistoryPage,
-    PodId, PresenceMode, ProjectCompletedWorkItem, ProjectTaskTitleCursor, ProjectTaskTitlePage,
-    SeatModelRoute, SeatModelSelection, SetPresenceInput, WorkEvidenceArtifactSelection,
-    WorkExecutionInputPin, WorkExecutionInputV1, WorkOutcomeCursor, WorkOutcomePage,
+    PodId, PresenceMode, ProjectCompletedWorkItem, SeatModelRoute, SeatModelSelection,
+    SetPresenceInput, WorkEvidenceArtifactSelection, WorkOutcomeCursor, WorkOutcomePage,
 };
 pub use hull_providers::ModelListCompleteness;
 pub use hull_store::{DataRootGuard, prepare_data_root};
@@ -144,7 +142,7 @@ pub use project_active_work::{
     ActiveWorkSeatFreshness, ProjectActiveWorkItem, ProjectActiveWorkSnapshot,
 };
 pub use project_contexts::{
-    ProjectRecoveryIssue, ProjectRootRecoveryOutcome, ProjectRuntimeContext, ProjectRuntimeContexts,
+    ProjectRecoveryIssue, ProjectRootRecoveryOutcome, ProjectRuntimeContexts,
 };
 pub use project_definition::{
     ProjectDefinitionError, ProjectFolderImport, ProjectFolderImportError,
@@ -170,8 +168,8 @@ pub use runtime_error::{
 };
 pub use runtime_lifecycle::ShutdownMode;
 pub use seat_model::{
-    CatalogModelRequest, RouteModelDiscovery, RouteModels, SeatModelRouteStatus,
-    SeatModelSelectionView, SeatModelUnavailableReason, catalog_models,
+    RouteModelDiscovery, RouteModels, SeatModelRouteStatus, SeatModelSelectionView,
+    SeatModelUnavailableReason, catalog_models,
 };
 pub use seat_view::{
     DeliverSeatMessageInput, EnsureNativeSeatForStart, RunHandle, SeatMessageExecution,
@@ -212,9 +210,9 @@ use active_run::{ActiveRun, ActiveRunGuard};
 #[cfg(test)]
 use hull_core::Scope;
 use hull_core::{
-    Actor, ArtifactRef, AttemptId, ContentBlock, ContentHash, DecisionId, Message, MessageId,
-    ProjectId, Role, RunContext, RunId, RunState, SeatId, SeatTurnLimit, TaskId, Timestamp,
-    TokenUsage, ToolCall, ToolCallId, ToolOutcome, ToolResult, WakeId,
+    Actor, AttemptId, ContentBlock, ContentHash, DecisionId, Message, MessageId, ProjectId, Role,
+    RunContext, RunId, RunState, SeatId, SeatTurnLimit, TaskId, Timestamp, TokenUsage, ToolCall,
+    ToolCallId, ToolOutcome, ToolResult, WakeId,
 };
 use hull_core::{
     CreateMissionInput, CreatePodInput, CreateSliceInput, ProjectListPage, ProjectMissionSnapshot,
@@ -238,7 +236,7 @@ use tokio_util::sync::CancellationToken;
 use tools::ToolBackend;
 
 const PROVISIONAL_CAPACITY: usize = 128;
-const DEFAULT_SEAT_SYSTEM_PROMPT: &str = "Avoid irreversible harm outside the project and think twice before anything that cannot be undone. For work with several steps, keep a work plan with the todo tool: save it with replace before you start, keep exactly one item in_progress, and mark items completed as you finish them. When asked how Hull works, or when a Hull feature could help, load the hull-app skill.";
+const DEFAULT_SEAT_SYSTEM_PROMPT: &str = "Act on the material you were given first, and after a tool returns keep going until the outcome is verified or a specific decision, permission or missing fact blocks it. When you deliver the requested outcome, or an independently useful part of it, declare it with project.complete_work. Avoid irreversible harm outside the project and think twice before anything that cannot be undone. For work with several steps, keep a work plan with the todo tool: save it with replace before you start, keep exactly one item in_progress, and mark items completed as you finish them. When asked how Hull works, or when a Hull feature could help, load the hull-app skill.";
 
 const MAX_PROJECT_FILE_BYTES: usize = 1_048_576;
 
@@ -471,8 +469,6 @@ impl Runtime {
             .map_err(|_| RuntimeError::StoreWorkerFailed)?
     }
 }
-
-pub(crate) use transcript_artifacts::write_artifact;
 
 #[cfg(test)]
 mod tests;

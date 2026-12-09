@@ -1,9 +1,6 @@
-use super::{
-    AnswerDecisionInput, ArtifactRef, ProjectId, Runtime, RuntimeError, TaskId, workflows,
-};
+use super::{AnswerDecisionInput, ProjectId, Runtime, RuntimeError, TaskId};
 use crate::runtime_error::RuntimeStoreFailure;
-use crate::team_definition_file::ProjectTeamDefinitionWritePolicy;
-use hull_core::SeatId;
+use hull_core::{Message, SeatId};
 use std::{fs, path::PathBuf};
 
 /// Result of applying a project lifecycle change to the displayed state.
@@ -76,7 +73,7 @@ impl Runtime {
         .await
     }
 
-    /// Atomically creates a task and pins its validated execution input.
+    /// Atomically creates a task with the messages its seat starts from.
     ///
     /// # Errors
     /// Returns an error if the input or task cannot be saved.
@@ -86,15 +83,9 @@ impl Runtime {
         task: TaskId,
         title: String,
         owner: SeatId,
-        input: ArtifactRef,
+        input: Vec<Message>,
     ) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        let artifact_root = self.inner.artifact_root.clone();
-        let artifact = input.clone();
-        self.blocking_call(move || {
-            workflows::read_work_execution_input(&artifact_root, project, &artifact)
-        })
-        .await?;
         self.store_change(Some(project), None, move |store| {
             store.create_task_with_input(hull_store::CreateTaskWithInput {
                 project,
@@ -103,30 +94,6 @@ impl Runtime {
                 owner,
                 input,
             })
-        })
-        .await
-    }
-
-    /// Pins a validated execution input to a work item.
-    ///
-    /// # Errors
-    /// Returns an error if the input, project, or work revision is invalid.
-    pub async fn set_work_execution_input(
-        &self,
-        project: ProjectId,
-        task: TaskId,
-        expected_revision: u64,
-        input: ArtifactRef,
-    ) -> Result<(), RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        let artifact_root = self.inner.artifact_root.clone();
-        let artifact = input.clone();
-        self.blocking_call(move || {
-            workflows::read_work_execution_input(&artifact_root, project, &artifact)
-        })
-        .await?;
-        self.store_change(Some(project), None, move |store| {
-            store.set_work_execution_input(project, task, expected_revision, &input)
         })
         .await
     }
@@ -213,13 +180,9 @@ impl Runtime {
         name: String,
     ) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        self.store_change_with_team_definition(
-            project,
-            None,
-            None,
-            ProjectTeamDefinitionWritePolicy::RollbackOnFailure,
-            move |store| store.rename_project(project, &name),
-        )
+        self.store_change_with_team_definition(project, None, None, move |store| {
+            store.rename_project(project, &name)
+        })
         .await
     }
 
@@ -278,6 +241,24 @@ impl Runtime {
         .await
     }
 
+    /// Stops a project's work and permanently removes the project and its history from Hull.
+    /// The project folder on disk is never touched.
+    ///
+    /// # Errors
+    /// Returns an error if work cannot be stopped or the Store cannot remove the project.
+    pub async fn delete_project(&self, project: ProjectId) -> Result<(), RuntimeError> {
+        self.stop_project(project).await?;
+        let _operation = self.begin_public_operation()?;
+        self.store_change(None, None, move |store| store.delete_project(project))
+            .await?;
+        self.inner
+            .project_roots
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&project);
+        Ok(())
+    }
+
     /// Adds a seat to a project.
     ///
     /// # Errors
@@ -290,24 +271,18 @@ impl Runtime {
         role: String,
     ) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        self.store_change_with_team_definition(
-            project,
-            Some(project),
-            None,
-            ProjectTeamDefinitionWritePolicy::KeepStoreChangesOnFailure,
-            move |store| {
-                store.create_seat_configured(hull_core::CreateSeatInput {
-                    project,
-                    seat,
-                    name,
-                    role,
-                    icon: None,
-                    role_prompt: None,
-                    actor: hull_core::Actor::User,
-                    initial_model: None,
-                })
-            },
-        )
+        self.store_change_with_team_definition(project, Some(project), None, move |store| {
+            store.create_seat_configured(hull_core::CreateSeatInput {
+                project,
+                seat,
+                name,
+                role,
+                icon: None,
+                role_prompt: None,
+                actor: hull_core::Actor::User,
+                initial_model: None,
+            })
+        })
         .await
     }
 }

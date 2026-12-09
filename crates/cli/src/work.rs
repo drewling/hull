@@ -9,8 +9,6 @@ use hull_runtime::{
 };
 use serde_json::{Value, json};
 use std::{collections::HashMap, path::Path};
-use tokio::sync::broadcast;
-use tokio_util::sync::CancellationToken;
 
 #[cfg(test)]
 mod tests;
@@ -79,6 +77,13 @@ pub(super) async fn work_create(
     };
     let title = task_title(prompt);
     let task = TaskId::new();
+    let message = Message::new(
+        MessageId::new(),
+        Role::User,
+        vec![ContentBlock::Text {
+            text: prompt.to_owned(),
+        }],
+    );
     runtime
         .create_work(CreateWorkInput {
             task,
@@ -87,6 +92,7 @@ pub(super) async fn work_create(
             outcome: prompt.to_owned(),
             done_condition: "The requested work is complete and verified.".into(),
             owner: seat,
+            input: vec![message.clone()],
         })
         .await?;
     let start_result = if let Some(route) = start_route {
@@ -99,7 +105,7 @@ pub(super) async fn work_create(
                     seat,
                     scope,
                 },
-                prompt,
+                message,
                 route,
                 requested_seat.is_some(),
             ))
@@ -199,6 +205,30 @@ pub(super) async fn work_status(
     } else {
         task_state_name(work.state)
     };
+    let result = if let Some(result) = work.completion.as_ref().filter(|outcome| outcome.current) {
+        Some(result.result.clone())
+    } else if work.state == TaskState::Completed {
+        let prefix = format!("{project}/work-evidence/");
+        let evidence = work.evidence.iter().find_map(|record| {
+            record
+                .artifact
+                .path
+                .as_str()
+                .starts_with(&prefix)
+                .then(|| record.artifact.clone())
+        });
+        match evidence {
+            Some(evidence) => Some(
+                runtime
+                    .work_evidence_artifact_text(project, evidence)
+                    .await?
+                    .1,
+            ),
+            None => None,
+        }
+    } else {
+        None
+    };
     Ok(json!({
         "project": project,
         "task": work.task,
@@ -213,53 +243,9 @@ pub(super) async fn work_status(
         "blocked_reason": work.blocked_reason,
         "evidence": work.evidence,
         "accepted_at": work.accepted_at,
-        "result": work.completion.as_ref().filter(|outcome| outcome.current).map(|outcome| &outcome.result),
+        "result": result,
         "cancel_reason": work.cancellation.as_ref().filter(|record| record.current).map(|record| &record.reason),
     }))
-}
-
-/// Blocks until the work is completed, then returns its status. Failure, cancellation or a block
-/// that needs a person is an error carrying the reason. Cancelling only stops the wait.
-pub(super) async fn work_wait(
-    runtime: &Runtime,
-    default_project: ProjectId,
-    project: Option<&str>,
-    task: &str,
-    cancellation: CancellationToken,
-) -> Result<Value, CliError> {
-    // Subscribe before the first read so a change between read and wait is not missed.
-    let mut changes = runtime.subscribe_changes();
-    loop {
-        let status = work_status(runtime, default_project, project, task).await?;
-        let text = |key: &str| status[key].as_str().unwrap_or("no reason given").to_owned();
-        match (status["status"].as_str(), status["run_status"].as_str()) {
-            (Some("completed"), _) => return Ok(status),
-            (Some("cancelled"), _) => {
-                return Err(CliError(format!(
-                    "work was cancelled: {}",
-                    text("cancel_reason")
-                )));
-            }
-            (Some("blocked"), _) => {
-                return Err(CliError(format!(
-                    "work is blocked: {}",
-                    text("blocked_reason")
-                )));
-            }
-            (_, Some(run @ ("failed" | "interrupted" | "cancelled"))) => {
-                return Err(CliError(format!("the latest run of this work {run}")));
-            }
-            _ => {}
-        }
-        tokio::select! {
-            () = cancellation.cancelled() => return Err(CliError("stopped waiting; the work continues".into())),
-            change = changes.recv() => {
-                if matches!(change, Err(broadcast::error::RecvError::Closed)) {
-                    return Err(CliError("Hull stopped before the work finished".into()));
-                }
-            }
-        }
-    }
 }
 
 pub(super) async fn work_accept(
@@ -322,7 +308,7 @@ struct CreatedWorkContext {
 async fn start_created_work(
     runtime: &Runtime,
     work: CreatedWorkContext,
-    prompt: &str,
+    message: Message,
     route: CliWorkRoute,
     use_seat_model_selection: bool,
 ) -> Result<(RunId, &'static str, &'static str), CliError> {
@@ -332,48 +318,19 @@ async fn start_created_work(
         seat,
         scope,
     } = work;
-    let message = Message::new(
-        MessageId::new(),
-        Role::User,
-        vec![ContentBlock::Text {
-            text: prompt.to_owned(),
-        }],
-    );
-    let input = runtime
-        .write_work_execution_input_artifact(project, task, vec![message.clone()])
-        .await?;
-    runtime
-        .set_work_execution_input(project, task, 0, input)
-        .await?;
     let run = RunId::new();
     let progress = super::seat_send::skill_install_progress(runtime, run)?;
-    let generation = if use_seat_model_selection {
-        runtime
-            .generate_with_seat_model_selection(
-                run,
-                task,
-                scope,
-                seat,
-                vec![message],
-                route.max_output_tokens,
-                route.effort,
-            )
-            .await
-    } else {
-        runtime
-            .generate(
-                seat,
-                hull_runtime::SeatMessageExecution {
-                    run,
-                    work: Some((scope, task)),
-                    route: route.route,
-                    max_output_tokens: route.max_output_tokens,
-                },
-                vec![message],
-                route.effort,
-            )
-            .await
-    };
+    let generation = runtime
+        .run_work_turn(hull_runtime::WorkTurn {
+            run,
+            work: (scope, task),
+            owner: seat,
+            message,
+            route: (!use_seat_model_selection).then_some(route.route),
+            effort: route.effort,
+            max_output_tokens: route.max_output_tokens,
+        })
+        .await;
     progress.abort();
     generation.map_err(|error| {
         CliError(format!(

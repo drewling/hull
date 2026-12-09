@@ -20,12 +20,13 @@ fn first_work(
             outcome: "Ready".into(),
             done_condition: "Instructions read".into(),
             owner: seat,
-        },
-        execution_input: hull_core::ArtifactRef {
-            path: hull_core::ProjectRelativePath::new(format!("{project}/work/{task}/input.json"))
-                .unwrap(),
-            content_hash: hull_core::ContentHash::sha256(b"instructions"),
-            media_type: Some("application/json".into()),
+            input: vec![hull_core::Message::new(
+                hull_core::MessageId::new(),
+                hull_core::Role::User,
+                vec![hull_core::ContentBlock::Text {
+                    text: "Do the requested work.".into(),
+                }],
+            )],
         },
         run,
         owner,
@@ -376,10 +377,10 @@ fn seat_creation_requires_a_live_project_member_run() {
     );
     let live = lead_run_authority(&store, project, worker);
     let work = first_work(project, new_seat, live.run, worker);
-    let mut invalid_artifact = work.clone();
-    invalid_artifact.execution_input.media_type = Some("text/plain".into());
+    let mut empty_input = work.clone();
+    empty_input.work.input.clear();
     assert!(matches!(
-        store.create_seat_for_run(input.clone(), None, &invalid_artifact),
+        store.create_seat_for_run(input.clone(), None, &empty_input),
         Err(StoreError::Work(
             crate::WorkErrorKind::InvalidExecutionInput
         ))
@@ -451,13 +452,13 @@ fn seat_creation_requires_a_live_project_member_run() {
     let pod = create_test_pod(&store, project, worker, "Review");
     store.create_seat_for_run(input, Some(pod), &work).unwrap();
     assert_eq!(
-        store.task_execution_input(project, work.work.task).unwrap(),
-        Some(work.execution_input.clone())
+        store.task_input(project, work.work.task).unwrap(),
+        Some(work.work.input.clone())
     );
     let snapshot = store.work_snapshot(project, work.work.task, 8).unwrap();
     assert_eq!(snapshot.owner, new_seat);
     assert_eq!(snapshot.state, crate::TaskState::Pending);
-    assert_eq!(snapshot.execution_input.as_ref().unwrap().revision, 1);
+    assert_eq!(snapshot.input.as_ref(), Some(&work.work.input));
     assert_eq!(
         store
             .project_roster(project, 10)
@@ -515,7 +516,7 @@ fn seat_creation_requires_a_live_project_member_run() {
     let reopened = Store::open(directory.path().join("team.sqlite3")).unwrap();
     let reopened_snapshot = reopened.work_snapshot(project, work.work.task, 8).unwrap();
     assert_eq!(reopened_snapshot.title, snapshot.title);
-    assert_eq!(reopened_snapshot.execution_input, snapshot.execution_input);
+    assert_eq!(reopened_snapshot.input, snapshot.input);
     assert_eq!(reopened_snapshot.owner, snapshot.owner);
     assert_eq!(reopened_snapshot.state, snapshot.state);
     assert!(

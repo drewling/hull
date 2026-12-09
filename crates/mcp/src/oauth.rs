@@ -7,7 +7,9 @@ use std::{io::Write as _, os::unix::fs::DirBuilderExt as _, path::PathBuf};
 #[cfg(unix)]
 use async_trait::async_trait;
 use hull_core::ContentHash;
-use rmcp::transport::auth::{AuthError, AuthorizationManager, AuthorizationRequest, OAuthState};
+use rmcp::transport::auth::{
+    AuthError, AuthorizationManager, AuthorizationRequest, OAuthClientConfig, OAuthState,
+};
 #[cfg(unix)]
 use rmcp::transport::auth::{CredentialStore, StoredCredentials};
 use tokio::{
@@ -21,6 +23,9 @@ use crate::McpError;
 #[cfg(windows)]
 mod windows;
 
+/// Hull's Client ID Metadata Document, used when the server supports it and no client ID was
+/// supplied. Served from `website/oauth/client.json`.
+const CLIENT_METADATA_URL: &str = "https://drewling.github.io/hull/oauth/client.json";
 const CALLBACK_TIMEOUT: Duration = Duration::from_secs(300);
 const MAX_REQUEST_BYTES: usize = 8 * 1024;
 const MAX_CALLBACK_ATTEMPTS: usize = 5;
@@ -34,6 +39,23 @@ fn credential_leaf_from_hash(hash: &str) -> String {
     format!("{name}.json")
 }
 
+/// An OAuth client registered with the server's authorization server by hand.
+pub struct OAuthClient {
+    pub id: String,
+    /// Only for confidential clients.
+    pub secret: Option<String>,
+}
+
+impl std::fmt::Debug for OAuthClient {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("OAuthClient")
+            .field("id", &self.id)
+            .field("secret", &self.secret.as_ref().map(|_| "[REDACTED]"))
+            .finish()
+    }
+}
+
 /// Tokens for one endpoint, in a private file named by the endpoint's hash so every server
 /// that points at the same URL shares one sign-in.
 #[cfg(unix)]
@@ -45,7 +67,32 @@ impl FileCredentialStore {
         Self(directory.join(credential_leaf_from_hash(&endpoint_hash(endpoint))))
     }
 
+    /// Where a supplied client secret is kept: the token file never holds it, but refreshing a
+    /// confidential client's token needs it again.
+    fn secret_path(&self) -> PathBuf {
+        self.0.with_extension("secret")
+    }
+
+    fn write_secret(&self, secret: &str) -> io::Result<()> {
+        self.write_private(&self.secret_path(), secret.as_bytes())
+    }
+
+    fn read_secret(&self) -> io::Result<Option<String>> {
+        match std::fs::read_to_string(self.secret_path()) {
+            Ok(secret) => Ok(Some(secret)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
     fn write(&self, credentials: &StoredCredentials) -> io::Result<()> {
+        self.write_private(
+            &self.0,
+            &serde_json::to_vec(credentials).map_err(io::Error::other)?,
+        )
+    }
+
+    fn write_private(&self, target: &Path, bytes: &[u8]) -> io::Result<()> {
         let directory = self
             .0
             .parent()
@@ -55,9 +102,9 @@ impl FileCredentialStore {
             .mode(0o700)
             .create(directory)?;
         let mut file = tempfile::NamedTempFile::new_in(directory)?;
-        file.write_all(&serde_json::to_vec(credentials).map_err(io::Error::other)?)?;
+        file.write_all(bytes)?;
         file.as_file().sync_all()?;
-        file.persist(&self.0).map_err(|error| error.error)?;
+        file.persist(target).map_err(|error| error.error)?;
         Ok(())
     }
 
@@ -101,10 +148,14 @@ impl CredentialStore for FileCredentialStore {
     }
 
     async fn clear(&self) -> Result<(), AuthError> {
-        let path = self.0.clone();
-        blocking(move || match std::fs::remove_file(path) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-            _ => Ok(()),
+        let paths = [self.0.clone(), self.secret_path()];
+        blocking(move || {
+            paths
+                .into_iter()
+                .try_for_each(|path| match std::fs::remove_file(path) {
+                    Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+                    _ => Ok(()),
+                })
         })
         .await
     }
@@ -117,7 +168,10 @@ pub(crate) async fn stored_manager(
 ) -> Result<Option<AuthorizationManager>, McpError> {
     let mut manager = manager(endpoint, auth_directory).await?;
     match manager.initialize_from_store().await {
-        Ok(true) => Ok(Some(manager)),
+        Ok(true) => {
+            restore_client_secret(&mut manager, endpoint, auth_directory).await?;
+            Ok(Some(manager))
+        }
         Ok(false) => Ok(None),
         Err(AuthError::AuthorizationRequired | AuthError::TokenRefreshRejected(_)) => {
             Err(McpError::SignInNeeded)
@@ -127,6 +181,56 @@ pub(crate) async fn stored_manager(
             source,
         )),
     }
+}
+
+/// `initialize_from_store` restores only the client ID, so a confidential client gets its secret back.
+#[cfg(unix)]
+async fn restore_client_secret(
+    manager: &mut AuthorizationManager,
+    endpoint: &str,
+    auth_directory: &Path,
+) -> Result<(), McpError> {
+    let failed = |source| {
+        McpError::caused(
+            McpError::Connection("MCP sign-in could not be restored".into()),
+            source,
+        )
+    };
+    let store = FileCredentialStore::new(auth_directory, endpoint);
+    let secret = blocking(move || store.read_secret())
+        .await
+        .map_err(failed)?;
+    if let Some(secret) = secret {
+        let (client_id, _) = manager.get_credentials().await.map_err(failed)?;
+        let mut config = OAuthClientConfig::new(client_id, endpoint);
+        config.client_secret = Some(secret);
+        manager.configure_client(config).map_err(failed)?;
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+async fn restore_client_secret(
+    manager: &mut AuthorizationManager,
+    endpoint: &str,
+    auth_directory: &Path,
+) -> Result<(), McpError> {
+    let failed = |source| {
+        McpError::caused(
+            McpError::Connection("MCP sign-in could not be restored".into()),
+            source,
+        )
+    };
+    let (client_id, _) = manager.get_credentials().await.map_err(failed)?;
+    if let Some(secret) = windows::client_secret(auth_directory, endpoint, &client_id)
+        .await
+        .map_err(failed)?
+    {
+        let mut config = OAuthClientConfig::new(client_id, endpoint);
+        config.client_secret = Some(secret);
+        manager.configure_client(config).map_err(failed)?;
+    }
+    Ok(())
 }
 
 async fn manager(endpoint: &str, auth_directory: &Path) -> Result<AuthorizationManager, McpError> {
@@ -150,6 +254,8 @@ async fn manager(endpoint: &str, auth_directory: &Path) -> Result<AuthorizationM
 
 /// Sign in to `endpoint` in the browser and store the tokens under `auth_directory`.
 /// `open_url` receives the HTTP(S) authorization URL and reports whether a browser launched.
+/// The server is told who Hull is, in order: the supplied `client`, Hull's client ID metadata
+/// document if the authorization server accepts those, then dynamic registration.
 ///
 /// # Errors
 /// Returns [`McpError::SignIn`] when discovery, the browser, the five minute wait or the token
@@ -157,6 +263,7 @@ async fn manager(endpoint: &str, auth_directory: &Path) -> Result<AuthorizationM
 pub async fn sign_in(
     endpoint: &str,
     auth_directory: &Path,
+    client: Option<OAuthClient>,
     open_url: impl FnOnce(&str) -> io::Result<bool> + Send + 'static,
 ) -> Result<(), McpError> {
     let failed = |message: &str| McpError::SignIn(message.into());
@@ -169,7 +276,16 @@ pub async fn sign_in(
         .port();
     let origin = format!("http://127.0.0.1:{port}");
     let mut state = OAuthState::Unauthorized(manager(endpoint, auth_directory).await?);
-    let request = AuthorizationRequest::new(format!("{origin}/callback")).with_client_name("Hull");
+    let mut request = AuthorizationRequest::new(format!("{origin}/callback"))
+        .with_client_name("Hull")
+        .with_client_metadata_url(CLIENT_METADATA_URL);
+    let secret = client.as_ref().and_then(|client| client.secret.clone());
+    if let Some(client) = client {
+        request = request.with_preregistered_client(client.id);
+        if let Some(secret) = &secret {
+            request = request.with_client_secret(secret);
+        }
+    }
     let discovery =
         |source| McpError::caused(failed("MCP server does not support sign-in"), source);
     state
@@ -191,7 +307,41 @@ pub async fn sign_in(
     state
         .handle_callback_url(&format!("{origin}{target}"))
         .await
-        .map_err(|source| McpError::caused(failed("MCP sign-in was rejected"), source))
+        .map_err(|source| McpError::caused(failed("MCP sign-in was rejected"), source))?;
+    #[cfg(windows)]
+    let (authenticated_client_id, _) = state
+        .get_credentials()
+        .await
+        .map_err(|source| McpError::caused(failed("MCP sign-in was rejected"), source))?;
+    #[cfg(unix)]
+    {
+        let store = FileCredentialStore::new(auth_directory, endpoint);
+        blocking(move || match secret {
+            Some(secret) => store.write_secret(&secret),
+            None => std::fs::remove_file(store.secret_path()).or_else(|error| {
+                (error.kind() == io::ErrorKind::NotFound)
+                    .then_some(())
+                    .ok_or(error)
+            }),
+        })
+        .await
+        .map_err(|source| {
+            McpError::caused(
+                failed("MCP sign-in could not save the client secret"),
+                source,
+            )
+        })?;
+    }
+    #[cfg(windows)]
+    windows::set_client_secret(auth_directory, endpoint, &authenticated_client_id, secret)
+        .await
+        .map_err(|source| {
+            McpError::caused(
+                failed("MCP sign-in could not save the client secret"),
+                source,
+            )
+        })?;
+    Ok(())
 }
 
 /// Returns the request target of the first loopback `GET /callback`, answering every request.

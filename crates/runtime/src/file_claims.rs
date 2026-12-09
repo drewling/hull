@@ -8,6 +8,7 @@ use std::{
     path::Path,
     time::{Duration, SystemTime},
 };
+use tokio_util::sync::CancellationToken;
 
 const MAX_SAVED_FILES: usize = 1024;
 
@@ -24,6 +25,20 @@ struct Saved {
 }
 
 impl Runtime {
+    pub(crate) fn file_claim_holder(
+        &self,
+        identity: &ProjectMutationEntryIdentity,
+        seat: SeatId,
+    ) -> Option<SeatId> {
+        self.with_claims(|claims| {
+            claims
+                .held
+                .get(identity)
+                .map(|(holder, _)| *holder)
+                .filter(|holder| *holder != seat)
+        })
+    }
+
     fn with_claims<T>(&self, update: impl FnOnce(&mut FileClaims) -> T) -> T {
         update(
             &mut self
@@ -35,27 +50,25 @@ impl Runtime {
     }
 
     /// Marks the file as being edited by `seat`, or releases it. Returns the other holder on conflict.
-    pub(crate) fn set_file_claim(
+    pub(crate) fn set_file_claim_if_active(
         &self,
         identity: &ProjectMutationEntryIdentity,
         (seat, run): (SeatId, RunId),
         claim: bool,
-    ) -> Result<(), SeatId> {
-        #[cfg(windows)]
-        let _mutation = self
-            .inner
-            .project_mutation_lock
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        cancellation: &CancellationToken,
+    ) -> Result<Option<()>, SeatId> {
         self.with_claims(|claims| match claims.held.get(identity) {
             Some((holder, _)) if *holder != seat => Err(*holder),
             _ => {
+                if cancellation.is_cancelled() {
+                    return Ok(None);
+                }
                 if claim {
                     claims.held.insert(identity.clone(), (seat, run));
                 } else {
                     claims.held.remove(identity);
                 }
-                Ok(())
+                Ok(Some(()))
             }
         })
     }
@@ -106,10 +119,15 @@ impl Runtime {
         seat: SeatId,
     ) -> Option<String> {
         let holder = self.other_file_claim_holder(identity, seat)?;
-        Some(format!(
+        Some(self.file_claim_message(holder).await)
+    }
+
+    /// The refusal message for an already captured file-claim holder.
+    pub(crate) async fn file_claim_message(&self, holder: SeatId) -> String {
+        format!(
             "{} is editing this file",
             self.seat_display_name(holder).await
-        ))
+        )
     }
 
     pub(crate) fn other_file_claim_holder(

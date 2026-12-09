@@ -660,7 +660,7 @@ async fn attachment_only_schedule_stays_selected_on_remount_but_not_new_host(
     });
     data.host_data()
         .composer_attachments()
-        .set(target.project, target.seat, attachment, false);
+        .add(target.project, target.seat, [attachment], false);
     let path = directory.path().join("preferences.json");
     let (first, window) = test_cx.add_window_view(|window, cx| {
         SeatView::new_with_draft_preferences_path(
@@ -723,7 +723,8 @@ async fn attachment_only_schedule_stays_selected_on_remount_but_not_new_host(
             view.data
                 .composer_attachments()
                 .get(target.project, target.seat)
-                .is_some()
+                .len()
+                == 1
         );
         assert!(view.editor.read(cx).value().is_empty());
     });
@@ -754,7 +755,7 @@ async fn attachment_only_schedule_stays_selected_on_remount_but_not_new_host(
             view.data
                 .composer_attachments()
                 .get(target.project, target.seat)
-                .is_none()
+                .is_empty()
         );
         assert!(view.editor.read(cx).value().is_empty());
     });
@@ -770,7 +771,7 @@ async fn attachment_only_schedule_stays_selected_on_remount_but_not_new_host(
     });
     window.update(|window, cx| window.draw(cx).clear(cx));
     let remove = window
-        .debug_bounds("seat-chat.attachment-remove")
+        .debug_bounds("seat-chat.attachment-remove-0")
         .unwrap()
         .center();
     window.simulate_click(remove, gpui::Modifiers::default());
@@ -787,18 +788,18 @@ async fn attachment_only_schedule_stays_selected_on_remount_but_not_new_host(
             .data
             .composer_attachments()
             .get(target.project, target.seat)
-            .is_none()
+            .is_empty()
     }));
     window.update(|window, cx| {
         same_host.update(cx, |view, cx| {
             view.set_project_lead(Some(true), cx);
-            view.data.composer_attachments().set(
+            view.data.composer_attachments().add(
                 target.project,
                 target.seat,
-                Arc::new(crate::runtime_data::PendingAttachment {
+                [Arc::new(crate::runtime_data::PendingAttachment {
                     display_name: "second.txt".to_owned(),
                     contents: crate::runtime_data::AttachmentContent::File(b"second".to_vec()),
-                }),
+                })],
                 false,
             );
             cx.notify();
@@ -817,7 +818,7 @@ async fn attachment_only_schedule_stays_selected_on_remount_but_not_new_host(
     window.simulate_click(schedule_again, gpui::Modifiers::default());
     window.update(|window, cx| window.draw(cx).clear(cx));
     let remove_again = window
-        .debug_bounds("seat-chat.attachment-remove")
+        .debug_bounds("seat-chat.attachment-remove-0")
         .unwrap()
         .center();
     window.simulate_click(remove_again, gpui::Modifiers::default());

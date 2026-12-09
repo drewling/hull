@@ -125,6 +125,8 @@ async fn add(runtime: &Runtime, arguments: Arguments) -> Result<Option<String>, 
         endpoint: set(arguments.url),
         env: non_empty(arguments.env),
         headers: non_empty(arguments.headers),
+        client_id: McpFieldChange::Preserve,
+        client_secret: McpFieldChange::Preserve,
         enabled: arguments.enabled.unwrap_or(true),
     };
     runtime

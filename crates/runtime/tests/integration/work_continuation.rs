@@ -344,6 +344,13 @@ async fn work_outcome_tool_pages_maximum_text_and_evidence_with_run_owner_scope(
             outcome: "Persist the result".into(),
             done_condition: "Record a completion".into(),
             owner: worker,
+            input: vec![hull_core::Message::new(
+                hull_core::MessageId::new(),
+                hull_core::Role::User,
+                vec![hull_core::ContentBlock::Text {
+                    text: "Do the requested work.".into(),
+                }],
+            )],
         })
         .await
         .unwrap();
@@ -493,7 +500,7 @@ async fn work_outcome_tool_pages_maximum_text_and_evidence_with_run_owner_scope(
 }
 
 #[tokio::test]
-async fn project_title_pages_are_authorized_and_do_not_split_utf8() {
+async fn project_task_title_reads_a_long_multibyte_title_in_full_for_its_own_project() {
     let root = tempfile::tempdir().unwrap();
     let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
     let expected = format!("A🧵{}", "title-".repeat(2_500));
@@ -517,24 +524,13 @@ async fn project_title_pages_are_authorized_and_do_not_split_utf8() {
         .await
         .unwrap();
 
-    let first = title_runtime
-        .project_task_title_page(project, task, None)
-        .await
-        .unwrap();
-    assert_eq!(first.byte_offset, 0);
-    assert!(first.has_more);
-    let cursor = first.next_cursor.clone().expect("remaining title bytes");
     assert_eq!(
-        cursor.byte_offset,
-        u64::try_from(first.title.len()).unwrap()
+        title_runtime
+            .project_task_title(project, task)
+            .await
+            .unwrap(),
+        expected
     );
-    let second = title_runtime
-        .project_task_title_page(project, task, Some(cursor.clone()))
-        .await
-        .unwrap();
-    assert!(!second.has_more);
-    assert!(second.next_cursor.is_none());
-    assert_eq!(format!("{}{}", first.title, second.title), expected);
 
     let other_project = ProjectId::new();
     let other_root = root.path().join("other");
@@ -544,16 +540,8 @@ async fn project_title_pages_are_authorized_and_do_not_split_utf8() {
         .await
         .unwrap();
     assert!(matches!(
-        title_runtime
-            .project_task_title_page(other_project, task, None)
-            .await,
+        title_runtime.project_task_title(other_project, task).await,
         Err(RuntimeError::Store(failure)) if failure.direct_kind() == hull_runtime::RuntimeStoreErrorKind::ProjectNotFound
-    ));
-    assert!(matches!(
-        title_runtime
-            .project_task_title_page(other_project, task, Some(cursor))
-            .await,
-        Err(RuntimeError::Store(failure)) if failure.direct_kind() == hull_runtime::RuntimeStoreErrorKind::InvalidContinuationCursor
     ));
     title_runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

@@ -388,6 +388,49 @@ impl Store {
         self.change_project_archived(project, archived, Some(expected_archived_at))
     }
 
+    /// Permanently removes a project and everything stored for it: seats, tasks, runs,
+    /// transcripts, decisions, routines and activity. Nothing outside the Store is touched.
+    ///
+    /// # Errors
+    /// Returns an error if the project does not exist or persistence fails.
+    pub fn delete_project(&self, project: ProjectId) -> Result<(), StoreError> {
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            validate_project_exists(&transaction, project)?;
+            // Projects and their seats reference each other; check at commit instead of per row.
+            transaction.execute_batch("PRAGMA defer_foreign_keys=ON")?;
+            let seats = "SELECT id FROM seats WHERE project_id=?1";
+            let tasks = "SELECT id FROM tasks WHERE project_id=?1";
+            let runs = "SELECT id FROM runs WHERE project_id=?1 OR seat_id IN (SELECT id FROM seats WHERE project_id=?1)";
+            let decisions = "SELECT decision_id FROM decisions WHERE project_id=?1 OR requester_seat_id IN (SELECT id FROM seats WHERE project_id=?1) OR source_run_id IN (SELECT id FROM runs WHERE project_id=?1 OR seat_id IN (SELECT id FROM seats WHERE project_id=?1))";
+            for statement in [
+                format!("DELETE FROM wake_intents WHERE project_id=?1 OR task_id IN ({tasks}) OR target_seat IN ({seats}) OR source_run_id IN ({runs}) OR decision_id IN ({decisions})"),
+                format!("DELETE FROM decisions WHERE decision_id IN ({decisions})"),
+                format!("DELETE FROM activity WHERE project_id=?1 OR seat_id IN ({seats})"),
+                format!("DELETE FROM usage WHERE project_id=?1 OR run_id IN ({runs})"),
+                format!("DELETE FROM run_final_replies WHERE run_id IN ({runs})"),
+                format!("DELETE FROM transcripts WHERE run_id IN ({runs})"),
+                format!("DELETE FROM task_outcome_evidence WHERE task_id IN ({tasks})"),
+                format!("DELETE FROM pending_messages WHERE seat_id IN ({seats}) OR task_id IN ({tasks})"),
+                format!("DELETE FROM runs WHERE id IN ({runs})"),
+                "DELETE FROM tasks WHERE project_id=?1".to_owned(),
+                "DELETE FROM slices WHERE project_id=?1".to_owned(),
+                "DELETE FROM missions WHERE project_id=?1".to_owned(),
+                "DELETE FROM routine_occurrences WHERE project_id=?1".to_owned(),
+                "DELETE FROM routines WHERE project_id=?1".to_owned(),
+                "DELETE FROM portable_definition_sources WHERE project_id=?1".to_owned(),
+                "DELETE FROM seats WHERE project_id=?1".to_owned(),
+                "DELETE FROM pods WHERE project_id=?1".to_owned(),
+                "DELETE FROM projects WHERE id=?1".to_owned(),
+            ] {
+                transaction.execute(&statement, [project.to_string()])?;
+            }
+            transaction.commit()?;
+            Ok(())
+        })
+    }
+
     fn change_project_archived(
         &self,
         project: ProjectId,

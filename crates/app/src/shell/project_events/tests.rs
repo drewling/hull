@@ -477,14 +477,6 @@ async fn complete_fixture_work(
             text: "Record the completed result".into(),
         }],
     )];
-    let input = runtime
-        .write_work_execution_input_artifact(scope.project(), task, messages.clone())
-        .await
-        .unwrap();
-    runtime
-        .set_work_execution_input(scope.project(), task, 0, input)
-        .await
-        .unwrap();
     runtime
         .generate(
             owner,
@@ -576,6 +568,13 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
             outcome: "A durable result".to_owned(),
             done_condition: "The result is accepted".to_owned(),
             owner,
+            input: vec![hull_core::Message::new(
+                hull_core::MessageId::new(),
+                hull_core::Role::User,
+                vec![hull_core::ContentBlock::Text {
+                    text: "Do the requested work.".into(),
+                }],
+            )],
         }))
         .expect("work is created");
     executor.block_on(complete_fixture_work(
@@ -799,6 +798,13 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
             outcome: "A durable retry".to_owned(),
             done_condition: "The retry is accepted".to_owned(),
             owner,
+            input: vec![hull_core::Message::new(
+                hull_core::MessageId::new(),
+                hull_core::Role::User,
+                vec![hull_core::ContentBlock::Text {
+                    text: "Do the requested work.".into(),
+                }],
+            )],
         }))
         .unwrap();
     executor.block_on(complete_fixture_work(
@@ -834,6 +840,13 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
                 outcome: "Done".into(),
                 done_condition: "Reviewed".into(),
                 owner,
+                input: vec![hull_core::Message::new(
+                    hull_core::MessageId::new(),
+                    hull_core::Role::User,
+                    vec![hull_core::ContentBlock::Text {
+                        text: "Do the requested work.".into(),
+                    }],
+                )],
             }))
             .unwrap();
         executor.block_on(complete_fixture_work(

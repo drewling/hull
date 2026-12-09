@@ -83,7 +83,7 @@ async fn running_tool_activity_is_visible_until_the_tool_finishes(cx: &mut gpui:
     });
     let run = RunId::new();
     let result = data
-        .send_seat_message(target, None, "Run the command".to_owned(), run, None)
+        .send_seat_message(target, None, "Run the command".to_owned(), run, Vec::new())
         .await
         .unwrap();
     let crate::runtime_data::SeatMessageResult::Started(started) = result else {

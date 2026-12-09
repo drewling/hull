@@ -37,6 +37,13 @@ async fn saved_compaction_is_a_divider_without_summary_controls(
             .create_seat(project, seat, "Builder".into(), "worker".into())
             .await
             .unwrap();
+        let messages = vec![Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text {
+                text: "Earlier request".into(),
+            }],
+        )];
         runtime
             .create_work(hull_core::CreateWorkInput {
                 task,
@@ -45,22 +52,8 @@ async fn saved_compaction_is_a_divider_without_summary_controls(
                 outcome: "Keep recent context".into(),
                 done_condition: "Earlier response is recorded".into(),
                 owner: seat,
+                input: messages.clone(),
             })
-            .await
-            .unwrap();
-        let messages = vec![Message::new(
-            MessageId::new(),
-            Role::User,
-            vec![ContentBlock::Text {
-                text: "Earlier request".into(),
-            }],
-        )];
-        let input = runtime
-            .write_work_execution_input_artifact(project, task, messages.clone())
-            .await
-            .unwrap();
-        runtime
-            .set_work_execution_input(project, task, 0, input)
             .await
             .unwrap();
         runtime

@@ -23,6 +23,8 @@ pub(crate) fn status_badge(cx: &gpui::App) -> impl IntoElement {
     use crate::theme::ActiveHullTheme as _;
     use gpui_component::{Icon, IconName};
     let theme = cx.hull_theme();
+    // Opaque, because the badge floats over the content.
+    let (fill, border) = theme.accent_hover();
     div()
         .id("away-status")
         .role(gpui::Role::Status)
@@ -31,8 +33,8 @@ pub(crate) fn status_badge(cx: &gpui::App) -> impl IntoElement {
         .h(px(crate::theme::CONTROL_HEIGHT))
         .rounded_full()
         .border_1()
-        .border_color(theme.accent.opacity(0.4))
-        .bg(theme.accent.opacity(0.04))
+        .border_color(border)
+        .bg(fill)
         .flex()
         .items_center()
         .justify_center()
@@ -256,7 +258,6 @@ mod tests {
         let data = crate::runtime_data::RuntimeHostData::for_test(
             runtime,
             executor.handle().clone(),
-            hull_core::ProjectId::new(),
             hull_runtime::HostProviderRouteSettings::default(),
         );
         let fixture = AwayView {

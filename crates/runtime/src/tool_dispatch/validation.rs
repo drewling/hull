@@ -12,8 +12,13 @@ pub(super) fn validate_tool_backend(
         {
             Err(RuntimeError::InvalidToolArguments)
         }
-        // Dispatch checks project ownership; MCP validates the call against its session catalog.
-        ToolBackend::Mcp { .. } | ToolBackend::Host(_) | ToolBackend::BuiltinWeb(_) => Ok(()),
+        // Dispatch checks project ownership; MCP validates the call against its session catalog;
+        // lead tools validate their own arguments; a tool that needs a project never runs.
+        ToolBackend::Mcp { .. }
+        | ToolBackend::Host(_)
+        | ToolBackend::BuiltinWeb(_)
+        | ToolBackend::Lead
+        | ToolBackend::ProjectRequired => Ok(()),
     }
 }
 

@@ -9,5 +9,5 @@ click-button Send message
 wait-for-button Edit
 shot failed-image
 click-button Edit
-wait-for-button Remove attachment
+wait-for-button Remove capture-image.png
 shot restored-image

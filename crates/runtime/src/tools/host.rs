@@ -18,6 +18,7 @@ struct ProjectEntry {
     lead: Option<SeatId>,
 }
 
+/// Hull lead tools: `dispatch` validates and runs them, outside any one project's registrations.
 pub(crate) fn tool_schemas() -> Vec<ToolSchema> {
     vec![
         super::code_mode::schema(&[], &std::collections::BTreeMap::new()),
@@ -46,30 +47,6 @@ pub(crate) fn tool_schemas() -> Vec<ToolSchema> {
         ),
         super::away_decision::schema(),
         super::project::seat_listing_schema(),
-        super::ToolRegistration::project_shell(ProjectId::new())
-            .schema()
-            .clone(),
-        super::ToolRegistration::project_file_read(ProjectId::new(), std::path::Path::new("."))
-            .schema()
-            .clone(),
-        super::ToolRegistration::project_file_write(ProjectId::new(), std::path::Path::new("."))
-            .schema()
-            .clone(),
-        super::ToolRegistration::project_edit(ProjectId::new(), std::path::Path::new("."))
-            .schema()
-            .clone(),
-        super::ToolRegistration::project_apply_patch(ProjectId::new(), std::path::Path::new("."))
-            .schema()
-            .clone(),
-        super::ToolRegistration::project_claim_file(ProjectId::new())
-            .schema()
-            .clone(),
-        super::ToolRegistration::project_grep(ProjectId::new(), std::path::Path::new("."))
-            .schema()
-            .clone(),
-        super::ToolRegistration::project_glob(ProjectId::new(), std::path::Path::new("."))
-            .schema()
-            .clone(),
         super::project::create_seat_schema(),
         super::project::create_mission_schema(),
         super::project::create_slice_schema(),
@@ -100,19 +77,11 @@ pub(crate) async fn dispatch(
     runtime: &Runtime,
     context: ToolExecutionContext,
     mut call: ToolCall,
+    schema: &ToolSchema,
     cancellation: CancellationToken,
     native_search: Option<NativeSearchContext>,
 ) -> Result<(ToolCall, ToolOutcome), RuntimeError> {
-    let schema = host_schema(runtime, call.name());
-    let Some(schema) = schema else {
-        let name = call.name();
-        let outcome = tool_error("unknown_tool", format!("`{name}` is not a Hull lead tool."));
-        return Ok((call, outcome));
-    };
-    if (matches!(
-        call.name(),
-        "project.rename_seat" | "web_search" | "web_fetch"
-    ) && call.provider_call_id().is_none())
+    if (call.name() == "project.rename_seat" && call.provider_call_id().is_none())
         || !crate::tool_schema::tool_arguments_match(&schema.schema, call.arguments())
     {
         return Ok((call, invalid_tool_arguments()));
@@ -183,27 +152,6 @@ fn validate_hook_input(original: &ToolCall, call: &ToolCall) -> Option<ToolOutco
         ));
     }
     None
-}
-
-fn host_schema(runtime: &Runtime, name: &str) -> Option<ToolSchema> {
-    tool_schemas()
-        .into_iter()
-        .find(|schema| schema.name == name)
-        .or_else(|| (name == "github_skill_install").then(super::skill_install::schema))
-        .or_else(|| {
-            runtime
-                .inner
-                .tools
-                .get(&(None, name.to_owned()))
-                .filter(|tool| {
-                    (matches!(name, "project.ask_user" | "todo")
-                        && matches!(tool.backend, crate::ToolBackend::Host(_)))
-                        || (matches!(name, "web_search" | "web_fetch")
-                            && matches!(tool.backend, crate::ToolBackend::BuiltinWeb(_)))
-                        || (tool.skill_user_root.is_some() && tool.project_scope().is_none())
-                })
-                .map(|tool| tool.schema().clone())
-        })
 }
 
 async fn execute(
@@ -363,49 +311,6 @@ async fn execute(
                 cancellation,
             )
             .await
-        }
-        "web_search" | "web_fetch" => {
-            let Some(crate::ToolBackend::BuiltinWeb(tool)) = runtime
-                .inner
-                .tools
-                .get(&(None, call.name().to_owned()))
-                .map(|registration| &registration.backend)
-            else {
-                return tool_error("unknown_tool", "Web tool is unavailable.");
-            };
-            if !tool.validate(&context.run, call) {
-                return invalid_tool_arguments();
-            }
-            crate::tool_dispatch::invoke_runtime_tool(
-                tool.as_ref(),
-                context,
-                call.clone(),
-                cancellation,
-                native_search,
-            )
-            .await
-        }
-        "project.ask_user" | "todo" | "skill" => {
-            let skill = call.name() == "skill";
-            let Some(crate::ToolBackend::Host(tool)) = runtime
-                .inner
-                .tools
-                .get(&(None, call.name().to_owned()))
-                .filter(|registration| !skill || registration.skill_user_root.is_some())
-                .map(|registration| &registration.backend)
-            else {
-                return tool_error(
-                    "unknown_tool",
-                    if skill {
-                        "skill is unavailable"
-                    } else {
-                        "The requested tool is unavailable."
-                    },
-                );
-            };
-            tool.invoke(context, call.clone(), cancellation)
-                .await
-                .unwrap_or_else(|_| tool_error("tool_failed", "Tool execution failed."))
         }
         name => tool_error("unknown_tool", format!("`{name}` is not a Hull lead tool.")),
     }

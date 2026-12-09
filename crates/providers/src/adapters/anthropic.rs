@@ -1,7 +1,9 @@
 use super::{
     AnthropicOAuthSessionManager, AuthError, CredentialSource,
     anthropic_oauth::{API_BASE_URL, HULL_USER_AGENT},
-    shared::{tool_result_images, tool_result_text, wire_tool_name, wire_tool_names},
+    shared::{
+        WireToolNames, tool_description, tool_parameters, tool_result_images, tool_result_text,
+    },
 };
 use crate::{
     CredentialRef, FailureKind, Provider, ProviderError, ProviderFuture, ProviderId,
@@ -350,7 +352,7 @@ impl Provider for AnthropicAdapter {
             {
                 return Err(ProviderError::InvalidRequest);
             }
-            let tool_names = wire_tool_names(request.tools())?;
+            let tool_names = WireToolNames::new(request.tools())?;
             let credential_ref = route
                 .credential
                 .as_ref()
@@ -487,7 +489,7 @@ fn anthropic_cited_snippets(value: &Value) -> BTreeMap<String, String> {
 }
 
 pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderError> {
-    wire_tool_names(request.tools())?;
+    let names = WireToolNames::new(request.tools())?;
     let mut system = Vec::new();
     let mut messages = Vec::new();
     let mut provider_call_ids = HashMap::new();
@@ -548,7 +550,7 @@ pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderE
                     content.push(json!({
                         "type":"tool_use",
                         "id":id,
-                        "name":wire_tool_name(call.name()),
+                        "name":names.wire(call.name()),
                         "input":call.arguments(),
                     }));
                 }
@@ -621,8 +623,9 @@ pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderE
             .iter()
             .map(|tool| {
                 json!({
-                    "name":wire_tool_name(&tool.name),
-                    "input_schema":tool.schema,
+                    "name":names.wire(&tool.name),
+                    "description":tool_description(tool),
+                    "input_schema":tool_parameters(tool),
                 })
             })
             .collect::<Vec<_>>();

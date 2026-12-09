@@ -28,12 +28,7 @@ const EXAMPLES: [(&str, &str, IconName); 3] = [
     ("Plan next steps", "Break down a task", IconName::Target),
 ];
 
-pub(crate) fn welcome_column(
-    first_run: bool,
-    away: bool,
-    compact: bool,
-    cx: &gpui::App,
-) -> gpui::Div {
+pub(crate) fn welcome_column(first_run: bool, compact: bool, cx: &gpui::App) -> gpui::Div {
     let theme = cx.hull_theme();
     let title = if first_run {
         "Welcome to Hull"
@@ -64,7 +59,6 @@ pub(crate) fn welcome_column(
                             .text_color(theme.text),
                     )
                 })
-                .when(away, |column| column.child(crate::away::status_badge(cx)))
                 .child(
                     div()
                         .id("hull-welcome-title")
@@ -163,7 +157,7 @@ impl SeatView {
         // Hidden, not removed, while typing, so the composer does not move.
         let typing = !self.editor.read(cx).value().is_empty();
         let compact_height = crate::toast_stack::compact_shelf_viewport_height(window, cx);
-        let content = welcome_column(first_run, self.away, compact_height.is_some(), cx)
+        let content = welcome_column(first_run, compact_height.is_some(), cx)
             .child(Self::with_command_suggestion_actions(
                 div()
                     .w_full()
@@ -350,6 +344,7 @@ impl Render for SeatView {
             .when(!welcome, |view| {
                 view.child(self.render_header(window, cx))
                     .child(self.transcript.clone())
+                    .children(self.render_queued_messages(cx))
                     .child(self.render_composer_area(initial_history_pending, window, cx))
             });
         self.track_file_resize(div().relative().size_full().flex(), cx)

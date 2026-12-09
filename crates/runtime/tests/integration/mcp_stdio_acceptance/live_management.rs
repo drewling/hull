@@ -13,6 +13,8 @@ fn stdio_edit(cwd: &Path, program: &str) -> HostMcpEdit {
         endpoint: McpFieldChange::Preserve,
         env: McpFieldChange::Preserve,
         headers: McpFieldChange::Preserve,
+        client_id: McpFieldChange::Preserve,
+        client_secret: McpFieldChange::Preserve,
         enabled: true,
     }
 }

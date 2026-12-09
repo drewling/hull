@@ -36,8 +36,7 @@ fn scheduled_nominal_key_creates_only_one_atomic_run() {
     let input = AdmitScheduledOccurrenceInput {
         expected_due: due,
         following_due: None,
-        occurrence,
-        history: Vec::new(),
+        occurrence: Some(occurrence),
     };
 
     assert!(matches!(
@@ -48,11 +47,19 @@ fn scheduled_nominal_key_creates_only_one_atomic_run() {
     ));
     let mut stale = input.clone();
     let revision = RoutineRevision::FIRST.next().unwrap();
-    stale.occurrence.routine_revision = revision;
+    let stale_occurrence = stale.occurrence.as_mut().unwrap();
+    stale_occurrence.routine_revision = revision;
     if let OccurrenceKey::Scheduled(NominalScheduledOccurrenceKey::OneOff {
         revision: key_revision,
         ..
-    }) = &mut stale.occurrence.key
+    }) = &mut stale_occurrence.key
+    {
+        *key_revision = revision;
+    }
+    if let NominalScheduledOccurrenceKey::OneOff {
+        revision: key_revision,
+        ..
+    } = &mut stale.expected_due.nominal
     {
         *key_revision = revision;
     }
@@ -63,12 +70,12 @@ fn scheduled_nominal_key_creates_only_one_atomic_run() {
         ))
     ));
 
-    let committed = fixture.admit_scheduled(input.clone()).unwrap();
-    assert_eq!(committed.task, input.occurrence.task);
+    let committed = fixture.admit_scheduled(input.clone()).unwrap().unwrap();
+    assert_eq!(committed.task, input.occurrence.as_ref().unwrap().task);
     assert_eq!(
         fixture
             .store
-            .routine_with_project(input.occurrence.routine)
+            .routine_with_project(fixture.input.routine)
             .unwrap()
             .unwrap()
             .1
@@ -85,9 +92,10 @@ fn scheduled_nominal_key_creates_only_one_atomic_run() {
     ));
 
     let mut competing = input.clone();
-    competing.occurrence.id = OccurrenceId::new();
-    competing.occurrence.task = Some(TaskId::new());
-    competing.occurrence.wake = Some(WakeId::new());
+    let competing_occurrence = competing.occurrence.as_mut().unwrap();
+    competing_occurrence.id = OccurrenceId::new();
+    competing_occurrence.task = Some(TaskId::new());
+    competing_occurrence.wake = Some(WakeId::new());
     assert!(matches!(
         fixture.admit_scheduled(competing),
         Err(StoreError::Command(
@@ -99,14 +107,14 @@ fn scheduled_nominal_key_creates_only_one_atomic_run() {
             &fixture.store,
             "routine_occurrences",
             "routine_id",
-            &input.occurrence.routine.to_string(),
+            &fixture.input.routine.to_string(),
         ),
         1
     );
 }
 
 #[test]
-fn scheduled_overlap_is_held_without_creating_a_second_task_or_wake() {
+fn scheduled_overlap_advances_without_creating_a_second_task_or_wake() {
     let fixture = fixture();
     let active = fixture.run_now(fixture.input.clone()).unwrap();
     let due = fixture
@@ -122,7 +130,7 @@ fn scheduled_overlap_is_held_without_creating_a_second_task_or_wake() {
     let input = AdmitScheduledOccurrenceInput {
         expected_due: due.clone(),
         following_due: None,
-        occurrence: Occurrence {
+        occurrence: Some(Occurrence {
             id: OccurrenceId::new(),
             key: OccurrenceKey::Scheduled(due.nominal),
             routine: fixture.input.routine,
@@ -141,19 +149,11 @@ fn scheduled_overlap_is_held_without_creating_a_second_task_or_wake() {
             started_at: None,
             finished_at: None,
             result: None,
-        },
-        history: Vec::new(),
+        }),
     };
 
     let held = fixture.admit_scheduled(input).unwrap();
-    assert_eq!(
-        held.disposition,
-        OccurrenceDisposition::Held {
-            reason: hull_core::HoldReason::ActiveOccurrence,
-        }
-    );
-    assert!(held.task.is_none());
-    assert!(held.wake.is_none());
+    assert!(held.is_none());
     assert_eq!(
         persisted_count(
             &fixture.store,
@@ -170,12 +170,12 @@ fn scheduled_overlap_is_held_without_creating_a_second_task_or_wake() {
             "routine_id",
             &fixture.input.routine.to_string(),
         ),
-        2
+        1
     );
 }
 
 #[test]
-fn interrupted_routine_run_survives_reopen_and_keeps_the_next_occurrence_held() {
+fn interrupted_routine_run_survives_reopen_and_keeps_the_next_time_from_starting() {
     let fixture = fixture();
     let (run_now, run, seat) = start_routine_run(&fixture);
     let routine = fixture
@@ -209,14 +209,7 @@ fn interrupted_routine_run_survives_reopen_and_keeps_the_next_occurrence_held() 
     let held = reopened
         .admit_scheduled_occurrence(scheduled, fixture.project)
         .unwrap();
-    assert_eq!(
-        held.disposition,
-        OccurrenceDisposition::Held {
-            reason: hull_core::HoldReason::ActiveOccurrence,
-        }
-    );
-    assert!(held.task.is_none());
-    assert!(held.wake.is_none());
+    assert!(held.is_none());
     assert_eq!(
         persisted_count(&reopened, "tasks", "id", &task.to_string()),
         1
@@ -228,7 +221,7 @@ fn interrupted_routine_run_survives_reopen_and_keeps_the_next_occurrence_held() 
             "routine_id",
             &fixture.input.routine.to_string(),
         ),
-        2
+        1
     );
 }
 
@@ -271,4 +264,48 @@ fn completed_and_cancelled_runs_keep_distinct_occurrence_outcomes() {
         );
         assert!(stored_run_now.finished_at.is_some());
     }
+}
+
+#[test]
+fn a_due_time_that_does_not_run_advances_the_schedule_without_a_record() {
+    let fixture = fixture();
+    let due = fixture
+        .store
+        .routine_with_project(fixture.input.routine)
+        .unwrap()
+        .unwrap()
+        .1
+        .definition
+        .next_due
+        .unwrap();
+    let mut input = scheduled_input(&fixture, due, Timestamp::now());
+    input.occurrence = None;
+
+    assert!(fixture.admit_scheduled(input.clone()).unwrap().is_none());
+    assert_eq!(
+        fixture
+            .store
+            .routine_with_project(fixture.input.routine)
+            .unwrap()
+            .unwrap()
+            .1
+            .definition
+            .next_due,
+        None
+    );
+    assert_eq!(
+        persisted_count(
+            &fixture.store,
+            "routine_occurrences",
+            "routine_id",
+            &fixture.input.routine.to_string(),
+        ),
+        0
+    );
+    assert!(matches!(
+        fixture.admit_scheduled(input),
+        Err(StoreError::Command(
+            crate::CommandErrorKind::RevisionConflict
+        ))
+    ));
 }

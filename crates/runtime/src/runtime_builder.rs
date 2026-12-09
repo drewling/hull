@@ -31,8 +31,6 @@ pub(super) struct RuntimeInner {
     pub(super) tools: HashMap<(Option<ProjectId>, String), ToolRegistration>,
     pub(super) host_mcp: RwLock<crate::HostMcpContext>,
     pub(super) host_mcp_mutation_gate: tokio::sync::Semaphore,
-    pub(super) host_mcp_import_preview:
-        Mutex<Option<crate::host_mcp_import_management::PendingHostMcpImport>>,
     pub(super) project_host_contexts: RwLock<HashMap<ProjectId, ProjectHostContext>>,
     pub(super) mcp_failures: RwLock<HashMap<Option<ProjectId>, Vec<McpServerFailure>>>,
     pub(super) project_context_registration_gates:
@@ -42,6 +40,9 @@ pub(super) struct RuntimeInner {
         Mutex<HashMap<ProjectId, Option<Arc<project_root::BoundProjectRoot>>>>,
     pub(super) project_team_definition_issues:
         Mutex<HashMap<ProjectId, ProjectTeamDefinitionIssueKind>>,
+    /// Team-file bytes Hull last read in sync with the store or wrote itself; a file with other
+    /// bytes was hand-edited.
+    pub(super) project_team_file_hashes: Mutex<HashMap<ProjectId, ContentHash>>,
     pub(super) project_file_reads: Mutex<project_edit::ReadLedger>,
     pub(super) file_claims: Mutex<crate::file_claims::FileClaims>,
     pub(super) mcp_sessions: Vec<Arc<McpSession>>,
@@ -263,19 +264,10 @@ impl Runtime {
         let mut sessions = Vec::with_capacity(connected.len());
         let mut host_tools = HashMap::new();
         let mut host_sessions = Vec::new();
-        let mut host_schemas = super::tools::host::tool_schemas();
-        host_schemas.extend(
-            super::tools::project_scoped_tool_registrations(ProjectId::new())
-                .into_iter()
-                .map(|tool| tool.schema().clone()),
-        );
         for entry in connected {
             let project = entry.session.key().project();
             let collision = entry.catalog.tools.iter().any(|schema| {
-                host_schemas.iter().any(|host| host.name == schema.name)
-                    || schema.name == "github_skill_install"
-                    || schema.name == "project.ask_user"
-                    || schema.name == "todo"
+                super::tools::reserved_tool_name(&schema.name)
                     || host_tools.contains_key(&schema.name)
                     || tools.iter().any(|tool| {
                         tool.schema().name == schema.name
@@ -454,13 +446,13 @@ impl Runtime {
                 tools: tool_map,
                 host_mcp: RwLock::new(crate::HostMcpContext::default()),
                 host_mcp_mutation_gate: tokio::sync::Semaphore::new(1),
-                host_mcp_import_preview: Mutex::new(None),
                 project_host_contexts: RwLock::new(HashMap::new()),
                 mcp_failures: RwLock::new(HashMap::new()),
                 project_context_registration_gates: AsyncMutex::new(HashMap::new()),
                 project_mutation_lock: Arc::new(Mutex::new(())),
                 project_roots: Mutex::new(HashMap::new()),
                 project_team_definition_issues: Mutex::new(HashMap::new()),
+                project_team_file_hashes: Mutex::new(HashMap::new()),
                 project_file_reads: Mutex::new(project_edit::ReadLedger::default()),
                 file_claims: Mutex::default(),
                 mcp_sessions,

@@ -46,7 +46,7 @@ use crate::{
 const LIST_OVERDRAW: f32 = 180.0;
 
 /// The centred chat column every transcript renders into.
-fn chat_column() -> gpui::Div {
+pub(crate) fn chat_column() -> gpui::Div {
     div().w(px(CHAT_COLUMN_MAX_WIDTH)).max_w_full().min_w_0()
 }
 
@@ -69,6 +69,9 @@ pub(crate) struct TranscriptView {
     initial_history: InitialHistory,
     older_run_load_state: OlderRunLoadState,
     pending_run_refresh: Option<RunId>,
+    /// Drop the live reply once the refresh that carries its saved copy lands.
+    provisional_drop_requested: bool,
+    provisional_drop_armed: bool,
     history_reload_pending: bool,
     list: ListState,
     toolbar_focus: FocusHandle,
@@ -534,6 +537,8 @@ impl TranscriptView {
             initial_history: InitialHistory::Pending,
             older_run_load_state: OlderRunLoadState::Idle,
             pending_run_refresh: None,
+            provisional_drop_requested: false,
+            provisional_drop_armed: false,
             history_reload_pending: false,
             list: ListState::new(0, ListAlignment::Top, px(LIST_OVERDRAW)),
             toolbar_focus: cx.focus_handle(),
@@ -688,6 +693,8 @@ impl TranscriptView {
         self.history_load_state = TranscriptHistoryLoadState::NotLoaded;
         self.older_run_load_state = OlderRunLoadState::Idle;
         self.pending_run_refresh = None;
+        self.provisional_drop_requested = false;
+        self.provisional_drop_armed = false;
         self.history_reload_pending = false;
         self.list.reset(0);
         self.list.set_follow_mode(FollowMode::Tail);
@@ -768,6 +775,8 @@ impl TranscriptView {
         self.set_context_usage(hull_runtime::ContextUsageState::Unknown, cx);
         self.older_run_load_state = OlderRunLoadState::Idle;
         self.pending_run_refresh = None;
+        self.provisional_drop_requested = false;
+        self.provisional_drop_armed = false;
         self.history_reload_pending = false;
         self.remove_run(started.run);
         let metadata = SeatTranscriptRun {
@@ -1022,10 +1031,8 @@ impl TranscriptView {
         if self.target != target || self.run != Some(run) {
             return;
         }
-        self.provisional_text.clear();
-        self.provisional_attempt = None;
-        self.provisional_sequence = 0;
-        self.remeasure_provisional_row();
+        // The live reply stays on screen until its saved copy replaces it.
+        self.provisional_drop_requested = true;
         self.refresh_run_content(run, cx);
         cx.notify();
     }
@@ -1061,9 +1068,7 @@ impl TranscriptView {
         self.tool_activity_task = None;
         self.skill_install_presenter = None;
         self.skill_install_presentation_task = None;
-        self.provisional_text.clear();
-        self.remeasure_provisional_row();
-        self.provisional_attempt = None;
+        self.provisional_drop_requested = true;
         self.refresh_run_content(run, cx);
     }
 

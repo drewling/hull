@@ -1,7 +1,10 @@
 use super::{NominalScheduledOccurrenceKey, RoutineId, RoutineRevision};
-use crate::{ArtifactRef, Scope, SeatId, Timestamp};
+use crate::{Scope, SeatId, Timestamp};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashSet;
+
+/// Longest routine instruction; even fully escaped it fits the task input each run saves.
+const MAX_ROUTINE_INSTRUCTION_BYTES: usize = 128 * 1024;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct RoutineDefinition {
@@ -21,7 +24,8 @@ pub struct RoutineDefinition {
 pub struct PinnedRoutineWork {
     pub outcome: String,
     pub done_condition: String,
-    pub payload: ArtifactRef,
+    /// The text each due task gives its seat, copied into the task when it is created.
+    pub instruction: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -125,9 +129,6 @@ pub enum MissedRunPolicy {
 pub struct PausedRange {
     pub paused_at: Timestamp,
     pub resumed_at: Option<Timestamp>,
-    pub first: Option<NominalScheduledOccurrenceKey>,
-    pub last: Option<NominalScheduledOccurrenceKey>,
-    pub skipped_count: u64,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -143,6 +144,10 @@ pub enum RoutineError {
     EmptyOutcome,
     #[error("routine done condition must not be empty")]
     EmptyDoneCondition,
+    #[error("routine instruction must not be empty")]
+    EmptyInstruction,
+    #[error("routine instruction is too long")]
+    InstructionTooLong,
     #[error("weekly recurrence must select at least one weekday")]
     EmptyWeekdays,
     #[error("weekly recurrence contains duplicate weekdays")]
@@ -205,6 +210,12 @@ impl RoutineDefinition {
         }
         if self.work.done_condition.trim().is_empty() {
             return Err(RoutineError::EmptyDoneCondition);
+        }
+        if self.work.instruction.trim().is_empty() {
+            return Err(RoutineError::EmptyInstruction);
+        }
+        if self.work.instruction.len() > MAX_ROUTINE_INSTRUCTION_BYTES {
+            return Err(RoutineError::InstructionTooLong);
         }
         match &self.recurrence {
             Recurrence::OneOff { .. } => {}
@@ -272,28 +283,17 @@ fn validate_local_time(at_local: jiff::civil::Time) -> Result<(), RoutineError> 
 }
 
 impl PausedRange {
-    /// Checks pause bounds and the optional nominal range recorded during the pause.
+    /// Checks that a pause does not end before it starts.
     ///
     /// # Errors
     ///
-    /// Returns [`RoutineError::InvalidPausedRange`] when pause timestamps or nominal bounds are inconsistent.
+    /// Returns [`RoutineError::InvalidPausedRange`] when the routine resumes before it paused.
     pub fn validate(&self) -> Result<(), RoutineError> {
         if self
             .resumed_at
             .is_some_and(|resumed| resumed < self.paused_at)
-            || self.first.is_some() != self.last.is_some()
-            || (self.skipped_count == 0 && self.first.is_some())
-            || (self.skipped_count > 0 && self.first.is_none())
         {
             return Err(RoutineError::InvalidPausedRange);
-        }
-        if let (Some(first), Some(last)) = (&self.first, &self.last) {
-            super::NominalRange {
-                first: first.clone(),
-                last: last.clone(),
-            }
-            .validate()
-            .map_err(|_| RoutineError::InvalidPausedRange)?;
         }
         Ok(())
     }
@@ -308,9 +308,6 @@ mod tests {
         let pause = PausedRange {
             paused_at: Timestamp::now(),
             resumed_at: None,
-            first: None,
-            last: None,
-            skipped_count: 0,
         };
         assert!(pause.validate().is_ok());
 
@@ -334,7 +331,7 @@ mod tests {
     }
 
     #[test]
-    fn weekly_recurrence_requires_sorted_unique_weekdays() {
+    fn routine_validation_limits_instruction_size_and_orders_weekdays() {
         let zone = ValidatedZone::parse("America/Los_Angeles").unwrap();
         let scope = Scope::new(crate::ProjectId::new(), None, None).unwrap();
         let definition = RoutineDefinition {
@@ -345,11 +342,7 @@ mod tests {
             work: PinnedRoutineWork {
                 outcome: "summary ready".to_owned(),
                 done_condition: "summary exists".to_owned(),
-                payload: ArtifactRef {
-                    path: crate::ProjectRelativePath::new("plans/weekly.md").unwrap(),
-                    content_hash: crate::ContentHash::sha256(b"plan"),
-                    media_type: Some("text/markdown".to_owned()),
-                },
+                instruction: "Summarize the week".to_owned(),
             },
             recurrence: Recurrence::Weekly {
                 weekdays: vec![
@@ -365,6 +358,10 @@ mod tests {
             next_due: None,
         };
         assert!(definition.validate().is_ok());
+
+        let mut oversized = definition.clone();
+        oversized.work.instruction = "x".repeat(MAX_ROUTINE_INSTRUCTION_BYTES + 1);
+        assert_eq!(oversized.validate(), Err(RoutineError::InstructionTooLong));
 
         let mut duplicate = definition.clone();
         duplicate.recurrence = Recurrence::Weekly {
@@ -388,8 +385,6 @@ mod tests {
     #[test]
     fn routine_validates_next_due_identity() {
         let routine_id = RoutineId::new();
-        let path = crate::ProjectRelativePath::new("plans/daily.md").unwrap();
-        let payload_hash = crate::ContentHash::sha256(b"payload");
         let scope = Scope::new(crate::ProjectId::new(), None, None).unwrap();
         let mut definition = RoutineDefinition {
             id: routine_id,
@@ -399,11 +394,7 @@ mod tests {
             work: PinnedRoutineWork {
                 outcome: "daily summary ready".to_owned(),
                 done_condition: "summary artifact exists".to_owned(),
-                payload: ArtifactRef {
-                    path: path.clone(),
-                    content_hash: payload_hash.clone(),
-                    media_type: Some("text/markdown".to_owned()),
-                },
+                instruction: "Summarize the day".to_owned(),
             },
             recurrence: Recurrence::OneOff {
                 at: Timestamp::now(),

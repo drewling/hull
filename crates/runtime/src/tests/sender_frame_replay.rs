@@ -47,7 +47,7 @@ async fn seed_legacy_pending(
     (project, lead): (ProjectId, SeatId),
     sender: SeatId,
     task: hull_core::TaskId,
-) -> (Message, hull_core::ArtifactRef, hull_store::PendingMessage) {
+) -> (Message, hull_store::PendingMessage) {
     let pending = hull_store::PendingMessage {
         id: MessageId::new(),
         seat: lead,
@@ -66,10 +66,6 @@ async fn seed_legacy_pending(
         }],
     )
     .with_sender_label("Sender\n\u{7}Injected".into());
-    let pin = runtime
-        .write_task_execution_input_artifact(project, task, vec![old_frame.clone()])
-        .await
-        .unwrap();
     runtime
         .create_work(hull_core::CreateWorkInput {
             task,
@@ -78,20 +74,17 @@ async fn seed_legacy_pending(
             outcome: "do work".into(),
             done_condition: "Done".into(),
             owner: lead,
+            input: vec![old_frame.clone()],
         })
-        .await
-        .unwrap();
-    runtime
-        .set_work_execution_input(project, task, 0, pin.clone())
         .await
         .unwrap();
     // Simulate an already-committed old pending row without asking today's enqueue path to validate old framing.
     let row = pending.clone();
     runtime
-        .store_call(move |store| store.insert_pending_message(&row, None, None))
+        .store_call(move |store| store.insert_pending_message(&row, None))
         .await
         .unwrap();
-    (old_frame, pin, pending)
+    (old_frame, pending)
 }
 
 async fn start_pinned_delivery(
@@ -220,10 +213,6 @@ async fn pending_message_delivers_its_original_sender_label_after_rename() {
         }],
     )
     .with_sender_label("Sender".into());
-    let pin = runtime
-        .write_task_execution_input_artifact(project, task, vec![framed.clone()])
-        .await
-        .unwrap();
     let work = hull_core::CreateWorkInput {
         task,
         scope: hull_core::Scope::of_project(project),
@@ -231,10 +220,11 @@ async fn pending_message_delivers_its_original_sender_label_after_rename() {
         outcome: "do work".into(),
         done_condition: "Done".into(),
         owner: lead,
+        input: vec![framed.clone()],
     };
     runtime
         .store_call(move |store| {
-            store.insert_pending_message(&pending, Some(&work), Some(&pin))?;
+            store.insert_pending_message(&pending, Some(&work))?;
             store.rename_seat(hull_core::RenameSeatInput {
                 project,
                 seat: sender,
@@ -310,23 +300,16 @@ async fn previously_pinned_sender_frame_survives_reopen_and_is_not_replayed() {
         .await
         .unwrap();
     let task = hull_core::TaskId::new();
-    let (frame, pin, pending) = seed_legacy_pending(&runtime, (project, lead), sender, task).await;
-    let pin_path = root.path().join("artifacts").join(pin.path.as_str());
-    let bytes = std::fs::read(&pin_path).unwrap();
+    let (frame, pending) = seed_legacy_pending(&runtime, (project, lead), sender, task).await;
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     let runtime = open_sender_runtime(root.path(), provider.clone(), vec![]).await;
     start_pinned_delivery(&runtime, root.path(), (project, lead), &started).await;
     assert_replay_rejected(&runtime, pending, frame.clone()).await;
     assert_eq!(provider.request_count(), 1);
     assert_eq!(
-        runtime
-            .task_execution_input(project, task)
-            .await
-            .unwrap()
-            .messages,
+        runtime.task_input(project, task).await.unwrap(),
         vec![frame.clone()]
     );
-    assert_eq!(std::fs::read(pin_path).unwrap(), bytes);
     provider
         .requests(|requests| assert!(requests[0].messages.iter().any(|message| message == &frame)));
     release.notify_one();
@@ -361,29 +344,19 @@ async fn project_message_without_a_valid_saved_input_never_starts_a_turn() {
                 outcome: "do work".into(),
                 done_condition: "Done".into(),
                 owner: lead,
+                input: vec![Message::new(
+                    saved_input.unwrap_or_else(MessageId::new),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "wrong".into(),
+                    }],
+                )],
             })
             .await
             .unwrap();
-        if let Some(other) = saved_input {
-            let wrong = Message::new(
-                other,
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "wrong".into(),
-                }],
-            );
-            let pin = runtime
-                .write_task_execution_input_artifact(project, task, vec![wrong])
-                .await
-                .unwrap();
-            runtime
-                .set_work_execution_input(project, task, 0, pin)
-                .await
-                .unwrap();
-        }
         let row = pending.clone();
         runtime
-            .store_call(move |store| store.insert_pending_message(&row, None, None))
+            .store_call(move |store| store.insert_pending_message(&row, None))
             .await
             .unwrap();
         queued.push(pending.id);

@@ -5,8 +5,7 @@ use super::{
     ProjectLoadError, ProjectRecoveryIssue, ProjectRootRecoveryOutcome, RuntimeProjectData,
 };
 use hull_core::{
-    ProjectId, ProjectTaskTitleCursor, ProjectTaskTitlePage, SeatViewSnapshot,
-    WorkEvidenceArtifactSelection, WorkOutcomeCursor, WorkOutcomePage,
+    ProjectId, SeatViewSnapshot, WorkEvidenceArtifactSelection, WorkOutcomeCursor, WorkOutcomePage,
 };
 use hull_core::{ProjectLeadDesignation, ProjectMissionSnapshot, ProjectRoster};
 use hull_runtime::ProjectActiveWorkSnapshot;
@@ -62,17 +61,16 @@ impl RuntimeProjectData {
             .map_err(ProjectLoadError::from)
     }
 
-    /// Reads one authorized task-title page for explicit Project Home detail requests.
-    pub async fn project_task_title_page(
+    /// Reads one authorized task's complete title for explicit Project Home detail requests.
+    pub async fn project_task_title(
         &self,
         task: hull_core::TaskId,
-        cursor: Option<ProjectTaskTitleCursor>,
-    ) -> Result<ProjectTaskTitlePage, ProjectLoadError> {
+    ) -> Result<String, ProjectLoadError> {
         let runtime = self.runtime.clone();
         let project = self.project;
         self.tracker
             .drain_operation(&self.executor, async move {
-                runtime.project_task_title_page(project, task, cursor).await
+                runtime.project_task_title(project, task).await
             })
             .await
             .map_err(ProjectLoadError::from)?

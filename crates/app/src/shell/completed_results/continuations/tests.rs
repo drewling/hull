@@ -32,21 +32,6 @@ fn outcome_page(
     }
 }
 
-fn partial_title(project: hull_core::ProjectId, task: hull_core::TaskId) -> TitleContinuation {
-    TitleContinuation {
-        text: "partial title".to_owned(),
-        total_bytes: Some(40),
-        next: Some(hull_core::ProjectTaskTitleCursor {
-            project,
-            task,
-            task_revision: 4,
-            byte_offset: 13,
-        }),
-        loaded: true,
-        ..TitleContinuation::default()
-    }
-}
-
 fn partial_outcome(
     project: hull_core::ProjectId,
     task: hull_core::TaskId,
@@ -132,22 +117,10 @@ fn outcome_pages_append_exact_text_and_reject_wrong_sources() {
 }
 
 #[test]
-fn revision_conflicts_discard_partial_pages_but_other_errors_preserve_them() {
-    let (title_conflict, outcome_conflict) =
-        crate::runtime_data::test_support::stale_continuation_conflicts();
-    assert!(title_conflict.is_revision_conflict());
+fn outcome_revision_conflicts_discard_partial_pages_but_other_errors_preserve_them() {
+    let outcome_conflict = crate::runtime_data::test_support::stale_outcome_conflict();
     assert!(outcome_conflict.is_revision_conflict());
     let (project, task) = (hull_core::ProjectId::new(), hull_core::TaskId::new());
-    let mut title = partial_title(project, task);
-    apply_title_error(&mut title, &title_conflict);
-    assert_eq!(title.error.as_deref(), Some(&ContinuationError::Changed));
-    assert!(title.text.is_empty() && title.next.is_none() && !title.loaded);
-    let mut title = partial_title(project, task);
-    apply_title_error(&mut title, &crate::runtime_data::ProjectLoadError::Busy);
-    assert_eq!(title.error.as_deref(), Some(&ContinuationError::Request));
-    assert_eq!(title.text, "partial title");
-    assert!(title.next.is_some() && title.loaded);
-
     let evidence = hull_core::ArtifactRef {
         path: hull_core::ProjectRelativePath::new(format!("{project}/partial.txt")).unwrap(),
         content_hash: hull_core::ContentHash::sha256(b"partial"),
@@ -166,4 +139,114 @@ fn revision_conflicts_discard_partial_pages_but_other_errors_preserve_them() {
     assert_eq!(outcome.evidence, vec![evidence]);
     assert!(outcome.next.is_some());
     assert_eq!(outcome.content, OutcomeContentState::Loaded);
+}
+
+#[gpui::test]
+async fn expanding_a_long_multibyte_title_shows_all_of_it(test_cx: &mut gpui::TestAppContext) {
+    use gpui::AppContext as _;
+    use hull_core::{CommandId, CreateWorkInput, Scope, SeatId};
+    use hull_runtime::{Runtime, ShutdownMode};
+
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (project, seat, task) = (
+        hull_core::ProjectId::new(),
+        SeatId::new(),
+        hull_core::TaskId::new(),
+    );
+    let title = format!("A🧵{}", "título-".repeat(2_500));
+    let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
+    executor
+        .block_on(async {
+            runtime
+                .create_project(project, "Titles".into(), root.path().to_owned())
+                .await?;
+            runtime
+                .create_seat(project, seat, "Worker".into(), "worker".into())
+                .await?;
+            runtime
+                .create_work(CreateWorkInput {
+                    task,
+                    scope: Scope::of_project(project),
+                    title: title.clone(),
+                    outcome: "Done".into(),
+                    done_condition: "Done".into(),
+                    owner: seat,
+                    input: vec![hull_core::Message::new(
+                        hull_core::MessageId::new(),
+                        hull_core::Role::User,
+                        vec![hull_core::ContentBlock::Text {
+                            text: "Do the requested work.".into(),
+                        }],
+                    )],
+                })
+                .await
+        })
+        .unwrap();
+    let item = ProjectCompletedWorkItem {
+        task,
+        task_revision: 1,
+        title: title.chars().take(256).collect(),
+        title_truncated: true,
+        accepted_at: None,
+        outcome_revision: None,
+        result_preview: None,
+        result_preview_has_more: false,
+    };
+    let data = crate::runtime_data::RuntimeProjectData::for_test(
+        runtime.clone(),
+        executor.handle().clone(),
+        project,
+        "Titles",
+    );
+    let selection = crate::runtime_data::ProjectSelection::new(project, CommandId::new());
+    test_cx.update(crate::theme::init_test_app);
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let capture = slot.clone();
+    let (_root, window) = test_cx.add_window_view(|window, cx| {
+        let results = cx.new(|cx| {
+            let mut results =
+                CompletedResults::new(data.clone(), selection, window.window_handle(), cx);
+            results.items =
+                super::super::CompletedResultsPage::Ready(hull_runtime::ProjectCompletedWorkPage {
+                    items: vec![item.clone()],
+                    next_offset: None,
+                });
+            results
+        });
+        *capture.borrow_mut() = Some(results.clone());
+        gpui_kit::base::Root::new(results, window, cx)
+    });
+    let results = slot.borrow().clone().unwrap();
+    window.simulate_resize(gpui::size(gpui::px(848.), gpui::px(1000.)));
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let button = window
+        .debug_bounds("completed-result-title-more")
+        .expect("the preview offers the full title");
+    window.simulate_click(button.center(), gpui::Modifiers::default());
+    window
+        .condition(&results, |results, _| {
+            results
+                .details
+                .get(&task)
+                .and_then(|detail| detail.title.as_ref())
+                .is_some_and(|state| state.loaded)
+        })
+        .await;
+    let shown = window.update(|_, cx| {
+        results.read(cx).details[&task]
+            .title
+            .as_ref()
+            .unwrap()
+            .text
+            .clone()
+    });
+    assert_eq!(shown, title);
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
 }

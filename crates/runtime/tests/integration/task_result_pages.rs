@@ -1,18 +1,18 @@
 use hull_core::{
     ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId, ToolOutcome,
 };
-use hull_providers::{Provider, ProviderError, ProviderEvent, ProviderId, Route, RouteId};
+use hull_providers::{Provider, ProviderId, Route, RouteId};
 use hull_runtime::{
     DeliverSeatMessageInput, ProviderRegistration, Runtime, SeatMessageExecution, ShutdownMode,
     ToolRegistration,
-    testing::{ScriptedProvider, text_turn, tool_calls_turn},
+    testing::{ScriptedProvider, text_turn},
 };
 use std::{fs, sync::Arc};
 use tokio::sync::Notify;
 
 mod host;
 mod provider;
-use provider::{CursorTampering, TaskResultPageHarness, changed_cursor};
+use provider::{CursorTampering, TaskResultPageHarness};
 
 #[derive(Clone, Copy)]
 struct Target {
@@ -153,16 +153,6 @@ async fn create_seats(runtime: &Runtime, project: ProjectId, seats: [(SeatId, Ta
     }
 }
 
-fn outcome_json(outcome: &ToolOutcome) -> serde_json::Value {
-    let ToolOutcome::Success { content } = outcome else {
-        panic!("expected successful task-result page");
-    };
-    let [ContentBlock::Text { text }] = content.as_slice() else {
-        panic!("expected task-result JSON text");
-    };
-    serde_json::from_str(text).unwrap()
-}
-
 fn assert_pages(provider: &TaskResultPageHarness, result: &str) {
     let expected = pages(result);
     let outcomes = provider.outcomes();
@@ -173,7 +163,7 @@ fn assert_pages(provider: &TaskResultPageHarness, result: &str) {
             _ => None,
         })
         .collect();
-    assert_eq!(errors.len(), 8);
+    assert_eq!(errors.len(), 4);
     assert!(
         errors
             .iter()
@@ -200,70 +190,8 @@ fn assert_pages(provider: &TaskResultPageHarness, result: &str) {
         assembled.push_str(actual);
         let has_next = index + 1 < actual_pages.len();
         assert_eq!(page.get("next_cursor").is_some(), has_next);
-        if has_next {
-            assert_eq!(
-                page["next_cursor"]["text_offset"].as_u64(),
-                Some(assembled.len() as u64)
-            );
-        }
     }
     assert_eq!(assembled, result);
-}
-
-fn task_read_calls(
-    task: TaskId,
-    prefix: &str,
-    count: usize,
-) -> Vec<Result<ProviderEvent, ProviderError>> {
-    let ids: Vec<_> = (0..count)
-        .map(|index| format!("{prefix}-{index}"))
-        .collect();
-    let calls: Vec<_> = ids
-        .iter()
-        .map(|id| {
-            (
-                id.as_str(),
-                "project.read_task_result",
-                serde_json::json!({"task_id": task}),
-            )
-        })
-        .collect();
-    tool_calls_turn(&calls)
-}
-
-fn long_task_result_turns(lead_task: TaskId) -> Vec<Vec<Result<ProviderEvent, ProviderError>>> {
-    let mut first_turn = vec![Ok(ProviderEvent::TextDelta("EARLY RESULT".into()))];
-    first_turn.extend(task_read_calls(lead_task, "scan-0", 25));
-    vec![
-        first_turn,
-        task_read_calls(lead_task, "scan-1", 25),
-        task_read_calls(lead_task, "scan-2", 25),
-        task_read_calls(lead_task, "scan-3", 25),
-        task_read_calls(lead_task, "scan-4", 25),
-        text_turn(""),
-    ]
-}
-
-async fn write_long_task_transcript(
-    root: &std::path::Path,
-    target: Target,
-    worker: SeatId,
-    lead_task: TaskId,
-) {
-    let worker_runtime = runtime(
-        root,
-        target.project,
-        Arc::new(ScriptedProvider::new(long_task_result_turns(lead_task)).with_input_tokens(1)),
-    )
-    .await;
-    send(
-        &worker_runtime,
-        target.project,
-        (worker, target.task, RunId::new()),
-        "Create a long result transcript",
-    )
-    .await;
-    worker_runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]
@@ -367,7 +295,6 @@ async fn assert_stale_task_result_cursor_rejected(
     caller_run: RunId,
     cursor: serde_json::Value,
 ) {
-    let cursor = changed_cursor(&cursor, "caller_run", caller_run.to_string().into());
     let provider = TaskResultPageHarness::new(
         target.task,
         lead.1,
@@ -406,135 +333,11 @@ async fn task_result_pages_reconstruct_utf8_and_reject_forged_and_cross_run_curs
     assert_stale_task_result_cursor_rejected(root.path(), target, lead, RunId::new(), cursor).await;
 }
 
-#[tokio::test]
-async fn task_result_scan_continues_past_the_record_cap_to_find_assistant_text() {
-    let root = tempfile::tempdir().unwrap();
-    let (target, worker, lead, lead_task) = setup(root.path(), "INITIAL RESULT").await;
-    write_long_task_transcript(root.path(), target, worker, lead_task).await;
-
-    let provider =
-        TaskResultPageHarness::new(target.task, lead_task, None, CursorTampering::None, None);
-    let runtime = runtime(root.path(), target.project, provider.provider()).await;
-    runtime.pin_project_roots().await.unwrap();
-    send(
-        &runtime,
-        target.project,
-        (lead, lead_task, RunId::new()),
-        "Read result",
-    )
-    .await;
-    let outcomes = provider.outcomes();
-    assert_eq!(outcomes.len(), 2);
-    let scan_response = outcome_json(&outcomes[0]);
-    assert_eq!(scan_response["scan_complete"], false);
-    assert!(scan_response["result"].is_null());
-    assert_eq!(scan_response["next_cursor"]["phase"], "scan");
-    let result_response = outcome_json(&outcomes[1]);
-    assert_eq!(result_response["scan_complete"], true);
-    assert_eq!(result_response["result"], "EARLY RESULT");
-    assert!(result_response.get("next_cursor").is_none());
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-async fn task_result_scan_rejects_forged_later_checkpoint_without_claiming_no_result() {
-    let root = tempfile::tempdir().unwrap();
-    let (target, worker, lead, lead_task) = setup(root.path(), "INITIAL RESULT").await;
-    write_long_task_transcript(root.path(), target, worker, lead_task).await;
-
-    let provider =
-        TaskResultPageHarness::new(target.task, lead_task, None, CursorTampering::Scan, None);
-    let runtime = runtime(root.path(), target.project, provider.provider()).await;
-    runtime.pin_project_roots().await.unwrap();
-    send(
-        &runtime,
-        target.project,
-        (lead, lead_task, RunId::new()),
-        "Read result",
-    )
-    .await;
-    let outcomes = provider.outcomes();
-    assert_eq!(outcomes.len(), 2);
-    let scan_response = outcome_json(&outcomes[0]);
-    assert_eq!(scan_response["scan_complete"], false);
-    assert!(scan_response["result"].is_null());
-    assert!(matches!(
-        &outcomes[1],
-        ToolOutcome::Error { code, message }
-            if code == "invalid_cursor"
-                && message == "The task result cursor is invalid or stale. Start a fresh read without a cursor if needed; do not reuse this cursor."
-    ));
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-async fn task_result_scan_cancellation_does_not_run_the_next_page() {
-    let root = tempfile::tempdir().unwrap();
-    let (target, worker, lead, lead_task) = setup(root.path(), "INITIAL RESULT").await;
-    write_long_task_transcript(root.path(), target, worker, lead_task).await;
-    let started = Arc::new(Notify::new());
-    let release = Arc::new(Notify::new());
-    let provider = TaskResultPageHarness::new(
-        target.task,
-        lead_task,
-        None,
-        CursorTampering::None,
-        Some((started.clone(), release.clone())),
-    );
-    let runtime = runtime(root.path(), target.project, provider.provider()).await;
-    runtime.pin_project_roots().await.unwrap();
-    let run = RunId::new();
-    let delivery = runtime
-        .send_to_seat_with_cancellation(
-            DeliverSeatMessageInput {
-                seat: lead,
-                execution: SeatMessageExecution {
-                    run,
-                    work: Some((Scope::of_project(target.project), lead_task)),
-                    route: RouteId::from("fixture"),
-                    max_output_tokens: None,
-                },
-                message: Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "Read result".into(),
-                    }],
-                ),
-            },
-            tokio_util::sync::CancellationToken::new(),
-        )
-        .await
-        .unwrap();
-    tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
-        .await
-        .unwrap();
-    assert_eq!(provider.first_cursor().unwrap()["phase"], "scan");
-    let cancellation = runtime.cancel(run);
-    tokio::pin!(cancellation);
-    assert!(futures_util::poll!(cancellation.as_mut()).is_pending());
-    release.notify_one();
-    tokio::time::timeout(std::time::Duration::from_secs(10), cancellation)
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(delivery.wait_for_completion().await.is_err());
-    let outcomes = provider.outcomes();
-    let successes: Vec<_> = outcomes
-        .iter()
-        .filter(|outcome| matches!(outcome, ToolOutcome::Success { .. }))
-        .collect();
-    assert_eq!(successes.len(), 1);
-    assert_eq!(outcome_json(successes[0])["scan_complete"], false);
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
 #[cfg(any(unix, windows))]
 #[tokio::test]
 async fn malformed_cursor_key_only_disables_paged_task_result_reads() {
     let root = tempfile::tempdir().unwrap();
-    let (target, worker, lead, lead_task) = setup(root.path(), "INITIAL RESULT").await;
-    write_long_task_transcript(root.path(), target, worker, lead_task).await;
+    let (target, _worker, lead, lead_task) = setup(root.path(), &"x".repeat(20_000)).await;
     #[cfg(unix)]
     let key_path = {
         use std::os::unix::fs::PermissionsExt;
@@ -557,10 +360,6 @@ async fn malformed_cursor_key_only_disables_paged_task_result_reads() {
             "Read result before corrupting the key",
         )
         .await;
-        assert!(
-            provider.first_cursor().is_some(),
-            "native paging must create a key"
-        );
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
         drop(runtime);
 

@@ -3,7 +3,9 @@
 import argparse
 import json
 import os
+import queue
 import socket
+import urllib.parse
 import sys
 import threading
 import time
@@ -12,6 +14,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 LIFECYCLE = os.environ.get("MCP_LIFECYCLE", "modern")
 REQUEST_PAUSE_ENTERED = False
 RENDEZVOUS = threading.Barrier(2)
+# Legacy HTTP+SSE: replies to POSTs to /messages travel over the one open GET /sse stream.
+SSE = os.environ.get("MCP_TRANSPORT") == "sse"
+SSE_EVENTS = queue.Queue()
 
 
 def dispatch(message):
@@ -130,20 +135,123 @@ def run_stdio():
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
-    def do_POST(self):
+    def reject_unauthorized(self):
         expected_bearer = os.environ.get("MCP_EXPECT_BEARER")
-        if expected_bearer is not None:
-            authorized = self.headers.get("Authorization") == f"Bearer {expected_bearer}"
-            with open(os.environ["MCP_AUTH_LOG"], "a", encoding="utf-8") as log:
-                log.write(("authorized" if authorized else "denied") + "\n")
-            if not authorized:
-                self.send_response(401)
-                self.send_header("WWW-Authenticate", "Bearer")
-                self.send_header("Content-Length", "0")
-                self.end_headers()
-                return
+        if expected_bearer is None:
+            return False
+        authorized = self.headers.get("Authorization") == f"Bearer {expected_bearer}"
+        with open(os.environ["MCP_AUTH_LOG"], "a", encoding="utf-8") as log:
+            log.write(("authorized" if authorized else "denied") + "\n")
+        if authorized:
+            return False
+        self.send_response(401)
+        self.send_header("WWW-Authenticate", "Bearer")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+        return True
+
+    def base(self):
+        return f"http://{self.headers['Host']}"
+
+    def json_reply(self, body, status=200):
+        data = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def oauth_log(self, entry):
+        with open(os.environ["MCP_OAUTH_LOG"], "a", encoding="utf-8") as log:
+            log.write(json.dumps(entry) + "\n")
+
+    def oauth_get(self):
+        """Protected resource and authorization server metadata, plus the authorize redirect."""
+        url = urllib.parse.urlsplit(self.path)
+        query = dict(urllib.parse.parse_qsl(url.query))
+        if url.path.startswith("/.well-known/oauth-protected-resource"):
+            return self.json_reply({"resource": self.base() + "/mcp",
+                                    "authorization_servers": [self.base()]})
+        if url.path.startswith("/.well-known/oauth-authorization-server"):
+            metadata = {
+                "issuer": self.base(),
+                "authorization_endpoint": self.base() + "/authorize",
+                "token_endpoint": self.base() + "/token",
+                "response_types_supported": ["code"],
+                "grant_types_supported": ["authorization_code", "refresh_token"],
+                "code_challenge_methods_supported": ["S256"],
+                "token_endpoint_auth_methods_supported": ["client_secret_post", "none"],
+            }
+            if os.environ.get("MCP_OAUTH_REGISTRATION"):
+                metadata["registration_endpoint"] = self.base() + "/register"
+            if os.environ.get("MCP_OAUTH_CIMD"):
+                metadata["client_id_metadata_document_supported"] = True
+            return self.json_reply(metadata)
+        if url.path == "/authorize":
+            self.oauth_log({"authorize": {"client_id": query.get("client_id")}})
+            target = urllib.parse.urlsplit(query["redirect_uri"])
+            location = urllib.parse.urlunsplit(
+                (target.scheme, target.netloc, target.path, urllib.parse.urlencode(
+                    {"code": "code-1", "state": query.get("state", "")}), ""))
+            self.send_response(302)
+            self.send_header("Location", location)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        return self.refuse(404)
+
+    def oauth_post(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        body = self.rfile.read(length)
+        if self.path == "/register":
+            self.oauth_log({"register": json.loads(body)["client_name"]})
+            return self.json_reply({"client_id": "registered-client", "redirect_uris":
+                                    json.loads(body)["redirect_uris"]}, 201)
+        form = dict(urllib.parse.parse_qsl(body.decode()))
+        auth = self.headers.get("Authorization", "")
+        self.oauth_log({"token": {"grant_type": form.get("grant_type"),
+                                  "client_id": form.get("client_id"),
+                                  "secret_sent": "client_secret" in form or auth.startswith("Basic ")}})
+        return self.json_reply({"access_token": os.environ["MCP_EXPECT_BEARER"], "token_type": "Bearer",
+                                "expires_in": 3600, "refresh_token": "refresh-1"})
+
+    def refuse(self, status):
+        self.send_response(status)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def do_GET(self):
+        if os.environ.get("MCP_OAUTH_LOG") and not self.path.startswith("/mcp"):
+            return self.oauth_get()
+        if not SSE or self.path != "/sse":
+            return self.refuse(405)
+        if self.reject_unauthorized():
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(b"event: endpoint\ndata: /messages?session=1\n\n")
+        self.wfile.flush()
+        while True:
+            reply = SSE_EVENTS.get()
+            self.wfile.write(f"event: message\ndata: {json.dumps(reply)}\n\n".encode())
+            self.wfile.flush()
+
+    def do_POST(self):
+        if os.environ.get("MCP_OAUTH_LOG") and self.path in ("/token", "/register"):
+            return self.oauth_post()
+        if SSE and not self.path.startswith("/messages"):
+            return self.refuse(405)
+        if self.reject_unauthorized():
+            return
         length = int(self.headers.get("Content-Length", "0"))
         message = json.loads(self.rfile.read(length))
+        if SSE:
+            reply = dispatch(message)
+            if reply is not None:
+                SSE_EVENTS.put(reply)
+            return self.refuse(202)
         init_log = os.environ.get("MCP_INIT_LOG")
         if init_log and message.get("method") == "initialize":
             with open(init_log, "a", encoding="utf-8") as log:

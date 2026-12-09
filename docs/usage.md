@@ -39,7 +39,7 @@ Use Windows PowerShell syntax for command hooks on Windows and `/bin/sh` syntax 
 
 In **Settings > MCP servers**, add a name and Stdio or Streamable HTTP. Stdio needs a command and existing absolute working directory; arguments are a JSON array and environment variables a JSON object. HTTP needs an endpoint and optional JSON headers. Enable for all seats if appropriate, then Save; enabled servers may start immediately. Use the switch, Edit or Remove to manage a server. Stored values are not displayed; deliberately keep, replace or clear them, and clear incompatible fields on transport changes.
 
-If a saved change cannot refresh, restart before further changes; do not repeat the saved change. If a change was not saved, restart first; an unsaved import needs a new preview. **Import from project** previews a registered project's configuration: new entries are selected, identical/invalid entries skipped, conflicts default to Skip. Explicitly choose Rename or Replace and confirm replacements; refresh an expired preview. Import does not change or automatically run the project's `.mcp.json`; confirming refreshes the registry and may start enabled servers.
+If a saved change cannot refresh, restart before further changes; do not repeat the saved change. If a change was not saved, restart first. Hull does not read or run a project's `.mcp.json`; add its servers here.
 
 ## Providers and search
 
@@ -69,6 +69,6 @@ App and CLI share data. With Hull open, status, seat, work, inbox and project co
 - `hull -p PROMPT` runs and saves a prompt; `-v` shows tools and `--output-format stream-json` streams JSON. `hull run` starts the headless runtime; Ctrl-C stops it, or use `--idle-after-seconds N`.
 - `hull status`, `hull seats`, `hull projects` list state; add `--json`. Seat projection fields use `{"Ok": value}` or `{"Err": "unknown"|"unavailable"|"unsupported"}`.
 - `hull seat SEAT_ID transcript` reads one page; pass `next_cursor` to `--cursor`. `hull seat SEAT_ID send TEXT [--route ID] [--effort LEVEL] [--max-output-tokens N]` sends.
-- `hull work create [--seat ID] [--project ID] PROMPT`, `hull work list [--project ID] [--after TASK_ID]`, `hull work status TASK_ID`, `hull work accept TASK_ID` manage work; list is paged. `hull work wait TASK_ID` blocks until the work completes and prints it (with `--json`, including `result`); it exits nonzero with the reason if the work is cancelled, blocked or its run fails, and Ctrl-C only stops waiting.
+- `hull work create [--seat ID] [--project ID] PROMPT`, `hull work list [--project ID] [--after TASK_ID]`, `hull work status TASK_ID`, `hull work accept TASK_ID` manage work; list is paged.
 - `hull inbox` lists decisions; `hull inbox answer DECISION OPTION [RESPONSE]` answers.
 - **Settings > Voice** or `hull voice install` downloads the Parakeet v3 int8 dictation model (CC BY 4.0); it is never installed automatically.

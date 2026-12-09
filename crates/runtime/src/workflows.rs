@@ -1,4 +1,4 @@
-use crate::{Runtime, RuntimeError, WorkExecutionInputV1};
+use crate::{Runtime, RuntimeError};
 use hull_core::WorkSnapshot;
 use hull_core::{
     ArtifactRef, ContentHash, Message, ProjectId, ProjectRelativePath, SeatId, TaskId,
@@ -40,29 +40,6 @@ impl Runtime {
         Ok(())
     }
 
-    /// Creates work and pins its authored message before it can be started.
-    ///
-    /// # Errors
-    /// Returns an error if work or its execution input cannot be saved.
-    pub async fn create_work_with_message(
-        &self,
-        input: hull_core::CreateWorkInput,
-        message: Message,
-    ) -> Result<(), RuntimeError> {
-        let project = input.scope.project();
-        let task = input.task;
-        self.create_work(input).await?;
-        let work = self.work_snapshot(project, task, 100).await?;
-        if work.execution_input.is_none() {
-            let artifact = self
-                .write_work_execution_input_artifact(project, task, vec![message])
-                .await?;
-            self.set_work_execution_input(project, task, 0, artifact)
-                .await?;
-        }
-        Ok(())
-    }
-
     /// Reads a bounded live page of project tasks and coherent total/pending counts.
     ///
     /// Pages are independent snapshots; concurrent writes may change later pages.
@@ -95,88 +72,20 @@ impl Runtime {
             .await
     }
 
-    /// Writes a deterministic, content-addressed artifact containing the user's authored messages.
-    /// The caller pins the returned reference with `set_work_execution_input` before dispatch.
+    /// Reads the messages saved with a task, which its seat starts from.
     ///
     /// # Errors
-    /// Returns an error if the task is not in the project or the artifact cannot be written.
-    pub async fn write_work_execution_input_artifact(
+    /// Returns an error when the task/project is invalid or the task has no saved input.
+    pub async fn task_input(
         &self,
         project: ProjectId,
         task: TaskId,
-        messages: Vec<Message>,
-    ) -> Result<ArtifactRef, RuntimeError> {
-        let snapshot = self
-            .work_snapshot(project, task, WORK_SNAPSHOT_LIMIT)
-            .await?;
-        if snapshot.scope.project() != project || snapshot.task != task || messages.is_empty() {
-            return Err(RuntimeError::InvalidWorkExecutionInput);
-        }
-        self.write_task_execution_input_artifact(project, task, messages)
-            .await
-    }
-
-    /// Writes an immutable input artifact before an atomic task-and-input Store admission.
-    ///
-    /// The artifact may be orphaned if the later Store transaction fails. Artifacts are never
-    /// removed by this path because a receipt replay or another durable reference may own them.
-    ///
-    /// # Errors
-    /// Returns an error if the input is invalid, too large, or cannot be written.
-    pub async fn write_task_execution_input_artifact(
-        &self,
-        project: ProjectId,
-        task: TaskId,
-        messages: Vec<Message>,
-    ) -> Result<ArtifactRef, RuntimeError> {
-        if messages.is_empty() || messages.len() > 128 {
-            return Err(RuntimeError::InvalidWorkExecutionInput);
-        }
-        let bytes = serde_json::to_vec(&WorkExecutionInputV1 {
-            version: 1,
-            messages,
-        })
-        .map_err(|_| RuntimeError::CommandPayloadEncoding)?;
-        if bytes.len() > super::MAX_PROJECT_FILE_BYTES {
-            return Err(RuntimeError::InvalidWorkExecutionInput);
-        }
-        let content_hash = ContentHash::sha256(&bytes);
-        let path = ProjectRelativePath::new(format!(
-            "{project}/work-execution-inputs/{task}/{}.json",
-            content_hash.as_str()
-        ))
-        .map_err(|_| RuntimeError::InvalidWorkExecutionInput)?;
-        let artifact = ArtifactRef {
-            path: path.clone(),
-            content_hash,
-            media_type: Some("application/json".to_owned()),
-        };
-        let artifact_root = self.inner.artifact_root.clone();
-        let artifact_path = artifact_root.join(path.as_str());
-        self.blocking_call(move || super::write_artifact(&artifact_path, &bytes))
-            .await?;
-        Ok(artifact)
-    }
-
-    /// Reads an ordinary or W2a task's pinned authored input from its project-scoped artifact.
-    ///
-    /// # Errors
-    /// Returns an error when the task/project is invalid, the pin is absent, or the artifact fails
-    /// integrity or schema validation.
-    pub async fn task_execution_input(
-        &self,
-        project: ProjectId,
-        task: TaskId,
-    ) -> Result<WorkExecutionInputV1, RuntimeError> {
-        let artifact = self
-            .store_call(move |store| store.task_execution_input(project, task))
+    ) -> Result<Vec<Message>, RuntimeError> {
+        self.store_call(move |store| store.task_input(project, task))
             .await?
             .ok_or(RuntimeError::from_store(crate::StoreError::Work(
                 hull_store::WorkErrorKind::ExecutionInputNotFound,
-            )))?;
-        let artifact_root = self.inner.artifact_root.clone();
-        self.blocking_call(move || read_work_execution_input(&artifact_root, project, &artifact))
-            .await
+            )))
     }
 
     /// Completes a task with verified evidence.
@@ -305,28 +214,6 @@ pub(super) fn artifact_path_belongs_to_project(
         .is_some_and(|(namespace, _)| namespace == project_namespace.as_str())
 }
 
-pub(super) fn read_work_execution_input(
-    root: &Path,
-    project: ProjectId,
-    artifact: &ArtifactRef,
-) -> Result<WorkExecutionInputV1, RuntimeError> {
-    if !artifact_path_belongs_to_project(project, &artifact.path)
-        || artifact
-            .media_type
-            .as_deref()
-            .is_some_and(|media_type| media_type != "application/json")
-    {
-        return Err(RuntimeError::InvalidWorkExecutionInput);
-    }
-    let bytes = read_artifact_file(root, artifact)?;
-    let input: WorkExecutionInputV1 =
-        serde_json::from_slice(&bytes).map_err(|_| RuntimeError::InvalidWorkExecutionInput)?;
-    if input.version != 1 || input.messages.is_empty() || input.messages.len() > 128 {
-        return Err(RuntimeError::InvalidWorkExecutionInput);
-    }
-    Ok(input)
-}
-
 pub(super) fn open_artifact_file(
     root: &Path,
     artifact: &ArtifactRef,
@@ -358,23 +245,4 @@ pub(super) fn open_artifact_path(
         return Err(RuntimeError::ArtifactWrite);
     }
     File::open(resolved).map_err(|_| RuntimeError::ArtifactWrite)
-}
-
-fn read_artifact_file(root: &Path, artifact: &ArtifactRef) -> Result<Vec<u8>, RuntimeError> {
-    let file = open_artifact_file(root, artifact)?;
-    let metadata = file.metadata().map_err(|_| RuntimeError::ArtifactWrite)?;
-    if metadata.len() > super::MAX_PROJECT_FILE_BYTES as u64 {
-        return Err(RuntimeError::ArtifactWrite);
-    }
-    let capacity = usize::try_from(metadata.len()).map_err(|_| RuntimeError::ArtifactWrite)?;
-    let mut bytes = Vec::with_capacity(capacity);
-    file.take((super::MAX_PROJECT_FILE_BYTES + 1) as u64)
-        .read_to_end(&mut bytes)
-        .map_err(|_| RuntimeError::ArtifactWrite)?;
-    if bytes.len() > super::MAX_PROJECT_FILE_BYTES
-        || ContentHash::sha256(&bytes) != artifact.content_hash
-    {
-        return Err(RuntimeError::ArtifactWrite);
-    }
-    Ok(bytes)
 }

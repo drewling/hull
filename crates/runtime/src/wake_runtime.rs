@@ -96,7 +96,6 @@ pub enum WakeUnavailableReason {
     ExecutorUnavailable,
     Backoff,
     MissingWorkInput,
-    InvalidWorkInput,
     ProviderSettingsUnavailable,
     RouteUnavailable,
 }
@@ -368,7 +367,7 @@ impl Runtime {
             })
             .await;
         let mut request_text = None;
-        let (scope, pin) = match work_snapshot {
+        let (scope, mut messages) = match work_snapshot {
             Ok(snapshot) => {
                 if snapshot.owner != seat || snapshot.state != TaskState::Pending {
                     return Ok(WakeDispatchExecution::Finished(
@@ -378,7 +377,7 @@ impl Runtime {
                         },
                     ));
                 }
-                let Some(pin) = snapshot.execution_input else {
+                let Some(messages) = snapshot.input else {
                     return Ok(WakeDispatchExecution::Finished(
                         WakeDispatchOutcome::Unavailable {
                             wake: wake_id,
@@ -387,20 +386,16 @@ impl Runtime {
                     ));
                 };
                 request_text = snapshot.outcome;
-                (snapshot.scope, pin)
+                (snapshot.scope, messages)
             }
             Err(RuntimeError::Store(RuntimeStoreFailure(StoreError::Work(
                 hull_store::WorkErrorKind::NotFound,
             )))) if input.wake.continuation_context.is_some() => {
-                let input_project = project;
-                let input_task = task;
-                let pin = match self
-                    .store_call(move |store| {
-                        store.task_execution_input_pin(input_project, input_task)
-                    })
+                let messages = match self
+                    .store_call(move |store| store.task_input(project, task))
                     .await
                 {
-                    Ok(Some(pin)) => pin,
+                    Ok(Some(messages)) => messages,
                     Ok(None)
                     | Err(RuntimeError::Store(RuntimeStoreFailure(
                         StoreError::Work(hull_store::WorkErrorKind::TaskNotFound)
@@ -421,26 +416,7 @@ impl Runtime {
                         source,
                     ))
                 })?;
-                (scope, pin)
-            }
-            Err(error) => return Err(error),
-        };
-        let artifact_root = self.inner.artifact_root.clone();
-        let artifact = pin.artifact.clone();
-        let mut messages = match self
-            .blocking_call(move || {
-                workflows::read_work_execution_input(&artifact_root, project, &artifact)
-            })
-            .await
-        {
-            Ok(input) => input.messages,
-            Err(RuntimeError::ArtifactWrite | RuntimeError::InvalidWorkExecutionInput) => {
-                return Ok(WakeDispatchExecution::Finished(
-                    WakeDispatchOutcome::Unavailable {
-                        wake: wake_id,
-                        reason: WakeUnavailableReason::InvalidWorkInput,
-                    },
-                ));
+                (scope, messages)
             }
             Err(error) => return Err(error),
         };

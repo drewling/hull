@@ -51,12 +51,7 @@ pub(crate) async fn scripted_host_runtime(
 pub(crate) fn host_without_projects(runtime: Runtime, executor: Handle) -> RuntimeHostData {
     let route_settings = HostProviderRouteSettings::default();
     RuntimeHostData {
-        project_contexts: Arc::new(ProjectRuntimeContexts::new(
-            None,
-            None,
-            runtime.clone(),
-            route_settings.clone(),
-        )),
+        project_contexts: Arc::new(ProjectRuntimeContexts::new(None, runtime.clone())),
         runtime,
         executor,
         route_settings,
@@ -271,6 +266,13 @@ pub(crate) fn ask_routed_question(data: &RuntimeProjectData) -> AnswerDecisionIn
             .create_seat(project, seat, "Requester".into(), "worker".into())
             .await
             .unwrap();
+        let messages = vec![Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text {
+                text: "Choose a route".into(),
+            }],
+        )];
         runtime
             .create_work(CreateWorkInput {
                 task,
@@ -279,22 +281,8 @@ pub(crate) fn ask_routed_question(data: &RuntimeProjectData) -> AnswerDecisionIn
                 outcome: "Continue work".into(),
                 done_condition: "Answer received".into(),
                 owner: seat,
+                input: messages.clone(),
             })
-            .await
-            .unwrap();
-        let messages = vec![Message::new(
-            MessageId::new(),
-            Role::User,
-            vec![ContentBlock::Text {
-                text: "Choose a route".into(),
-            }],
-        )];
-        let artifact = runtime
-            .write_work_execution_input_artifact(project, task, messages.clone())
-            .await
-            .unwrap();
-        runtime
-            .set_work_execution_input(project, task, 0, artifact)
             .await
             .unwrap();
         runtime
@@ -354,6 +342,13 @@ pub(crate) async fn generate_saved_plan(
 
     let task = TaskId::new();
     let scope = Scope::of_project(project);
+    let messages = vec![Message::new(
+        MessageId::new(),
+        Role::User,
+        vec![ContentBlock::Text {
+            text: "Save the work plan".into(),
+        }],
+    )];
     runtime
         .create_work(CreateWorkInput {
             task,
@@ -362,22 +357,8 @@ pub(crate) async fn generate_saved_plan(
             outcome: "Update plan".into(),
             done_condition: "Plan persisted".into(),
             owner: seat,
+            input: messages.clone(),
         })
-        .await
-        .unwrap();
-    let messages = vec![Message::new(
-        MessageId::new(),
-        Role::User,
-        vec![ContentBlock::Text {
-            text: "Save the work plan".into(),
-        }],
-    )];
-    let artifact = runtime
-        .write_work_execution_input_artifact(project, task, messages.clone())
-        .await
-        .unwrap();
-    runtime
-        .set_work_execution_input(project, task, 0, artifact)
         .await
         .unwrap();
     runtime
@@ -439,7 +420,6 @@ impl RuntimeProjectData {
             host: RuntimeHostData::for_test(
                 runtime,
                 executor,
-                project,
                 HostProviderRouteSettings::default(),
             ),
             project,
@@ -455,14 +435,8 @@ impl RuntimeProjectData {
         data_dir: PathBuf,
     ) -> Self {
         let route_settings = HostProviderRouteSettings::default();
-        let mut host =
-            RuntimeHostData::for_test(runtime.clone(), executor, project, route_settings.clone());
-        host.project_contexts = Arc::new(ProjectRuntimeContexts::new(
-            Some(data_dir),
-            Some(project),
-            runtime,
-            route_settings,
-        ));
+        let mut host = RuntimeHostData::for_test(runtime.clone(), executor, route_settings.clone());
+        host.project_contexts = Arc::new(ProjectRuntimeContexts::new(Some(data_dir), runtime));
         Self {
             host,
             project,
@@ -475,16 +449,10 @@ impl RuntimeHostData {
     pub(crate) fn for_test(
         runtime: Runtime,
         executor: Handle,
-        project: ProjectId,
         route_settings: HostProviderRouteSettings,
     ) -> Self {
         Self {
-            project_contexts: Arc::new(ProjectRuntimeContexts::new(
-                None,
-                Some(project),
-                runtime.clone(),
-                route_settings.clone(),
-            )),
+            project_contexts: Arc::new(ProjectRuntimeContexts::new(None, runtime.clone())),
             runtime,
             executor,
             route_settings,
@@ -613,17 +581,15 @@ impl ContinuationConflictFixture {
             }],
         );
         runtime
-            .create_work_with_message(
-                CreateWorkInput {
-                    task,
-                    scope,
-                    title: "Current title".into(),
-                    outcome: "Initial work".into(),
-                    done_condition: "Record the result".into(),
-                    owner: seat,
-                },
-                message.clone(),
-            )
+            .create_work(CreateWorkInput {
+                task,
+                scope,
+                title: "Current title".into(),
+                outcome: "Initial work".into(),
+                done_condition: "Record the result".into(),
+                owner: seat,
+                input: vec![message.clone()],
+            })
             .await
             .unwrap();
         runtime
@@ -641,32 +607,6 @@ impl ContinuationConflictFixture {
             .await
             .unwrap();
         runtime
-    }
-
-    fn stale_title_error(&self) -> super::ProjectLoadError {
-        use hull_core::ProjectTaskTitleCursor;
-
-        let page = self
-            .executor
-            .block_on(
-                self.runtime
-                    .project_task_title_page(self.project, self.task, None),
-            )
-            .unwrap();
-        let cursor = ProjectTaskTitleCursor {
-            project: self.project,
-            task: self.task,
-            task_revision: page.task_revision.saturating_add(1),
-            byte_offset: 0,
-        };
-        match self.executor.block_on(self.runtime.project_task_title_page(
-            self.project,
-            self.task,
-            Some(cursor),
-        )) {
-            Err(error) => super::ProjectLoadError::from(error),
-            Ok(_) => panic!("stale title continuation must conflict"),
-        }
     }
 
     fn stale_outcome_error(&self) -> super::ProjectLoadError {
@@ -693,15 +633,14 @@ impl ContinuationConflictFixture {
     }
 }
 
-pub(crate) fn stale_continuation_conflicts() -> (super::ProjectLoadError, super::ProjectLoadError) {
+pub(crate) fn stale_outcome_conflict() -> super::ProjectLoadError {
     use hull_runtime::ShutdownMode;
 
     let fixture = ContinuationConflictFixture::new();
-    let title_error = fixture.stale_title_error();
     let outcome_error = fixture.stale_outcome_error();
     fixture
         .executor
         .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
         .unwrap();
-    (title_error, outcome_error)
+    outcome_error
 }

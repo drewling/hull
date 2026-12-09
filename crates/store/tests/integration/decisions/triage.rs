@@ -82,6 +82,13 @@ fn another_ready(store: &Store, project: ProjectId) -> DecisionId {
             outcome: "Outcome".into(),
             done_condition: "Done".into(),
             owner: seat,
+            input: vec![hull_core::Message::new(
+                hull_core::MessageId::new(),
+                hull_core::Role::User,
+                vec![hull_core::ContentBlock::Text {
+                    text: "Do the requested work.".into(),
+                }],
+            )],
         })
         .unwrap();
     make_ready(store, project, seat, task)
@@ -492,7 +499,7 @@ fn user_answer_cancels_only_the_exact_unadmitted_triage_message() {
     let triage_id = input.message.id;
     store.claim_away_triage(input).unwrap().unwrap();
     let other = message(&store);
-    store.insert_pending_message(&other, None, None).unwrap();
+    store.insert_pending_message(&other, None).unwrap();
     let option = &snapshot.request.response_options[0];
     store
         .answer_decision(AnswerDecisionInput {
@@ -602,9 +609,7 @@ fn superseded_ambiguous_pending() -> (
         text: "reused id, different message".into(),
         ..original
     };
-    store
-        .insert_pending_message(&ambiguous, None, None)
-        .unwrap();
+    store.insert_pending_message(&ambiguous, None).unwrap();
     let retry = AwayTriageRetry {
         command: CommandId::new(),
         expected_revision: revision,
@@ -651,9 +656,7 @@ fn retry_does_not_make_superseded_ambiguous_pending_admissible() {
         next_id
     );
     let unrelated = message(&reopened);
-    reopened
-        .insert_pending_message(&unrelated, None, None)
-        .unwrap();
+    reopened.insert_pending_message(&unrelated, None).unwrap();
     let unrelated_run = admit_hull(&reopened, &unrelated).unwrap();
     reopened
         .finish_run(
@@ -713,6 +716,13 @@ fn project_pending(store: &Store, project: ProjectId, id: MessageId) -> PendingM
             outcome: "Outcome".into(),
             done_condition: "Done".into(),
             owner: seat,
+            input: vec![hull_core::Message::new(
+                hull_core::MessageId::new(),
+                hull_core::Role::User,
+                vec![hull_core::ContentBlock::Text {
+                    text: "Do the requested work.".into(),
+                }],
+            )],
         })
         .unwrap();
     PendingMessage {
@@ -745,7 +755,7 @@ fn retry_preserves_changed_scope_pending_and_blocks_project_admission() {
         )
         .unwrap();
     let changed = project_pending(&store, project, next_id);
-    store.insert_pending_message(&changed, None, None).unwrap();
+    store.insert_pending_message(&changed, None).unwrap();
     let revision = snapshot(&store, project, decision).request.revision;
     let retry = AwayTriageRetry {
         command: CommandId::new(),
@@ -782,9 +792,7 @@ fn retry_preserves_changed_scope_pending_and_blocks_project_admission() {
         id: MessageId::new(),
         ..changed
     };
-    store
-        .insert_pending_message(&unrelated, None, None)
-        .unwrap();
+    store.insert_pending_message(&unrelated, None).unwrap();
     assert!(admit_project_pending(&store, &unrelated).is_ok());
 }
 
@@ -845,9 +853,7 @@ fn unattributed_question() -> (TempDir, Store, ProjectId, DecisionId, PendingMes
     let store = Store::open(&database).unwrap();
     let mut old_batch = message(&store);
     old_batch.text = "An earlier unassociated batch".into();
-    store
-        .insert_pending_message(&old_batch, None, None)
-        .unwrap();
+    store.insert_pending_message(&old_batch, None).unwrap();
     away(&store);
     (directory, store, project, decision, old_batch)
 }

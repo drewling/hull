@@ -623,10 +623,6 @@ impl AppShell {
             if destination_changed {
                 shell.persist_current_destination();
             }
-            let away = shell.away.read(cx).is_away();
-            if let Some(chat) = &shell.hull_conversation {
-                chat.update(cx, |chat, cx| chat.set_away(away, cx));
-            }
             if shell.destination == AppDestination::AwayBriefing {
                 let projects = shell.sidebar.read(cx).projects().to_vec();
                 shell

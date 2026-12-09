@@ -1,207 +1,84 @@
-use crate::{Runtime, RuntimeError, WorkExecutionInputV1};
+use crate::{Runtime, RuntimeError};
 use hull_core::{
     AdmitScheduledOccurrenceInput, CreateRoutineInput, DeleteOwnRoutineInput, DeleteRoutineInput,
     EditRoutineInput, RoutineListItem, RoutineListPage, SetRoutinePausedInput,
 };
 use hull_core::{
-    ArtifactRef, ContentBlock, ContentHash, Message, MessageId, NextDue,
-    NominalScheduledOccurrenceKey, Occurrence, OccurrenceDisposition, OccurrenceId, OccurrenceKey,
-    OccurrenceResolution, OccurrenceTiming, ProjectId, ProjectRelativePath, Role,
-    RoutineDefinition, RoutineId, RunId, SkipReason, TaskId, Timestamp, WakeId,
+    NextDue, Occurrence, OccurrenceDisposition, OccurrenceId, OccurrenceKey, OccurrenceResolution,
+    OccurrenceTiming, ProjectId, RoutineDefinition, RoutineId, RunId, TaskId, Timestamp, WakeId,
 };
-use std::{
-    fs,
-    future::Future,
-    io::{self, Write},
-    path::{Path, PathBuf},
-};
-use tokio_util::sync::CancellationToken;
 
 const MAX_SCHEDULED_CATCH_UP_KEYS: usize = 128;
 
-struct DueNominal {
-    due: NextDue,
-    resolution: OccurrenceResolution,
-    paused: bool,
-}
-
-fn append_catch_up_history(
-    missed: &[DueNominal],
-    cutoff: Option<Timestamp>,
-    now: Timestamp,
-    history: &mut Vec<Occurrence>,
-) {
-    for item in missed {
-        let reason = if item.paused {
-            SkipReason::RoutinePaused
-        } else if matches!(item.resolution, OccurrenceResolution::SkippedGap { .. }) {
-            SkipReason::DstGap
-        } else if matches!(item.resolution, OccurrenceResolution::Error { .. })
-            || matches!(item.resolution, OccurrenceResolution::Resolved { scheduled_for, .. }
-                if cutoff.is_some_and(|cutoff| scheduled_for < cutoff))
-        {
-            SkipReason::SupersededByCatchUp
-        } else {
-            continue;
-        };
-        history.push(scheduled_history_occurrence(
-            item,
-            now,
-            OccurrenceDisposition::Skipped { reason },
-        ));
-    }
-}
-
-fn scheduled_history_occurrence(
-    item: &DueNominal,
-    now: Timestamp,
-    disposition: OccurrenceDisposition,
-) -> Occurrence {
-    Occurrence {
-        id: OccurrenceId::new(),
-        key: OccurrenceKey::Scheduled(item.due.nominal.clone()),
-        routine: match &item.due.nominal {
-            NominalScheduledOccurrenceKey::OneOff { routine, .. }
-            | NominalScheduledOccurrenceKey::Recurring { routine, .. } => *routine,
-        },
-        routine_revision: match &item.due.nominal {
-            NominalScheduledOccurrenceKey::OneOff { revision, .. }
-            | NominalScheduledOccurrenceKey::Recurring { revision, .. } => *revision,
-        },
-        timing: OccurrenceTiming::Scheduled {
-            resolution: item.resolution.clone(),
-        },
-        disposition,
-        task: None,
-        wake: None,
-        run: None,
-        created_at: now,
-        started_at: None,
-        finished_at: None,
-        result: None,
-    }
-}
-
-fn collect_due_nominals(
-    definition: &RoutineDefinition,
-    first_due: NextDue,
-    now: Timestamp,
-) -> (Vec<DueNominal>, bool) {
-    let mut due = first_due;
-    let mut missed = Vec::new();
-    for _ in 0..=MAX_SCHEDULED_CATCH_UP_KEYS {
-        let resolution = crate::routine_scheduler::resolve_nominal(&due.nominal);
-        if !crate::routine_scheduler::is_due(&due.nominal, &resolution, now) {
-            return (missed, false);
-        }
-        let paused = match &resolution {
-            OccurrenceResolution::Resolved { scheduled_for, .. } => {
-                definition.paused_ranges.iter().any(|range| {
-                    *scheduled_for >= range.paused_at
-                        && range
-                            .resumed_at
-                            .is_none_or(|resumed_at| *scheduled_for < resumed_at)
-                })
-            }
-            _ => false,
-        };
-        let following =
-            crate::routine_scheduler::following_due(definition, &due.nominal, &resolution);
-        missed.push(DueNominal {
-            due,
-            resolution,
-            paused,
-        });
-        let Some(following) = following else {
-            return (missed, false);
-        };
-        if missed.len() > MAX_SCHEDULED_CATCH_UP_KEYS {
-            let following_resolution =
-                crate::routine_scheduler::resolve_nominal(&following.nominal);
-            return (
-                missed,
-                crate::routine_scheduler::is_due(&following.nominal, &following_resolution, now),
-            );
-        }
-        due = following;
-    }
-    (missed, false)
-}
-
+/// Advances past every due time and starts only the latest one that resolved, fell outside a
+/// pause and is at most 24 hours old. Times that do not run leave no record.
 fn prepare_scheduled_input(
     definition: &RoutineDefinition,
     routine: RoutineId,
     expected_due: NextDue,
     now: Timestamp,
 ) -> Option<AdmitScheduledOccurrenceInput> {
-    let (missed, has_more_due) = collect_due_nominals(definition, expected_due.clone(), now);
-    let last_index = missed.len().checked_sub(1)?;
     let cutoff = now
         .as_utc()
         .checked_sub(jiff::SignedDuration::from_hours(24))
         .ok()
         .and_then(Timestamp::from_utc);
-    let eligible_anchor = missed.iter().rposition(|item| {
-        !item.paused
-            && matches!(item.resolution, OccurrenceResolution::Resolved { scheduled_for, .. }
-                if cutoff.is_none_or(|cutoff| scheduled_for >= cutoff))
-    });
-    let anchor_index = if has_more_due {
-        last_index
-    } else {
-        eligible_anchor.unwrap_or(last_index)
-    };
-    let anchor = &missed[anchor_index];
-    let occurrence_id = OccurrenceId::new();
-    let mut history = Vec::new();
-    append_catch_up_history(&missed[..anchor_index], cutoff, now, &mut history);
-
-    let is_candidate = !has_more_due && eligible_anchor == Some(anchor_index);
-    let disposition = if is_candidate {
-        OccurrenceDisposition::Pending
-    } else {
-        let reason = if anchor.paused {
-            SkipReason::RoutinePaused
-        } else if matches!(anchor.resolution, OccurrenceResolution::SkippedGap { .. }) {
-            SkipReason::DstGap
-        } else {
-            SkipReason::SupersededByCatchUp
+    let mut nominal = expected_due.nominal.clone();
+    let mut resolution = crate::routine_scheduler::resolve_nominal(&nominal);
+    if !crate::routine_scheduler::is_due(&nominal, &resolution, now) {
+        return None;
+    }
+    let mut latest = None;
+    let mut following_due;
+    let mut visited = 0;
+    loop {
+        visited += 1;
+        if let OccurrenceResolution::Resolved { scheduled_for, .. } = resolution
+            && cutoff.is_none_or(|cutoff| scheduled_for >= cutoff)
+            && !definition.paused_ranges.iter().any(|range| {
+                scheduled_for >= range.paused_at
+                    && range
+                        .resumed_at
+                        .is_none_or(|resumed_at| scheduled_for < resumed_at)
+            })
+        {
+            latest = Some((nominal.clone(), resolution.clone()));
+        }
+        following_due = crate::routine_scheduler::following_due(definition, &nominal, &resolution);
+        let Some(next) = &following_due else {
+            break;
         };
-        OccurrenceDisposition::Skipped { reason }
-    };
-    let (task, wake) = if is_candidate {
-        (Some(TaskId::new()), Some(WakeId::new()))
-    } else {
-        (None, None)
-    };
-    let occurrence = Occurrence {
-        id: occurrence_id,
-        key: OccurrenceKey::Scheduled(anchor.due.nominal.clone()),
+        let next_resolution = crate::routine_scheduler::resolve_nominal(&next.nominal);
+        if !crate::routine_scheduler::is_due(&next.nominal, &next_resolution, now) {
+            break;
+        }
+        if visited == MAX_SCHEDULED_CATCH_UP_KEYS {
+            // ponytail: a long backlog only advances here; the next pass reaches the recent times.
+            latest = None;
+            break;
+        }
+        nominal = next.nominal.clone();
+        resolution = next_resolution;
+    }
+    let occurrence = latest.map(|(nominal, resolution)| Occurrence {
+        id: OccurrenceId::new(),
+        key: OccurrenceKey::Scheduled(nominal),
         routine,
         routine_revision: definition.revision,
-        timing: OccurrenceTiming::Scheduled {
-            resolution: anchor.resolution.clone(),
-        },
-        disposition,
-        task,
-        wake,
+        timing: OccurrenceTiming::Scheduled { resolution },
+        disposition: OccurrenceDisposition::Pending,
+        task: Some(TaskId::new()),
+        wake: Some(WakeId::new()),
         run: None,
         created_at: now,
         started_at: None,
         finished_at: None,
         result: None,
-    };
-    let following_due = crate::routine_scheduler::following_due(
-        definition,
-        &anchor.due.nominal,
-        &anchor.resolution,
-    );
-
+    });
     Some(AdmitScheduledOccurrenceInput {
         expected_due,
         following_due,
         occurrence,
-        history,
     })
 }
 
@@ -221,9 +98,9 @@ impl Runtime {
             .await
     }
 
-    /// Freezes one due routine occurrence candidate for exact retry.
+    /// Freezes the next schedule advance, and the run it starts if any, for exact retry.
     ///
-    /// The returned input owns its command, occurrence, task, and wake identifiers.
+    /// The returned input owns its occurrence, task, and wake identifiers.
     /// Keep and resubmit this exact value after an ambiguous admission result. Missing, disabled,
     /// or not-yet-due routines return `None` without side effects.
     ///
@@ -256,127 +133,32 @@ impl Runtime {
         ))
     }
 
-    /// Atomically admits a frozen occurrence after payload verification.
+    /// Atomically advances the schedule and starts the frozen run, if any. Returns the started run,
+    /// or `None` when nothing was due to run or another run of this routine is still active.
     ///
     /// # Errors
-    /// Returns an error when Runtime is stopping, a pinned input is unavailable, the revision or
-    /// due compare-and-swap is stale, or Store rejects any linked write.
+    /// Returns an error when Runtime is stopping, the routine is not in the project, the revision
+    /// or due compare-and-swap is stale, or Store rejects any linked write.
     pub async fn admit_scheduled_occurrence(
         &self,
         project: ProjectId,
         input: AdmitScheduledOccurrenceInput,
-    ) -> Result<Occurrence, RuntimeError> {
+    ) -> Result<Option<Occurrence>, RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        let (routine_project, item) = self
-            .store_call({
-                let routine = input.occurrence.routine;
-                move |store| store.routine_with_project(routine)
-            })
-            .await?
-            .ok_or(RuntimeError::from_store(hull_store::StoreError::Routine(
-                hull_store::RoutineErrorKind::NotFound,
-            )))?;
-        if routine_project != project {
-            return Err(RuntimeError::from_store(hull_store::StoreError::Project(
-                hull_store::ProjectErrorKind::NotFound,
-            )));
-        }
-        if item.definition.revision == input.occurrence.routine_revision
-            && matches!(input.occurrence.disposition, OccurrenceDisposition::Pending)
-        {
-            self.verify_routine_payload(project, item.definition.work.payload)
-                .await?;
-        }
         self.with_routine_admission(project, move |store, project| {
             store.admit_scheduled_occurrence(input, project)
         })
         .await
     }
 
-    /// Writes a versioned, immutable execution-input artifact for an authored routine instruction.
+    /// Persists a validated routine.
     ///
     /// # Errors
-    /// Returns an error for blank or oversized input, an unavailable Runtime, or an unsafe or
-    /// unwritable artifact directory.
-    pub async fn author_routine_input(
-        &self,
-        project: ProjectId,
-        instruction: String,
-    ) -> Result<ArtifactRef, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        self.author_routine_input_for_tool(project, instruction, MessageId::new())
-            .await
-    }
-
-    /// Tool callers already hold admission; public callers take it before entering here.
-    pub(crate) async fn author_routine_input_for_tool(
-        &self,
-        project: ProjectId,
-        instruction: String,
-        message_id: MessageId,
-    ) -> Result<ArtifactRef, RuntimeError> {
-        if instruction.trim().is_empty() {
-            return Err(RuntimeError::InvalidWorkExecutionInput);
-        }
-        let artifact_id = RoutineId::from_uuid(message_id.as_uuid()).to_string();
-        let messages = vec![Message::new(
-            message_id,
-            Role::User,
-            vec![ContentBlock::Text { text: instruction }],
-        )];
-        let root = self.inner.artifact_root.clone();
-        self.blocking_call(move || write_routine_input(&root, project, messages, &artifact_id))
-            .await
-    }
-
-    /// Reads the authored instruction of a project-scoped routine.
-    ///
-    /// # Errors
-    /// Returns an error if the routine or its verified instruction cannot be read.
-    pub async fn routine_instruction(
-        &self,
-        project: ProjectId,
-        routine: RoutineId,
-    ) -> Result<(hull_core::RoutineRevision, Option<String>), RuntimeError> {
-        let item = self
-            .routine(project, routine)
-            .await?
-            .filter(|item| item.deleted_at.is_none())
-            .ok_or(RuntimeError::from_store(hull_store::StoreError::Routine(
-                hull_store::RoutineErrorKind::NotFound,
-            )))?;
-        let revision = item.definition.revision;
-        let artifact = item.definition.work.payload;
-        let root = self.inner.artifact_root.clone();
-        let input = self
-            .blocking_call(move || {
-                crate::workflows::read_work_execution_input(&root, project, &artifact)
-            })
-            .await?;
-        let instruction = match input.messages.as_slice() {
-            [message] if message.role() == Role::User => match message.content() {
-                [ContentBlock::Text { text }] => Some(text.clone()),
-                _ => None,
-            },
-            _ => None,
-        };
-        Ok((revision, instruction))
-    }
-
-    /// Persists a validated routine after confirming its immutable work payload is present and pinned.
-    ///
-    /// # Errors
-    /// Returns an error when the payload is outside the project's artifact namespace, its file
-    /// cannot be read or hash-verified, Runtime is shutting down, or Store rejects the command.
+    /// Returns an error when Runtime is shutting down or Store rejects the command.
     pub async fn create_routine(&self, mut input: CreateRoutineInput) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
         input.definition.next_due =
             crate::routine_scheduler::next_due(&input.definition, input.scheduled_at);
-        self.verify_routine_payload(
-            input.definition.scope.project(),
-            input.definition.work.payload.clone(),
-        )
-        .await?;
         let project = input.definition.scope.project();
         self.store_change(Some(project), None, move |store| {
             store.create_routine(input)
@@ -393,11 +175,6 @@ impl Runtime {
     ) -> Result<(), RuntimeError> {
         input.definition.next_due =
             crate::routine_scheduler::next_due(&input.definition, input.scheduled_at);
-        self.verify_routine_payload(
-            input.definition.scope.project(),
-            input.definition.work.payload.clone(),
-        )
-        .await?;
         let project = input.definition.scope.project();
         self.store_change(Some(project), None, move |store| {
             store.create_routine_for_seat(input, run, owner)
@@ -405,46 +182,15 @@ impl Runtime {
         .await
     }
 
-    /// Runs inside the calling seat's admitted turn, so it does not take public admission again.
-    pub(crate) async fn create_routine_for_seat(
-        &self,
-        mut input: CreateRoutineInput,
-        run: RunId,
-        owner: hull_core::SeatId,
-        cancellation: &CancellationToken,
-    ) -> Result<Option<()>, RuntimeError> {
-        input.definition.next_due =
-            crate::routine_scheduler::next_due(&input.definition, input.scheduled_at);
-        let project = input.definition.scope.project();
-        verify_then_submit_if_not_cancelled(
-            cancellation,
-            self.verify_routine_payload(
-                input.definition.scope.project(),
-                input.definition.work.payload.clone(),
-            ),
-            || {
-                self.store_change(Some(project), None, move |store| {
-                    store.create_routine_for_seat(input, run, owner)
-                })
-            },
-        )
-        .await
-    }
-
-    /// Persists a new immutable routine revision after validating its pinned work payload.
+    /// Persists a new immutable routine revision. Tasks it already created keep their own
+    /// instruction.
     ///
     /// # Errors
-    /// Returns an error when the payload is outside the project's artifact namespace, its file
-    /// cannot be read or hash-verified, Runtime is shutting down, or Store rejects the revision.
+    /// Returns an error when Runtime is shutting down or Store rejects the revision.
     pub async fn edit_routine(&self, mut input: EditRoutineInput) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
         input.definition.next_due =
             crate::routine_scheduler::next_due(&input.definition, input.scheduled_at);
-        self.verify_routine_payload(
-            input.definition.scope.project(),
-            input.definition.work.payload.clone(),
-        )
-        .await?;
         let project = input.definition.scope.project();
         self.store_change(Some(project), None, move |store| store.edit_routine(input))
             .await
@@ -516,20 +262,18 @@ impl Runtime {
             .await
     }
 
-    /// Creates the task, pinned input, wake, and occurrence atomically.
-    ///
-    /// Runtime verifies the routine's authored payload before entering the Store transaction. The
-    /// Store still performs revision CAS inside that transaction.
+    /// Creates the task with its own copy of the instruction, its wake, and the occurrence
+    /// atomically. The Store performs revision CAS inside that transaction.
     ///
     /// # Errors
-    /// Returns an error when the routine is missing, the payload file is absent or has changed,
-    /// Runtime is shutting down, or Store rejects the command.
+    /// Returns an error when the routine is missing, Runtime is shutting down, or Store rejects
+    /// the command.
     pub async fn run_routine_now(
         &self,
         occurrence: Occurrence,
     ) -> Result<Occurrence, RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        let (project, item) = self
+        let (project, _) = self
             .store_call({
                 let routine = occurrence.routine;
                 move |store| store.routine_with_project(routine)
@@ -538,143 +282,12 @@ impl Runtime {
             .ok_or(RuntimeError::from_store(hull_store::StoreError::Routine(
                 hull_store::RoutineErrorKind::NotFound,
             )))?;
-        if item.definition.revision == occurrence.routine_revision && item.deleted_at.is_none() {
-            self.verify_routine_payload(project, item.definition.work.payload)
-                .await?;
-        }
         let outcome = self
             .with_routine_admission(project, move |store, project| {
                 store.run_routine_now(occurrence, project)
             })
             .await?;
         Ok(outcome)
-    }
-
-    async fn verify_routine_payload(
-        &self,
-        project: ProjectId,
-        payload: hull_core::ArtifactRef,
-    ) -> Result<(), RuntimeError> {
-        let project_namespace = project.to_string();
-        let belongs_to_project = |path: &ProjectRelativePath| {
-            path.as_str()
-                .split_once('/')
-                .is_some_and(|(namespace, _)| namespace == project_namespace)
-        };
-        if !belongs_to_project(&payload.path) {
-            return Err(RuntimeError::ArtifactWrite);
-        }
-        let root: PathBuf = self.inner.artifact_root.clone();
-        self.blocking_call(move || crate::workflows::verify_artifact_file(&root, &payload))
-            .await
-    }
-}
-
-async fn verify_then_submit_if_not_cancelled<T, V, S, Fut>(
-    cancellation: &CancellationToken,
-    verification: V,
-    submit: S,
-) -> Result<Option<T>, RuntimeError>
-where
-    V: Future<Output = Result<(), RuntimeError>>,
-    S: FnOnce() -> Fut,
-    Fut: Future<Output = Result<T, RuntimeError>>,
-{
-    verification.await?;
-    if cancellation.is_cancelled() {
-        return Ok(None);
-    }
-    submit().await.map(Some)
-}
-
-fn write_routine_input(
-    artifact_root: &Path,
-    project: ProjectId,
-    messages: Vec<Message>,
-    artifact_id: &str,
-) -> Result<ArtifactRef, RuntimeError> {
-    let input = WorkExecutionInputV1 {
-        version: 1,
-        messages,
-    };
-    let bytes = serde_json::to_vec(&input).map_err(|_| RuntimeError::InvalidWorkExecutionInput)?;
-    if bytes.len() > crate::MAX_PROJECT_FILE_BYTES {
-        return Err(RuntimeError::InvalidWorkExecutionInput);
-    }
-
-    fs::create_dir_all(artifact_root).map_err(|_| RuntimeError::ArtifactWrite)?;
-    let root = fs::canonicalize(artifact_root).map_err(|_| RuntimeError::ArtifactWrite)?;
-    let project_dir = root.join(project.to_string());
-    fs::create_dir_all(&project_dir).map_err(|_| RuntimeError::ArtifactWrite)?;
-    if fs::symlink_metadata(&project_dir)
-        .map_err(|_| RuntimeError::ArtifactWrite)?
-        .file_type()
-        .is_symlink()
-    {
-        return Err(RuntimeError::ArtifactWrite);
-    }
-    let project_dir = fs::canonicalize(project_dir).map_err(|_| RuntimeError::ArtifactWrite)?;
-    if !project_dir.starts_with(&root) {
-        return Err(RuntimeError::ArtifactWrite);
-    }
-
-    let routine_dir = project_dir.join("routines");
-    fs::create_dir_all(&routine_dir).map_err(|_| RuntimeError::ArtifactWrite)?;
-    if fs::symlink_metadata(&routine_dir)
-        .map_err(|_| RuntimeError::ArtifactWrite)?
-        .file_type()
-        .is_symlink()
-    {
-        return Err(RuntimeError::ArtifactWrite);
-    }
-    let routine_dir = fs::canonicalize(routine_dir).map_err(|_| RuntimeError::ArtifactWrite)?;
-    if !routine_dir.starts_with(&root) {
-        return Err(RuntimeError::ArtifactWrite);
-    }
-
-    let path = routine_dir.join(format!("{artifact_id}.json"));
-    publish_routine_input(&routine_dir, &path, &bytes, |temporary, bytes| {
-        temporary.write_all(bytes)
-    })?;
-    let relative = ProjectRelativePath::new(format!("{project}/routines/{artifact_id}.json"))
-        .map_err(|_| RuntimeError::ArtifactWrite)?;
-    let content_hash = ContentHash::sha256(&bytes);
-    let payload = ArtifactRef {
-        path: relative,
-        content_hash,
-        media_type: Some("application/json".to_owned()),
-    };
-    Ok(payload)
-}
-
-fn publish_routine_input(
-    directory: &Path,
-    destination: &Path,
-    bytes: &[u8],
-    write_content: impl FnOnce(&mut tempfile::NamedTempFile, &[u8]) -> io::Result<()>,
-) -> Result<(), RuntimeError> {
-    let mut temporary =
-        tempfile::NamedTempFile::new_in(directory).map_err(|_| RuntimeError::ArtifactWrite)?;
-    write_content(&mut temporary, bytes).map_err(|_| RuntimeError::ArtifactWrite)?;
-    temporary
-        .as_file()
-        .sync_all()
-        .map_err(|_| RuntimeError::ArtifactWrite)?;
-
-    match temporary.persist_noclobber(destination) {
-        Ok(_) => Ok(()),
-        Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {
-            let metadata =
-                fs::symlink_metadata(destination).map_err(|_| RuntimeError::ArtifactWrite)?;
-            if metadata.file_type().is_symlink()
-                || !metadata.is_file()
-                || fs::read(destination).map_err(|_| RuntimeError::ArtifactWrite)? != bytes
-            {
-                return Err(RuntimeError::ArtifactWrite);
-            }
-            Ok(())
-        }
-        Err(_) => Err(RuntimeError::ArtifactWrite),
     }
 }
 

@@ -150,7 +150,12 @@ async fn guarded_edit_write_rechecks_a_foreign_claim_under_the_mutation_lock() {
         crate::project_file_write::resolve_bound_project_mutation_target(&bound, "notes.txt")
             .unwrap();
     runtime
-        .set_file_claim(&target.identity, (holder, RunId::new()), true)
+        .set_file_claim_if_active(
+            &target.identity,
+            (holder, RunId::new()),
+            true,
+            &CancellationToken::new(),
+        )
         .expect("the holder acquires the claim before the guarded write");
     let result = runtime
         .write_project_file(
@@ -196,7 +201,12 @@ async fn guarded_edit_records_save_before_a_new_same_seat_claim_can_be_set() {
         crate::project_file_write::resolve_bound_project_mutation_target(&bound, "notes.txt")
             .unwrap();
     runtime
-        .set_file_claim(&target.identity, (owner, RunId::new()), true)
+        .set_file_claim_if_active(
+            &target.identity,
+            (owner, RunId::new()),
+            true,
+            &CancellationToken::new(),
+        )
         .unwrap();
     let result = runtime
         .write_project_file(
@@ -211,7 +221,12 @@ async fn guarded_edit_records_save_before_a_new_same_seat_claim_can_be_set() {
     assert_eq!(fs::read_to_string(path).unwrap(), "beta\n");
 
     runtime
-        .set_file_claim(&target.identity, (owner, RunId::new()), true)
+        .set_file_claim_if_active(
+            &target.identity,
+            (owner, RunId::new()),
+            true,
+            &CancellationToken::new(),
+        )
         .expect("a fresh same-seat claim is serialized after the saved-state update");
     assert!(
         runtime

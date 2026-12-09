@@ -17,7 +17,7 @@ const COMPOSER_SHADOW_OPACITY: f32 = 0.06;
 // Below this window width, the sidebar rail and composer insets leave too little
 // room for two first-run cards with their full titles and descriptions.
 const FIRST_RUN_SINGLE_COLUMN_WIDTH: f32 = 560.0;
-/// The single-file chip shown in a composer draft.
+/// Each attached file's chip in a composer draft; chips wrap onto more rows.
 const COMPOSER_ATTACHMENT_CHIP_WIDTH: f32 = 184.0;
 const COMPOSER_ATTACHMENT_NAME_WIDTH: f32 = 116.0;
 const COMPOSER_RECOVERY_LINE_HEIGHT: f32 = 15.0;
@@ -120,21 +120,40 @@ impl Composer {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let name = self.status.attachment_name.clone()?;
-        let attachment = self.status.attachment_identity.clone()?;
-        Some(self.attachment_chip(&name, attachment, window, cx))
+        if self.status.attachments.is_empty() {
+            return None;
+        }
+        let chips = self
+            .status
+            .attachments
+            .iter()
+            .zip(&self.focus.remove_attachments)
+            .enumerate()
+            .map(|(index, (attachment, focus))| {
+                self.attachment_chip(index, attachment.clone(), focus, window, cx)
+            })
+            .collect::<Vec<_>>();
+        Some(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(spacing::XS))
+                .children(chips)
+                .into_any_element(),
+        )
     }
 
     fn attachment_chip(
         &self,
-        name: &str,
+        index: usize,
         attachment: std::sync::Arc<crate::runtime_data::PendingAttachment>,
+        focus: &FocusHandle,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = cx.hull_theme();
-        let id = format!("{}.attachment-remove", self.config.id_prefix);
-        let focus = &self.focus.remove_attachment;
+        let name = attachment.display_name.clone();
+        let id = format!("{}.attachment-remove-{index}", self.config.id_prefix);
         let click_handler = Self::emit(cx, ComposerEvent::RemoveAttachment(attachment));
         let disabled = self.status.attachment_busy || self.status.sending;
         let button = crate::components::action_button(
@@ -142,8 +161,8 @@ impl Composer {
             crate::components::ActionVariant::Icon,
             crate::components::ActionSize::Default,
         )
-        .accessibility_id(id)
-        .accessibility_label("Remove attachment")
+        .accessibility_id(id.clone())
+        .accessibility_label(format!("Remove {name}"))
         .tooltip("Remove file")
         .icon(IconName::Close)
         .disabled(disabled)
@@ -160,15 +179,15 @@ impl Composer {
             cx,
             (CONTROL_HEIGHT, CONTROL_HEIGHT_SM),
         );
-        let remove_selector = format!("{}.attachment-remove", self.config.id_prefix);
+        let remove_selector = id.clone();
         let remove = div()
             .ml_auto()
             .debug_selector(move || remove_selector.clone())
             .child(remove_control)
             .into_any_element();
-        let tooltip_name = name.to_owned();
+        let tooltip_name = name.clone();
         let label = div()
-            .id(format!("{}.attachment-name", self.config.id_prefix))
+            .id(format!("{}.attachment-name-{index}", self.config.id_prefix))
             .min_w_0()
             .max_w(px(COMPOSER_ATTACHMENT_NAME_WIDTH))
             .flex_1()
@@ -177,10 +196,10 @@ impl Composer {
             .font_weight(gpui::FontWeight::MEDIUM)
             .text_color(theme.text)
             .tooltip(move |window, cx| Tooltip::new(tooltip_name.clone()).build(window, cx))
-            .child(name.to_owned())
+            .child(name.clone())
             .test_support();
         let chip = crate::components::outlined_surface(
-            div().id(format!("{}.attachment-chip", self.config.id_prefix)),
+            div().id(format!("{}.attachment-chip-{index}", self.config.id_prefix)),
             theme,
         )
         .relative()
@@ -210,10 +229,12 @@ impl Composer {
         motion: ((f32, f32), f32),
         voice_busy: bool,
         attachment_tray: Option<AnyElement>,
+        on_paste: impl Fn(&gpui::ClipboardItem, &mut Window, &mut App) -> bool + 'static,
         cx: &App,
     ) -> gpui::Stateful<gpui::Div> {
         let theme = cx.hull_theme();
-        // The chip takes its row out of the editor's fixed height instead of adding to it.
+        // The first row of chips comes out of the editor's fixed height instead of adding to it;
+        // only chips that wrap onto more rows make the composer taller.
         let text_height = if attachment_tray.is_some() {
             editor_height - px(CONTROL_HEIGHT + spacing::XXS)
         } else {
@@ -253,10 +274,10 @@ impl Composer {
                     .flex()
                     .flex_col()
                     .gap(px(spacing::XXS))
-                    .h(editor_height)
-                    .children(attachment_tray)
+                    .min_h(editor_height)
                     .child(
                         Textarea::new(&self.editor)
+                            .on_paste(on_paste)
                             .token(|token, _, cx| {
                                 let theme = cx.hull_theme();
                                 InputToken::new(token)
@@ -282,7 +303,9 @@ impl Composer {
                             .text_color(theme.text)
                             .accessibility_id(format!("{}.input", self.config.id_prefix))
                             .aria_label(self.status.input_label.clone()),
-                    ),
+                    )
+                    // The design puts the files under the draft text.
+                    .children(attachment_tray),
             )
             .children(
                 self.status

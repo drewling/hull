@@ -1,9 +1,8 @@
 use super::*;
 use hull_core::CreateRoutineInput;
 use hull_core::{
-    ArtifactRef, ContentHash, MissedRunPolicy, NextDue, NominalScheduledOccurrenceKey,
-    PinnedRoutineWork, ProjectRelativePath, Recurrence, RoutineDefinition, RoutineId,
-    RoutineRevision, Timestamp,
+    MissedRunPolicy, NextDue, NominalScheduledOccurrenceKey, PinnedRoutineWork, Recurrence,
+    RoutineDefinition, RoutineId, RoutineRevision, Timestamp,
 };
 
 #[tokio::test]
@@ -159,7 +158,6 @@ fn routine_definition(
 ) -> RoutineDefinition {
     let revision = RoutineRevision::FIRST;
     let at = Timestamp::from_utc("2099-01-01T00:00:00Z".parse().unwrap()).unwrap();
-    let path = ProjectRelativePath::new(format!(".hull/work-inputs/{id}.json")).unwrap();
     RoutineDefinition {
         id,
         revision,
@@ -168,11 +166,7 @@ fn routine_definition(
         work: PinnedRoutineWork {
             outcome: outcome.to_owned(),
             done_condition: "The routine is complete".into(),
-            payload: ArtifactRef {
-                path: path.clone(),
-                content_hash: ContentHash::sha256(outcome.as_bytes()),
-                media_type: Some("application/json".into()),
-            },
+            instruction: "Review the work".into(),
         },
         recurrence: Recurrence::OneOff { at },
         enabled: true,

@@ -36,6 +36,9 @@ struct CredentialRecord {
     version: u8,
     endpoint_hash: String,
     payload: CredentialPayload,
+    /// Absent in earlier records. Kept inside the same DPAPI envelope as its client ID.
+    #[serde(default)]
+    client_secret: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -55,28 +58,78 @@ impl WindowsCredentialStore {
     }
 
     fn read(&self) -> io::Result<Option<StoredCredentials>> {
+        let Some(record) = self.read_record()? else {
+            return Ok(None);
+        };
+        Ok(match record.payload {
+            CredentialPayload::Active(credentials) => Some(credentials),
+            CredentialPayload::Cleared => None,
+        })
+    }
+
+    fn read_record(&self) -> io::Result<Option<CredentialRecord>> {
         let Some(bound) = self.bind_existing_root()? else {
             return Ok(None);
         };
         let snapshot = bound.file.load(MAX_CREDENTIAL_ENVELOPE)?;
-        let Some(envelope) = snapshot.bytes() else {
-            return Ok(None);
-        };
-        match decode_record(envelope, &self.endpoint_hash)? {
-            CredentialPayload::Active(credentials) => Ok(Some(credentials)),
-            CredentialPayload::Cleared => Ok(None),
-        }
+        snapshot
+            .bytes()
+            .map(|envelope| decode_record(envelope, &self.endpoint_hash))
+            .transpose()
     }
 
     fn save_record(&self, payload: CredentialPayload) -> io::Result<()> {
-        let envelope = encode_record(&self.endpoint_hash, payload)?;
         let bound = self.bind_root()?;
         let lock = bound.file.lock(&bound.lock_leaf)?;
         let snapshot = lock.snapshot(MAX_CREDENTIAL_ENVELOPE)?;
-        if let Some(existing) = snapshot.bytes() {
-            // Do not overwrite plaintext, malformed, wrong-purpose, or cross-endpoint data.
-            let _ = decode_record(existing, &self.endpoint_hash)?;
+        let old = snapshot
+            .bytes()
+            .map(|bytes| decode_record(bytes, &self.endpoint_hash))
+            .transpose()?;
+        // Refreshes preserve a client secret only while the client identity is unchanged.
+        let client_secret = match (&old, &payload) {
+            (Some(old), CredentialPayload::Active(new))
+                if active_client_id(&old.payload) == Some(new.client_id.as_str()) =>
+            {
+                old.client_secret.clone()
+            }
+            _ => None,
+        };
+        let envelope = encode_record(&self.endpoint_hash, payload, client_secret)?;
+        lock.replace(&snapshot, &envelope)
+    }
+
+    fn client_secret(&self, expected_client_id: &str) -> io::Result<Option<String>> {
+        let Some(record) = self.read_record()? else {
+            return Ok(None);
+        };
+        Ok(
+            (active_client_id(&record.payload) == Some(expected_client_id))
+                .then_some(record.client_secret)
+                .flatten(),
+        )
+    }
+
+    fn set_client_secret(
+        &self,
+        expected_client_id: &str,
+        secret: Option<String>,
+    ) -> io::Result<()> {
+        let bound = self.bind_root()?;
+        let lock = bound.file.lock(&bound.lock_leaf)?;
+        let snapshot = lock.snapshot(MAX_CREDENTIAL_ENVELOPE)?;
+        let bytes = snapshot.bytes().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::NotFound, "OAuth credentials were not saved")
+        })?;
+        let mut record = decode_record(bytes, &self.endpoint_hash)?;
+        if active_client_id(&record.payload) != Some(expected_client_id) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "OAuth client changed during sign-in",
+            ));
         }
+        record.client_secret = secret;
+        let envelope = encode_record(&self.endpoint_hash, record.payload, record.client_secret)?;
         lock.replace(&snapshot, &envelope)
     }
 
@@ -88,7 +141,7 @@ impl WindowsCredentialStore {
         if bound.file.load(MAX_CREDENTIAL_ENVELOPE)?.bytes().is_none() {
             return Ok(());
         }
-        let envelope = encode_record(&self.endpoint_hash, CredentialPayload::Cleared)?;
+        let envelope = encode_record(&self.endpoint_hash, CredentialPayload::Cleared, None)?;
         let lock = bound.file.lock(&bound.lock_leaf)?;
         let snapshot = lock.snapshot(MAX_CREDENTIAL_ENVELOPE)?;
         if let Some(existing) = snapshot.bytes() {
@@ -123,7 +176,11 @@ impl WindowsCredentialStore {
     }
 }
 
-fn encode_record(endpoint_hash: &str, payload: CredentialPayload) -> io::Result<Vec<u8>> {
+fn encode_record(
+    endpoint_hash: &str,
+    payload: CredentialPayload,
+    client_secret: Option<String>,
+) -> io::Result<Vec<u8>> {
     let mut plaintext = Zeroizing::new(Vec::new());
     serde_json::to_writer(
         &mut *plaintext,
@@ -131,6 +188,7 @@ fn encode_record(endpoint_hash: &str, payload: CredentialPayload) -> io::Result<
             version: RECORD_VERSION,
             endpoint_hash: endpoint_hash.to_owned(),
             payload,
+            client_secret,
         },
     )
     .map_err(io::Error::other)?;
@@ -150,7 +208,7 @@ fn encode_record(endpoint_hash: &str, payload: CredentialPayload) -> io::Result<
     Ok(envelope)
 }
 
-fn decode_record(envelope: &[u8], expected_endpoint_hash: &str) -> io::Result<CredentialPayload> {
+fn decode_record(envelope: &[u8], expected_endpoint_hash: &str) -> io::Result<CredentialRecord> {
     let plaintext = unprotect_current_user(
         Purpose::McpOAuthCredential,
         envelope,
@@ -163,7 +221,14 @@ fn decode_record(envelope: &[u8], expected_endpoint_hash: &str) -> io::Result<Cr
             "credential record version or endpoint does not match",
         ));
     }
-    Ok(record.payload)
+    Ok(record)
+}
+
+fn active_client_id(payload: &CredentialPayload) -> Option<&str> {
+    match payload {
+        CredentialPayload::Active(credentials) => Some(&credentials.client_id),
+        CredentialPayload::Cleared => None,
+    }
 }
 
 fn store_error(error: &io::Error) -> AuthError {
@@ -177,6 +242,27 @@ async fn blocking<T: Send + 'static>(
         .await
         .map_err(|_| AuthError::CredentialStoreError("MCP credential task failed".into()))?
         .map_err(|error| store_error(&error))
+}
+
+pub(super) async fn client_secret(
+    auth_directory: &Path,
+    endpoint: &str,
+    expected_client_id: &str,
+) -> Result<Option<String>, AuthError> {
+    let store = WindowsCredentialStore::new(auth_directory, endpoint);
+    let client_id = expected_client_id.to_owned();
+    blocking(move || store.client_secret(&client_id)).await
+}
+
+pub(super) async fn set_client_secret(
+    auth_directory: &Path,
+    endpoint: &str,
+    expected_client_id: &str,
+    secret: Option<String>,
+) -> Result<(), AuthError> {
+    let store = WindowsCredentialStore::new(auth_directory, endpoint);
+    let client_id = expected_client_id.to_owned();
+    blocking(move || store.set_client_secret(&client_id, secret)).await
 }
 
 #[async_trait]
@@ -277,6 +363,86 @@ mod tests {
                 .windows(b"\"state\":\"cleared\"".len())
                 .any(|window| window == b"\"state\":\"cleared\"")
         );
+    }
+
+    #[tokio::test]
+    async fn client_secret_is_dpapi_protected_and_only_preserved_for_the_same_client() {
+        let scratch = tempfile::tempdir().unwrap();
+        let store = store(scratch.path(), "https://mcp.invalid/api");
+        store.save(synthetic_credentials()).await.unwrap();
+        store
+            .set_client_secret(
+                "synthetic-client-id",
+                Some("synthetic-confidential-secret".to_owned()),
+            )
+            .unwrap();
+
+        let envelope = stored_bytes(&store);
+        assert!(
+            !envelope
+                .windows(b"synthetic-confidential-secret".len())
+                .any(|window| window == b"synthetic-confidential-secret")
+        );
+        assert_eq!(
+            store
+                .client_secret("synthetic-client-id")
+                .unwrap()
+                .as_deref(),
+            Some("synthetic-confidential-secret")
+        );
+        assert_eq!(store.client_secret("different-client-id").unwrap(), None);
+        assert!(
+            store
+                .set_client_secret("different-client-id", None)
+                .is_err()
+        );
+        assert_eq!(
+            store
+                .client_secret("synthetic-client-id")
+                .unwrap()
+                .as_deref(),
+            Some("synthetic-confidential-secret")
+        );
+
+        store
+            .save(StoredCredentials::new(
+                "synthetic-client-id".to_owned(),
+                None,
+                vec!["refreshed-scope".to_owned()],
+                Some(2),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(
+            store
+                .client_secret("synthetic-client-id")
+                .unwrap()
+                .as_deref(),
+            Some("synthetic-confidential-secret")
+        );
+        store
+            .save(StoredCredentials::new(
+                "replacement-client-id".to_owned(),
+                None,
+                vec!["new-scope".to_owned()],
+                Some(3),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(store.client_secret("replacement-client-id").unwrap(), None);
+    }
+
+    #[test]
+    fn legacy_dpapi_record_without_client_secret_deserializes_as_none() {
+        let legacy = serde_json::json!({
+            "version": RECORD_VERSION,
+            "endpoint_hash": endpoint_hash("https://mcp.invalid/api"),
+            "payload": {"state": "active", "credentials": {
+                "client_id": "synthetic-client-id", "granted_scopes": []
+            }}
+        });
+        let record: CredentialRecord = serde_json::from_value(legacy).unwrap();
+        assert!(record.client_secret.is_none());
     }
 
     #[test]

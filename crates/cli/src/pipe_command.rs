@@ -77,10 +77,9 @@ async fn run_prompt(
     local_help: bool,
 ) -> Result<serde_json::Value, (String, bool)> {
     let fail = |error: cli::CliError| (error.to_string(), false);
-    if !local_help
-        && let Some(result) = cli::execute_pipe_in_app(data_dir, prompt)
-            .await
-            .map_err(fail)?
+    if let Some(result) = cli::execute_pipe_in_app(data_dir, prompt)
+        .await
+        .map_err(fail)?
     {
         return Ok(result);
     }

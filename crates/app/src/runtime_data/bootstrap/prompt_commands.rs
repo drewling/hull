@@ -14,11 +14,11 @@ pub(super) fn user_message(
     instruction: Option<String>,
     text: String,
     display_text: Option<String>,
-    attachment: Option<ContentBlock>,
+    attachments: Vec<ContentBlock>,
 ) -> Message {
     let mut blocks = message_blocks(instruction, text);
     blocks.retain(|block| !matches!(block, ContentBlock::Text { text } if text.trim().is_empty()));
-    blocks.extend(attachment);
+    blocks.extend(attachments);
     let message = Message::new(MessageId::new(), Role::User, blocks);
     match display_text {
         Some(display_text) => message.with_display_text(display_text),

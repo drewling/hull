@@ -6,8 +6,6 @@ use crate::dialogs::WindowDialogExt as _;
 use gpui_kit::TestSupportExt as _;
 
 const ROUTINE_INSTRUCTION_HEIGHT: f32 = 92.0;
-const ROUTINE_INSTRUCTION_ERROR_HEIGHT: f32 = 56.0;
-const INLINE_RETRY_WIDTH: f32 = 96.0;
 const SEAT_SELECT_WIDTH: f32 = 160.0;
 const SCHEDULE_SELECT_WIDTH: f32 = 148.0;
 const TIME_INPUT_WIDTH: f32 = 100.0;
@@ -410,89 +408,23 @@ impl RoutinesView {
 
     fn render_instruction(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = cx.hull_theme();
-        let failed = self.instruction_failure.as_ref();
-        let mut field = div().flex().flex_col().gap(px(spacing::ICON_GAP)).child(
-            div()
-                .text_size(px(META_SIZE))
-                .line_height(px(crate::theme::RELAXED_LINE_HEIGHT))
-                .text_color(theme.text_muted)
-                .child("Work instruction"),
-        );
-        field = if !self.instruction_loaded || !self.instruction_editable {
-            field.child(
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(spacing::ICON_GAP))
+            .child(
                 div()
-                    .w_full()
-                    .h(px(if failed.is_some() {
-                        ROUTINE_INSTRUCTION_ERROR_HEIGHT
-                    } else {
-                        ROUTINE_INSTRUCTION_HEIGHT
-                    }))
-                    .p(px(spacing::SM))
-                    .rounded(px(crate::theme::CONTROL_RADIUS))
-                    .border_1()
-                    .border_color(theme.border)
-                    .bg(theme.surface)
-                    .text_size(px(crate::theme::BODY_SIZE))
+                    .text_size(px(META_SIZE))
+                    .line_height(px(crate::theme::RELAXED_LINE_HEIGHT))
                     .text_color(theme.text_muted)
-                    .when(self.instruction_load_task.is_some(), |field| {
-                        field.child(
-                            div()
-                                .id("routine-instruction-loading")
-                                .role(gpui::Role::Status)
-                                .aria_label("Loading instruction…")
-                                .child(crate::components::loading_state(
-                                    "Loading instruction…",
-                                    cx,
-                                )),
-                        )
-                    })
-                    .when(self.instruction_loaded, |field| {
-                        field.child("This instruction has multiple parts and can’t be edited here.")
-                    }),
+                    .child("Work instruction"),
             )
-        } else {
-            field.child(
+            .child(
                 Textarea::new(&self.instruction_input)
                     .aria_label("Work instruction")
                     .w_full()
                     .h(px(ROUTINE_INSTRUCTION_HEIGHT)),
             )
-        };
-        if let (Some(failure), Some(editing)) = (failed, &self.editing) {
-            let failure = failure.clone();
-            let selection = self.selection;
-            let editing = editing.clone();
-            let retry_id = gpui::ElementId::from("retry-routine-instruction");
-            let retry = action_button(
-                retry_id.clone(),
-                ActionVariant::Primary,
-                ActionSize::Default,
-            )
-            .label("Retry")
-            .w(px(INLINE_RETRY_WIDTH))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                if this.selection == selection
-                    && this
-                        .instruction_failure
-                        .as_ref()
-                        .is_some_and(|live| std::rc::Rc::ptr_eq(live, &failure))
-                {
-                    this.load_instruction(editing.clone(), window, cx);
-                }
-            }));
-            field = field.child(
-                crate::components::error_state_with_button(
-                    retry_id,
-                    "Couldn’t load routine instruction.",
-                    retry,
-                    cx,
-                )
-                .w_full()
-                .mt(px(spacing::XXXS))
-                .justify_between(),
-            );
-        }
-        field
     }
 
     pub(in crate::routines_view) fn render_editor_schedule(

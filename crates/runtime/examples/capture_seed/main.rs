@@ -39,8 +39,6 @@ enum CaptureFixture {
     ProjectHomeSiteReference,
     CompletedResults,
     CompletedResultMarkdown,
-    RoutineInstructionError,
-    RoutineInstructionComplex,
     RoutinePageFailure,
     RoutineResult,
     RoutineRestart,
@@ -267,14 +265,6 @@ const FIXTURE_FLAGS: &[(&str, CaptureFixture)] = &[
         CaptureFixture::CompletedResultMarkdown,
     ),
     (
-        "--routine-instruction-error-fixture",
-        CaptureFixture::RoutineInstructionError,
-    ),
-    (
-        "--routine-instruction-complex-fixture",
-        CaptureFixture::RoutineInstructionComplex,
-    ),
-    (
         "--routine-page-failure-fixture",
         CaptureFixture::RoutinePageFailure,
     ),
@@ -412,24 +402,6 @@ async fn seed(
         seed_completed_result(&runtime, root, project, outcome).await?;
         return Ok(format!(
             "seeded completed-result evidence in {}",
-            root.display()
-        ));
-    }
-
-    if matches!(
-        fixture,
-        CaptureFixture::RoutineInstructionError | CaptureFixture::RoutineInstructionComplex
-    ) {
-        routine::seed_instruction(
-            &runtime,
-            root,
-            project,
-            fixture == CaptureFixture::RoutineInstructionComplex,
-        )
-        .await?;
-        runtime.shutdown(ShutdownMode::Drain).await?;
-        return Ok(format!(
-            "seeded a routine instruction fixture in {}",
             root.display()
         ));
     }
@@ -630,6 +602,13 @@ async fn seed(
             outcome: "Confirm the review checklist is complete".to_owned(),
             done_condition: "The checklist has a passing review result".to_owned(),
             owner: designer,
+            input: vec![hull_core::Message::new(
+                hull_core::MessageId::new(),
+                hull_core::Role::User,
+                vec![hull_core::ContentBlock::Text {
+                    text: "Do the requested work.".into(),
+                }],
+            )],
         })?;
         seed_failed_project_run(&store, designer, failed_task, scope)?;
     }
@@ -659,6 +638,13 @@ async fn seed_completed_result(
             outcome: "Record notes and archive".into(),
             done_condition: "Both evidence references are present".into(),
             owner: seat,
+            input: vec![hull_core::Message::new(
+                hull_core::MessageId::new(),
+                hull_core::Role::User,
+                vec![hull_core::ContentBlock::Text {
+                    text: "Do the requested work.".into(),
+                }],
+            )],
         })
         .await?;
     let run = RunId::new();
