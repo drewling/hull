@@ -1,4 +1,3 @@
-use crate::team_definition_file::ProjectTeamDefinitionWritePolicy;
 use crate::{HostProviderRouteSettings, RouteRegistry, Runtime, RuntimeError};
 use hull_core::{ProjectId, SeatId, SeatModelRoute, SeatModelSelection};
 use hull_providers::{FailureKind, ModelListCompleteness, ProviderError, RouteId};
@@ -387,7 +386,6 @@ impl Runtime {
                     project_id,
                     Some(project_id),
                     None,
-                    ProjectTeamDefinitionWritePolicy::RollbackOnFailure,
                     move |store| store.set_seat_model(Some(project_id), seat, target),
                 )
                 .await

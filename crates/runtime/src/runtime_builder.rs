@@ -41,6 +41,9 @@ pub(super) struct RuntimeInner {
         Mutex<HashMap<ProjectId, Option<Arc<project_root::BoundProjectRoot>>>>,
     pub(super) project_team_definition_issues:
         Mutex<HashMap<ProjectId, ProjectTeamDefinitionIssueKind>>,
+    /// Team-file bytes Hull last read in sync with the store or wrote itself; a file with other
+    /// bytes was hand-edited.
+    pub(super) project_team_file_hashes: Mutex<HashMap<ProjectId, ContentHash>>,
     pub(super) project_file_reads: Mutex<project_edit::ReadLedger>,
     pub(super) file_claims: Mutex<crate::file_claims::FileClaims>,
     pub(super) mcp_sessions: Vec<Arc<McpSession>>,
@@ -459,6 +462,7 @@ impl Runtime {
                 project_mutation_lock: Arc::new(Mutex::new(())),
                 project_roots: Mutex::new(HashMap::new()),
                 project_team_definition_issues: Mutex::new(HashMap::new()),
+                project_team_file_hashes: Mutex::new(HashMap::new()),
                 project_file_reads: Mutex::new(project_edit::ReadLedger::default()),
                 file_claims: Mutex::default(),
                 mcp_sessions,
