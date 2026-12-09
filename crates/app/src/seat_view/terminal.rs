@@ -42,9 +42,12 @@ const SCROLLBACK_LINES: usize = 10_000;
 
 gpui::actions!(hull_terminal, [ResizeUp, ResizeDown]);
 
-/// ⌘V is bound here because the app binds Paste only for text inputs.
-pub(crate) fn terminal_bindings() -> [KeyBinding; 3] {
+/// ⌘V is bound here because the app binds Paste only for text inputs. Tab and Shift-Tab are
+/// unbound so they reach the shell instead of moving focus.
+pub(crate) fn terminal_bindings() -> [KeyBinding; 5] {
     [
+        KeyBinding::new("tab", gpui::NoAction, Some("Terminal")),
+        KeyBinding::new("shift-tab", gpui::NoAction, Some("Terminal")),
         KeyBinding::new("up", ResizeUp, Some("TerminalDivider")),
         KeyBinding::new("down", ResizeDown, Some("TerminalDivider")),
         KeyBinding::new("cmd-v", Paste, Some("Terminal")),

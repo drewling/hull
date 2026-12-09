@@ -176,7 +176,7 @@ async fn terminal_opens_a_shell_in_each_seats_folder(test_cx: &mut gpui::TestApp
     shell_folder(window, &view, &folders[0]).await;
 
     window.write_to_clipboard(gpui::ClipboardItem::new_string(
-        "printf 'ready\\n'; cat -v".to_owned(),
+        "printf 'ready\\n'; cat -t".to_owned(),
     ));
     window.simulate_keystrokes("cmd-v enter");
     window
