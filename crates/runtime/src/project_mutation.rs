@@ -1,5 +1,5 @@
 use crate::{Runtime, project_file_write::atomic_replace_project_file};
-use hull_core::ContentHash;
+use hull_core::{ContentHash, SeatId};
 use std::io::Read;
 use tokio_util::sync::CancellationToken;
 
@@ -13,6 +13,7 @@ pub(crate) struct ProjectMutationWriteResult {
 #[derive(Debug)]
 pub(crate) enum ProjectMutationWriteError {
     Cancelled,
+    Claimed(SeatId),
     InvalidPath,
     OutcomeUnknown,
 }
@@ -21,6 +22,7 @@ impl Runtime {
     pub(crate) async fn write_project_file<R>(
         &self,
         target: ProjectMutationTarget,
+        seat: SeatId,
         expected_hash: Option<ContentHash>,
         after: Option<R>,
         cancellation: CancellationToken,
@@ -33,6 +35,7 @@ impl Runtime {
         }
         let mutation_lock = self.inner.project_mutation_lock.clone();
         let display_path = target.display_path.clone();
+        let runtime = self.clone();
         let result = self
             .blocking_call(move || {
                 let _mutation = mutation_lock
@@ -43,11 +46,22 @@ impl Runtime {
                         hull_providers::ProviderError::Cancelled,
                     ));
                 }
-                Ok(atomic_replace_project_file(
-                    &target,
-                    expected_hash.as_ref(),
-                    after,
-                ))
+                if let Some(holder) = runtime.file_claim_holder(&target.identity, seat) {
+                    return Ok(Err(ProjectMutationWriteError::Claimed(holder)));
+                }
+                match atomic_replace_project_file(&target, expected_hash.as_ref(), after) {
+                    Ok(Some(hash)) => {
+                        runtime.record_file_saved(&target.identity, seat, Some(hash.clone()));
+                        Ok(Ok(Some(hash)))
+                    }
+                    Ok(None) | Err(ProjectFileWriteError::Conflict) => Ok(Ok(None)),
+                    Err(ProjectFileWriteError::InvalidPath) => {
+                        Ok(Err(ProjectMutationWriteError::InvalidPath))
+                    }
+                    Err(ProjectFileWriteError::Io) => {
+                        Ok(Err(ProjectMutationWriteError::OutcomeUnknown))
+                    }
+                }
             })
             .await;
         let installed = match result {
@@ -62,9 +76,8 @@ impl Runtime {
                 path: display_path,
                 new_hash,
             })),
-            Ok(None) | Err(ProjectFileWriteError::Conflict) => Ok(None),
-            Err(ProjectFileWriteError::InvalidPath) => Err(ProjectMutationWriteError::InvalidPath),
-            Err(ProjectFileWriteError::Io) => Err(ProjectMutationWriteError::OutcomeUnknown),
+            Ok(None) => Ok(None),
+            Err(error) => Err(error),
         }
     }
 }

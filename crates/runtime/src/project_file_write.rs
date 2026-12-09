@@ -242,37 +242,34 @@ impl Runtime {
                 };
             }
         };
-        if let Some(message) = self.file_claim_refusal(&path.identity, run.owner).await {
-            return ToolOutcome::Error {
-                code: "file_claimed".into(),
-                message,
-            };
-        }
-        let identity = path.identity.clone();
         let bytes = file_contents.into_bytes();
         crate::project_edit::invalidate_read(self, project, run.owner, run.run, &raw_path);
         match self
             .write_project_file(
                 path,
+                run.owner,
                 expected_hash,
                 Some(std::io::Cursor::new(bytes)),
                 cancellation,
             )
             .await
         {
-            Ok(Some(result)) => {
-                self.record_file_saved(&identity, run.owner, Some(result.new_hash.clone()));
-                ToolOutcome::Success {
-                    content: vec![hull_core::ContentBlock::Text {
-                        text: format!("installed {} {}", result.path, result.new_hash),
-                    }],
-                }
-            }
+            Ok(Some(result)) => ToolOutcome::Success {
+                content: vec![hull_core::ContentBlock::Text {
+                    text: format!("installed {} {}", result.path, result.new_hash),
+                }],
+            },
             Ok(None) => ToolOutcome::Error {
                 code: "write_conflict".into(),
                 message: "project file changed before the write could be installed".into(),
             },
             Err(project_mutation::ProjectMutationWriteError::Cancelled) => ToolOutcome::Cancelled,
+            Err(project_mutation::ProjectMutationWriteError::Claimed(holder)) => {
+                ToolOutcome::Error {
+                    code: "file_claimed".into(),
+                    message: self.file_claim_message(holder).await,
+                }
+            }
             Err(project_mutation::ProjectMutationWriteError::InvalidPath) => ToolOutcome::Error {
                 code: "invalid_path".into(),
                 message: "project-relative path or root is invalid".into(),

@@ -135,14 +135,6 @@ impl Runtime {
             return patch_error("cancelled", "patch was cancelled before any files changed");
         }
 
-        for change in &planned {
-            if let Some(message) = self
-                .file_claim_refusal(&change.target.identity, run.owner)
-                .await
-            {
-                return patch_error("file_claimed", &format!("{}: {message}", change.path));
-            }
-        }
         let mutation_lock = self.inner.project_mutation_lock.clone();
         for change in &planned {
             crate::project_edit::invalidate_read(self, project, run.owner, run.run, &change.path);
@@ -155,15 +147,25 @@ impl Runtime {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             if cancellation.is_cancelled() {
-                return Ok(patch_error("cancelled", "patch was cancelled before installation"));
+                return Ok(Ok(patch_error(
+                    "cancelled",
+                    "patch was cancelled before installation",
+                )));
+            }
+            if let Some((path, holder)) = planned.iter().find_map(|change| {
+                runtime
+                    .file_claim_holder(&change.target.identity, owner)
+                    .map(|holder| (change.path.as_str(), holder))
+            }) {
+                return Ok(Err((path.to_owned(), holder)));
             }
             let mut applied = Vec::with_capacity(planned_count);
             for change in planned {
                 if cancellation.is_cancelled() {
-                    return Ok(patch_error(
+                    return Ok(Ok(patch_error(
                         "cancelled",
                         &partial_patch_message("patch was cancelled", &applied),
-                    ));
+                    )));
                 }
                 match atomic_replace_project_file(
                     &change.target,
@@ -187,40 +189,47 @@ impl Runtime {
                         applied.push(change.path);
                     }
                     Err(ProjectFileWriteError::Conflict) => {
-                        return Ok(patch_error(
+                        return Ok(Ok(patch_error(
                             "patch_conflict",
                             &partial_patch_message(
                                 &format!("{} changed before installation", change.path),
                                 &applied,
                             ),
-                        ));
+                        )));
                     }
                     Err(ProjectFileWriteError::InvalidPath) => {
-                        return Ok(patch_error(
+                        return Ok(Ok(patch_error(
                             "patch_install_failed",
                             &partial_patch_message(
                                 &format!("invalid path {}", change.path),
                                 &applied,
                             ),
-                        ));
+                        )));
                     }
                     Err(ProjectFileWriteError::Io) => {
-                        return Ok(patch_error(
+                        return Ok(Ok(patch_error(
                             "patch_install_failed",
                             &format!(
                                 "could not complete patch for {}. Confirmed installed files: {}",
                                 change.path,
                                 confirmed_patch_paths(&applied)
                             ),
-                        ));
+                        )));
                     }
                 }
             }
-            Ok(crate::tools::tool_success(format!(
+            Ok(Ok(crate::tools::tool_success(format!(
                 "Applied patch to {planned_count} project files."
-            )))
+            ))))
         }).await;
-        result.unwrap_or_else(|_| patch_error("patch_install_failed", "patch worker failed"))
+        match result {
+            Ok(Ok(outcome)) => outcome,
+            Ok(Err((path, holder))) => patch_error(
+                "file_claimed",
+                &format!("{path}: {}", self.file_claim_message(holder).await),
+            ),
+            Err(_) => patch_error("patch_install_failed", "patch worker failed"),
+        }
     }
 }
 
