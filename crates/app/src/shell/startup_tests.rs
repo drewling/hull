@@ -768,3 +768,43 @@ async fn failed_startup_keeps_inbox_recovery_in_the_shared_toast(
         content.top() + gpui::px(crate::theme::spacing::SM)
     );
 }
+
+#[gpui::test]
+fn update_toast_about_button_opens_about(test_cx: &mut gpui::TestAppContext) {
+    use std::{cell::Cell, rc::Rc, time::Duration};
+
+    let clock = test_cx.executor();
+    clock.allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
+    let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);
+    let opened = Rc::new(Cell::new(0));
+    let updater = test_cx.update(|cx| {
+        let opened = opened.clone();
+        cx.on_action(move |_: &crate::ShowAbout, _| opened.set(opened.get() + 1));
+        let updater = cx.new(|_| crate::updater::Updater::new(None));
+        cx.set_global(crate::updater::UpdaterGlobal(updater.clone()));
+        updater
+    });
+    let (_shell, window) = mount_shell_with_toasts(test_cx, launch);
+    window.update(|window, _| window.activate_window());
+    window.update(|_, cx| {
+        updater.update(cx, |_, cx| {
+            cx.emit(crate::updater::UpdaterEvent::Available("v9.9.9".into()));
+        });
+    });
+    clock.advance_clock(Duration::from_secs(1));
+    window.run_until_parked();
+    let about = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("About Hull"))
+            .expect("update toast shows About Hull")
+            .bounds()
+            .center()
+    });
+    window.simulate_mouse_move(about, None, Modifiers::default());
+    window.simulate_click(about, Modifiers::default());
+    assert_eq!(opened.get(), 1, "About Hull opens from the update toast");
+}
