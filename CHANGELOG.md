@@ -2,6 +2,26 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-alpha.11 (2026-12-09)
+
+### New
+
+- `hull work wait <id>` waits for a task to finish, prints its result and exits nonzero with the reason if the work failed or was cancelled. Ctrl-C stops waiting and leaves the team working.
+- `hull -p` works while the Hull app is open: the prompt runs in the app on the CLI seat, with the same text and stream-json output. Ctrl-C stops that run without touching other seats.
+- Settings > Appearance can keep a plugged-in Mac awake while seats are working. The display can still sleep, and the Mac sleeps normally once work ends, when you unplug, or when you choose Sleep or close the lid.
+- Seats can mark a file as being edited. Other seats see who is editing it when they read the file and can't change it through Hull's file tools until it is saved or released. After a save, the next read says which seat saved it and when.
+- Every seat can look up how Hull works, from the model picker and the Inbox to Away and routines, and tells you which control to use when it can't do something itself.
+
+### Improved
+
+- Switching seats shows the new chat in one step. The previous chat stays on screen until the next seat's history is ready, and a seat that is still loading sits in the same centered column as its chat.
+- The model picker highlights the row under the pointer, so the model you click is always the one shown.
+
+### Fixed
+
+- After a seat asks you a question in the Inbox, its final answer goes back to the Hull chat or seat that asked for the work, once.
+- Replies from other seats keep their paragraphs, lists and bold text, and file names in code show as one link without stray backticks.
+
 ## v0.1.0-alpha.10 (2026-12-08)
 
 ### Improved
