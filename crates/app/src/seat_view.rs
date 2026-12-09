@@ -1,6 +1,7 @@
 //! Composed seat detail surface, independent of shell navigation.
 
 mod attachment;
+pub(crate) use attachment::{AttachmentError, pasted_attachments, read_attachment};
 mod command_suggestions;
 mod effort;
 mod file_resize;

@@ -1,4 +1,9 @@
-use std::{fs::File, io::Read, path::Path, sync::Arc};
+use std::{
+    fs::File,
+    io::Read,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use crate::toast_stack::ToastWindowExt as _;
 use gpui::{
@@ -12,14 +17,14 @@ use crate::runtime_data::{AttachmentContent, PendingAttachment};
 use super::SeatView;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum AttachmentError {
+pub(crate) enum AttachmentError {
     ImageTooLarge,
     FileTooLarge,
     ReadFailed,
 }
 
 impl AttachmentError {
-    pub(super) fn message(self) -> &'static str {
+    pub(crate) fn message(self) -> &'static str {
         match self {
             Self::ImageTooLarge => "Image exceeds 5 MiB.",
             Self::FileTooLarge => "File exceeds 5 MiB.",
@@ -28,7 +33,7 @@ impl AttachmentError {
     }
 }
 
-pub(super) fn read_attachment(path: &Path) -> Result<PendingAttachment, AttachmentError> {
+pub(crate) fn read_attachment(path: &Path) -> Result<PendingAttachment, AttachmentError> {
     let file = File::open(path).map_err(|_| AttachmentError::ReadFailed)?;
     if !file
         .metadata()
@@ -71,6 +76,36 @@ fn classify(display_name: String, bytes: Vec<u8>) -> Result<PendingAttachment, A
         display_name,
         contents,
     })
+}
+
+/// What a paste attaches: raw image data as "Pasted image.png" now, and copied files by path for
+/// the caller to read off the UI thread.
+pub(crate) fn pasted_attachments(
+    item: &ClipboardItem,
+) -> (
+    Vec<Result<PendingAttachment, AttachmentError>>,
+    Vec<PathBuf>,
+) {
+    let mut results = Vec::new();
+    let mut paths = Vec::new();
+    for entry in item.entries() {
+        match entry {
+            ClipboardEntry::Image(image) => {
+                let result = classify("Pasted image.png".to_owned(), image.bytes.clone());
+                // A format other than PNG or JPEG would be sent as a file under an image name.
+                results.push(match result {
+                    Ok(PendingAttachment {
+                        contents: AttachmentContent::File(_),
+                        ..
+                    }) => Err(AttachmentError::ReadFailed),
+                    result => result,
+                });
+            }
+            ClipboardEntry::ExternalPaths(external) => paths.extend_from_slice(external.paths()),
+            ClipboardEntry::String(_) => {}
+        }
+    }
+    (results, paths)
 }
 
 fn safe_basename(path: &Path) -> String {
@@ -180,7 +215,7 @@ impl SeatView {
         cx.notify();
     }
 
-    /// Attaches what a paste carries: raw image data as "Pasted image.png" and copied files by path.
+    /// Attaches what a paste carries.
     pub(super) fn paste_attachments(
         &mut self,
         item: &ClipboardItem,
@@ -191,27 +226,7 @@ impl SeatView {
             return;
         }
         window.remove_toast1::<Self>(("attachment", cx.entity_id()), cx);
-        let mut results = Vec::new();
-        let mut paths = Vec::new();
-        for entry in item.entries() {
-            match entry {
-                ClipboardEntry::Image(image) => {
-                    let result = classify("Pasted image.png".to_owned(), image.bytes.clone());
-                    // A format other than PNG or JPEG would be sent as a file under an image name.
-                    results.push(match result {
-                        Ok(PendingAttachment {
-                            contents: AttachmentContent::File(_),
-                            ..
-                        }) => Err(AttachmentError::ReadFailed),
-                        result => result,
-                    });
-                }
-                ClipboardEntry::ExternalPaths(external) => {
-                    paths.extend_from_slice(external.paths())
-                }
-                ClipboardEntry::String(_) => {}
-            }
-        }
+        let (mut results, paths) = pasted_attachments(item);
         let background = cx.background_executor().clone();
         let window_handle = window.window_handle();
         let target = self.target;

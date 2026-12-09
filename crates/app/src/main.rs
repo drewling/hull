@@ -34,6 +34,7 @@ mod offscreen_capture;
 mod palette;
 mod panic_log;
 mod project_home;
+mod quick_entry;
 mod quit_warning;
 mod routines_view;
 mod runtime_data;
@@ -232,6 +233,7 @@ fn main() {
                 cx.set_global(startup_trace);
             }
             install_app_commands(cx, launch.data_dir.as_deref());
+            quick_entry::install(cx);
             cx.set_global(QuitWarningState::default());
             let updater = cx.new(|_| updater::Updater::new(RELEASE_VERSION));
             cx.set_global(updater::UpdaterGlobal(updater));
