@@ -129,9 +129,6 @@ pub enum MissedRunPolicy {
 pub struct PausedRange {
     pub paused_at: Timestamp,
     pub resumed_at: Option<Timestamp>,
-    pub first: Option<NominalScheduledOccurrenceKey>,
-    pub last: Option<NominalScheduledOccurrenceKey>,
-    pub skipped_count: u64,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -286,28 +283,17 @@ fn validate_local_time(at_local: jiff::civil::Time) -> Result<(), RoutineError> 
 }
 
 impl PausedRange {
-    /// Checks pause bounds and the optional nominal range recorded during the pause.
+    /// Checks that a pause does not end before it starts.
     ///
     /// # Errors
     ///
-    /// Returns [`RoutineError::InvalidPausedRange`] when pause timestamps or nominal bounds are inconsistent.
+    /// Returns [`RoutineError::InvalidPausedRange`] when the routine resumes before it paused.
     pub fn validate(&self) -> Result<(), RoutineError> {
         if self
             .resumed_at
             .is_some_and(|resumed| resumed < self.paused_at)
-            || self.first.is_some() != self.last.is_some()
-            || (self.skipped_count == 0 && self.first.is_some())
-            || (self.skipped_count > 0 && self.first.is_none())
         {
             return Err(RoutineError::InvalidPausedRange);
-        }
-        if let (Some(first), Some(last)) = (&self.first, &self.last) {
-            super::NominalRange {
-                first: first.clone(),
-                last: last.clone(),
-            }
-            .validate()
-            .map_err(|_| RoutineError::InvalidPausedRange)?;
         }
         Ok(())
     }
@@ -322,9 +308,6 @@ mod tests {
         let pause = PausedRange {
             paused_at: Timestamp::now(),
             resumed_at: None,
-            first: None,
-            last: None,
-            skipped_count: 0,
         };
         assert!(pause.validate().is_ok());
 

@@ -82,7 +82,6 @@ pub struct RoutineSchedulerPage {
 pub struct AdmitScheduledOccurrenceInput {
     pub expected_due: NextDue,
     pub following_due: Option<NextDue>,
-    pub occurrence: Occurrence,
-    /// Bounded missed-key history committed with the admitted or catch-up anchor occurrence.
-    pub history: Vec<Occurrence>,
+    /// The run to start, or `None` when the due times only advance the schedule.
+    pub occurrence: Option<Occurrence>,
 }
