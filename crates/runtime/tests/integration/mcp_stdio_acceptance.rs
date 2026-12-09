@@ -649,3 +649,66 @@ async fn identical_tool_names_are_isolated_and_dispatched_by_project() {
         .await;
     }
 }
+
+/// A seat reaches its project's MCP server and project tools through `code_mode`, using the same
+/// registrations it is offered.
+#[tokio::test]
+async fn seat_code_mode_runs_project_mcp_and_file_tools() {
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().join("project");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("note.txt"), "project note").unwrap();
+    let calls = scratch.path().join("mcp-calls");
+    let exit = scratch.path().join("mcp-exit");
+    let project = ProjectId::new();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "code",
+            "code_mode",
+            serde_json::json!({"code": "const echo = await tools.echo({text: 'via code'}); const note = await tools['project.read_file']({path: 'note.txt'}); return JSON.stringify([echo, note]);"}),
+        ),
+        text_turn("done"),
+    ]));
+    let (route, provider_registration, _) = route_and_provider(provider.clone());
+    let runtime = Runtime::open_with_mcp_servers(
+        scratch.path(),
+        vec![route],
+        vec![provider_registration],
+        hull_runtime::host_tool_registrations(project, &root, scratch.path()),
+        vec![stdio_registration(project, &root, &calls, &exit, None)],
+        Some(shell_environment(scratch.path()).await),
+    )
+    .await
+    .unwrap();
+    let (task, owner) = create_project_and_task_at_root(&runtime, project, root).await;
+    generate_command(&runtime, project, task, owner)
+        .await
+        .unwrap();
+
+    provider.requests(|requests| {
+        assert!(offers_in_code_mode(&requests[0], "echo"));
+        let result = requests[1]
+            .messages
+            .iter()
+            .flat_map(Message::content)
+            .find_map(|block| match block {
+                ContentBlock::ToolResult(result) => Some(result.outcome().clone()),
+                _ => None,
+            })
+            .unwrap();
+        let ToolOutcome::Success { content } = result else {
+            panic!("code mode failed: {result:?}");
+        };
+        let text = content
+            .iter()
+            .filter_map(|block| match block {
+                ContentBlock::Text { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<String>();
+        assert!(text.contains("via code"), "{text}");
+        assert!(text.contains("project note"), "{text}");
+    });
+    assert_eq!(call_log_lines(&calls), 1);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}

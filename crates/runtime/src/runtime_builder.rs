@@ -263,19 +263,10 @@ impl Runtime {
         let mut sessions = Vec::with_capacity(connected.len());
         let mut host_tools = HashMap::new();
         let mut host_sessions = Vec::new();
-        let mut host_schemas = super::tools::host::tool_schemas();
-        host_schemas.extend(
-            super::tools::project_scoped_tool_registrations(ProjectId::new())
-                .into_iter()
-                .map(|tool| tool.schema().clone()),
-        );
         for entry in connected {
             let project = entry.session.key().project();
             let collision = entry.catalog.tools.iter().any(|schema| {
-                host_schemas.iter().any(|host| host.name == schema.name)
-                    || schema.name == "github_skill_install"
-                    || schema.name == "project.ask_user"
-                    || schema.name == "todo"
+                super::tools::reserved_tool_name(&schema.name)
                     || host_tools.contains_key(&schema.name)
                     || tools.iter().any(|tool| {
                         tool.schema().name == schema.name

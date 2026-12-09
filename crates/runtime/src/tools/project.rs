@@ -1,7 +1,7 @@
 use super::{PathBuf, ProjectId, ToolRegistration, schema};
 
 mod task_result_cursor_schema;
-mod work_outcome;
+pub(super) mod work_outcome;
 
 pub(super) fn seat_listing_schema() -> hull_core::ToolSchema {
     schema(
@@ -155,43 +155,14 @@ impl ToolRegistration {
     /// Registers a read-only file tool bound to one project root.
     #[must_use]
     pub fn project_file_read(project: ProjectId, _root: impl Into<PathBuf>) -> Self {
-        let schema = schema(
-            "project.read_file",
-            serde_json::json!({
-                "type": "object",
-                "description": "Read UTF-8 project text. Path-only returns the full read for small files and the first bounded page for oversized files. Continue a page by passing its next_offset and version, with max_bytes<=65536. Offsets are bytes at UTF-8 boundaries; page ends round down to a boundary. Paged responses include exact coverage and a full observed-content hash, not an atomic snapshot. A page may authorize one exact edit wholly inside that page in a later tool round of the same run by passing its version and byte offset to project.edit; replace_all is not supported for page-based edits.",
-                "properties": {
-                    "path": {"type": "string", "description": "Path relative to the project root unless absolute. Parent components and symlinks are followed."},
-                    "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
-                    "offset": {"type": "integer", "description": "Nonnegative byte offset at a UTF-8 boundary."},
-                    "max_bytes": {"type": "integer", "description": "Page byte budget from 4 through 65536, inclusive."},
-                    "version": {"type": "string", "minLength": 64, "maxLength": 64, "description": "64 hexadecimal characters from the previous page's version."}
-                },
-                "required": ["path"],
-                "additionalProperties": false
-            }),
-        );
+        let schema = project_file_read_schema();
         Self::new(std::sync::Arc::new(super::FileReadTool { project, schema }))
     }
 
     /// Registers an atomic project-file write tool bound to one project root.
     #[must_use]
     pub fn project_file_write(project: ProjectId, _root: impl Into<PathBuf>) -> Self {
-        let schema = schema(
-            "project.write_file",
-            serde_json::json!({
-                "type": "object",
-                "description": "Write a UTF-8 file atomically. Paths are relative to the project root unless absolute; parent components and symlinks are followed.",
-                "properties": {
-                    "path": {"type": "string", "description": "File path relative to the project root unless absolute."},
-                    "content": {"type": "string"},
-                    "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
-                    "expected_hash": {"type": ["string", "null"]}
-                },
-                "required": ["path", "content", "expected_hash"],
-                "additionalProperties": false
-            }),
-        );
+        let schema = project_file_write_schema();
         Self::new(std::sync::Arc::new(super::FileWriteTool {
             project,
             schema,
@@ -201,44 +172,14 @@ impl ToolRegistration {
     /// Registers a read-before-edit project tool bound to one root.
     #[must_use]
     pub fn project_edit(project: ProjectId, _root: impl Into<PathBuf>) -> Self {
-        let schema = schema(
-            "project.edit",
-            serde_json::json!({
-                "type": "object",
-                "description": "Edit a file read earlier in the same run. Paths are relative to the project root unless absolute; parent components and symlinks are followed. For a paged read, also pass that page's version and the absolute byte offset of old_string; the match must fit wholly within the page and replace_all must be false. Without offset and version, the read must be a complete file read.",
-                "properties": {
-                    "path": {"type": "string", "description": "File path relative to the project root unless absolute."},
-                    "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
-                    "old_string": {"type": "string"},
-                    "new_string": {"type": "string"},
-                    "replace_all": {"type": "boolean"},
-                    "offset": {"type": "integer", "description": "Absolute byte offset of old_string from the immediately preceding page read."},
-                    "version": {"type": "string", "minLength": 64, "maxLength": 64, "description": "Full content version from the immediately preceding page read."}
-                },
-                "required": ["path", "old_string", "new_string"],
-                "additionalProperties": false
-            }),
-        );
+        let schema = project_edit_schema();
         Self::new(std::sync::Arc::new(super::FileEditTool { project, schema }))
     }
 
     /// Registers the tool that marks a shared file as being edited, or releases it.
     #[must_use]
     pub fn project_claim_file(project: ProjectId) -> Self {
-        let schema = schema(
-            "project.claim_file",
-            serde_json::json!({
-                "type": "object",
-                "description": "Mark a file as being edited by you before you prepare a change, so other seats see who is editing it and cannot edit it through project file tools. Other seats can still read it. The claim clears when your edit is saved, when you release it, or when your run ends. Paths are relative to the project root unless absolute.",
-                "properties": {
-                    "path": {"type": "string"},
-                    "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
-                    "release": {"type": "boolean", "description": "Release your claim without saving a change."}
-                },
-                "required": ["path"],
-                "additionalProperties": false
-            }),
-        );
+        let schema = project_claim_file_schema();
         Self::new(std::sync::Arc::new(super::FileClaimTool {
             project,
             schema,
@@ -248,81 +189,28 @@ impl ToolRegistration {
     /// Registers ripgrep-backed project content search.
     #[must_use]
     pub fn project_grep(project: ProjectId, _root: impl Into<PathBuf>) -> Self {
-        let schema = schema(
-            "project.grep",
-            serde_json::json!({
-                "type": "object",
-                "description": "Search files relative to the project root by default; absolute paths, parent components, and symlinks are followed. If a scan is incomplete, narrow the path or pattern and retry.",
-                "properties": {
-                    "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
-                    "pattern": {"type": "string"},
-                    "path": {"type": "string", "description": "Directory or file to search, relative to the project root unless absolute."},
-                    "glob": {"type": "string"},
-                    "case_insensitive": {"type": "boolean"},
-                    "context": {"type": "integer"},
-                    "output_mode": {"type": "string", "enum": ["files_with_matches", "content", "count"]},
-                    "head_limit": {"type": "integer", "description": "Maximum results to return. Increase this value when the response reports omitted results."}
-                },
-                "required": ["pattern"],
-                "additionalProperties": false
-            }),
-        );
+        let schema = project_grep_schema();
         Self::new(std::sync::Arc::new(super::SearchTool { project, schema }))
     }
 
     /// Registers newest-first project path globbing.
     #[must_use]
     pub fn project_glob(project: ProjectId, _root: impl Into<PathBuf>) -> Self {
-        let schema = schema(
-            "project.glob",
-            serde_json::json!({
-                "type": "object",
-                "description": "Match paths relative to the project root by default; absolute paths, parent components, and symlinks are followed. If a scan is incomplete, narrow the path or pattern and retry.",
-                "properties": {
-                    "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
-                    "pattern": {"type": "string"},
-                    "path": {"type": "string", "description": "Directory or file to search, relative to the project root unless absolute."},
-                    "head_limit": {"type": "integer", "description": "Maximum results to return. Increase this value when the response reports omitted results."}
-                },
-                "required": ["pattern"],
-                "additionalProperties": false
-            }),
-        );
+        let schema = project_glob_schema();
         Self::new(std::sync::Arc::new(super::SearchTool { project, schema }))
     }
 
     /// Registers a patch-application tool bound to one project root.
     #[must_use]
     pub fn project_apply_patch(project: ProjectId, _root: impl Into<PathBuf>) -> Self {
-        let schema = schema(
-            "project.apply_patch",
-            serde_json::json!({
-                "type": "object",
-                "description": "Apply a V4A file patch. Operation paths are relative to the project root unless absolute; parent components and symlinks are followed. Read existing targets before patching them.",
-                "properties": {"project_id": {"type": "string", "description": "Target project ID; omit to use the current project."}, "patch": {"type": "string"}},
-                "required": ["patch"],
-                "additionalProperties": false
-            }),
-        );
+        let schema = project_apply_patch_schema();
         Self::new(std::sync::Arc::new(super::PatchTool { project, schema }))
     }
 
     /// Registers the project-scoped team command for assigning, moving, or unassigning a seat.
     #[must_use]
     pub fn project_set_seat_pod(project: ProjectId) -> Self {
-        let schema = schema(
-            "project.set_seat_pod",
-            serde_json::json!({
-                "type": "object",
-                "properties": {
-                    "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
-                    "seat": {"type": "string"},
-                    "pod": {"type": ["string", "null"]}
-                },
-                "required": ["seat", "pod"],
-                "additionalProperties": false
-            }),
-        );
+        let schema = project_set_seat_pod_schema();
         Self::new(std::sync::Arc::new(super::SetSeatPodTool {
             project,
             schema,
@@ -332,17 +220,7 @@ impl ToolRegistration {
     /// Registers an updater for the invoking seat's portable instruction source.
     #[must_use]
     pub fn project_update_lead_seat_instructions(project: ProjectId) -> Self {
-        let schema = schema(
-            "project.update_lead_seat_instructions",
-            serde_json::json!({
-                "type": "object",
-                "properties": {
-                    "instructions": {"type": "string", "description": "Replacement text for the invoking seat's existing portable instruction file."}
-                },
-                "required": ["instructions"],
-                "additionalProperties": false
-            }),
-        );
+        let schema = project_update_lead_seat_instructions_schema();
         Self::new(std::sync::Arc::new(super::UpdateInstructionsTool {
             project,
             schema,
@@ -352,17 +230,7 @@ impl ToolRegistration {
     /// Registers the self-only project working-directory preference command.
     #[must_use]
     pub fn project_set_working_directory(project: ProjectId) -> Self {
-        let schema = schema(
-            "project.set_working_directory",
-            serde_json::json!({
-                "type": "object",
-                "properties": {
-                    "path": {"type": ["string", "null"], "description": "Project-relative directory. Use null to return to the project root."}
-                },
-                "required": ["path"],
-                "additionalProperties": false
-            }),
-        );
+        let schema = project_set_working_directory_schema();
         Self::new(std::sync::Arc::new(super::SetWorkingDirectoryTool {
             project,
             schema,
@@ -372,19 +240,7 @@ impl ToolRegistration {
     /// Registers the project-scoped team command for renaming a pod.
     #[must_use]
     pub fn project_rename_pod(project: ProjectId) -> Self {
-        let schema = schema(
-            "project.rename_pod",
-            serde_json::json!({
-                "type": "object",
-                "properties": {
-                    "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
-                    "pod": {"type": "string"},
-                    "name": {"type": "string"}
-                },
-                "required": ["pod", "name"],
-                "additionalProperties": false
-            }),
-        );
+        let schema = project_rename_pod_schema();
         Self::new(std::sync::Arc::new(super::RenamePodTool {
             project,
             schema,
@@ -394,45 +250,7 @@ impl ToolRegistration {
     /// Registers project-scoped routine creation.
     #[must_use]
     pub fn project_create_routine(project: ProjectId) -> Self {
-        let schema = schema(
-            "project.create_routine",
-            serde_json::json!({
-                "type": "object",
-                "properties": {
-                    "title": {"type": "string"},
-                    "instruction": {"type": "string"},
-                    "target": {"type": "string"},
-                    "schedule_kind": {
-                        "type": "string",
-                        "enum": ["one_off", "daily", "weekly", "monthly"],
-                        "description": "Use one_off for a single RFC 3339 datetime; daily, weekly, and monthly repeat at a local time."
-                    },
-                    "at": {
-                        "type": "string",
-                        "description": "Required for one_off: an RFC 3339 datetime with an explicit UTC offset, for example 2026-10-29T09:00:00-05:00."
-                    },
-                    "time": {
-                        "type": "string",
-                        "description": "Required for daily, weekly, and monthly: local 24-hour time in HH:MM form, for example 09:30."
-                    },
-                    "timezone": {
-                        "type": "string",
-                        "description": "Required for daily, weekly, and monthly: an IANA time zone such as America/Chicago."
-                    },
-                    "weekdays": {
-                        "type": "array",
-                        "items": {"type": "integer"},
-                        "description": "Required for weekly: distinct weekday numbers, Monday=1 through Sunday=7."
-                    },
-                    "day_of_month": {
-                        "type": "integer",
-                        "description": "Required for monthly: day of month from 1 to 31. Months without the selected day are skipped."
-                    }
-                },
-                "required": ["title", "instruction", "target", "schedule_kind"],
-                "additionalProperties": false
-            }),
-        );
+        let schema = project_create_routine_schema();
         Self::new(std::sync::Arc::new(super::RoutineCreateTool {
             project,
             schema,
@@ -442,22 +260,7 @@ impl ToolRegistration {
     /// Registers creation of a one-off routine targeted only to the calling seat.
     #[must_use]
     pub fn project_create_own_routine(project: ProjectId) -> Self {
-        let schema = schema(
-            "project.create_own_routine",
-            serde_json::json!({
-                "type": "object",
-                "properties": {
-                    "title": {"type": "string"},
-                    "instruction": {"type": "string"},
-                    "at": {
-                        "type": "string",
-                        "description": "Required RFC 3339 datetime with an explicit UTC offset, for example 2026-11-02T09:00:00-06:00. The routine will target your seat only."
-                    }
-                },
-                "required": ["title", "instruction", "at"],
-                "additionalProperties": false
-            }),
-        );
+        let schema = project_create_own_routine_schema();
         Self::new(std::sync::Arc::new(super::RoutineCreateOwnTool {
             project,
             schema,
@@ -467,20 +270,7 @@ impl ToolRegistration {
     /// Registers a bounded read-only listing of routines targeted to the calling seat.
     #[must_use]
     pub fn project_list_own_routines(project: ProjectId) -> Self {
-        let schema = schema(
-            "project.list_own_routines",
-            serde_json::json!({
-                "type": "object",
-                "properties": {
-                    "offset": {
-                        "type": "integer",
-                        "description": "Optional project-list offset from the previous page response."
-                    }
-                },
-                "required": [],
-                "additionalProperties": false
-            }),
-        );
+        let schema = project_list_own_routines_schema();
         Self::new(std::sync::Arc::new(super::RoutineListTool {
             project,
             schema,
@@ -490,20 +280,7 @@ impl ToolRegistration {
     /// Registers cancellation of a routine targeted to the calling seat.
     #[must_use]
     pub fn project_cancel_own_routine(project: ProjectId) -> Self {
-        let schema = schema(
-            "project.cancel_own_routine",
-            serde_json::json!({
-                "type": "object",
-                "properties": {
-                    "routine_id": {
-                        "type": "string",
-                        "description": "ID of a routine targeted to your seat."
-                    }
-                },
-                "required": ["routine_id"],
-                "additionalProperties": false
-            }),
-        );
+        let schema = project_cancel_own_routine_schema();
         Self::new(std::sync::Arc::new(super::RoutineCancelTool {
             project,
             schema,
@@ -560,16 +337,303 @@ impl ToolRegistration {
         Self::new(std::sync::Arc::new(
             crate::team_composition::MissionListTool {
                 project,
-                schema: schema(
-                    "project.list_missions",
-                    serde_json::json!({
-                        "type": "object",
-                        "properties": {"project_id": {"type": "string", "description": "Target project ID; omit to use the current project."}},
-                        "required": [],
-                        "additionalProperties": false
-                    }),
-                ),
+                schema: project_list_missions_schema(),
             },
         ))
     }
+}
+
+pub(crate) fn project_file_read_schema() -> hull_core::ToolSchema {
+    schema(
+        "project.read_file",
+        serde_json::json!({
+            "type": "object",
+            "description": "Read UTF-8 project text. Path-only returns the full read for small files and the first bounded page for oversized files. Continue a page by passing its next_offset and version, with max_bytes<=65536. Offsets are bytes at UTF-8 boundaries; page ends round down to a boundary. Paged responses include exact coverage and a full observed-content hash, not an atomic snapshot. A page may authorize one exact edit wholly inside that page in a later tool round of the same run by passing its version and byte offset to project.edit; replace_all is not supported for page-based edits.",
+            "properties": {
+                "path": {"type": "string", "description": "Path relative to the project root unless absolute. Parent components and symlinks are followed."},
+                "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
+                "offset": {"type": "integer", "description": "Nonnegative byte offset at a UTF-8 boundary."},
+                "max_bytes": {"type": "integer", "description": "Page byte budget from 4 through 65536, inclusive."},
+                "version": {"type": "string", "minLength": 64, "maxLength": 64, "description": "64 hexadecimal characters from the previous page's version."}
+            },
+            "required": ["path"],
+            "additionalProperties": false
+        }),
+    )
+}
+
+pub(crate) fn project_file_write_schema() -> hull_core::ToolSchema {
+    schema(
+        "project.write_file",
+        serde_json::json!({
+            "type": "object",
+            "description": "Write a UTF-8 file atomically. Paths are relative to the project root unless absolute; parent components and symlinks are followed.",
+            "properties": {
+                "path": {"type": "string", "description": "File path relative to the project root unless absolute."},
+                "content": {"type": "string"},
+                "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
+                "expected_hash": {"type": ["string", "null"]}
+            },
+            "required": ["path", "content", "expected_hash"],
+            "additionalProperties": false
+        }),
+    )
+}
+
+pub(crate) fn project_edit_schema() -> hull_core::ToolSchema {
+    schema(
+        "project.edit",
+        serde_json::json!({
+            "type": "object",
+            "description": "Edit a file read earlier in the same run. Paths are relative to the project root unless absolute; parent components and symlinks are followed. For a paged read, also pass that page's version and the absolute byte offset of old_string; the match must fit wholly within the page and replace_all must be false. Without offset and version, the read must be a complete file read.",
+            "properties": {
+                "path": {"type": "string", "description": "File path relative to the project root unless absolute."},
+                "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
+                "old_string": {"type": "string"},
+                "new_string": {"type": "string"},
+                "replace_all": {"type": "boolean"},
+                "offset": {"type": "integer", "description": "Absolute byte offset of old_string from the immediately preceding page read."},
+                "version": {"type": "string", "minLength": 64, "maxLength": 64, "description": "Full content version from the immediately preceding page read."}
+            },
+            "required": ["path", "old_string", "new_string"],
+            "additionalProperties": false
+        }),
+    )
+}
+
+pub(crate) fn project_claim_file_schema() -> hull_core::ToolSchema {
+    schema(
+        "project.claim_file",
+        serde_json::json!({
+            "type": "object",
+            "description": "Mark a file as being edited by you before you prepare a change, so other seats see who is editing it and cannot edit it through project file tools. Other seats can still read it. The claim clears when your edit is saved, when you release it, or when your run ends. Paths are relative to the project root unless absolute.",
+            "properties": {
+                "path": {"type": "string"},
+                "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
+                "release": {"type": "boolean", "description": "Release your claim without saving a change."}
+            },
+            "required": ["path"],
+            "additionalProperties": false
+        }),
+    )
+}
+
+pub(crate) fn project_grep_schema() -> hull_core::ToolSchema {
+    schema(
+        "project.grep",
+        serde_json::json!({
+            "type": "object",
+            "description": "Search files relative to the project root by default; absolute paths, parent components, and symlinks are followed. If a scan is incomplete, narrow the path or pattern and retry.",
+            "properties": {
+                "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
+                "pattern": {"type": "string"},
+                "path": {"type": "string", "description": "Directory or file to search, relative to the project root unless absolute."},
+                "glob": {"type": "string"},
+                "case_insensitive": {"type": "boolean"},
+                "context": {"type": "integer"},
+                "output_mode": {"type": "string", "enum": ["files_with_matches", "content", "count"]},
+                "head_limit": {"type": "integer", "description": "Maximum results to return. Increase this value when the response reports omitted results."}
+            },
+            "required": ["pattern"],
+            "additionalProperties": false
+        }),
+    )
+}
+
+pub(crate) fn project_glob_schema() -> hull_core::ToolSchema {
+    schema(
+        "project.glob",
+        serde_json::json!({
+            "type": "object",
+            "description": "Match paths relative to the project root by default; absolute paths, parent components, and symlinks are followed. If a scan is incomplete, narrow the path or pattern and retry.",
+            "properties": {
+                "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
+                "pattern": {"type": "string"},
+                "path": {"type": "string", "description": "Directory or file to search, relative to the project root unless absolute."},
+                "head_limit": {"type": "integer", "description": "Maximum results to return. Increase this value when the response reports omitted results."}
+            },
+            "required": ["pattern"],
+            "additionalProperties": false
+        }),
+    )
+}
+
+pub(crate) fn project_apply_patch_schema() -> hull_core::ToolSchema {
+    schema(
+        "project.apply_patch",
+        serde_json::json!({
+            "type": "object",
+            "description": "Apply a V4A file patch. Operation paths are relative to the project root unless absolute; parent components and symlinks are followed. Read existing targets before patching them.",
+            "properties": {"project_id": {"type": "string", "description": "Target project ID; omit to use the current project."}, "patch": {"type": "string"}},
+            "required": ["patch"],
+            "additionalProperties": false
+        }),
+    )
+}
+
+pub(crate) fn project_set_seat_pod_schema() -> hull_core::ToolSchema {
+    schema(
+        "project.set_seat_pod",
+        serde_json::json!({
+            "type": "object",
+            "properties": {
+                "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
+                "seat": {"type": "string"},
+                "pod": {"type": ["string", "null"]}
+            },
+            "required": ["seat", "pod"],
+            "additionalProperties": false
+        }),
+    )
+}
+
+pub(crate) fn project_rename_pod_schema() -> hull_core::ToolSchema {
+    schema(
+        "project.rename_pod",
+        serde_json::json!({
+            "type": "object",
+            "properties": {
+                "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
+                "pod": {"type": "string"},
+                "name": {"type": "string"}
+            },
+            "required": ["pod", "name"],
+            "additionalProperties": false
+        }),
+    )
+}
+
+pub(crate) fn project_list_missions_schema() -> hull_core::ToolSchema {
+    schema(
+        "project.list_missions",
+        serde_json::json!({
+            "type": "object",
+            "properties": {"project_id": {"type": "string", "description": "Target project ID; omit to use the current project."}},
+            "required": [],
+            "additionalProperties": false
+        }),
+    )
+}
+
+pub(crate) fn project_update_lead_seat_instructions_schema() -> hull_core::ToolSchema {
+    schema(
+        "project.update_lead_seat_instructions",
+        serde_json::json!({
+            "type": "object",
+            "properties": {
+                "instructions": {"type": "string", "description": "Replacement text for the invoking seat's existing portable instruction file."}
+            },
+            "required": ["instructions"],
+            "additionalProperties": false
+        }),
+    )
+}
+
+pub(crate) fn project_set_working_directory_schema() -> hull_core::ToolSchema {
+    schema(
+        "project.set_working_directory",
+        serde_json::json!({
+            "type": "object",
+            "properties": {
+                "path": {"type": ["string", "null"], "description": "Project-relative directory. Use null to return to the project root."}
+            },
+            "required": ["path"],
+            "additionalProperties": false
+        }),
+    )
+}
+
+pub(crate) fn project_create_routine_schema() -> hull_core::ToolSchema {
+    schema(
+        "project.create_routine",
+        serde_json::json!({
+            "type": "object",
+            "properties": {
+                "title": {"type": "string"},
+                "instruction": {"type": "string"},
+                "target": {"type": "string"},
+                "schedule_kind": {
+                    "type": "string",
+                    "enum": ["one_off", "daily", "weekly", "monthly"],
+                    "description": "Use one_off for a single RFC 3339 datetime; daily, weekly, and monthly repeat at a local time."
+                },
+                "at": {
+                    "type": "string",
+                    "description": "Required for one_off: an RFC 3339 datetime with an explicit UTC offset, for example 2026-10-29T09:00:00-05:00."
+                },
+                "time": {
+                    "type": "string",
+                    "description": "Required for daily, weekly, and monthly: local 24-hour time in HH:MM form, for example 09:30."
+                },
+                "timezone": {
+                    "type": "string",
+                    "description": "Required for daily, weekly, and monthly: an IANA time zone such as America/Chicago."
+                },
+                "weekdays": {
+                    "type": "array",
+                    "items": {"type": "integer"},
+                    "description": "Required for weekly: distinct weekday numbers, Monday=1 through Sunday=7."
+                },
+                "day_of_month": {
+                    "type": "integer",
+                    "description": "Required for monthly: day of month from 1 to 31. Months without the selected day are skipped."
+                }
+            },
+            "required": ["title", "instruction", "target", "schedule_kind"],
+            "additionalProperties": false
+        }),
+    )
+}
+
+pub(crate) fn project_create_own_routine_schema() -> hull_core::ToolSchema {
+    schema(
+        "project.create_own_routine",
+        serde_json::json!({
+            "type": "object",
+            "properties": {
+                "title": {"type": "string"},
+                "instruction": {"type": "string"},
+                "at": {
+                    "type": "string",
+                    "description": "Required RFC 3339 datetime with an explicit UTC offset, for example 2026-11-02T09:00:00-06:00. The routine will target your seat only."
+                }
+            },
+            "required": ["title", "instruction", "at"],
+            "additionalProperties": false
+        }),
+    )
+}
+
+pub(crate) fn project_list_own_routines_schema() -> hull_core::ToolSchema {
+    schema(
+        "project.list_own_routines",
+        serde_json::json!({
+            "type": "object",
+            "properties": {
+                "offset": {
+                    "type": "integer",
+                    "description": "Optional project-list offset from the previous page response."
+                }
+            },
+            "required": [],
+            "additionalProperties": false
+        }),
+    )
+}
+
+pub(crate) fn project_cancel_own_routine_schema() -> hull_core::ToolSchema {
+    schema(
+        "project.cancel_own_routine",
+        serde_json::json!({
+            "type": "object",
+            "properties": {
+                "routine_id": {
+                    "type": "string",
+                    "description": "ID of a routine targeted to your seat."
+                }
+            },
+            "required": ["routine_id"],
+            "additionalProperties": false
+        }),
+    )
 }

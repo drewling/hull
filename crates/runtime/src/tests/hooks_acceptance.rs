@@ -555,10 +555,10 @@ async fn pre_tool_hook_cannot_redirect_an_explicit_project_target() {
         &source_root,
         &user_data,
         provider,
-        vec![ToolRegistration::project_file_write(
-            source,
-            source_root.clone(),
-        )],
+        vec![
+            ToolRegistration::project_file_write(source, source_root.clone()),
+            ToolRegistration::project_file_write(target, target_root.clone()),
+        ],
     )
     .await;
     runtime
