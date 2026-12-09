@@ -1038,10 +1038,20 @@ impl AppShell {
     fn render_selected_seat_content(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         if self.selected_index.is_some() {
             if let Some(view) = self.active_seat_view(cx) {
+                let backdrop = cx.hull_theme().bg;
                 div()
+                    .relative()
                     .flex_1()
                     .h_full()
                     .child(view.clone())
+                    .children(self.outgoing_seat_view.clone().map(|outgoing| {
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .occlude()
+                            .bg(backdrop)
+                            .child(outgoing)
+                    }))
                     .into_any_element()
             } else {
                 empty_state(

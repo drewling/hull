@@ -877,3 +877,74 @@ async fn retrying_two_failed_home_sections_keeps_both_reads_and_ignores_them_aft
         assert!(matches!(home.seats, Failed(Busy)), "old seats read leaked");
     });
 }
+
+#[gpui::test]
+async fn switching_seats_keeps_the_previous_chat_until_the_new_one_has_its_history(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (runtime, data, first) = seat_fixture(root.path(), &executor);
+    let second = hull_core::SeatId::new();
+    executor
+        .block_on(runtime.create_seat(first.project, second, "Reviewer".into(), "reviewer".into()))
+        .unwrap();
+    let seats = executor
+        .block_on(runtime.seat_view_snapshot(first.project, 20))
+        .unwrap()
+        .seats;
+    let (shell, window, _shell_root) = mount_roster_shell(test_cx).await;
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            mount_seat_project(shell, data.clone(), first.clone(), window, cx);
+            shell.snapshot.seats = seats;
+            shell.selected_index = Some(
+                shell
+                    .snapshot
+                    .seats
+                    .iter()
+                    .position(|seat| seat.seat == first.seat)
+                    .unwrap(),
+            );
+            shell.set_destination(AppDestination::Seats, cx);
+            shell.sync_seat_view(window, cx);
+        })
+    });
+    window
+        .real_condition(&shell, "first seat history loaded", |shell, cx| {
+            shell
+                .seat_view
+                .as_ref()
+                .is_some_and(|view| view.read(cx).is_history_settled(cx))
+        })
+        .await;
+    let first_view = window.update(|_, cx| shell.read(cx).seat_view.clone().unwrap());
+
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.selected_index = shell
+                .snapshot
+                .seats
+                .iter()
+                .position(|seat| seat.seat == second);
+            shell.sync_seat_view(window, cx);
+        })
+    });
+    let (outgoing, current) = window.update(|_, cx| {
+        let shell = shell.read(cx);
+        (shell.outgoing_seat_view.clone(), shell.seat_view.clone())
+    });
+    assert_eq!(outgoing, Some(first_view), "the old chat stays drawn");
+    assert_ne!(current, outgoing);
+
+    window
+        .real_condition(&shell, "second seat history loaded", |shell, _| {
+            shell.outgoing_seat_view.is_none()
+        })
+        .await;
+}
