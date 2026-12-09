@@ -4,18 +4,23 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 
 ## v0.1.0-alpha.11 (2026-12-09)
 
+### Changed
+
+- Updating from alpha.10 resets Hull's local history and work data for this alpha. Hull moves the old database beside the new one as `hull.sqlite.v99.bak`; your project files stay where they are.
+
 ### New
 
-- `hull work wait <id>` waits for a task to finish, prints its result and exits nonzero with the reason if the work failed or was cancelled. Ctrl-C stops waiting and leaves the team working.
-- `hull -p` works while the Hull app is open: the prompt runs in the app on the CLI seat, with the same text and stream-json output. Ctrl-C stops that run without touching other seats.
+- `hull work wait <id>` waits for a task to finish, prints its result including an automatic seat reply, and exits nonzero with the reason if the work failed or was cancelled. Ctrl-C stops waiting and leaves the team working.
+- `hull -p` works while the Hull app is open: the prompt runs in the app on the CLI seat, with the same text and stream-json output. `/help` and `/init` stay local and need no provider or seat. Ctrl-C stops a prompt run without touching other seats.
 - Settings > Appearance can keep a plugged-in Mac awake while seats are working. The display can still sleep, and the Mac sleeps normally once work ends, when you unplug, or when you choose Sleep or close the lid.
-- Seats can mark a file as being edited. Other seats see who is editing it when they read the file and can't change it through Hull's file tools until it is saved or released. After a save, the next read says which seat saved it and when.
+- Seats can mark a file as being edited. Other seats see who is editing it when they read the file and can't change it through Hull's file tools until it is saved or released. Claims and saves are coordinated so a claimed file cannot be overwritten by a queued Hull edit. After a save, the next read says which seat saved it and when.
 - Every seat can look up how Hull works, from the model picker and the Inbox to Away and routines, and tells you which control to use when it can't do something itself.
 
 ### Improved
 
 - Switching seats shows the new chat in one step. The previous chat stays on screen until the next seat's history is ready, and a seat that is still loading sits in the same centered column as its chat.
 - The model picker highlights the row under the pointer, so the model you click is always the one shown.
+- While a seat's history is loading, the previous chat stays visible but cannot receive input.
 
 ### Fixed
 
