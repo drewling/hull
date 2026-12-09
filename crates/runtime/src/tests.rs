@@ -49,6 +49,7 @@ mod portable_project_generation;
 mod project_file_tools;
 mod routine_cancellation;
 mod sender_frame_replay;
+mod skill_mentions;
 mod tool_effects;
 mod transcript_paging;
 mod work_outcome;

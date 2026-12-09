@@ -62,24 +62,36 @@ impl Runtime {
         .flatten()
     }
 
-    pub(super) async fn skill_model_index(&self, project: ProjectId) -> Option<String> {
-        let registration = self.project_skill_registration(project).await?;
+    pub(super) async fn skill_model_index(&self, project: Option<ProjectId>) -> Option<String> {
+        let (registration, project_root) = match project {
+            Some(project) => (
+                self.project_skill_registration(project).await?,
+                Some(
+                    self.project_roster_internal(project, 1)
+                        .await
+                        .ok()?
+                        .project
+                        .root,
+                ),
+            ),
+            None => (
+                self.inner.tools.get(&(None, "skill".to_owned())).cloned()?,
+                None,
+            ),
+        };
         let user_root = registration.skill_user_root?;
-        let project_root = self
-            .project_roster_internal(project, 1)
-            .await
-            .ok()?
-            .project
-            .root;
         let config_path = crate::skill_management::configuration_path(&self.inner.artifact_root);
         let config_lock = Arc::clone(&self.inner.skill_config_lock);
         self.blocking_call(move || {
-            hull_store::validate_project_root(&project_root).map_err(|_| crate::RuntimeError::InvalidProjectRoot)?;
+            if let Some(root) = &project_root {
+                hull_store::validate_project_root(root)
+                    .map_err(|_| crate::RuntimeError::InvalidProjectRoot)?;
+            }
             let _guard = config_lock.lock().map_err(|_| crate::RuntimeError::StoreWorkerFailed)?;
             let registry = crate::skill_management::configured_registry(
                 &config_path,
-                Some(project),
-                Some(&project_root),
+                project,
+                project_root.as_deref(),
                 user_root.as_deref(),
             )?;
             let mut index = registry.model_index();
