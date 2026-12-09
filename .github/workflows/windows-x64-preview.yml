@@ -14,7 +14,6 @@ jobs:
     timeout-minutes: 60
     env:
       CARGO_INCREMENTAL: '0'
-      CARGO_PROFILE_DEV_DEBUG: '0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -23,12 +22,12 @@ jobs:
         run: |
           rustc --version
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cargo build --locked --target x86_64-pc-windows-msvc -p hull-app -p hull-cli
+          cargo build --locked --release --target x86_64-pc-windows-msvc -p hull-app -p hull-cli
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Assemble unsigned preview
         run: |
           $package = New-Item -ItemType Directory -Path preview
-          $bin = 'target/x86_64-pc-windows-msvc/debug'
+          $bin = 'target/x86_64-pc-windows-msvc/release'
           Copy-Item "$bin/hull-app.exe", "$bin/hull.exe", LICENSE -Destination $package.FullName
           $driverName = 'cua-driver-rs-0.73.3-windows-x86_64'
           $driverZip = Join-Path $env:RUNNER_TEMP "$driverName.zip"
