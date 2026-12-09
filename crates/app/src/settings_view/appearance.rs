@@ -6,7 +6,7 @@ use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 
 use super::{SettingsEvent, SettingsPage, SettingsView};
 use crate::components::settings_section;
-use crate::theme::{ActiveHullTheme as _, BODY_SIZE, spacing};
+use crate::theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, spacing};
 
 const SETTINGS_APPEARANCE_MENU_WIDTH: f32 = 160.0;
 const SETTINGS_APPEARANCE_WIDTH: f32 = 320.0;
@@ -141,6 +141,29 @@ impl SettingsView {
             })
             .ok();
         });
+        let keep_awake = crate::components::toggle(
+            "settings-keep-awake",
+            cx.try_global::<crate::voice_preferences::VoicePreferences>()
+                .is_some_and(|preferences| preferences.keep_awake),
+            false,
+            cx,
+        )
+        .accessibility_label("Keep Mac awake while seats work")
+        .on_change({
+            let weak = cx.weak_entity();
+            move |checked, _, _, cx| {
+                weak.update(cx, |view, cx| {
+                    view.notice = cx
+                        .global_mut::<crate::voice_preferences::VoicePreferences>()
+                        .set_keep_awake(checked)
+                        .err()
+                        .map(|error| (None, format!("Could not save Keep Mac awake: {error}")));
+                    cx.notify();
+                })
+                .ok();
+            }
+        });
+        let muted = cx.hull_theme().text_muted;
         let content = div()
             .flex()
             .flex_col()
@@ -196,6 +219,29 @@ impl SettingsView {
                     .justify_between()
                     .child(div().text_size(px(BODY_SIZE)).child("Increase contrast"))
                     .child(contrast),
+            )
+            .child(
+                div()
+                    .w(px(SETTINGS_APPEARANCE_WIDTH))
+                    .flex()
+                    .flex_col()
+                    .gap(px(spacing::SM))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_size(px(BODY_SIZE))
+                                    .child("Keep Mac awake while seats work"),
+                            )
+                            .child(keep_awake),
+                    )
+                    .child(div().text_size(px(META_SIZE)).text_color(muted).child(
+                        "Prevents idle sleep while a seat is working and the Mac is plugged in. \
+                         The display can still sleep.",
+                    )),
             );
         settings_section("Appearance", "Choose how Hull looks.", None, content, cx)
     }

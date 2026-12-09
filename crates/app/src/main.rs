@@ -17,6 +17,8 @@ mod hull_spinner;
 mod hull_spinner_grid;
 mod hull_spinner_motion;
 mod interaction_motion;
+#[cfg(target_os = "macos")]
+mod keep_awake;
 mod keymap;
 mod launch;
 mod list_nav;
@@ -236,6 +238,8 @@ fn main() {
             cx.set_global(voice_preferences::VoicePreferences::load(
                 launch.data_dir.as_deref(),
             ));
+            #[cfg(target_os = "macos")]
+            keep_awake::start(cx);
             cx.set_global(appearance_overrides);
             #[cfg(feature = "offscreen-capture")]
             if let Some(capture) = &offscreen {
