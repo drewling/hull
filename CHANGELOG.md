@@ -7,7 +7,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 ### New
 
 - Press ⌘V in Hull chat or a seat's composer to attach a copied screenshot or files, just like Attach.
-- Take back a message you sent to a busy seat while it is still queued. The text returns to the composer ahead of any newer draft, and the seat carries on with its other messages.
+- Take back a message you sent to a busy seat while it is still queued and the chat remains open. The text returns to the composer ahead of any newer draft, and the seat carries on with its other messages.
 - Delete a project from Hull from its menu. Its seats and history are removed from Hull; the project folder and its files stay on disk. Archive is still the reversible option.
 - The About window shows download progress while Hull updates.
 - Connect older HTTP+SSE MCP servers, and sign in to servers that need a pre-registered OAuth app by entering its client ID and secret in Add MCP server. Servers without one sign in with Hull's own client details or register themselves.
@@ -15,7 +15,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 
 ### Improved
 
-- Leads and seats act on what you gave them first, pass your full request to tools and seats, and keep going after a tool returns until the result is checked or something really needs you.
+- Hull now instructs leads and seats to pass along your requested outcome when delegating and to verify the result after a tool returns.
 - Completed results shows only work that delivered what you asked for, not runs that stopped to explain.
 - A `/skill-name` anywhere in a message loads that skill, in Hull chat as well as in projects.
 - Models see readable tool names with their descriptions.
