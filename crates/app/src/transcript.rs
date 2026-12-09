@@ -470,6 +470,11 @@ impl TranscriptView {
         }
     }
 
+    /// False only while a seat's first history load is still in flight.
+    pub(crate) fn is_history_settled(&self) -> bool {
+        !self.history_lookup_allowed || self.initial_history != InitialHistory::Pending
+    }
+
     pub(crate) fn is_find_open(&self) -> bool {
         self.find.is_some()
     }

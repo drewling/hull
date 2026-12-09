@@ -940,6 +940,10 @@ impl SeatView {
         }));
     }
 
+    pub(crate) fn is_history_settled(&self, cx: &gpui::App) -> bool {
+        self.transcript.read(cx).is_history_settled()
+    }
+
     pub(crate) fn set_active(&mut self, active: bool, cx: &mut Context<Self>) {
         if self.active == active {
             return;
