@@ -75,6 +75,8 @@ impl McpEditor {
                 args: McpFieldChange::Clear,
                 env: McpFieldChange::Clear,
                 headers: McpFieldChange::Clear,
+                client_id: McpFieldChange::Preserve,
+                client_secret: McpFieldChange::Preserve,
                 enabled: self.enabled,
             },
         ))

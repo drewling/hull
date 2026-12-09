@@ -8,7 +8,7 @@
 mod oauth;
 mod sse;
 
-pub use oauth::sign_in;
+pub use oauth::{OAuthClient, sign_in};
 
 use std::{
     collections::HashMap,

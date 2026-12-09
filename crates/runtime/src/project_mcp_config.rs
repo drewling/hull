@@ -34,6 +34,10 @@ struct ProjectMcpServer {
     #[serde(default)]
     headers: BTreeMap<String, String>,
     #[serde(default)]
+    client_id: Option<String>,
+    #[serde(default)]
+    client_secret: Option<String>,
+    #[serde(default)]
     cwd: Option<String>,
     #[serde(default = "default_enabled")]
     enabled: bool,
@@ -317,7 +321,11 @@ fn parse_stdio_server(
     server: &ProjectMcpServer,
     revision: ContentHash,
 ) -> Result<McpServerRegistration, HostMcpConfigError> {
-    if server.url.is_some() || !server.headers.is_empty() {
+    if server.url.is_some()
+        || !server.headers.is_empty()
+        || server.client_id.is_some()
+        || server.client_secret.is_some()
+    {
         return Err(HostMcpConfigError::Invalid);
     }
     let command = server
@@ -358,6 +366,9 @@ fn parse_http_server(
     revision: ContentHash,
 ) -> Result<McpServerRegistration, HostMcpConfigError> {
     if server.command.is_some() || !server.args.is_empty() || !server.env.is_empty() {
+        return Err(HostMcpConfigError::Invalid);
+    }
+    if server.client_secret.is_some() && server.client_id.is_none() {
         return Err(HostMcpConfigError::Invalid);
     }
     let endpoint = server

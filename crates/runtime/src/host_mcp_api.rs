@@ -21,6 +21,8 @@ pub struct HostMcpFieldPresence {
     pub endpoint: bool,
     pub env: bool,
     pub headers: bool,
+    pub client_id: bool,
+    pub client_secret: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -77,5 +79,8 @@ pub struct HostMcpEdit {
     pub endpoint: McpFieldChange<String>,
     pub env: McpFieldChange<BTreeMap<String, String>>,
     pub headers: McpFieldChange<BTreeMap<String, String>>,
+    /// OAuth client registered by hand with the server's authorization server.
+    pub client_id: McpFieldChange<String>,
+    pub client_secret: McpFieldChange<String>,
     pub enabled: bool,
 }
