@@ -91,6 +91,11 @@ const TOOL_GROUPS: [(&str, &[ToolEntry]); 5] = [
                 "Change several files in one patch.",
             ),
             (
+                "project.claim_file",
+                "Claim file",
+                "Mark a shared file as being edited so other seats see who has it.",
+            ),
+            (
                 "project.grep",
                 "Search file contents",
                 "Find text or patterns across project files.",

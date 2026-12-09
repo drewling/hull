@@ -25,6 +25,7 @@ mod hooks;
 pub mod host_config;
 mod hull_instructions;
 pub use hull_instructions::HullInstructions;
+mod file_claims;
 mod loop_stop;
 mod manual_compaction;
 mod message_helpers;

@@ -68,6 +68,7 @@ pub(crate) fn host_tool_registrations_with_user_root(
         ToolRegistration::project_grep(project, project_root),
         ToolRegistration::project_glob(project, project_root),
         ToolRegistration::project_apply_patch(project, project_root),
+        ToolRegistration::project_claim_file(project),
     ];
     tools.push(ToolRegistration::skill_with_scope(Some(project), user_root));
     tools.push(fetch.unwrap_or_else(crate::web_fetch::registration));
@@ -882,6 +883,77 @@ impl RuntimeTool for FileEditTool {
                 cancellation,
             )
             .await)
+        })
+    }
+}
+
+struct FileClaimTool {
+    project: ProjectId,
+    schema: ToolSchema,
+}
+
+impl RuntimeTool for FileClaimTool {
+    fn schema(&self) -> &ToolSchema {
+        &self.schema
+    }
+
+    fn project_scope(&self) -> Option<ProjectId> {
+        Some(self.project)
+    }
+
+    fn validate(&self, context: &RunContext, call: &ToolCall) -> bool {
+        let args = call.arguments();
+        let target = args
+            .get("project_id")
+            .and_then(|value| serde_json::from_value(value.clone()).ok());
+        (context.project() == Some(self.project) || target == Some(self.project))
+            && args.get("path").is_some_and(serde_json::Value::is_string)
+            && args
+                .get("release")
+                .is_none_or(serde_json::Value::is_boolean)
+    }
+
+    fn invoke(
+        &self,
+        context: ToolExecutionContext,
+        call: ToolCall,
+        _cancellation: CancellationToken,
+    ) -> ToolFuture<'_> {
+        Box::pin(async move {
+            let root = context.project_root.clone().ok_or(ToolFailure)?;
+            let path = call.arguments()["path"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
+            let release = call.arguments()["release"].as_bool().unwrap_or(false);
+            let target = tokio::task::spawn_blocking(move || {
+                crate::project_file_write::resolve_project_mutation_target(&root, &path, false)
+            })
+            .await
+            .map_err(|_| ToolFailure)?;
+            let Ok(target) = target else {
+                return Ok(tool_error(
+                    "invalid_path",
+                    "file path could not be resolved",
+                ));
+            };
+            let claimed = context.runtime.set_file_claim(
+                &target.identity,
+                (context.run.owner, context.run.run),
+                !release,
+            );
+            Ok(match claimed {
+                Ok(()) if release => tool_success(format!("released {}", target.display_path)),
+                Ok(()) => tool_success(format!("you are editing {}", target.display_path)),
+                Err(holder) => {
+                    let message = context
+                        .runtime
+                        .file_claim_refusal(&target.identity, context.run.owner)
+                        .await
+                        .unwrap_or_else(|| format!("{holder} is editing this file"));
+                    tool_error("file_claimed", message)
+                }
+            })
         })
     }
 }

@@ -222,6 +222,29 @@ impl ToolRegistration {
         Self::new(std::sync::Arc::new(super::FileEditTool { project, schema }))
     }
 
+    /// Registers the tool that marks a shared file as being edited, or releases it.
+    #[must_use]
+    pub fn project_claim_file(project: ProjectId) -> Self {
+        let schema = schema(
+            "project.claim_file",
+            serde_json::json!({
+                "type": "object",
+                "description": "Mark a file as being edited by you before you prepare a change, so other seats see who is editing it and cannot edit it through project file tools. Other seats can still read it. The claim clears when your edit is saved, when you release it, or when your run ends. Paths are relative to the project root unless absolute.",
+                "properties": {
+                    "path": {"type": "string"},
+                    "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
+                    "release": {"type": "boolean", "description": "Release your claim without saving a change."}
+                },
+                "required": ["path"],
+                "additionalProperties": false
+            }),
+        );
+        Self::new(std::sync::Arc::new(super::FileClaimTool {
+            project,
+            schema,
+        }))
+    }
+
     /// Registers ripgrep-backed project content search.
     #[must_use]
     pub fn project_grep(project: ProjectId, _root: impl Into<PathBuf>) -> Self {

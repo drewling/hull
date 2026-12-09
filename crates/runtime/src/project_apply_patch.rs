@@ -135,6 +135,14 @@ impl Runtime {
             return patch_error("cancelled", "patch was cancelled before any files changed");
         }
 
+        for change in &planned {
+            if let Some(message) = self
+                .file_claim_refusal(&change.target.identity, run.owner)
+                .await
+            {
+                return patch_error("file_claimed", &format!("{}: {message}", change.path));
+            }
+        }
         let mutation_lock = self.inner.project_mutation_lock.clone();
         for change in &planned {
             crate::project_edit::invalidate_read(self, project, run.owner, run.run, &change.path);
@@ -163,6 +171,7 @@ impl Runtime {
                     change.after,
                 ) {
                     Ok(new_hash) => {
+                        runtime.record_file_saved(&change.target.identity, owner, new_hash.clone());
                         if let Some(hash) = new_hash.filter(|_| whole_file_reads.contains(&change.path)) {
                             // The agent saw the whole file and wrote this content, so it may patch again.
                             crate::project_edit::record_read(
