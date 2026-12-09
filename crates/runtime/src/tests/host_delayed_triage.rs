@@ -490,7 +490,7 @@ async fn startup_preserves_colliding_triage_and_delivers_unrelated_pending() {
         ..pending.clone()
     };
     runtime
-        .store_call(move |store| store.insert_pending_message(&unrelated, None, None))
+        .store_call(move |store| store.insert_pending_message(&unrelated, None))
         .await
         .unwrap();
     runtime
@@ -605,17 +605,13 @@ fn create_ambiguous_pending(
         text: "ambiguous old message must not run".into(),
         ..pending
     };
-    store
-        .insert_pending_message(&ambiguous, None, None)
-        .unwrap();
+    store.insert_pending_message(&ambiguous, None).unwrap();
     let unrelated = hull_store::PendingMessage {
         id: MessageId::new(),
         text: "ordinary pending still runs".into(),
         ..ambiguous.clone()
     };
-    store
-        .insert_pending_message(&unrelated, None, None)
-        .unwrap();
+    store.insert_pending_message(&unrelated, None).unwrap();
     (ambiguous, revision)
 }
 

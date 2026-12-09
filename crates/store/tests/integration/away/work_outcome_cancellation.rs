@@ -23,6 +23,13 @@ fn declared_work_cancellation_is_durable_after_reopen() -> Result<(), Box<dyn st
             outcome: "Complete the work".to_owned(),
             done_condition: "The work is no longer needed".to_owned(),
             owner,
+            input: vec![hull_core::Message::new(
+                hull_core::MessageId::new(),
+                hull_core::Role::User,
+                vec![hull_core::ContentBlock::Text {
+                    text: "Do the requested work.".into(),
+                }],
+            )],
         })
         .unwrap();
     let run = RunId::new();

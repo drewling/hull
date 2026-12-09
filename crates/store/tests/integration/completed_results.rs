@@ -69,6 +69,13 @@ fn project_home_artifact_pages_reauthorize_the_canonical_reference() {
             outcome: "Complete".into(),
             done_condition: "Recorded".into(),
             owner,
+            input: vec![hull_core::Message::new(
+                hull_core::MessageId::new(),
+                hull_core::Role::User,
+                vec![hull_core::ContentBlock::Text {
+                    text: "Do the requested work.".into(),
+                }],
+            )],
         })
         .unwrap();
     let run = RunId::new();
@@ -211,6 +218,13 @@ fn work_completion_rolls_back_on_activity_failure_and_rejects_a_second_outcome()
             outcome: "Complete".into(),
             done_condition: "Result is recorded".into(),
             owner,
+            input: vec![hull_core::Message::new(
+                hull_core::MessageId::new(),
+                hull_core::Role::User,
+                vec![hull_core::ContentBlock::Text {
+                    text: "Do the requested work.".into(),
+                }],
+            )],
         })
         .unwrap();
     let run = RunId::new();
@@ -312,6 +326,13 @@ fn outcome_page_rejects_a_declaration_for_a_different_source_task() {
                 outcome: "Done".into(),
                 done_condition: "Recorded".into(),
                 owner,
+                input: vec![hull_core::Message::new(
+                    hull_core::MessageId::new(),
+                    hull_core::Role::User,
+                    vec![hull_core::ContentBlock::Text {
+                        text: "Do the requested work.".into(),
+                    }],
+                )],
             })
             .unwrap();
     }
@@ -324,6 +345,13 @@ fn outcome_page_rejects_a_declaration_for_a_different_source_task() {
             outcome: "Read".into(),
             done_condition: "Outcome is read".into(),
             owner: reader,
+            input: vec![hull_core::Message::new(
+                hull_core::MessageId::new(),
+                hull_core::Role::User,
+                vec![hull_core::ContentBlock::Text {
+                    text: "Do the requested work.".into(),
+                }],
+            )],
         })
         .unwrap();
     let reader_run = RunId::new();
@@ -430,6 +458,13 @@ fn outcome_and_title_reads_distinguish_authorization_and_missing_tasks() {
                 outcome: "Done".into(),
                 done_condition: "Recorded".into(),
                 owner: seat,
+                input: vec![hull_core::Message::new(
+                    hull_core::MessageId::new(),
+                    hull_core::Role::User,
+                    vec![hull_core::ContentBlock::Text {
+                        text: "Do the requested work.".into(),
+                    }],
+                )],
             })
             .unwrap();
     }

@@ -45,7 +45,6 @@ mod instructions;
 mod mcp_executor;
 mod mcp_servers_tool;
 mod messaging;
-mod pinned_work_input;
 mod portable_project_generation;
 mod project_file_tools;
 mod routine_cancellation;

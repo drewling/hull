@@ -217,23 +217,10 @@ pub(super) async fn create_seat(
 
     let call_uuid = call.id().as_uuid();
     let seat = SeatId::from_uuid(call_uuid);
-    let work = match prepare_first_instruction_work(
-        runtime,
-        project,
-        seat,
-        run,
-        owner,
-        call_uuid,
-        instructions,
-    )
-    .await
-    {
+    let work = match first_instruction_work(project, seat, run, owner, call_uuid, instructions) {
         Ok(work) => work,
         Err(outcome) => return outcome,
     };
-    if cancellation.is_cancelled() {
-        return ToolOutcome::Cancelled;
-    }
     let task = work.work.task;
     let created = runtime
         .store_change_with_team_definition(project, Some(project), None, move |store| {
@@ -332,8 +319,7 @@ async fn resolve_seat_instructions(
     Ok(instructions)
 }
 
-async fn prepare_first_instruction_work(
-    runtime: &Runtime,
+fn first_instruction_work(
     project: ProjectId,
     seat: SeatId,
     run: RunId,
@@ -350,18 +336,6 @@ async fn prepare_first_instruction_work(
     let Ok(scope) = Scope::new(project, None, None) else {
         return Err(invalid_seat_arguments());
     };
-    let execution_input = runtime
-        .write_task_execution_input_artifact(project, task, vec![message])
-        .await
-        .map_err(|error| tool_error("initial_work_failed", error.to_string()))?;
-    let artifact_root = runtime.inner.artifact_root.clone();
-    let artifact = execution_input.clone();
-    runtime
-        .blocking_call(move || {
-            crate::workflows::read_work_execution_input(&artifact_root, project, &artifact)
-        })
-        .await
-        .map_err(|error| tool_error("initial_work_failed", error.to_string()))?;
     Ok(hull_core::CreateProjectLeadWorkInput {
         work: CreateWorkInput {
             task,
@@ -371,8 +345,8 @@ async fn prepare_first_instruction_work(
             done_condition: "Read the instructions and be ready for the next delegated assignment."
                 .into(),
             owner: seat,
+            input: vec![message],
         },
-        execution_input,
         run,
         owner,
         wake: WakeId::from_uuid(uuid::Uuid::new_v5(&call_uuid, b"seat-first-message-wake")),

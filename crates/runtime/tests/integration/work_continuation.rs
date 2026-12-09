@@ -344,6 +344,13 @@ async fn work_outcome_tool_pages_maximum_text_and_evidence_with_run_owner_scope(
             outcome: "Persist the result".into(),
             done_condition: "Record a completion".into(),
             owner: worker,
+            input: vec![hull_core::Message::new(
+                hull_core::MessageId::new(),
+                hull_core::Role::User,
+                vec![hull_core::ContentBlock::Text {
+                    text: "Do the requested work.".into(),
+                }],
+            )],
         })
         .await
         .unwrap();

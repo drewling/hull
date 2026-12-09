@@ -7,7 +7,6 @@ use super::*;
 )]
 async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation() {
     let directory = TempDir::new().unwrap();
-    let artifacts = directory.path().join("artifacts");
     let provider = ask_user_provider();
     let provider_id = ProviderId::from("ask-user-generate-provider");
     let route_id = RouteId::from("ask-user-generate-route");
@@ -50,26 +49,14 @@ async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation(
             outcome: "The user answer is applied once".into(),
             done_condition: "One continuation run completes".into(),
             owner,
+            input: vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Ask before continuing.".into(),
+                }],
+            )],
         })
-        .await
-        .unwrap();
-
-    let input = WorkExecutionInputV1 {
-        version: 1,
-        messages: vec![Message::new(
-            MessageId::new(),
-            Role::User,
-            vec![ContentBlock::Text {
-                text: "Ask before continuing.".into(),
-            }],
-        )],
-    };
-    let input_bytes = serde_json::to_vec(&input).unwrap();
-    let mut work_input = artifact(project, "work/continuation-input.json", &input_bytes);
-    work_input.media_type = Some("application/json".into());
-    persist_artifact(&artifacts, &work_input, &input_bytes);
-    runtime
-        .set_work_execution_input(project, task, 0, work_input)
         .await
         .unwrap();
 

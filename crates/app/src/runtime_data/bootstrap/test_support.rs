@@ -242,6 +242,13 @@ pub(crate) fn ask_routed_question(data: &RuntimeProjectData) -> AnswerDecisionIn
             .create_seat(project, seat, "Requester".into(), "worker".into())
             .await
             .unwrap();
+        let messages = vec![Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text {
+                text: "Choose a route".into(),
+            }],
+        )];
         runtime
             .create_work(CreateWorkInput {
                 task,
@@ -250,22 +257,8 @@ pub(crate) fn ask_routed_question(data: &RuntimeProjectData) -> AnswerDecisionIn
                 outcome: "Continue work".into(),
                 done_condition: "Answer received".into(),
                 owner: seat,
+                input: messages.clone(),
             })
-            .await
-            .unwrap();
-        let messages = vec![Message::new(
-            MessageId::new(),
-            Role::User,
-            vec![ContentBlock::Text {
-                text: "Choose a route".into(),
-            }],
-        )];
-        let artifact = runtime
-            .write_work_execution_input_artifact(project, task, messages.clone())
-            .await
-            .unwrap();
-        runtime
-            .set_work_execution_input(project, task, 0, artifact)
             .await
             .unwrap();
         runtime
@@ -325,6 +318,13 @@ pub(crate) async fn generate_saved_plan(
 
     let task = TaskId::new();
     let scope = Scope::of_project(project);
+    let messages = vec![Message::new(
+        MessageId::new(),
+        Role::User,
+        vec![ContentBlock::Text {
+            text: "Save the work plan".into(),
+        }],
+    )];
     runtime
         .create_work(CreateWorkInput {
             task,
@@ -333,22 +333,8 @@ pub(crate) async fn generate_saved_plan(
             outcome: "Update plan".into(),
             done_condition: "Plan persisted".into(),
             owner: seat,
+            input: messages.clone(),
         })
-        .await
-        .unwrap();
-    let messages = vec![Message::new(
-        MessageId::new(),
-        Role::User,
-        vec![ContentBlock::Text {
-            text: "Save the work plan".into(),
-        }],
-    )];
-    let artifact = runtime
-        .write_work_execution_input_artifact(project, task, messages.clone())
-        .await
-        .unwrap();
-    runtime
-        .set_work_execution_input(project, task, 0, artifact)
         .await
         .unwrap();
     runtime
@@ -571,17 +557,15 @@ impl ContinuationConflictFixture {
             }],
         );
         runtime
-            .create_work_with_message(
-                CreateWorkInput {
-                    task,
-                    scope,
-                    title: "Current title".into(),
-                    outcome: "Initial work".into(),
-                    done_condition: "Record the result".into(),
-                    owner: seat,
-                },
-                message.clone(),
-            )
+            .create_work(CreateWorkInput {
+                task,
+                scope,
+                title: "Current title".into(),
+                outcome: "Initial work".into(),
+                done_condition: "Record the result".into(),
+                owner: seat,
+                input: vec![message.clone()],
+            })
             .await
             .unwrap();
         runtime

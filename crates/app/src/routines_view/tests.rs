@@ -83,7 +83,7 @@ async fn failed_routine_save_allows_editing_but_does_not_survive_a_project_switc
         window,
         &view,
         std::time::Duration::from_secs(5),
-        |view, _| !view.mutation_busy && view.pending_author.is_some(),
+        |view, _| !view.mutation_busy && view.pending_command.is_some(),
     )
     .await;
     window.update(|window, cx| {
@@ -101,10 +101,11 @@ async fn failed_routine_save_allows_editing_but_does_not_survive_a_project_switc
         std::time::Duration::from_secs(5),
         |view, _| {
             !view.mutation_busy
-                && view
-                    .pending_author
-                    .as_ref()
-                    .is_some_and(|author| author.title == "Edited draft")
+                && matches!(
+                    &view.pending_command,
+                    Some(super::PendingCommand::Create(input))
+                        if input.definition.work.outcome == "Edited draft"
+                )
         },
     )
     .await;
@@ -160,7 +161,7 @@ async fn submitted_routine_create_stays_in_its_original_project(
         .build()
         .unwrap();
     let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
-    let payload = executor.block_on(async {
+    executor.block_on(async {
         for (id, name) in [(project, "Original"), (other, "Other")] {
             let folder = root.path().join(name);
             std::fs::create_dir(&folder).unwrap();
@@ -173,10 +174,6 @@ async fn submitted_routine_create_stays_in_its_original_project(
             .create_seat(project, seat, "Worker".into(), "worker".into())
             .await
             .unwrap();
-        runtime
-            .author_routine_input(project, "Review the work".into())
-            .await
-            .unwrap()
     });
     let original = crate::runtime_data::RuntimeProjectData::for_test(
         runtime.clone(),
@@ -216,7 +213,7 @@ async fn submitted_routine_create_stays_in_its_original_project(
                         work: PinnedRoutineWork {
                             outcome: "Daily review".into(),
                             done_condition: "Done".into(),
-                            payload,
+                            instruction: "Review the work".into(),
                         },
                         recurrence: Recurrence::Daily {
                             at_local: jiff::civil::time(9, 0, 0, 0),
@@ -299,7 +296,6 @@ async fn changing_instruction_during_create_can_be_saved_to_the_same_routine(
     let root = tempfile::tempdir().expect("test directory");
     let project = ProjectId::new();
     let seat = SeatId::new();
-    let artifact_root = root.path().join("artifacts");
     let executor = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -379,9 +375,7 @@ async fn changing_instruction_during_create_can_be_saved_to_the_same_routine(
             .next()
             .expect("next revision")
     );
-    let bytes = std::fs::read_to_string(artifact_root.join(saved.work.payload.path.as_str()))
-        .expect("saved input");
-    assert!(bytes.contains("Updated instruction"));
+    assert_eq!(saved.work.instruction, "Updated instruction");
     let routines = executor
         .block_on(runtime.list_routines(project, 0, 10))
         .expect("routines");
@@ -389,14 +383,10 @@ async fn changing_instruction_during_create_can_be_saved_to_the_same_routine(
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Exercises verified instruction loading, editing and failure through the mounted editor."
-)]
-async fn editing_existing_routine_reads_verified_instruction_and_preserves_it_on_load_failure(
+async fn editing_existing_routine_shows_and_saves_its_instruction(
     test_cx: &mut gpui::TestAppContext,
 ) {
-    use gpui::{AppContext as _, Focusable as _};
+    use gpui::AppContext as _;
     use hull_core::{
         CreateRoutineInput, MissedRunPolicy, PinnedRoutineWork, ProjectId, Recurrence,
         RoutineDefinition, RoutineId, RoutineRevision, Scope, SeatId, ValidatedZone,
@@ -412,7 +402,6 @@ async fn editing_existing_routine_reads_verified_instruction_and_preserves_it_on
     let project = ProjectId::new();
     let seat = SeatId::new();
     let routine = RoutineId::new();
-    let artifact_root = root.path().join("artifacts");
     let executor = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -426,9 +415,6 @@ async fn editing_existing_routine_reads_verified_instruction_and_preserves_it_on
     executor
         .block_on(runtime.create_seat(project, seat, "Worker".into(), "worker".into()))
         .expect("seat");
-    let payload = executor
-        .block_on(runtime.author_routine_input(project, "Original instruction".into()))
-        .expect("authored input");
     let definition = RoutineDefinition {
         id: routine,
         revision: RoutineRevision::FIRST,
@@ -437,7 +423,7 @@ async fn editing_existing_routine_reads_verified_instruction_and_preserves_it_on
         work: PinnedRoutineWork {
             outcome: "Daily check".into(),
             done_condition: "Done".into(),
-            payload,
+            instruction: "Original instruction".into(),
         },
         recurrence: Recurrence::Daily {
             at_local: jiff::civil::time(9, 0, 0, 0),
@@ -482,13 +468,6 @@ async fn editing_existing_routine_reads_verified_instruction_and_preserves_it_on
             view.open_editor(Some(&definition), window, cx)
         })
     });
-    crate::notification_test_support::wait_for_view(
-        window,
-        &view,
-        std::time::Duration::from_secs(5),
-        |view, _| view.instruction_load_task.is_none(),
-    )
-    .await;
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
             assert_eq!(
@@ -511,145 +490,7 @@ async fn editing_existing_routine_reads_verified_instruction_and_preserves_it_on
         saved.revision,
         RoutineRevision::FIRST.next().expect("revision")
     );
-    let input_path = artifact_root.join(saved.work.payload.path.as_str());
-    let original = std::fs::read(&input_path).expect("saved input");
-    assert!(String::from_utf8_lossy(&original).contains("Updated instruction"));
-
-    std::fs::write(&input_path, "corrupt").expect("damage input to exercise verification");
-    window.update(|window, cx| {
-        view.update(cx, |view, cx| view.open_editor(Some(&saved), window, cx))
-    });
-    crate::notification_test_support::wait_for_view(
-        window,
-        &view,
-        std::time::Duration::from_secs(5),
-        |view, _| view.instruction_load_task.is_none(),
-    )
-    .await;
-    window.update(|window, cx| {
-        view.update(cx, |view, cx| {
-            view.instruction_input.update(cx, |input, cx| {
-                input.set_value("Must not overwrite", window, cx)
-            });
-            view.outcome_input
-                .update(cx, |input, cx| input.set_value("Unsaved name", window, cx));
-            assert!(view.editor_save_blocked());
-            view.begin_save(window, cx);
-        })
-    });
-    wait_for_routine_view_idle(window, &view).await;
-    let after = executor
-        .block_on(runtime.routine(project, routine))
-        .expect("lookup")
-        .expect("routine")
-        .definition;
-    assert_eq!(
-        after.revision, saved.revision,
-        "failed verification must not save a replacement instruction"
-    );
-    assert_eq!(after.work.payload, saved.work.payload);
-    std::fs::write(&input_path, original).expect("restore input");
-    window.simulate_resize(gpui::size(gpui::px(1280.0), gpui::px(900.0)));
-    crate::notification_test_support::wait_for_rendered_view(
-        window,
-        std::time::Duration::from_secs(5),
-        |items| {
-            items
-                .iter()
-                .any(|item| item.label() == Some("Couldn’t load routine instruction."))
-        },
-    )
-    .await;
-    window.update(|window, cx| {
-        view.read(cx)
-            .outcome_input
-            .read(cx)
-            .focus_handle(cx)
-            .focus(window, cx);
-    });
-    window.simulate_keystrokes("tab");
-    window.update(|window, cx| {
-        assert!(
-            !view
-                .read(cx)
-                .instruction_input
-                .read(cx)
-                .focus_handle(cx)
-                .is_focused(window),
-            "the unloaded Work instruction must not receive focus"
-        );
-        window.draw(cx).clear(cx);
-        assert!(
-            gpui_kit::base::test_support::snapshots(window)
-                .iter()
-                .any(|item| item.label() == Some("Retry") && item.focused() == Some(true)),
-            "Retry must be focused after one Tab"
-        );
-        use gpui::InputEvent as _;
-        let position = gpui_kit::base::test_support::snapshots(window)
-            .into_iter()
-            .find(|item| item.label() == Some("Retry") && item.focused() == Some(true))
-            .unwrap()
-            .bounds()
-            .center();
-        let modifiers = gpui::Modifiers::default();
-        window.dispatch_event(
-            gpui::MouseDownEvent {
-                position,
-                button: gpui::MouseButton::Left,
-                modifiers,
-                click_count: 1,
-                first_mouse: false,
-            }
-            .to_platform_input(),
-            cx,
-        );
-        let replacement = Rc::new(());
-        view.update(cx, |view, _| {
-            view.instruction_failure = Some(replacement.clone())
-        });
-        window.dispatch_event(
-            gpui::MouseUpEvent {
-                position,
-                button: gpui::MouseButton::Left,
-                modifiers,
-                click_count: 1,
-            }
-            .to_platform_input(),
-            cx,
-        );
-        assert!(view.read(cx).instruction_load_task.is_none());
-        assert!(
-            view.read(cx)
-                .instruction_failure
-                .as_ref()
-                .is_some_and(|live| Rc::ptr_eq(live, &replacement))
-        );
-        window.draw(cx).clear(cx);
-    });
-    let keystroke = gpui::Keystroke::parse("enter").unwrap();
-    window.simulate_event(gpui::KeyDownEvent {
-        keystroke: keystroke.clone(),
-        is_held: false,
-        prefer_character_input: false,
-    });
-    window.simulate_event(gpui::KeyUpEvent { keystroke });
-    crate::notification_test_support::wait_for_view(
-        window,
-        &view,
-        std::time::Duration::from_secs(5),
-        |view, cx| {
-            view.instruction_loaded
-                && view.instruction_input.read(cx).value() == "Updated instruction"
-                && view.outcome_input.read(cx).value() == "Unsaved name"
-                && view
-                    .editing
-                    .as_ref()
-                    .is_some_and(|routine| routine.revision == saved.revision)
-                && !view.editor_save_blocked()
-        },
-    )
-    .await;
+    assert_eq!(saved.work.instruction, "Updated instruction");
 }
 
 #[gpui::test]
@@ -692,9 +533,6 @@ async fn mounted_stale_edit_refreshes_and_preserves_the_draft(test_cx: &mut gpui
     executor
         .block_on(runtime.create_seat(project, seat, "Worker".to_owned(), "worker".to_owned()))
         .expect("test seat");
-    let authored = executor
-        .block_on(runtime.author_routine_input(project, "Complete the task".to_owned()))
-        .expect("routine input is authored");
     let now = Timestamp::now();
     let zone = ValidatedZone::parse("Etc/UTC").expect("test time zone is available");
     let routine = RoutineId::new();
@@ -706,7 +544,7 @@ async fn mounted_stale_edit_refreshes_and_preserves_the_draft(test_cx: &mut gpui
         work: PinnedRoutineWork {
             outcome: "Original routine".to_owned(),
             done_condition: "The result is recorded".to_owned(),
-            payload: authored,
+            instruction: "Review the work".into(),
         },
         recurrence: Recurrence::Daily {
             at_local: jiff::civil::time(9, 0, 0, 0),
@@ -850,7 +688,7 @@ async fn mounted_stale_edit_refreshes_and_preserves_the_draft(test_cx: &mut gpui
             view.editing.is_none(),
             view.outcome_input.read(cx).value().to_string(),
             view.conflict_draft.as_ref().map(|draft| draft.editing.id),
-            view.pending_author.is_none(),
+            view.pending_command.is_none(),
             view.editor_error,
         )
     });

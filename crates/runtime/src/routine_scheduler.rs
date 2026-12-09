@@ -282,11 +282,7 @@ mod tests {
             work: hull_core::PinnedRoutineWork {
                 outcome: "outcome".to_owned(),
                 done_condition: "done".to_owned(),
-                payload: hull_core::ArtifactRef {
-                    path: hull_core::ProjectRelativePath::new("work/input.json").unwrap(),
-                    content_hash: hull_core::ContentHash::sha256(b"input"),
-                    media_type: None,
-                },
+                instruction: "Review the work".into(),
             },
             recurrence,
             enabled: true,

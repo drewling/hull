@@ -1,5 +1,6 @@
 use super::*;
 use crate::runtime_error::RuntimeStoreFailure;
+use hull_core::ArtifactRef;
 
 /// Bespoke wrapper: the token count depends on the request and is counted, which
 /// `ScriptedProvider`'s fixed count cannot express. Streaming is delegated.
@@ -174,6 +175,13 @@ async fn completion_fixture(
             outcome: "An attributed recorded result".into(),
             done_condition: "Declare the result".into(),
             owner: seat,
+            input: vec![hull_core::Message::new(
+                hull_core::MessageId::new(),
+                hull_core::Role::User,
+                vec![hull_core::ContentBlock::Text {
+                    text: "Do the requested work.".into(),
+                }],
+            )],
         })
         .await
         .unwrap();
@@ -233,6 +241,13 @@ async fn cancellation_tool_records_work_without_closing_assignment_or_stopping_r
             outcome: "A durable cancellation reason".into(),
             done_condition: "Declare the cancellation".into(),
             owner: seat,
+            input: vec![hull_core::Message::new(
+                hull_core::MessageId::new(),
+                hull_core::Role::User,
+                vec![hull_core::ContentBlock::Text {
+                    text: "Do the requested work.".into(),
+                }],
+            )],
         })
         .await
         .unwrap();

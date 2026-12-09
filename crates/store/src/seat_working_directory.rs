@@ -141,6 +141,13 @@ mod tests {
                 outcome: "The active seat sets its working directory".into(),
                 done_condition: "The preference is persisted".into(),
                 owner: seat,
+                input: vec![hull_core::Message::new(
+                    hull_core::MessageId::new(),
+                    hull_core::Role::User,
+                    vec![hull_core::ContentBlock::Text {
+                        text: "Do the requested work.".into(),
+                    }],
+                )],
             })
             .unwrap();
 

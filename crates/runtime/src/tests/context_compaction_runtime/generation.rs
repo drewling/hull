@@ -38,10 +38,7 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
             text: "inspect the large output and finish".into(),
         }],
     );
-    let source_input = runtime
-        .write_task_execution_input_artifact(project, task, vec![source_message.clone()])
-        .await
-        .unwrap();
+    let source_input = vec![source_message.clone()];
     runtime
         .create_task_with_input(
             project,
@@ -107,20 +104,13 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
     let (reopened, _, _) =
         compaction_runtime_with_tool(root.path(), calls, observed_requests.clone(), None, None);
     let followup_task = TaskId::new();
-    let followup_input = reopened
-        .write_task_execution_input_artifact(
-            project,
-            followup_task,
-            vec![Message::new(
-                MessageId::new(),
-                Role::System,
-                vec![ContentBlock::Text {
-                    text: "Continue the accepted source work.".into(),
-                }],
-            )],
-        )
-        .await
-        .unwrap();
+    let followup_input = vec![Message::new(
+        MessageId::new(),
+        Role::System,
+        vec![ContentBlock::Text {
+            text: "Continue the accepted source work.".into(),
+        }],
+    )];
     reopened
         .create_task_with_input(
             project,

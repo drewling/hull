@@ -228,13 +228,8 @@ async fn admitted_seat_creation_assigns_pod_and_queues_first_instructions_during
     };
     assert_eq!(wake_project, project);
     assert_eq!(wake_seat, helpers[0].id);
-    let artifact = reopened
-        .task_execution_input(project, wake_task)
-        .unwrap()
-        .unwrap();
-    let input = std::fs::read_to_string(root.path().join("artifacts").join(artifact.path.as_str()))
-        .unwrap();
-    assert!(input.contains("Inspect the issue"));
+    let input = reopened.task_input(project, wake_task).unwrap().unwrap();
+    assert!(format!("{input:?}").contains("Inspect the issue"));
 }
 
 #[tokio::test]

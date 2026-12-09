@@ -1,5 +1,5 @@
 use crate::{Store, StoreError, parse_id};
-use hull_core::{ArtifactRef, Message, MessageId, ProjectId, RunId, SeatId};
+use hull_core::{Message, MessageId, ProjectId, RunId, SeatId};
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 
@@ -13,10 +13,7 @@ pub struct ChatHistoryPosition {
 
 pub enum ChatHistorySource {
     Transcript(Message),
-    TaskInput {
-        project: ProjectId,
-        artifact: ArtifactRef,
-    },
+    TaskInput(Vec<Message>),
 }
 
 pub struct ChatHistoryCandidate {
@@ -29,11 +26,11 @@ pub struct ChatHistoryCandidate {
 }
 
 impl Store {
-    /// Reads a bounded page of durable history, including cleared runs. Runtime opens pinned
-    /// artifacts after this read releases the database. The cursor includes its starting row.
+    /// Reads a bounded page of durable history, including cleared runs. The cursor includes its
+    /// starting row.
     ///
     /// # Errors
-    /// Returns an error if the database or a persisted message or artifact reference is invalid.
+    /// Returns an error if the database or a persisted message is invalid.
     pub fn chat_history_candidates(
         &self,
         project: Option<ProjectId>,
@@ -48,7 +45,7 @@ impl Store {
                      WHERE (?1 IS NULL OR r.project_id=?1) AND (?2 IS NULL OR r.seat_id=?2)
                     UNION ALL
                     SELECT r.started_at,0,r.rowid,r.id FROM runs r JOIN tasks w ON w.id=r.task_id
-                     WHERE w.execution_input_json IS NOT NULL
+                     WHERE w.input_json IS NOT NULL
                        AND (?1 IS NULL OR r.project_id=?1) AND (?2 IS NULL OR r.seat_id=?2)
                        AND NOT EXISTS (SELECT 1 FROM runs prior WHERE prior.task_id=r.task_id
                            AND prior.seat_id=r.seat_id AND prior.rowid<r.rowid)
@@ -57,7 +54,7 @@ impl Store {
                      ORDER BY at DESC,transcript DESC,source_row DESC LIMIT ?6
                  )
                  SELECT p.at,p.transcript,p.source_row,r.id,s.id,s.name,r.project_id,
-                        CASE WHEN p.transcript THEN t.message_json ELSE w.execution_input_json END
+                        CASE WHEN p.transcript THEN t.message_json ELSE w.input_json END
                    FROM page p JOIN runs r ON r.id=p.run JOIN seats s ON s.id=r.seat_id
                    LEFT JOIN transcripts t ON p.transcript AND t.id=p.source_row
                    LEFT JOIN tasks w ON NOT p.transcript AND w.id=r.task_id
@@ -87,12 +84,7 @@ impl Store {
                 let source = if position.transcript {
                     ChatHistorySource::Transcript(serde_json::from_str(&json)?)
                 } else {
-                    ChatHistorySource::TaskInput {
-                        project: project
-                            .ok_or(crate::PersistenceError::MalformedRecord)
-                            .map_err(StoreError::Persistence)?,
-                        artifact: serde_json::from_str(&json)?,
-                    }
+                    ChatHistorySource::TaskInput(serde_json::from_str(&json)?)
                 };
                 page.push(ChatHistoryCandidate {
                     position,

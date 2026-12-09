@@ -1,11 +1,7 @@
-use crate::{
-    CreateWorkInput, TransactionBehavior,
-    work_creation::{persist_create_work, validate_task_input_artifact},
-};
+use crate::{CreateWorkInput, TransactionBehavior, work_creation::persist_create_work};
 use crate::{Store, StoreError, parse_id, parse_timestamp, seat_view::timestamp_text};
 use hull_core::{
-    ArtifactRef, ContentBlock, ContentHash, Message, MessageId, ProjectId, Role, RunId, SeatId,
-    TaskId, Timestamp, WorkExecutionInputV1,
+    ContentBlock, Message, MessageId, ProjectId, Role, RunId, SeatId, TaskId, Timestamp,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 use sha2::{Digest, Sha256};
@@ -244,9 +240,8 @@ impl Store {
         &self,
         message: &PendingMessage,
         work: Option<&CreateWorkInput>,
-        input: Option<&ArtifactRef>,
     ) -> Result<(), StoreError> {
-        self.insert_pending_message_inner(message, work, input, None)
+        self.insert_pending_message_inner(message, work, None)
     }
 
     /// Records a message only while its sender's run still owns its project.
@@ -258,66 +253,65 @@ impl Store {
         &self,
         message: &PendingMessage,
         work: Option<&CreateWorkInput>,
-        input: Option<&ArtifactRef>,
         authority: (RunId, Option<&str>),
     ) -> Result<(), StoreError> {
-        self.insert_pending_message_inner(message, work, input, Some(authority))
+        self.insert_pending_message_inner(message, work, Some(authority))
     }
 
     fn insert_pending_message_inner(
         &self,
         message: &PendingMessage,
         work: Option<&CreateWorkInput>,
-        input: Option<&ArtifactRef>,
         authority: Option<(RunId, Option<&str>)>,
     ) -> Result<(), StoreError> {
-        if input.is_some() && work.is_none() {
-            return Err(StoreError::Work(
-                crate::WorkErrorKind::InvalidExecutionInput,
-            ));
-        }
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             if let Some((run, expected_name)) = authority {
                 crate::runs::validate_live_message_sender(&transaction, run, message.from_seat)?;
                 if let Some((project, _)) = message.work {
-                    crate::work_validation::validate_seat_membership(&transaction, project, message.seat)?;
+                    crate::work_validation::validate_seat_membership(
+                        &transaction,
+                        project,
+                        message.seat,
+                    )?;
                     crate::work_validation::validate_active_project(&transaction, project)?;
-                    expected_name.map_or(Ok(()), |name| unique_project_seat(&transaction, project, name, Some(message.seat)).map(|_| ()))?;
+                    expected_name.map_or(Ok(()), |name| {
+                        unique_project_seat(&transaction, project, name, Some(message.seat))
+                            .map(|_| ())
+                    })?;
                 } else {
-                    if expected_name.is_some() { return Err(StoreError::Team(crate::TeamErrorKind::SeatNotFound)); }
+                    if expected_name.is_some() {
+                        return Err(StoreError::Team(crate::TeamErrorKind::SeatNotFound));
+                    }
                     crate::seat_view::validate_seat_scope(&transaction, None, message.seat)?;
                 }
             }
             if let Some(work) = work {
-                if message.work != Some((work.scope.project(), work.task)) || message.seat != work.owner {
-                    return Err(StoreError::Work(crate::WorkErrorKind::InvalidExecutionInput));
+                if message.work != Some((work.scope.project(), work.task))
+                    || message.seat != work.owner
+                {
+                    return Err(StoreError::Work(
+                        crate::WorkErrorKind::InvalidExecutionInput,
+                    ));
+                }
+                // The task starts from exactly this message, framed with its sender as it is now.
+                let (text, sender) = framed_pending_text(&transaction, message)?;
+                let mut framed =
+                    Message::new(message.id, Role::User, vec![ContentBlock::Text { text }]);
+                if let Some(display) = &message.display_text {
+                    framed = framed.with_display_text(display.clone());
+                }
+                if work.input != [framed.with_sender_label(sender)] {
+                    return Err(StoreError::Work(
+                        crate::WorkErrorKind::InvalidExecutionInput,
+                    ));
                 }
                 persist_create_work(&transaction, work)?;
                 transaction.execute(
                     "UPDATE tasks SET requester_seat=?2 WHERE id=?1",
                     params![work.task.to_string(), message.from_seat.to_string()],
                 )?;
-                if let Some(input) = input {
-                    validate_task_input_artifact(work.scope.project(), input)?;
-                    let (text, sender) = framed_pending_text(&transaction, message)?;
-                    let mut framed = Message::new(message.id, Role::User, vec![ContentBlock::Text { text }]);
-                    if let Some(display) = &message.display_text {
-                        framed = framed.with_display_text(display.clone());
-                    }
-                    let expected = WorkExecutionInputV1 {
-                        version: 1,
-                        messages: vec![framed.with_sender_label(sender)],
-                    };
-                    if input.content_hash != ContentHash::sha256(&serde_json::to_vec(&expected)?) {
-                        return Err(StoreError::Work(crate::WorkErrorKind::InvalidExecutionInput));
-                    }
-                    transaction.execute(
-                        "UPDATE tasks SET execution_input_revision=1,execution_input_json=?2 WHERE id=?1",
-                        params![work.task.to_string(), serde_json::to_string(input)?],
-                    )?;
-                }
             }
             insert_pending_in_transaction(&transaction, message)?;
             transaction.commit()?;

@@ -182,15 +182,15 @@ impl ComposerStartFixture {
                 outcome: "A different outcome field that is not the prompt".into(),
                 done_condition: "The requested output is returned".into(),
                 owner: self.owner,
+                input: vec![Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: authored.into(),
+                    }],
+                )],
             },
             explicit_seat: None,
-            authored_message: Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: authored.into(),
-                }],
-            ),
             run: RunId::new(),
         }
     }

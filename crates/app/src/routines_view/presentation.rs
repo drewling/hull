@@ -329,9 +329,8 @@ impl RoutinesView {
         {
             let selection = self.selection;
             let command = self.pending_command.clone();
-            let author = self.pending_author.as_ref().map(|author| author.request);
             let recovery_only = command.is_some();
-            let disabled = self.mutation_busy || (command.is_none() && author.is_none());
+            let disabled = self.mutation_busy || command.is_none();
             let message = error.to_string();
             let retry = cx.listener(move |this, _, _, cx| {
                 if this.selection == selection
@@ -342,7 +341,6 @@ impl RoutinesView {
                     && this.revision_conflict.is_none()
                     && !this.mutation_busy
                     && this.pending_command == command
-                    && this.pending_author.as_ref().map(|author| author.request) == author
                 {
                     this.retry_command(cx);
                 }

@@ -124,8 +124,7 @@ pub use host_config::{
 pub use hull_core::{
     AwayBriefing, AwayIntervalId, AwayPolicy, AwayPolicyRevision, CommandId, DecisionHistoryPage,
     PodId, PresenceMode, ProjectCompletedWorkItem, SeatModelRoute, SeatModelSelection,
-    SetPresenceInput, WorkEvidenceArtifactSelection, WorkExecutionInputPin, WorkExecutionInputV1,
-    WorkOutcomeCursor, WorkOutcomePage,
+    SetPresenceInput, WorkEvidenceArtifactSelection, WorkOutcomeCursor, WorkOutcomePage,
 };
 pub use hull_providers::ModelListCompleteness;
 #[cfg(feature = "test-support")]
@@ -206,9 +205,9 @@ use active_run::{ActiveRun, ActiveRunGuard};
 #[cfg(test)]
 use hull_core::Scope;
 use hull_core::{
-    Actor, ArtifactRef, AttemptId, ContentBlock, ContentHash, DecisionId, Message, MessageId,
-    ProjectId, Role, RunContext, RunId, RunState, SeatId, SeatTurnLimit, TaskId, Timestamp,
-    TokenUsage, ToolCall, ToolCallId, ToolOutcome, ToolResult, WakeId,
+    Actor, AttemptId, ContentBlock, ContentHash, DecisionId, Message, MessageId, ProjectId, Role,
+    RunContext, RunId, RunState, SeatId, SeatTurnLimit, TaskId, Timestamp, TokenUsage, ToolCall,
+    ToolCallId, ToolOutcome, ToolResult, WakeId,
 };
 use hull_core::{
     CreateMissionInput, CreatePodInput, CreateSliceInput, ProjectListPage, ProjectMissionSnapshot,
@@ -464,8 +463,6 @@ impl Runtime {
             .map_err(|_| RuntimeError::StoreWorkerFailed)?
     }
 }
-
-pub(crate) use transcript_artifacts::write_artifact;
 
 #[cfg(test)]
 mod tests;

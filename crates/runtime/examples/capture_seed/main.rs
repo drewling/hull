@@ -38,8 +38,6 @@ enum CaptureFixture {
     ProjectHome,
     CompletedResults,
     CompletedResultMarkdown,
-    RoutineInstructionError,
-    RoutineInstructionComplex,
     RoutinePageFailure,
     RoutineResult,
     SkillFolders,
@@ -255,14 +253,6 @@ const FIXTURE_FLAGS: &[(&str, CaptureFixture)] = &[
         CaptureFixture::CompletedResultMarkdown,
     ),
     (
-        "--routine-instruction-error-fixture",
-        CaptureFixture::RoutineInstructionError,
-    ),
-    (
-        "--routine-instruction-complex-fixture",
-        CaptureFixture::RoutineInstructionComplex,
-    ),
-    (
         "--routine-page-failure-fixture",
         CaptureFixture::RoutinePageFailure,
     ),
@@ -297,7 +287,7 @@ fn parse_args(
 
 fn print_usage() {
     eprintln!(
-        "usage: capture_seed [--empty-hull-fixture|--code-block-fixture|--large-code-block-fixture|--markdown-quote-fixture|--tool-row-fixture|--skill-activity-fixture|--failed-image-edit-fixture|--queued-message-fixture|--inbox-handling-fixture|--inbox-answered-fixture|--unavailable-model-fixture|--project-home-fixture|--completed-results-fixture|--completed-result-markdown-fixture|--routine-instruction-error-fixture|--routine-instruction-complex-fixture|--routine-page-failure-fixture|--routine-result-fixture|--skill-folders-fixture|--busy-seat-send-fixture|--delegation-fixture|--host-delegation-fixture|--sidebar-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture|--away-long-fixture|--away-empty-fixture] <empty-scratch-dir>"
+        "usage: capture_seed [--empty-hull-fixture|--code-block-fixture|--large-code-block-fixture|--markdown-quote-fixture|--tool-row-fixture|--skill-activity-fixture|--failed-image-edit-fixture|--queued-message-fixture|--inbox-handling-fixture|--inbox-answered-fixture|--unavailable-model-fixture|--project-home-fixture|--completed-results-fixture|--completed-result-markdown-fixture|--routine-page-failure-fixture|--routine-result-fixture|--skill-folders-fixture|--busy-seat-send-fixture|--delegation-fixture|--host-delegation-fixture|--sidebar-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture|--away-long-fixture|--away-empty-fixture] <empty-scratch-dir>"
     );
 }
 
@@ -372,24 +362,6 @@ async fn seed(
         seed_completed_result(&runtime, root, project, outcome).await?;
         return Ok(format!(
             "seeded completed-result evidence in {}",
-            root.display()
-        ));
-    }
-
-    if matches!(
-        fixture,
-        CaptureFixture::RoutineInstructionError | CaptureFixture::RoutineInstructionComplex
-    ) {
-        routine::seed_instruction(
-            &runtime,
-            root,
-            project,
-            fixture == CaptureFixture::RoutineInstructionComplex,
-        )
-        .await?;
-        runtime.shutdown(ShutdownMode::Drain).await?;
-        return Ok(format!(
-            "seeded a routine instruction fixture in {}",
             root.display()
         ));
     }
@@ -581,6 +553,13 @@ async fn seed(
             outcome: "Confirm the review checklist is complete".to_owned(),
             done_condition: "The checklist has a passing review result".to_owned(),
             owner: designer,
+            input: vec![hull_core::Message::new(
+                hull_core::MessageId::new(),
+                hull_core::Role::User,
+                vec![hull_core::ContentBlock::Text {
+                    text: "Do the requested work.".into(),
+                }],
+            )],
         })?;
         seed_failed_project_run(&store, designer, failed_task, scope)?;
     }
@@ -610,6 +589,13 @@ async fn seed_completed_result(
             outcome: "Record notes and archive".into(),
             done_condition: "Both evidence references are present".into(),
             owner: seat,
+            input: vec![hull_core::Message::new(
+                hull_core::MessageId::new(),
+                hull_core::Role::User,
+                vec![hull_core::ContentBlock::Text {
+                    text: "Do the requested work.".into(),
+                }],
+            )],
         })
         .await?;
     let run = RunId::new();

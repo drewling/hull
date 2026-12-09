@@ -77,6 +77,13 @@ pub(super) async fn work_create(
     };
     let title = task_title(prompt);
     let task = TaskId::new();
+    let message = Message::new(
+        MessageId::new(),
+        Role::User,
+        vec![ContentBlock::Text {
+            text: prompt.to_owned(),
+        }],
+    );
     runtime
         .create_work(CreateWorkInput {
             task,
@@ -85,6 +92,7 @@ pub(super) async fn work_create(
             outcome: prompt.to_owned(),
             done_condition: "The requested work is complete and verified.".into(),
             owner: seat,
+            input: vec![message.clone()],
         })
         .await?;
     let start_result = if let Some(route) = start_route {
@@ -97,7 +105,7 @@ pub(super) async fn work_create(
                     seat,
                     scope,
                 },
-                prompt,
+                message,
                 route,
                 requested_seat.is_some(),
             ))
@@ -300,7 +308,7 @@ struct CreatedWorkContext {
 async fn start_created_work(
     runtime: &Runtime,
     work: CreatedWorkContext,
-    prompt: &str,
+    message: Message,
     route: CliWorkRoute,
     use_seat_model_selection: bool,
 ) -> Result<(RunId, &'static str, &'static str), CliError> {
@@ -310,19 +318,6 @@ async fn start_created_work(
         seat,
         scope,
     } = work;
-    let message = Message::new(
-        MessageId::new(),
-        Role::User,
-        vec![ContentBlock::Text {
-            text: prompt.to_owned(),
-        }],
-    );
-    let input = runtime
-        .write_work_execution_input_artifact(project, task, vec![message.clone()])
-        .await?;
-    runtime
-        .set_work_execution_input(project, task, 0, input)
-        .await?;
     let run = RunId::new();
     let progress = super::seat_send::skill_install_progress(runtime, run)?;
     let generation = runtime

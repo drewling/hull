@@ -156,9 +156,6 @@ pub(super) async fn send_message(
     };
     let task = TaskId::new();
     let run = RunId::new();
-    let input = runtime
-        .write_task_execution_input_artifact(project, task, vec![message.clone()])
-        .await?;
     if let Err(error) = runtime
         .create_task_with_input(
             project,
@@ -170,7 +167,7 @@ pub(super) async fn send_message(
                 .take(160)
                 .collect(),
             seat,
-            input,
+            vec![message.clone()],
         )
         .await
     {

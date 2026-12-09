@@ -1,17 +1,12 @@
 use super::*;
 use crate::dialogs::WindowDialogExt as _;
 
-type SaveFailureContext = (
-    Option<Rc<()>>,
-    Option<PendingCommand>,
-    Option<CommandId>,
-    Option<Rc<()>>,
-);
+type SaveFailureContext = (Option<Rc<()>>, Option<PendingCommand>, Option<Rc<()>>);
 
 pub(super) fn show_save_error(
     view: gpui::WeakEntity<RoutinesView>,
     selection: ProjectSelection,
-    (failure, command, author, stale): SaveFailureContext,
+    (failure, command, stale): SaveFailureContext,
     window: &mut Window,
     cx: &mut gpui::App,
 ) {
@@ -42,7 +37,6 @@ pub(super) fn show_save_error(
                         .as_ref()
                         .is_some_and(|current| Rc::ptr_eq(current, failure))
                     && view.pending_command == command
-                    && view.pending_author.as_ref().map(|author| author.request) == author
                     && view.editor_retry_matches(cx)
             })
         })
@@ -63,7 +57,7 @@ pub(super) fn show_save_error(
             crate::theme::toast_retry("retry-routine-save").on_click(move |_, window, cx| {
                 let admitted = view
                     .update(cx, |view, cx| {
-                        view.retry_save(selection, (&failure, &command, author), cx)
+                        view.retry_save(selection, (&failure, &command), cx)
                     })
                     .unwrap_or(false);
                 if admitted {
@@ -95,7 +89,6 @@ impl RoutinesView {
     ) -> Entity<crate::toast_stack::Notice> {
         let selection = self.selection;
         let command = self.pending_command.clone();
-        let author = self.pending_author.as_ref().map(|author| author.request);
         let retry_view = cx.weak_entity();
         let dismiss_view = retry_view.clone();
         let retry_intent = intent.clone();
@@ -148,7 +141,7 @@ impl RoutinesView {
                 crate::theme::toast_retry("retry-routine-save").on_click(move |_, window, cx| {
                     drop(view.update(cx, |view, cx| {
                         if view.owns_editor_dialog(&intent, &owner)
-                            && view.retry_save(selection, (&failure, &command, author), cx)
+                            && view.retry_save(selection, (&failure, &command), cx)
                         {
                             owner.focus(window, cx);
                         }
@@ -164,10 +157,6 @@ impl RoutinesView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.instruction_load_task = None;
-        self.instruction_failure = None;
-        self.instruction_loaded = routine.is_none();
-        self.instruction_editable = routine.is_none();
         self.editor_return = window.focused(cx).map(EditorReturnTarget::Focus);
         self.editing.clone_from(&routine.cloned());
         self.create_enabled = true;
@@ -199,12 +188,10 @@ impl RoutinesView {
         self.date_picker.update(cx, |picker, cx| {
             picker.set_date(date, window, cx);
         });
+        let instruction = routine.map_or_else(String::new, |item| item.work.instruction.clone());
         self.instruction_input
-            .update(cx, |input, cx| input.set_value(String::new(), window, cx));
+            .update(cx, |input, cx| input.set_value(instruction, window, cx));
         self.editor_open = true;
-        if let Some(routine) = routine {
-            self.load_instruction(routine.clone(), window, cx);
-        }
         self.edit_base_state = EditBaseState::Current;
         self.focus_title_after_open = true;
         self.editor_error = if target.is_none() {
@@ -355,56 +342,6 @@ impl RoutinesView {
         self.editor_dialog = Some((Some(owner), intent));
     }
 
-    pub(super) fn load_instruction(
-        &mut self,
-        routine: RoutineDefinition,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.editor_open
-            || self.instruction_loaded
-            || self.instruction_load_task.is_some()
-            || self.editing.as_ref().map(|item| (item.id, item.revision))
-                != Some((routine.id, routine.revision))
-        {
-            return;
-        }
-        self.instruction_failure = None;
-        let data = self.data.clone();
-        let selection = self.selection;
-        let window_handle = window.window_handle();
-        self.instruction_load_task = Some(cx.spawn(async move |view, cx| {
-            let result = data.load_routine_instruction(routine.id).await;
-            cx.update_window(window_handle, |_, window, cx| {
-                view.update(cx, |this, cx| {
-                    if this.selection != selection
-                        || !this.editor_open
-                        || this.editing.as_ref().map(|item| (item.id, item.revision))
-                            != Some((routine.id, routine.revision))
-                    {
-                        return;
-                    }
-                    this.instruction_load_task = None;
-                    if let Ok((revision, instruction)) = result
-                        && revision == routine.revision
-                    {
-                        this.instruction_loaded = true;
-                        this.instruction_editable = instruction.is_some();
-                        this.instruction_input.update(cx, |input, cx| {
-                            input.set_value(instruction.unwrap_or_default(), window, cx);
-                        });
-                    } else {
-                        this.instruction_failure = Some(Rc::new(()));
-                    }
-                    cx.notify();
-                })
-                .ok();
-            })
-            .ok();
-        }));
-        cx.notify();
-    }
-
     pub(super) fn discard_failed_save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.mutation_busy {
             return;
@@ -413,17 +350,14 @@ impl RoutinesView {
         let pending_save = self.pending_command.as_ref().is_some_and(|command| {
             matches!(command, PendingCommand::Create(_) | PendingCommand::Edit(_))
         });
-        if pending_save || self.pending_author.is_some() {
+        if pending_save {
             use crate::toast_stack::ToastWindowExt as _;
             self.pending_command = None;
-            self.pending_author = None;
             window.remove_toast::<Self>(cx);
         }
     }
 
     pub(super) fn close_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.instruction_load_task = None;
-        self.instruction_failure = None;
         self.discard_failed_save(window, cx);
         self.stale_save_failure = None;
         if let Some(draft) = self.conflict_draft.as_mut()
@@ -443,7 +377,6 @@ impl RoutinesView {
             draft.time = self.time_input.read(cx).value().to_string();
             draft.date = self.date_picker.read(cx).date();
             draft.instruction = self.instruction_input.read(cx).value().to_string();
-            draft.instruction_editable = self.instruction_editable;
         }
         self.editor_open = false;
         // The dialog shows the routine it edits while it leaves, so that clears after the exit.

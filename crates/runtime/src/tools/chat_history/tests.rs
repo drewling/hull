@@ -44,10 +44,7 @@ async fn search_pages_cleared_task_inputs_and_transcripts_in_caller_scope() {
             })
             .collect(),
     );
-    let input = runtime
-        .write_task_execution_input_artifact(project, task, vec![duplicate.clone(), pinned])
-        .await
-        .unwrap();
+    let input = vec![duplicate.clone(), pinned];
     runtime
         .store_call(move |store| {
             store.create_task_with_input(CreateTaskWithInput {
