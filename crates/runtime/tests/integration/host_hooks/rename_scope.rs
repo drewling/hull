@@ -18,7 +18,7 @@ fn setup_hook(
     super::away_transform::serve_tool(
         root,
         original,
-        "hull_70726f6a6563742e72656e616d655f73656174",
+        "project__rename_seat",
     )
 }
 

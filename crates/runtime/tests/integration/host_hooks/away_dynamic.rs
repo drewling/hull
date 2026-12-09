@@ -58,7 +58,7 @@ fn dynamic_server(root: &std::path::Path, requests: usize) -> std::thread::JoinH
                 }
             };
             let body = match index {
-                0 => tool_event("hull_70726f6a6563742e61736b5f75736572", &json!({"question":"Which direction?","options":["North","South"]})),
+                0 => tool_event("project__ask_user", &json!({"question":"Which direction?","options":["North","South"]})),
                 1 => {
                     let question = triage_json(&request).expect("triage request contains actual decision IDs");
                     tool_event("answer_decision", &json!({"project_id":null,"decision_id":question["decision_id"],
