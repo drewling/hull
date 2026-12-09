@@ -2276,7 +2276,9 @@ async fn find_loads_an_older_run_holding_a_phrase_missing_from_the_loaded_messag
     // The saved-chat search reports the older match; Previous then loads back to it.
     window
         .condition(&view, |view, _| {
-            view.find.as_ref().is_some_and(|find| find.has_older_match())
+            view.find
+                .as_ref()
+                .is_some_and(|find| find.has_older_match())
         })
         .await;
     window.update(|_, cx| view.update(cx, |view, cx| view.move_find_match(true, cx)));
@@ -2284,9 +2286,12 @@ async fn find_loads_an_older_run_holding_a_phrase_missing_from_the_loaded_messag
         .condition(&view, |view, _| {
             view.loaded_runs.len() == 4
                 && view.find.as_ref().is_some_and(|find| {
-                    find.results.matches.get(find.results.selected).is_some_and(|item| {
-                        message_text(view.rows[item.row].message()).contains("zebra password")
-                    })
+                    find.results
+                        .matches
+                        .get(find.results.selected)
+                        .is_some_and(|item| {
+                            message_text(view.rows[item.row].message()).contains("zebra password")
+                        })
                 })
         })
         .await;

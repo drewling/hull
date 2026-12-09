@@ -4,7 +4,7 @@ use std::{
 };
 
 use gpui::{
-    Context, Entity, Task, FocusHandle, Focusable, HighlightStyle, Subscription, Window, prelude::*,
+    Context, Entity, FocusHandle, Focusable, HighlightStyle, Subscription, Task, Window, prelude::*,
 };
 use gpui_component::{
     Disableable, IconName,
@@ -13,8 +13,8 @@ use gpui_component::{
 };
 
 use super::{TranscriptMessageKey, TranscriptView, presentation, transcript_error_copy};
-use hull_core::RunId;
 use crate::theme::ActiveHullTheme as _;
+use hull_core::RunId;
 
 type SegmentKey = (TranscriptMessageKey, usize);
 
@@ -81,8 +81,7 @@ impl TranscriptView {
     pub(crate) fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.find.is_none() {
             let previous_focus = window.focused(cx);
-            let input =
-                cx.new(|cx| InputState::new(window, cx).placeholder("Find in this chat"));
+            let input = cx.new(|cx| InputState::new(window, cx).placeholder("Find in this chat"));
             let subscription = cx.subscribe(&input, |this, _, event, cx| match event {
                 InputEvent::Change => {
                     this.refresh_find_matches(true, false, None, cx);
@@ -208,8 +207,7 @@ impl TranscriptView {
         find.older.task = Some(cx.spawn(async move |this, cx| {
             let result = data.search_seat_chat(target, query.clone(), cursor).await;
             this.update(cx, |this, cx| {
-                let Some(find) = this.find.as_mut().filter(|find| find.older.query == query)
-                else {
+                let Some(find) = this.find.as_mut().filter(|find| find.older.query == query) else {
                     return;
                 };
                 find.older.task = None;
@@ -224,7 +222,7 @@ impl TranscriptView {
                         for item in page.matches {
                             let run = item.run_id;
                             if known.contains(&run)
-                                                                && !this.loaded_runs.iter().any(|l| l.metadata.run == run)
+                                && !this.loaded_runs.iter().any(|l| l.metadata.run == run)
                             {
                                 find.older.runs.push_back(run);
                             }
@@ -275,7 +273,6 @@ impl TranscriptView {
     }
 
     fn advance_jump(&mut self, cx: &mut Context<Self>) {
-        eprintln!("DBG states={:?} advance jump={:?} loaded={} err={:?} next={} hist={:?} olderstate={:?}", self.loaded_runs.iter().map(|l| (l.metadata.run, l.page_load_state)).collect::<Vec<_>>(), self.find.as_ref().map(|f| f.jump), self.loaded_runs.len(), self.error, self.next_older_run_index, self.history_load_state, self.older_run_load_state);
         let Some(run) = self.find.as_ref().and_then(|find| find.jump) else {
             return;
         };
@@ -412,8 +409,7 @@ impl TranscriptView {
         let Some(find) = &mut self.find else { return };
         find.results.pending_query_reveal.clear();
         let count = find.results.matches.len();
-        if (count == 0 || (previous && find.results.selected == 0))
-            && self.jump_to_older_match(cx)
+        if (count == 0 || (previous && find.results.selected == 0)) && self.jump_to_older_match(cx)
         {
             return;
         }
