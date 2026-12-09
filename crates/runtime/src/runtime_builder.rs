@@ -30,8 +30,6 @@ pub(super) struct RuntimeInner {
     pub(super) tools: HashMap<(Option<ProjectId>, String), ToolRegistration>,
     pub(super) host_mcp: RwLock<crate::HostMcpContext>,
     pub(super) host_mcp_mutation_gate: tokio::sync::Semaphore,
-    pub(super) host_mcp_import_preview:
-        Mutex<Option<crate::host_mcp_import_management::PendingHostMcpImport>>,
     pub(super) project_host_contexts: RwLock<HashMap<ProjectId, ProjectHostContext>>,
     pub(super) mcp_failures: RwLock<HashMap<Option<ProjectId>, Vec<McpServerFailure>>>,
     pub(super) project_context_registration_gates:
@@ -455,7 +453,6 @@ impl Runtime {
                 tools: tool_map,
                 host_mcp: RwLock::new(crate::HostMcpContext::default()),
                 host_mcp_mutation_gate: tokio::sync::Semaphore::new(1),
-                host_mcp_import_preview: Mutex::new(None),
                 project_host_contexts: RwLock::new(HashMap::new()),
                 mcp_failures: RwLock::new(HashMap::new()),
                 project_context_registration_gates: AsyncMutex::new(HashMap::new()),

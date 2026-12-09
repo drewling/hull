@@ -37,7 +37,7 @@ Place `hooks.json` in the data directory or project root, or use `hooks` in user
 
 In **Settings > MCP servers**, add a name and Stdio or Streamable HTTP. Stdio needs a command and existing absolute working directory; arguments are a JSON array and environment variables a JSON object. HTTP needs an endpoint and optional JSON headers. Enable for all seats if appropriate, then Save; enabled servers may start immediately. Use the switch, Edit or Remove to manage a server. Stored values are not displayed; deliberately keep, replace or clear them, and clear incompatible fields on transport changes.
 
-If a saved change cannot refresh, restart before further changes; do not repeat the saved change. If a change was not saved, restart first; an unsaved import needs a new preview. **Import from project** previews a registered project's configuration: new entries are selected, identical/invalid entries skipped, conflicts default to Skip. Explicitly choose Rename or Replace and confirm replacements; refresh an expired preview. Import does not change or automatically run the project's `.mcp.json`; confirming refreshes the registry and may start enabled servers.
+If a saved change cannot refresh, restart before further changes; do not repeat the saved change. If a change was not saved, restart first. Hull does not read or run a project's `.mcp.json`; add its servers here.
 
 ## Providers and search
 
