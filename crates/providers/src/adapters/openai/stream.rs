@@ -67,6 +67,7 @@ pub(super) async fn codex_search_response(
 struct ActiveTool {
     call_id: ProviderCallId,
     name: String,
+    wire_name: String,
     arguments: String,
 }
 
@@ -301,6 +302,7 @@ impl OpenAiStreamState {
             ActiveTool {
                 call_id,
                 name,
+                wire_name: wire_name.to_owned(),
                 arguments: String::new(),
             },
         );
@@ -356,8 +358,7 @@ impl OpenAiStreamState {
             return Err(ProviderError::Protocol);
         };
         if item.get("call_id").and_then(Value::as_str) != Some(tool.call_id.as_str())
-            || item.get("name").and_then(Value::as_str)
-                != Some(self.tool_names.wire(&tool.name).as_str())
+            || item.get("name").and_then(Value::as_str) != Some(tool.wire_name.as_str())
         {
             return Err(ProviderError::Protocol);
         }
@@ -380,6 +381,7 @@ impl OpenAiStreamState {
             index,
             provider_call_id: tool.call_id,
             name: tool.name,
+            wire_name: tool.wire_name,
             arguments,
         }));
         Ok(())

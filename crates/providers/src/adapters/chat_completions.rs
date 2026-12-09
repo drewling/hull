@@ -273,7 +273,7 @@ pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderE
                         "id": provider_id,
                         "type": "function",
                         "function": {
-                            "name": names.wire(call.name()),
+                            "name": call.provider_wire_name().map_or_else(|| names.wire(call.name()), str::to_owned),
                             "arguments": call.arguments().to_string(),
                         },
                     }));
@@ -351,6 +351,7 @@ pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderE
 struct ActiveTool {
     call_id: ProviderCallId,
     name: String,
+    wire_name: String,
     arguments: String,
 }
 
@@ -482,6 +483,7 @@ impl StreamState {
                 ActiveTool {
                     call_id,
                     name,
+                    wire_name: wire_name.to_owned(),
                     arguments: fragment.to_owned(),
                 },
             );
@@ -508,6 +510,7 @@ impl StreamState {
                 index,
                 provider_call_id: tool.call_id,
                 name: tool.name,
+                wire_name: tool.wire_name,
                 arguments,
             }));
         }

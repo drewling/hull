@@ -123,6 +123,7 @@ fn todo_replace_response(
             index: 0,
             provider_call_id,
             name: TOOL_NAME.to_owned(),
+            wire_name: TOOL_NAME.to_owned(),
             arguments,
         }),
         Ok(ProviderEvent::Completed),

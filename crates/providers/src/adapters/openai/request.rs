@@ -125,7 +125,7 @@ fn request_input(
                     input.push(json!({
                         "type": "function_call",
                         "call_id": call_id,
-                        "name": names.wire(call.name()),
+                        "name": call.provider_wire_name().map_or_else(|| names.wire(call.name()), str::to_owned),
                         "arguments": call.arguments().to_string(),
                     }));
                 }
