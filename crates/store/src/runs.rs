@@ -186,6 +186,9 @@ pub(crate) fn end_run(
             error
         ],
     )?;
+    if state == RunState::Completed && context.task().is_some() {
+        crate::seat_view::capture_final_reply(transaction, context.run)?;
+    }
     if let Some(project) = context.project() {
         routine::occurrence_run_transition(transaction, project, context.run, state, now)?;
     }

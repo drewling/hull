@@ -3,7 +3,7 @@ use crate::{
     RUN_COLUMNS, RunRecord, SeatTranscriptRunSource, Store, StoreError, parse_id, parse_run,
     raw_run, runs::parse_run_state,
 };
-use hull_core::{AttemptId, ProjectId, RunId, RunState, SeatId, TaskId};
+use hull_core::{AttemptId, ProjectId, RunId, SeatId, TaskId};
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use std::collections::BTreeSet;
 
@@ -11,11 +11,9 @@ use std::collections::BTreeSet;
 mod tests;
 
 mod task_result_pages;
+pub(crate) use task_result_pages::capture_final_reply;
 pub use task_result_pages::{TaskResultCursor, TaskResultPage, TaskResultPageRequest};
-use task_result_pages::{
-    TaskResultIdentity, TaskResultScope, continue_task_result_text, sign_page_cursor,
-    task_high_water, task_result_scan_page, validate_task_result_scope,
-};
+use task_result_pages::{TaskResultIdentity, task_result_page};
 
 impl Store {
     /// Returns every run after the seat's last clear with its pinned task-input artifact, oldest
@@ -166,9 +164,13 @@ impl Store {
                 transaction.commit()?;
                 return Ok(None);
             };
-            let page =
-                self.task_result_page_in_transaction(&transaction, identity, record, request)?;
-            let page = sign_page_cursor(page, self.inner.cursor_key_file.as_ref())?;
+            let page = task_result_page(
+                &transaction,
+                self.inner.cursor_key_file.as_ref(),
+                identity,
+                record,
+                request,
+            )?;
             transaction.commit()?;
             Ok(Some(page))
         })
@@ -205,9 +207,13 @@ impl Store {
                 transaction.commit()?;
                 return Ok(None);
             };
-            let page =
-                self.task_result_page_in_transaction(&transaction, identity, record, request)?;
-            let page = sign_page_cursor(page, self.inner.cursor_key_file.as_ref())?;
+            let page = task_result_page(
+                &transaction,
+                self.inner.cursor_key_file.as_ref(),
+                identity,
+                record,
+                request,
+            )?;
             transaction.commit()?;
             Ok(Some(page))
         })
@@ -280,74 +286,6 @@ impl Store {
             ));
         }
         Ok(Some(record))
-    }
-
-    fn task_result_page_in_transaction(
-        &self,
-        transaction: &Transaction<'_>,
-        identity: TaskResultIdentity,
-        record: RunRecord,
-        request: TaskResultPageRequest,
-    ) -> Result<TaskResultPage, StoreError> {
-        match request {
-            TaskResultPageRequest::Start => {
-                Self::start_task_result_page(transaction, identity, record)
-            }
-            TaskResultPageRequest::Continue(cursor) => {
-                self.continue_task_result_page(transaction, &identity, &record, &cursor)
-            }
-        }
-    }
-
-    fn start_task_result_page(
-        transaction: &Transaction<'_>,
-        identity: TaskResultIdentity,
-        record: RunRecord,
-    ) -> Result<TaskResultPage, StoreError> {
-        if record.state != RunState::Completed {
-            return Ok(TaskResultPage::NoResult { run: record });
-        }
-        let Some(high_water_sequence) = task_high_water(transaction, record.context.run)? else {
-            return Ok(TaskResultPage::NoResult { run: record });
-        };
-        let scope = TaskResultScope {
-            caller_run: identity.caller_run,
-            caller_attempt: identity.caller_attempt,
-            caller_owner: identity.caller_owner,
-            project: identity.project,
-            task: identity.task,
-            target_run: record.context.run,
-            high_water_sequence,
-        };
-        task_result_scan_page(transaction, &record, scope, high_water_sequence)
-    }
-
-    fn continue_task_result_page(
-        &self,
-        transaction: &Transaction<'_>,
-        identity: &TaskResultIdentity,
-        record: &RunRecord,
-        cursor: &TaskResultCursor,
-    ) -> Result<TaskResultPage, StoreError> {
-        let high_water = task_high_water(transaction, record.context.run)?
-            .ok_or(StoreError::Read(crate::ReadErrorKind::InvalidCursor))?;
-        let key_file = self.inner.cursor_key_file.as_ref().ok_or(StoreError::Read(
-            crate::ReadErrorKind::CursorSigningUnavailable,
-        ))?;
-        cursor.verify(key_file)?;
-        let scope = cursor.scope();
-        validate_task_result_scope(*identity, record, scope, high_water)?;
-        match cursor {
-            TaskResultCursor::Scan { next_sequence, .. } => {
-                if *next_sequence > scope.high_water_sequence {
-                    return Err(StoreError::Read(crate::ReadErrorKind::InvalidCursor));
-                }
-                task_result_scan_page(transaction, record, scope, *next_sequence)
-            }
-            TaskResultCursor::Text { .. } => {
-                continue_task_result_text(transaction, record, scope, cursor)
-            }
-        }
     }
 
     /// Reads the newest run for each requested task without scanning run history into memory.

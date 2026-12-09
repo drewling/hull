@@ -11,6 +11,7 @@ use hull_core::{
 pub(crate) mod active_work;
 mod queries;
 mod run_queries;
+pub(crate) use run_queries::capture_final_reply;
 pub use run_queries::{TaskResultCursor, TaskResultPage, TaskResultPageRequest};
 mod start;
 mod transcript_fragments;

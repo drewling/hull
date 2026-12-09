@@ -7,7 +7,7 @@ use std::sync::Mutex;
     clippy::too_many_lines,
     reason = "Exercise the complete bounded multi-page Hull result retrieval path."
 )]
-async fn host_result_pages_continue_with_attempt_bound_cursors() {
+async fn host_result_pages_continue_with_one_opaque_cursor() {
     let root = tempfile::tempdir().unwrap();
     let result = "worker-result-".repeat(12_000);
     let (target, _worker, _lead, _other_task) = setup(root.path(), &result).await;
@@ -48,13 +48,7 @@ async fn host_result_pages_continue_with_attempt_bound_cursors() {
     runtime.pin_project_roots().await.unwrap();
     send_host(&runtime, RunId::new(), "Read the worker result").await;
 
-    let cursor = first_cursor.lock().unwrap().clone().unwrap();
-    assert_eq!(cursor["version"], 4);
-    assert!(
-        cursor["caller_attempt"]
-            .as_u64()
-            .is_some_and(|attempt| attempt > 0)
-    );
+    assert!(first_cursor.lock().unwrap().as_ref().unwrap().is_string());
     let outcomes = provider.requests(|requests| {
         requests.last().map_or_else(Vec::new, |request| {
             request
@@ -83,60 +77,6 @@ async fn host_result_pages_continue_with_attempt_bound_cursors() {
     }
     assert!(pages.len() > 1, "page outcomes: {outcomes:?}");
     assert_eq!(pages.concat(), result);
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-async fn host_result_rejects_a_cursor_from_another_attempt() {
-    let root = tempfile::tempdir().unwrap();
-    let result = "worker-result-".repeat(12_000);
-    let (target, _worker, _lead, _other_task) = setup(root.path(), &result).await;
-    let provider = Arc::new(ScriptedProvider::new(Vec::new()).with_responder(
-        move |call_number, messages| match call_number {
-            0 => tool_turn(
-                "host-result-start",
-                "project.read_task_result",
-                serde_json::json!({"project_id": target.project, "task_id": target.task}),
-            ),
-            1 => {
-                let mut cursor = latest_cursor(messages).expect("first page cursor");
-                let attempt = cursor["caller_attempt"]
-                    .as_u64()
-                    .expect("attempt-bound cursor");
-                cursor["caller_attempt"] = serde_json::json!(attempt + 1);
-                tool_turn(
-                    "host-result-forged-cursor",
-                    "project.read_task_result",
-                    serde_json::json!({
-                        "project_id": target.project,
-                        "task_id": target.task,
-                        "cursor": cursor
-                    }),
-                )
-            }
-            _ => text_turn("The stale cursor was rejected."),
-        },
-    ));
-    let runtime = runtime(root.path(), target.project, provider.clone()).await;
-    runtime.pin_project_roots().await.unwrap();
-    send_host(&runtime, RunId::new(), "Read the worker result").await;
-
-    provider.requests(|requests| {
-        let outcomes = requests
-            .last()
-            .unwrap()
-            .messages
-            .iter()
-            .flat_map(Message::content)
-            .filter_map(|block| match block {
-                ContentBlock::ToolResult(result) => Some(result.outcome()),
-                _ => None,
-            });
-        assert!(outcomes.into_iter().any(|outcome| matches!(
-            outcome,
-            ToolOutcome::Error { code, .. } if code == "invalid_cursor"
-        )));
-    });
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
@@ -175,12 +115,7 @@ async fn host_and_project_reject_each_others_task_result_cursors() {
         "Read result",
     )
     .await;
-    assert_eq!(
-        project_cursor.lock().unwrap().as_ref().unwrap()["version"],
-        3
-    );
     send_host(&runtime, RunId::new(), "Read result").await;
-    assert_eq!(host_cursor.lock().unwrap().as_ref().unwrap()["version"], 4);
     provider.requests(|requests| assert!(requests.last().unwrap().messages.iter().flat_map(Message::content).any(|block| matches!(block,
         ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Error { code, .. } if code == "invalid_cursor" || code == "invalid_tool_arguments")
     ))));
