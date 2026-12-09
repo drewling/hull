@@ -67,6 +67,13 @@ async fn commands_run_in_the_open_app_and_fall_back_when_it_is_closed() {
         .unwrap_err();
     assert!(local.to_string().contains("terminal"));
 
+    // A prompt reaches the app's CLI seat; once connected, the app's answer is final.
+    let piped = execute_pipe_in_app(&data_dir, "hello").await.unwrap_err();
+    assert!(
+        piped.to_string().contains("No provider route"),
+        "the app handled the prompt: {piped}"
+    );
+
     let idle_client = tokio::net::UnixStream::connect(socket_path(&data_dir))
         .await
         .unwrap();
@@ -84,6 +91,7 @@ async fn commands_run_in_the_open_app_and_fall_back_when_it_is_closed() {
             .unwrap(),
         None
     );
+    assert_eq!(execute_pipe_in_app(&data_dir, "hello").await.unwrap(), None);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
@@ -122,6 +130,7 @@ async fn a_request_finishes_after_its_client_disconnects() {
     let mut request = serde_json::to_vec(&Request {
         args: words(&["seat", &seat.to_string(), "turn-limit", "9"]),
         cwd: data_dir.clone(),
+        prompt: None,
     })
     .unwrap();
     request.push(b'\n');

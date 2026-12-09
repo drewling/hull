@@ -59,7 +59,7 @@ The default data directory is `~/Library/Application Support/Hull`. The CLI uses
 
 ## CLI
 
-App and CLI share data. With Hull open, status, seat, work, inbox and project commands run inside the app through `hull.sock` in the data directory, so changes appear in the app at once; with Hull closed they run standalone. `hull -p`, `hull run`, `auth` and `voice install` always run in the terminal and need Hull closed (or another `HULL_DATA_DIR`). The app bundles the command at `Hull.app/Contents/MacOS/hull`.
+App and CLI share data. With Hull open, status, seat, work, inbox and project commands run inside the app through `hull.sock` in the data directory, so changes appear in the app at once; with Hull closed they run standalone. `hull -p` sends its prompt (stdin included) to the app's CLI seat and prints the answer in the terminal; once the app has it, a lost connection never resubmits it. `hull run`, `auth` and `voice install` always run in the terminal and need Hull closed (or another `HULL_DATA_DIR`). The app bundles the command at `Hull.app/Contents/MacOS/hull`.
 
 - `hull auth login openai|anthropic [--route ID]`, `hull auth logout PROVIDER`, `hull auth status [--check]`: the check reads the saved session and sends no model request.
 - `hull -p PROMPT` runs and saves a prompt; `-v` shows tools and `--output-format stream-json` streams JSON. `hull run` starts the headless runtime; Ctrl-C stops it, or use `--idle-after-seconds N`.

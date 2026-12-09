@@ -142,7 +142,7 @@ pub use runtime_setup::{default_data_dir, open_runtime};
 mod install;
 pub use install::{CliInstall, install_cli};
 mod remote;
-pub use remote::{execute_in_app, is_remote_command, serve_cli};
+pub use remote::{execute_in_app, execute_pipe_in_app, is_remote_command, serve_cli};
 #[cfg(test)]
 use std::fs;
 mod pipe;

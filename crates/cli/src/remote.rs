@@ -7,7 +7,7 @@
 
 use super::{
     CliCommand, CliError, ParseError, Runtime, execute_with_cancellation,
-    load_or_create_project_id, parse_args,
+    load_or_create_project_id, parse_args, run_pipe_prompt,
 };
 use hull_runtime::ProjectRuntimeContexts;
 use serde::{Deserialize, Serialize};
@@ -23,12 +23,16 @@ use tokio::{
 };
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
-const MAX_REQUEST_BYTES: u64 = 1_048_576;
+// Room for a 1 MiB piped prompt after JSON escaping.
+const MAX_REQUEST_BYTES: u64 = 8 * 1_048_576;
 
 #[derive(Serialize, Deserialize)]
 struct Request {
     args: Vec<String>,
     cwd: PathBuf,
+    /// The prompt for `hull -p`, already joined with stdin by the client.
+    #[serde(default)]
+    prompt: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -46,10 +50,7 @@ fn socket_path(data_dir: &Path) -> PathBuf {
 pub fn is_remote_command(command: &CliCommand) -> bool {
     !matches!(
         command,
-        CliCommand::Pipe { .. }
-            | CliCommand::Run { .. }
-            | CliCommand::VoiceInstall
-            | CliCommand::Auth(_)
+        CliCommand::Run { .. } | CliCommand::VoiceInstall | CliCommand::Auth(_)
     )
 }
 
@@ -59,6 +60,24 @@ pub fn is_remote_command(command: &CliCommand) -> bool {
 /// # Errors
 /// Returns the app's error, or a connection error after the app accepted the request.
 pub async fn execute_in_app(data_dir: &Path, args: &[String]) -> Result<Option<Value>, CliError> {
+    request_in_app(data_dir, args, None).await
+}
+
+/// Runs one `hull -p` prompt on the CLI seat of the Hull app that owns `data_dir`. Returns `None`
+/// when no app is listening, so the caller can run standalone. Once the app has the request,
+/// every failure is an error, so the caller never submits the prompt a second time.
+///
+/// # Errors
+/// Returns the app's error, or a connection error after the app accepted the request.
+pub async fn execute_pipe_in_app(data_dir: &Path, prompt: &str) -> Result<Option<Value>, CliError> {
+    request_in_app(data_dir, &["-p".to_owned()], Some(prompt.to_owned())).await
+}
+
+async fn request_in_app(
+    data_dir: &Path,
+    args: &[String],
+    prompt: Option<String>,
+) -> Result<Option<Value>, CliError> {
     let stream = match UnixStream::connect(socket_path(data_dir)).await {
         Ok(stream) => stream,
         Err(error)
@@ -76,6 +95,7 @@ pub async fn execute_in_app(data_dir: &Path, args: &[String]) -> Result<Option<V
     let mut request = serde_json::to_vec(&Request {
         args: args.to_vec(),
         cwd,
+        prompt,
     })
     .map_err(|error| super::json_error(&error))?;
     request.push(b'\n');
@@ -252,14 +272,13 @@ async fn respond(
             gone.cancel();
         })
     });
-    let result = execute_with_cancellation(
-        runtime,
-        project,
-        &data_dir.join("artifacts"),
-        &command,
-        gone,
-    )
-    .await;
+    let artifact_root = data_dir.join("artifacts");
+    let result = match (&command, &request.prompt) {
+        (CliCommand::Pipe { .. }, Some(prompt)) => {
+            run_pipe_prompt(runtime, project, data_dir, &artifact_root, prompt).await
+        }
+        _ => execute_with_cancellation(runtime, project, &artifact_root, &command, gone).await,
+    };
     if let Some(watcher) = watcher {
         watcher.abort();
     }

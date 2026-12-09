@@ -41,22 +41,10 @@ pub(super) async fn run_pipe(
     let prompt = cli::resolve_pipe_input(prompt, &stdin)
         .map_err(|error| (error.to_string(), json_output))?;
     let local_help = cli::is_help_request(&prompt) || cli::is_init_request(&prompt);
-    let artifact_root = data_dir.join("artifacts");
-    let opened = if local_help {
-        cli::open_help_runtime(data_dir).await
-    } else {
-        cli::open_runtime(data_dir).await
-    };
-    let (runtime, project) = opened.map_err(|error| (error.to_string(), json_output))?;
     if !local_help && verbose {
         eprintln!("Running one task on the Hull CLI seat...");
     }
-    let result = cli::run_pipe_prompt(&runtime, project, data_dir, &artifact_root, &prompt)
-        .await
-        .map_err(|error| (error.to_string(), json_output));
-    let shutdown = runtime.shutdown(hull_runtime::ShutdownMode::Drain).await;
-    let result = result?;
-    shutdown.map_err(|error| (error.to_string(), json_output))?;
+    let result = run_prompt(data_dir, &prompt, local_help).await?;
     if output_format == cli::PipeOutputFormat::StreamJson {
         for event in result["events"].as_array().into_iter().flatten() {
             println!(
@@ -80,6 +68,36 @@ pub(super) async fn run_pipe(
         println!("{}", result["answer"].as_str().unwrap_or_default());
     }
     Ok(())
+}
+
+/// Runs the prompt in the Hull app when it owns the workspace, otherwise in this process.
+async fn run_prompt(
+    data_dir: &Path,
+    prompt: &str,
+    local_help: bool,
+) -> Result<serde_json::Value, (String, bool)> {
+    let fail = |error: cli::CliError| (error.to_string(), false);
+    if !local_help
+        && let Some(result) = cli::execute_pipe_in_app(data_dir, prompt)
+            .await
+            .map_err(fail)?
+    {
+        return Ok(result);
+    }
+    let opened = if local_help {
+        cli::open_help_runtime(data_dir).await
+    } else {
+        cli::open_runtime(data_dir).await
+    };
+    let (runtime, project) = opened.map_err(fail)?;
+    let artifact_root = data_dir.join("artifacts");
+    let result = cli::run_pipe_prompt(&runtime, project, data_dir, &artifact_root, prompt)
+        .await
+        .map_err(fail);
+    let shutdown = runtime.shutdown(hull_runtime::ShutdownMode::Drain).await;
+    let result = result?;
+    shutdown.map_err(|error| (error.to_string(), false))?;
+    Ok(result)
 }
 
 #[cfg(test)]
