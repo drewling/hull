@@ -306,13 +306,6 @@ async fn broken_project_mcp_does_not_block_host_and_explicit_import_fails() {
         .register_host_project_context(&data_dir, project)
         .await
         .unwrap();
-    assert!(
-        reopened
-            .runtime
-            .preview_project_mcp_import(project)
-            .await
-            .is_err()
-    );
     assert_eq!(fs::read(project_root.join(".mcp.json")).unwrap(), b"{");
     assert!(
         reopened

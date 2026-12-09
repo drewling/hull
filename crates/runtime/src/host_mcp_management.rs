@@ -136,7 +136,7 @@ impl Runtime {
         expected_revision: Option<String>,
     ) -> Result<(), RuntimeError> {
         self.update_host_mcp(move |registry| {
-            if name.trim() != name || !crate::host_mcp_import::valid_import_name(&name) {
+            if name.trim() != name || !crate::project_mcp_config::valid_server_name(&name) {
                 return Err(RuntimeError::InvalidToolRegistration);
             }
             let mut changes = HostMcpChanges::new();

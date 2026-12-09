@@ -412,3 +412,8 @@ fn expand_mcp_value(value: &str) -> Result<String, HostMcpConfigError> {
 
 #[cfg(test)]
 mod tests;
+
+pub(crate) fn valid_server_name(name: &str) -> bool {
+    !name.trim().is_empty()
+        && !name.chars().any(|ch| ch.is_control() || matches!(ch, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+}
