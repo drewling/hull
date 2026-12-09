@@ -15,11 +15,7 @@ fn setup_hook(
     std::fs::write(root.join("hooks.json"), serde_json::to_vec(&serde_json::json!({
         "hooks":{"PreToolUse":[{"matcher":"project.rename_seat","hooks":[{"type":"command","command":format!("printf '%s' '{output}'")}]}]}
     })).unwrap()).unwrap();
-    super::away_transform::serve_tool(
-        root,
-        original,
-        "project__rename_seat",
-    )
+    super::away_transform::serve_tool(root, original, "project__rename_seat")
 }
 
 async fn seed(
