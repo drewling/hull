@@ -937,7 +937,30 @@ mod tests {
     fn inherited_owner_only_file_can_be_read_and_replaced() {
         let (_scratch, path, _guard, root) = private_root();
         let leaf = "configuration.json";
-        std::fs::write(path.join(leaf), b"legacy configuration").unwrap();
+        let file_path = path.join(leaf);
+        let sid = current_user_sid().unwrap();
+        let descriptor = security_descriptor(&format!("O:{sid}D:(A;ID;FA;;;{sid})")).unwrap();
+        let mut attributes = SECURITY_ATTRIBUTES {
+            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: descriptor.0,
+            bInheritHandle: 0,
+        };
+        let wide: Vec<u16> = file_path.as_os_str().encode_wide().chain(Some(0)).collect();
+        let handle = unsafe {
+            CreateFileW(
+                wide.as_ptr(),
+                GENERIC_WRITE,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                &mut attributes,
+                CREATE_NEW,
+                FILE_ATTRIBUTE_NORMAL,
+                ptr::null_mut(),
+            )
+        };
+        assert_ne!(handle, INVALID_HANDLE_VALUE);
+        let mut original = unsafe { File::from_raw_handle(handle.cast()) };
+        original.write_all(b"legacy configuration").unwrap();
+        drop(original);
         let file = PrivateDataFile::new(&root, leaf).unwrap();
         assert_eq!(
             file.load(1024).unwrap().bytes(),
