@@ -190,6 +190,41 @@ fn render(
                     app,
                 )),
         )
+        .when(selected == HostMcpTransport::Http, |body| {
+            body.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(spacing::ICON_GAP))
+                    .child("Client ID (optional)")
+                    .child(crate::components::text_input_state(
+                        Input::new(&editor.client_id).aria_label("OAuth client ID"),
+                        busy,
+                        false,
+                        app,
+                    )),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(spacing::ICON_GAP))
+                    .child("Client secret (optional)")
+                    .child(crate::components::text_input_state(
+                        Input::new(&editor.client_secret).aria_label("OAuth client secret"),
+                        busy,
+                        false,
+                        app,
+                    )),
+            )
+            .child(
+                div()
+                    .text_size(px(BODY_SIZE))
+                    .line_height(px(BODY_LINE_HEIGHT))
+                    .text_color(theme.text_muted)
+                    .child("Only needed for servers with a pre-registered OAuth app, such as Google Drive. The secret is stored on this Mac and is never shown again."),
+            )
+        })
         .when_some(error, |body, error| {
             body.child(
                 div()
