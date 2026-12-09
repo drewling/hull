@@ -185,6 +185,12 @@ pub(super) async fn edit(
         );
     }
 
+    if let Some(message) = runtime
+        .file_claim_refusal(&target.identity, run.owner)
+        .await
+    {
+        return error("file_claimed", &message);
+    }
     let (updated, count, current_hash) = if let Some(page_range) = read_receipt.page_range {
         let offset = call
             .arguments()
@@ -302,6 +308,7 @@ pub(super) async fn edit(
         .await
     {
         Ok(Some(written)) => {
+            runtime.record_file_saved(&identity, run.owner, Some(written.new_hash.clone()));
             if whole_file_read {
                 // The agent saw the whole file and wrote this content, so it may edit again.
                 record_read(

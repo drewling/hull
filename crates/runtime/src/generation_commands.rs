@@ -247,6 +247,7 @@ impl Runtime {
                 Box::pin(runtime.generate_inner(input, &mut notification.change.state, &active))
                     .await;
             runtime.inner.shell_tasks.finish_run(run).await;
+            runtime.release_file_claims(run);
             notification.finalized = true;
             result
         })

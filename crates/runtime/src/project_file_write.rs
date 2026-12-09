@@ -15,7 +15,7 @@ use tokio_util::sync::CancellationToken;
 
 pub(crate) use hull_store::ProjectFileWriteError;
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub(crate) struct ProjectMutationEntryIdentity {
     pub(crate) parent_device: u64,
     pub(crate) parent_inode: u64,
@@ -242,6 +242,13 @@ impl Runtime {
                 };
             }
         };
+        if let Some(message) = self.file_claim_refusal(&path.identity, run.owner).await {
+            return ToolOutcome::Error {
+                code: "file_claimed".into(),
+                message,
+            };
+        }
+        let identity = path.identity.clone();
         let bytes = file_contents.into_bytes();
         crate::project_edit::invalidate_read(self, project, run.owner, run.run, &raw_path);
         match self
@@ -253,11 +260,14 @@ impl Runtime {
             )
             .await
         {
-            Ok(Some(result)) => ToolOutcome::Success {
-                content: vec![hull_core::ContentBlock::Text {
-                    text: format!("installed {} {}", result.path, result.new_hash),
-                }],
-            },
+            Ok(Some(result)) => {
+                self.record_file_saved(&identity, run.owner, Some(result.new_hash.clone()));
+                ToolOutcome::Success {
+                    content: vec![hull_core::ContentBlock::Text {
+                        text: format!("installed {} {}", result.path, result.new_hash),
+                    }],
+                }
+            }
             Ok(None) => ToolOutcome::Error {
                 code: "write_conflict".into(),
                 message: "project file changed before the write could be installed".into(),

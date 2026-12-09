@@ -289,6 +289,9 @@ impl Runtime {
                                 "project.apply_patch" => Some(
                                     crate::ToolRegistration::project_apply_patch(project, root),
                                 ),
+                                "project.claim_file" => {
+                                    Some(crate::ToolRegistration::project_claim_file(project))
+                                }
                                 "project.grep" => {
                                     Some(crate::ToolRegistration::project_grep(project, root))
                                 }

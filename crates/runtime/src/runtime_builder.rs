@@ -42,6 +42,7 @@ pub(super) struct RuntimeInner {
     pub(super) project_team_definition_issues:
         Mutex<HashMap<ProjectId, ProjectTeamDefinitionIssueKind>>,
     pub(super) project_file_reads: Mutex<project_edit::ReadLedger>,
+    pub(super) file_claims: Mutex<crate::file_claims::FileClaims>,
     pub(super) mcp_sessions: Vec<Arc<McpSession>>,
     pub(super) store_workers: tokio_util::task::TaskTracker,
     pub(super) active: Mutex<HashMap<RunId, Arc<ActiveRun>>>,
@@ -459,6 +460,7 @@ impl Runtime {
                 project_roots: Mutex::new(HashMap::new()),
                 project_team_definition_issues: Mutex::new(HashMap::new()),
                 project_file_reads: Mutex::new(project_edit::ReadLedger::default()),
+                file_claims: Mutex::default(),
                 mcp_sessions,
                 store_workers,
                 active: Mutex::new(HashMap::new()),

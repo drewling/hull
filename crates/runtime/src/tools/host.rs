@@ -61,6 +61,9 @@ pub(crate) fn tool_schemas() -> Vec<ToolSchema> {
         super::ToolRegistration::project_apply_patch(ProjectId::new(), std::path::Path::new("."))
             .schema()
             .clone(),
+        super::ToolRegistration::project_claim_file(ProjectId::new())
+            .schema()
+            .clone(),
         super::ToolRegistration::project_grep(ProjectId::new(), std::path::Path::new("."))
             .schema()
             .clone(),

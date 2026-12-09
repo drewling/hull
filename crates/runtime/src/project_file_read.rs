@@ -53,6 +53,7 @@ impl Runtime {
             .map(|target| target.absolute_path.clone())
             .unwrap_or_else(|| root.join(&path));
         let identity = target.map(|target| target.identity);
+        let owner = context.owner;
         if ["offset", "max_bytes", "version"]
             .iter()
             .any(|field| call.arguments().get(field).is_some())
@@ -73,6 +74,7 @@ impl Runtime {
                 Ok(page) => page,
                 Err(error) => return Ok(error.outcome()),
             };
+            let page_hash = page.version.clone();
             if let Some(identity) = identity.as_ref() {
                 crate::project_edit::record_read(
                     self,
@@ -90,7 +92,14 @@ impl Runtime {
                     },
                 );
             }
-            return Ok(page.outcome);
+            return Ok(self
+                .annotate_file_read(
+                    page.outcome,
+                    identity.as_ref(),
+                    owner,
+                    (&page_hash, &resolved_path),
+                )
+                .await);
         }
         let read_path = resolved_path.clone();
         let read_cancellation = cancellation.clone();
@@ -102,6 +111,7 @@ impl Runtime {
         let text = match result {
             DefaultProjectRead::Full(text) => text,
             DefaultProjectRead::Page(page) => {
+                let page_hash = page.version.clone();
                 if let Some(identity) = identity.as_ref() {
                     crate::project_edit::record_read(
                         self,
@@ -119,10 +129,18 @@ impl Runtime {
                         },
                     );
                 }
-                return Ok(page.outcome);
+                return Ok(self
+                    .annotate_file_read(
+                        page.outcome,
+                        identity.as_ref(),
+                        owner,
+                        (&page_hash, &resolved_path),
+                    )
+                    .await);
             }
             DefaultProjectRead::Failed(outcome) => return Ok(outcome),
         };
+        let text_hash = ContentHash::sha256(text.as_bytes());
         if let Some(identity) = identity.as_ref() {
             crate::project_edit::record_read(
                 self,
@@ -134,13 +152,20 @@ impl Runtime {
                     path.clone(),
                 ),
                 crate::project_edit::ReadReceipt {
-                    hash: ContentHash::sha256(text.as_bytes()),
+                    hash: text_hash.clone(),
                     page_range: None,
                     identity: identity.clone(),
                 },
             );
         }
-        Ok(crate::tools::tool_success(text))
+        Ok(self
+            .annotate_file_read(
+                crate::tools::tool_success(text),
+                identity.as_ref(),
+                owner,
+                (&text_hash, &resolved_path),
+            )
+            .await)
     }
 }
 

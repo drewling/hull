@@ -176,6 +176,7 @@ pub(crate) fn description(name: &str) -> Option<&'static str> {
         "answer_decision" => Some("Answering a question"),
         "project.read_file" => Some("Reading a file"),
         "project.write_file" | "project.edit" | "project.apply_patch" => Some("Updating files"),
+        "project.claim_file" => Some("Claiming a file"),
         "project.grep" | "project.glob" => Some("Searching files"),
         "project.list_dir" => Some("Listing files"),
         "mcp_servers" => Some("Managing MCP servers"),
