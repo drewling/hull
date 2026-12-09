@@ -373,6 +373,20 @@ impl McpSettingsView {
                 )
             })
             .child(
+                crate::components::toggle(
+                    format!("mcp-enabled-{index}"),
+                    server.enabled,
+                    self.busy || self.restart_required || self.testing.is_some(),
+                    cx,
+                )
+                .accessibility_label(format!("Enable {name}"))
+                .on_change(move |_, _, _, app| {
+                    if !toggle_context.is_cancelled() {
+                        drop(weak.update(app, |view, cx| view.set_enabled(toggle.clone(), cx)));
+                    }
+                }),
+            )
+            .child(
                 action_button(
                     format!("mcp-test-{index}"),
                     ActionVariant::Default,
@@ -388,29 +402,15 @@ impl McpSettingsView {
                     }
                 })),
             )
-            .child(
-                crate::components::toggle(
-                    format!("mcp-enabled-{index}"),
-                    server.enabled,
-                    self.busy || self.restart_required || self.testing.is_some(),
-                    cx,
-                )
-                .accessibility_label(format!("Enable {name}"))
-                .on_change(move |_, _, _, app| {
-                    if !toggle_context.is_cancelled() {
-                        drop(weak.update(app, |view, cx| view.set_enabled(toggle.clone(), cx)));
-                    }
-                }),
-            )
             .when(!server.built_in, |row| {
                 row.child(
                     action_button(
                         format!("mcp-remove-{index}"),
-                        ActionVariant::Default,
+                        ActionVariant::Icon,
                         ActionSize::Small,
                     )
-                    .label("Remove")
-                    .flex_shrink_0()
+                    .icon(gpui_kit::assets::IconName::Trash)
+                    .tooltip("Remove")
                     .accessibility_label(format!("Remove {name}"))
                     .disabled(self.busy || self.restart_required || self.testing.is_some())
                     .on_click(cx.listener(move |view, _, window, cx| {
