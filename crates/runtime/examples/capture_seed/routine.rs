@@ -131,8 +131,8 @@ pub(super) async fn seed_restart(
         ),
         ("paused", "HULL_WINDOWS_RECOVER", daily, false),
     ] {
-        let payload = runtime.author_routine_input(project, prompt.into()).await?;
-        let mut routine = definition(project, seat, payload, format!("Routine {name}"))?;
+        let mut routine = definition(project, seat, format!("Routine {name}"))?;
+        routine.work.instruction = prompt.into();
         let id = routine.id;
         routine.recurrence = recurrence;
         routine.enabled = enabled;

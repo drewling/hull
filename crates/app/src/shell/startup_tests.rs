@@ -334,6 +334,8 @@ async fn adding_an_open_folder_selects_it_and_shows_a_notice(test_cx: &mut gpui:
 pub(super) fn scratch_launch(root: &Path, shell: &Path) -> crate::launch::AppLaunch {
     crate::launch::AppLaunch {
         data_dir: Some(root.to_owned()),
+        #[cfg(windows)]
+        install_managed: false,
         shell_path: Some(shell.to_owned()),
         inherited_shell_environment: crate::runtime_data::test_support::test_environment(root),
     }

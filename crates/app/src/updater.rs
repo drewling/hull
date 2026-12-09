@@ -53,6 +53,8 @@ pub(crate) struct Updater {
     /// Archive bytes received while the phase is `Downloading`.
     progress: DownloadProgress,
     task: Option<Task<()>>,
+    #[cfg(windows)]
+    managed_install: bool,
 }
 
 /// Release tags read `v0.1.0-alpha.6`; people read `0.1.0-alpha.6`.
@@ -81,6 +83,8 @@ impl Updater {
             update: None,
             progress: DownloadProgress::default(),
             task: None,
+            #[cfg(windows)]
+            managed_install: update::windows_transaction::managed_install_available(),
         };
         #[cfg(all(windows, feature = "offscreen-capture"))]
         let updater = updater.with_about_reference();
@@ -106,6 +110,10 @@ impl Updater {
     pub(crate) fn installs(&self, found: &AvailableUpdate) -> bool {
         #[cfg(all(windows, feature = "offscreen-capture"))]
         if self.uses_windows_fixture(found) || about_reference_phase().is_some() {
+            return true;
+        }
+        #[cfg(windows)]
+        if self.managed_install && found.is_windows_release() {
             return true;
         }
         found.can_install_in_place()
@@ -227,12 +235,98 @@ impl Updater {
             }));
             return;
         }
+        #[cfg(windows)]
+        if self.managed_install && found.is_windows_release() {
+            self.task = Some(cx.spawn(async move |this, cx| {
+                if let Err(error) = install_windows_managed(&this, host, found, cx).await {
+                    this.update(cx, |this, cx| this.fail(&error, cx)).ok();
+                }
+            }));
+            return;
+        }
         self.task = Some(cx.spawn(async move |this, cx| {
             if let Err(error) = install_and_restart(&this, host, found, cx).await {
                 this.update(cx, |this, cx| this.fail(&error, cx)).ok();
             }
         }));
     }
+}
+
+#[cfg(windows)]
+async fn install_windows_managed(
+    this: &WeakEntity<Updater>,
+    host: RuntimeHostData,
+    found: AvailableUpdate,
+    cx: &mut AsyncApp,
+) -> Result<(), String> {
+    let data = host
+        .data_dir()
+        .ok_or_else(|| "Missing Hull data directory".to_owned())?
+        .to_owned();
+    let handoff = cx
+        .background_spawn(async move {
+            update::windows_transaction::ManagedHandoff::from_running_install(&data)
+        })
+        .await
+        .map_err(|error| error.to_string())?;
+    let install_root = handoff.root().to_owned();
+    let (sender, mut receiver) = tokio::sync::watch::channel(DownloadProgress::default());
+    cx.spawn({
+        let this = this.clone();
+        async move |cx| {
+            while receiver.changed().await.is_ok() {
+                let progress = *receiver.borrow_and_update();
+                if this
+                    .update(cx, |this, cx| {
+                        this.progress = progress;
+                        cx.notify();
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+                cx.background_executor().timer(PROGRESS_INTERVAL).await;
+            }
+        }
+    })
+    .detach();
+    let download = host
+        .executor()
+        .spawn(async move { update::stage_windows_update(&found, &install_root, &sender).await });
+    let staged = download
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())?;
+    let expected = staged.candidate_hash().clone();
+    let profile = handoff.profile().to_owned();
+    let working_dir = handoff.working_dir().to_owned();
+    let published = cx
+        .background_spawn(async move {
+            let transaction = update::windows_transaction::Transaction::open_for_profile(
+                handoff.root(),
+                &profile,
+                &working_dir,
+            )?;
+            transaction.publish_verified_staging(staged)?;
+            drop(transaction);
+            handoff.prepare(&expected)
+        })
+        .await
+        .map_err(|error| error.to_string())?;
+    wait_for_active_work(this, &host, cx).await?;
+    this.update(cx, |this, cx| this.set_phase(Phase::Installing, cx))
+        .map_err(|error| error.to_string())?;
+    let runtime = host.runtime.clone();
+    host.executor()
+        .spawn(async move { runtime.shutdown(ShutdownMode::Drain).await })
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())?;
+    published
+        .arm_after_drain()
+        .map_err(|error| error.to_string())?;
+    cx.update(|cx| cx.quit());
+    Ok(())
 }
 
 #[cfg(all(windows, feature = "offscreen-capture"))]

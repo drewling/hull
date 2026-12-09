@@ -193,17 +193,10 @@ impl Transaction {
         if scenario == SupervisorScenario::HoldBeforeConfirmation {
             return hold_until(deadline);
         }
-        self.confirm()?;
-        if scenario != SupervisorScenario::Handoff {
-            announce("confirmed", child.pid)?;
-        }
-        if scenario == SupervisorScenario::HoldAfterConfirmation {
-            return hold_until(deadline);
-        }
         if scenario == SupervisorScenario::FailActivation {
             child.stop()?;
             return Err(io::Error::other(
-                "fixture interrupted activation after confirmation",
+                "fixture interrupted activation before runtime attachment",
             ));
         }
         let mut input = child
@@ -213,22 +206,36 @@ impl Transaction {
         input.write_all(&activation_frame(nonce))?;
         drop(input);
         child.verify_receipt(nonce, expected, StartupPhase::RuntimeAttached, deadline)?;
+        // Keep the rollback pending until the replacement has actually attached its runtime.
+        // A StoreReady receipt alone only proves that the database opened successfully.
+        self.confirm()?;
+        if scenario != SupervisorScenario::Handoff {
+            announce("confirmed", child.pid)?;
+        }
+        if scenario == SupervisorScenario::HoldAfterConfirmation {
+            return hold_until(deadline);
+        }
         child.release()
     }
 
-    fn validate_arguments(&self, arguments: &[OsString]) -> io::Result<()> {
-        let [option, path] = arguments else {
-            return Err(invalid(
-                "expected the original fixture data-directory arguments",
-            ));
+    pub(super) fn validate_arguments(&self, arguments: &[OsString]) -> io::Result<()> {
+        let expected_profile = self.profile.canonicalize()?;
+        let actual_profile = match arguments {
+            [] if self._profile_guard.is_some() => {
+                let local = std::env::var_os("LOCALAPPDATA")
+                    .map(PathBuf::from)
+                    .filter(|dir| dir.is_absolute())
+                    .ok_or_else(|| invalid("Windows local application data is unavailable"))?;
+                local.join("Hull").canonicalize()?
+            }
+            [option, path] if option == "--data-dir" => {
+                self.working_dir.join(path).canonicalize()?
+            }
+            _ => return Err(invalid("expected the bound data-directory arguments")),
         };
-        let path = PathBuf::from(path);
-        if option != "--data-dir"
-            || self.root.join("project").join(path).canonicalize()?
-                != self.root.join("data").canonicalize()?
-        {
+        if actual_profile != expected_profile {
             return Err(invalid(
-                "expected the original fixture data-directory arguments",
+                "restart profile does not match the bound update profile",
             ));
         }
         Ok(())
@@ -249,9 +256,13 @@ impl Transaction {
 
     fn command(&self, arguments: &[OsString]) -> Command {
         let mut command = Command::new(self.root.join("installed/hull-app.exe"));
+        if self._profile_guard.is_some() && !arguments.is_empty() {
+            command.arg("--data-dir").arg(&self.profile);
+        } else {
+            command.args(arguments);
+        }
         command
-            .current_dir(self.root.join("project"))
-            .args(arguments)
+            .current_dir(&self.working_dir)
             .env_remove(NONCE_ENV)
             .env_remove(ACTIVATION_NONCE_ENV);
         command

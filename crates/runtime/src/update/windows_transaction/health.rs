@@ -1,4 +1,4 @@
-//! One-shot startup receipt for the disposable Windows updater handoff.
+//! One-shot startup receipt for the Windows updater handoff.
 
 use std::{
     fs::File,
@@ -18,7 +18,7 @@ use windows_sys::Win32::{
 /// The update helper passes a fresh challenge only to the replacement process.
 pub const NONCE_ENV: &str = "HULL_UPDATE_HEALTH_NONCE";
 
-/// Selects the gated Store-first startup path in the disposable desktop candidate.
+/// Selects the gated Store-first startup path in the replacement desktop.
 pub const ACTIVATION_NONCE_ENV: &str = "HULL_UPDATE_ACTIVATION_NONCE";
 
 /// Maximum number of bytes accepted from the subprocess for a readiness receipt.
@@ -139,16 +139,16 @@ impl super::Transaction {
         )
     }
 
-    /// Durably confirms a gated candidate. The caller forwards the returned frame to that launch's
-    /// private stdin only after this returns successfully.
-    pub fn confirm_activation(
+    /// Authorizes a gated candidate after its Store opens. This leaves rollback pending until
+    /// the caller receives a separate RuntimeAttached receipt and calls `confirm_started`.
+    pub fn authorize_activation(
         &self,
         receipt: &[u8],
         nonce: &str,
         process_id: u32,
         expected_hash: &ContentHash,
     ) -> io::Result<[u8; 65]> {
-        self.confirm_receipt(
+        self.verify_live_receipt(
             receipt,
             nonce,
             process_id,
@@ -159,6 +159,18 @@ impl super::Transaction {
     }
 
     fn confirm_receipt(
+        &self,
+        receipt: &[u8],
+        nonce: &str,
+        process_id: u32,
+        expected_hash: &ContentHash,
+        phase: StartupPhase,
+    ) -> io::Result<()> {
+        self.verify_live_receipt(receipt, nonce, process_id, expected_hash, phase)?;
+        self.confirm()
+    }
+
+    fn verify_live_receipt(
         &self,
         receipt: &[u8],
         nonce: &str,
@@ -178,7 +190,7 @@ impl super::Transaction {
         if unsafe { WaitForSingleObject(handle.as_raw_handle(), 0) } != WAIT_TIMEOUT {
             return Err(rejected_receipt());
         }
-        self.confirm()
+        Ok(())
     }
 }
 

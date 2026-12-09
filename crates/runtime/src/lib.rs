@@ -114,7 +114,7 @@ pub use generation_activation::is_default_seat_system_message;
 pub use generation_commands::{
     PreparedWorkDelivery, RunAdmissionFailure, WorkTurn, confirm_run_admission,
 };
-#[cfg(all(windows, feature = "test-support"))]
+#[cfg(windows)]
 pub use host_config::open_gated_update_host_runtime;
 pub use host_config::{
     ConfiguredRouteSummary, HostMcpConfigError, HostProviderConfigError, HostProviderRouteSettings,

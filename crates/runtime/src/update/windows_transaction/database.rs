@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
 
-use super::{CONFIRMED, PENDING, Transaction, invalid};
+use super::{CONFIRMED, PENDING, RETIRING, Transaction, invalid};
 
 const MAX_RECORD_BYTES: u64 = 1024;
 
@@ -27,16 +27,16 @@ fn snapshot_name(id: Uuid) -> String {
 }
 
 impl Transaction {
-    /// Takes a durable snapshot of the existing fixture Store and publishes the pending record.
+    /// Takes a durable snapshot of the bound Store and publishes the pending record.
     ///
     /// # Errors
     /// Returns an error if the Store cannot be snapshotted or an update is already pending.
     pub fn begin_with_store(&self) -> io::Result<()> {
         self.expect_layout([true, true, false])?;
-        if self.marker(PENDING)? || self.marker(CONFIRMED)? {
+        if self.marker(PENDING)? || self.marker(CONFIRMED)? || self.has_slot(RETIRING)? {
             return Err(invalid("an update record already exists"));
         }
-        let store = UpdateStore::lock(&self.root.join("data"))?;
+        let store = UpdateStore::lock(&self.profile)?;
         let snapshot_id = Uuid::now_v7();
         let record = DatabaseRecord {
             snapshot_id,
@@ -70,7 +70,7 @@ impl Transaction {
             return Err(invalid("update database record is too large"));
         }
         let record: DatabaseRecord = serde_json::from_slice(&content)?;
-        let store = UpdateStore::lock(&self.root.join("data"))?;
+        let store = UpdateStore::lock(&self.profile)?;
         if store.root_identity()? != record.root_identity {
             return Err(invalid("update data root no longer matches its snapshot"));
         }

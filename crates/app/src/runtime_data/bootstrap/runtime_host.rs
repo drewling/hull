@@ -330,7 +330,7 @@ fn initialize_runtime(
         eprintln!("hull: opening host runtime");
         tokio
             .block_on(async {
-                #[cfg(all(windows, feature = "offscreen-capture"))]
+                #[cfg(windows)]
                 if let Some(nonce) = std::env::var_os(
                     hull_runtime::update::windows_transaction::health::ACTIVATION_NONCE_ENV,
                 ) {

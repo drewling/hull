@@ -1,8 +1,8 @@
-//! The directory switch used to qualify Windows installation and rollback behavior.
+//! The directory switch for Windows installation and rollback behavior.
 
 use std::{
     fs::{self, File, OpenOptions},
-    io,
+    io::{self, Write},
     os::windows::{
         ffi::OsStrExt,
         fs::{MetadataExt, OpenOptionsExt},
@@ -19,15 +19,19 @@ use windows_sys::Win32::{
     },
 };
 
+use super::StagedWindowsUpdate;
 use crate::project_root::windows::open_project_path;
 
 mod database;
 mod handoff;
 pub mod health;
+mod retention;
 mod staging;
 mod supervisor;
 mod windows_launch;
-pub use handoff::{FixtureHandoff, WINDOWS_UPDATE_FIXTURE_ENV};
+pub use handoff::{
+    FixtureHandoff, ManagedHandoff, WINDOWS_UPDATE_FIXTURE_ENV, managed_install_available,
+};
 pub use supervisor::{SupervisedRestart, SupervisorScenario};
 
 const INSTALLED: &str = "installed";
@@ -35,6 +39,7 @@ const STAGED: &str = "staged";
 const PREVIOUS: &str = "previous";
 const PENDING: &str = "update.pending";
 const CONFIRMED: &str = "update.confirmed";
+const RETIRING: &str = "update.retiring";
 
 /// Reports what the on-disk transaction accepted or restored.
 #[derive(Debug, Eq, PartialEq)]
@@ -47,11 +52,125 @@ pub enum Recovery {
 /// An exclusive transaction over the three installation slots in a pinned directory.
 pub struct Transaction {
     root: PathBuf,
+    profile: PathBuf,
+    working_dir: PathBuf,
+    _profile_guard: Option<hull_store::DataRootGuard>,
     _ancestors: Vec<cap_std::fs::Dir>,
     _lock: File,
 }
 
 impl Transaction {
+    /// Publishes a complete extracted release as the first managed installation.
+    pub(super) fn bootstrap_from_layout(&self, source: &Path) -> io::Result<()> {
+        if self.has_slot(INSTALLED)?
+            || self.has_slot(STAGED)?
+            || self.has_slot(PREVIOUS)?
+            || self.marker(PENDING)?
+            || self.marker(CONFIRMED)?
+            || self.has_slot(RETIRING)?
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "a managed Hull installation already exists",
+            ));
+        }
+        let root = hull_store::prepare_data_root(&self.root)?;
+        root.verify_private()?;
+        let name = format!("install-preparing-{}", uuid::Uuid::now_v7().simple());
+        let temporary = self.root.join(&name);
+        let directory =
+            hull_store::create_private_staging_directory(&root.try_clone_directory()?, &name)?;
+        drop(directory);
+        let mut cleanup = BootstrapCleanup {
+            directory: temporary.clone(),
+            helper: None,
+            helper_digest: None,
+        };
+        let staging = hull_store::prepare_data_root(&temporary)?;
+        staging.verify_private()?;
+        super::windows_managed_install::copy_verified_layout(source, &temporary)?;
+        drop(staging);
+        let helper_path = self.root.join("hull-updater.exe");
+        let mut helper = hull_store::create_private_staging_file(
+            &root.try_clone_directory()?,
+            "hull-updater.exe",
+        )
+        .map_err(|error| {
+            io::Error::new(
+                error.kind(),
+                format!("create updater outside slot: {error}"),
+            )
+        })?;
+        cleanup.helper = Some(helper_path);
+        let mut source_helper =
+            File::open(temporary.join("hull-updater.exe")).map_err(|error| {
+                io::Error::new(error.kind(), format!("open staged updater: {error}"))
+            })?;
+        let expected_bytes = source_helper.metadata()?.len();
+        if io::copy(&mut source_helper, &mut helper).map_err(|error| {
+            io::Error::new(error.kind(), format!("copy external updater: {error}"))
+        })? != expected_bytes
+        {
+            return Err(invalid("external updater copy was incomplete"));
+        }
+        helper.sync_all().map_err(|error| {
+            io::Error::new(error.kind(), format!("sync external updater: {error}"))
+        })?;
+        drop(helper);
+        drop(source_helper);
+        let helper_digest = health::executable_hash(&temporary.join("hull-updater.exe"))?;
+        let digest_path = self.root.join("hull-updater.sha256");
+        let mut digest_file = hull_store::create_private_staging_file(
+            &root.try_clone_directory()?,
+            "hull-updater.sha256",
+        )?;
+        cleanup.helper_digest = Some(digest_path);
+        writeln!(digest_file, "{helper_digest}")?;
+        digest_file.sync_all()?;
+        drop(digest_file);
+        self.rename(&name, INSTALLED).map_err(|error| {
+            io::Error::new(error.kind(), format!("publish installed slot: {error}"))
+        })?;
+        cleanup.helper = None;
+        cleanup.helper_digest = None;
+        drop(cleanup);
+        Ok(())
+    }
+
+    /// Publishes a verified download into the stable staging slot under this installation lock.
+    /// A confirmed prior update is archived first so a later update keeps both rollback pairs.
+    pub fn publish_verified_staging(&self, staged: StagedWindowsUpdate) -> io::Result<()> {
+        let payload = staged.payload();
+        let parent = payload
+            .parent()
+            .ok_or_else(|| invalid("verified staging has no installation root"))?;
+        if parent.canonicalize()? != self.root.canonicalize()? {
+            return Err(invalid("verified staging belongs to another installation"));
+        }
+        self.quarantine_abandoned_stage()?;
+        self.archive_confirmed()?;
+        self.expect_layout([true, false, false])?;
+        let name = payload
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(|| invalid("invalid verified staging name"))?;
+        self.rename(name, STAGED)
+    }
+
+    fn quarantine_abandoned_stage(&self) -> io::Result<Option<PathBuf>> {
+        if self.marker(PENDING)? {
+            return Err(invalid("an update is pending"));
+        }
+        if !self.has_slot(STAGED)? {
+            return Ok(None);
+        }
+        // A previous About attempt may have stopped after publishing but before arming
+        // the helper. Keep those bytes for diagnosis while freeing the stable slot.
+        let abandoned = format!("update-abandoned-{}", uuid::Uuid::now_v7().simple());
+        self.rename(STAGED, &abandoned)?;
+        Ok(Some(self.root.join(abandoned)))
+    }
+
     /// Opens an existing transaction directory and obtains its exclusive lock.
     pub fn open(root: &Path) -> io::Result<Self> {
         let root = std::path::absolute(root)?;
@@ -69,16 +188,60 @@ impl Transaction {
             return Err(invalid("invalid update lock"));
         }
         Ok(Self {
+            profile: root.join("data"),
+            working_dir: root.join("project"),
             root,
+            _profile_guard: None,
             _ancestors: ancestors,
             _lock: lock,
         })
     }
 
+    /// Binds a transaction to the running desktop's profile and working directory.
+    /// Relative profile paths are resolved from the original working directory.
+    ///
+    /// # Errors
+    /// Returns an error if either path cannot be pinned, the profile cannot be used safely,
+    /// or a path lies inside a directory that may be moved by the update.
+    pub fn open_for_profile(root: &Path, profile: &Path, working_dir: &Path) -> io::Result<Self> {
+        let mut transaction = Self::open(root)?;
+        let managed_root = transaction.root.canonicalize()?;
+        hull_store::prepare_data_root(&managed_root)?.verify_private()?;
+
+        let working_dir = std::path::absolute(working_dir)?;
+        let working_pins = open_project_path(&working_dir)?;
+        let working_dir = working_dir.canonicalize()?;
+        let profile = std::path::absolute(working_dir.join(profile))?;
+        let profile_pins = open_project_path(&profile)?;
+        let profile = profile.canonicalize()?;
+        let profile_guard = hull_store::prepare_data_root(&profile)?;
+        profile_guard.verify_private()?;
+        let database = fs::symlink_metadata(profile.join("hull.sqlite"))?;
+        if !database.is_file() || database.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(invalid(
+                "the update profile needs an existing Hull database",
+            ));
+        }
+        if profile == managed_root
+            || [INSTALLED, STAGED, PREVIOUS, RETIRING].iter().any(|slot| {
+                let slot = managed_root.join(slot);
+                profile.starts_with(&slot) || working_dir.starts_with(&slot)
+            })
+        {
+            return Err(invalid("update paths overlap the installation slots"));
+        }
+        transaction.profile = profile;
+        transaction.working_dir = working_dir;
+        transaction._profile_guard = Some(profile_guard);
+        transaction._ancestors.extend(working_pins);
+        transaction._ancestors.extend(profile_pins);
+        Ok(transaction)
+    }
+
     /// Records a pending switch before moving either installation directory.
     pub fn begin(&self) -> io::Result<()> {
         self.expect_layout([true, true, false])?;
-        if self.marker(CONFIRMED)? {
+        if self.marker(CONFIRMED)? || self.has_slot(RETIRING)? {
             return Err(invalid(
                 "a confirmed transaction still retains its previous installation",
             ));
@@ -113,6 +276,9 @@ impl Transaction {
     /// The previous installation is retained after confirmation until the caller explicitly
     /// retires that backup.
     pub fn recover(&self) -> io::Result<Recovery> {
+        if self.has_slot(RETIRING)? {
+            self.archive_confirmed()?;
+        }
         if self.marker(CONFIRMED)? {
             self.expect_layout([true, false, true])?;
             if self.marker(PENDING)? {
@@ -221,3 +387,27 @@ impl Transaction {
 fn invalid(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
+
+/// Removes only the two direct children that this bootstrap created if publication fails.
+struct BootstrapCleanup {
+    directory: PathBuf,
+    helper: Option<PathBuf>,
+    helper_digest: Option<PathBuf>,
+}
+
+impl Drop for BootstrapCleanup {
+    fn drop(&mut self) {
+        if self.directory.exists() {
+            let _ = fs::remove_dir_all(&self.directory);
+        }
+        if let Some(helper) = &self.helper {
+            let _ = fs::remove_file(helper);
+        }
+        if let Some(digest) = &self.helper_digest {
+            let _ = fs::remove_file(digest);
+        }
+    }
+}
+
+#[cfg(test)]
+mod profile_tests;

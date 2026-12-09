@@ -10,7 +10,7 @@ use std::{
     os::unix::{ffi::OsStrExt, fs::MetadataExt},
 };
 
-#[cfg(all(windows, feature = "update-recovery-test"))]
+#[cfg(windows)]
 pub mod update_recovery;
 use std::{
     fs::{File, OpenOptions},

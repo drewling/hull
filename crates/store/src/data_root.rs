@@ -31,6 +31,15 @@ pub struct DataRootGuard {
 }
 
 impl DataRootGuard {
+    /// Verifies that the pinned Windows directory has an owner-only inheritable ACL.
+    ///
+    /// # Errors
+    /// Returns an error if the directory is shared or has an unsafe ACL.
+    #[cfg(windows)]
+    pub fn verify_private(&self) -> io::Result<()> {
+        self._pinned.verify_private()
+    }
+
     /// Clones the pinned Windows directory handle for child-relative I/O.
     ///
     /// Keep this guard alive while using the cloned handle so its ancestor handles continue to

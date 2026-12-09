@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+"""Write website download links from complete published release asset sets."""
+
+import argparse
+import json
+from pathlib import Path
+import re
+import subprocess
+
+
+REPOSITORY = "drewling/hull"
+TAG = re.compile(r"v?[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?\Z")
+
+
+def version_key(tag):
+    if not isinstance(tag, str) or not TAG.fullmatch(tag):
+        return None
+    core, _, prerelease = tag.removeprefix("v").partition("-")
+    parts = tuple(int(part) for part in core.split("."))
+    identifiers = tuple(
+        (0, int(part)) if part.isdecimal() else (1, part)
+        for part in prerelease.split(".")
+    ) if prerelease else ()
+    if prerelease and any(not part for part in prerelease.split(".")):
+        return None
+    return parts, not bool(prerelease), identifiers
+
+
+def windows_link(releases):
+    candidates = []
+    for release in releases:
+        tag = release.get("tag_name")
+        version = version_key(tag)
+        if version is None or release.get("draft"):
+            continue
+        archive = f"Hull-{tag}-windows-x64.zip"
+        required = {archive, "SHA256SUMS.txt", "windows-release.json", "windows-release.sig"}
+        assets = release.get("assets", [])
+        if not isinstance(assets, list):
+            continue
+        if any(sum(asset.get("name") == name for asset in assets) != 1 for name in required):
+            continue
+        url = f"https://github.com/{REPOSITORY}/releases/download/{tag}/{archive}"
+        if next(asset for asset in assets if asset.get("name") == archive).get("browser_download_url") != url:
+            continue
+        candidates.append((version, {"version": tag, "url": url}))
+    return max(candidates, default=(None, None), key=lambda item: item[0])[1]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--releases-json", type=Path, help="Use saved GitHub release JSON")
+    parser.add_argument("--out", type=Path, default=Path("website/downloads.json"))
+    args = parser.parse_args()
+    if args.releases_json:
+        releases = json.loads(args.releases_json.read_text(encoding="utf-8"))
+    else:
+        response = subprocess.run(
+            ["gh", "api", f"repos/{REPOSITORY}/releases?per_page=100"],
+            check=True, capture_output=True, text=True, encoding="utf-8",
+        )
+        releases = json.loads(response.stdout)
+    if not isinstance(releases, list):
+        raise ValueError("expected GitHub release array")
+    output = {"windows": windows_link(releases)}
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    temporary = args.out.with_name(f".{args.out.name}.tmp")
+    temporary.write_text(json.dumps(output, separators=(",", ":")) + "\n", encoding="utf-8")
+    temporary.replace(args.out)
+    print(f"Windows download: {output['windows']['version'] if output['windows'] else 'unavailable'}")
+
+
+if __name__ == "__main__":
+    main()

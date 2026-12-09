@@ -712,7 +712,7 @@ impl AppShell {
                         };
                         shell.attach_runtime_host(host, cx);
                         eprintln!("hull: runtime host attached to shell");
-                        #[cfg(all(windows, feature = "offscreen-capture"))]
+                        #[cfg(windows)]
                         {
                             use hull_runtime::update::windows_transaction::health;
                             if let Ok(nonce) = std::env::var(health::NONCE_ENV) {

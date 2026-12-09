@@ -157,6 +157,25 @@ fn main() {
             std::process::exit(2);
         }
     };
+    #[cfg(windows)]
+    if launch.install_managed {
+        let installed = match hull_runtime::update::install_managed_windows_layout() {
+            Ok(path) => path,
+            Err(error) => {
+                eprintln!("Hull installation failed: {error}");
+                std::process::exit(2);
+            }
+        };
+        let mut command = std::process::Command::new(installed);
+        if let Some(data_dir) = &launch.data_dir {
+            command.arg("--data-dir").arg(data_dir);
+        }
+        if let Err(error) = command.spawn() {
+            eprintln!("Hull could not start after installation: {error}");
+            std::process::exit(2);
+        }
+        return;
+    }
     // Capture only the shell inputs Hull passes to child processes, once at startup.
     (launch.shell_path, launch.inherited_shell_environment) = hull_runtime::startup_shell_inputs();
     let panic_data_dir = launch

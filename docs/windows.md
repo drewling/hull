@@ -45,6 +45,43 @@ Settings > Appearance offers **Keep PC awake while seats work**. When enabled,
 Hull requests that Windows avoid idle system sleep while seats work on AC power.
 The setting is off by default and permits the display to sleep.
 
+## Package signed update assets
+
+Build the desktop and CLI with the release profile. Stage both executables, the
+pinned Cua Driver binaries and notices under `cua-driver/`, Hull's `LICENSE`,
+`README.txt`, and the hound 3.5.1 license at `licenses/hound-3.5.1.txt`. Run the
+packager with Python 3.11 or later and OpenSSL 3.
+
+```powershell
+python scripts/windows/package-release.py --tag $releaseTag --layout $layout `
+    --output $assets --signing-key $signerFile --publisher-key $publisherPin
+```
+
+Supply a publisher-managed Ed25519 PEM signing key and its raw 32-byte public
+pin. Keep the private key outside the layout and checkout. The packager verifies
+the signature against the pin before making the output directory available.
+
+The existing Release workflow includes Windows when dispatched from main with
+the Windows option selected. Configure the publisher PEM as the
+`HULL_WINDOWS_UPDATE_SIGNER` secret and the matching raw public pin as a 64-digit
+hex `HULL_WINDOWS_UPDATE_PUBLIC_KEY` variable. The job checks the tag and
+changelog before signing. Both platform assets must come from the same commit.
+
+The output contains the Windows ZIP, its signed manifest, and an archive SHA-256
+line. Combine that line with the macOS archive checksum for a two-platform
+release. Manifest signing authenticates the update package. Windows executable
+signing is a separate release check.
+
+From an extracted release, `hull-app.exe --install-managed` copies the checked
+layout into the current user's private `%LOCALAPPDATA%\Hull Desktop` directory
+and starts the installed desktop. It refuses to replace an existing managed
+installation. A managed build with the publisher pin offers **Update and
+restart** in About for a newer Windows release. Hull verifies the release
+signature and executable checksums, stages the candidate beside the installed
+slot, waits for active work, drains the runtime, and authorizes the external
+`hull-updater.exe` to switch slots and restart with the same profile and
+arguments. A loose development executable continues to open the release page.
+
 ## Historical baseline
 
 The initial source inspection used main at

@@ -23,11 +23,11 @@ pub async fn open_project_free_host_runtime(
     open_project_free_host_runtime_inner(data_dir, shell_environment, |_| Ok(())).await
 }
 
-/// Opens a disposable update candidate with the Store coordinator held throughout confirmation.
+/// Opens a Windows update candidate with the Store coordinator held through activation.
 ///
 /// # Errors
 /// Returns an error if the Store cannot be opened or the update helper rejects startup.
-#[cfg(all(windows, feature = "test-support"))]
+#[cfg(windows)]
 pub async fn open_gated_update_host_runtime(
     data_dir: &Path,
     shell_environment: crate::ShellEnvironment,

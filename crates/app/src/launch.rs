@@ -8,6 +8,8 @@ use std::{
 #[derive(Clone)]
 pub struct AppLaunch {
     pub data_dir: Option<PathBuf>,
+    #[cfg(windows)]
+    pub install_managed: bool,
     pub shell_path: Option<PathBuf>,
     pub inherited_shell_environment: Vec<(OsString, OsString)>,
 }
@@ -16,12 +18,21 @@ impl AppLaunch {
     pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Self, String> {
         let mut args = args.into_iter();
         let mut data_dir = None;
+        #[cfg(windows)]
+        let mut install_managed = false;
 
         while let Some(argument) = args.next() {
             let argument = argument
                 .into_string()
                 .map_err(|_| "Command-line options must be valid UTF-8".to_owned())?;
             match argument.as_str() {
+                #[cfg(windows)]
+                "--install-managed" => {
+                    if install_managed {
+                        return Err("--install-managed may be specified only once".to_owned());
+                    }
+                    install_managed = true;
+                }
                 "--data-dir" => {
                     if data_dir.is_some() {
                         return Err("--data-dir may be specified only once".to_owned());
@@ -43,6 +54,8 @@ impl AppLaunch {
         }
         Ok(Self {
             data_dir,
+            #[cfg(windows)]
+            install_managed,
             shell_path: None,
             inherited_shell_environment: Vec::new(),
         })
@@ -133,7 +146,11 @@ fn resolve_path(path: &Path) -> Result<PathBuf, String> {
 }
 
 pub fn usage() -> &'static str {
-    "Usage: hull [--data-dir PATH]"
+    if cfg!(windows) {
+        "Usage: hull-app [--data-dir PATH] [--install-managed]"
+    } else {
+        "Usage: hull [--data-dir PATH]"
+    }
 }
 
 #[cfg(test)]

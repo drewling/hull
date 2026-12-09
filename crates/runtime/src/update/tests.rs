@@ -28,11 +28,17 @@ fn windows_release(tag: &str, prerelease: bool) -> Release {
     let name = UpdatePlatform::WindowsX64.archive_name(tag);
     release.assets[0].browser_download_url = format!("{DOWNLOAD_PREFIX}{tag}/{name}");
     release.assets[0].name = name;
+    for name in [WINDOWS_MANIFEST, WINDOWS_SIGNATURE] {
+        release.assets.push(ReleaseAsset {
+            name: name.to_owned(),
+            browser_download_url: format!("{DOWNLOAD_PREFIX}{tag}/{name}"),
+        });
+    }
     release
 }
 
 #[test]
-fn windows_chooses_only_the_matching_release_archive_and_checksum() {
+fn windows_chooses_only_matching_archive_checksum_and_signature_assets() {
     let unrelated = release("v0.2.0", false);
     let mut wrong_tag_asset = windows_release("v0.1.1", false);
     wrong_tag_asset.assets[0].browser_download_url =
@@ -42,10 +48,19 @@ fn windows_chooses_only_the_matching_release_archive_and_checksum() {
         name: "SHA256SUMS.txt".into(),
         browser_download_url: format!("{DOWNLOAD_PREFIX}v0.1.2/SHA256SUMS.txt"),
     });
+    let mut no_signature = windows_release("v0.1.4", false);
+    no_signature
+        .assets
+        .retain(|asset| asset.name != WINDOWS_SIGNATURE);
+    let mut wrong_manifest = windows_release("v0.1.5", false);
+    wrong_manifest.assets[2].browser_download_url =
+        format!("{DOWNLOAD_PREFIX}v0.1.0/{WINDOWS_MANIFEST}");
     let releases = vec![
         unrelated,
         wrong_tag_asset,
         duplicate,
+        no_signature,
+        wrong_manifest,
         windows_release("v0.1.3-alpha.1", true),
         windows_release("v0.1.0", false),
     ];
@@ -112,7 +127,9 @@ async fn windows_release_list_accepts_a_matching_asset_and_reports_invalid_respo
         "body": "- Windows fixture",
         "assets": [
             {"name": name, "browser_download_url": format!("{DOWNLOAD_PREFIX}{tag}/{name}")},
-            {"name": "SHA256SUMS.txt", "browser_download_url": format!("{DOWNLOAD_PREFIX}{tag}/SHA256SUMS.txt")}
+            {"name": "SHA256SUMS.txt", "browser_download_url": format!("{DOWNLOAD_PREFIX}{tag}/SHA256SUMS.txt")},
+            {"name": WINDOWS_MANIFEST, "browser_download_url": format!("{DOWNLOAD_PREFIX}{tag}/{WINDOWS_MANIFEST}")},
+            {"name": WINDOWS_SIGNATURE, "browser_download_url": format!("{DOWNLOAD_PREFIX}{tag}/{WINDOWS_SIGNATURE}")}
         ]
     }]).to_string()).await.unwrap().unwrap();
     assert_eq!(update.version, tag);
@@ -325,3 +342,6 @@ fn an_app_translocated_by_macos_cannot_update_itself() {
         Path::new("/Applications/Hull.app")
     );
 }
+
+#[cfg(windows)]
+mod windows;

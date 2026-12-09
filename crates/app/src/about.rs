@@ -221,6 +221,7 @@ impl AboutWindow {
         #[cfg(all(windows, feature = "offscreen-capture"))]
         let button = if crate::updater::windows_fixture_enabled()
             || crate::updater::about_reference_phase().is_some()
+            || std::env::var_os("HULL_WINDOWS_MANAGED_TEST_BASE").is_some()
         {
             div()
                 .child(button)

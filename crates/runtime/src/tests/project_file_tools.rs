@@ -160,9 +160,9 @@ async fn guarded_edit_write_rechecks_a_foreign_claim_under_the_mutation_lock() {
     let result = runtime
         .write_project_file(
             target,
+            writer,
             Some(ContentHash::sha256(b"alpha\n")),
             Some(Cursor::new(b"beta\n".to_vec())),
-            Some(writer),
             CancellationToken::new(),
         )
         .await;
@@ -211,9 +211,9 @@ async fn guarded_edit_records_save_before_a_new_same_seat_claim_can_be_set() {
     let result = runtime
         .write_project_file(
             target.clone(),
+            owner,
             Some(ContentHash::sha256(b"alpha\n")),
             Some(Cursor::new(b"beta\n".to_vec())),
-            Some(owner),
             tokio_util::sync::CancellationToken::new(),
         )
         .await;
@@ -420,12 +420,7 @@ async fn project_edits_and_patches_chain_after_one_full_read() {
     )
     .await
     .unwrap();
-    let expected = if cfg!(windows) {
-        "ONE\n2\nTHREE\n"
-    } else {
-        "ONE\n2\n3\n"
-    };
-    assert_file_contents(&path, expected);
+    assert_file_contents(&path, "ONE\n2\n3\n");
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 

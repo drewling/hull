@@ -160,6 +160,10 @@ pub(crate) struct PinnedDataRoot {
 }
 
 impl PinnedDataRoot {
+    pub(crate) fn verify_private(&self) -> io::Result<()> {
+        verify_private_directory(&self.directory, &current_user_sid()?)
+    }
+
     pub(crate) fn try_clone_directory(&self) -> io::Result<File> {
         self.directory.try_clone()
     }

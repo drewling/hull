@@ -27,7 +27,7 @@ mod file_replace;
 mod generation_admission;
 mod pending_messages;
 mod persistence;
-#[cfg(all(windows, feature = "update-recovery-test"))]
+#[cfg(windows)]
 pub use persistence::update_recovery;
 mod portable_instruction_update;
 #[cfg(windows)]

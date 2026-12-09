@@ -13,21 +13,133 @@ on:
         description: Space-separated issue numbers shipped in this release, or none
         required: true
         type: string
+      windows:
+        description: Include the signed Windows x64 update archive
+        default: false
+        type: boolean
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  windows:
+    name: Build and sign Windows x64 update package
+    if: inputs.windows && github.repository == 'drewling/hull' && github.ref == 'refs/heads/main'
+    runs-on: windows-2025
+    timeout-minutes: 60
+    outputs:
+      commit: ${{ steps.source.outputs.commit }}
+    steps:
+      - name: Check out release tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify the release source
+        id: source
+        env:
+          HULL_RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          $tag = $env:HULL_RELEASE_TAG
+          if ($tag -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)?$') {
+            throw 'Expected a version tag.'
+          }
+          git merge-base --is-ancestor HEAD origin/main
+          if ($LASTEXITCODE) { throw 'The release tag is not on main.' }
+          if (-not (Select-String -Path CHANGELOG.md -Pattern "^## $([regex]::Escape($tag))(?:\s|$)" -Quiet)) {
+            throw 'The release tag has no changelog section.'
+          }
+          $commit = git rev-parse HEAD
+          if ($LASTEXITCODE) { throw 'Could not resolve the Windows release commit.' }
+          "commit=$commit" >> $env:GITHUB_OUTPUT
+
+      - name: Build desktop and CLI
+        env:
+          HULL_VERSION: ${{ inputs.tag }}
+          HULL_WINDOWS_UPDATE_PUBLIC_KEY: ${{ vars.HULL_WINDOWS_UPDATE_PUBLIC_KEY }}
+          CARGO_INCREMENTAL: '0'
+        run: |
+          if ($env:HULL_WINDOWS_UPDATE_PUBLIC_KEY -notmatch '\A[0-9a-fA-F]{64}\z') {
+            throw 'Windows release builds require the 32-byte hex publisher pin.'
+          }
+          cargo build --locked --release --target x86_64-pc-windows-msvc -p hull-app -p hull-cli
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo build --locked --release --target x86_64-pc-windows-msvc -p hull-runtime --features windows-updater --bin hull-updater
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./target/x86_64-pc-windows-msvc/release/hull.exe --version
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./scripts/windows/prepare-release.ps1 -BinDirectory target/x86_64-pc-windows-msvc/release `
+            -Layout (Join-Path $env:RUNNER_TEMP hull-windows-layout)
+
+      - name: Package and verify the signed manifest
+        env:
+          HULL_RELEASE_TAG: ${{ inputs.tag }}
+          HULL_WINDOWS_UPDATE_SIGNER: ${{ secrets.HULL_WINDOWS_UPDATE_SIGNER }}
+          HULL_WINDOWS_UPDATE_PUBLIC_KEY: ${{ vars.HULL_WINDOWS_UPDATE_PUBLIC_KEY }}
+        run: |
+          if (-not $env:HULL_WINDOWS_UPDATE_SIGNER -or $env:HULL_WINDOWS_UPDATE_PUBLIC_KEY -notmatch '\A[0-9a-fA-F]{64}\z') {
+            throw 'Windows signing requires the publisher PEM secret and its 32-byte hex public pin.'
+          }
+          $key = Join-Path $env:RUNNER_TEMP hull-publisher.pem
+          $pin = Join-Path $env:RUNNER_TEMP hull-publisher.bin
+          $openssl = Join-Path $env:ProgramFiles 'Git/usr/bin/openssl.exe'
+          try {
+            [IO.File]::WriteAllText($key, $env:HULL_WINDOWS_UPDATE_SIGNER)
+            Remove-Item Env:HULL_WINDOWS_UPDATE_SIGNER
+            [IO.File]::WriteAllBytes($pin, [Convert]::FromHexString($env:HULL_WINDOWS_UPDATE_PUBLIC_KEY))
+            python scripts/windows/package-release.py --tag $env:HULL_RELEASE_TAG `
+              --layout (Join-Path $env:RUNNER_TEMP hull-windows-layout) `
+              --output (Join-Path $env:RUNNER_TEMP hull-windows-assets) `
+              --signing-key $key --publisher-key $pin --openssl $openssl
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          } finally {
+            Remove-Item -LiteralPath $key -ErrorAction SilentlyContinue
+          }
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: hull-windows-release-assets
+          path: ${{ runner.temp }}/hull-windows-assets/
+          if-no-files-found: error
+          retention-days: 7
+
   release:
-    name: Build and publish macOS app
+    name: Build macOS and publish release
+    needs: windows
+    if: ${{ !cancelled() && ((!inputs.windows && needs.windows.result == 'skipped') || needs.windows.result == 'success') }}
     runs-on: [self-hosted, macOS, ARM64, hull-integrate]
     timeout-minutes: 90
+    permissions:
+      contents: write
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.inputs.tag }}
+          ref: refs/tags/${{ inputs.tag }}
           fetch-depth: 0
+
+      - name: Download Windows release assets
+        if: inputs.windows
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: hull-windows-release-assets
+          path: ${{ runner.temp }}/hull-windows-assets
+
+      - name: Verify Windows release assets
+        if: inputs.windows
+        env:
+          WINDOWS_COMMIT: ${{ needs.windows.outputs.commit }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$WINDOWS_COMMIT"
+          cd "$RUNNER_TEMP/hull-windows-assets"
+          test -s "Hull-$TAG-windows-x64.zip"
+          test -s windows-release.json
+          test -s windows-release.sig
+          shasum -a 256 -c SHA256SUMS.txt
 
       - name: Add cargo and homebrew to PATH
         run: echo "$HOME/.cargo/bin:/opt/homebrew/bin" >> "$GITHUB_PATH"
@@ -90,6 +202,7 @@ jobs:
       - name: Write release notes
         env:
           TAG: ${{ github.event.inputs.tag }}
+          INCLUDE_WINDOWS: ${{ inputs.windows }}
         run: |
           set -euo pipefail
           git merge-base --is-ancestor "$TAG" origin/main || { echo "$TAG is not on main." >&2; exit 1; }
@@ -102,6 +215,9 @@ jobs:
           [ -n "$current_schema" ] || { echo "Could not read CURRENT_SCHEMA_VERSION." >&2; exit 1; }
           {
             printf 'Apple Silicon, macOS 26 or later. Signed with an Apple Development identity and not notarized: read [Using Hull](https://github.com/%s/blob/%s/docs/usage.md#download-and-start) before opening it.\n\n' "$GITHUB_REPOSITORY" "$TAG"
+            if [[ "$INCLUDE_WINDOWS" == true ]]; then
+              printf 'Windows x64 preview. Tested on Windows 11 25H2 (build 26200). Read the [Windows download notes](https://github.com/%s/blob/%s/docs/windows-download.md) before opening.\n\n' "$GITHUB_REPOSITORY" "$TAG"
+            fi
             # Alpha has no migrations: a changed schema moves the old database aside on first launch.
             if [ -n "$previous" ] && [ "$(schema "$previous")" != "$current_schema" ]; then
               printf '> [!IMPORTANT]\n> This release changes how Hull stores data. On first launch Hull saves your existing data as a backup and starts with a fresh database.\n\n'
@@ -117,15 +233,22 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.inputs.tag }}
+          INCLUDE_WINDOWS: ${{ inputs.windows }}
         run: |
           set -euo pipefail
           archive="Hull-$TAG-macos-arm64.zip"
           (cd "$RUNNER_TEMP" && shasum -a 256 "$archive" > SHA256SUMS.txt)
+          assets=("$RUNNER_TEMP/$archive" "$RUNNER_TEMP/SHA256SUMS.txt")
+          if [[ "$INCLUDE_WINDOWS" == true ]]; then
+            windows="$RUNNER_TEMP/hull-windows-assets"
+            cat "$windows/SHA256SUMS.txt" >> "$RUNNER_TEMP/SHA256SUMS.txt"
+            assets+=("$windows/Hull-$TAG-windows-x64.zip" "$windows/windows-release.json" "$windows/windows-release.sig")
+          fi
           release_flags=(--verify-tag)
           if [[ "$TAG" == *-* ]]; then
             release_flags+=(--prerelease)
           fi
-          gh release create "$TAG" "$RUNNER_TEMP/$archive" "$RUNNER_TEMP/SHA256SUMS.txt" \
+          gh release create "$TAG" "${assets[@]}" \
             --title "Hull $TAG" --notes-file "$RUNNER_TEMP/notes.md" "${release_flags[@]}"
 
   close-issues:
