@@ -460,7 +460,7 @@ impl Sidebar {
             .flex()
             .flex_col()
             .gap(px(spacing::XXS))
-            .pb(px(nav::lerp(spacing::XS, spacing::ICON_GAP, progress)))
+            .pb(px(nav::lerp(spacing::XS, spacing::SM, progress)))
             .child(rows::away_row(props.away, morph, &handles.away, &weak, cx))
             .children(rows::briefing_row(
                 props.away.briefing,
