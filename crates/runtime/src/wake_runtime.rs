@@ -4,6 +4,7 @@ use super::{
     WakeStopReason, wake_scan::decide_wake_retry, workflows,
 };
 use crate::runtime_error::RuntimeStoreFailure;
+use crate::tools::messaging::FinalAnswer;
 use hull_core::TaskState;
 use hull_core::{ContentBlock, Message, MessageId, Role};
 use tokio_util::task::task_tracker::TaskTrackerToken;
@@ -366,6 +367,7 @@ impl Runtime {
                 store.work_snapshot(project, task, workflows::WORK_SNAPSHOT_LIMIT)
             })
             .await;
+        let mut request_text = None;
         let (scope, pin) = match work_snapshot {
             Ok(snapshot) => {
                 if snapshot.owner != seat || snapshot.state != TaskState::Pending {
@@ -384,6 +386,7 @@ impl Runtime {
                         },
                     ));
                 };
+                request_text = snapshot.outcome;
                 (snapshot.scope, pin)
             }
             Err(RuntimeError::Store(RuntimeStoreFailure(StoreError::Work(
@@ -445,8 +448,23 @@ impl Runtime {
             apply_continuation_context(&mut messages, context);
         }
 
+        // The requester is remembered across the Inbox pause, so the resumed run answers it.
+        let requester = self
+            .store_call(move |store| store.task_requester(task))
+            .await?;
+        let run = RunId::new();
+        let reply = requester
+            .zip(request_text)
+            .map(|(to, request)| FinalAnswer {
+                run,
+                project,
+                task,
+                seat,
+                to,
+                request,
+            });
         let request = crate::generation_payload::GenerateInnerInput {
-            run: RunId::new(),
+            run,
             work: Some((scope, task)),
             owner: seat,
             route_id: Some(selected_route_id),
@@ -462,7 +480,7 @@ impl Runtime {
             submission_receipt: None,
             provisional_events: None,
         };
-        self.generate_wake_dispatch(request, wake_id, wait_for_completion, operation)
+        self.generate_wake_dispatch(request, wake_id, wait_for_completion, operation, reply)
             .await
     }
 
@@ -472,10 +490,14 @@ impl Runtime {
         wake: WakeId,
         wait_for_completion: bool,
         operation: TaskTrackerToken,
+        reply: Option<FinalAnswer>,
     ) -> Result<WakeDispatchExecution, RuntimeError> {
         if wait_for_completion {
             let _operation = operation;
             self.generate_operation(request).await?;
+            if let Some(reply) = reply {
+                self.send_final_answer(reply).await;
+            }
             return Ok(WakeDispatchExecution::Finished(
                 WakeDispatchOutcome::Dispatched { wake },
             ));
@@ -488,6 +510,9 @@ impl Runtime {
         drop(tokio::spawn(async move {
             let _operation = operation;
             let result = runtime.generate_operation(request).await;
+            if let (Ok(()), Some(reply)) = (&result, reply) {
+                runtime.send_final_answer(reply).await;
+            }
             drop(completion_sender.send(result));
         }));
         let admitted = crate::confirm_run_admission(admitted, &mut completion)
@@ -675,7 +700,7 @@ impl Runtime {
             (route, registry),
             Some((hull_core::Scope::of_project(project), task)),
         )?;
-        self.generate_wake_dispatch(request, wake, wait_for_completion, operation)
+        self.generate_wake_dispatch(request, wake, wait_for_completion, operation, None)
             .await
     }
 
@@ -719,7 +744,7 @@ impl Runtime {
             Err(reason) => return Ok(WakeDispatchExecution::Finished(unavailable(reason))),
         };
         let request = chat_generation_input(input, (route, registry), None)?;
-        self.generate_wake_dispatch(request, wake, wait_for_completion, operation)
+        self.generate_wake_dispatch(request, wake, wait_for_completion, operation, None)
             .await
     }
 
