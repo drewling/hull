@@ -1,18 +1,27 @@
 //! A project capability pins the directory used by descriptor-relative operations.
 use crate::{Runtime, RuntimeError};
-use hull_core::{ProjectId, ProjectRelativePath};
+use hull_core::ProjectId;
+#[cfg(unix)]
+use hull_core::ProjectRelativePath;
 use std::{
     collections::HashMap,
-    ffi::CString,
     fs::File,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+#[cfg(unix)]
+use std::{
+    ffi::CString,
     io,
     os::{
         fd::{AsRawFd, FromRawFd},
         unix::{ffi::OsStrExt, fs::MetadataExt},
     },
-    path::{Component, Path, PathBuf},
-    sync::Arc,
+    path::Component,
 };
+
+#[cfg(windows)]
+pub(super) mod windows;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RootHealth {
@@ -49,6 +58,7 @@ pub(crate) struct BoundProjectRoot {
 }
 
 impl BoundProjectRoot {
+    #[cfg(unix)]
     pub(crate) fn open(path: PathBuf) -> Result<Self, RuntimeError> {
         hull_store::validate_project_root(&path).map_err(|_| RuntimeError::ProjectRootChanged)?;
         let mut directory = File::open("/").map_err(|_| RuntimeError::ProjectRootChanged)?;
@@ -75,6 +85,7 @@ impl BoundProjectRoot {
         &self.path
     }
 
+    #[cfg(unix)]
     pub(crate) fn verify_current(&self) -> Result<(), RuntimeError> {
         let current = Self::open(self.path.clone())?;
         let expected = self
@@ -95,6 +106,7 @@ impl BoundProjectRoot {
         &self.directory
     }
 
+    #[cfg(unix)]
     pub(crate) fn open_parent(
         &self,
         path: &ProjectRelativePath,
@@ -113,6 +125,7 @@ impl BoundProjectRoot {
     }
 }
 
+#[cfg(unix)]
 fn open_directory(parent: &File, name: &CString, create: bool) -> io::Result<File> {
     let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
     // SAFETY: parent owns an open descriptor and name is NUL terminated.

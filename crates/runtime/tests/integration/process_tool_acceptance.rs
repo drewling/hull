@@ -45,8 +45,10 @@ struct ProviderGate {
     release: tokio::sync::Notify,
 }
 
+#[cfg(unix)]
 struct DetachedChildCleanup(std::path::PathBuf);
 
+#[cfg(unix)]
 impl Drop for DetachedChildCleanup {
     fn drop(&mut self) {
         let Ok(pid) = fs::read_to_string(&self.0) else {
@@ -59,6 +61,7 @@ impl Drop for DetachedChildCleanup {
     }
 }
 
+#[cfg(unix)]
 fn process_is_alive(pid: u32) -> bool {
     std::process::Command::new("/bin/kill")
         .args(["-0", &pid.to_string()])
@@ -67,13 +70,77 @@ fn process_is_alive(pid: u32) -> bool {
         .is_ok_and(|status| status.success())
 }
 
-async fn wait_for_process_exit(pid: u32) {
+#[cfg(unix)]
+type ObservedProcess = u32;
+#[cfg(windows)]
+type ObservedProcess = std::os::windows::io::OwnedHandle;
+
+fn observe_process(marker: &std::path::Path) -> ObservedProcess {
+    let pid: u32 = fs::read_to_string(marker).unwrap().trim().parse().unwrap();
+    assert!(pid > 1, "fixture must report its process ID");
+    #[cfg(unix)]
+    {
+        pid
+    }
+    #[cfg(windows)]
+    {
+        crate::open_fixture_process(pid)
+    }
+}
+
+async fn wait_for_process_exit(process: ObservedProcess) {
     crate::eventually(
-        Duration::from_secs(30),
-        "process-group cancellation must terminate the same-group grandchild",
-        || !process_is_alive(pid),
+        Duration::from_secs(10),
+        "bounded process cleanup must terminate the fixture",
+        || {
+            #[cfg(unix)]
+            {
+                !process_is_alive(process)
+            }
+            #[cfg(windows)]
+            {
+                crate::fixture_process_has_exited(&process)
+            }
+        },
     )
     .await;
+}
+
+#[cfg(windows)]
+fn fixture_command(action: &str, arguments: &[String]) -> (std::path::PathBuf, Vec<String>) {
+    let args = [
+        "--ignored",
+        "--exact",
+        "process_tool_acceptance::windows_fixture",
+        "--nocapture",
+        "--",
+        action,
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .chain(arguments.iter().cloned())
+    .collect();
+    (std::env::current_exe().unwrap(), args)
+}
+
+#[cfg(windows)]
+#[tokio::test]
+#[ignore = "launched by the bounded-process acceptance scenarios"]
+async fn windows_fixture() {
+    use std::io::{Read, Write};
+
+    let mut args = std::env::args_os().skip_while(|arg| arg != "--").skip(1);
+    match args.next().as_deref().and_then(std::ffi::OsStr::to_str) {
+        Some("profile") => print!("{}", std::env::var("USERPROFILE").unwrap()),
+        Some("echo") => {
+            let mut input = Vec::new();
+            std::io::stdin().read_to_end(&mut input).unwrap();
+            std::io::stdout().write_all(&input).unwrap();
+        }
+        Some("mark") => fs::write(args.next().unwrap(), b"fixture launched").unwrap(),
+        Some("wait") => tokio::time::sleep(Duration::from_secs(20)).await,
+        _ => panic!("unknown fixture action"),
+    }
 }
 
 impl ProviderGate {
@@ -207,15 +274,7 @@ async fn harness(
             adapter: provider.clone(),
         }],
         vec![registration],
-        Some(
-            hull_runtime::capture_login_shell_environment(
-                std::path::Path::new("/bin/sh"),
-                vec![("HOME".into(), root.path().as_os_str().to_owned())],
-                tokio_util::sync::CancellationToken::new(),
-            )
-            .await
-            .unwrap(),
-        ),
+        Some(crate::fixture_shell_environment(root.path()).await),
     )
     .await
     .unwrap();
@@ -225,7 +284,7 @@ async fn harness(
         .create_project(
             project,
             "process acceptance project".into(),
-            std::env::temp_dir(),
+            root.path().join("project"),
         )
         .await
         .unwrap();
@@ -331,8 +390,12 @@ async fn child_process_checkpoint_waits_for_parent_cancel() {
     let readiness = args
         .get(2)
         .expect("parent must pass a readiness address after --");
-    let mut grandchild = std::process::Command::new("/bin/sleep")
-        .arg("30")
+    #[cfg(unix)]
+    let (executable, args) = (std::path::PathBuf::from("/bin/sleep"), vec!["30".into()]);
+    #[cfg(windows)]
+    let (executable, args) = fixture_command("wait", &[]);
+    let mut grandchild = std::process::Command::new(executable)
+        .args(args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())

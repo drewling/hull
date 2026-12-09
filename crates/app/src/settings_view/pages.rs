@@ -196,6 +196,7 @@ impl SettingsView {
         &mut self,
         width: f32,
         compact: bool,
+        material_enabled: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = cx.hull_theme();
@@ -225,7 +226,7 @@ impl SettingsView {
             .flex_col()
             .gap(px(gap))
             .pt(px(top))
-            .bg(if theme.dark && crate::sidebar_material_enabled() {
+            .bg(if theme.dark && material_enabled {
                 theme
                     .surface
                     .opacity(crate::theme::SIDEBAR_MATERIAL_OPACITY)

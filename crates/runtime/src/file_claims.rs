@@ -41,6 +41,12 @@ impl Runtime {
         (seat, run): (SeatId, RunId),
         claim: bool,
     ) -> Result<(), SeatId> {
+        #[cfg(windows)]
+        let _mutation = self
+            .inner
+            .project_mutation_lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         self.with_claims(|claims| match claims.held.get(identity) {
             Some((holder, _)) if *holder != seat => Err(*holder),
             _ => {
@@ -99,13 +105,20 @@ impl Runtime {
         identity: &ProjectMutationEntryIdentity,
         seat: SeatId,
     ) -> Option<String> {
-        let holder =
-            self.with_claims(|claims| claims.held.get(identity).map(|(holder, _)| *holder));
-        let holder = holder.filter(|holder| *holder != seat)?;
+        let holder = self.other_file_claim_holder(identity, seat)?;
         Some(format!(
             "{} is editing this file",
             self.seat_display_name(holder).await
         ))
+    }
+
+    pub(crate) fn other_file_claim_holder(
+        &self,
+        identity: &ProjectMutationEntryIdentity,
+        seat: SeatId,
+    ) -> Option<SeatId> {
+        self.with_claims(|claims| claims.held.get(identity).map(|(holder, _)| *holder))
+            .filter(|holder| *holder != seat)
     }
 
     /// Adds who is editing the file, or who saved the version just read, to a successful read.
@@ -160,7 +173,7 @@ impl Runtime {
         ToolOutcome::Success { content }
     }
 
-    async fn seat_display_name(&self, seat: SeatId) -> String {
+    pub(crate) async fn seat_display_name(&self, seat: SeatId) -> String {
         self.store_call(move |store| store.seat_label(seat))
             .await
             .ok()

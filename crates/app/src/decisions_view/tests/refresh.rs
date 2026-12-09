@@ -1,6 +1,59 @@
 use super::*;
 
 #[gpui::test]
+async fn linked_question_opens_its_matching_tab_in_wide_and_compact_inbox(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::runtime_data::test_support;
+    use hull_runtime::ShutdownMode;
+
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+    let (_root, runtime, executor, data) = test_support::routed_question_runtime_fixture();
+    let project = data.project();
+    let waiting = test_support::ask_routed_question(&data).answer.decision;
+    let answer = test_support::ask_routed_question(&data);
+    let answered = answer.answer.decision;
+    executor.block_on(data.answer_decision(answer)).unwrap();
+
+    for width in [1280., 820.] {
+        let view_data = data.clone();
+        let (view, window) = cx.add_window_view(move |window, cx| {
+            DecisionsView::new(&view_data, DecisionInboxFilter::WaitingOnYou, window, cx)
+        });
+        window.simulate_resize(gpui::size(gpui::px(width), gpui::px(800.)));
+        window
+            .condition(&view, |view, _| has_row(view, waiting))
+            .await;
+
+        for (tab, decision, opposite) in [
+            (InboxTab::Answered, answered, waiting),
+            (InboxTab::NeedsYou, waiting, answered),
+        ] {
+            window.update(|window, cx| {
+                view.update(cx, |view, cx| {
+                    view.focus(window, cx);
+                    view.open_decision(Some(project), decision, window, cx);
+                });
+            });
+            window
+                .condition(&view, |view, _| {
+                    view.state.filter == tab
+                        && view.detail_visible
+                        && selected_is(view, decision)
+                        && has_row(view, decision)
+                        && !has_row(view, opposite)
+                })
+                .await;
+        }
+    }
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 async fn answered_history_keeps_retry_when_answer_record_cannot_be_read(
     test_cx: &mut gpui::TestAppContext,
 ) {
@@ -306,7 +359,7 @@ fn switching_questions_keeps_their_drafts_and_cancels_recording(
             view.editor.read(cx).focus_handle(cx).focus(window, cx)
         });
     });
-    window.simulate_keystrokes("cmd-a");
+    window.simulate_keystrokes("secondary-a");
     window.simulate_input("Second answer edited");
     window.update(|window, cx| {
         view.update(cx, |view, cx| {

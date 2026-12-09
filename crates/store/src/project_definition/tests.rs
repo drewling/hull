@@ -439,12 +439,10 @@ fn imported_ids_colliding_with_another_project_are_rejected_atomically() {
     let (root, store) = open_store();
     let existing_project = ProjectId::new();
     let colliding_seat = SeatId::new();
+    let existing_root = root.path().join("existing-project");
+    std::fs::create_dir(&existing_root).unwrap();
     store
-        .create_project(
-            existing_project,
-            "Existing",
-            std::path::Path::new("/project"),
-        )
+        .create_project(existing_project, "Existing", &existing_root)
         .expect("create unrelated project");
     store
         .create_seat(existing_project, colliding_seat, "Existing seat", "worker")

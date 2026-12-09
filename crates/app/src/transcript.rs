@@ -101,6 +101,8 @@ pub(crate) struct TranscriptView {
     find: Option<find::FindState>,
     /// The handoff prompt to scroll to once its page loads.
     pending_reveal: Option<TaskId>,
+    pending_notice: Option<(String, i64)>,
+    pending_notice_task: Option<Task<()>>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -391,6 +393,10 @@ enum TranscriptMessageKey {
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 enum TranscriptCopyTarget {
     Message(TranscriptMessageKey),
+    ToolResult {
+        message: TranscriptMessageKey,
+        call: ToolCallId,
+    },
     Code {
         message: TranscriptMessageKey,
         index: usize,
@@ -415,7 +421,9 @@ impl TranscriptMessageKey {
 impl TranscriptCopyTarget {
     fn run(self) -> RunId {
         match self {
-            Self::Message(message) | Self::Code { message, .. } => message.run(),
+            Self::Message(message) | Self::ToolResult { message, .. } | Self::Code { message, .. } => {
+                message.run()
+            }
         }
     }
 }
@@ -557,6 +565,8 @@ impl TranscriptView {
             skill_install_presentation_task: None,
             find: None,
             pending_reveal: None,
+            pending_notice: None,
+            pending_notice_task: None,
         };
         cx.observe_window_activation(window, |view, window, _| {
             view.sync_skill_install_presenter(window);
@@ -590,6 +600,7 @@ impl TranscriptView {
             });
         });
         view.load_history(cx);
+        view.refresh_pending_notice(cx);
         view
     }
 
@@ -603,7 +614,12 @@ impl TranscriptView {
     ) {
         let selection_matches = selection_matches(target, seat, data.hull_seat_id());
         let run = seat.filter(|_| selection_matches).and_then(current_run);
-        if selection_matches && self.target == target && self.run == run {
+        let host_changed = !self.data.same_host(&data);
+        if !selection_matches || self.target != target || host_changed {
+            self.pending_notice = None;
+            self.pending_notice_task = None;
+        }
+        if selection_matches && self.target == target && self.run == run && !host_changed {
             self.data = data;
             self.seat_name = seat_name;
             return;
@@ -620,6 +636,27 @@ impl TranscriptView {
         self.error =
             (!selection_matches).then_some("Selected seat data does not match this transcript.");
         self.reset_history(cx);
+        self.refresh_pending_notice(cx);
+    }
+
+    pub(crate) fn refresh_pending_notice(&mut self, cx: &mut Context<Self>) {
+        if !self.active || !self.history_lookup_allowed {
+            return;
+        }
+        let target = self.target;
+        let data = self.data.clone();
+        self.pending_notice_task = Some(cx.spawn(async move |this, cx| {
+            let notice = data.pending_seat_notice(target).await;
+            let _ = this.update(cx, |this, cx| {
+                this.pending_notice_task = None;
+                if let Ok(notice) = notice
+                    && this.pending_notice != notice
+                {
+                    this.pending_notice = notice;
+                    cx.notify();
+                }
+            });
+        }));
     }
 
     /// Drops what is shown and reloads, so a cleared chat starts empty.

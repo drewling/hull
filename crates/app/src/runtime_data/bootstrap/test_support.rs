@@ -117,24 +117,48 @@ async fn occupy_tracker_slots(
 }
 
 fn controlled_shell() -> std::io::Result<(tempfile::TempDir, std::path::PathBuf)> {
-    use std::os::unix::fs::PermissionsExt;
-
     let directory = tempfile::tempdir()?;
-    let shell = directory.path().join("login-shell");
-    std::fs::write(
-        &shell,
-        b"#!/bin/sh\n[ \"$1\" = -l ] && [ \"$2\" = -c ] || exit 9\nexec /bin/sh -c \"$3\"\n",
-    )?;
-    std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o700))?;
+    #[cfg(windows)]
+    let shell = hull_runtime::startup_shell_inputs().0.ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "Windows startup shell unavailable",
+        )
+    })?;
+    #[cfg(unix)]
+    let shell = {
+        use std::os::unix::fs::PermissionsExt;
+
+        let shell = directory.path().join("login-shell");
+        std::fs::write(
+            &shell,
+            b"#!/bin/sh\n[ \"$1\" = -l ] && [ \"$2\" = -c ] || exit 9\nexec /bin/sh -c \"$3\"\n",
+        )?;
+        std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o700))?;
+        shell
+    };
     Ok((directory, shell))
 }
 
-fn test_environment(root: &std::path::Path) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
+#[cfg(unix)]
+pub(crate) fn test_environment(
+    root: &std::path::Path,
+) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
     vec![
         ("HOME".into(), root.as_os_str().to_owned()),
         ("PATH".into(), "/usr/bin:/bin".into()),
         ("SHELL".into(), "/bin/sh".into()),
     ]
+}
+
+#[cfg(windows)]
+pub(crate) fn test_environment(
+    root: &std::path::Path,
+) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
+    let (_, mut inherited) = hull_runtime::startup_shell_inputs();
+    inherited.retain(|(name, _)| !name.eq_ignore_ascii_case("USERPROFILE"));
+    inherited.push(("USERPROFILE".into(), root.as_os_str().to_owned()));
+    inherited
 }
 
 /// Starts a scratch host using a controlled login shell, without reading the developer's shell.

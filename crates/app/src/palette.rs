@@ -373,8 +373,6 @@ impl Render for CommandPalette {
         }
         let list = self.list.read(cx);
         let delegate = list.delegate();
-        let has_results = delegate.result_at(IndexPath::new(0)).is_some();
-        let no_results = !delegate.query.trim().is_empty() && !has_results;
         let selected = list
             .selected_index()
             .and_then(|path| delegate.result_at(path));
@@ -482,7 +480,7 @@ impl Render for CommandPalette {
                     .map(|notice| rows::notice(notice, cx)),
             )
             .children(recovery_row)
-            .child(rows::footer(no_results, cx));
+            .child(rows::footer(selected, cx));
         div()
             .absolute()
             .top(px(0.0))

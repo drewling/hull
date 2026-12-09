@@ -100,6 +100,7 @@ async fn cli_slash_send_uses_runtime_discovery_and_keeps_the_original_message() 
         .await
         .unwrap();
     assert_eq!(message.content().len(), 2);
+    assert_eq!(message.display_text(), Some("/review inspect logging"));
     assert!(matches!(
         &message.content()[0],
         ContentBlock::Text { text } if text.contains("Review the project request: inspect logging")

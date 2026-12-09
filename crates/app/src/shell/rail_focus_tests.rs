@@ -62,7 +62,7 @@ fn sidebar_props(
             briefing: AwayBriefingState::Hidden,
         },
         command_busy: false,
-        stop_team: crate::sidebar::StopTeamState::Hidden,
+        stopping_projects: Default::default(),
         notice: None,
         switcher_active: false,
     }

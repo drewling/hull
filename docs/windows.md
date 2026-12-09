@@ -1,12 +1,54 @@
-# Native Windows build baseline
+# Native Windows development build
 
-This is an experimental bring-up procedure, not a claim of Windows support.
-The first product milestone is a native Windows x64 desktop window with voice
-disabled. The CLI is only a diagnostic for separating shared Runtime failures from
-desktop failures. Voice, installers, releases and full platform parity are outside
-this milestone.
+The Windows x64 development build includes the native Hull desktop and its
+standalone CLI. Build from an x64 Visual Studio Developer PowerShell with the
+toolchain pinned in `rust-toolchain.toml` and the Windows SDK available.
 
-## Current evidence
+```powershell
+cargo build --locked -p hull-app -p hull-cli
+./target/debug/hull-app.exe --data-dir (Join-Path $PWD '.hull-preview-data')
+```
+
+Use `HULL_DATA_DIR` to point the CLI at the same directory. Without an override,
+both use `%LOCALAPPDATA%\Hull`. While Hull is open, `hull status`, `hull projects`
+and `hull -p` use an owner-only Windows named pipe to the app. Closing a client
+during `hull -p` cancels that run. The standalone `hull run` command needs the
+desktop closed or a different data directory.
+
+This Windows build upgrades Hull schema 99 to 100 in place. Its migration
+preserves existing project data, runs, and transcripts, and leaves historical
+requester seats unknown. If that migration fails, Hull reports the failure and
+keeps the prior schema. Other unsupported versions retain the upstream alpha
+backup and fresh-database behavior.
+
+The default desktop build includes local dictation. For a build without voice
+dependencies, use `cargo build --locked -p hull-app --no-default-features`.
+
+Windows project commands use the system Windows PowerShell with a filtered
+environment. The project file tool can create files inside registered projects
+using relative paths or replace an existing file when its expected SHA-256
+matches. Replacement preserves the file's owner, group and access rules and
+refuses changed content. Seats can claim existing project files. Windows resolves
+the canonical directory entry so case and short-name aliases do not start a second
+claim. Windows `project.edit` supports whole-file and paged read receipts.
+`project.apply_patch` can add, update and delete project-relative files. It
+requires a matching read for updates and a whole-file read for deletion. If a
+later operation cannot be applied, Hull lists the files it confirmed changed.
+These tools honor claims for existing files. Newly created local data directories
+restrict access to the current Windows user and pass that rule to new files,
+including the database.
+Local keyless providers and MCP stdio and HTTP transports work with a compatible
+configuration. Settings can save provider API keys in a current-user DPAPI
+snapshot with owner-only access. Hull preserves existing credential bytes if it
+cannot read the protected snapshot. Settings can also save and remove MCP
+registrations in a protected local profile. Live subscription sign-in and MCP
+sign-in still need qualification.
+
+Settings > Appearance offers **Keep PC awake while seats work**. When enabled,
+Hull requests that Windows avoid idle system sleep while seats work on AC power.
+The setting is off by default and permits the display to sleep.
+
+## Historical baseline
 
 The initial source inspection used main at
 `04864018599b5a1b4288aa11d2664743f14605b7` on 2026-12-07.

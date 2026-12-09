@@ -926,22 +926,37 @@ impl RuntimeTool for FileClaimTool {
                 .unwrap_or_default()
                 .to_owned();
             let release = call.arguments()["release"].as_bool().unwrap_or(false);
-            let target = tokio::task::spawn_blocking(move || {
-                crate::project_file_write::resolve_project_mutation_target(&root, &path, false)
+            let holder = (context.run.owner, context.run.run);
+            let runtime = context.runtime.clone();
+            #[cfg(windows)]
+            let bound = context.runtime.bound_project_root(self.project).await.ok();
+            let result = tokio::task::spawn_blocking(move || {
+                #[cfg(windows)]
+                let target = bound
+                    .filter(|bound| bound.path() == root)
+                    .and_then(|bound| {
+                        crate::project_file_write::resolve_bound_project_mutation_target(
+                            &bound, &path,
+                        )
+                        .ok()
+                    });
+                #[cfg(not(windows))]
+                let target =
+                    crate::project_file_write::resolve_project_mutation_target(&root, &path, false)
+                        .ok();
+                target.map(|target| {
+                    let claimed = runtime.set_file_claim(&target.identity, holder, !release);
+                    (target, claimed)
+                })
             })
             .await
             .map_err(|_| ToolFailure)?;
-            let Ok(target) = target else {
+            let Some((target, claimed)) = result else {
                 return Ok(tool_error(
                     "invalid_path",
                     "file path could not be resolved",
                 ));
             };
-            let claimed = context.runtime.set_file_claim(
-                &target.identity,
-                (context.run.owner, context.run.run),
-                !release,
-            );
             Ok(match claimed {
                 Ok(()) if release => tool_success(format!("released {}", target.display_path)),
                 Ok(()) => tool_success(format!("you are editing {}", target.display_path)),
@@ -1484,6 +1499,13 @@ impl ToolRegistration {
     /// argument restrictions of [`Self::bounded_process`].
     #[must_use]
     pub fn project_shell(project: ProjectId) -> Self {
+        #[cfg(windows)]
+        let command = serde_json::json!({
+            "type": "string",
+            "description": "Windows PowerShell command. Use PowerShell syntax for paths, quoting, and pipelines."
+        });
+        #[cfg(unix)]
+        let command = serde_json::json!({"type": "string"});
         let schema = schema(
             "shell",
             serde_json::json!({
@@ -1495,7 +1517,7 @@ impl ToolRegistration {
                         "enum": ["run", "start", "read", "cancel"],
                         "description": "run waits for completion and returns an output page; start returns a task_id immediately and may report queued. If has_more is true, use read with the task_id and after_offset set to next_offset. Use read or cancel within the same run. Output uses temporary disk space and remains available only until that run ends, unless the command was started with wake_on_exit; storage errors mean output is incomplete and the command is not retried."
                     },
-                    "command": {"type": "string"},
+                    "command": command,
                     "wake_on_exit": {
                         "type": "boolean",
                         "description": "With start only: keep the command running after this run ends and, when it exits, deliver its task_id and exit status to you once as a new message, starting a turn if you are idle. Output stays readable with read for an hour. Stopping the command with cancel cancels the wake. Use it to end your turn instead of polling a long build."

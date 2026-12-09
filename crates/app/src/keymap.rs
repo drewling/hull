@@ -541,9 +541,20 @@ pub(crate) fn display_state_chord(id: ActionId, state: &KeymapState) -> Option<S
     format_chord(state.chord(id)?)
 }
 
-/// Parses a stored chord such as `cmd-k`; GPUI's `Keystroke::parse` now only takes `'static` text.
+/// Parses a stored chord with the native meaning of `secondary`.
 pub(crate) fn parse_chord(chord: &str) -> Result<Keystroke, gpui::InvalidKeystrokeError> {
-    Keystroke::parse_with_os(chord, OperatingSystem::Mac)
+    #[cfg(windows)]
+    let operating_system = OperatingSystem::Windows;
+    #[cfg(not(windows))]
+    let operating_system = OperatingSystem::Mac;
+    Keystroke::parse_with_os(chord, operating_system)
+}
+
+pub(crate) fn has_secondary_modifier(modifiers: gpui::Modifiers) -> bool {
+    #[cfg(windows)]
+    return modifiers.control;
+    #[cfg(not(windows))]
+    return modifiers.platform;
 }
 
 pub(crate) fn format_chord(chord: &str) -> Option<String> {

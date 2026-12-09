@@ -1,5 +1,5 @@
 use super::{
-    ToolFileCardDetails, ToolResult, div, is_failure_or_denied, px, tool_call_status,
+    ToolFileCardDetails, ToolResult, div, is_failure_or_denied, px, shell::ShellStatus, tool_call_status,
     visible_tool_call_title,
 };
 use crate::theme::ActiveHullTheme as _;
@@ -133,11 +133,14 @@ pub(super) fn render_tool_call_row(
     name: &str,
     file_details: Option<&ToolFileCardDetails>,
     result: Option<&ToolResult>,
+    shell_status: Option<ShellStatus>,
     expanded: bool,
     cx: &gpui::App,
 ) -> gpui::Div {
-    let (_, status_color) = tool_call_status(result, cx);
-    let failed_or_denied = is_failure_or_denied(result);
+    let status_color =
+        shell_status.map_or_else(|| tool_call_status(result, cx).1, |status| status.color(cx));
+    let failed_or_denied =
+        shell_status.map_or_else(|| is_failure_or_denied(result), ShellStatus::is_error);
     let status_icon_size = if failed_or_denied {
         crate::theme::ICON_SIZE_SM
     } else {
@@ -148,8 +151,11 @@ pub(super) fn render_tool_call_row(
     } else {
         cx.hull_theme().text_muted
     };
-    let status_icon = match result {
-        Some(result) => gpui_component::Icon::new(tool_call_status_icon(result))
+    let icon = shell_status
+        .map(ShellStatus::icon)
+        .or_else(|| result.map(tool_call_status_icon));
+    let status_icon = match icon {
+        Some(icon) => gpui_component::Icon::new(icon)
             .size(px(status_icon_size))
             .text_color(status_color)
             .into_any_element(),
@@ -161,7 +167,11 @@ pub(super) fn render_tool_call_row(
         crate::theme::ICON_SIZE,
     )
     .color(cx.hull_theme().text_muted);
-    let title = visible_tool_call_title(name, result);
+    let title = if shell_status.is_some() {
+        name.to_owned()
+    } else {
+        visible_tool_call_title(name, result)
+    };
     div()
         .w_full()
         .flex()

@@ -306,6 +306,17 @@ impl AppShell {
                     _ => {}
                 });
             }
+            #[cfg(all(windows, feature = "voice"))]
+            PaletteResultId::Command(PaletteCommandId::TranscribeAudioFile) => {
+                if let Some(view) = self.active_conversation_view(cx).cloned() {
+                    self.close_palette(window, cx);
+                    view.update(cx, |view, cx| view.transcribe_audio_file(window, cx));
+                } else if let Some(palette) = &self.palette {
+                    palette.update(cx, |palette, cx| {
+                        palette.set_notice("Open a chat first".to_owned(), cx);
+                    });
+                }
+            }
             PaletteResultId::Command(PaletteCommandId::NewWork) => {
                 self.close_palette(window, cx);
                 self.open_lead_chat(window, cx);

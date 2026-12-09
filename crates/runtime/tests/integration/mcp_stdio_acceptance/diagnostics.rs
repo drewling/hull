@@ -6,7 +6,7 @@ async fn host_registry_records_a_collision_with_an_existing_host_tool() {
     let root = tempfile::tempdir().unwrap();
     let start = root.path().join("started");
     let registry = serde_json::json!({"mcpServers": {"fixture": {
-        "command": "python3", "args": [fixture(), "stdio"], "cwd": root.path(),
+        "command": FIXTURE_PYTHON, "args": [fixture(), "stdio"], "cwd": root.path(),
         "env": {"MCP_START_MARKER":start, "MCP_TOOL_NAME":"github_skill_install"}
     }}});
     fs::write(
@@ -38,7 +38,7 @@ async fn hull_and_project_seats_share_one_host_mcp_session() {
         "fixture",
         auth_hash(b"fixture"),
         StdioServer {
-            program: "python3".into(),
+            program: FIXTURE_PYTHON.into(),
             arguments: vec![fixture().into_os_string(), OsString::from("stdio")],
             working_directory: root.path().to_path_buf(),
             environment: vec![
@@ -151,7 +151,7 @@ async fn testing_a_host_server_lists_tools_without_changing_its_status() {
     let root = tempfile::tempdir().unwrap();
     let registry = serde_json::json!({"mcpServers": {
         "fixture": {
-            "command": "python3", "args": [fixture(), "stdio"], "cwd": root.path(),
+            "command": FIXTURE_PYTHON, "args": [fixture(), "stdio"], "cwd": root.path(),
             "enabled": false
         },
         "missing": {"command": "hull-no-such-program", "cwd": root.path()},

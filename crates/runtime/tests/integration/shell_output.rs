@@ -70,6 +70,10 @@ fn tool_call(index: usize, arguments: &Value) -> String {
     )
 }
 
+fn shell_script<'a>(unix: &'a str, windows: &'a str) -> &'a str {
+    if cfg!(windows) { windows } else { unix }
+}
+
 async fn scripted_runtime(
     root: &std::path::Path,
     project: ProjectId,
@@ -78,13 +82,7 @@ async fn scripted_runtime(
     let project_root = root.join("project");
     std::fs::create_dir(&project_root).unwrap();
     let provider_id = ProviderId::from("scripted");
-    let environment = hull_runtime::capture_login_shell_environment(
-        std::path::Path::new("/bin/sh"),
-        vec![("HOME".into(), root.as_os_str().to_owned())],
-        tokio_util::sync::CancellationToken::new(),
-    )
-    .await
-    .unwrap();
+    let environment = crate::fixture_shell_environment(root).await;
     let runtime = Runtime::open_with_tools(
         root,
         vec![Route::new(
@@ -124,7 +122,7 @@ fn shell_access_provider(
                 0 => tool_turn(
                     "shell",
                     "shell",
-                    json!({"project_id":project,"action":"start","command":"printf owner-output"}),
+                    json!({"project_id":project,"action":"start","command":shell_script("printf owner-output", "[Console]::Write('owner-output')")}),
                 ),
                 1 => text_turn("Owner run finished"),
                 2 => {
@@ -264,7 +262,11 @@ fn shell_provider(
             }
             let arguments = if index == 0 {
                 let suffix = if fail { "; exit 2" } else { "" };
-                json!({"project_id":project,"action":action,"command":format!("printf a >> execution-count; printf 'START🦀'; head -c 100000 /dev/zero | tr '\\0' x; printf END{suffix}")})
+                let script = shell_script(
+                    "printf a >> execution-count; printf 'START🦀'; head -c 100000 /dev/zero | tr '\\0' x; printf END",
+                    "[IO.File]::AppendAllText([IO.Path]::Combine([Environment]::CurrentDirectory,'execution-count'),'a'); [Console]::Write('START🦀' + ('x' * 100000) + 'END')",
+                );
+                json!({"project_id":project,"action":action,"command":format!("{script}{suffix}")})
             } else {
                 let result = tool_result(&request).expect("shell result in provider context");
                 if action == "run" && index == 1 {
@@ -299,9 +301,13 @@ fn shell_provider(
                     result["next_offset"].as_u64().unwrap()
                 } else {
                     completed = result["status"] == "completed";
+                    if !completed {
+                        std::thread::sleep(Duration::from_millis(25));
+                    }
                     0
                 };
-                json!({"project_id":project,"action":"read","task_id":task_id,"after_offset":after_offset,"max_bytes":65536})
+                let max_bytes = if completed { 65536 } else { 1 };
+                json!({"project_id":project,"action":"read","task_id":task_id,"after_offset":after_offset,"max_bytes":max_bytes})
             };
             response(&mut socket, &tool_call(index, &arguments));
         }
@@ -309,6 +315,7 @@ fn shell_provider(
     })
 }
 
+#[cfg(unix)]
 const SHELL_OUTPUT_FILE_SIZE_LIMIT: libc::rlimit = libc::rlimit {
     rlim_cur: 1 << 20,
     rlim_max: 1 << 20,
@@ -349,11 +356,15 @@ fn shell_task_id_from(outcome: &hull_core::ToolOutcome) -> String {
 async fn concurrent_foreground_cancellation_reaps_child_without_replay() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
+    let script = shell_script(
+        "printf '%s' $$ > child-pid; printf x >> execution-count; exec /bin/sleep 30",
+        "[IO.File]::WriteAllText((Join-Path $PWD 'child-pid'),[string]$PID); [IO.File]::AppendAllText((Join-Path $PWD 'execution-count'),'x'); Start-Sleep -Seconds 30",
+    );
     let provider = Arc::new(ScriptedProvider::new(vec![
         tool_turn(
             "shell",
             "shell",
-            json!({"project_id":project,"action":"run","command":"printf '%s' $$ > child-pid; printf x >> execution-count; exec /bin/sleep 30"}),
+            json!({"project_id":project,"action":"run","command":script}),
         ),
         text_turn("done"),
     ]));
@@ -373,6 +384,9 @@ async fn concurrent_foreground_cancellation_reaps_child_without_replay() {
         || std::fs::read_to_string(&marker).is_ok_and(|value| value == "x"),
     )
     .await;
+    let pid = std::fs::read_to_string(root.path().join("project/child-pid")).unwrap();
+    #[cfg(windows)]
+    let child = crate::open_fixture_process(pid.trim().parse().unwrap());
     tokio::time::timeout(Duration::from_secs(10), async {
         let (first, second) = tokio::join!(runtime.cancel(run), runtime.cancel(run));
         first.unwrap();
@@ -382,7 +396,9 @@ async fn concurrent_foreground_cancellation_reaps_child_without_replay() {
     .expect("concurrent cancellation must finish");
     assert!(delivery.wait_for_completion().await.is_err());
     assert_eq!(std::fs::read_to_string(marker).unwrap(), "x");
-    let pid = std::fs::read_to_string(root.path().join("project/child-pid")).unwrap();
+    #[cfg(windows)]
+    assert!(crate::fixture_process_has_exited(&child));
+    #[cfg(unix)]
     assert!(
         !std::process::Command::new("/bin/kill")
             .args(["-0", pid.trim()])
@@ -458,6 +474,7 @@ async fn another_project_seat_is_denied_a_live_shell_task_handle() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn shell_output_storage_failure_is_reported_without_replaying_the_command() {
     const CHILD_PROCESS: &str = "HULL_SHELL_OUTPUT_FAILURE_TEST_CHILD";
@@ -557,13 +574,7 @@ async fn shell_output_can_be_reconstructed(action: &'static str, fail: bool) {
         "default_route":"local", "routes":[{"id":"local", "provider_id":"local", "provider":"chat_completions", "endpoint":format!("http://{}/v1", listener.local_addr().unwrap()), "model":"test"}]
     })).unwrap()).unwrap();
     let server = shell_provider(listener, project, other, action, fail);
-    let environment = hull_runtime::capture_login_shell_environment(
-        std::path::Path::new("/bin/sh"),
-        vec![("HOME".into(), root.path().as_os_str().to_owned())],
-        tokio_util::sync::CancellationToken::new(),
-    )
-    .await
-    .unwrap();
+    let environment = crate::fixture_shell_environment(root.path()).await;
     let runtime = hull_runtime::open_project_free_host_runtime(root.path(), environment)
         .await
         .unwrap()
@@ -590,7 +601,16 @@ async fn shell_output_can_be_reconstructed(action: &'static str, fail: bool) {
     let output = server.join().unwrap();
     assert!(output.contains("START🦀"));
     assert!(output.contains("END"));
-    assert_eq!(output.bytes().filter(|byte| *byte == b'x').count(), 100000);
+    assert_eq!(
+        output.bytes().filter(|byte| *byte == b'x').count(),
+        100000,
+        "non-payload output: {:?}",
+        output
+            .chars()
+            .filter(|&character| character != 'x')
+            .take(200)
+            .collect::<String>()
+    );
     assert_eq!(
         std::fs::read_to_string(project_root.join("execution-count")).unwrap(),
         "a"
@@ -625,6 +645,10 @@ async fn idle_seat_wakes_once_with_the_failed_command_output() {
     let (seat, task) = (SeatId::new(), TaskId::new());
     let seen = Arc::new(Mutex::new(Vec::new()));
     let recorded = seen.clone();
+    let script = shell_script(
+        "while [ ! -f go ]; do sleep 0.02; done; echo 'suite failed'; exit 3",
+        "while (!(Test-Path -LiteralPath 'go')) { Start-Sleep -Milliseconds 20 }; [Console]::WriteLine('suite failed'); exit 3",
+    );
     let provider = Arc::new(
         ScriptedProvider::new(Vec::new())
             .with_input_tokens(1)
@@ -632,11 +656,13 @@ async fn idle_seat_wakes_once_with_the_failed_command_output() {
                 0 => tool_turn(
                     "shell",
                     "shell",
-                    json!({"project_id":project,"action":"start","wake_on_exit":true,"command":"while [ ! -f go ]; do sleep 0.02; done; echo 'suite failed'; exit 3"}),
+                    json!({"project_id":project,"action":"start","wake_on_exit":true,"command":script}),
                 ),
                 1 => text_turn("Waiting for the build"),
                 2 => {
-                    let wake = messages.last().map(message_text).unwrap_or_default();
+                    let notice = messages.last().expect("the wake includes its completion notice");
+                    assert_eq!(notice.display_text(), Some("Shell notification · Background command exited with code 3"));
+                    let wake = message_text(notice);
                     let id = wake
                         .split_once("shell command ")
                         .and_then(|(_, rest)| rest.split_whitespace().next())
@@ -702,7 +728,7 @@ async fn stopping_a_waking_command_cancels_its_wake() {
                 0 => tool_turn(
                     "shell",
                     "shell",
-                    json!({"project_id":project,"action":"start","wake_on_exit":true,"command":"exec /bin/sleep 30"}),
+                    json!({"project_id":project,"action":"start","wake_on_exit":true,"command":shell_script("exec /bin/sleep 30", "Start-Sleep -Seconds 30")}),
                 ),
                 1 => {
                     let started = messages.last().map(message_text).unwrap_or_default();

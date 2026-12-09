@@ -1,9 +1,10 @@
 mod row;
+mod shell;
 
 use super::{
     CompactionDivider, ContentBlock, MAX_HOOK_TOOL_RESULT_CHARS, MAX_TOOL_CARD_PATH_CHARS,
     MAX_TOOL_CARD_PREVIEW_CHARS, Message, ToolFileCardDetails, ToolResult, TranscriptMessageKey,
-    TranscriptRenderContext, append_content, bounded_text, div,
+    TranscriptCopyTarget, TranscriptRenderContext, append_content, bounded_text, div,
     inbox_question_result_for_tool_result, px, redact_embedded_urls, render_plain_message_row,
     research_result_from_content, visible_tool_error,
 };
@@ -66,14 +67,19 @@ fn render_tool_call_card(
         .get(&(message_key.run(), call.id()));
     let (tool_name, host_name) = tool_name_display(call.name());
     let file_details = tool_file_card_details(call, result);
-    let status = tool_call_status(result, cx).0;
+    let shell_page = shell::ShellPage::from_result(call, result);
+    let shell_status = shell_page.as_ref().map(|page| page.status);
+    let status = shell_status.map_or_else(|| tool_call_status(result, cx).0, shell::ShellStatus::label);
     let id = format!(
         "transcript-tool-call-{}-{}",
         message_key.suffix(),
         call.id()
     );
     let weak = render_context.weak.clone();
-    let failed_or_denied = is_failure_or_denied(result);
+    let failed_or_denied = shell_status.map_or_else(
+        || is_failure_or_denied(result),
+        shell::ShellStatus::is_error,
+    );
     let display_tool_name = if failed_or_denied && file_details.is_none() {
         sentence_case_tool_name(&tool_name)
     } else {
@@ -86,7 +92,9 @@ fn render_tool_call_card(
     let unavailable = research
         .as_ref()
         .is_some_and(|research| research.summary.ends_with("unavailable"));
-    let name = if let Some(details) = &file_details {
+    let name = if let Some(page) = &shell_page {
+        page.title(call)
+    } else if let Some(details) = &file_details {
         details.title.clone()
     } else if let Some(research) = &research {
         research.summary.clone()
@@ -99,6 +107,7 @@ fn render_tool_call_card(
     };
     let collapsed_success = !expanded
         && !unavailable
+        && shell_status.is_none_or(|status| status == shell::ShellStatus::Completed)
         && matches!(
             result.map(ToolResult::outcome),
             Some(hull_core::ToolOutcome::Success { .. })
@@ -162,13 +171,20 @@ fn render_tool_call_card(
             &name,
             file_details.as_ref(),
             result,
+            shell_status,
             expanded,
             cx,
         )
     };
     let action = if expanded { "Hide" } else { "Show" };
-    let accessible_title = visible_tool_call_title(&name, result);
-    let accessibility_label = if failed_or_denied {
+    let accessible_title = if shell_page.is_some() {
+        name.clone()
+    } else {
+        visible_tool_call_title(&name, result)
+    };
+    let accessibility_label = if failed_or_denied
+        || shell_status.is_some_and(|status| status != shell::ShellStatus::Completed)
+    {
         format!("{action} details for {accessible_title}")
     } else {
         format!("{action} details for {accessible_title}, status {status}")
@@ -218,19 +234,44 @@ fn render_tool_call_card(
                 });
             });
     let button = button
-        .w_full()
+        .flex_1()
         .min_w_0()
         .h(px(crate::theme::LIST_ROW_HEIGHT))
         .px(px(crate::theme::spacing::XS));
+    let copy = result.map(|result| {
+        let target = TranscriptCopyTarget::ToolResult {
+            message: message_key,
+            call: call.id(),
+        };
+        let weak = render_context.weak.clone();
+        crate::components::copy_button(
+            format!("transcript-tool-copy-{}-{}", message_key.suffix(), call.id()),
+            format!("Copy full tool response for {accessible_title}"),
+            tool_result_copy_text(result),
+            render_context.copied_target == Some(target),
+            move |_, cx| {
+                weak.update(cx, |this, cx| this.show_copied(target, cx)).ok();
+            },
+            cx,
+        )
+        .flex_none()
+        .opacity(0.)
+        .group_hover("transcript-tool-card", |style| style.opacity(1.))
+        .focus(|style| style.opacity(1.))
+    });
     // Same inset as message text, so a row's edges line up with the text around it.
     let mut card = div()
+        .group("transcript-tool-card")
         .w_full()
         .min_w_0()
         .px(px(crate::theme::spacing::MD))
         .py(px(crate::theme::spacing::XS))
-        .child(button);
+        .child(div().flex().items_center().child(button).children(copy));
     if disclosure.is_some() {
-        let mut details = tool_result_details_text(result);
+        let mut details = shell_page.as_ref().map_or_else(
+            || tool_result_details_text(result),
+            shell::ShellPage::details,
+        );
         if message_success
             && let Some(text) = call
                 .arguments()
@@ -338,7 +379,7 @@ fn render_tool_result_block(
         .font_weight(gpui::FontWeight::NORMAL)
         .text_color(theme.text);
     if prose {
-        content = content.font_family(".AppleSystemUIFont");
+        content = content.font_family(crate::theme::SYSTEM_UI_FONT);
     } else {
         content = content.font_family(cx.theme().mono_font_family.clone());
     }
@@ -354,15 +395,18 @@ fn render_tool_result_block(
 }
 
 pub(in crate::transcript) fn tool_result_details_text(result: Option<&ToolResult>) -> String {
-    let Some(result) = result else {
-        return String::new();
-    };
-    let details = if let Some(inbox_question) = inbox_question_result_for_tool_result(result) {
+    result.map_or_else(String::new, |result| {
+        clean_tool_output(&tool_result_text(result, true))
+    })
+}
+
+fn tool_result_text(result: &ToolResult, preview: bool) -> String {
+    if preview && let Some(inbox_question) = inbox_question_result_for_tool_result(result) {
         format!("{}\n{}", inbox_question.summary, inbox_question.details)
     } else {
         match result.outcome() {
             hull_core::ToolOutcome::Success { content } => {
-                if let Some(research_result) = research_result_from_content(content) {
+                if preview && let Some(research_result) = research_result_from_content(content) {
                     research_result.copy_text()
                 } else {
                     let mut parts = Vec::new();
@@ -384,19 +428,20 @@ pub(in crate::transcript) fn tool_result_details_text(result: Option<&ToolResult
             hull_core::ToolOutcome::Denied { reason } => format!("Tool denied: {reason}"),
             hull_core::ToolOutcome::Cancelled => "Tool call was cancelled.".to_owned(),
         }
-    };
-    clean_tool_output(&details)
+    }
+}
+
+fn tool_result_copy_text(result: &ToolResult) -> String {
+    sanitize_tool_output(&tool_result_text(result, false))
+}
+
+fn sanitize_tool_output(text: &str) -> String {
+    let clean = text.split('\n').map(super::without_control_and_bidi).collect::<Vec<_>>().join("\n");
+    super::credential_redaction::redact_tool_text(&redact_embedded_urls(&clean))
 }
 
 fn clean_tool_output(text: &str) -> String {
-    let clean = text
-        .split('\n')
-        .map(super::without_control_and_bidi)
-        .collect::<Vec<_>>()
-        .join("\n");
-    let redacted = redact_embedded_urls(&clean);
-    let redacted = super::credential_redaction::redact_tool_text(&redacted);
-    bounded_text(&redacted, MAX_HOOK_TOOL_RESULT_CHARS)
+    bounded_text(&sanitize_tool_output(text), MAX_HOOK_TOOL_RESULT_CHARS)
 }
 
 pub(in crate::transcript) fn decode_provider_tool_name(name: &str) -> Option<String> {

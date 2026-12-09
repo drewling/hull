@@ -1,16 +1,18 @@
-//! In-place updates from GitHub Releases.
+//! Release discovery on macOS and Windows, and in-place updates on macOS.
 //!
-//! Trust model: the archive comes over TLS from this repository's release, must match the
-//! release's `SHA256SUMS.txt`, and must carry a valid signature with the same identifier and
+//! Discovery accepts platform-specific archive and checksum assets from this repository.
+//! On macOS, installation additionally verifies that the archive matches the
+//! release’s `SHA256SUMS.txt` and carries a valid signature with the same identifier and
 //! Team ID as the running bundle. Any failure removes the staged files and leaves the running
 //! app untouched.
 
 use futures_util::StreamExt;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
+#[cfg(target_os = "macos")]
+use std::ffi::CString;
 use std::{
     cmp::Ordering,
-    ffi::CString,
     io::Write,
     path::{Path, PathBuf},
     time::Duration,
@@ -18,6 +20,7 @@ use std::{
 
 const RELEASES_URL: &str = "https://api.github.com/repos/drewling/hull/releases?per_page=10";
 const DOWNLOAD_PREFIX: &str = "https://github.com/drewling/hull/releases/download/";
+const TAG_PREFIX: &str = "https://github.com/drewling/hull/releases/tag/";
 const RELEASE_LIST_BYTE_LIMIT: usize = 1024 * 1024;
 const CHECKSUMS_BYTE_LIMIT: usize = 4096;
 const ARCHIVE_BYTE_LIMIT: u64 = 512 * 1024 * 1024;
@@ -44,6 +47,8 @@ pub enum UpdateError {
     Tool { tool: &'static str, detail: String },
     #[error("Hull is not running from an app bundle, so it cannot update itself")]
     NotInBundle,
+    #[error("automatic Hull updates are unavailable on this platform")]
+    UnsupportedPlatform,
     #[error(
         "Hull is running from a temporary read-only location. Move Hull to Applications and open it again."
     )]
@@ -67,7 +72,7 @@ fn io_error(action: &'static str, path: &Path) -> impl FnOnce(std::io::Error) ->
     }
 }
 
-/// A newer release that can be downloaded and installed.
+/// A newer release with an archive for the running platform.
 #[derive(Clone, Debug)]
 pub struct AvailableUpdate {
     /// Release tag such as `v0.1.0-alpha.6`.
@@ -76,9 +81,87 @@ pub struct AvailableUpdate {
     pub notes: String,
     /// The release warns that Hull starts with a fresh database.
     pub resets_data: bool,
+    platform: UpdatePlatform,
+    release_page: String,
     archive_name: String,
     archive_url: String,
     checksums_url: String,
+}
+
+impl AvailableUpdate {
+    /// Whether this release supports installation and restart from the current app.
+    pub fn can_install_in_place(&self) -> bool {
+        self.platform == UpdatePlatform::MacArm64
+    }
+
+    /// The repository release page containing the archive and checksum.
+    pub fn release_page(&self) -> &str {
+        &self.release_page
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum UpdatePlatform {
+    MacArm64,
+    WindowsX64,
+}
+
+impl UpdatePlatform {
+    fn current() -> Result<Self, UpdateError> {
+        if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+            Ok(Self::MacArm64)
+        } else if cfg!(all(windows, target_arch = "x86_64")) {
+            Ok(Self::WindowsX64)
+        } else {
+            Err(UpdateError::UnsupportedPlatform)
+        }
+    }
+
+    fn archive_name(self, tag: &str) -> String {
+        let platform = match self {
+            Self::MacArm64 => "macos-arm64",
+            Self::WindowsX64 => "windows-x64",
+        };
+        format!("Hull-{tag}-{platform}.zip")
+    }
+}
+
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn windows_update_fixture() -> AvailableUpdate {
+    synthetic_windows_update("v0.1.0-alpha.6", "- Windows fixture release")
+}
+
+#[cfg(all(windows, feature = "test-support"))]
+#[doc(hidden)]
+pub fn windows_handoff_release() -> AvailableUpdate {
+    synthetic_windows_update(
+        "v0.1.0-alpha.11",
+        "- Windows restart and recovery.\n- Preserve the project, instructions, and data.",
+    )
+}
+
+#[cfg(feature = "test-support")]
+fn synthetic_windows_update(tag: &str, notes: &str) -> AvailableUpdate {
+    let platform = UpdatePlatform::WindowsX64;
+    let archive_name = platform.archive_name(tag);
+    let asset = |name: &str| ReleaseAsset {
+        browser_download_url: format!("{DOWNLOAD_PREFIX}{tag}/{name}"),
+        name: name.to_owned(),
+    };
+    select_update(
+        "v0.1.0-alpha.5",
+        vec![Release {
+            tag_name: tag.to_owned(),
+            draft: false,
+            prerelease: true,
+            body: Some(notes.to_owned()),
+            assets: vec![asset(&archive_name), asset("SHA256SUMS.txt")],
+        }],
+        platform,
+    )
+    .unwrap()
+    .unwrap()
 }
 
 #[derive(Deserialize)]
@@ -112,6 +195,12 @@ struct Version {
 impl Version {
     fn parse(tag: &str) -> Option<Self> {
         let text = tag.strip_prefix('v').unwrap_or(tag);
+        if !text
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-'))
+        {
+            return None;
+        }
         let (core, prerelease) = match text.split_once('-') {
             Some((core, pre)) => (core, Some(pre)),
             None => (text, None),
@@ -163,6 +252,7 @@ impl Ord for Version {
 fn select_update(
     current: &str,
     releases: Vec<Release>,
+    platform: UpdatePlatform,
 ) -> Result<Option<AvailableUpdate>, UpdateError> {
     let current = Version::parse(current).ok_or_else(|| UpdateError::InvalidVersion {
         version: current.to_owned(),
@@ -179,14 +269,13 @@ fn select_update(
         {
             continue;
         }
-        let archive_name = format!("Hull-{}-macos-arm64.zip", release.tag_name);
+        let archive_name = platform.archive_name(&release.tag_name);
         let url_of = |name: &str| {
-            release
-                .assets
-                .iter()
-                .find(|asset| asset.name == name)
-                .map(|asset| asset.browser_download_url.clone())
-                .filter(|url| url.starts_with(DOWNLOAD_PREFIX))
+            let expected = format!("{DOWNLOAD_PREFIX}{}/{name}", release.tag_name);
+            let mut matching = release.assets.iter().filter(|asset| asset.name == name);
+            let asset = matching.next()?;
+            (asset.browser_download_url == expected && matching.next().is_none())
+                .then_some(expected)
         };
         let (Some(archive_url), Some(checksums_url)) =
             (url_of(&archive_name), url_of("SHA256SUMS.txt"))
@@ -195,9 +284,11 @@ fn select_update(
         };
         let notes = release.body.unwrap_or_default();
         let update = AvailableUpdate {
+            release_page: format!("{TAG_PREFIX}{}", release.tag_name),
             version: release.tag_name,
             resets_data: notes_reset_data(&notes),
             notes,
+            platform,
             archive_name,
             archive_url,
             checksums_url,
@@ -284,16 +375,25 @@ async fn get_bounded(
 /// # Errors
 /// Returns an error if GitHub is unreachable, answers unexpectedly, or `current` is not a version.
 pub async fn check_for_update(current: &str) -> Result<Option<AvailableUpdate>, UpdateError> {
-    let client = client()?;
+    let platform = UpdatePlatform::current()?;
+    check_release_list(&client()?, RELEASES_URL, current, platform).await
+}
+
+async fn check_release_list(
+    client: &reqwest::Client,
+    releases_url: &str,
+    current: &str,
+    platform: UpdatePlatform,
+) -> Result<Option<AvailableUpdate>, UpdateError> {
     let body = tokio::time::timeout(
         REQUEST_TIMEOUT,
-        get_bounded(&client, RELEASES_URL, RELEASE_LIST_BYTE_LIMIT),
+        get_bounded(client, releases_url, RELEASE_LIST_BYTE_LIMIT),
     )
     .await
     .map_err(|_| UpdateError::Response("the request timed out"))??;
     let releases = serde_json::from_slice(&body)
         .map_err(|_| UpdateError::Response("the release list is not valid"))?;
-    select_update(current, releases)
+    select_update(current, releases, platform)
 }
 
 /// A verified new bundle waiting beside the running one. Dropping it deletes the staged files.
@@ -317,6 +417,9 @@ impl StagedUpdate {
 /// Returns an error if the download, checksum, signature or identity check fails, or Hull is not
 /// running from a writable app bundle. Nothing is left behind and the running app is untouched.
 pub async fn download_update(update: &AvailableUpdate) -> Result<StagedUpdate, UpdateError> {
+    if !cfg!(target_os = "macos") || !update.can_install_in_place() {
+        return Err(UpdateError::UnsupportedPlatform);
+    }
     let bundle = running_bundle()?;
     let parent = bundle.parent().ok_or(UpdateError::NotInBundle)?;
     let staging = tempfile::Builder::new()
@@ -527,6 +630,7 @@ pub fn install_update(staged: StagedUpdate) -> Result<(), UpdateError> {
     swap_bundle(&staged.bundle, &staged.new_bundle)
 }
 
+#[cfg(target_os = "macos")]
 fn swap_bundle(bundle: &Path, new_bundle: &Path) -> Result<(), UpdateError> {
     use std::os::unix::ffi::OsStrExt as _;
     let path = bundle.to_path_buf();
@@ -548,12 +652,18 @@ fn swap_bundle(bundle: &Path, new_bundle: &Path) -> Result<(), UpdateError> {
     }
 }
 
+#[cfg(not(target_os = "macos"))]
+fn swap_bundle(_bundle: &Path, _new_bundle: &Path) -> Result<(), UpdateError> {
+    Err(UpdateError::UnsupportedPlatform)
+}
+
 /// Starts a detached helper that opens `bundle` once this process has exited, so the new Hull
 /// gets the data-directory lock. The caller quits right after. When armed before an atomic
 /// exchange, the fixed path opens either the new bundle or the untouched old one.
 ///
 /// # Errors
 /// Returns an error if the helper cannot be spawned.
+#[cfg(target_os = "macos")]
 pub fn relaunch_after_exit(bundle: &Path) -> Result<(), UpdateError> {
     use std::os::unix::process::CommandExt;
     let mut command = std::process::Command::new("/bin/sh");
@@ -573,6 +683,19 @@ pub fn relaunch_after_exit(bundle: &Path) -> Result<(), UpdateError> {
         .map(drop)
         .map_err(io_error("relaunch", bundle))
 }
+
+/// Returns an error when the bundle updater is unavailable on the host.
+///
+/// # Errors
+/// Returns [`UpdateError::UnsupportedPlatform`] before spawning a helper.
+#[cfg(not(target_os = "macos"))]
+pub fn relaunch_after_exit(_bundle: &Path) -> Result<(), UpdateError> {
+    Err(UpdateError::UnsupportedPlatform)
+}
+
+#[cfg(all(windows, feature = "test-support"))]
+#[doc(hidden)]
+pub mod windows_transaction;
 
 #[cfg(test)]
 mod tests;

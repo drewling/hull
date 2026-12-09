@@ -220,6 +220,7 @@ pub struct Button {
     open: bool,
     toggled: Option<bool>,
     expanded: Option<bool>,
+    on_expand_change: Option<Rc<dyn Fn(bool, &mut Window, &mut App)>>,
     role: RoleOverride,
     variant: ButtonVariant,
     rounded: ButtonRounded,
@@ -292,6 +293,7 @@ impl Button {
             tooltip_show_delay: None,
             tooltip_builder: None,
             on_click: None,
+            on_expand_change: None,
             focus_ring_enabled: true,
             focus_handle: None,
             on_hover: None,
@@ -522,6 +524,15 @@ impl Button {
     /// open state.
     pub fn aria_expanded(mut self, expanded: bool) -> Self {
         self.expanded = Some(expanded);
+        self
+    }
+
+    /// Handles accessibility requests to expand or collapse this disclosure.
+    pub fn on_expand_change(
+        mut self,
+        handler: impl Fn(bool, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_expand_change = Some(Rc::new(handler));
         self
     }
 
@@ -901,6 +912,21 @@ impl RenderOnce for Button {
             })
         })
         .when_some(self.expanded, |this, expanded| this.aria_expanded(expanded))
+        .when_some(
+            self.on_expand_change.filter(|_| !disabled && !loading),
+            |this, handler| {
+                let expand = handler.clone();
+                this.on_a11y_action(gpui::accesskit::Action::Expand, move |_, window, cx| {
+                    expand(true, window, cx);
+                })
+                .on_a11y_action(
+                    gpui::accesskit::Action::Collapse,
+                    move |_, window, cx| {
+                        handler(false, window, cx);
+                    },
+                )
+            },
+        )
         .track_focus(&focus_handle)
         .tab_index(self.tab_index)
         .tab_stop(self.tab_stop)

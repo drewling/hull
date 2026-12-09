@@ -5,7 +5,7 @@ use gpui::{
     prelude::*, px,
 };
 use gpui_component::{
-    Icon, Selectable as _,
+    Disableable as _, Icon, Selectable as _,
     button::Button,
     input::{Editor, EditorState},
     tooltip::Tooltip,
@@ -52,6 +52,14 @@ pub(super) enum FileContent {
 pub(super) struct FileViewer {
     pub(super) path: PathBuf,
     pub(super) content: FileContent,
+}
+
+fn display_file_path(path: &std::path::Path) -> String {
+    #[cfg(windows)]
+    if let Some(display) = crate::components::friendly_windows_path(path) {
+        return crate::transcript::without_control_and_bidi(&display);
+    }
+    crate::transcript::without_control_and_bidi(&path.to_string_lossy())
 }
 
 impl SeatView {
@@ -186,7 +194,7 @@ impl SeatView {
         };
         let theme = cx.hull_theme();
         let path = viewer.path.clone();
-        let label = crate::transcript::without_control_and_bidi(&path.to_string_lossy());
+        let label = display_file_path(&path);
         let tooltip = label.clone();
         let close_path = path.clone();
         let close_target = self.target;
@@ -199,9 +207,7 @@ impl SeatView {
         let subtitle = if matches!(viewer.content, FileContent::Browse) {
             "Project files".to_owned()
         } else {
-            path.parent().map_or_else(String::new, |parent| {
-                crate::transcript::without_control_and_bidi(&parent.to_string_lossy())
-            })
+            path.parent().map_or_else(String::new, display_file_path)
         };
         div()
             .id("file-viewer")
@@ -325,6 +331,39 @@ impl SeatView {
                                 .selected(tree_visible)
                                 .tooltip(label)
                                 .on_click(toggle),
+                            )
+                        },
+                    )
+                    .when(
+                        cfg!(windows) && !matches!(viewer.content, FileContent::Browse),
+                        |header| {
+                            let target = self.target;
+                            let path = path.clone();
+                            header.child(
+                                crate::components::action_button(
+                                    "reload-file-viewer",
+                                    crate::components::ActionVariant::Icon,
+                                    crate::components::ActionSize::Small,
+                                )
+                                .accessibility_label("Reload file")
+                                .child(Icon::new(IconName::RefreshCw).size(px(INLINE_ICON_SIZE)))
+                                .flex_shrink_0()
+                                .disabled(matches!(viewer.content, FileContent::Loading))
+                                .tooltip("Reload file")
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    if this.active
+                                        && this.target == target
+                                        && this.file_viewer.as_ref().is_some_and(|viewer| {
+                                            viewer.path == path
+                                                && !matches!(
+                                                    viewer.content,
+                                                    FileContent::Browse | FileContent::Loading
+                                                )
+                                        })
+                                    {
+                                        this.request_file(path.clone(), window, cx);
+                                    }
+                                })),
                             )
                         },
                     )
@@ -497,7 +536,7 @@ impl SeatView {
                         })
                         .map(|viewer| viewer.path.clone())
                 };
-                let open_path = current_path.clone();
+                let alternate_path = current_path.clone();
                 div()
                     .my_auto()
                     .flex_shrink_0()
@@ -530,13 +569,24 @@ impl SeatView {
                                     crate::components::ActionVariant::Default,
                                     crate::components::ActionSize::Default,
                                 )
-                                .label("Open in default app")
+                                .label(if cfg!(unix) {
+                                    "Open in default app"
+                                } else {
+                                    "Copy path"
+                                })
                                 .text_size(px(BODY_SIZE))
-                                .on_click(move |_, window, cx| {
-                                    if let Some(path) = open_path(cx) {
+                                .on_click(move |_, _window, cx| {
+                                    if let Some(path) = alternate_path(cx) {
+                                        #[cfg(unix)]
                                         crate::transcript::links::open_external_file(
-                                            path, window, cx,
+                                            path, _window, cx,
                                         );
+                                        #[cfg(not(unix))]
+                                        if let Some(path) = path.to_str() {
+                                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                                path.to_owned(),
+                                            ));
+                                        }
                                     }
                                 }),
                             )
@@ -546,7 +596,13 @@ impl SeatView {
                                     crate::components::ActionVariant::Default,
                                     crate::components::ActionSize::Default,
                                 )
-                                .label("Reveal in Finder")
+                                .label(if cfg!(windows) {
+                                    "Show in File Explorer"
+                                } else if cfg!(target_os = "macos") {
+                                    "Reveal in Finder"
+                                } else {
+                                    "Show in file manager"
+                                })
                                 .text_size(px(BODY_SIZE))
                                 .on_click(move |_, _, cx| {
                                     if let Some(path) = current_path(cx) {

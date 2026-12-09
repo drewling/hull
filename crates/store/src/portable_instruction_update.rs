@@ -1,6 +1,12 @@
-use hull_core::{ContentHash, ProjectId, ProjectRelativePath, RunId, SeatId, SourceRevision};
+#[cfg(unix)]
+use hull_core::ProjectRelativePath;
+use hull_core::{ContentHash, ProjectId, RunId, SeatId, SourceRevision};
+#[cfg(unix)]
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
-use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::path::Path;
+use std::path::PathBuf;
+#[cfg(unix)]
 use std::{
     ffi::CString,
     fs::{File, OpenOptions},
@@ -11,14 +17,18 @@ use std::{
     },
 };
 
-use crate::{ProjectFileWriteError, Store, StoreError, project_paths, replace_in_directory};
+#[cfg(unix)]
+use crate::{ProjectFileWriteError, project_paths, replace_in_directory};
+use crate::{Store, StoreError};
 
 /// Resolves a portable source and anchors its final mutation to the opened parent directory.
+#[cfg(unix)]
 struct OpenedProjectFileTarget {
     parent: File,
     leaf: CString,
 }
 
+#[cfg(unix)]
 fn open_project_file_target(
     root: &Path,
     path: &ProjectRelativePath,
@@ -51,6 +61,7 @@ fn open_project_file_target(
     Ok(OpenedProjectFileTarget { parent, leaf })
 }
 
+#[cfg(unix)]
 fn map_project_file_write_error(error: ProjectFileWriteError) -> StoreError {
     match error {
         ProjectFileWriteError::Conflict => {
@@ -62,6 +73,12 @@ fn map_project_file_write_error(error: ProjectFileWriteError) -> StoreError {
         ProjectFileWriteError::Io => StoreError::Persistence(crate::PersistenceError::Io(
             io::Error::other("portable instruction atomic replacement failed"),
         )),
+        ProjectFileWriteError::UnsupportedPlatform => {
+            StoreError::Persistence(crate::PersistenceError::Io(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "portable instruction atomic replacement is unavailable on this platform",
+            )))
+        }
     }
 }
 
@@ -77,6 +94,7 @@ pub struct ReplaceLeadSeatInstruction {
     pub owner: SeatId,
 }
 
+#[cfg(unix)]
 impl Store {
     /// Compares the portable source before installation, atomically replaces its file, then
     /// commits the new source hash. A Store failure after replacement triggers a hash-checked
@@ -167,6 +185,7 @@ impl Store {
     }
 }
 
+#[cfg(unix)]
 fn validate_portable_source(
     transaction: &rusqlite::Transaction<'_>,
     project: ProjectId,
@@ -194,5 +213,62 @@ fn validate_portable_source(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests;
+
+#[cfg(not(unix))]
+impl Store {
+    /// Rejects atomic instruction writes until equivalent platform safeguards are available.
+    pub fn replace_lead_seat_instruction(
+        &self,
+        _input: ReplaceLeadSeatInstruction,
+    ) -> Result<ContentHash, StoreError> {
+        Err(StoreError::UnsupportedPlatform(
+            "atomic portable instruction replacement",
+        ))
+    }
+}
+
+#[cfg(all(test, not(unix)))]
+mod unsupported_tests {
+    use super::*;
+    use hull_core::ProjectRelativePath;
+
+    #[test]
+    fn unsupported_instruction_replacement_leaves_file_and_store_unchanged() {
+        let directory = tempfile::tempdir().unwrap();
+        let project_root = directory.path().join("project");
+        std::fs::create_dir(&project_root).unwrap();
+        let source = project_root.join("lead.md");
+        std::fs::write(&source, b"original instructions").unwrap();
+        let store = Store::open(directory.path().join("hull.sqlite")).unwrap();
+        let before_changes: i64 = store
+            .with_connection(|connection| {
+                Ok(connection.query_row("SELECT total_changes()", [], |row| row.get(0))?)
+            })
+            .unwrap();
+
+        let result = store.replace_lead_seat_instruction(ReplaceLeadSeatInstruction {
+            project_root: project_root.clone(),
+            project: ProjectId::new(),
+            run: RunId::new(),
+            expected_source: SourceRevision::new(
+                ProjectRelativePath::new("lead.md").unwrap(),
+                ContentHash::sha256(b"original instructions"),
+            ),
+            before_bytes: b"original instructions".to_vec(),
+            bytes: b"replacement instructions".to_vec(),
+            owner: SeatId::new(),
+        });
+
+        assert!(matches!(result, Err(StoreError::UnsupportedPlatform(_))));
+        assert_eq!(std::fs::read(&source).unwrap(), b"original instructions");
+        assert_eq!(std::fs::read_dir(&project_root).unwrap().count(), 1);
+        let after_changes: i64 = store
+            .with_connection(|connection| {
+                Ok(connection.query_row("SELECT total_changes()", [], |row| row.get(0))?)
+            })
+            .unwrap();
+        assert_eq!(before_changes, after_changes);
+    }
+}

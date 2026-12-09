@@ -208,12 +208,18 @@ fn task_result_page_authorization_and_transcript_use_one_snapshot() {
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Exercise the atomic Hull-owner authorization and cursor binding contract."
+#[cfg_attr(
+    unix,
+    expect(
+        clippy::too_many_lines,
+        reason = "Exercise the atomic Hull-owner authorization and cursor binding contract."
+    )
 )]
 fn hull_task_result_page_requires_hull_live_attempt_and_binds_cursor() {
+    #[cfg(not(windows))]
     let root = tempfile::tempdir().unwrap();
+    #[cfg(windows)]
+    let root = crate::cursor_signing::private_test_directory();
     let store = Store::open(root.path().join("store.sqlite")).unwrap();
     let project = ProjectId::new();
     store
@@ -244,40 +250,42 @@ fn hull_task_result_page_requires_hull_live_attempt_and_binds_cursor() {
         })
         .unwrap();
 
-    let first = store
-        .latest_task_result_page_for_hull_owner(
-            hull_run,
-            AttemptId::FIRST,
-            project,
-            task,
-            TaskResultPageRequest::Start,
-        )
-        .unwrap()
-        .unwrap();
-    let cursor = match first {
-        TaskResultPage::Scanning { cursor, .. } => cursor,
-        TaskResultPage::Text {
-            next_cursor: Some(cursor),
-            ..
-        } => cursor,
-        TaskResultPage::Text {
-            next_cursor: None, ..
-        } => panic!("large result should continue"),
-        TaskResultPage::NoResult { .. } => panic!("completed result should be readable"),
-    };
-    let mut encoded = serde_json::to_value(cursor).unwrap();
-    encoded["caller_attempt"] = serde_json::to_value(AttemptId::FIRST.next().unwrap()).unwrap();
-    let forged: TaskResultCursor = serde_json::from_value(encoded).unwrap();
-    assert!(matches!(
-        store.latest_task_result_page_for_hull_owner(
-            hull_run,
-            AttemptId::FIRST,
-            project,
-            task,
-            TaskResultPageRequest::Continue(forged),
-        ),
-        Err(StoreError::Read(crate::ReadErrorKind::InvalidCursor))
-    ));
+    let first = store.latest_task_result_page_for_hull_owner(
+        hull_run,
+        AttemptId::FIRST,
+        project,
+        task,
+        TaskResultPageRequest::Start,
+    );
+    #[cfg(any(unix, windows))]
+    {
+        let cursor = match first.unwrap().unwrap() {
+            TaskResultPage::Scanning { cursor, .. } => cursor,
+            TaskResultPage::Text {
+                next_cursor: Some(cursor),
+                ..
+            } => cursor,
+            TaskResultPage::Text {
+                next_cursor: None, ..
+            } => panic!("large result should continue"),
+            TaskResultPage::NoResult { .. } => panic!("completed result should be readable"),
+        };
+        let mut encoded = serde_json::to_value(cursor).unwrap();
+        encoded["caller_attempt"] = serde_json::to_value(AttemptId::FIRST.next().unwrap()).unwrap();
+        let forged: TaskResultCursor = serde_json::from_value(encoded).unwrap();
+        assert!(matches!(
+            store.latest_task_result_page_for_hull_owner(
+                hull_run,
+                AttemptId::FIRST,
+                project,
+                task,
+                TaskResultPageRequest::Continue(forged),
+            ),
+            Err(StoreError::Read(crate::ReadErrorKind::InvalidCursor))
+        ));
+    }
+    #[cfg(not(any(unix, windows)))]
+    assert!(matches!(first, Err(StoreError::UnsupportedPlatform(_))));
     assert!(matches!(
         store.latest_task_result_page_for_hull_owner(
             hull_run,

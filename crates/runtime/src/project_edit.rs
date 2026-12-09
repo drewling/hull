@@ -266,11 +266,9 @@ pub(super) async fn edit(
                 "offset and version require a preceding paged read",
             );
         }
-        let path_for_read = target.absolute_path.clone();
-        let Ok(Ok(current)) = tokio::task::spawn_blocking(move || {
-            crate::project_file_read::read_project_text_path(&path_for_read)
-        })
-        .await
+        let target_for_read = target.clone();
+        let Ok(Ok(current)) =
+            tokio::task::spawn_blocking(move || read_target_text(&target_for_read)).await
         else {
             return error(
                 "edit_read_failed",
@@ -304,11 +302,16 @@ pub(super) async fn edit(
     invalidate_read(runtime, project, run.owner, run.run, &raw_path);
     let identity = target.identity.clone();
     match runtime
-        .write_project_file(target, Some(current_hash), Some(updated), cancellation)
+        .write_project_file(
+            target,
+            Some(current_hash),
+            Some(updated),
+            Some(run.owner),
+            cancellation,
+        )
         .await
     {
         Ok(Some(written)) => {
-            runtime.record_file_saved(&identity, run.owner, Some(written.new_hash.clone()));
             if whole_file_read {
                 // The agent saw the whole file and wrote this content, so it may edit again.
                 record_read(
@@ -331,9 +334,20 @@ pub(super) async fn edit(
             "project file changed before the edit could be installed",
         ),
         Err(ProjectMutationWriteError::Cancelled) => ToolOutcome::Cancelled,
+        Err(ProjectMutationWriteError::Claimed(holder)) => error(
+            "file_claimed",
+            &format!(
+                "{} is editing this file",
+                runtime.seat_display_name(holder).await
+            ),
+        ),
         Err(ProjectMutationWriteError::InvalidPath) => {
             error("edit_failed", "project edit target is no longer valid")
         }
+        Err(ProjectMutationWriteError::UnsupportedPlatform) => error(
+            "unsupported_platform",
+            "project file edits are unavailable on this platform",
+        ),
         Err(ProjectMutationWriteError::OutcomeUnknown) => {
             error("edit_failed", "project edit could not be completed")
         }
@@ -341,6 +355,55 @@ pub(super) async fn edit(
 }
 
 pub(super) use crate::tools::tool_error as error;
+
+fn read_target_text(target: &ProjectMutationTarget) -> Result<String, ()> {
+    #[cfg(unix)]
+    {
+        return crate::project_file_read::read_project_text_path(&target.absolute_path)
+            .map_err(|_| ());
+    }
+    #[cfg(windows)]
+    {
+        use std::io::Read as _;
+        let mut file = open_target_for_edit(target).map_err(|_| ())?;
+        let length = file.metadata().map_err(|_| ())?.len();
+        if length > crate::MAX_PROJECT_FILE_BYTES as u64 {
+            return Err(());
+        }
+        let capacity = usize::try_from(length).map_err(|_| ())?;
+        let mut bytes = Vec::with_capacity(capacity);
+        (&mut file)
+            .take(crate::MAX_PROJECT_FILE_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| ())?;
+        if bytes.len() > crate::MAX_PROJECT_FILE_BYTES {
+            return Err(());
+        }
+        String::from_utf8(bytes).map_err(|_| ())
+    }
+}
+
+#[cfg(unix)]
+fn open_target_for_edit(target: &ProjectMutationTarget) -> std::io::Result<File> {
+    crate::project_file_read::open_project_path(&target.absolute_path)
+        .map_err(|_| std::io::ErrorKind::InvalidData.into())
+}
+
+#[cfg(windows)]
+fn open_target_for_edit(target: &ProjectMutationTarget) -> std::io::Result<File> {
+    let relative = hull_core::ProjectRelativePath::new(target.display_path.clone())
+        .map_err(|_| std::io::ErrorKind::InvalidInput)?;
+    let bound = crate::project_root::BoundProjectRoot::open(target.project_root.clone())
+        .map_err(|_| std::io::ErrorKind::InvalidInput)?;
+    if bound
+        .existing_file_claim_identity(&relative)
+        .map_err(|_| std::io::ErrorKind::InvalidInput)?
+        != target.identity
+    {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    crate::project_root::windows::open_relative_file(bound.directory(), &relative)
+}
 
 #[derive(Debug)]
 enum PageEditError {
@@ -370,8 +433,7 @@ fn replace_page_to_file(
     }
     crate::project_file_write::verify_target_identity(target)
         .map_err(|_| PageEditError::Changed)?;
-    let mut source = crate::project_file_read::open_project_path(&target.absolute_path)
-        .map_err(|_| PageEditError::Io)?;
+    let mut source = open_target_for_edit(target).map_err(|_| PageEditError::Io)?;
     let before = source.metadata().map_err(|_| PageEditError::Io)?;
     let (observed_hash, source_endings, source_len) = scan_file(&mut source, cancellation)?;
     let after_scan = source.metadata().map_err(|_| PageEditError::Io)?;

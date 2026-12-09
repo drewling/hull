@@ -49,40 +49,13 @@ async fn send(
     (run, handle)
 }
 
-#[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "One journey: two busy seats with waiting messages, one stop, nothing after it."
-)]
-async fn stopping_a_team_cancels_its_runs_and_drops_every_waiting_message() {
-    let root = tempfile::tempdir().unwrap();
-    let project = ProjectId::new();
-    let worker = SeatId::new();
-    let (lead_started, worker_started) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
-    // Each seat holds its turn until cancelled. The worker first messages the lead, so the lead
-    // has a saved message waiting as well as one from the user.
-    let first_release = Arc::new(Notify::new());
-    let lead_provider = Arc::new(
-        ScriptedProvider::new(vec![text_turn("planned"), text_turn("leading")])
-            .with_gate(lead_started.clone(), first_release.clone()),
-    );
-    let worker_provider = Arc::new(
-        ScriptedProvider::new(vec![
-            tool_turn(
-                "ask-lead",
-                "send_message",
-                serde_json::json!({"to":"Lead", "text":"Please review my branch"}),
-            ),
-            text_turn("working"),
-        ])
-        .with_gate_at_call(1, worker_started.clone(), Arc::new(Notify::new())),
-    );
-    let providers = [
-        ("team-lead", lead_provider.clone()),
-        ("team-worker", worker_provider.clone()),
-    ];
-    let runtime = Runtime::open_with_tools(
-        root.path(),
+async fn open_runtime(
+    root: &std::path::Path,
+    project: ProjectId,
+    providers: &[(&str, Arc<ScriptedProvider>)],
+) -> Runtime {
+    Runtime::open_with_tools(
+        root,
         providers
             .iter()
             .map(|(id, _)| {
@@ -107,7 +80,51 @@ async fn stopping_a_team_cancels_its_runs_and_drops_every_waiting_message() {
         None,
     )
     .await
-    .unwrap();
+    .unwrap()
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "One journey: two busy seats with waiting messages and an unrelated active project."
+)]
+async fn stopping_a_team_cancels_its_runs_and_drops_every_waiting_message() {
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let worker = SeatId::new();
+    let other_project = ProjectId::new();
+    let other_seat = SeatId::new();
+    let (lead_started, worker_started) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    // Each seat holds its turn until cancelled. The worker first messages the lead, so the lead
+    // has a saved message waiting as well as one from the user.
+    let first_release = Arc::new(Notify::new());
+    let lead_provider = Arc::new(
+        ScriptedProvider::new(vec![text_turn("planned"), text_turn("leading")])
+            .with_gate(lead_started.clone(), first_release.clone()),
+    );
+    let worker_provider = Arc::new(
+        ScriptedProvider::new(vec![
+            tool_turn(
+                "ask-lead",
+                "send_message",
+                serde_json::json!({"to":"Lead", "text":"Please review my branch"}),
+            ),
+            text_turn("working"),
+        ])
+        .with_gate_at_call(1, worker_started.clone(), Arc::new(Notify::new())),
+    );
+    let other_started = Arc::new(Notify::new());
+    let other_release = Arc::new(Notify::new());
+    let other_provider = Arc::new(
+        ScriptedProvider::new(vec![text_turn("uninterrupted")])
+            .with_gate(other_started.clone(), other_release.clone()),
+    );
+    let mut providers = [
+        ("team-lead", lead_provider.clone()),
+        ("team-worker", worker_provider.clone()),
+        ("other-project", other_provider.clone()),
+    ];
+    let runtime = open_runtime(root.path(), project, &providers).await;
     runtime
         .create_project(project, "Team".into(), root.path().into())
         .await
@@ -154,6 +171,38 @@ async fn stopping_a_team_cancels_its_runs_and_drops_every_waiting_message() {
         .create_task(project, planned_task, "Later".into(), worker)
         .await
         .unwrap();
+
+    let other_root = root.path().join("other");
+    std::fs::create_dir(&other_root).unwrap();
+    runtime
+        .create_project(other_project, "Other project".into(), other_root)
+        .await
+        .unwrap();
+    runtime
+        .create_seat(
+            other_project,
+            other_seat,
+            "Other seat".into(),
+            "worker".into(),
+        )
+        .await
+        .unwrap();
+    let (other_run, other_handle) = send(
+        &runtime,
+        other_project,
+        other_seat,
+        "other-project",
+        "Continue",
+    )
+    .await;
+    tokio::time::timeout(WAIT, other_started.notified())
+        .await
+        .unwrap();
+    assert_eq!(
+        runtime.projects_with_running_seats().await.unwrap(),
+        [project, other_project].into()
+    );
+
     tokio::time::timeout(WAIT, runtime.stop_project(project))
         .await
         .unwrap()
@@ -173,7 +222,25 @@ async fn stopping_a_team_cancels_its_runs_and_drops_every_waiting_message() {
             None
         );
     }
+    assert_eq!(
+        runtime
+            .active_seat_run(Some(other_project), other_seat)
+            .await
+            .unwrap()
+            .map(|admitted| admitted.run),
+        Some(other_run)
+    );
+    assert_eq!(
+        runtime.projects_with_running_seats().await.unwrap(),
+        [other_project].into()
+    );
+    other_release.notify_one();
+    tokio::time::timeout(WAIT, other_handle.wait_for_completion())
+        .await
+        .unwrap()
+        .unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
 
     // Nothing started after the stop, including the saved message from the worker to the lead.
     assert_eq!(lead_provider.request_count(), 2);
@@ -196,4 +263,47 @@ async fn stopping_a_team_cancels_its_runs_and_drops_every_waiting_message() {
             .iter()
             .all(|item| item.task == planned_task || item.title == "Plan")
     );
+    drop(store);
+
+    let recovery_provider = Arc::new(ScriptedProvider::new(vec![text_turn("Recovered")]));
+    providers[0].1 = recovery_provider.clone();
+    let reopened = open_runtime(root.path(), project, &providers).await;
+    assert!(
+        reopened
+            .projects_with_running_seats()
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let (resumed_run, resumed_handle) = send(
+        &reopened,
+        project,
+        lead,
+        "team-lead",
+        "New work after reopening",
+    )
+    .await;
+    tokio::time::timeout(WAIT, resumed_handle.wait_for_completion())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        reopened
+            .run_record(Some(project), resumed_run)
+            .await
+            .unwrap()
+            .unwrap()
+            .state,
+        RunState::Completed,
+    );
+    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
+    recovery_provider.requests(|requests| {
+        assert_eq!(requests.len(), 1);
+        let messages = format!("{:?}", requests[0].messages);
+        assert!(messages.contains("New work after reopening"), "{messages}");
+        for stopped_message in ["Please review my branch", "Then this", "And this"] {
+            assert!(!messages.contains(stopped_message), "{messages}");
+        }
+    });
+    assert_eq!(worker_provider.request_count(), 2);
 }

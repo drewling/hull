@@ -13,7 +13,7 @@ fn large_unrelated_task_does_not_truncate_later_briefing_activity() {
     let store = Store::open(&path).unwrap();
     let project = ProjectId::new();
     store
-        .create_project(project, "large event test", "/project".as_ref())
+        .create_project(project, "large event test", directory.path())
         .unwrap();
 
     let owner = SeatId::new();
@@ -145,7 +145,7 @@ fn evidence_above_prior_count_limit_reaches_snapshot_and_briefing() {
     let store = Store::open(directory.path().join("evidence-count.sqlite3")).unwrap();
     let project = ProjectId::new();
     store
-        .create_project(project, "evidence count", "/project".as_ref())
+        .create_project(project, "evidence count", directory.path())
         .unwrap();
     let owner = SeatId::new();
     store
@@ -196,7 +196,7 @@ fn completion_rejects_oversized_evidence_before_mutating_task() {
     let store = Store::open(directory.path().join("evidence-bytes.sqlite3")).unwrap();
     let project = ProjectId::new();
     store
-        .create_project(project, "evidence bytes", "/project".as_ref())
+        .create_project(project, "evidence bytes", directory.path())
         .unwrap();
     let owner = SeatId::new();
     store
@@ -233,7 +233,7 @@ fn oversized_persisted_evidence_is_rejected_before_read_or_completion() {
     let project = ProjectId::new();
     let owner = SeatId::new();
     store
-        .create_project(project, "evidence bounds", "/project".as_ref())
+        .create_project(project, "evidence bounds", directory.path())
         .unwrap();
     store
         .create_seat(project, owner, "Evidence seat", "Worker")
@@ -307,7 +307,7 @@ fn briefing_includes_evidence_linked_to_the_completed_obligation() {
     let project = ProjectId::new();
     let owner = SeatId::new();
     store
-        .create_project(project, "evidence", "/project".as_ref())
+        .create_project(project, "evidence", directory.path())
         .unwrap();
     store
         .create_seat(project, owner, "owner", "worker")
@@ -368,7 +368,7 @@ fn returned_briefing_marks_truncated_blocker_and_keeps_its_interval_preview() {
     let project = ProjectId::new();
     let owner = SeatId::new();
     store
-        .create_project(project, "waiting", "/project".as_ref())
+        .create_project(project, "waiting", directory.path())
         .unwrap();
     store
         .create_seat(project, owner, "owner", "worker")
@@ -417,7 +417,7 @@ fn reopened_briefing_keeps_interval_start_blockers_and_excludes_later_ones() {
     let store = Store::open(directory.path().join("waiting.sqlite3")).unwrap();
     let project = ProjectId::new();
     store
-        .create_project(project, "waiting", "/project".as_ref())
+        .create_project(project, "waiting", directory.path())
         .unwrap();
     let owner = SeatId::new();
     store

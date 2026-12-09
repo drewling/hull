@@ -41,7 +41,7 @@ async fn saved_unreachable_server_can_be_repaired_without_reopening() {
     assert_eq!(broken.status, HostMcpRecordedStatus::Skipped);
     let start = root.path().join("started");
     let exit = root.path().join("exited");
-    let mut edit = stdio_edit(root.path(), "python3");
+    let mut edit = stdio_edit(root.path(), FIXTURE_PYTHON);
     edit.args = McpFieldChange::Replace(vec![
         fixture().to_string_lossy().into_owned(),
         "stdio".into(),
@@ -135,7 +135,7 @@ async fn dropping_save_observer_does_not_abandon_registered_child() {
         .runtime;
     let gate = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let exit = root.path().join("exited");
-    let mut edit = stdio_edit(root.path(), "python3");
+    let mut edit = stdio_edit(root.path(), FIXTURE_PYTHON);
     edit.args = McpFieldChange::Replace(vec![
         fixture().to_string_lossy().into_owned(),
         "stdio".into(),

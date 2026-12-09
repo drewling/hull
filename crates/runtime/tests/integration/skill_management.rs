@@ -250,6 +250,7 @@ async fn duplicate_source_registration_is_a_no_change_conflict() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn symlinked_skill_target_rejects_read_and_reveal() {
     use std::os::unix::fs::symlink;
@@ -294,6 +295,7 @@ async fn symlinked_skill_target_rejects_read_and_reveal() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn symlinked_skill_target_rejects_delete_and_preserves_target() {
     use std::os::unix::fs::symlink;

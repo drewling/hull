@@ -5,7 +5,7 @@ use crate::theme::{
 };
 use gpui::AnyElement;
 use gpui_component::{
-    Disableable, Icon, IconName, Sizable,
+    Disableable, FocusableExt as _, Icon, IconName, Sizable,
     input::{InputToken, Textarea},
     tooltip::Tooltip,
 };
@@ -14,6 +14,9 @@ use gpui_kit::TestSupportExt;
 const COMPOSER_SHADOW_OFFSET: f32 = 2.0;
 const COMPOSER_SHADOW_BLUR: f32 = 8.0;
 const COMPOSER_SHADOW_OPACITY: f32 = 0.06;
+// Below this window width, the sidebar rail and composer insets leave too little
+// room for two first-run cards with their full titles and descriptions.
+const FIRST_RUN_SINGLE_COLUMN_WIDTH: f32 = 560.0;
 /// The single-file chip shown in a composer draft.
 const COMPOSER_ATTACHMENT_CHIP_WIDTH: f32 = 184.0;
 const COMPOSER_ATTACHMENT_NAME_WIDTH: f32 = 116.0;
@@ -97,7 +100,13 @@ impl Composer {
                     div()
                         .w_full()
                         .grid()
-                        .grid_cols(2)
+                        .grid_cols(
+                            if window.viewport_size().width < px(FIRST_RUN_SINGLE_COLUMN_WIDTH) {
+                                1
+                            } else {
+                                2
+                            },
+                        )
                         .gap(px(spacing::SM))
                         .children(connect)
                         .child(folder),
@@ -125,8 +134,8 @@ impl Composer {
     ) -> AnyElement {
         let theme = cx.hull_theme();
         let id = format!("{}.attachment-remove", self.config.id_prefix);
-        let listener = Self::emit(cx, ComposerEvent::RemoveAttachment(attachment));
-        let click_handler = listener.clone();
+        let focus = &self.focus.remove_attachment;
+        let click_handler = Self::emit(cx, ComposerEvent::RemoveAttachment(attachment));
         let disabled = self.status.attachment_busy || self.status.sending;
         let button = crate::components::action_button(
             id.clone(),
@@ -138,21 +147,19 @@ impl Composer {
         .tooltip("Remove file")
         .icon(IconName::Close)
         .disabled(disabled)
-        .tab_stop(false)
-        .on_click(move |event, window, cx| click_handler(event, window, cx))
-        .into_any_element();
-        let remove_control = crate::theme::round_focus_ring(
+        .track_focus(focus)
+        .tab_stop(!disabled)
+        .focus_ring(false)
+        .when(!disabled, |button| {
+            button.on_click(move |event, window, cx| click_handler(event, window, cx))
+        });
+        let remove_control = crate::theme::round_focus_frame(
             button,
-            &self.focus.remove_attachment,
+            focus,
             window,
             cx,
             (CONTROL_HEIGHT, CONTROL_HEIGHT_SM),
         );
-        let remove_control = if disabled {
-            remove_control
-        } else {
-            Self::focusable_control(remove_control, &listener)
-        };
         let remove_selector = format!("{}.attachment-remove", self.config.id_prefix);
         let remove = div()
             .ml_auto()
@@ -238,11 +245,8 @@ impl Composer {
             .children(outline::outline_layers(
                 self.status.glow,
                 motion,
-                (theme.border, theme.accent),
-                (
-                    format!("{}.surface-glass", self.config.id_prefix),
-                    theme.raised,
-                ),
+                theme,
+                format!("{}.surface-glass", self.config.id_prefix),
             ))
             .child(
                 div()

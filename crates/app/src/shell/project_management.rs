@@ -118,13 +118,13 @@ impl AppShell {
                         && let Some(root) = paths.into_iter().next()
                     {
                         shell.create_project_from_root(root, cx);
+                        if shell.destination == AppDestination::HullConversation
+                            && let Some(chat) = &shell.hull_conversation
+                        {
+                            chat.update(cx, |chat, cx| chat.focus_composer(window, cx));
+                        }
                     }
                     cx.notify();
-                    if shell.destination == AppDestination::HullConversation
-                        && let Some(chat) = &shell.hull_conversation
-                    {
-                        chat.update(cx, |chat, cx| chat.focus_composer(window, cx));
-                    }
                 })
                 .ok();
             })

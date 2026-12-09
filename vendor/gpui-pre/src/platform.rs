@@ -1370,7 +1370,7 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     /// outside of any window update.
     fn on_display_changed(&self, callback: Box<dyn FnMut()>);
     fn on_should_close(&self, callback: Box<dyn FnMut() -> bool>);
-    fn on_hit_test_window_control(&self, callback: Box<dyn FnMut() -> Option<WindowControlArea>>);
+    fn on_hit_test_window_control(&self, callback: Box<WindowControlHitTest>);
     fn on_close(&self, callback: Box<dyn FnOnce()>);
 
     /// Adds a platform view beneath the window's rendered content, hidden
@@ -1549,6 +1549,13 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
         anyhow::bail!("render_to_image not implemented for this platform")
     }
 }
+
+/// Resolves a platform caption hit test. Windows supplies the point from the native message.
+#[cfg(windows)]
+pub type WindowControlHitTest = dyn FnMut(Point<Pixels>) -> Option<WindowControlArea>;
+/// Resolves a caption hit test from the most recent pointer location.
+#[cfg(not(windows))]
+pub type WindowControlHitTest = dyn FnMut() -> Option<WindowControlArea>;
 
 /// A renderer for headless windows that can produce real rendered output.
 #[cfg(any(test, feature = "test-support", feature = "bench-support"))]

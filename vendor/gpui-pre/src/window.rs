@@ -2303,13 +2303,15 @@ impl Window {
                     .unwrap_or(DispatchEventResult::default())
             })
         });
-        platform_window.on_hit_test_window_control({
+        let mut hit_test_window_control = {
             let mut cx = cx.to_async();
-            Box::new(move || {
+            move |position: Option<Point<Pixels>>| {
                 handle
                     .update(&mut cx, |_, window, _cx| {
+                        let hit_test = position.map(|point| window.rendered_frame.hit_test(point));
+                        let hits = hit_test.as_ref().unwrap_or(&window.mouse_hit_test);
                         for (area, hitbox) in &window.rendered_frame.window_control_hitboxes {
-                            if window.mouse_hit_test.ids.contains(&hitbox.id) {
+                            if hits.ids.contains(&hitbox.id) {
                                 return Some(*area);
                             }
                         }
@@ -2323,8 +2325,14 @@ impl Window {
                     })
                     .log_err()
                     .unwrap_or(None)
-            })
-        });
+            }
+        };
+        #[cfg(windows)]
+        platform_window.on_hit_test_window_control(Box::new(move |position| {
+            hit_test_window_control(Some(position))
+        }));
+        #[cfg(not(windows))]
+        platform_window.on_hit_test_window_control(Box::new(move || hit_test_window_control(None)));
         platform_window.on_hit_test_native_view({
             let mut cx = cx.to_async();
             Box::new(move |position| {
@@ -3469,6 +3477,11 @@ impl Window {
     /// Sets the application identifier.
     pub fn set_app_id(&mut self, app_id: &str) {
         self.platform_window.set_app_id(app_id);
+    }
+
+    /// Returns the window background mode selected by the platform.
+    pub fn background_appearance(&self) -> WindowBackgroundAppearance {
+        self.platform_window.background_appearance()
     }
 
     /// Sets the window background appearance.

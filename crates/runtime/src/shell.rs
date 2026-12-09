@@ -1,7 +1,7 @@
 use hull_core::{ProjectId, RunId, SeatId};
 use std::{
     collections::HashMap,
-    os::unix::fs::FileExt,
+    io::{Read, Seek, SeekFrom, Write},
     sync::{Arc, Mutex},
 };
 use tokio::{
@@ -229,7 +229,7 @@ impl ShellTasks {
         max_bytes: usize,
     ) -> Result<ShellTaskView, ShellTaskAccessError> {
         let task = self.lookup(id, project, owner, run)?;
-        let state = task
+        let mut state = task
             .state
             .lock()
             .map_err(|_| ShellTaskAccessError::Unavailable)?;
@@ -246,7 +246,8 @@ impl ShellTasks {
         let mut retained = vec![0; size];
         state
             .output
-            .read_exact_at(&mut retained, buffer_start)
+            .seek(SeekFrom::Start(buffer_start))
+            .and_then(|_| state.output.read_exact(&mut retained))
             .map_err(|_| ShellTaskAccessError::OutputUnavailable)?;
         let start_index = utf8_boundary_before(&retained, requested_start_index);
         let limit = max_bytes.min(MAX_READ_BYTES);
@@ -481,9 +482,10 @@ fn append_output_bytes(state: &mut ShellTaskState, stream: &str, bytes: &[u8]) {
     let body_offset = offset.saturating_add(prefix.len() as u64);
     if state
         .output
-        .write_all_at(prefix.as_bytes(), offset)
+        .seek(SeekFrom::Start(offset))
+        .and_then(|_| state.output.write_all(prefix.as_bytes()))
+        .and_then(|_| state.output.write_all(bytes))
         .is_err()
-        || state.output.write_all_at(bytes, body_offset).is_err()
     {
         state.output_failed = true;
         return;

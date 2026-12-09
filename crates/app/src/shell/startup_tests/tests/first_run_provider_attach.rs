@@ -217,7 +217,8 @@ async fn first_reply_settles_after_a_held_host_descriptor_is_released(
         .await;
     let seat = host.hull_seat_id();
     let mut changes = host.subscribe_changes();
-    let (observed, release) = crate::transcript::tests::hold_descriptor_read((None, seat));
+    let target = window.update(|_, cx| chat.read(cx).target());
+    let (observed, release) = crate::transcript::tests::hold_descriptor_read(&host, target);
     let (send_subscription, send_events) =
         window.update(|_, cx| crate::seat_view::tests::observe_composer_send(&chat, cx));
     type_message(window, &chat, FIRST_PROMPT);

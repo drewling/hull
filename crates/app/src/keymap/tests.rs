@@ -1,6 +1,59 @@
 use super::*;
 
 #[test]
+fn palette_keycaps_keep_named_keys_and_literal_plus_intact() {
+    let shift = if cfg!(target_os = "macos") {
+        "⇧"
+    } else {
+        "Shift"
+    };
+    assert_eq!(
+        Kbd::key_labels(&parse_chord("shift-pagedown").unwrap()),
+        [shift, "Page Down"]
+    );
+    let ctrl = if cfg!(target_os = "macos") {
+        "⌃"
+    } else {
+        "Ctrl"
+    };
+    assert_eq!(
+        Kbd::key_labels(&parse_chord("ctrl-+").unwrap()),
+        [ctrl, "+"]
+    );
+    assert_eq!(Kbd::key_labels(&parse_chord("f12").unwrap()), ["F12"]);
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_secondary_shortcuts_match_and_display_ctrl() {
+    let state = KeymapState::default();
+    for (native, action, label) in [
+        ("ctrl-k", ActionId::OpenCommandPalette, "Ctrl+K"),
+        ("ctrl-\\", ActionId::ToggleSidebar, "Ctrl+\\"),
+        ("ctrl-,", ActionId::OpenSettings, "Ctrl+,"),
+    ] {
+        let event = KeyDownEvent {
+            keystroke: Keystroke::parse(native).unwrap(),
+            is_held: false,
+            prefer_character_input: false,
+        };
+        assert!(matches_state(&event, action, &state), "{native}");
+        assert_eq!(display_state_chord(action, &state).as_deref(), Some(label));
+    }
+    let windows_key = KeyDownEvent {
+        keystroke: Keystroke::parse("win-k").unwrap(),
+        is_held: false,
+        prefer_character_input: false,
+    };
+    assert!(!matches_state(
+        &windows_key,
+        ActionId::OpenCommandPalette,
+        &state
+    ));
+    assert!(chords_match("ctrl-k", "secondary-k"));
+}
+
+#[test]
 fn defaults_parse_and_have_no_conflicts() {
     for binding in ACTION_BINDINGS {
         assert!(parse_chord(binding.chord).is_ok(), "{}", binding.label);

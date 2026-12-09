@@ -21,12 +21,17 @@ mod away;
 mod briefing;
 mod chat_history_search;
 mod cursor_signing;
+mod data_root;
 mod decision;
 mod file_replace;
 mod generation_admission;
 mod pending_messages;
 mod persistence;
+#[cfg(all(windows, feature = "update-recovery-test"))]
+pub use persistence::update_recovery;
 mod portable_instruction_update;
+#[cfg(windows)]
+mod private_data_file;
 mod project_active_work;
 mod project_completed_work;
 mod project_definition;
@@ -58,6 +63,9 @@ mod work_lifecycle;
 mod work_outcome;
 mod work_snapshot;
 mod work_validation;
+pub use data_root::{DataRootGuard, prepare_data_root};
+#[cfg(windows)]
+pub use data_root::{create_private_staging_directory, create_private_staging_file};
 pub use decision::{
     AwayTriageClaim, AwayTriageClaimMode, CreateDecisionForRunInput, DecisionHistoryPage,
     DecisionReadScope, DecisionRecord, StopRunWithDecisionInput,
@@ -76,6 +84,8 @@ pub use hull_core::{DueWakePage, WakeIntent, WakeState};
 pub use pending_messages::PendingMessage;
 pub use persistence::PersistenceError;
 pub use portable_instruction_update::ReplaceLeadSeatInstruction;
+#[cfg(windows)]
+pub use private_data_file::{PrivateDataFile, PrivateDataFileLock, PrivateDataFileSnapshot};
 pub use project_active_work::ProjectToolActiveWorkPage;
 pub use project_definition::{
     ImportProjectDefinition, ImportProjectDefinitionMission, ImportProjectDefinitionPod,
@@ -118,6 +128,8 @@ const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
 
 #[derive(Debug, Error)]
 pub enum StoreError {
+    #[error("{0} is not supported on this platform")]
+    UnsupportedPlatform(&'static str),
     #[error(transparent)]
     Open(StoreOpenError),
     #[error(transparent)]
@@ -201,6 +213,11 @@ pub enum StoreOpenError {
         backup: String,
         source: Box<StoreError>,
     },
+    SchemaMigrationFailed {
+        from_version: i64,
+        to_version: i64,
+        source: Box<StoreError>,
+    },
     SqliteTooOld {
         found: String,
     },
@@ -218,6 +235,10 @@ impl std::fmt::Display for StoreOpenError {
                     "Hull moved old data to {backup} before opening failed: {source}"
                 )
             }
+            Self::SchemaMigrationFailed { from_version, to_version, source } => write!(
+                f,
+                "Hull could not safely migrate schema {from_version} to {to_version}; the original database was retained: {source}"
+            ),
             Self::SqliteTooOld { .. } => f.write_str(
                 "Hull needs a newer local database library. Update Hull, then try again.",
             ),
@@ -228,7 +249,9 @@ impl std::fmt::Display for StoreOpenError {
 impl std::error::Error for StoreOpenError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::DataReset { source, .. } => Some(source.as_ref()),
+            Self::DataReset { source, .. } | Self::SchemaMigrationFailed { source, .. } => {
+                Some(source.as_ref())
+            }
             Self::CoordinatorAlreadyRunning | Self::SqliteTooOld { .. } => None,
         }
     }

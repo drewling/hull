@@ -105,7 +105,11 @@ async fn every_seat_can_use_common_tools_in_an_explicit_project() {
                     tool_turn(
                         &format!("shell-{index}"),
                         "shell",
-                        serde_json::json!({"project_id": target, "command": "pwd"}),
+                        serde_json::json!({"project_id": target, "command": if cfg!(windows) {
+                            "[Console]::Write([Environment]::CurrentDirectory)"
+                        } else {
+                            "pwd"
+                        }}),
                     ),
                     tool_turn(
                         &format!("grep-{index}"),
@@ -149,13 +153,7 @@ async fn every_seat_can_use_common_tools_in_an_explicit_project() {
     ));
     let provider_id = ProviderId::from("common-catalog-provider");
     let route = RouteId::from("common-catalog-route");
-    let shell_environment = hull_runtime::capture_login_shell_environment(
-        std::path::Path::new("/bin/sh"),
-        vec![("HOME".into(), root.path().as_os_str().to_owned())],
-        tokio_util::sync::CancellationToken::new(),
-    )
-    .await
-    .unwrap();
+    let shell_environment = crate::fixture_shell_environment(root.path()).await;
     let mut tools = hull_runtime::host_tool_registrations(source, &source_root, root.path());
     tools.push(ToolRegistration::skill(root.path()));
     drop(store);
@@ -311,13 +309,8 @@ async fn hull_lead_and_worker_load_the_same_user_skill() {
     let worker = SeatId::new();
     let route = RouteId::from("shared-skill");
     let provider_id = ProviderId::from("shared-skill-provider");
-    let environment = hull_runtime::capture_login_shell_environment(
-        std::path::Path::new("/bin/sh"),
-        vec![("HOME".into(), user_root.as_os_str().to_owned())],
-        tokio_util::sync::CancellationToken::new(),
-    )
-    .await
-    .unwrap();
+    let skill = skill.canonicalize().unwrap();
+    let environment = crate::fixture_shell_environment(&user_root).await;
     let mut tools = hull_runtime::host_tool_registrations(project, &project_root, root.path());
     tools.push(ToolRegistration::skill(&user_root));
     let runtime = Runtime::open_with_tools(
@@ -472,7 +465,13 @@ fn assert_catalog_and_results(
         for index in [11, 27, 43] {
             assert!(requests[index].messages.iter().flat_map(Message::content).any(|block| matches!(block,
                 ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Success { content }
-                    if content.iter().any(|block| matches!(block, ContentBlock::Text { text } if text.contains(target_root.to_str().unwrap())))))));
+                    if content.iter().any(|block| matches!(block, ContentBlock::Text { text }
+                        if serde_json::from_str::<serde_json::Value>(text).ok()
+                            .and_then(|page| page["output"].as_str().map(str::to_owned))
+                            .and_then(|output| output.strip_prefix("[stdout] ")
+                                .map(str::trim)
+                                .and_then(|path| std::path::Path::new(path).canonicalize().ok()))
+                            .is_some_and(|path| path == target_root.canonicalize().unwrap())))))));
         }
         for index in [15, 31, 47] {
             assert!(requests[index].messages.iter().flat_map(Message::content).any(|block| matches!(block,

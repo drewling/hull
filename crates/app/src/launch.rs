@@ -60,18 +60,37 @@ fn validate_scratch_dir(path: &Path) -> Result<(), String> {
     let resolved = resolve_path(path)?;
     let owner_data = resolve_path(&owner_data_dir()?)?;
     if paths_overlap(&resolved, &owner_data) {
+        #[cfg(windows)]
+        return Err("--data-dir must not overlap Hull's normal data directory".to_owned());
+        #[cfg(not(windows))]
         return Err("--data-dir must not overlap Application Support/Hull".to_owned());
     }
     Ok(())
 }
 
 pub(crate) fn owner_data_dir() -> Result<PathBuf, String> {
-    let home = env::var_os("HOME").ok_or_else(|| "Home directory is unavailable".to_owned())?;
-    Ok(PathBuf::from(home).join("Library/Application Support/Hull"))
+    hull_cli::default_data_dir().map_err(|_| {
+        if cfg!(windows) {
+            "Hull data directory is unavailable".to_owned()
+        } else {
+            "Home directory is unavailable".to_owned()
+        }
+    })
 }
 
 fn paths_overlap(left: &Path, right: &Path) -> bool {
-    left.starts_with(right) || right.starts_with(left)
+    #[cfg(windows)]
+    {
+        // The existing ancestors have been resolved by the filesystem. The Hull directory
+        // name may still be part of a nonexistent suffix and can differ in ASCII case.
+        let left = PathBuf::from(left.as_os_str().to_ascii_lowercase());
+        let right = PathBuf::from(right.as_os_str().to_ascii_lowercase());
+        left.starts_with(&right) || right.starts_with(&left)
+    }
+    #[cfg(not(windows))]
+    {
+        left.starts_with(right) || right.starts_with(left)
+    }
 }
 
 fn resolve_path(path: &Path) -> Result<PathBuf, String> {
@@ -119,18 +138,27 @@ pub fn usage() -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::AppLaunch;
-    use std::{ffi::OsString, path::PathBuf};
+    use super::{AppLaunch, owner_data_dir};
+    use std::ffi::OsString;
 
     fn parse(args: &[&str]) -> Result<AppLaunch, String> {
         AppLaunch::parse(args.iter().map(OsString::from))
     }
 
     #[test]
-    fn data_dir_inside_owner_application_support_is_refused() {
-        let home = std::env::var_os("HOME").expect("HOME exists");
-        let owner_data = PathBuf::from(home).join("Library/Application Support/Hull");
+    fn data_dir_inside_owner_data_directory_is_refused() {
+        let owner_data = owner_data_dir().unwrap();
         let child = owner_data.join("capture");
+        assert!(parse(&["--data-dir", child.to_str().expect("UTF-8 owner path"),]).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn data_dir_inside_a_case_variant_of_the_owner_directory_is_refused() {
+        let child = owner_data_dir()
+            .unwrap()
+            .with_file_name("hUlL")
+            .join("capture");
         assert!(parse(&["--data-dir", child.to_str().expect("UTF-8 owner path"),]).is_err());
     }
 }

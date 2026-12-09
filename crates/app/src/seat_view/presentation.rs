@@ -214,6 +214,16 @@ impl SeatView {
         let provider_recovery_primary = self.provider_recovery_blocks_send_now(cx);
         self.sync_send_blocked_placeholder(window, cx);
         let picker = self.model_picker.as_ref().map(|picker| picker.read(cx));
+        let initial_route = self
+            .active_run()
+            .and_then(|run| self.data.runtime.active_run_initial_route(run));
+        let pending_model = picker.is_some_and(|picker| {
+            picker.chip_state() == ModelChipState::Ready
+                && initial_route
+                    .as_ref()
+                    .zip(picker.selected_route_id())
+                    .is_some_and(|(initial, selected)| initial != selected)
+        });
         let error = self
             .failed_sent_drafts
             .first()
@@ -225,8 +235,8 @@ impl SeatView {
             .map(str::to_owned)
             .or_else(|| self.composer_notice.clone())
             .or_else(|| {
-                (error.is_none() && !has_recovery_notice)
-                    .then(|| picker.and_then(|picker| picker.notice()))
+                (pending_model || (error.is_none() && !has_recovery_notice))
+                    .then(|| picker.and_then(|picker| picker.notice(pending_model)))
                     .flatten()
             });
         let error_action_identity = if let Some((draft, _)) = self.failed_sent_drafts.first() {
@@ -255,7 +265,14 @@ impl SeatView {
                 .map(|attachment| attachment.display_name.clone()),
             attachment_identity: attachment.clone(),
             attachment_busy: self.attachment_task.is_some(),
-            model: picker.map_or_else(Default::default, |picker| picker.label()),
+            model: picker.map_or_else(String::new, |picker| {
+                let label = picker.label();
+                if pending_model {
+                    format!("Next: {label}")
+                } else {
+                    label
+                }
+            }),
             model_provider: picker.and_then(crate::model_picker::ModelPicker::configured_provider),
             model_chip_state: if provider_recovery_primary && show_open_folder {
                 ModelChipState::Hidden
@@ -281,7 +298,9 @@ impl SeatView {
                 super::send::SendBlocker::ComposerError(reason)
                 | super::send::SendBlocker::Silent(reason) => reason.to_owned(),
             }),
-            editor_disabled: self.composer_sending,
+            // While the existing run holds a submitted follow-up, keep the editor available
+            // for a newer draft. Submission remains disabled until the follow-up is admitted.
+            editor_disabled: self.composer_sending && self.active_run().is_none(),
             host_unavailable: false,
             notice,
             sending: self.composer_sending,

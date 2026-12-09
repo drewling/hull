@@ -13,6 +13,7 @@ mod host_commands;
 mod host_hooks;
 mod hull_lead_acceptance;
 mod idle_restart;
+#[cfg(unix)]
 mod login_environment;
 mod mcp_cleanup_unknown;
 mod mcp_stdio_acceptance;
@@ -58,4 +59,61 @@ pub(crate) async fn eventually(
         }
     };
     assert!(tokio::time::timeout(timeout, wait).await.is_ok(), "{what}");
+}
+
+async fn fixture_shell_environment(home: &std::path::Path) -> hull_runtime::ShellEnvironment {
+    #[cfg(unix)]
+    let (shell, inherited) = (
+        std::path::PathBuf::from("/bin/sh"),
+        vec![("HOME".into(), home.as_os_str().to_owned())],
+    );
+    #[cfg(windows)]
+    let (shell, inherited) = {
+        let (shell, mut inherited) = hull_runtime::startup_shell_inputs();
+        inherited.retain(|(name, _)| !name.eq_ignore_ascii_case("USERPROFILE"));
+        inherited.push(("USERPROFILE".into(), home.as_os_str().to_owned()));
+        (shell.expect("native startup shell"), inherited)
+    };
+    hull_runtime::capture_login_shell_environment(
+        &shell,
+        inherited,
+        tokio_util::sync::CancellationToken::new(),
+    )
+    .await
+    .unwrap()
+}
+
+#[cfg(windows)]
+fn open_fixture_process(pid: u32) -> std::os::windows::io::OwnedHandle {
+    use std::os::windows::io::{FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE};
+
+    // SAFETY: the PID was read from the freshly launched fixture and this opens a wait-only handle.
+    let handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
+    assert!(
+        !handle.is_null(),
+        "could not open fixture process: {}",
+        std::io::Error::last_os_error()
+    );
+    // SAFETY: OpenProcess returned a new non-null handle owned by this test.
+    unsafe { OwnedHandle::from_raw_handle(handle) }
+}
+
+#[cfg(windows)]
+fn fixture_process_has_exited(process: &std::os::windows::io::OwnedHandle) -> bool {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::{
+        Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT},
+        System::Threading::WaitForSingleObject,
+    };
+
+    // SAFETY: the owned process handle remains open, and a zero timeout never blocks.
+    match unsafe { WaitForSingleObject(process.as_raw_handle(), 0) } {
+        WAIT_OBJECT_0 => true,
+        WAIT_TIMEOUT => false,
+        _ => panic!(
+            "could not wait for fixture process: {}",
+            std::io::Error::last_os_error()
+        ),
+    }
 }

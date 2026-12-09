@@ -18,11 +18,19 @@ fn fixture() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/server.py")
 }
 
+fn fixture_python() -> &'static str {
+    if cfg!(windows) {
+        "python.exe"
+    } else {
+        "python3"
+    }
+}
+
 fn python_available() -> bool {
-    std::process::Command::new("python3")
+    std::process::Command::new(fixture_python())
         .arg("--version")
         .output()
-        .is_ok()
+        .is_ok_and(|output| output.status.success())
 }
 
 fn temp_root() -> PathBuf {
@@ -77,7 +85,7 @@ async fn start_http_fixture(
     use std::process::Stdio;
     use tokio::io::{AsyncBufReadExt, BufReader};
 
-    let mut command = tokio::process::Command::new("python3");
+    let mut command = tokio::process::Command::new(fixture_python());
     command.arg(fixture()).arg("http");
     for (name, value) in environment {
         command.env(name, value);
@@ -102,7 +110,7 @@ async fn start_http_fixture(
 #[tokio::test]
 async fn stdio_connects_and_invokes_one_tool() {
     if !python_available() {
-        eprintln!("skipped: python3 not found on PATH");
+        eprintln!("skipped: {} not found on PATH", fixture_python());
         return;
     }
     let root = temp_root();
@@ -113,7 +121,7 @@ async fn stdio_connects_and_invokes_one_tool() {
     let exit_notification = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let exit_address = exit_notification.local_addr().unwrap().to_string();
     let server = StdioServer {
-        program: PathBuf::from("python3"),
+        program: PathBuf::from(fixture_python()),
         arguments: vec![fixture().into_os_string(), "stdio".into()],
         working_directory: root.clone(),
         environment: vec![
@@ -167,7 +175,7 @@ async fn stdio_connects_and_invokes_one_tool() {
                     text: "hello from Hull".into()
                 },
                 hull_core::ContentBlock::Text {
-                    text: r#"{"capture_id":"capture-1"}"#.into()
+                    text: r#"{"capture_id":"capture-1","echo":"hello from Hull"}"#.into()
                 },
             ]
         }
@@ -194,7 +202,7 @@ async fn close_reports_timeout_when_server_cleanup_is_still_blocked() {
     let root = temp_root();
     let exit_notification = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let server = StdioServer {
-        program: PathBuf::from("python3"),
+        program: PathBuf::from(fixture_python()),
         arguments: vec![fixture().into_os_string(), "stdio".into()],
         working_directory: root.clone(),
         environment: vec![
@@ -234,9 +242,23 @@ async fn close_reports_timeout_when_server_cleanup_is_still_blocked() {
     assert!(
         matches!(retry, Err(hull_mcp::McpError::Connection(message)) if message == "MCP close did not complete")
     );
-    fs::remove_dir_all(root).unwrap();
+    // Windows blocks removal while the Python process is still releasing its working directory.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match fs::remove_dir_all(&root) {
+                Ok(()) => break,
+                Err(error) if cfg!(windows) && error.raw_os_error() == Some(32) => {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                Err(error) => panic!("could not remove the stdio fixture: {error}"),
+            }
+        }
+    })
+    .await
+    .expect("stdio fixture did not release its working directory");
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn stdio_server_is_found_by_bare_name_through_the_inherited_path() {
     use std::os::unix::fs::PermissionsExt;
@@ -249,7 +271,7 @@ async fn stdio_server_is_found_by_bare_name_through_the_inherited_path() {
         return;
     };
     if python.is_empty() {
-        eprintln!("skipped: python3 not found on PATH");
+        eprintln!("skipped: {} not found on PATH", fixture_python());
         return;
     }
     let root = temp_root();
@@ -280,7 +302,7 @@ async fn stdio_server_is_found_by_bare_name_through_the_inherited_path() {
 #[tokio::test]
 async fn expired_http_session_fails_the_call_without_reinitializing_or_replaying_it() {
     if !python_available() {
-        eprintln!("skipped: python3 not found on PATH");
+        eprintln!("skipped: {} not found on PATH", fixture_python());
         return;
     }
     let root = temp_root();
@@ -297,7 +319,7 @@ async fn expired_http_session_fails_the_call_without_reinitializing_or_replaying
         session_key(project),
         endpoint,
         hull_mcp::HttpHeaders::default(),
-        None,
+        Some(&root.join("auth")),
         CancellationToken::new(),
     )
     .await
@@ -347,7 +369,7 @@ async fn two_calls_to_a_slow_tool_run_at_the_same_time() {
 #[tokio::test]
 async fn a_401_from_the_server_is_reported_as_needing_sign_in() {
     if !python_available() {
-        eprintln!("skipped: python3 not found on PATH");
+        eprintln!("skipped: {} not found on PATH", fixture_python());
         return;
     }
     let root = temp_root();

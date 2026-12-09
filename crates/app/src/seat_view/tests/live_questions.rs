@@ -195,7 +195,7 @@ async fn live_question_continues(test_cx: &mut gpui::TestAppContext) {
             .state,
         DecisionState::Open
     );
-    window.simulate_keystrokes("cmd-a");
+    window.simulate_keystrokes("secondary-a");
     window.simulate_input("North");
     window.simulate_keystrokes("secondary-enter");
     let mut timeout = Box::pin(window.executor().timer(Duration::from_secs(5)));

@@ -522,7 +522,6 @@ fn file_route(route_id: &RouteId, provider_id: &ProviderId) -> Route {
         None,
     )
 }
-#[cfg(unix)]
 async fn create_file_project_and_task(
     runtime: &Runtime,
     project: ProjectId,

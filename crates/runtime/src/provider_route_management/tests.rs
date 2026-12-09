@@ -41,7 +41,7 @@ async fn add_provider_route_preserves_a_file_created_after_missing_preview() {
     let data_dir = directory.path();
     let path = crate::host_provider_routes_path(data_dir);
     let runtime = new_runtime(data_dir);
-    let draft = preview_keyless_compatible_route(&runtime).await;
+    let draft = preview_compatible_route(&runtime, None).await;
     crate::initialize_host_provider_routes(data_dir).unwrap();
     let before = std::fs::read(&path).unwrap();
     let selected_model = draft.model_ids.iter().next().expect("one model").clone();
@@ -103,6 +103,7 @@ async fn retry_provider_save_preserves_concurrent_changes_without_duplicate_rout
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
+#[cfg(unix)]
 #[test]
 fn route_add_clears_api_key_after_a_real_definitive_file_write_failure() {
     use std::os::unix::fs::PermissionsExt;
@@ -185,7 +186,54 @@ fn setup_input_debug_redacts_server_url_and_api_key() {
     assert!(diagnostic.contains("[REDACTED]"));
 }
 
-async fn preview_keyless_compatible_route(runtime: &Runtime) -> ProviderRouteDraftHandle {
+#[cfg(windows)]
+#[tokio::test]
+async fn provider_settings_save_a_windows_credential_for_a_reopened_route() {
+    let directory = tempfile::tempdir().unwrap();
+    let data_dir = directory.path().join("private");
+    let _root = crate::prepare_data_root(&data_dir).unwrap();
+    crate::initialize_host_provider_routes(&data_dir).unwrap();
+
+    let runtime = new_runtime(&data_dir);
+    let key = "hull-provider-route-synthetic-key";
+    let draft = preview_compatible_route(&runtime, Some(key)).await;
+    let reference = CredentialRef::from(draft.route_id.as_str());
+    assert!(!data_dir.join("credentials.json").exists());
+    runtime
+        .add_provider_route(&data_dir, &draft, "test-model")
+        .unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+
+    let route_bytes = std::fs::read(crate::host_provider_routes_path(&data_dir)).unwrap();
+    let envelope = std::fs::read(data_dir.join("credentials.json")).unwrap();
+    assert!(envelope.starts_with(b"HULLDPAP"));
+    for bytes in [&route_bytes, &envelope] {
+        assert!(!bytes.windows(key.len()).any(|part| part == key.as_bytes()));
+    }
+    let reopened = new_runtime(&data_dir);
+    let published = reopened.refresh_host_provider_routes(&data_dir).unwrap();
+    assert!(
+        published
+            .route_summaries
+            .iter()
+            .any(|route| route.model == "test-model" && route.enabled)
+    );
+    let from_disk = CredentialFileStore::new(&data_dir)
+        .get(&reference)
+        .unwrap()
+        .unwrap();
+    assert!(
+        from_disk.expose() == key,
+        "saved fixture credential changed"
+    );
+    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+async fn preview_compatible_route(
+    runtime: &Runtime,
+    key: Option<&'static str>,
+) -> ProviderRouteDraftHandle {
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
         net::TcpListener,
@@ -197,7 +245,19 @@ async fn preview_keyless_compatible_route(runtime: &Runtime) -> ProviderRouteDra
     let server = tokio::spawn(async move {
         let (mut stream, _) = listener.accept().await.unwrap();
         let mut request = [0_u8; 4096];
-        let _ = stream.read(&mut request).await.unwrap();
+        let count = stream.read(&mut request).await.unwrap();
+        if let Some(key) = key {
+            let head = std::str::from_utf8(&request[..count]).unwrap();
+            let authorization = head.lines().find_map(|line| {
+                let (name, value) = line.split_once(':')?;
+                name.eq_ignore_ascii_case("authorization")
+                    .then(|| value.trim())
+            });
+            assert!(
+                authorization == Some(format!("Bearer {key}").as_str()),
+                "fixture authorization did not match"
+            );
+        }
         let response = format!(
             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
             response_body.len(),
@@ -211,7 +271,7 @@ async fn preview_keyless_compatible_route(runtime: &Runtime) -> ProviderRouteDra
             ProviderRouteSetupInput {
                 provider: ProviderRouteSetupKind::OpenAiCompatible,
                 server_url: Some(endpoint),
-                api_key: None,
+                api_key: key.map(str::to_owned),
             },
             CancellationToken::new(),
         )

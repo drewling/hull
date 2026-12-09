@@ -128,8 +128,7 @@ pub(crate) struct SidebarProps {
     pub chat_unread: bool,
     pub away: AwayFooterState,
     pub command_busy: bool,
-    /// The open project while a seat there is running; true once a stop is under way.
-    pub stop_team: StopTeamState,
+    pub stopping_projects: std::collections::BTreeSet<ProjectId>,
     pub notice: Option<String>,
     pub switcher_active: bool,
 }
@@ -138,6 +137,7 @@ pub(crate) struct SidebarProps {
 pub(crate) struct Sidebar {
     data: Option<RuntimeHostData>,
     projects: Vec<ProjectListItem>,
+    running_projects: std::collections::BTreeSet<ProjectId>,
     pub(crate) next_offset: Option<usize>,
     loading: bool,
     refreshing: bool,
@@ -166,6 +166,7 @@ impl Sidebar {
         Self {
             data: None,
             projects,
+            running_projects: Default::default(),
             next_offset: None,
             loading: false,
             refreshing: false,
@@ -189,6 +190,14 @@ impl Sidebar {
 
     pub(crate) fn projects(&self) -> &[ProjectListItem] {
         &self.projects
+    }
+
+    pub(crate) fn project_is_running(&self, id: ProjectId) -> bool {
+        self.running_projects.contains(&id)
+            && self
+                .projects
+                .iter()
+                .any(|project| project.id == id && project.archived_at.is_none())
     }
 
     pub(crate) fn loaded_project_count(&self) -> Option<usize> {
@@ -319,9 +328,9 @@ impl Sidebar {
     }
 }
 
-fn sidebar_surface(overlay: bool, cx: &App) -> gpui::Rgba {
+fn sidebar_surface(overlay: bool, material_enabled: bool, cx: &App) -> gpui::Rgba {
     let surface = cx.hull_theme().surface;
-    if !overlay && crate::sidebar_material_enabled() {
+    if !overlay && material_enabled {
         surface.opacity(crate::theme::SIDEBAR_MATERIAL_OPACITY)
     } else {
         surface
@@ -335,6 +344,7 @@ pub(crate) fn sidebar_transition(
     progress: f32,
     expanded: AnyElement,
     rail: AnyElement,
+    material_enabled: bool,
     cx: &App,
 ) -> AnyElement {
     let layer = |panel: AnyElement, opacity: f32| {
@@ -354,7 +364,7 @@ pub(crate) fn sidebar_transition(
         .h_full()
         .flex_none()
         .overflow_hidden()
-        .bg(sidebar_surface(false, cx))
+        .bg(sidebar_surface(false, material_enabled, cx))
         .child(layer(rail, 1. - progress))
         .child(layer(expanded, progress))
         .into_any_element()
@@ -486,7 +496,11 @@ impl Sidebar {
             .flex_col()
             .flex_none()
             .overflow_hidden()
-            .bg(sidebar_surface(props.overlay, cx))
+            .bg(sidebar_surface(
+                props.overlay,
+                crate::sidebar_material_enabled(window),
+                cx,
+            ))
             .when(props.overlay, |panel| {
                 panel.border_r_1().border_color(theme.border)
             })

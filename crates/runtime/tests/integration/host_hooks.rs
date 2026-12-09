@@ -16,13 +16,7 @@ use std::{
 async fn environment(root: &std::path::Path) -> hull_runtime::ShellEnvironment {
     let home = root.join("home");
     std::fs::create_dir_all(&home).unwrap();
-    hull_runtime::capture_login_shell_environment(
-        std::path::Path::new("/bin/sh"),
-        vec![("HOME".into(), home.as_os_str().to_owned())],
-        tokio_util::sync::CancellationToken::new(),
-    )
-    .await
-    .unwrap()
+    crate::fixture_shell_environment(&home).await
 }
 
 fn fixture(
@@ -137,7 +131,12 @@ async fn cancelling_user_pre_tool_hook_prevents_host_dispatch() {
     let root = tempfile::tempdir().unwrap();
     let marker = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = marker.local_addr().unwrap().port();
+    #[cfg(unix)]
     let command = format!("printf x | /usr/bin/nc -w 1 127.0.0.1 {port}; exec /bin/sleep 30");
+    #[cfg(windows)]
+    let command = format!(
+        "$client = [Net.Sockets.TcpClient]::new('127.0.0.1', {port}); $client.Dispose(); [Threading.Thread]::Sleep(30000)"
+    );
     let server = fixture(root.path(), "PreToolUse", &command, 1);
     let runtime = open_project_free_host_runtime(root.path(), environment(root.path()).await)
         .await
@@ -185,4 +184,11 @@ async fn cancelling_user_pre_tool_hook_prevents_host_dispatch() {
     assert!(!transcript.blocks.iter().flat_map(|block| block.message.content()).any(|block| matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Success { .. }))));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     server.join().unwrap();
+}
+
+fn hook_print_json(output: &str) -> String {
+    #[cfg(unix)]
+    return format!("printf '%s' '{}'", output.replace('\'', "'\\''"));
+    #[cfg(windows)]
+    return format!("[Console]::Write('{}')", output.replace('\'', "''"));
 }

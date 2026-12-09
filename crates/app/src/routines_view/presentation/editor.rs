@@ -186,6 +186,7 @@ impl RoutinesView {
         dialog
             .title("Delete routine?")
             .width(px(crate::components::STANDARD_DIALOG_WIDTH))
+            .px(px(crate::components::DIALOG_INSET))
             .keyboard(false)
             .close_button(false)
             .on_ok(|_, _, _| false)
@@ -839,7 +840,7 @@ pub(in crate::routines_view) fn recurring_schedule(
 ) -> Result<Recurrence, &'static str> {
     let system_zone = jiff::tz::TimeZone::system();
     let name = recurring_zone(original, system_zone.iana_name()).ok_or(
-        "This Mac's time zone could not be read, so a recurring schedule cannot be saved.",
+        "Hull couldn’t read this device’s time zone, so it can’t save a recurring schedule.",
     )?;
     let zone = ValidatedZone::parse(name).map_err(|_| "The schedule time zone is unavailable.")?;
     let at_local = match original {

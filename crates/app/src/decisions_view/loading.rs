@@ -437,6 +437,11 @@ impl DecisionsView {
                         this.direct_decision_projects.clone_from(&projects);
                         if this.state.finish_direct_detail(decision, Some(snapshot)) {
                             this.notices.error = None;
+                            if std::mem::take(&mut this.direct_decision_align_tab)
+                                && this.state.align_tab_with_direct_detail()
+                            {
+                                this.reload(false, cx);
+                            }
                             this.refresh_history_with_projects(projects, cx);
                         }
                     }

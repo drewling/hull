@@ -279,10 +279,7 @@ async fn prompt_veto_hides_multiline_credentials_but_keeps_safe_reasons() {
             "Cookie:\nfixture-veto-value",
             "[redacted sensitive hook output]",
         ),
-        (
-            "Please add a project summary",
-            "Please add a project summary",
-        ),
+        ("Please add a résumé", "Please add a résumé"),
     ] {
         let root = tempfile::tempdir().unwrap();
         let project_root = root.path().join("project");
@@ -290,7 +287,15 @@ async fn prompt_veto_hides_multiline_credentials_but_keeps_safe_reasons() {
         fs::create_dir_all(&project_root).unwrap();
         fs::create_dir_all(&user_data_dir).unwrap();
         let output = serde_json::json!({"decision":"block", "reason": reason}).to_string();
+        #[cfg(unix)]
         let command = format!("printf '%s' '{output}'");
+        #[cfg(windows)]
+        let command = format!(
+            "$event = [Console]::In.ReadToEnd() | ConvertFrom-Json\n\
+             if ($event.prompt -ne 'submit résumé') {{ exit 9 }}\n\
+             [Console]::Write('{}')",
+            output.replace('\'', "''"),
+        );
         write_hook_config(
             &user_data_dir,
             &serde_json::json!({"hooks":{
@@ -312,7 +317,7 @@ async fn prompt_veto_hides_multiline_credentials_but_keeps_safe_reasons() {
             Scope::of_project(project),
             seat,
             MessageId::new(),
-            "submit prompt",
+            "submit résumé",
             Some(64),
         )
         .await

@@ -430,6 +430,26 @@ impl InboxState {
         true
     }
 
+    pub fn align_tab_with_direct_detail(&mut self) -> bool {
+        let Some(detail) = &self.direct_detail else {
+            return false;
+        };
+        let tab = match detail.request.state {
+            DecisionState::Open => InboxTab::NeedsYou,
+            DecisionState::Answered => InboxTab::Answered,
+            DecisionState::Cancelled => return false,
+        };
+        if self.filter == tab {
+            return false;
+        }
+        // Keep the linked detail and draft while loading the matching list.
+        self.filter = tab;
+        self.rows.clear();
+        self.next = None;
+        self.selection_after_removal = None;
+        true
+    }
+
     pub fn empty_message(&self) -> &'static str {
         match self.filter {
             InboxTab::NeedsYou => "Nothing waiting on you",

@@ -1,4 +1,4 @@
-//! macOS static-link build: fetch the SHA-256 pinned prebuilt archive, unpack it, emit link flags.
+//! Static-link build: fetch the SHA-256 pinned prebuilt archive, unpack it, emit link flags.
 
 use std::env;
 use std::error::Error;
@@ -49,19 +49,25 @@ fn try_main() -> Result<(), DynError> {
         None => download_prebuilt_libs()?,
     };
     if !lib_dir.is_dir() {
-        return Err(format!("sherpa-onnx lib dir is not a directory: {}", lib_dir.display()).into());
+        return Err(format!(
+            "sherpa-onnx lib dir is not a directory: {}",
+            lib_dir.display()
+        )
+        .into());
     }
 
     println!("cargo:rustc-link-search=native={}", lib_dir.display());
     for lib in STATIC_LIBS {
         println!("cargo:rustc-link-lib=static={lib}");
     }
-    println!("cargo:rustc-link-lib=dylib=c++");
-    println!("cargo:rustc-link-lib=framework=Foundation");
+    if env::var("CARGO_CFG_TARGET_OS")? == "macos" {
+        println!("cargo:rustc-link-lib=dylib=c++");
+        println!("cargo:rustc-link-lib=framework=Foundation");
+    }
     Ok(())
 }
 
-/// Returns the archive name and its pinned SHA-256 for the macOS target being built.
+/// Returns the archive name and its pinned SHA-256 for the target being built.
 fn pinned_archive() -> Result<(String, &'static str), DynError> {
     let os = env::var("CARGO_CFG_TARGET_OS")?;
     let arch = env::var("CARGO_CFG_TARGET_ARCH")?;
@@ -74,8 +80,13 @@ fn pinned_archive() -> Result<(String, &'static str), DynError> {
             format!("sherpa-onnx-v{VERSION}-osx-x64-static-lib.tar.bz2"),
             "a6096bb89cb92e071f5fca4a9a869f7251587b707dd52852adc1a8ad6ace9051",
         )),
+        ("windows", "x86_64") if env::var("CARGO_CFG_TARGET_ENV")?.as_str() == "msvc" => Ok((
+            // Sherpa and ONNX are static. MD uses the same dynamic MSVC CRT as the Rust target.
+            format!("sherpa-onnx-v{VERSION}-win-x64-static-MD-Release-lib.tar.bz2"),
+            "5bf0eb314db59031bd3fdb386cb822bfd25680ab909eb2f656801ebc595b5646",
+        )),
         _ => Err(format!(
-            "sherpa-onnx-sys supports macOS only (got os={os}, arch={arch}); set SHERPA_ONNX_LIB_DIR to a trusted build"
+            "no pinned sherpa-onnx archive for os={os}, arch={arch}; set SHERPA_ONNX_LIB_DIR to a trusted build"
         )
         .into()),
     }
@@ -83,7 +94,9 @@ fn pinned_archive() -> Result<(String, &'static str), DynError> {
 
 fn download_prebuilt_libs() -> Result<PathBuf, DynError> {
     let (archive_name, expected_sha256) = pinned_archive()?;
-    let stem = archive_name.strip_suffix(".tar.bz2").unwrap_or(&archive_name);
+    let stem = archive_name
+        .strip_suffix(".tar.bz2")
+        .unwrap_or(&archive_name);
 
     let out_dir = PathBuf::from(env::var("OUT_DIR")?);
     let cache_root = target_dir_from_out_dir(&out_dir).join("sherpa-onnx-prebuilt");
@@ -143,7 +156,11 @@ fn sha256_hex(path: &Path) -> Result<String, DynError> {
         }
         hasher.update(&buffer[..read]);
     }
-    Ok(hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect())
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect())
 }
 
 /// Shared across profiles so the archive downloads once. OUT_DIR is

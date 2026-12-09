@@ -13,9 +13,16 @@ use crate::{
         prepare_project_mcp_server, project_import_changes, read_project_mcp_import,
         valid_import_name,
     },
-    host_mcp_registry::{apply_host_mcp_changes, read_host_mcp_registry},
     project_root::BoundProjectRoot,
 };
+
+#[cfg(not(windows))]
+use crate::host_mcp_registry::read_host_mcp_registry;
+
+#[cfg(not(windows))]
+use crate::host_mcp_registry::apply_host_mcp_changes;
+#[cfg(windows)]
+use crate::host_mcp_registry::apply_host_mcp_changes_pinned;
 
 pub(super) struct PendingHostMcpImport {
     token: String,
@@ -50,11 +57,21 @@ impl Runtime {
         let root = self.pin_registered_project_root(project).await?;
         self.verify_import_project(project, &root).await?;
         let directory = self.host_mcp_directory()?;
+        #[cfg(windows)]
+        let pinned_root = crate::host_mcp_registry::clone_pinned_data_root(self)
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+        #[cfg(windows)]
+        let _ = &directory;
         let source_root = root.clone();
         let (source_bytes, source, registry, entries) = self
             .blocking_call(move || {
                 let (bytes, source) = read_project_mcp_import(&source_root)
                     .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+                #[cfg(windows)]
+                let registry =
+                    crate::host_mcp_registry::read_host_mcp_registry_pinned(&pinned_root)
+                        .map_err(|_| RuntimeError::McpRegistryUnavailable)?;
+                #[cfg(not(windows))]
                 let registry = read_host_mcp_registry(&directory)
                     .map_err(|_| RuntimeError::StoreWorkerFailed)?;
                 let entries = import_entries(&source_root, &source, &registry);
@@ -118,8 +135,15 @@ impl Runtime {
                 .verify_import_project(pending.project, &pending.root)
                 .await?;
             let directory = runtime.host_mcp_directory()?;
+            #[cfg(windows)]
+            let pinned_root = Some(
+                crate::host_mcp_registry::clone_pinned_data_root(&runtime)
+                    .map_err(|_| RuntimeError::StoreWorkerFailed)?,
+            );
+            #[cfg(not(windows))]
+            let pinned_root = None;
             let changed = runtime
-                .blocking_call(move || apply_import(directory, pending, decisions))
+                .blocking_call(move || apply_import(directory, pinned_root, pending, decisions))
                 .await?;
             if changed {
                 runtime
@@ -212,9 +236,14 @@ fn import_entries(
 
 fn apply_import(
     directory: PathBuf,
+    pinned_root: Option<std::fs::File>,
     pending: PendingHostMcpImport,
     decisions: Vec<HostMcpImportDecision>,
 ) -> Result<bool, RuntimeError> {
+    #[cfg(windows)]
+    let _ = &directory;
+    #[cfg(not(windows))]
+    let _ = &pinned_root;
     if decisions.iter().any(|decision| {
         decision.action != HostMcpImportAction::Skip
             && (!valid_import_name(&decision.source_name)
@@ -235,7 +264,7 @@ fn apply_import(
     if changes.is_empty() {
         return Ok(false);
     }
-    apply_host_mcp_changes(&directory, &changes, &pending.registry, || {
+    let validate_source = || {
         let (bytes, _) = read_project_mcp_import(&pending.root)?;
         if bytes != pending.source_bytes {
             return Err(std::io::Error::new(
@@ -244,8 +273,20 @@ fn apply_import(
             ));
         }
         Ok(())
-    })
-    .map_err(|error| match error.kind() {
+    };
+    #[cfg(windows)]
+    let save_result = apply_host_mcp_changes_pinned(
+        pinned_root
+            .as_ref()
+            .ok_or(RuntimeError::StoreWorkerFailed)?,
+        &changes,
+        &pending.registry,
+        validate_source,
+    );
+    #[cfg(not(windows))]
+    let save_result =
+        apply_host_mcp_changes(&directory, &changes, &pending.registry, validate_source);
+    save_result.map_err(|error| match error.kind() {
         std::io::ErrorKind::AlreadyExists => RuntimeError::InvalidToolRegistration,
         _ => RuntimeError::StoreWorkerFailed,
     })?;

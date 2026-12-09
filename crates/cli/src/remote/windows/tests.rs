@@ -1,0 +1,122 @@
+use super::*;
+use crate::{open_runtime, remote::execute_in_app};
+use hull_core::SeatId;
+use hull_runtime::{HostProviderRouteSettings, ShutdownMode};
+use std::time::Duration;
+use tokio::io::AsyncReadExt;
+use tokio::net::windows::named_pipe::ServerOptions;
+
+fn words(args: &[&str]) -> Vec<String> {
+    args.iter().map(|word| (*word).to_owned()).collect()
+}
+
+#[tokio::test]
+async fn aliases_share_an_endpoint_and_distinct_data_roots_do_not() {
+    let first = tempfile::tempdir().unwrap();
+    let second = tempfile::tempdir().unwrap();
+    let alias = first.path().join(".");
+    assert_eq!(
+        endpoint_name(first.path()).unwrap(),
+        endpoint_name(&alias).unwrap()
+    );
+    assert_ne!(
+        endpoint_name(first.path()).unwrap(),
+        endpoint_name(second.path()).unwrap()
+    );
+}
+
+#[tokio::test]
+async fn routes_commands_to_the_open_app_and_falls_back_when_closed() {
+    let directory = tempfile::tempdir().unwrap();
+    let data_dir = directory.path().to_path_buf();
+    let (runtime, project) = open_runtime(&data_dir).await.unwrap();
+    let seat = SeatId::new();
+    runtime
+        .create_seat(project, seat, "Builder".into(), "implementer".into())
+        .await
+        .unwrap();
+    let contexts = Arc::new(ProjectRuntimeContexts::new(
+        Some(data_dir.clone()),
+        None,
+        runtime.clone(),
+        HostProviderRouteSettings::default(),
+    ));
+    let stop = CancellationToken::new();
+    let server = tokio::spawn(serve_cli(
+        runtime.clone(),
+        contexts,
+        data_dir.clone(),
+        stop.clone(),
+    ));
+
+    let status = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            match execute_in_app(&data_dir, &words(&["status", "--json"])).await? {
+                Some(status) => break Ok::<_, CliError>(status),
+                None => tokio::time::sleep(Duration::from_millis(20)).await,
+            }
+        }
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(status["seats"], 2);
+    let args = words(&["seat", &seat.to_string(), "turn-limit", "7"]);
+    execute_in_app(&data_dir, &args).await.unwrap().unwrap();
+    assert_eq!(
+        runtime.seat_turn_limit(seat).await.unwrap(),
+        Some(hull_core::SeatTurnLimit::Limited(7))
+    );
+
+    stop.cancel();
+    tokio::time::timeout(Duration::from_secs(10), server)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        execute_in_app(&data_dir, &words(&["status"]))
+            .await
+            .unwrap(),
+        None
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn rejects_a_broad_pipe_and_sends_no_request_bytes() {
+    let directory = tempfile::tempdir().unwrap();
+    let name = endpoint_name(directory.path()).unwrap();
+    let mut options = ServerOptions::new();
+    options
+        .access_inbound(true)
+        .access_outbound(true)
+        .reject_remote_clients(true)
+        .first_pipe_instance(true);
+    let mut broad_server = options.create(&name).unwrap();
+    let receiver = tokio::spawn(async move {
+        broad_server.connect().await.unwrap();
+        let mut byte = [0u8; 1];
+        tokio::time::timeout(Duration::from_secs(1), broad_server.read(&mut byte))
+            .await
+            .unwrap()
+    });
+    let error = execute_in_app(directory.path(), &words(&["status"]))
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("verify Hull app pipe"));
+    let received = receiver.await.unwrap();
+    assert!(
+        matches!(received, Ok(0) | Err(_)),
+        "broad pipe received request bytes"
+    );
+}
+
+#[tokio::test]
+async fn first_instance_collision_fails_without_replacing_the_existing_pipe() {
+    let directory = tempfile::tempdir().unwrap();
+    let name = endpoint_name(directory.path()).unwrap();
+    let _occupied = create_server(&name, true).unwrap();
+    let error = create_server(&name, true).expect_err("the second first instance must fail");
+    assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+}

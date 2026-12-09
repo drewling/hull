@@ -28,6 +28,8 @@ Commands and skills appear in ⌘K and as `/name` in the composer. Commands are 
 
 Place `hooks.json` in the data directory or project root, or use `hooks` in user/project `.claude/settings.json` (user first). Events: `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PreCompact`, `Stop`. A command's timeout defaults to 60 seconds (range 1 second to 24 hours); unsupported entries produce a diagnostic.
 
+Use Windows PowerShell syntax for command hooks on Windows and `/bin/sh` syntax on macOS. Hull passes the hook event as UTF-8 JSON on standard input.
+
 ```json
 { "hooks": { "PreToolUse": [ { "matcher": "project.write_file",
   "hooks": [ { "type": "command", "command": "echo ran", "timeout": 30 } ] } ] } }
@@ -50,6 +52,8 @@ For OpenRouter use `provider` `openrouter`, `auth` `api_key` and its exact model
 MCP tools are not offered to the model directly. `code_mode` lists each one as a short signature, and the model calls them from JavaScript as `await tools.get_screen_size({})`, so it can chain calls and keep only what it needs from the results. An `mcp.json` server can limit the tools it offers with `"tools": ["name", "prefix*", "!left_out*"]`.
 
 Hull has two built-in MCP servers: `computer-use` for native apps and `browser-use` for its `browser_*`, `get_browser_state` and `page` tools. Both run the [Cua Driver](https://github.com/trycua/cua/tree/main/libs/cua-driver) that ships inside Hull.app, in embedded mode with Cua's telemetry off, so macOS asks for Accessibility and Screen Recording in Hull's name and lists only Hull in System Settings. Hull asks when computer use is on; turn it off in Settings > MCP to stop asking. Hull also downloads Cua Perception (the driver's signed, AGPL-licensed screenshot parser behind `parse_visual_regions`) once, in the background; the driver verifies its signature before installing it. An `mcp.json` entry with the same name and its own `command` or `url` replaces a built-in; the Settings switch saves only `{"enabled": false}`. Development builds get the driver with `scripts/macos/fetch-cua-driver target/debug`.
+
+Windows preview bundles include Cua Driver in the `cua-driver` folder beside Hull. The MCP switches work independently. The browser server provides `browser_list_windows`, `browser_start_session`, and `browser_end_session` so it can find and close its own isolated Chrome or Edge session with computer-use switched off. The bundled driver runs without telemetry or automatic update checks in the current interactive Windows session.
 
 ## Project import and data
 

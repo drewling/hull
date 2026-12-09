@@ -1,4 +1,5 @@
 use super::*;
+#[cfg(unix)]
 use tokio::io::AsyncReadExt;
 
 #[tokio::test]
@@ -6,12 +7,16 @@ async fn public_runtime_process_timeout_is_unknown_and_returns_promptly() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
     fs::create_dir_all(root.path().join("project")).unwrap();
+    #[cfg(unix)]
+    let (executable, args) = ("/bin/sleep", vec!["10".into()]);
+    #[cfg(windows)]
+    let (executable, args) = fixture_command("wait", &[]);
     let registration = process_registration(
         project,
         &root.path().join("project"),
         "qa.process",
-        "/bin/sleep",
-        vec!["10".into()],
+        executable,
+        args,
         ProcessLimits {
             timeout: Duration::from_millis(150),
             max_input_bytes: 1024,
@@ -83,10 +88,13 @@ async fn public_runtime_timeout_kills_same_group_grandchild_and_reports_an_error
         None,
     ))
     .await;
+    #[cfg(unix)]
     let cleanup = DetachedChildCleanup(grandchild_pid_path.clone());
     let started = Instant::now();
     let generation = tokio::spawn(generate_command(&h, RunId::new()));
     wait_for_checkpoint(&readiness).await;
+    let child = observe_process(&marker);
+    let grandchild = observe_process(&grandchild_pid_path);
     let result = tokio::time::timeout(Duration::from_secs(30), generation)
         .await
         .expect("timeout should terminate the whole process group promptly")
@@ -100,14 +108,13 @@ async fn public_runtime_timeout_kills_same_group_grandchild_and_reports_an_error
         Some(ToolOutcome::Error { code, .. }) if code == "process_timeout"
     ));
     assert!(started.elapsed() < Duration::from_secs(30));
-    let grandchild_pid: u32 = fs::read_to_string(&grandchild_pid_path)
-        .unwrap()
-        .parse()
-        .unwrap();
-    wait_for_process_exit(grandchild_pid).await;
+    wait_for_process_exit(child).await;
+    wait_for_process_exit(grandchild).await;
+    #[cfg(unix)]
     drop(cleanup);
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn public_runtime_process_drain_deadline_reports_detached_descendant_as_an_error() {
     let root = tempfile::tempdir().unwrap();

@@ -146,21 +146,32 @@ fn leave_uncheckpointed_older_database(path: &Path, older: i64) {
     connection
         .pragma_update(None, "user_version", older)
         .unwrap();
-    // Closing the last connection would checkpoint the WAL into the main file.
-    std::mem::forget(connection);
+    connection
+        .set_db_config(
+            rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
+            true,
+        )
+        .unwrap();
+    drop(connection);
 }
 
 #[test]
 fn reset_moves_the_old_database_and_its_wal_to_a_versioned_backup() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("hull.sqlite3");
-    let older = CURRENT_SCHEMA_VERSION - 1;
+    let older = 98;
     leave_uncheckpointed_older_database(&path, older);
 
     let store = Store::open(&path).unwrap();
     let backup_name = format!("hull.sqlite3.v{older}.bak");
     assert_eq!(store.moved_aside_as(), Some(backup_name.as_str()));
     drop(store);
+    assert!(
+        directory
+            .path()
+            .join(format!("{backup_name}-wal"))
+            .is_file()
+    );
     let backup = Connection::open(directory.path().join(backup_name)).unwrap();
     let kept: String = backup
         .query_row("SELECT value FROM preserved_data", [], |row| row.get(0))

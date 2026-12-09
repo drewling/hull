@@ -1,5 +1,9 @@
-use crate::{Runtime, project_file_write::atomic_replace_project_file};
-use hull_core::ContentHash;
+use crate::Runtime;
+#[cfg(not(windows))]
+use crate::project_file_write::atomic_replace_project_file;
+#[cfg(windows)]
+use crate::project_file_write::atomic_replace_project_file_for_edit;
+use hull_core::{ContentHash, SeatId};
 use std::io::Read;
 use tokio_util::sync::CancellationToken;
 
@@ -13,7 +17,9 @@ pub(crate) struct ProjectMutationWriteResult {
 #[derive(Debug)]
 pub(crate) enum ProjectMutationWriteError {
     Cancelled,
+    Claimed(SeatId),
     InvalidPath,
+    UnsupportedPlatform,
     OutcomeUnknown,
 }
 
@@ -23,6 +29,7 @@ impl Runtime {
         target: ProjectMutationTarget,
         expected_hash: Option<ContentHash>,
         after: Option<R>,
+        claim_owner: Option<SeatId>,
         cancellation: CancellationToken,
     ) -> Result<Option<ProjectMutationWriteResult>, ProjectMutationWriteError>
     where
@@ -33,6 +40,8 @@ impl Runtime {
         }
         let mutation_lock = self.inner.project_mutation_lock.clone();
         let display_path = target.display_path.clone();
+        let identity = target.identity.clone();
+        let runtime = self.clone();
         let result = self
             .blocking_call(move || {
                 let _mutation = mutation_lock
@@ -43,15 +52,27 @@ impl Runtime {
                         hull_providers::ProviderError::Cancelled,
                     ));
                 }
-                Ok(atomic_replace_project_file(
-                    &target,
-                    expected_hash.as_ref(),
-                    after,
-                ))
+                if let Some(owner) = claim_owner
+                    && let Some(holder) = runtime.other_file_claim_holder(&identity, owner)
+                {
+                    return Ok(InstallResult::Claimed(holder));
+                }
+                #[cfg(windows)]
+                let installed =
+                    atomic_replace_project_file_for_edit(&target, expected_hash.as_ref(), after);
+                #[cfg(not(windows))]
+                let installed = atomic_replace_project_file(&target, expected_hash.as_ref(), after);
+                if let (Some(owner), Ok(Some(new_hash))) = (claim_owner, &installed) {
+                    runtime.record_file_saved(&identity, owner, Some(new_hash.clone()));
+                }
+                Ok(InstallResult::Written(installed))
             })
             .await;
         let installed = match result {
-            Ok(installed) => installed,
+            Ok(InstallResult::Claimed(holder)) => {
+                return Err(ProjectMutationWriteError::Claimed(holder));
+            }
+            Ok(InstallResult::Written(installed)) => installed,
             Err(crate::RuntimeError::Provider(hull_providers::ProviderError::Cancelled)) => {
                 return Err(ProjectMutationWriteError::Cancelled);
             }
@@ -64,7 +85,15 @@ impl Runtime {
             })),
             Ok(None) | Err(ProjectFileWriteError::Conflict) => Ok(None),
             Err(ProjectFileWriteError::InvalidPath) => Err(ProjectMutationWriteError::InvalidPath),
+            Err(ProjectFileWriteError::UnsupportedPlatform) => {
+                Err(ProjectMutationWriteError::UnsupportedPlatform)
+            }
             Err(ProjectFileWriteError::Io) => Err(ProjectMutationWriteError::OutcomeUnknown),
         }
     }
+}
+
+enum InstallResult {
+    Claimed(SeatId),
+    Written(Result<Option<ContentHash>, ProjectFileWriteError>),
 }

@@ -1,3 +1,8 @@
+#![cfg_attr(
+    all(windows, not(any(test, feature = "offscreen-capture"))),
+    windows_subsystem = "windows"
+)]
+
 mod about;
 mod assets;
 mod away;
@@ -18,6 +23,9 @@ mod hull_spinner_grid;
 mod hull_spinner_motion;
 mod interaction_motion;
 #[cfg(target_os = "macos")]
+mod keep_awake;
+#[cfg(windows)]
+#[path = "keep_awake/windows.rs"]
 mod keep_awake;
 mod keymap;
 mod launch;
@@ -54,6 +62,8 @@ mod user_model_view;
 mod view_model;
 mod voice_controls;
 mod voice_preferences;
+#[cfg(windows)]
+mod window_placement;
 
 use about::AboutWindow;
 use gpui::{
@@ -68,7 +78,9 @@ actions!(hull_app, [ShowAbout, CheckForUpdates, InstallCli, Quit]);
 
 /// Release tag the release workflow bakes in; a development build has none and never updates.
 const RELEASE_VERSION: Option<&str> = option_env!("HULL_VERSION");
-const MAIN_WINDOW_MIN_WIDTH: f32 = 760.0;
+// Allow the narrower Windows Snap columns and the shorter quarter-screen zones.
+const MAIN_WINDOW_MIN_WIDTH: f32 = if cfg!(windows) { 500.0 } else { 760.0 };
+const MAIN_WINDOW_MIN_HEIGHT: f32 = if cfg!(windows) { 440.0 } else { 480.0 };
 const TITLEBAR_LIGHT_POSITION: f32 = 14.0;
 const DEFAULT_LOG_FILTER: &str =
     "hull_runtime=info,hull_providers=info,hull_mcp=info,hull_startup=info";
@@ -86,6 +98,7 @@ fn init_diagnostics() {
         .ok();
 }
 
+#[cfg(unix)]
 extern "C" fn report_sigterm(_: libc::c_int) {
     const MESSAGE: &[u8] = b"hull: received SIGTERM\n";
     // SAFETY: write, getpgrp, getpid, kill and _exit are async-signal-safe and the message is
@@ -101,6 +114,7 @@ extern "C" fn report_sigterm(_: libc::c_int) {
     }
 }
 
+#[cfg(unix)]
 fn init_startup_diagnostics() {
     // SAFETY: sigaction is initialized before installation; getpgrp/getppid only read process IDs.
     unsafe {
@@ -130,6 +144,7 @@ fn main() {
             objc2_foundation::NSActivityOptions::UserInitiatedAllowingIdleSystemSleep,
             objc2_foundation::ns_string!("Agents run in the background"),
         );
+    #[cfg(unix)]
     init_startup_diagnostics();
     let mut launch = match AppLaunch::parse(std::env::args_os().skip(1)) {
         Ok(launch) => launch,
@@ -143,18 +158,7 @@ fn main() {
         }
     };
     // Capture only the shell inputs Hull passes to child processes, once at startup.
-    launch.inherited_shell_environment = std::env::vars_os()
-        .filter(|(name, _)| {
-            ["PATH", "HOME", "USER", "SHELL", "LANG", "TERM", "TMPDIR"]
-                .iter()
-                .any(|allowed| name == std::ffi::OsStr::new(allowed))
-        })
-        .collect();
-    launch.shell_path = launch
-        .inherited_shell_environment
-        .iter()
-        .find(|(name, _)| name == std::ffi::OsStr::new("SHELL"))
-        .map(|(_, value)| std::path::PathBuf::from(value));
+    (launch.shell_path, launch.inherited_shell_environment) = hull_runtime::startup_shell_inputs();
     let panic_data_dir = launch
         .data_dir
         .clone()
@@ -213,6 +217,9 @@ fn main() {
         .run(move |cx: &mut App| {
             cx.set_app_identity("com.hull.desktop.app", "Hull");
             gpui_kit::init(cx);
+            #[cfg(windows)]
+            cx.set_text_rendering_mode(gpui::TextRenderingMode::Grayscale);
+            #[cfg(target_os = "macos")]
             cx.set_global(gpui_component::dialog::DialogSurfaceOverlay(
                 |id, amount| {
                     gpui::IntoElement::into_any_element(
@@ -238,7 +245,7 @@ fn main() {
             cx.set_global(voice_preferences::VoicePreferences::load(
                 launch.data_dir.as_deref(),
             ));
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", windows))]
             keep_awake::start(cx);
             cx.set_global(appearance_overrides);
             #[cfg(feature = "offscreen-capture")]
@@ -285,9 +292,9 @@ fn main() {
         });
 }
 
-fn sidebar_material_enabled() -> bool {
+fn sidebar_material_enabled(_window: &Window) -> bool {
     // Offscreen captures cannot render the native material; show the solid surface FigCraft draws.
-    #[cfg(feature = "offscreen-capture")]
+    #[cfg(all(feature = "offscreen-capture", not(windows)))]
     {
         false
     }
@@ -296,14 +303,25 @@ fn sidebar_material_enabled() -> bool {
         !objc2_app_kit::NSWorkspace::sharedWorkspace()
             .accessibilityDisplayShouldReduceTransparency()
     }
-    #[cfg(all(not(target_os = "macos"), not(feature = "offscreen-capture")))]
+    #[cfg(windows)]
+    {
+        matches!(
+            _window.background_appearance(),
+            gpui::WindowBackgroundAppearance::Blurred
+        )
+    }
+    #[cfg(all(
+        not(any(windows, target_os = "macos")),
+        not(feature = "offscreen-capture")
+    ))]
     {
         false
     }
 }
 
 fn configure_sidebar_material(window: &mut Window, cx: &mut App) {
-    let enabled = sidebar_material_enabled();
+    let enabled = sidebar_material_enabled(window);
+    #[cfg(not(windows))]
     window.set_background_appearance(if enabled {
         gpui::WindowBackgroundAppearance::Blurred
     } else {
@@ -323,30 +341,44 @@ fn open_main_window(
     show: bool,
     cx: &mut App,
 ) -> Option<(gpui::AnyWindowHandle, gpui::Entity<AppShell>)> {
-    let bounds = Bounds::centered(None, window_size, cx);
-    match gpui_kit::open_window(
-        WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            titlebar: Some(TitlebarOptions {
-                title: Some("Hull".into()),
-                appears_transparent: true,
-                traffic_light_position: Some(point(
-                    px(TITLEBAR_LIGHT_POSITION),
-                    px(TITLEBAR_LIGHT_POSITION),
-                )),
-            }),
-            window_min_size: Some(size(px(MAIN_WINDOW_MIN_WIDTH), px(480.))),
-            show,
-            ..Default::default()
+    let min_size = size(px(MAIN_WINDOW_MIN_WIDTH), px(MAIN_WINDOW_MIN_HEIGHT));
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+            None,
+            window_size,
+            cx,
+        ))),
+        titlebar: Some(TitlebarOptions {
+            title: Some("Hull".into()),
+            appears_transparent: true,
+            traffic_light_position: Some(point(
+                px(TITLEBAR_LIGHT_POSITION),
+                px(TITLEBAR_LIGHT_POSITION),
+            )),
+        }),
+        window_min_size: Some(min_size),
+        window_background: if cfg!(windows) && show {
+            gpui::WindowBackgroundAppearance::Blurred
+        } else {
+            gpui::WindowBackgroundAppearance::Opaque
         },
-        cx,
-        move |window, cx| {
-            let shell = cx.new(|cx| AppShell::new(window, cx, launch));
-            install_quit_guard(window, cx);
-            shell
-        },
-    ) {
+        show,
+        ..Default::default()
+    };
+    #[cfg(windows)]
+    let placement_path = show.then(|| window_placement::path(&launch)).flatten();
+    #[cfg(windows)]
+    let options = window_placement::restore(options, placement_path.as_deref(), min_size, cx);
+    match gpui_kit::open_window(options, cx, move |window, cx| {
+        let shell = cx.new(|cx| AppShell::new(window, cx, launch));
+        install_quit_guard(window, cx);
+        shell
+    }) {
         Ok((window, shell)) => {
+            #[cfg(windows)]
+            if let Some(path) = placement_path {
+                cx.set_global(window_placement::MainWindow { window, path });
+            }
             // Wake the platform frame source while startup waits for the runtime.
             if let Err(error) = window.update(cx, |_, window, cx| {
                 configure_sidebar_material(window, cx);
@@ -373,6 +405,8 @@ fn install_quit_guard(window: &mut Window, cx: &mut App) {
             begin_graceful_quit(cx);
             false
         } else {
+            #[cfg(windows)]
+            window_placement::save_if_main(window, cx);
             true
         }
     });
@@ -419,6 +453,12 @@ fn show_about(_: &ShowAbout, cx: &mut App) {
 
 fn open_about(cx: &mut App) -> Option<gpui::WindowHandle<AboutWindow>> {
     let about_size = size(px(ABOUT_WINDOW_SIZE.0), px(ABOUT_WINDOW_SIZE.1));
+    #[cfg(all(windows, feature = "offscreen-capture"))]
+    let about_size = if updater::about_reference_phase().is_some() {
+        size(px(420.), px(640.))
+    } else {
+        about_size
+    };
     let bounds = Bounds::centered(None, about_size, cx);
     cx.open_window(
         WindowOptions {
@@ -476,6 +516,8 @@ fn begin_graceful_quit(cx: &mut App) {
         .try_global::<shell::RuntimeHostGlobal>()
         .map(|host| host.0.clone());
     cx.spawn(async move |cx| {
+        #[cfg(windows)]
+        cx.update(window_placement::save_before_quit);
         if let Some(host) = host {
             host.shutdown_and_drain().await;
         }
@@ -516,6 +558,7 @@ mod tests {
         AppContext, Context, Render, TestAppContext, VisualTestContext, Window, WindowOptions,
     };
 
+    #[cfg(unix)]
     #[test]
     fn startup_sigterm_handler_reports_and_exits() {
         const CHILD: &str = "HULL_STARTUP_SIGTERM_TEST_CHILD";

@@ -105,11 +105,7 @@ mod tests {
         let project = ProjectId::new();
         let seat = SeatId::new();
         store
-            .create_project(
-                project,
-                "Start transaction race",
-                std::path::Path::new("/project"),
-            )
+            .create_project(project, "Start transaction race", directory.path())
             .unwrap();
         store
             .create_seat(project, seat, "Existing", "assistant")

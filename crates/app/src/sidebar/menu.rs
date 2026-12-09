@@ -289,7 +289,7 @@ pub(super) fn project_actions_menu(
     };
     let popup = match stop_team {
         Some(stopping) => popup
-            .item(stop_team_item(id, stopping, weak))
+            .item(stop_team_item(id, stopping, host.clone(), weak))
             .item(PopupMenuItem::separator()),
         None => popup,
     };
@@ -314,12 +314,28 @@ pub(super) fn project_actions_menu(
 }
 
 /// "Stop team" with its shortcut, first in the menu while a seat in the project is running.
-fn stop_team_item(id: ProjectId, stopping: bool, weak: &WeakEntity<Sidebar>) -> PopupMenuItem {
+fn stop_team_item(
+    id: ProjectId,
+    stopping: bool,
+    host: Option<crate::runtime_data::RuntimeHostData>,
+    weak: &WeakEntity<Sidebar>,
+) -> PopupMenuItem {
     let weak = weak.clone();
+    let shortcut_sidebar = weak.clone();
     let label = if stopping { "Stopping…" } else { "Stop team" };
     PopupMenuItem::element(move |_, cx| {
+        // The global chord still stops the open project.
+        let current = shortcut_sidebar.upgrade().is_some_and(|sidebar| {
+            sidebar
+                .read(cx)
+                .props
+                .as_ref()
+                .and_then(|props| props.selected_project)
+                == Some(id)
+        });
         let shortcut = cx
             .try_global::<crate::keymap::KeymapState>()
+            .filter(|_| current)
             .and_then(|keymap| keymap.chord(crate::keymap::ActionId::StopTeam))
             .and_then(|chord| crate::keymap::parse_chord(chord).ok());
         gpui_component::h_flex()
@@ -335,8 +351,12 @@ fn stop_team_item(id: ProjectId, stopping: bool, weak: &WeakEntity<Sidebar>) -> 
     .disabled(stopping)
     .on_click(move |_, _, cx| {
         // The view or window may already be closed.
-        weak.update(cx, |_, cx| cx.emit(SidebarEvent::StopTeam(id)))
-            .ok();
+        weak.update(cx, |sidebar, cx| {
+            if sidebar.matches_rendered_host(host.as_ref()) {
+                cx.emit(SidebarEvent::StopTeam(id));
+            }
+        })
+        .ok();
     })
 }
 
@@ -356,6 +376,21 @@ fn switcher_button(
     };
     let project_name = props.project_name.clone();
     let selected = menu_open || (compact && props.switcher_active);
+    #[cfg(windows)]
+    let accessible_name = {
+        use crate::keymap::{ActionId, KeymapState, display_state_chord};
+
+        let shortcut = cx
+            .try_global::<KeymapState>()
+            .and_then(|keymap| display_state_chord(ActionId::SwitchProject, keymap));
+        match shortcut {
+            Some(chord) => format!("Project switcher, {project_name}. Press {chord} to open."),
+            None => format!("Project switcher, {project_name}."),
+        }
+    };
+    #[cfg(not(windows))]
+    let accessible_name =
+        format!("Project switcher, {project_name}. Press Command-Shift-O to open.");
     crate::components::variant_button(
         "hull-project-switcher",
         crate::components::ActionVariant::Quiet,
@@ -385,9 +420,7 @@ fn switcher_button(
             this.focus_visible(paint)
         }
     })
-    .accessibility_label(format!(
-        "Project switcher, {project_name}. Press Command-Shift-O to open."
-    ))
+    .accessibility_label(accessible_name)
     .child(switcher_contents(props, compact, cx))
 }
 

@@ -1,16 +1,27 @@
 use super::{CliError, ProjectId, Runtime, STORE_COORDINATOR_BUSY_MESSAGE};
 use std::{
     env, fs,
+    io::{self, Write as _},
     path::{Path, PathBuf},
 };
 
 /// Resolves the same per-user data directory used by the app host.
 ///
 /// # Errors
-/// Returns an error when the home directory cannot be resolved.
+/// Returns an error when the platform's per-user data directory cannot be resolved.
 pub fn default_data_dir() -> Result<PathBuf, CliError> {
-    let home = env::var_os("HOME").ok_or_else(|| CliError("HOME is not set".into()))?;
-    Ok(PathBuf::from(home).join("Library/Application Support/Hull"))
+    #[cfg(windows)]
+    let (variable, suffix) = ("LOCALAPPDATA", "Hull");
+    #[cfg(not(windows))]
+    let (variable, suffix) = ("HOME", "Library/Application Support/Hull");
+
+    let root = env::var_os(variable)
+        .map(PathBuf::from)
+        .ok_or_else(|| CliError(format!("{variable} is not set")))?;
+    if cfg!(windows) && !root.is_absolute() {
+        return Err(CliError(format!("{variable} must be an absolute path")));
+    }
+    Ok(root.join(suffix))
 }
 
 pub(super) fn data_directory_creation_error() -> CliError {
@@ -32,21 +43,18 @@ async fn open_runtime_inner(data_dir: &Path) -> Result<(Runtime, ProjectId), Cli
     let setup_data_dir = runtime_data_dir.clone();
     // Dropping this future does not stop an already-started blocking task. Workspace setup may
     // therefore finish in the background; Store acquisition remains the subsequent coordinator-gated step.
-    let (project, launch_root) = tokio::task::spawn_blocking(move || {
-        fs::create_dir_all(&setup_data_dir).map_err(|_| data_directory_creation_error())?;
+    let (project, launch_root, _startup_data_root_guard) = tokio::task::spawn_blocking(move || {
+        let data_root_guard = hull_runtime::prepare_data_root(&setup_data_dir)
+            .map_err(|_| data_directory_creation_error())?;
         let project = load_or_create_project_id(&setup_data_dir)?;
         let launch_root = env::current_dir()
             .map_err(|error| CliError(format!("read current directory: {error}")))?;
-        Ok::<_, CliError>((project, launch_root))
+        Ok::<_, CliError>((project, launch_root, data_root_guard))
     })
     .await
     .map_err(|_| CliError("initialize CLI workspace: blocking worker failed".into()))??;
-    let inherited: Vec<_> = env::vars_os().collect();
-    let shell = inherited
-        .iter()
-        .find(|(key, _)| key == "SHELL")
-        .map(|(_, value)| PathBuf::from(value))
-        .ok_or_else(|| CliError("Login shell environment is unavailable.".into()))?;
+    let (shell, inherited) = hull_runtime::startup_shell_inputs();
+    let shell = shell.ok_or_else(|| CliError("Login shell environment is unavailable.".into()))?;
     let shell_environment = hull_runtime::capture_login_shell_environment(
         &shell,
         inherited,
@@ -85,19 +93,20 @@ pub(super) fn load_or_create_project_id(data_dir: &Path) -> Result<ProjectId, Cl
     let path = data_dir.join("project-id");
     match fs::read_to_string(&path) {
         Ok(value) => parse_project_id(&value),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
             let project = ProjectId::new();
-            let temporary_path = data_dir.join(format!(".project-id-{}.tmp", project.as_uuid()));
-            let create_result = fs::write(&temporary_path, project.as_uuid().to_string())
-                .and_then(|()| fs::hard_link(&temporary_path, &path));
-            if let Err(error) = fs::remove_file(&temporary_path)
-                && error.kind() != std::io::ErrorKind::NotFound
-            {
-                tracing::warn!(%error, path = %temporary_path.display(), "could not remove temporary workspace identity");
-            }
+            // Publish only a complete identity and keep the winner of concurrent first launches.
+            let create_result = (|| -> io::Result<()> {
+                let mut temporary = tempfile::NamedTempFile::new_in(data_dir)?;
+                write!(temporary, "{}", project.as_uuid())?;
+                temporary
+                    .into_temp_path()
+                    .persist_noclobber(&path)
+                    .map_err(|error| error.error)
+            })();
             match create_result {
                 Ok(()) => Ok(project),
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                     let value = fs::read_to_string(&path)
                         .map_err(|error| CliError(format!("read workspace identity: {error}")))?;
                     parse_project_id(&value)

@@ -42,10 +42,17 @@ default = ["voice"]
 voice = ["dep:hull-voice", "gpui-component/speech"]
 # Plays an offscreen scenario in-process against a hidden window and writes PNGs read back from
 # the renderer. Used by scripts/ui-capture/dev.sh; never shipped.
-offscreen-capture = ["gpui/test-support", "gpui-component/test-support", "hull-runtime/test-support", "dep:gpui-platform", "gpui-platform/test-support"]
+offscreen-capture = ["gpui/test-support", "gpui-component/test-support", "hull-runtime/test-support", "dep:gpui-platform", "gpui-platform/test-support", "windows-sys/Win32_UI_WindowsAndMessaging"]
 
 [build-dependencies]
 cc = "=1.11.3"
+
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "=3.0.12"
+
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "=0.6.2"
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_Power", "Win32_System_Threading"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 raw-window-handle = "=0.6.2"

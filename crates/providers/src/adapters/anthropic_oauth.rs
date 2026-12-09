@@ -156,6 +156,9 @@ impl AnthropicOAuthSessionManager {
         &self,
         reference: CredentialRef,
     ) -> Result<AnthropicOAuthSignInAttempt, OAuthError> {
+        if !super::credential_file::credential_storage_supported() {
+            return Err(OAuthError::UnsupportedPlatform);
+        }
         if reference.as_str().trim().is_empty() {
             return Err(OAuthError::Other);
         }
@@ -203,6 +206,9 @@ impl AnthropicOAuthSessionManager {
         attempt: AnthropicOAuthSignInAttempt,
         commit: Option<super::CredentialCommit>,
     ) -> Result<(), OAuthError> {
+        if !super::credential_file::credential_storage_supported() {
+            return Err(OAuthError::UnsupportedPlatform);
+        }
         let AnthropicOAuthSignInAttempt {
             listener,
             reference,

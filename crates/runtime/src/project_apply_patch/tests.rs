@@ -109,6 +109,45 @@ fn partial_install_failure_identifies_changed_and_uninstalled_files() {
     assert!(!root.join("not-installed.txt").exists());
 }
 
+#[cfg(windows)]
+#[test]
+fn native_patch_refuses_stale_delete_and_keeps_the_current_bytes() {
+    let directory = TempDir::new().unwrap();
+    let root = std::fs::canonicalize(directory.path()).unwrap();
+    let path = root.join("delete.txt");
+    std::fs::write(&path, b"external revision\r\n").unwrap();
+    let mut change = PlannedFileChange {
+        path: "delete.txt".to_owned(),
+        before: Some(b"earlier revision\r\n".to_vec()),
+        after: None,
+    };
+    assert!(matches!(
+        super::apply_changes(&root, std::slice::from_ref(&change), || false),
+        Err(ToolOutcome::Error { code, .. }) if code == "patch_conflict"
+    ));
+    assert_eq!(std::fs::read(&path).unwrap(), b"external revision\r\n");
+    change.before = Some(b"external revision\r\n".to_vec());
+    assert_eq!(
+        super::apply_changes(&root, &[change], || false).unwrap(),
+        ["delete.txt"]
+    );
+    assert!(!path.exists());
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn native_patch_rejects_duplicate_missing_case_aliases_before_creation() {
+    let directory = TempDir::new().unwrap();
+    let root = std::fs::canonicalize(directory.path()).unwrap();
+    let bound = std::sync::Arc::new(super::BoundProjectRoot::open(root.clone()).unwrap());
+    let patch = "*** Begin Patch\n*** Add File: Résumé.txt\n+first\n*** Add File: RÉSUMÉ.TXT\n+second\n*** End Patch";
+    assert!(matches!(
+        super::validate_project_patch(bound, patch.into(), Default::default()).await,
+        Err(ToolOutcome::Error { code, message }) if code == "invalid_patch" && message.contains("more than once")
+    ));
+    assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
+}
+
 #[test]
 fn patch_and_new_file_can_exceed_eight_mibibytes() {
     let line = "x".repeat(8 * 1024 * 1024 + 1);

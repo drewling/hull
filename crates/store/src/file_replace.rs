@@ -1,10 +1,14 @@
 //! Hash-guarded file replacement anchored to an already opened parent directory.
-use hull_core::{ContentHash, SeatId};
+use hull_core::ContentHash;
+#[cfg(unix)]
+use hull_core::SeatId;
+#[cfg(unix)]
 use sha2::{Digest, Sha256};
+use std::{ffi::CString, fs::File, io::Read};
+#[cfg(unix)]
 use std::{
-    ffi::CString,
-    fs::{self, File},
-    io::{self, Read, Seek, SeekFrom, Write},
+    fs,
+    io::{self, Seek, SeekFrom, Write},
     os::{
         fd::{AsRawFd, FromRawFd},
         unix::fs::MetadataExt,
@@ -16,10 +20,12 @@ pub enum ProjectFileWriteError {
     InvalidPath,
     Conflict,
     Io,
+    UnsupportedPlatform,
 }
 
 /// Replaces or deletes `leaf` in `parent` only if its content hash still equals `expected`
 /// (`None` means the file must not exist). A successful replacement keeps the file's permissions.
+#[cfg(unix)]
 pub fn replace_in_directory<R: Read>(
     parent: &File,
     leaf: &CString,
@@ -40,6 +46,7 @@ pub fn replace_in_directory<R: Read>(
     write_replacement(parent, leaf, expected, permissions, after)
 }
 
+#[cfg(unix)]
 fn delete_file_at(
     parent: &File,
     leaf: &CString,
@@ -55,6 +62,7 @@ fn delete_file_at(
     Ok(())
 }
 
+#[cfg(unix)]
 fn write_replacement<R: Read>(
     parent: &File,
     leaf: &CString,
@@ -84,6 +92,7 @@ fn write_replacement<R: Read>(
     result
 }
 
+#[cfg(unix)]
 fn create_temporary_file(parent: &File) -> Result<(CString, File), ProjectFileWriteError> {
     let name = CString::new(format!(".hull-{}.tmp", SeatId::new()))
         .map_err(|_| ProjectFileWriteError::Io)?;
@@ -104,6 +113,7 @@ fn create_temporary_file(parent: &File) -> Result<(CString, File), ProjectFileWr
     Ok((name, file))
 }
 
+#[cfg(unix)]
 fn install_temporary_file(
     parent: &File,
     temporary: &CString,
@@ -149,6 +159,7 @@ fn install_temporary_file(
     Ok(())
 }
 
+#[cfg(unix)]
 fn remove_temporary_file(parent: &File, temporary: &CString, temporary_file: &File) {
     if verify_named_file_matches(parent, temporary, temporary_file).is_err() {
         tracing::warn!("temporary project write entry changed; leaving it untouched");
@@ -160,6 +171,7 @@ fn remove_temporary_file(parent: &File, temporary: &CString, temporary_file: &Fi
     }
 }
 
+#[cfg(unix)]
 fn open_named_file(parent: &File, name: &CString) -> Result<Option<File>, ProjectFileWriteError> {
     // SAFETY: parent is an open directory and name is NUL-terminated.
     let descriptor = unsafe {
@@ -183,6 +195,7 @@ fn open_named_file(parent: &File, name: &CString) -> Result<Option<File>, Projec
     Ok(Some(unsafe { File::from_raw_fd(descriptor) }))
 }
 
+#[cfg(unix)]
 fn verify_named_file_matches(
     parent: &File,
     name: &CString,
@@ -218,6 +231,7 @@ fn verify_named_file_matches(
     Ok(())
 }
 
+#[cfg(unix)]
 fn hash_open_file(
     file: &mut File,
 ) -> Result<(ContentHash, fs::Permissions), ProjectFileWriteError> {
@@ -247,6 +261,7 @@ fn hash_open_file(
     Ok((hash, metadata.permissions()))
 }
 
+#[cfg(unix)]
 fn current_hash(
     parent: &File,
     name: &CString,
@@ -255,4 +270,15 @@ fn current_hash(
         return Ok(None);
     };
     hash_open_file(&mut file).map(Some)
+}
+
+#[cfg(not(unix))]
+pub fn replace_in_directory<R: Read>(
+    _parent: &File,
+    _leaf: &CString,
+    _expected: Option<&ContentHash>,
+    _after: Option<R>,
+) -> Result<Option<ContentHash>, ProjectFileWriteError> {
+    // No path-based fallback is safe here. Fail before reading or changing any file.
+    Err(ProjectFileWriteError::UnsupportedPlatform)
 }

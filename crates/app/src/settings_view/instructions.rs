@@ -13,7 +13,7 @@ use hull_runtime::HullInstructions;
 use super::tools::tool_group;
 use crate::components::{ActionSize, ActionVariant, action_button, settings_section};
 use crate::runtime_data::{RuntimeHostData, instructions::InstructionsError};
-use crate::theme::{ActiveHullTheme as _, META_SIZE, spacing};
+use crate::theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, spacing};
 
 const EDITOR_HEIGHT: f32 = 150.0;
 
@@ -169,7 +169,7 @@ impl Render for InstructionsView {
                 .w_full()
                 .flex()
                 .flex_col()
-                .gap(px(spacing::MD))
+                .gap(px(spacing::LG))
                 .child(
                     div()
                         .w_full()
@@ -187,6 +187,7 @@ impl Render for InstructionsView {
                         .child(
                             Textarea::new(&self.editor)
                                 .aria_label("Hull instructions")
+                                .text_size(px(BODY_SIZE))
                                 .disabled(!ready || self.busy)
                                 .w_full()
                                 .h(px(EDITOR_HEIGHT)),
@@ -230,6 +231,8 @@ impl Render for InstructionsView {
                                 ActionSize::Default,
                             )
                             .label("Use default")
+                            .min_w(px(96.))
+                            .text_size(px(BODY_SIZE))
                             .disabled(!ready || self.busy)
                             .on_click(cx.listener(|this, _, _, cx| this.save(String::new(), cx))),
                         )
@@ -240,6 +243,8 @@ impl Render for InstructionsView {
                                 ActionSize::Default,
                             )
                             .label("Save")
+                            .min_w(px(55.))
+                            .text_size(px(BODY_SIZE))
                             .disabled(!ready || self.busy || unchanged)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 let text = this.editor.read(cx).value().to_string();

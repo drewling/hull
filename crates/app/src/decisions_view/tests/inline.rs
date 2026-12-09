@@ -232,7 +232,7 @@ async fn inline_unknown_answer_keeps_draft_and_retries_the_same_committed_comman
             .focus_handle(cx)
             .focus(window, cx);
     });
-    window.simulate_keystrokes("cmd-a");
+    window.simulate_keystrokes("secondary-a");
     window.simulate_input("Keep this exact draft");
     executor.shutdown_background();
     window.simulate_keystrokes("secondary-enter");

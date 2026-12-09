@@ -21,6 +21,30 @@ pub(crate) const FOCUS_REVEAL_INSET: f32 = crate::theme::spacing::XXS;
 /// Horizontal inset every dialog uses; the footer separator reaches back over it.
 pub(crate) const DIALOG_INSET: f32 = 24.0;
 
+/// Display the conventional spelling of a Windows verbatim path. Keep the original for I/O.
+#[cfg(windows)]
+pub(crate) fn friendly_windows_path(path: &std::path::Path) -> Option<String> {
+    use std::path::{Component, Prefix};
+
+    let Some(Component::Prefix(prefix)) = path.components().next() else {
+        return None;
+    };
+    let raw = path.to_string_lossy();
+    match prefix.kind() {
+        Prefix::VerbatimDisk(_) => raw.strip_prefix(r"\\?\").map(str::to_owned),
+        Prefix::VerbatimUNC(server, share) => {
+            let spelling = prefix.as_os_str().to_string_lossy();
+            let tail = raw.strip_prefix(spelling.as_ref())?;
+            Some(format!(
+                r"\\{}\{}{tail}",
+                server.to_string_lossy(),
+                share.to_string_lossy()
+            ))
+        }
+        _ => None,
+    }
+}
+
 /// A dialog footer with FigCraft's full-width separator above the actions.
 pub(crate) fn dialog_footer(cx: &gpui::App) -> gpui_component::dialog::DialogFooter {
     use gpui::{ParentElement as _, Styled as _};
@@ -128,7 +152,9 @@ pub(crate) fn welcome_card<T: gpui::Styled + gpui::StatefulInteractiveElement>(
             }
         })
         .focus_visible(move |style| {
-            style.shadow(vec![crate::theme::outer_focus_shadow(theme.focus)])
+            style
+                .border_color(theme.focus)
+                .shadow(vec![crate::theme::outer_focus_shadow(theme.focus)])
         })
 }
 
@@ -152,7 +178,18 @@ pub(crate) const MAX_CODE_BLOCK_HIGHLIGHT_BYTES: usize = 16 * 1024;
 pub(crate) fn scroll_region_y(
     id: &'static str,
     handle: &gpui::ScrollHandle,
+    content: gpui::Div,
+) -> impl IntoElement {
+    scroll_region_y_with(id, handle, content, |scrollbar| scrollbar)
+}
+
+pub(crate) fn scroll_region_y_with(
+    id: &'static str,
+    handle: &gpui::ScrollHandle,
     mut content: gpui::Div,
+    configure_scrollbar: impl FnOnce(
+        gpui_component::scroll::Scrollbar,
+    ) -> gpui_component::scroll::Scrollbar,
 ) -> impl IntoElement {
     use gpui::{Overflow, PointRefinement, StyleRefinement};
     use gpui_component::scroll::{Scrollbar, ScrollbarAxis};
@@ -199,12 +236,12 @@ pub(crate) fn scroll_region_y(
             area,
         ))
         .child(
-            div().absolute().inset_0().child(
+            div().absolute().inset_0().child(configure_scrollbar(
                 Scrollbar::new(handle)
                     .id((gpui::ElementId::from(id), "scrollbar"))
                     .axis(ScrollbarAxis::Vertical)
                     .viewport_from_layout(),
-            ),
+            )),
         )
 }
 
@@ -556,20 +593,9 @@ pub(crate) fn inset_focus_control(
     cx: &gpui::App,
     (radius, show_focus): (f32, bool),
 ) -> impl IntoElement + gpui::Styled {
-    let ring = crate::theme::focus_ring(child, focus, window, cx)
-        .border_0()
-        .relative()
-        .rounded(px(radius))
-        .when(
-            show_focus && focus.is_focused(window) && window.last_input_was_keyboard(),
-            |ring| {
-                ring.child(crate::theme::focus_outline(
-                    radius,
-                    0.,
-                    cx.hull_theme().focus,
-                ))
-            },
-        );
+    let ring = inset_focus_frame(child, focus, window, cx, (radius, show_focus))
+        .track_focus(&focus.clone().tab_stop(true))
+        .tab_stop(true);
     #[cfg(feature = "offscreen-capture")]
     let ring = {
         use gpui_kit::TestSupportExt as _;
@@ -578,6 +604,25 @@ pub(crate) fn inset_focus_control(
             .track_focus(&focus.clone().tab_stop(true))
     };
     ring
+}
+
+pub(crate) fn inset_focus_frame(
+    child: impl IntoElement,
+    focus: &gpui::FocusHandle,
+    window: &gpui::Window,
+    cx: &gpui::App,
+    (radius, show_focus): (f32, bool),
+) -> gpui::Div {
+    div().relative().rounded(px(radius)).child(child).when(
+        show_focus && focus.is_focused(window) && window.last_input_was_keyboard(),
+        |ring| {
+            ring.child(crate::theme::focus_outline(
+                radius,
+                0.,
+                cx.hull_theme().focus,
+            ))
+        },
+    )
 }
 
 pub(crate) fn composer_menu_row(keyboard_highlight: bool, cx: &gpui::App) -> gpui::Div {

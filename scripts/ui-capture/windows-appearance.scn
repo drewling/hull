@@ -1,0 +1,6 @@
+# 1280x800. Settings Appearance with the Windows keep-awake setting.
+cmd+,
+wait-for-button Appearance
+click-button Appearance
+wait-for-visible Keep PC awake while seats work
+shot settings-appearance

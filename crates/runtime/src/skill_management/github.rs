@@ -3,7 +3,7 @@ use super::{
     discovery::source_roots,
     storage::{
         github_repositories_configuration_path, github_skill_agent_install_configuration_path,
-        read_configuration, write_configuration,
+        mutate_configuration, read_configuration,
     },
 };
 use crate::skills::{
@@ -59,8 +59,14 @@ impl Runtime {
         let lock = Arc::clone(&self.inner.skill_config_lock);
         self.blocking_call(move || {
             let _guard = lock.lock().map_err(|_| RuntimeError::StoreWorkerFailed)?;
-            let _: GitHubSkillAgentInstallConfiguration = read_configuration(&path)?;
-            write_configuration(&path, &GitHubSkillAgentInstallConfiguration { enabled })
+            mutate_configuration::<GitHubSkillAgentInstallConfiguration, _, _>(
+                &path,
+                |configuration| {
+                    let changed = configuration.enabled != enabled;
+                    configuration.enabled = enabled;
+                    Ok(((), changed))
+                },
+            )
         })
         .await
     }
@@ -107,17 +113,24 @@ impl Runtime {
         let lock = Arc::clone(&self.inner.skill_config_lock);
         self.blocking_call(move || {
             let _guard = lock.lock().map_err(|_| RuntimeError::StoreWorkerFailed)?;
-            let mut configuration = read_repository_configuration(&path)?;
-            if configuration.repositories.contains(&repository) {
-                return Ok(GitHubSkillRepositoryAddOutcome::AlreadyAdded(
-                    discovery::github::source_view(repository),
-                ));
-            }
-            configuration.repositories.push(repository.clone());
-            write_configuration(&path, &configuration)?;
-            Ok(GitHubSkillRepositoryAddOutcome::Added(
-                discovery::github::source_view(repository),
-            ))
+            mutate_configuration::<GitHubRepositoryConfiguration, _, _>(&path, |configuration| {
+                validate_repository_configuration(configuration)?;
+                if configuration.repositories.contains(&repository) {
+                    return Ok((
+                        GitHubSkillRepositoryAddOutcome::AlreadyAdded(
+                            discovery::github::source_view(repository),
+                        ),
+                        false,
+                    ));
+                }
+                configuration.repositories.push(repository.clone());
+                Ok((
+                    GitHubSkillRepositoryAddOutcome::Added(discovery::github::source_view(
+                        repository,
+                    )),
+                    true,
+                ))
+            })
         })
         .await
     }
@@ -137,17 +150,18 @@ impl Runtime {
         let lock = Arc::clone(&self.inner.skill_config_lock);
         self.blocking_call(move || {
             let _guard = lock.lock().map_err(|_| RuntimeError::StoreWorkerFailed)?;
-            let mut configuration = read_repository_configuration(&path)?;
-            let Some(index) = configuration
-                .repositories
-                .iter()
-                .position(|entry| entry == &repository)
-            else {
-                return Ok(GitHubSkillRepositoryRemoveOutcome::NotAdded);
-            };
-            configuration.repositories.remove(index);
-            write_configuration(&path, &configuration)?;
-            Ok(GitHubSkillRepositoryRemoveOutcome::Removed)
+            mutate_configuration::<GitHubRepositoryConfiguration, _, _>(&path, |configuration| {
+                validate_repository_configuration(configuration)?;
+                let Some(index) = configuration
+                    .repositories
+                    .iter()
+                    .position(|entry| entry == &repository)
+                else {
+                    return Ok((GitHubSkillRepositoryRemoveOutcome::NotAdded, false));
+                };
+                configuration.repositories.remove(index);
+                Ok((GitHubSkillRepositoryRemoveOutcome::Removed, true))
+            })
         })
         .await
     }
@@ -188,6 +202,13 @@ fn read_repository_configuration(
     path: &Path,
 ) -> Result<GitHubRepositoryConfiguration, RuntimeError> {
     let configuration: GitHubRepositoryConfiguration = read_configuration(path)?;
+    validate_repository_configuration(&configuration)?;
+    Ok(configuration)
+}
+
+fn validate_repository_configuration(
+    configuration: &GitHubRepositoryConfiguration,
+) -> Result<(), RuntimeError> {
     let mut unique = std::collections::HashSet::new();
     if configuration.repositories.iter().any(|repository| {
         !discovery::github::valid_repository_id(repository)
@@ -197,7 +218,7 @@ fn read_repository_configuration(
     }) {
         return Err(RuntimeError::SkillConfigurationInvalid);
     }
-    Ok(configuration)
+    Ok(())
 }
 
 fn resolve_destination(
@@ -246,8 +267,10 @@ mod tests {
     #[tokio::test]
     async fn agent_install_preference_defaults_off_and_persists_across_runtime_reopen() {
         let scratch = TempDir::new().unwrap();
-        let store_path = scratch.path().join("hull.sqlite");
-        let artifact_root = scratch.path().join("artifacts");
+        let profile = scratch.path().join("profile");
+        let _guard = crate::prepare_data_root(&profile).unwrap();
+        let store_path = profile.join("hull.sqlite");
+        let artifact_root = profile.join("artifacts");
         let runtime = Runtime::new(
             Store::open(&store_path).unwrap(),
             artifact_root.clone(),
@@ -278,12 +301,14 @@ mod tests {
     #[tokio::test]
     async fn invalid_agent_install_preference_is_preserved_when_a_toggle_write_fails() {
         let scratch = TempDir::new().unwrap();
-        let artifact_root = scratch.path().join("artifacts");
+        let profile = scratch.path().join("profile");
+        let _guard = crate::prepare_data_root(&profile).unwrap();
+        let artifact_root = profile.join("artifacts");
         let path = super::github_skill_agent_install_configuration_path(&artifact_root);
         let invalid = b"{invalid";
         fs::write(&path, invalid).unwrap();
         let runtime = Runtime::new(
-            Store::open(scratch.path().join("hull.sqlite")).unwrap(),
+            Store::open(profile.join("hull.sqlite")).unwrap(),
             artifact_root,
             Vec::<Route>::new(),
             Vec::new(),
@@ -301,9 +326,12 @@ mod tests {
     #[tokio::test]
     async fn repository_add_over_limit_preserves_the_last_readable_configuration() {
         let scratch = TempDir::new().unwrap();
+        let profile = scratch.path().join("profile");
+        let _guard = crate::prepare_data_root(&profile).unwrap();
+        let artifact_root = profile.join("artifacts");
         let runtime = Runtime::new(
-            Store::open(scratch.path().join("hull.sqlite")).unwrap(),
-            scratch.path().join("artifacts"),
+            Store::open(profile.join("hull.sqlite")).unwrap(),
+            artifact_root.clone(),
             Vec::<Route>::new(),
             Vec::new(),
         )
@@ -324,8 +352,15 @@ mod tests {
                 > super::super::storage::CONFIGURATION_BYTE_LIMIT
         );
 
-        let config_path = github_repositories_configuration_path(&scratch.path().join("artifacts"));
-        super::write_configuration(&config_path, &configuration).unwrap();
+        let config_path = github_repositories_configuration_path(&artifact_root);
+        super::super::storage::mutate_configuration::<GitHubRepositoryConfiguration, _, _>(
+            &config_path,
+            |current| {
+                *current = configuration;
+                Ok(((), true))
+            },
+        )
+        .unwrap();
         let result = runtime
             .add_github_skill_repository(format!("{}/{}", next.owner, next.repo))
             .await;

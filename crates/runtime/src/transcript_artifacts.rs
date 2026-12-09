@@ -324,10 +324,7 @@ pub(crate) fn write_artifact(final_path: &Path, bytes: &[u8]) -> Result<(), Runt
         file.write_all(bytes).map_err(artifact_write_cause)?;
         file.sync_all().map_err(artifact_write_cause)?;
         drop(file);
-        fs::rename(&temporary, final_path).map_err(artifact_write_cause)?;
-        File::open(parent)
-            .and_then(|directory| directory.sync_all())
-            .map_err(artifact_write_cause)?;
+        publish_staged_artifact(&temporary, final_path, parent).map_err(artifact_write_cause)?;
         Ok(())
     })();
     if result.is_err()
@@ -337,6 +334,46 @@ pub(crate) fn write_artifact(final_path: &Path, bytes: &[u8]) -> Result<(), Runt
         tracing::warn!(kind = ?error.kind(), "could not remove temporary transcript artifact");
     }
     result
+}
+
+#[cfg(not(windows))]
+fn publish_staged_artifact(
+    temporary: &Path,
+    destination: &Path,
+    parent: &Path,
+) -> std::io::Result<()> {
+    fs::rename(temporary, destination)?;
+    File::open(parent)?.sync_all()
+}
+
+#[cfg(windows)]
+fn publish_staged_artifact(
+    temporary: &Path,
+    destination: &Path,
+    parent: &Path,
+) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt as _;
+    use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_WRITE_THROUGH, MoveFileExW};
+
+    // Win32 cannot sync a directory through File::open. Use write-through publication of the
+    // already flushed file, with both names in the same directory and replacement disabled.
+    let parent = fs::canonicalize(parent)?;
+    let native_path = |path: &Path| -> std::io::Result<Vec<u16>> {
+        let leaf = path.file_name().ok_or(std::io::ErrorKind::InvalidInput)?;
+        Ok(parent
+            .join(leaf)
+            .as_os_str()
+            .encode_wide()
+            .chain([0])
+            .collect())
+    };
+    let from = native_path(temporary)?;
+    let to = native_path(destination)?;
+    // SAFETY: Both pointers refer to live NUL-terminated Windows paths.
+    if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), MOVEFILE_WRITE_THROUGH) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 #[cfg(test)]

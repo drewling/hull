@@ -371,6 +371,20 @@ fn open_project_root(
     Ok((root, handle))
 }
 
+#[cfg(windows)]
+fn open_project_root(
+    selected_root: &Path,
+) -> Result<(PathBuf, std::fs::File), ProjectDefinitionError> {
+    let root = std::fs::canonicalize(selected_root).map_err(|_| ProjectDefinitionError::Read)?;
+    let bound = crate::project_root::BoundProjectRoot::open(root.clone())
+        .map_err(|_| ProjectDefinitionError::Read)?;
+    let handle = bound
+        .directory()
+        .try_clone()
+        .map_err(|_| ProjectDefinitionError::Read)?;
+    Ok((root, handle))
+}
+
 #[cfg(unix)]
 fn safe_read_relative(
     root: &std::fs::File,
@@ -394,7 +408,7 @@ fn safe_read_relative(
             )
         };
         if fd < 0 {
-            return Err(open_failure(relative));
+            return Err(open_failure(relative, std::io::Error::last_os_error()));
         }
         // SAFETY: successful openat returns a fresh descriptor now owned by File.
         parent = unsafe { std::fs::File::from_raw_fd(fd) };
@@ -414,7 +428,7 @@ fn safe_read_relative(
         )
     };
     if fd < 0 {
-        return Err(open_failure(relative));
+        return Err(open_failure(relative, std::io::Error::last_os_error()));
     }
     // SAFETY: successful openat returns a fresh descriptor now owned by File.
     let file = unsafe { std::fs::File::from_raw_fd(fd) };
@@ -425,6 +439,24 @@ fn safe_read_relative(
     {
         return Err(ProjectDefinitionError::InvalidReference);
     }
+    read_definition_bytes(file, max_bytes)
+}
+
+#[cfg(windows)]
+fn safe_read_relative(
+    root: &std::fs::File,
+    relative: &ProjectRelativePath,
+    max_bytes: usize,
+) -> Result<Vec<u8>, ProjectDefinitionError> {
+    let file = crate::project_root::windows::open_relative_file(root, relative)
+        .map_err(|error| open_failure(relative, error))?;
+    read_definition_bytes(file, max_bytes)
+}
+
+fn read_definition_bytes(
+    file: std::fs::File,
+    max_bytes: usize,
+) -> Result<Vec<u8>, ProjectDefinitionError> {
     let mut bytes = Vec::new();
     file.take(
         u64::try_from(max_bytes)
@@ -439,9 +471,7 @@ fn safe_read_relative(
     Ok(bytes)
 }
 
-#[cfg(unix)]
-fn open_failure(relative: &ProjectRelativePath) -> ProjectDefinitionError {
-    let error = std::io::Error::last_os_error();
+fn open_failure(relative: &ProjectRelativePath, error: std::io::Error) -> ProjectDefinitionError {
     if relative.as_str() == MANIFEST_PATH && error.kind() == std::io::ErrorKind::NotFound {
         ProjectDefinitionError::NoDefinition
     } else {
@@ -474,12 +504,20 @@ mod tests {
         std::fs::create_dir(&root).unwrap();
         write_definition(&root, SeatId::new(), "trusted");
         let (_, bound) = discover_project_definition(&root).unwrap();
-        std::fs::rename(&root, temp.path().join("original")).unwrap();
-        std::fs::create_dir(&root).unwrap();
-        assert!(matches!(
-            bound.verify_current(),
-            Err(RuntimeError::ProjectRootChanged)
-        ));
+        #[cfg(unix)]
+        {
+            std::fs::rename(&root, temp.path().join("original")).unwrap();
+            std::fs::create_dir(&root).unwrap();
+            assert!(matches!(
+                bound.verify_current(),
+                Err(RuntimeError::ProjectRootChanged)
+            ));
+        }
+        #[cfg(windows)]
+        {
+            assert!(std::fs::rename(&root, temp.path().join("original")).is_err());
+            bound.verify_current().unwrap();
+        }
     }
 
     #[cfg(unix)]

@@ -124,11 +124,7 @@ mod tests {
         let seat = SeatId::new();
         let task = hull_core::TaskId::new();
         store
-            .create_project(
-                project,
-                "Run working directory",
-                std::path::Path::new("/project"),
-            )
+            .create_project(project, "Run working directory", directory.path())
             .unwrap();
         store
             .create_seat(project, seat, "Worker", "worker")

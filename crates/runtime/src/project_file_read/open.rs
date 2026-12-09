@@ -4,11 +4,14 @@ use crate::project_root::BoundProjectRoot;
 use hull_core::ProjectRelativePath;
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
+#[cfg(windows)]
+use std::os::windows::fs::OpenOptionsExt;
 use std::{
     fs::{File, OpenOptions},
     path::Path,
 };
 
+#[cfg(unix)]
 struct OpenFailure {
     error: RuntimeError,
 }
@@ -24,18 +27,37 @@ fn open_inner(root: &Path, relative: &ProjectRelativePath) -> Result<File, OpenF
     open_bound_inner(&root, relative)
 }
 
+#[cfg(windows)]
+pub fn open(root: &Path, relative: &ProjectRelativePath) -> Result<File, RuntimeError> {
+    let root = BoundProjectRoot::open(root.to_owned())?;
+    crate::project_root::windows::open_relative_file(root.directory(), relative)
+        .map_err(project_read_cause)
+}
+
 pub(crate) fn open_path(path: &Path) -> Result<File, RuntimeError> {
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
     options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW); // Avoid FIFOs and symlink swaps.
+    #[cfg(windows)]
+    options.custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT);
     let file = options.open(path).map_err(project_read_cause)?;
-    if !file.metadata().map_err(project_read_cause)?.is_file() {
-        return Err(RuntimeError::ArtifactWrite);
-    }
+    check_regular(&file)?;
     Ok(file)
 }
 
+fn check_regular(file: &File) -> Result<(), RuntimeError> {
+    let metadata = file.metadata().map_err(project_read_cause)?;
+    #[cfg(windows)]
+    let metadata =
+        crate::project_root::windows::reject_reparse(metadata).map_err(project_read_cause)?;
+    if !metadata.is_file() {
+        return Err(RuntimeError::ArtifactWrite);
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
 fn open_bound_inner(
     root: &BoundProjectRoot,
     relative: &ProjectRelativePath,

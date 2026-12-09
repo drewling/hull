@@ -387,7 +387,7 @@ fn render_profile_action(
             button
                 .label("Disconnect")
                 .accessibility_label(format!("Disconnect {provider}"))
-                .tooltip("Removes saved credentials for this provider from this Mac")
+                .tooltip("Removes saved credentials for this provider from this device")
                 .track_focus(action_focus)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let parent_focus = this.focus.clone();

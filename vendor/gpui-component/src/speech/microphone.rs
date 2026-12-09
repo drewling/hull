@@ -39,7 +39,10 @@ impl AudioInput for Microphone {
         let device = cpal::default_host()
             .default_input_device()
             .ok_or(SpeechError::NoInputDevice)?;
-        let supported = device.default_input_config().map_err(SpeechError::input)?;
+        let supported = device.default_input_config().map_err(|error| match error {
+            cpal::DefaultStreamConfigError::DeviceNotAvailable => SpeechError::NoInputDevice,
+            error => capture_error(error),
+        })?;
         let sample_format = supported.sample_format();
         let config: StreamConfig = supported.into();
         let source_rate = config.sample_rate.0;
@@ -56,7 +59,10 @@ impl AudioInput for Microphone {
                 )));
             }
         }?;
-        stream.play().map_err(SpeechError::input)?;
+        stream.play().map_err(|error| match error {
+            cpal::PlayStreamError::DeviceNotAvailable => SpeechError::NoInputDevice,
+            error => capture_error(error),
+        })?;
 
         let task = cx.spawn(async move |cx| {
             let mut converter = Converter::new(source_rate, format);
@@ -81,7 +87,7 @@ impl AudioInput for Microphone {
                         sink.push(samples, cx);
                     }
                     if let Some(message) = error.take() {
-                        sink.error(SpeechError::input(anyhow!(message)), cx);
+                        sink.error(message, cx);
                     }
                 });
             }
@@ -96,7 +102,24 @@ impl AudioInput for Microphone {
 
 enum Capture {
     Samples(Vec<f32>),
-    Error(String),
+    Error(SpeechError),
+}
+
+fn capture_error(error: impl std::error::Error + Send + Sync + 'static) -> SpeechError {
+    #[cfg(windows)]
+    {
+        // CPAL flattens WASAPI errors into text. Match the E_ACCESSDENIED code,
+        // which is independent of the Windows display language.
+        let message = error.to_string();
+        if matches!(
+            message.split_whitespace().next_back(),
+            Some("0x80070005" | "(0x80070005)")
+        ) || message.ends_with("(os error -2147024891)")
+        {
+            return SpeechError::PermissionDenied;
+        }
+    }
+    SpeechError::input(error)
 }
 
 /// Open an input stream that sends each callback's frames, mixed down to mono,
@@ -129,13 +152,17 @@ where
                 _ = tx.try_send(Capture::Samples(mono));
             },
             move |error| {
-                _ = error_tx.try_send(Capture::Error(error.to_string()));
+                let error = match error {
+                    cpal::StreamError::DeviceNotAvailable => SpeechError::NoInputDevice,
+                    error => capture_error(error),
+                };
+                _ = error_tx.try_send(Capture::Error(error));
             },
             None,
         )
         .map_err(|error| match error {
             cpal::BuildStreamError::DeviceNotAvailable => SpeechError::NoInputDevice,
-            error => SpeechError::input(error),
+            error => capture_error(error),
         })
 }
 
@@ -235,6 +262,25 @@ impl LowPass {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn wasapi_permission_is_preserved_from_cpal_errors() {
+        for description in [
+            "0x80070005".to_owned(),
+            "Accès refusé. (0x80070005)".to_owned(),
+            std::io::Error::from_raw_os_error(-2147024891).to_string(),
+        ] {
+            let error = cpal::BuildStreamError::BackendSpecific {
+                err: cpal::BackendSpecificError { description },
+            };
+            assert!(matches!(capture_error(error), SpeechError::PermissionDenied));
+        }
+        assert!(matches!(
+            capture_error(cpal::BuildStreamError::StreamConfigNotSupported),
+            SpeechError::Input(_)
+        ));
+    }
 
     #[test]
     fn converter_keeps_rate_and_duplicates_channels() {

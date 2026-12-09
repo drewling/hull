@@ -587,7 +587,7 @@ impl SettingsView {
                             .text_size(px(META_SIZE))
                             .line_height(px(crate::theme::SETTINGS_ROW_META_LINE_HEIGHT))
                             .text_color(theme.text_muted)
-                            .child("Audio stays on this Mac. Download only when you choose."),
+                            .child("Audio stays on this device. Download only when you choose."),
                     )
                     .child(div().mt(px(spacing::SM)).child(card))
                     .child(

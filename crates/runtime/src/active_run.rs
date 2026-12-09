@@ -5,6 +5,7 @@ use tokio_util::sync::CancellationToken;
 
 pub(super) struct ActiveRun {
     pub(super) cancellation: CancellationToken,
+    pub(super) initial_route: std::sync::OnceLock<hull_providers::RouteId>,
     pub(super) owner: SeatId,
     pub(super) project: Option<ProjectId>,
     pub(super) task: Option<TaskId>,

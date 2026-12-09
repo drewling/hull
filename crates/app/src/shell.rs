@@ -11,6 +11,7 @@ use gpui_component::{Disableable, Icon, IconName, h_flex, tooltip::Tooltip};
 use hull_core::SeatView;
 use std::{rc::Rc, sync::Arc};
 
+#[cfg(target_os = "macos")]
 use objc2_app_kit::NSWorkspace;
 
 use hull_core::{CommandId, ProjectId};
@@ -177,7 +178,7 @@ pub struct AppShell {
     project_picker_failure: Option<Rc<()>>,
     workspace_inbox_count: Entity<crate::decisions_view::WorkspaceInboxCount>,
     project_command_task: Option<Task<()>>,
-    stop_team_task: Option<(ProjectId, Task<()>)>,
+    stop_team_tasks: std::collections::HashMap<ProjectId, Task<()>>,
     archive_failed: Option<ProjectId>,
     rename_project: Option<ProjectId>,
     rename_dialog: Option<(gpui::FocusHandle, Rc<()>)>,
@@ -414,8 +415,11 @@ impl AppShell {
             }
         })
         .detach();
-        let appearance_subscription =
-            cx.observe_window_appearance(window, |shell, _window, cx| shell.apply_theme(cx));
+        let appearance_subscription = cx.observe_window_appearance(window, |shell, _window, cx| {
+            #[cfg(windows)]
+            crate::configure_sidebar_material(_window, cx);
+            shell.apply_theme(cx);
+        });
         let window_bounds_subscription = cx.observe_window_bounds(window, |shell, window, cx| {
             shell.close_sidebar_overlay_after_resize(window, cx);
         });
@@ -523,7 +527,7 @@ impl AppShell {
             project_picker_task: None,
             workspace_inbox_count,
             project_command_task: None,
-            stop_team_task: None,
+            stop_team_tasks: Default::default(),
             archive_failed: None,
             rename_project: None,
             rename_dialog: None,
@@ -712,6 +716,17 @@ impl AppShell {
                         };
                         shell.attach_runtime_host(host, cx);
                         eprintln!("hull: runtime host attached to shell");
+                        #[cfg(all(windows, feature = "offscreen-capture"))]
+                        {
+                            use hull_runtime::update::windows_transaction::health;
+                            if let Ok(nonce) = std::env::var(health::NONCE_ENV) {
+                                cx.background_spawn(async move {
+                                    if let Err(error) = health::write_startup_receipt(nonce) {
+                                        tracing::warn!(%error, "could not report update startup readiness");
+                                    }
+                                }).detach();
+                            }
+                        }
                     }
                     Err(error) => {
                         shell.runtime_startup_error =

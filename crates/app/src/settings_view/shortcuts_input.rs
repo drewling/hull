@@ -210,13 +210,13 @@ impl SettingsView {
         }
         if matches!(
             key.to_ascii_lowercase().as_str(),
-            "shift" | "control" | "alt" | "cmd" | "meta"
+            "shift" | "control" | "alt" | "cmd" | "win" | "super" | "meta"
         ) {
             return;
         }
         let mut parts = Vec::new();
         if modifiers.platform {
-            parts.push("secondary".to_owned());
+            parts.push(if cfg!(windows) { "win" } else { "secondary" }.to_owned());
         }
         if modifiers.control {
             parts.push("ctrl".to_owned());
@@ -448,7 +448,9 @@ impl SettingsView {
             cx.stop_propagation();
             return;
         }
-        if event.keystroke.modifiers.platform && event.keystroke.key.eq_ignore_ascii_case("f") {
+        if keymap::has_secondary_modifier(event.keystroke.modifiers)
+            && event.keystroke.key.eq_ignore_ascii_case("f")
+        {
             self.focus_filter(window, cx);
             cx.stop_propagation();
         }
@@ -464,7 +466,8 @@ impl SettingsView {
         let path = cx.global::<KeymapState>().file_path.clone();
         let reveal = cx.background_spawn(async move {
             match path.try_exists() {
-                Ok(false) => Some("Change a shortcut first to create your keymap file."),
+                Ok(false) => Err("Change a shortcut first to create your keymap file."),
+                #[cfg(target_os = "macos")]
                 Ok(true)
                     if std::process::Command::new("/usr/bin/open")
                         .arg("-R")
@@ -472,22 +475,27 @@ impl SettingsView {
                         .output()
                         .is_ok_and(|output| output.status.success()) =>
                 {
-                    None
+                    Ok(None)
                 }
-                _ => Some("Couldn’t show the keymap file in Finder."),
+                #[cfg(not(target_os = "macos"))]
+                Ok(true) => Ok(Some(path)),
+                _ => Err("Couldn’t show the keymap file."),
             }
         });
         self.notice = None;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            if let Some(message) = reveal.await {
-                // The settings view may already have closed.
-                this.update(cx, |view, cx| {
+            let result: Result<Option<std::path::PathBuf>, &'static str> = reveal.await;
+            // The settings view may already have closed.
+            this.update(cx, |view, cx| match result {
+                Ok(Some(path)) => cx.reveal_path(&path),
+                Ok(None) => {}
+                Err(message) => {
                     view.notice = Some((None, message.to_owned()));
                     cx.notify();
-                })
-                .ok();
-            }
+                }
+            })
+            .ok();
         })
         .detach();
     }

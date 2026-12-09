@@ -342,6 +342,9 @@ async fn project_command_failure_keeps_draft_then_user_can_send_once(
     );
     assert!(texts.iter().any(|text| text.contains("Review changes")));
     assert!(texts.contains(&"/review changes"));
+    assert!(messages.iter().any(|message| {
+        message.role() == hull_core::Role::User && message.display_text() == Some("/review changes")
+    }));
     drop(release_guard);
     window
         .condition(&view, |view, cx| {

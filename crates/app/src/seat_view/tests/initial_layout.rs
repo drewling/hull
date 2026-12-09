@@ -345,7 +345,7 @@ async fn keyboard_send_waits_for_initial_history_even_when_a_provider_is_ready(
         project: None,
         seat: runtime.hull_seat_id(),
     };
-    let (observed, release) = crate::transcript::tests::hold_descriptor_read((None, target.seat));
+    let (observed, release) = crate::transcript::tests::hold_descriptor_read(&data.host_data(), target);
     let (harness, window) = cx.add_window_view(|window, cx| SeatViewFocusHarness {
         view: SeatView::new(data.host_data(), target, None, window, cx).unwrap(),
     });

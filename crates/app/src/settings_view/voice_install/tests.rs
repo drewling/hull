@@ -129,6 +129,67 @@ async fn tab_reaches_download_and_cancelling_is_not_an_error(test_cx: &mut gpui:
 }
 
 #[gpui::test]
+async fn reopening_voice_rechecks_a_folder_moved_outside_hull(test_cx: &mut gpui::TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let directory = model_files(root.path());
+    std::fs::write(directory.join("owned-by-user.txt"), b"keep").unwrap();
+    let (view, window, _runtime) = card(test_cx, root.path().to_path_buf());
+    window.update(|_, cx| {
+        assert_eq!(view.read(cx).state, InstallState::Blocked);
+        view.update(cx, |view, cx| view.set_active(false, cx));
+    });
+
+    let retained = root.path().join("retained");
+    std::fs::rename(directory, &retained).unwrap();
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| view.set_active(true, cx));
+        assert_eq!(view.read(cx).state, InstallState::NotInstalled);
+        assert!(view.read(cx).task.is_none());
+    });
+    assert!(labels(window).iter().any(|label| label == "Download voice model"));
+    assert_eq!(std::fs::read(retained.join("owned-by-user.txt")).unwrap(), b"keep");
+}
+
+#[gpui::test]
+async fn keyboard_cancel_restores_focus_after_the_installer_stops(test_cx: &mut gpui::TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let (view, window, _runtime) = card(test_cx, root.path().to_path_buf());
+    let token = CancellationToken::new();
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.cancellation = Some(token.clone());
+            view.state = InstallState::Installing(InstallPhase::Downloading { bytes: 1 });
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+        window.focus_next(cx);
+        window.draw(cx).clear(cx);
+        assert!(gpui_kit::base::test_support::snapshots(window).iter().any(|item| {
+            item.label() == Some("Cancel") && item.focused() == Some(true)
+        }));
+    });
+    window.simulate_keystrokes("enter");
+    window.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+    });
+    window.update(|_, cx| {
+        assert!(token.is_cancelled());
+        assert_eq!(view.read(cx).state, InstallState::Cancelling);
+    });
+    assert!(!labels(window).iter().any(|label| label == "Cancel"));
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| view.finish(&Ok(Err(VoiceError::Cancelled)), cx));
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(snapshots.iter().any(|item| {
+            item.label() == Some("Download voice model") && item.focused() == Some(true)
+        }));
+    });
+}
+
+#[gpui::test]
 async fn compact_install_failure_keeps_retry_visible_and_keyboard_reachable(
     test_cx: &mut gpui::TestAppContext,
 ) {

@@ -9,6 +9,8 @@ use hull_providers::{ProviderKind, RouteAuth, RouteFile, RouteSession, resolve_r
 pub(crate) use route_config::RouteEditor;
 use route_config::read_routes;
 pub use runtime_open::{open_host_runtime, open_project_free_host_runtime};
+#[cfg(all(windows, feature = "test-support"))]
+pub use runtime_open::open_gated_update_host_runtime;
 
 use hull_providers::{
     CredentialRef, ProviderEffort, ProviderId, Route, RouteId,

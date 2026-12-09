@@ -11,13 +11,14 @@ use hull_providers::{
     },
 };
 use serde::{Deserialize, Serialize};
+#[cfg(not(windows))]
+use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 use std::{
     collections::{BTreeMap, HashMap},
     fs,
     future::Future,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
     sync::{Arc, LazyLock, Mutex},
 };
 use thiserror::Error;
@@ -523,6 +524,21 @@ where
         .inspect_err(|_| log_auth_failure("browser", "browser_open_failed"))
 }
 
+#[cfg(windows)]
+pub(crate) fn launch_browser(url: &str) -> Result<bool, std::io::Error> {
+    use std::ptr::null;
+    use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+
+    let url: Vec<u16> = url.encode_utf16().chain([0]).collect();
+    // Ask Windows to open the URL with its registered HTTPS handler.
+    let result = unsafe {
+        ShellExecuteW(std::ptr::null_mut(), null(), url.as_ptr(), null(), null(), SW_SHOWNORMAL)
+    };
+    // ShellExecuteW returns a value greater than 32 on success.
+    Ok(result as usize > 32)
+}
+
+#[cfg(not(windows))]
 pub(crate) fn launch_browser(url: &str) -> Result<bool, std::io::Error> {
     let mut command = Command::new("open");
     let status = command

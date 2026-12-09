@@ -19,5 +19,11 @@ tokio.workspace = true
 tokio-util.workspace = true
 tracing.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+hull-dpapi = { path = "../dpapi" }
+hull-store = { path = "../store" }
+serde.workspace = true
+zeroize = "=1.9.2"
+
 [lints]
 workspace = true

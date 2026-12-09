@@ -1,22 +1,8 @@
 use super::*;
-use std::os::unix::fs::PermissionsExt;
 
 fn scratch_launch(root: &Path) -> crate::launch::AppLaunch {
-    let shell = root.join("login-shell");
-    std::fs::write(
-        &shell,
-        "#!/bin/sh\n[ \"$1\" = -l ] && [ \"$2\" = -c ] || exit 9\nexec /bin/sh -c \"$3\"\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o700)).unwrap();
-    crate::launch::AppLaunch {
-        data_dir: Some(root.to_owned()),
-        shell_path: Some(shell),
-        inherited_shell_environment: vec![
-            ("HOME".into(), root.as_os_str().to_owned()),
-            ("PATH".into(), "/usr/bin:/bin".into()),
-        ],
-    }
+    let shell = super::super::startup_tests::controlled_shell(root, "exec /bin/sh -c \"$3\"");
+    super::super::startup_tests::scratch_launch(root, &shell)
 }
 
 #[gpui::test]

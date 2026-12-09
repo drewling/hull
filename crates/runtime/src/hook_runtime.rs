@@ -1,7 +1,7 @@
 use super::bounded_process::{ProcessRunConfig, run_bounded_process_with_output};
 use super::{
-    AttemptId, CancellationToken, ContentBlock, Message, MessageId, PathBuf, PreToolUseSpec,
-    ProjectId, ProviderError, Role, RunContext, Runtime, RuntimeError, ToolCall, ToolOutcome,
+    AttemptId, CancellationToken, ContentBlock, Message, MessageId, PreToolUseSpec, ProjectId,
+    ProviderError, Role, RunContext, Runtime, RuntimeError, ToolCall, ToolOutcome,
     hook_diagnostic_message, hooks, tool_outcome_class, tool_schema,
 };
 
@@ -332,6 +332,10 @@ impl Runtime {
             .ok_or(RuntimeError::LoginShellEnvironment("not configured"))?
             .values
             .clone();
+        let (executable, fixed_args) =
+            super::project_shell::shell_command(&handler.command, &environment).ok_or(
+                RuntimeError::LoginShellEnvironment("hook shell is unavailable"),
+            )?;
         let invocation = Self::prepare_hook_invocation(paths, handler, context, event_input)?;
         self.persist_transcript(context.run, attempt, invocation.note.clone())
             .await?;
@@ -342,8 +346,8 @@ impl Runtime {
             ProcessRunConfig {
                 authority,
                 root: paths.cwd().to_path_buf(),
-                executable: PathBuf::from("/bin/sh"),
-                fixed_args: vec!["-c".into(), handler.command.clone()].into(),
+                executable,
+                fixed_args: fixed_args.into(),
                 stdin_data: Some(invocation.stdin),
                 timeout: Some(handler.timeout),
                 environment,

@@ -23,7 +23,7 @@ pub(crate) use decisions::{AnswerSubmissionError, InboxQuery};
 use hull_core::CreateWorkInput;
 use hull_core::ProjectListPage;
 use hull_core::{
-    AttemptId, Message, MessageId, ProjectId, Role, RunId, RunState, Scope, SeatId,
+    AttemptId, Message, ProjectId, RunId, RunState, Scope, SeatId,
     SeatView as RuntimeSeatView, TaskId,
 };
 #[cfg(test)]
@@ -343,15 +343,9 @@ impl RuntimeProjectData {
         } else {
             None
         };
-        let mut blocks = if text.trim().is_empty() && attachment.is_some() {
-            Vec::new()
-        } else {
-            message_blocks(instruction, text.trim().to_owned())
-        };
-        if let Some(attachment) = attachment {
-            blocks.push(attachment);
-        }
-        let message = Message::new(MessageId::new(), Role::User, blocks);
+        let authored_text = text.trim().to_owned();
+        let display_text = instruction.as_ref().map(|_| authored_text.clone());
+        let message = user_message(instruction, authored_text, display_text, attachment);
         self.send_seat_message_with_instruction_inner(seat, text, message, run)
             .await
     }

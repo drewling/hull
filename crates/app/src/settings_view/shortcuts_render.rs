@@ -275,7 +275,11 @@ fn open_keymap_file_button(cx: &mut Context<SettingsView>) -> impl IntoElement {
         crate::components::ActionVariant::Default,
         crate::components::ActionSize::Small,
     )
-    .label("Show keymap file in Finder")
+    .label(if cfg!(target_os = "macos") {
+        "Show keymap file in Finder"
+    } else {
+        "Show keymap file"
+    })
     .flex_shrink_0()
     .on_click(cx.listener(|this, _, _, cx| {
         if this.page == super::SettingsPage::Shortcuts {

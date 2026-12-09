@@ -24,6 +24,8 @@ pub struct McpServerRegistration {
     pub(crate) transport: McpTransportConfig,
     /// Tool name patterns from the server's `tools` config; empty offers every tool.
     pub(crate) tools: Vec<String>,
+    pub(crate) tool_aliases: &'static [(&'static str, &'static str)],
+    pub(crate) alias_instructions: &'static str,
 }
 
 impl McpServerRegistration {
@@ -34,6 +36,8 @@ impl McpServerRegistration {
             key: SessionKey::host(server, revision),
             transport: McpTransportConfig::Stdio(config),
             tools: Vec::new(),
+            tool_aliases: &[],
+            alias_instructions: "",
         }
     }
 
@@ -49,6 +53,8 @@ impl McpServerRegistration {
             key: SessionKey::host(server, revision),
             transport: McpTransportConfig::StreamableHttp { endpoint, headers },
             tools: Vec::new(),
+            tool_aliases: &[],
+            alias_instructions: "",
         }
     }
 
@@ -64,6 +70,8 @@ impl McpServerRegistration {
             key: SessionKey::new(project, server, config_revision),
             transport: McpTransportConfig::Stdio(config),
             tools: Vec::new(),
+            tool_aliases: &[],
+            alias_instructions: "",
         }
     }
 
@@ -80,6 +88,8 @@ impl McpServerRegistration {
             key: SessionKey::new(project, server, config_revision),
             transport: McpTransportConfig::StreamableHttp { endpoint, headers },
             tools: Vec::new(),
+            tool_aliases: &[],
+            alias_instructions: "",
         }
     }
 }
@@ -244,7 +254,9 @@ async fn connect_one(
             }
         })?,
     };
-    let session = Arc::new(session);
+    let session = Arc::new(
+        session.with_tool_aliases(registration.tool_aliases, registration.alias_instructions),
+    );
     if let Ok(mut catalog) = session.discover_tools().await {
         catalog.tools.retain(|tool| offers(&patterns, &tool.name));
         if catalog.tools.iter().all(|schema| {

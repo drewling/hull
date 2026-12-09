@@ -18,6 +18,21 @@ use task_result_pages::{
 };
 
 impl Store {
+    /// Returns the projects with at least one running seat.
+    ///
+    /// # Errors
+    /// Returns an error if the query fails or a stored project ID is malformed.
+    pub fn projects_with_running_seats(&self) -> Result<BTreeSet<ProjectId>, StoreError> {
+        self.with_connection(|connection| {
+            let mut statement = connection.prepare(
+                "SELECT DISTINCT project_id FROM runs
+                 WHERE state='running' AND project_id IS NOT NULL",
+            )?;
+            let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+            rows.map(|row| Ok(parse_id::<ProjectId>(&row?)?)).collect()
+        })
+    }
+
     /// Returns every run after the seat's last clear with its pinned task-input artifact, oldest
     /// first. Cleared runs stay stored.
     ///
@@ -331,9 +346,11 @@ impl Store {
     ) -> Result<TaskResultPage, StoreError> {
         let high_water = task_high_water(transaction, record.context.run)?
             .ok_or(StoreError::Read(crate::ReadErrorKind::InvalidCursor))?;
-        let key_file = self.inner.cursor_key_file.as_ref().ok_or(StoreError::Read(
-            crate::ReadErrorKind::CursorSigningUnavailable,
-        ))?;
+        let key_file = self
+            .inner
+            .cursor_key_file
+            .as_ref()
+            .ok_or_else(crate::cursor_signing::unavailable)?;
         cursor.verify(key_file)?;
         let scope = cursor.scope();
         validate_task_result_scope(*identity, record, scope, high_water)?;

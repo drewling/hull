@@ -273,6 +273,18 @@ impl VoiceInstall {
     pub(super) fn set_active(&mut self, active: bool, cx: &mut Context<Self>) {
         if active != self.active.is_some() {
             self.active = active.then(|| Arc::new(()));
+            if active
+                && matches!(
+                    self.state,
+                    InstallState::NotInstalled
+                        | InstallState::Incomplete
+                        | InstallState::Blocked
+                        | InstallState::Installed
+                )
+            {
+                self.state = state_on_disk(&self.artifact_root);
+                cx.notify();
+            }
             if matches!(self.state, InstallState::Failed(..)) {
                 self.sync_failure_toast(cx);
             }

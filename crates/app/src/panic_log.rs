@@ -1,24 +1,29 @@
 use std::{
     backtrace::Backtrace,
     fmt,
-    fs::{self, OpenOptions},
     io::{self, Write},
     panic::{self, PanicHookInfo},
     path::Path,
-    sync::Mutex,
     time::{SystemTime, UNIX_EPOCH},
 };
 
 #[cfg(unix)]
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::{
+    fs::{self, OpenOptions},
+    os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
+    sync::Mutex,
+};
 
 const LOG_FILE: &str = "hull-panic.log";
+#[cfg(unix)]
 const ROTATED_LOG_FILE: &str = "hull-panic.log.1";
 const MAX_MESSAGE_CHARS: usize = 2_048;
 const PANIC_BACKTRACE_BYTE_LIMIT: usize = 32 * 1024;
 const PANIC_RECORD_BYTE_LIMIT: usize = 48 * 1024;
+#[cfg(unix)]
 const PANIC_LOG_FILE_BYTE_LIMIT: u64 = 128 * 1024;
 const TRUNCATION_MARKER: &str = "\n[truncated]";
+#[cfg(unix)]
 static PANIC_LOG_LOCK: Mutex<()> = Mutex::new(());
 const SENSITIVE_MARKERS: [&str; 13] = [
     "api_key",
@@ -58,7 +63,10 @@ fn append_panic_record(log_path: &Path, info: &PanicHookInfo<'_>) {
     let record = panic_record(&message, location, timestamp, &backtrace);
     // The default hook prints the unsanitized payload; reporting IO failures could panic again.
     io::stderr().lock().write_all(record.as_bytes()).ok();
+    #[cfg(unix)]
     append_bounded_record(log_path, record.as_bytes());
+    #[cfg(not(unix))]
+    let _ = log_path;
 }
 
 struct BoundedText {
@@ -146,6 +154,7 @@ fn panic_record(
     record.finish()
 }
 
+#[cfg(unix)]
 fn append_bounded_record(log_path: &Path, record: &[u8]) {
     let _guard = PANIC_LOG_LOCK
         .lock()
@@ -185,6 +194,7 @@ fn append_bounded_record(log_path: &Path, record: &[u8]) {
     }
 }
 
+#[cfg(unix)]
 fn bound_rotated_log(log_path: &Path) -> io::Result<()> {
     let rotated_path = log_path.with_file_name(ROTATED_LOG_FILE);
     match fs::symlink_metadata(&rotated_path) {

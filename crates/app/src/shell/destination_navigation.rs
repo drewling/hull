@@ -649,8 +649,8 @@ impl AppShell {
         self.enter_project_inbox(project, window, cx);
         if let Some(inbox) = &self.inbox {
             inbox.update(cx, |inbox, cx| {
-                inbox.open_decision(Some(project), id, window, cx);
                 inbox.focus(window, cx);
+                inbox.open_decision(Some(project), id, window, cx);
             });
         }
         cx.notify();
@@ -666,8 +666,9 @@ impl AppShell {
         self.enter_inbox(window, cx);
         if let Some(inbox) = &self.inbox {
             inbox.update(cx, |inbox, cx| {
-                inbox.open_decision(project, id, window, cx);
+                // Focusing the list closes the current detail on narrow windows.
                 inbox.focus(window, cx);
+                inbox.open_decision(project, id, window, cx);
             });
         }
         cx.notify();

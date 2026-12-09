@@ -186,17 +186,15 @@ mod tests {
         let store = Store::open(directory.path().join("store.sqlite")).unwrap();
         let project = ProjectId::new();
         store
-            .create_project(project, "Pagination", std::path::Path::new("/project"))
+            .create_project(project, "Pagination", directory.path())
             .unwrap();
         let task = TaskId::new();
         let target = hull_core::SeatId::new();
         let cursor_project = ProjectId::new();
+        let cursor_root = directory.path().join("cursor-owner");
+        std::fs::create_dir(&cursor_root).unwrap();
         store
-            .create_project(
-                cursor_project,
-                "Cursor owner",
-                std::path::Path::new("/cursor-owner"),
-            )
+            .create_project(cursor_project, "Cursor owner", &cursor_root)
             .unwrap();
         let cursor_task = TaskId::new();
         let foreign_cursor = WakeId::new();

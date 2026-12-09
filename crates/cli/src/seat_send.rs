@@ -425,6 +425,7 @@ pub(super) async fn message_for_send(
             error => CliError(error.to_string()),
         })?
         .ok_or_else(|| CliError("slash command could not be parsed".to_owned()))?;
+    let display_text = expanded.original_message.clone();
     Ok(Message::new(
         MessageId::new(),
         Role::User,
@@ -436,7 +437,8 @@ pub(super) async fn message_for_send(
                 text: expanded.original_message,
             },
         ],
-    ))
+    )
+    .with_display_text(display_text))
 }
 
 fn matching_command_diagnostic<'a>(

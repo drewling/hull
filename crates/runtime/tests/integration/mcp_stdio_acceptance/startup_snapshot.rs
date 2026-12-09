@@ -15,11 +15,11 @@ async fn project_configuration_starts_only_after_explicit_import() {
     let start = root.path().join("project-started");
     let path = project_root.join(".mcp.json");
     let config = serde_json::json!({"mcpServers": {
-        "selected": {"command":"python3", "args":[fixture(), "stdio"], "env":{"MCP_START_MARKER":start}},
-        "unselected": {"command":"python3", "args":[fixture(), "stdio"], "env":{"MCP_START_MARKER":start}},
+        "selected": {"command":FIXTURE_PYTHON, "args":[fixture(), "stdio"], "env":{"MCP_START_MARKER":start}},
+        "unselected": {"command":FIXTURE_PYTHON, "args":[fixture(), "stdio"], "env":{"MCP_START_MARKER":start}},
         "invalid": 42,
-        "invalid_type": {"type":42, "command":"python3"},
-        "null_type": {"type":null, "command":"python3", "cwd":project_root}
+        "invalid_type": {"type":42, "command":FIXTURE_PYTHON},
+        "null_type": {"type":null, "command":FIXTURE_PYTHON, "cwd":project_root}
     }});
     let original = serde_json::to_vec(&config).unwrap();
     fs::write(&path, &original).unwrap();

@@ -160,7 +160,8 @@ impl SwitcherMenu {
             },
         )
         .when(choice == Choice::Quit, |row| {
-            row.child(div().text_color(theme.text_muted).child("⌘Q"))
+            let shortcut = if cfg!(windows) { "Alt+F4" } else { "⌘Q" };
+            row.child(div().text_color(theme.text_muted).child(shortcut))
         })
     }
 }

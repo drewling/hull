@@ -36,12 +36,14 @@ enum CaptureFixture {
     InboxAnswered,
     UnavailableModel,
     ProjectHome,
+    ProjectHomeSiteReference,
     CompletedResults,
     CompletedResultMarkdown,
     RoutineInstructionError,
     RoutineInstructionComplex,
     RoutinePageFailure,
     RoutineResult,
+    RoutineRestart,
     SkillFolders,
     BusySeatSend,
     Sidebar,
@@ -50,8 +52,10 @@ enum CaptureFixture {
     Delegation,
     HostDelegation,
     Away,
+    AwaySiteReference,
     AwayLong,
     AwayEmpty,
+    InboxSiteReference,
 }
 
 const SEATS: &[(&str, &str, Option<&str>)] = &[
@@ -240,12 +244,20 @@ const FIXTURE_FLAGS: &[(&str, CaptureFixture)] = &[
     ),
     ("--queued-message-fixture", CaptureFixture::QueuedMessage),
     ("--inbox-handling-fixture", CaptureFixture::InboxHandling),
+    (
+        "--inbox-site-reference-fixture",
+        CaptureFixture::InboxSiteReference,
+    ),
     ("--inbox-answered-fixture", CaptureFixture::InboxAnswered),
     (
         "--unavailable-model-fixture",
         CaptureFixture::UnavailableModel,
     ),
     ("--project-home-fixture", CaptureFixture::ProjectHome),
+    (
+        "--project-home-site-reference-fixture",
+        CaptureFixture::ProjectHomeSiteReference,
+    ),
     (
         "--completed-results-fixture",
         CaptureFixture::CompletedResults,
@@ -267,6 +279,7 @@ const FIXTURE_FLAGS: &[(&str, CaptureFixture)] = &[
         CaptureFixture::RoutinePageFailure,
     ),
     ("--routine-result-fixture", CaptureFixture::RoutineResult),
+    ("--routine-restart-fixture", CaptureFixture::RoutineRestart),
     ("--skill-folders-fixture", CaptureFixture::SkillFolders),
     ("--sidebar-fixture", CaptureFixture::Sidebar),
     ("--busy-seat-send-fixture", CaptureFixture::BusySeatSend),
@@ -277,6 +290,10 @@ const FIXTURE_FLAGS: &[(&str, CaptureFixture)] = &[
     ("--away-long-fixture", CaptureFixture::AwayLong),
     ("--away-empty-fixture", CaptureFixture::AwayEmpty),
     ("--away-fixture", CaptureFixture::Away),
+    (
+        "--away-site-reference-fixture",
+        CaptureFixture::AwaySiteReference,
+    ),
 ];
 
 fn parse_args(
@@ -296,8 +313,10 @@ fn parse_args(
 }
 
 fn print_usage() {
+    let flags: Vec<_> = FIXTURE_FLAGS.iter().map(|(flag, _)| *flag).collect();
     eprintln!(
-        "usage: capture_seed [--empty-hull-fixture|--code-block-fixture|--large-code-block-fixture|--markdown-quote-fixture|--tool-row-fixture|--skill-activity-fixture|--failed-image-edit-fixture|--queued-message-fixture|--inbox-handling-fixture|--inbox-answered-fixture|--unavailable-model-fixture|--project-home-fixture|--completed-results-fixture|--completed-result-markdown-fixture|--routine-instruction-error-fixture|--routine-instruction-complex-fixture|--routine-page-failure-fixture|--routine-result-fixture|--skill-folders-fixture|--busy-seat-send-fixture|--delegation-fixture|--host-delegation-fixture|--sidebar-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture|--away-long-fixture|--away-empty-fixture] <empty-scratch-dir>"
+        "usage: capture_seed [{}] <empty-scratch-dir>",
+        flags.join("|")
     );
 }
 
@@ -307,8 +326,14 @@ fn print_usage() {
 )]
 async fn seed(
     root: &std::path::Path,
-    fixture: CaptureFixture,
+    requested_fixture: CaptureFixture,
 ) -> Result<String, Box<dyn std::error::Error>> {
+    let fixture = match requested_fixture {
+        CaptureFixture::ProjectHomeSiteReference => CaptureFixture::ProjectHome,
+        CaptureFixture::AwaySiteReference => CaptureFixture::Away,
+        fixture => fixture,
+    };
+    let release_review_reference = requested_fixture != fixture;
     let sidebar_fixture = matches!(
         fixture,
         CaptureFixture::Sidebar | CaptureFixture::ProjectHome
@@ -320,7 +345,20 @@ async fn seed(
             | CaptureFixture::SkillActivity
             | CaptureFixture::QueuedMessage
     );
+    #[cfg(windows)]
+    let _protected_data_root = if matches!(fixture, CaptureFixture::SkillFolders | CaptureFixture::RoutineRestart) {
+        Some(hull_runtime::prepare_data_root(root)?)
+    } else {
+        None
+    };
     fs::create_dir_all(root)?;
+    let project_root = if release_review_reference {
+        let path = root.join("Release review");
+        fs::create_dir(&path)?;
+        path.canonicalize()?
+    } else {
+        root.canonicalize()?
+    };
     let requested_project = ProjectId::new();
     let store = Store::open(root.join("hull.sqlite"))?;
     if fixture == CaptureFixture::EmptyHull {
@@ -328,14 +366,16 @@ async fn seed(
     }
     let project = store.create_project(
         requested_project,
-        if fixture == CaptureFixture::ProjectHome {
+        if release_review_reference {
+            "Release review"
+        } else if fixture == CaptureFixture::ProjectHome {
             "Capture project"
         } else if fixture == CaptureFixture::AwayLong {
             "Hull workspace for provider integration, shared agent conversations, scheduled routines, decisions, and release readiness"
         } else {
             "Hull"
         },
-        &root.canonicalize()?,
+        &project_root,
     )?;
     drop(store);
     let runtime = Runtime::open_local(root).await?;
@@ -400,6 +440,12 @@ async fn seed(
         return Ok(format!("seeded a routine result in {}", root.display()));
     }
 
+    if fixture == CaptureFixture::RoutineRestart {
+        routine::seed_restart(&runtime, root, project).await?;
+        runtime.shutdown(ShutdownMode::Drain).await?;
+        return Ok(format!("seeded routine restart scenarios in {}", root.display()));
+    }
+
     if fixture == CaptureFixture::RoutinePageFailure {
         routine::seed_page_failure(&runtime, root, project).await?;
         runtime.shutdown(ShutdownMode::Drain).await?;
@@ -410,7 +456,7 @@ async fn seed(
         ));
     }
 
-    let seat_ids = create_capture_seats(&runtime, project).await?;
+    let seat_ids = create_capture_seats(&runtime, project, requested_fixture).await?;
     if fixture == CaptureFixture::SkillFolders {
         for index in 1..=5 {
             let path = root.join(format!("capture-skill-folder-{index}"));
@@ -420,7 +466,7 @@ async fn seed(
                 .await?;
         }
     }
-    if sidebar_fixture {
+    if sidebar_fixture && !release_review_reference {
         author_sidebar_pods(root)?;
         runtime.project_roster(project, seat_ids.len()).await?;
     }
@@ -450,6 +496,9 @@ async fn seed(
     };
     runtime.shutdown(ShutdownMode::Drain).await?;
     let store = Store::open(root.join("hull.sqlite"))?;
+    if let Some(lead) = reference_sticker(requested_fixture, "Lead") {
+        store.ensure_project_lead(project, lead, None)?;
+    }
     if fixture == CaptureFixture::UnavailableModel {
         let seat = seat_ids
             .iter()
@@ -741,16 +790,48 @@ fn format_seed_summary(
 async fn create_capture_seats(
     runtime: &Runtime,
     project: ProjectId,
+    fixture: CaptureFixture,
 ) -> Result<Vec<(&'static str, SeatId)>, Box<dyn std::error::Error>> {
     let mut seat_ids = Vec::new();
     for (name, role, _) in SEATS {
-        let seat = SeatId::new();
+        let seat = reference_sticker(fixture, name).unwrap_or_else(SeatId::new);
         seat_ids.push((*name, seat));
         runtime
             .create_seat(project, seat, (*name).into(), (*role).into())
             .await?;
     }
     Ok(seat_ids)
+}
+
+fn reference_sticker(fixture: CaptureFixture, name: &str) -> Option<SeatId> {
+    let (symbol, tone) = match (fixture, name) {
+        (CaptureFixture::InboxSiteReference, "Builder") => (24, 2), // palette, violet
+        (CaptureFixture::InboxSiteReference, "Reviewer") => (11, 1), // scan-search, teal
+        (CaptureFixture::InboxSiteReference, "Designer") => (6, 3), // package, amber
+        (CaptureFixture::InboxSiteReference, "Researcher") => (34, 1), // clipboard-list, teal
+        (CaptureFixture::InboxSiteReference, "Lead") => (12, 0),    // git-compare, blue
+        (CaptureFixture::ProjectHomeSiteReference, "Builder") => (15, 2), // bug, violet
+        (CaptureFixture::ProjectHomeSiteReference, "Reviewer") => (9, 1), // scan-eye, teal
+        (CaptureFixture::ProjectHomeSiteReference, "Designer") => (32, 3), // target, amber
+        (CaptureFixture::ProjectHomeSiteReference, "Researcher") => (25, 1), // paintbrush, teal
+        (CaptureFixture::ProjectHomeSiteReference, "Lead") => (39, 3), // git-branch, amber
+        (CaptureFixture::AwaySiteReference, "Builder") => (23, 2),  // lightbulb, violet
+        (CaptureFixture::AwaySiteReference, "Reviewer") => (17, 4), // compass, rose
+        (CaptureFixture::AwaySiteReference, "Designer") => (41, 1), // server, teal
+        (CaptureFixture::AwaySiteReference, "Researcher") => (16, 0), // telescope, blue
+        (CaptureFixture::AwaySiteReference, "Lead") => (15, 2),     // bug, violet
+        _ => return None,
+    };
+    Some(reference_seat_id(symbol, tone))
+}
+
+/// Gives the published reference stable symbol and tone picks without changing app defaults.
+fn reference_seat_id(symbol_index: u64, tone_index: u64) -> SeatId {
+    let tone_quotient = (tone_index + 3) % 5;
+    let random_low_bits = (1_u64 << 63) | (tone_quotient * 64 + symbol_index);
+    let uuid =
+        uuid::Uuid::from_u128((0x0190_0000_0000_7000_u128 << 64) | u128::from(random_low_bits));
+    SeatId::from_uuid(uuid)
 }
 
 fn author_sidebar_pods(root: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {

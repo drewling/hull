@@ -1,12 +1,14 @@
+use serde_json::Value;
 use std::{
     collections::BTreeMap,
-    ffi::CString,
     fs::File,
     io::{self, Read},
+};
+#[cfg(unix)]
+use std::{
+    ffi::CString,
     os::fd::{AsRawFd as _, FromRawFd as _},
 };
-
-use serde_json::Value;
 
 use crate::{
     host_mcp_api::{HostMcpImportAction, HostMcpImportClassification, HostMcpImportDecision},
@@ -14,14 +16,11 @@ use crate::{
     project_root::BoundProjectRoot,
 };
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests;
 
-pub(crate) fn read_project_mcp_import(
-    root: &BoundProjectRoot,
-) -> io::Result<(Vec<u8>, BTreeMap<String, Value>)> {
-    root.verify_current()
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "project root changed"))?;
+#[cfg(unix)]
+fn open_project_mcp_file(root: &BoundProjectRoot) -> io::Result<File> {
     let name = CString::new(".mcp.json").map_err(|_| io::ErrorKind::InvalidInput)?;
     // SAFETY: the root directory descriptor is live and name is NUL-terminated.
     let fd = unsafe {
@@ -32,16 +31,33 @@ pub(crate) fn read_project_mcp_import(
         )
     };
     if fd < 0 {
-        let error = io::Error::last_os_error();
-        if error.kind() != io::ErrorKind::NotFound {
-            return Err(error);
-        }
-        root.verify_current()
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "project root changed"))?;
-        return Ok((Vec::new(), BTreeMap::new()));
+        return Err(io::Error::last_os_error());
     }
     // SAFETY: openat returned a fresh descriptor owned by this File.
-    let file = unsafe { File::from_raw_fd(fd) };
+    Ok(unsafe { File::from_raw_fd(fd) })
+}
+
+#[cfg(windows)]
+fn open_project_mcp_file(root: &BoundProjectRoot) -> io::Result<File> {
+    let path = hull_core::ProjectRelativePath::new(".mcp.json")
+        .map_err(|_| io::ErrorKind::InvalidInput)?;
+    crate::project_root::windows::open_relative_file(root.directory(), &path)
+}
+
+pub(crate) fn read_project_mcp_import(
+    root: &BoundProjectRoot,
+) -> io::Result<(Vec<u8>, BTreeMap<String, Value>)> {
+    root.verify_current()
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "project root changed"))?;
+    let file = match open_project_mcp_file(root) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            root.verify_current()
+                .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "project root changed"))?;
+            return Ok((Vec::new(), BTreeMap::new()));
+        }
+        Err(error) => return Err(error),
+    };
     if !file.metadata()?.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,

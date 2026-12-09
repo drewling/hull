@@ -11,6 +11,29 @@ use tokio::io::AsyncWriteExt;
 mod openrouter_tool_dispatch;
 
 async fn environment(root: &std::path::Path) -> crate::ShellEnvironment {
+    #[cfg(windows)]
+    {
+        let (shell, mut values) = crate::startup_shell_inputs();
+        values.retain(|(name, _)| {
+            let name = name.to_string_lossy();
+            !["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA"]
+                .iter()
+                .any(|key| name.eq_ignore_ascii_case(key))
+        });
+        values.extend(
+            ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA"]
+                .into_iter()
+                .map(|key| (key.into(), root.as_os_str().to_owned())),
+        );
+        return crate::capture_login_shell_environment(
+            &shell.expect("system shell"),
+            values,
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    }
+    #[cfg(not(windows))]
     crate::capture_login_shell_environment(
         std::path::Path::new("/bin/sh"),
         vec![("HOME".into(), root.as_os_str().to_owned())],
@@ -25,7 +48,7 @@ async fn concurrent_project_registration_reuses_one_host_mcp_child() {
     let directory = tempfile::tempdir().unwrap();
     let data_dir = directory.path().join("data");
     let project_root = directory.path().join("project");
-    fs::create_dir_all(&data_dir).unwrap();
+    let _data_root_guard = crate::prepare_data_root(&data_dir).unwrap();
     fs::create_dir_all(&project_root).unwrap();
     let start_marker = directory.path().join("mcp-started");
     let exit_marker = directory.path().join("mcp-exited");
@@ -33,10 +56,18 @@ async fn concurrent_project_registration_reuses_one_host_mcp_child() {
     let gate_address = listener.local_addr().unwrap().to_string();
     let fixture = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../mcp/tests/fixtures/server.py");
+    let python = std::env::var_os("HULL_MCP_TEST_PYTHON").unwrap_or_else(|| {
+        if cfg!(windows) {
+            "python.exe"
+        } else {
+            "python3"
+        }
+        .into()
+    });
     let config = serde_json::json!({
         "mcpServers": {
             "fixture": {
-                "command": "python3", "cwd": project_root,
+                "command": python.to_string_lossy(), "cwd": project_root,
                 "args": [fixture.to_string_lossy(), "stdio"],
                 "env": {
                     "MCP_START_MARKER": start_marker,
@@ -53,13 +84,20 @@ async fn concurrent_project_registration_reuses_one_host_mcp_child() {
     .unwrap();
     let startup_dir = data_dir.clone();
     let env = environment(directory.path()).await;
-    let startup =
+    let mut startup =
         tokio::spawn(async move { super::open_project_free_host_runtime(&startup_dir, env).await });
-    let mut gate = tokio::time::timeout(Duration::from_secs(60), listener.accept())
-        .await
-        .expect("host MCP must reach the request gate")
-        .unwrap()
-        .0;
+    let mut gate = tokio::select! {
+        accepted = tokio::time::timeout(Duration::from_secs(60), listener.accept()) => {
+            accepted.expect("host MCP must reach the request gate").unwrap().0
+        }
+        result = &mut startup => match result.unwrap() {
+            Ok(opened) => {
+                let failures = opened.runtime.inner.mcp_failures.read().unwrap();
+                panic!("host startup skipped the MCP gate (child started: {}): {:?}", start_marker.exists(), failures.get(&None));
+            }
+            Err(error) => panic!("host startup failed before the MCP gate: {error}"),
+        },
+    };
     assert_eq!(
         fs::read_to_string(&start_marker)
             .unwrap_or_default()

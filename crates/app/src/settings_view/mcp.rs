@@ -37,7 +37,7 @@ pub(super) struct McpSettingsView {
     busy: bool,
     error: Option<String>,
     error_id: Rc<()>,
-    read_error: Option<Rc<()>>,
+    read_error: Option<(Rc<()>, String)>,
     read_dismissed: bool,
     active: bool,
     window: gpui::AnyWindowHandle,
@@ -147,8 +147,14 @@ impl McpSettingsView {
                 view.error = None;
                 match result {
                     Ok(servers) => view.servers = Some(servers),
-                    Err(_) => {
-                        view.read_error = Some(Rc::new(()));
+                    Err(error) => {
+                        let message = match error {
+                            crate::runtime_data::ProjectCommandError::Runtime(
+                                ref cause @ hull_runtime::RuntimeError::McpRegistryUnavailable,
+                            ) => cause.to_string(),
+                            _ => "Couldn’t load MCP servers.".to_owned(),
+                        };
+                        view.read_error = Some((Rc::new(()), message));
                         view.read_dismissed = false;
                         view.sync_read_toast(cx);
                     }
@@ -190,12 +196,13 @@ impl McpSettingsView {
             return;
         };
         let dismiss_view = cx.weak_entity();
-        let dismiss_failure = failure.clone();
+        let dismiss_failure = failure.0.clone();
         let retry_view = cx.weak_entity();
+        let message = failure.1.clone();
         window.push_toast(
             crate::toast_stack::Notice::error()
                 .id1::<Self>(key)
-                .message("Couldn’t load MCP servers.")
+                .message(message)
                 .with_dismiss("mcp-read-dismiss")
                 .on_dismiss(move |_, cx| {
                     dismiss_view
@@ -203,7 +210,7 @@ impl McpSettingsView {
                             if view
                                 .read_error
                                 .as_ref()
-                                .is_some_and(|live| Rc::ptr_eq(live, &dismiss_failure))
+                                .is_some_and(|live| Rc::ptr_eq(&live.0, &dismiss_failure))
                             {
                                 view.read_dismissed = true;
                                 cx.notify();
@@ -213,7 +220,7 @@ impl McpSettingsView {
                 })
                 .action(move |_, _| {
                     let view = retry_view.clone();
-                    let failure = failure.clone();
+                    let failure = failure.0.clone();
                     crate::theme::toast_retry("mcp-read-retry").on_click(move |_, _, cx| {
                         view.update(cx, |view, cx| {
                             if view.active
@@ -223,7 +230,7 @@ impl McpSettingsView {
                                 && view
                                     .read_error
                                     .as_ref()
-                                    .is_some_and(|live| Rc::ptr_eq(live, &failure))
+                                    .is_some_and(|live| Rc::ptr_eq(&live.0, &failure))
                             {
                                 view.refresh(cx);
                             }

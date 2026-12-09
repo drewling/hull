@@ -8,10 +8,11 @@ description = "Local voice transcription and model install for Hull"
 
 [features]
 # The speech engine. Off for builds that only install the model, such as the CLI.
-transcribe = ["dep:sherpa-onnx"]
+transcribe = ["dep:sherpa-onnx", "dep:hound"]
 
 [dependencies]
 hull-core = { path = "../core" }
+hound = { version = "3.5.1", optional = true }
 bzip2.workspace = true
 futures-util.workspace = true
 reqwest.workspace = true

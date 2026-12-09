@@ -158,7 +158,7 @@ async fn failed_palette_lead_read_keeps_exact_draft_without_overwriting_new_inpu
                 .any(|item| item.value() == Some("newer input"))
         );
     });
-    window.simulate_keystrokes("cmd-a");
+    window.simulate_keystrokes("secondary-a");
     window.simulate_keystrokes("backspace");
     window
         .real_condition(
@@ -200,7 +200,7 @@ async fn failed_palette_lead_read_keeps_exact_draft_without_overwriting_new_inpu
         assert_eq!(shell.destination, AppDestination::ProjectHome);
         assert!(shell.pending_lead_command.is_none());
     });
-    window.simulate_keystrokes("cmd-a");
+    window.simulate_keystrokes("secondary-a");
     window.simulate_keystrokes("backspace");
     window
         .real_condition(&palette, "second draft remains reachable", |palette, cx| {
@@ -379,6 +379,11 @@ async fn project_mission_and_slice_rows_open_with_keyboard(test_cx: &mut gpui::T
 async fn sidebar_toggle_exposes_accessible_name_and_shortcut_tooltip(
     cx: &mut gpui::TestAppContext,
 ) {
+    let [collapse, expand] = if cfg!(windows) {
+        ["Collapse sidebar (Ctrl+\\)", "Expand sidebar (Ctrl+\\)"]
+    } else {
+        ["Collapse sidebar (⌘\\)", "Expand sidebar (⌘\\)"]
+    };
     cx.update(|cx| {
         crate::theme::init_test_app(cx);
         cx.set_global(KeymapState::default());
@@ -391,14 +396,14 @@ async fn sidebar_toggle_exposes_accessible_name_and_shortcut_tooltip(
         assert!(
             snapshots
                 .iter()
-                .any(|snapshot| snapshot.label() == Some("Collapse sidebar (⌘\\)"))
+                .any(|snapshot| snapshot.label() == Some(collapse))
         );
         assert_eq!(
             super::chrome::sidebar_toggle_tooltip(
                 "Collapse sidebar",
                 cx.try_global::<KeymapState>()
             ),
-            "Collapse sidebar (⌘\\)"
+            collapse
         );
     });
     let toggle = window.debug_bounds("sidebar-toggle").unwrap();
@@ -408,11 +413,11 @@ async fn sidebar_toggle_exposes_accessible_name_and_shortcut_tooltip(
         assert!(
             gpui_kit::base::test_support::snapshots(window)
                 .iter()
-                .any(|snapshot| snapshot.label() == Some("Expand sidebar (⌘\\)"))
+                .any(|snapshot| snapshot.label() == Some(expand))
         );
         assert_eq!(
             super::chrome::sidebar_toggle_tooltip("Expand sidebar", cx.try_global::<KeymapState>()),
-            "Expand sidebar (⌘\\)"
+            expand
         );
         assert!(shell.read(cx).sidebar_toggle_focus.is_focused(window));
     });

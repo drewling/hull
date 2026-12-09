@@ -294,12 +294,12 @@ fn seat_send_clears_only_after_completed_run_and_preserves_newer_draft(
             view.focus_composer(window, cx);
         });
     });
-    window.simulate_keystrokes("cmd-a");
+    window.simulate_keystrokes("secondary-a");
     window.simulate_input("changed draft");
     window.update(|_, cx| {
         assert_eq!(view.read(cx).editor.read(cx).value(), "changed draft");
     });
-    window.simulate_keystrokes("cmd-a");
+    window.simulate_keystrokes("secondary-a");
     window.simulate_input("original draft");
     window.update(|_, cx| {
         assert_eq!(view.read(cx).editor.read(cx).value(), "original draft");
@@ -1106,7 +1106,9 @@ async fn hull_chat_text_file_stays_draft_until_send_and_reaches_the_run(
         })
         .await;
 
-    let file_path = fixture.root.path().join("notes.rs");
+    let folder = fixture.root.path().join("Nested notes");
+    std::fs::create_dir(&folder).unwrap();
+    let file_path = folder.join("Café notes.rs");
     let file_content = "x".repeat(64 * 1024 + 1);
     let file_text = file_content.as_str();
     std::fs::write(&file_path, file_text).unwrap();
@@ -1128,11 +1130,16 @@ async fn hull_chat_text_file_stays_draft_until_send_and_reaches_the_run(
         );
     });
     window.simulate_keystrokes("enter");
+    window.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+    });
     let selected_path = file_path.clone();
     window.simulate_path_prompt_response(move |options| {
         assert!(options.files);
         assert!(!options.directories);
         assert!(!options.multiple);
+        #[cfg(windows)]
+        assert_eq!(options.prompt.as_deref(), Some("Attach"));
         Some(vec![selected_path])
     });
     window
@@ -1144,7 +1151,7 @@ async fn hull_chat_text_file_stays_draft_until_send_and_reaches_the_run(
     window.update(|_, cx| {
         let view = view.read(cx);
         let attachment = selected_attachment(view).expect("selected file");
-        assert_eq!(attachment.display_name, "notes.rs");
+        assert_eq!(attachment.display_name, "Café notes.rs");
         assert!(matches!(&attachment.contents, crate::runtime_data::AttachmentContent::File(bytes) if bytes == file_text.as_bytes()));
         assert_eq!(view.editor.read(cx).value(), "Review this file");
     });

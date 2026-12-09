@@ -212,7 +212,11 @@ impl SkillsView {
                     ActionVariant::Default,
                     ActionSize::Default,
                 )
-                .label("Reveal in Finder")
+                .label(if cfg!(target_os = "macos") {
+                    "Reveal in Finder"
+                } else {
+                    "Show in file manager"
+                })
                 .disabled(!reveal_enabled || self.busy)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if still_displayed(this)
@@ -249,10 +253,41 @@ fn skill_status_explanation(status: SkillDefinitionStatus) -> &'static str {
     }
 }
 
+fn display_skill_path(path: &std::path::Path) -> String {
+    #[cfg(windows)]
+    if let Some(display) = crate::components::friendly_windows_path(path) {
+        return discover::safe_text(&display);
+    }
+    discover::safe_path_text(path)
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn skill_path_displays_native_drive_and_share_names() {
+    use std::path::Path;
+
+    for (internal, display) in [
+        (
+            r"\\?\C:\Skills\review\SKILL.md",
+            r"C:\Skills\review\SKILL.md",
+        ),
+        (
+            r"\\?\UNC\files\team\review\SKILL.md",
+            r"\\files\team\review\SKILL.md",
+        ),
+        (
+            "\\\\?\\UNC\\fi\u{202e}les\\team\\review\\SKILL.md",
+            r"\\files\team\review\SKILL.md",
+        ),
+    ] {
+        assert_eq!(display_skill_path(Path::new(internal)), display);
+    }
+}
+
 fn detail_source_label(identity: &SkillDefinitionIdentity) -> (String, String) {
     match identity {
         SkillDefinitionIdentity::File { canonical_path, .. } => {
-            let full = discover::safe_path_text(canonical_path);
+            let full = display_skill_path(canonical_path);
             let tail = folders::display_folder_path(std::path::Path::new(&full), false);
             (format!("…/{tail}"), full)
         }

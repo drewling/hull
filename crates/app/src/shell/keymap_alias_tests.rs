@@ -8,9 +8,11 @@ async fn persisted_alias_conflict_uses_the_displayed_winner_in_the_shell(
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
+    let new_work = if cfg!(windows) { "ctrl-n" } else { "cmd-n" };
+    let inbox = if cfg!(windows) { "ctrl-i" } else { "cmd-i" };
     std::fs::write(
         root.path().join("keymap.json"),
-        r#"{"open_settings":"cmd-n","find_in_chat":"invalid--key"}"#,
+        serde_json::json!({"open_settings": new_work, "find_in_chat": "invalid--key"}).to_string(),
     )
     .unwrap();
     let shell_path = super::startup_tests::controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
@@ -32,7 +34,7 @@ async fn persisted_alias_conflict_uses_the_displayed_winner_in_the_shell(
         shell.read(cx).focus_handle.clone().focus(window, cx);
         window.draw(cx).clear(cx);
     });
-    window.simulate_keystrokes("cmd-n");
+    window.simulate_keystrokes(new_work);
     assert_eq!(
         window.update(|_, cx| shell.read(cx).destination),
         AppDestination::Settings,
@@ -45,7 +47,7 @@ async fn persisted_alias_conflict_uses_the_displayed_winner_in_the_shell(
         shell.read(cx).focus_handle.clone().focus(window, cx);
         window.draw(cx).clear(cx);
     });
-    window.simulate_keystrokes("cmd-n");
+    window.simulate_keystrokes(new_work);
     assert_eq!(
         window.update(|_, cx| shell.read(cx).destination),
         AppDestination::HullConversation,
@@ -55,7 +57,7 @@ async fn persisted_alias_conflict_uses_the_displayed_winner_in_the_shell(
         shell.read(cx).focus_handle.clone().focus(window, cx);
         window.draw(cx).clear(cx);
     });
-    window.simulate_keystrokes("cmd-i");
+    window.simulate_keystrokes(inbox);
     assert_eq!(
         window.update(|_, cx| shell.read(cx).destination),
         AppDestination::Inbox,

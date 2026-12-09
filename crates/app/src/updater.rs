@@ -63,13 +63,22 @@ fn running_host(cx: &App) -> Result<RuntimeHostData, String> {
 
 impl Updater {
     pub(crate) fn new(current: Option<&'static str>) -> Self {
-        Self {
+        #[cfg(all(windows, feature = "offscreen-capture"))]
+        let current = if windows_fixture_enabled() {
+            Some("v0.1.0-alpha.10")
+        } else {
+            current
+        };
+        let updater = Self {
             current,
             phase: Phase::Idle,
             error: None,
             update: None,
             task: None,
-        }
+        };
+        #[cfg(all(windows, feature = "offscreen-capture"))]
+        let updater = updater.with_about_reference();
+        updater
     }
 
     pub(crate) fn current(&self) -> Option<&'static str> {
@@ -86,6 +95,19 @@ impl Updater {
 
     pub(crate) fn update(&self) -> Option<&AvailableUpdate> {
         self.update.as_ref()
+    }
+
+    pub(crate) fn installs(&self, found: &AvailableUpdate) -> bool {
+        #[cfg(all(windows, feature = "offscreen-capture"))]
+        if self.uses_windows_fixture(found) || about_reference_phase().is_some() {
+            return true;
+        }
+        found.can_install_in_place()
+    }
+
+    #[cfg(all(windows, feature = "offscreen-capture"))]
+    fn uses_windows_fixture(&self, found: &AvailableUpdate) -> bool {
+        windows_fixture_enabled() && found.version == "v0.1.0-alpha.11"
     }
 
     fn set_phase(&mut self, phase: Phase, cx: &mut Context<Self>) {
@@ -111,6 +133,10 @@ impl Updater {
     }
 
     fn check(&mut self, at_launch: bool, cx: &mut Context<Self>) {
+        #[cfg(all(windows, feature = "offscreen-capture"))]
+        if about_reference_phase().is_some() {
+            return;
+        }
         let Some(current) = self.current else { return };
         if !matches!(self.phase, Phase::Idle | Phase::UpToDate | Phase::Failed) {
             return;
@@ -122,37 +148,57 @@ impl Updater {
         self.update = None;
         self.error = None;
         self.set_phase(Phase::Checking, cx);
+        #[cfg(all(windows, feature = "offscreen-capture"))]
+        if windows_fixture_enabled() {
+            self.apply_check_result(Ok(Some(update::windows_handoff_release())), at_launch, cx);
+            return;
+        }
         let check = host.executor().spawn(update::check_for_update(current));
         self.task = Some(cx.spawn(async move |this, cx| {
             let result = match check.await {
                 Ok(result) => result.map_err(|error| error.to_string()),
                 Err(error) => Err(error.to_string()),
             };
-            this.update(cx, |this, cx| match result {
-                Ok(None) => this.set_phase(Phase::UpToDate, cx),
-                Ok(Some(found)) => {
-                    if at_launch {
-                        cx.emit(UpdaterEvent::Available(found.version.clone()));
-                    }
-                    this.update = Some(found);
-                    this.set_phase(Phase::Available, cx);
-                }
-                Err(error) if at_launch => {
-                    tracing::warn!(%error, "launch update check failed");
-                    this.set_phase(Phase::Idle, cx);
-                }
-                Err(error) => this.fail(&error, cx),
+            this.update(cx, |this, cx| {
+                this.apply_check_result(result, at_launch, cx)
             })
             .ok();
         }));
     }
 
+    pub(crate) fn apply_check_result(
+        &mut self,
+        result: Result<Option<AvailableUpdate>, String>,
+        at_launch: bool,
+        cx: &mut Context<Self>,
+    ) {
+        match result {
+            Ok(None) => self.set_phase(Phase::UpToDate, cx),
+            Ok(Some(found)) => {
+                if at_launch {
+                    cx.emit(UpdaterEvent::Available(found.version.clone()));
+                }
+                self.update = Some(found);
+                self.set_phase(Phase::Available, cx);
+            }
+            Err(error) if at_launch => {
+                tracing::warn!(%error, "launch update check failed");
+                self.set_phase(Phase::Idle, cx);
+            }
+            Err(error) => self.fail(&error, cx),
+        }
+    }
+
     /// Downloads the found update, waits for active work to finish, installs and restarts.
     pub(crate) fn install(&mut self, cx: &mut Context<Self>) {
+        #[cfg(all(windows, feature = "offscreen-capture"))]
+        if about_reference_phase().is_some() {
+            return;
+        }
         let Some(found) = self.update.clone() else {
             return;
         };
-        if !matches!(self.phase, Phase::Available | Phase::Failed) {
+        if !self.installs(&found) || !matches!(self.phase, Phase::Available | Phase::Failed) {
             return;
         }
         let host = match running_host(cx) {
@@ -161,12 +207,111 @@ impl Updater {
         };
         self.error = None;
         self.set_phase(Phase::Downloading, cx);
+        #[cfg(all(windows, feature = "offscreen-capture"))]
+        if self.uses_windows_fixture(&found) {
+            self.task = Some(cx.spawn(async move |this, cx| {
+                if let Err(error) = install_windows_fixture(&this, host, cx).await {
+                    this.update(cx, |this, cx| this.fail(&error, cx)).ok();
+                }
+            }));
+            return;
+        }
         self.task = Some(cx.spawn(async move |this, cx| {
             if let Err(error) = install_and_restart(&this, host, found, cx).await {
                 this.update(cx, |this, cx| this.fail(&error, cx)).ok();
             }
         }));
     }
+}
+
+#[cfg(all(windows, feature = "offscreen-capture"))]
+pub(crate) fn about_reference_phase() -> Option<Phase> {
+    match std::env::var("HULL_ABOUT_DESIGN_FIXTURE").as_deref() {
+        Ok("available") => Some(Phase::Available),
+        Ok("failed") => Some(Phase::Failed),
+        _ => None,
+    }
+}
+
+#[cfg(all(windows, feature = "offscreen-capture"))]
+impl Updater {
+    fn with_about_reference(mut self) -> Self {
+        let Some(phase) = about_reference_phase() else {
+            return self;
+        };
+        let mut release = update::windows_update_fixture();
+        release.notes = concat!(
+            "- Faster project switching\n",
+            "- Fixes seat restore after a restart\n",
+            "- Open Reviewer from a handoff message\n",
+            "- Test MCP servers from Settings\n",
+            "- Edit instructions for every seat\n",
+            "- Clearer errors when a provider is offline\n",
+            "- Updates check once a day\n",
+            "- Fixes a crash when a folder is removed",
+        ).into();
+        release.resets_data = true;
+        self.current = Some("v0.1.0-alpha.5");
+        self.phase = phase;
+        self.error = (phase == Phase::Failed).then(|| update::UpdateError::Translocated.to_string());
+        self.update = Some(release);
+        self
+    }
+}
+
+#[cfg(all(windows, feature = "offscreen-capture"))]
+pub(crate) fn windows_fixture_enabled() -> bool {
+    std::env::var(update::windows_transaction::WINDOWS_UPDATE_FIXTURE_ENV).as_deref() == Ok("1")
+}
+
+#[cfg(all(windows, feature = "offscreen-capture"))]
+async fn install_windows_fixture(
+    this: &WeakEntity<Updater>,
+    host: RuntimeHostData,
+    cx: &mut AsyncApp,
+) -> Result<(), String> {
+    let data = host
+        .data_dir()
+        .ok_or_else(|| "Missing fixture data directory".to_owned())?
+        .to_owned();
+    let handoff = cx
+        .background_spawn(async move {
+            update::windows_transaction::FixtureHandoff::from_running_install(&data)?.prepare()
+        })
+        .await
+        .map_err(|error| error.to_string())?;
+    wait_for_active_work(this, &host, cx).await?;
+    this.update(cx, |this, cx| this.set_phase(Phase::Installing, cx))
+        .map_err(|error| error.to_string())?;
+    let runtime = host.runtime.clone();
+    host.executor()
+        .spawn(async move { runtime.shutdown(ShutdownMode::Drain).await })
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())?;
+    eprintln!("hull: Windows update old runtime drained");
+    handoff
+        .arm_after_drain()
+        .map_err(|error| error.to_string())?;
+    cx.update(|cx| cx.quit());
+    Ok(())
+}
+
+async fn wait_for_active_work(
+    this: &WeakEntity<Updater>,
+    host: &RuntimeHostData,
+    cx: &mut AsyncApp,
+) -> Result<(), String> {
+    let mut waiting = false;
+    while host.runtime.has_active_runs() {
+        if !waiting {
+            waiting = true;
+            this.update(cx, |this, cx| this.set_phase(Phase::WaitingForAgents, cx))
+                .map_err(|error| error.to_string())?;
+        }
+        cx.background_executor().timer(ACTIVE_WORK_POLL).await;
+    }
+    Ok(())
 }
 
 async fn install_and_restart(
@@ -182,15 +327,7 @@ async fn install_and_restart(
         .await
         .map_err(|error| error.to_string())?
         .map_err(|error| error.to_string())?;
-    let mut waiting = false;
-    while host.runtime.has_active_runs() {
-        if !waiting {
-            waiting = true;
-            this.update(cx, |this, cx| this.set_phase(Phase::WaitingForAgents, cx))
-                .map_err(|error| error.to_string())?;
-        }
-        cx.background_executor().timer(ACTIVE_WORK_POLL).await;
-    }
+    wait_for_active_work(this, &host, cx).await?;
     this.update(cx, |this, cx| this.set_phase(Phase::Installing, cx))
         .map_err(|error| error.to_string())?;
     // Arm the restart before closing admission. The bundle path remains stable across the atomic

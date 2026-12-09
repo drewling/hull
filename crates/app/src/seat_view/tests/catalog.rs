@@ -297,10 +297,15 @@ async fn late_catalog_response_does_not_replace_the_new_seat(test_cx: &mut gpui:
             "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
             body.len()
         ) {
-            assert!(matches!(
-                error.kind(),
-                std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::ConnectionReset
-            ));
+            assert!(
+                matches!(
+                    error.kind(),
+                    std::io::ErrorKind::BrokenPipe
+                        | std::io::ErrorKind::ConnectionReset
+                        | std::io::ErrorKind::ConnectionAborted
+                ),
+                "writing the canceled catalog response failed: {error:?}"
+            );
         }
     });
     let root = tempfile::tempdir().unwrap();

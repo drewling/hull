@@ -1,12 +1,19 @@
 use hull_core::ContentHash;
 use hull_mcp::{HttpHeaders, StdioServer};
 use serde::Deserialize;
-use std::{collections::BTreeMap, ffi::OsString, path::Path};
 #[cfg(target_os = "macos")]
-use std::{ffi::c_void, path::PathBuf};
+use std::ffi::c_void;
+use std::{
+    collections::BTreeMap,
+    ffi::OsString,
+    path::{Path, PathBuf},
+};
 use thiserror::Error;
 
 use crate::{McpServerFailure, McpServerRegistration};
+
+#[cfg(windows)]
+mod windows_perception;
 
 /// Safe errors for loading MCP server configuration.
 #[derive(Debug, Error)]
@@ -49,20 +56,112 @@ fn cua_driver() -> Option<PathBuf> {
     let driver = std::env::current_exe().ok()?.with_file_name("cua-driver");
     driver.is_file().then_some(driver)
 }
-#[cfg(not(target_os = "macos"))]
-fn cua_driver() -> Option<std::path::PathBuf> {
+#[cfg(windows)]
+fn cua_driver() -> Option<PathBuf> {
+    windows_cua_driver(&std::env::current_exe().ok()?)
+}
+
+#[cfg(windows)]
+fn windows_cua_driver(executable: &Path) -> Option<PathBuf> {
+    let directory = executable.parent()?.join("cua-driver");
+    let metadata = std::fs::symlink_metadata(&directory).ok()?;
+    if !crate::project_root::windows::reject_reparse(metadata)
+        .ok()?
+        .is_dir()
+    {
+        return None;
+    }
+    for name in [
+        "cua-driver.exe",
+        "cua-driver-uia.exe",
+        "cua-cursor-theme.exe",
+    ] {
+        let metadata = std::fs::symlink_metadata(directory.join(name)).ok()?;
+        if !crate::project_root::windows::reject_reparse(metadata)
+            .ok()?
+            .is_file()
+        {
+            return None;
+        }
+    }
+    Some(directory.join("cua-driver.exe"))
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+fn cua_driver() -> Option<PathBuf> {
     None
 }
 const CUA_BROWSER_TOOLS: [&str; 3] = ["browser_*", "get_browser_state", "page"];
+const CUA_LAUNCH_ARGS: [&str; 5] = [
+    "mcp",
+    "--embedded",
+    "--direct",
+    "--host-bundle-id",
+    "com.hull.desktop.app",
+];
+#[cfg(windows)]
+const CUA_BROWSER_ALIASES: &[(&str, &str)] = &[
+    ("list_windows", "browser_list_windows"),
+    ("start_session", "browser_start_session"),
+    ("end_session", "browser_end_session"),
+];
 
 /// The host MCP servers from `mcp.json`.
 pub(crate) fn host_mcp_servers(
     data_dir: &Path,
 ) -> std::io::Result<(Vec<McpServerRegistration>, Vec<McpServerFailure>)> {
-    let servers =
-        with_builtin_mcp_servers(crate::host_mcp_registry::read_host_mcp_registry(data_dir)?);
+    let servers = with_builtin_mcp_servers(
+        crate::host_mcp_registry::read_host_mcp_registry(data_dir)?,
+        data_dir,
+    );
+    host_mcp_servers_from_registry(data_dir, servers)
+}
+
+#[cfg(windows)]
+pub(crate) fn host_mcp_servers_pinned(
+    data_root: &std::fs::File,
+    data_dir: &Path,
+) -> std::io::Result<(Vec<McpServerRegistration>, Vec<McpServerFailure>)> {
+    let servers = with_builtin_mcp_servers(
+        crate::host_mcp_registry::read_host_mcp_registry_pinned(data_root)?,
+        data_dir,
+    );
+    host_mcp_servers_from_registry(data_dir, servers)
+}
+
+#[cfg(windows)]
+pub(crate) fn host_mcp_servers_pinned_for_startup(
+    data_root: &std::fs::File,
+    data_dir: &Path,
+) -> (Vec<McpServerRegistration>, Vec<McpServerFailure>) {
+    match host_mcp_servers_pinned(data_root, data_dir) {
+        Ok(loaded) => loaded,
+        Err(_) => {
+            tracing::warn!(
+                "MCP configuration could not be safely read; host MCP servers were not started"
+            );
+            (
+                // An unreadable registry could contain explicit opt-outs for the bundled tools.
+                Vec::new(),
+                vec![McpServerFailure {
+                    server: "mcp.json".into(),
+                    reason: "MCP configuration could not be safely read. Check its contents and owner-only permissions, then restart Hull".into(),
+                }],
+            )
+        }
+    }
+}
+
+fn host_mcp_servers_from_registry(
+    data_dir: &Path,
+    servers: BTreeMap<String, serde_json::Value>,
+) -> std::io::Result<(Vec<McpServerRegistration>, Vec<McpServerFailure>)> {
+    #[cfg(not(target_os = "macos"))]
+    let _ = data_dir;
     #[cfg(target_os = "macos")]
     start_cua_perception_setup(&servers, data_dir);
+    #[cfg(windows)]
+    windows_perception::start_setup(&servers);
     Ok(load_host_mcp_servers(servers))
 }
 
@@ -217,9 +316,30 @@ fn install_cua_perception(driver: &Path, data_dir: &Path) -> Result<(), String> 
 /// the Settings switch saves only `{"enabled": …}`, which keeps the built-in and its current
 /// driver path.
 pub(crate) fn with_builtin_mcp_servers(
-    mut servers: BTreeMap<String, serde_json::Value>,
+    servers: BTreeMap<String, serde_json::Value>,
+    data_dir: &Path,
 ) -> BTreeMap<String, serde_json::Value> {
-    let driver = cua_driver();
+    let driver = cua_driver().zip(std::env::home_dir());
+    builtin_mcp_servers(
+        servers,
+        driver
+            .as_ref()
+            .map(|(path, home)| (path.as_path(), home.as_path())),
+        data_dir,
+    )
+}
+
+fn builtin_mcp_servers(
+    mut servers: BTreeMap<String, serde_json::Value>,
+    driver: Option<(&Path, &Path)>,
+    data_dir: &Path,
+) -> BTreeMap<String, serde_json::Value> {
+    #[cfg(not(windows))]
+    let _ = data_dir;
+    #[cfg(windows)]
+    let data_dir = data_dir
+        .canonicalize()
+        .unwrap_or_else(|_| data_dir.to_path_buf());
     for (name, tools) in [
         (
             "computer-use",
@@ -232,17 +352,34 @@ pub(crate) fn with_builtin_mcp_servers(
             && (server.get("command").is_some() || server.get("url").is_some())
         {
             servers.insert(name.to_owned(), server.clone());
-        } else if let Some(driver) = &driver
-            && let Some(home) = std::env::home_dir()
-        {
+        } else if let Some((driver, home)) = driver {
             let enabled = saved.and_then(|server| server.get("enabled").cloned());
+            let environment = serde_json::json!({
+                "CUA_DRIVER_EMBEDDED": "1",
+                "CUA_DRIVER_RS_TELEMETRY_ENABLED": "0",
+            });
+            #[cfg(windows)]
+            let environment = {
+                let mut environment = environment;
+                // Bundled Cua creates isolated Chromium profiles under Local AppData.
+                // The general Windows MCP environment deliberately omits this variable.
+                let local_data = std::env::var_os("LOCALAPPDATA")
+                    .map(PathBuf::from)
+                    .filter(|path| path.is_absolute())
+                    .unwrap_or_else(|| home.join("AppData").join("Local"));
+                environment["LOCALAPPDATA"] = serde_json::json!(local_data);
+                environment["CUA_DRIVER_RS_UPDATE_CHECK"] = "0".into();
+                environment["CUA_DRIVER_RS_HOME"] =
+                    serde_json::json!(data_dir.join("cua-driver-state"));
+                environment
+            };
             servers.insert(
                 name.to_owned(),
                 serde_json::json!({
                     "command": driver,
-                    "args": ["mcp", "--embedded", "--direct", "--host-bundle-id", "com.hull.desktop.app"],
+                    "args": CUA_LAUNCH_ARGS,
                     "cwd": home,
-                    "env": {"CUA_DRIVER_EMBEDDED": "1", "CUA_DRIVER_RS_TELEMETRY_ENABLED": "0"},
+                    "env": environment,
                     "tools": tools,
                     "enabled": enabled.unwrap_or(true.into()),
                 }),
@@ -250,6 +387,69 @@ pub(crate) fn with_builtin_mcp_servers(
         }
     }
     servers
+}
+
+#[cfg(all(test, windows))]
+mod windows_cua_tests {
+    use super::*;
+
+    #[test]
+    fn bundled_windows_driver_picks_the_package_path_and_preserves_mcp_settings() {
+        let scratch = tempfile::tempdir().unwrap();
+        let executable = scratch.path().join("hull-app.exe");
+        assert!(windows_cua_driver(&executable).is_none());
+        let directory = scratch.path().join("cua-driver");
+        std::fs::create_dir(&directory).unwrap();
+        let driver = directory.join("cua-driver.exe");
+        std::fs::write(&driver, b"synthetic fixture path").unwrap();
+        assert!(windows_cua_driver(&executable).is_none());
+        for name in ["cua-driver-uia.exe", "cua-cursor-theme.exe"] {
+            std::fs::write(directory.join(name), b"synthetic helper path").unwrap();
+        }
+        let discovered = windows_cua_driver(&executable).unwrap();
+        assert_eq!(discovered, driver);
+        let entries = builtin_mcp_servers(
+            BTreeMap::from([("computer-use".into(), serde_json::json!({"enabled": false}))]),
+            Some((&discovered, scratch.path())),
+            scratch.path(),
+        );
+        assert_eq!(entries["computer-use"]["enabled"], false);
+        assert_eq!(entries["browser-use"]["enabled"], true);
+        assert_eq!(entries["browser-use"]["command"], serde_json::json!(driver));
+        assert_eq!(
+            entries["browser-use"]["env"]["CUA_DRIVER_RS_TELEMETRY_ENABLED"],
+            "0"
+        );
+        assert_eq!(
+            entries["browser-use"]["env"]["CUA_DRIVER_RS_UPDATE_CHECK"],
+            "0"
+        );
+        assert!(
+            Path::new(
+                entries["browser-use"]["env"]["LOCALAPPDATA"]
+                    .as_str()
+                    .unwrap()
+            )
+            .is_absolute()
+        );
+        assert_eq!(
+            entries["browser-use"]["tools"],
+            serde_json::json!(CUA_BROWSER_TOOLS)
+        );
+        assert_eq!(
+            entries["computer-use"]["tools"],
+            serde_json::json!(["!browser_*", "!get_browser_state", "!page"])
+        );
+        let custom = serde_json::json!({"url":"https://example.invalid", "type":"http"});
+        assert_eq!(
+            builtin_mcp_servers(
+                BTreeMap::from([("browser-use".into(), custom.clone())]),
+                Some((&discovered, scratch.path())),
+                scratch.path(),
+            )["browser-use"],
+            custom,
+        );
+    }
 }
 
 fn default_enabled() -> bool {
@@ -296,6 +496,20 @@ pub(crate) fn load_host_mcp_servers(
                     }
                     "http" if server.cwd.is_none() => parse_http_server(&name, &server, revision)?,
                     _ => return Err(HostMcpConfigError::Invalid),
+                };
+                #[cfg(windows)]
+                let registration = if name == "browser-use"
+                    && server.args == CUA_LAUNCH_ARGS
+                    && server.tools == CUA_BROWSER_TOOLS
+                    && server.command.as_deref().map(Path::new) == cua_driver().as_deref()
+                {
+                    let mut registration = registration;
+                    registration.tool_aliases = CUA_BROWSER_ALIASES;
+                    registration.alias_instructions =
+                        "For browser-use, use browser_list_windows with the PID from browser_prepare, then bind the exact window with get_browser_state. Use browser_start_session and browser_end_session for browser-use session lifecycle.";
+                    registration
+                } else {
+                    registration
                 };
                 Ok(Some(registration.with_tools(server.tools)))
             });

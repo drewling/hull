@@ -1,4 +1,4 @@
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use gpui::{
     App, AppContext as _, Context, Entity, IntoElement, Render, Subscription, TestAppContext,
@@ -180,6 +180,43 @@ fn discard_keeps_a_transcript_the_user_has_edited(test_cx: &mut TestAppContext) 
     assert_eq!(state(&harness, cx), VoiceControlState::DraftEdited);
     act(&harness, cx, Dictation::discard);
     assert_eq!(text(&harness, cx), "fix it properly");
+}
+
+#[gpui::test]
+fn recording_stops_at_its_deadline_without_microphone_frames(test_cx: &mut TestAppContext) {
+    let clock = test_cx.executor();
+    let (harness, cx) = harness(test_cx);
+    type_text(&harness, "ship the ", cx);
+    act(&harness, cx, |dictation, _, cx| dictation.begin(cx));
+    clock.advance_clock(Duration::from_secs(59));
+    assert_eq!(state(&harness, cx), VoiceControlState::Recording);
+    clock.advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert_eq!(text(&harness, cx), "ship the fix");
+    assert_eq!(state(&harness, cx), VoiceControlState::Draft);
+    assert!(!harness.read_with(cx, |harness, _| *harness.microphone.capturing.borrow()));
+    assert_eq!(
+        harness.read_with(cx, |harness, cx| {
+            harness.dictation.read(cx).notice().map(str::to_owned)
+        }),
+        Some("Stopped at 60 seconds. Dictate again to continue.".to_owned())
+    );
+}
+
+#[gpui::test]
+fn a_cancelled_recording_cannot_end_its_replacement(test_cx: &mut TestAppContext) {
+    let clock = test_cx.executor();
+    let (harness, cx) = harness(test_cx);
+    act(&harness, cx, |dictation, _, cx| dictation.begin(cx));
+    clock.advance_clock(Duration::from_secs(30));
+    act(&harness, cx, |dictation, _, cx| dictation.cancel(cx));
+    act(&harness, cx, |dictation, _, cx| dictation.begin(cx));
+    clock.advance_clock(Duration::from_secs(30));
+    cx.run_until_parked();
+    assert_eq!(state(&harness, cx), VoiceControlState::Recording);
+    clock.advance_clock(Duration::from_secs(30));
+    cx.run_until_parked();
+    assert_eq!(state(&harness, cx), VoiceControlState::Draft);
 }
 
 #[gpui::test]

@@ -181,8 +181,6 @@ CREATE TABLE tasks(
     title TEXT NOT NULL,
     accepted_at TEXT,
     owner TEXT,
-    -- The seat whose message created this task; its final answer goes back to it.
-    requester_seat TEXT,
     state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','completed','cancelled')),
     blocked_reason TEXT,
     mission_id TEXT,
@@ -210,6 +208,8 @@ CREATE TABLE tasks(
     cancellation_declared_at TEXT,
     cancellation_evidence_json TEXT,
     cancellation_evidence_index BLOB NOT NULL DEFAULT X'',
+    -- The seat whose message created this task; its final answer goes back to it.
+    requester_seat TEXT,
     FOREIGN KEY(project_id,mission_id) REFERENCES missions(project_id,id),
     FOREIGN KEY(project_id,mission_id,slice_id) REFERENCES slices(project_id,mission_id,id),
     CHECK((outcome IS NULL)=(done_condition IS NULL)),

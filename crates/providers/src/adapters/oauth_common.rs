@@ -21,6 +21,9 @@ pub type CredentialCommit = Arc<
 /// A redacted sign-in failure. Diagnostics stay in the source chain, never in the message.
 #[derive(Clone, Error)]
 pub enum OAuthError {
+    /// The platform has no protected backend for persistent provider credentials.
+    #[error("persistent provider credential storage is unavailable on this platform")]
+    UnsupportedPlatform,
     /// The OAuth endpoint explicitly rejected this request.
     #[error("sign-in failed")]
     Refused {

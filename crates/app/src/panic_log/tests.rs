@@ -1,10 +1,9 @@
 use super::{
-    LOG_FILE, PANIC_BACKTRACE_BYTE_LIMIT, PANIC_LOG_FILE_BYTE_LIMIT, PANIC_RECORD_BYTE_LIMIT,
-    ROTATED_LOG_FILE, append_bounded_record, bounded_format, panic_record,
+    LOG_FILE, PANIC_BACKTRACE_BYTE_LIMIT, PANIC_RECORD_BYTE_LIMIT, bounded_format, panic_record,
 };
 
 #[cfg(unix)]
-use super::open_private_log;
+use super::{PANIC_LOG_FILE_BYTE_LIMIT, ROTATED_LOG_FILE, append_bounded_record, open_private_log};
 
 #[cfg(unix)]
 use std::{

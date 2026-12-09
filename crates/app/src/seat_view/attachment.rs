@@ -16,6 +16,7 @@ pub(super) enum AttachmentError {
     ImageTooLarge,
     FileTooLarge,
     ReadFailed,
+    PickerFailed,
 }
 
 impl AttachmentError {
@@ -24,6 +25,7 @@ impl AttachmentError {
             Self::ImageTooLarge => "Image exceeds 5 MiB.",
             Self::FileTooLarge => "File exceeds 5 MiB.",
             Self::ReadFailed => "Couldn’t read file. Try again.",
+            Self::PickerFailed => "Couldn’t open the attachment picker. Try again.",
         }
     }
 }
@@ -107,7 +109,15 @@ impl SeatView {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Files up to 5 MiB.".into()),
+            // The Windows chooser uses this string for its confirmation button.
+            prompt: Some(
+                if cfg!(windows) {
+                    "Attach"
+                } else {
+                    "Files up to 5 MiB."
+                }
+                .into(),
+            ),
         };
         #[cfg(feature = "offscreen-capture")]
         let capture_path = self
@@ -142,12 +152,18 @@ impl SeatView {
             };
             #[cfg(not(feature = "offscreen-capture"))]
             let response = response.await;
-            let path = match response {
-                Ok(Ok(Some(paths))) => paths.into_iter().next(),
-                // A failed or cancelled picker leaves the existing draft untouched.
-                Ok(Ok(None)) | Ok(Err(_)) | Err(_) => None,
+            let result = match response {
+                Ok(Ok(paths)) => match paths.and_then(|paths| paths.into_iter().next()) {
+                    Some(path) => Some(
+                        background
+                            .spawn(async move { read_attachment(&path) })
+                            .await,
+                    ),
+                    None => None,
+                },
+                Ok(Err(_)) | Err(_) => Some(Err(AttachmentError::PickerFailed)),
             };
-            let Some(path) = path else {
+            let Some(result) = result else {
                 // Cancellation leaves the selected file and text draft untouched.
                 this.update(cx, |view, cx| {
                     if view.target == target {
@@ -158,9 +174,6 @@ impl SeatView {
                 .ok();
                 return;
             };
-            let result = background
-                .spawn(async move { read_attachment(&path) })
-                .await;
             // The view may have been retargeted or released while the file was read.
             cx.update_window(window_handle, |_, window, cx| {
                 this.update(cx, |view, cx| {

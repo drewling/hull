@@ -18,9 +18,109 @@ fn release(tag: &str, prerelease: bool) -> Release {
 }
 
 fn selected(current: &str, releases: Vec<Release>) -> Option<String> {
-    select_update(current, releases)
+    select_update(current, releases, UpdatePlatform::MacArm64)
         .unwrap()
         .map(|update| update.version)
+}
+
+fn windows_release(tag: &str, prerelease: bool) -> Release {
+    let mut release = release(tag, prerelease);
+    let name = UpdatePlatform::WindowsX64.archive_name(tag);
+    release.assets[0].browser_download_url = format!("{DOWNLOAD_PREFIX}{tag}/{name}");
+    release.assets[0].name = name;
+    release
+}
+
+#[test]
+fn windows_chooses_only_the_matching_release_archive_and_checksum() {
+    let unrelated = release("v0.2.0", false);
+    let mut wrong_tag_asset = windows_release("v0.1.1", false);
+    wrong_tag_asset.assets[0].browser_download_url =
+        format!("{DOWNLOAD_PREFIX}v0.1.0/{}", wrong_tag_asset.assets[0].name);
+    let mut duplicate = windows_release("v0.1.2", false);
+    duplicate.assets.push(ReleaseAsset {
+        name: "SHA256SUMS.txt".into(),
+        browser_download_url: format!("{DOWNLOAD_PREFIX}v0.1.2/SHA256SUMS.txt"),
+    });
+    let releases = vec![
+        unrelated,
+        wrong_tag_asset,
+        duplicate,
+        windows_release("v0.1.3-alpha.1", true),
+        windows_release("v0.1.0", false),
+    ];
+    let update = select_update("v0.0.9", releases, UpdatePlatform::WindowsX64)
+        .unwrap()
+        .unwrap();
+    assert_eq!(update.version, "v0.1.0");
+    assert!(!update.can_install_in_place());
+    assert_eq!(update.release_page(), format!("{TAG_PREFIX}v0.1.0"));
+}
+
+#[test]
+fn release_tags_cannot_change_the_archive_path() {
+    for tag in [
+        "v0.1.0-alpha/next",
+        "v0.1.0-alpha%2Fnext",
+        "v0.1.0-alpha?next",
+    ] {
+        assert!(Version::parse(tag).is_none(), "{tag}");
+    }
+}
+
+#[tokio::test]
+async fn windows_release_list_accepts_a_matching_asset_and_reports_invalid_responses() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    async fn check(body: String) -> Result<Option<AvailableUpdate>, UpdateError> {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}/releases", listener.local_addr().unwrap());
+        let fixture =
+            tokio::spawn(async move {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                while !request.ends_with(b"\r\n\r\n") {
+                    request.push(stream.read_u8().await.unwrap());
+                    assert!(request.len() < 4096);
+                }
+                assert!(request.starts_with(b"GET /releases HTTP/1.1\r\n"));
+                stream
+                .write_all(format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                ).as_bytes())
+                .await
+                .unwrap();
+            });
+        let result = check_release_list(
+            &client().unwrap(),
+            &endpoint,
+            "v0.1.0-alpha.5",
+            UpdatePlatform::WindowsX64,
+        )
+        .await;
+        fixture.await.unwrap();
+        result
+    }
+
+    let tag = "v0.1.0-alpha.6";
+    let name = UpdatePlatform::WindowsX64.archive_name(tag);
+    let update = check(serde_json::json!([{
+        "tag_name": tag,
+        "draft": false,
+        "prerelease": true,
+        "body": "- Windows fixture",
+        "assets": [
+            {"name": name, "browser_download_url": format!("{DOWNLOAD_PREFIX}{tag}/{name}")},
+            {"name": "SHA256SUMS.txt", "browser_download_url": format!("{DOWNLOAD_PREFIX}{tag}/SHA256SUMS.txt")}
+        ]
+    }]).to_string()).await.unwrap().unwrap();
+    assert_eq!(update.version, tag);
+    assert_eq!(update.notes, "- Windows fixture");
+    assert!(matches!(
+        check("invalid JSON".to_owned()).await,
+        Err(UpdateError::Response("the release list is not valid"))
+    ));
 }
 
 #[test]
@@ -65,7 +165,7 @@ fn equal_older_draft_and_incomplete_releases_are_not_updates() {
 #[test]
 fn a_current_version_that_is_not_a_tag_is_an_error() {
     assert!(matches!(
-        select_update("dev", Vec::new()),
+        select_update("dev", Vec::new(), UpdatePlatform::MacArm64),
         Err(UpdateError::InvalidVersion { .. })
     ));
 }
@@ -125,6 +225,7 @@ async fn checksum_mismatch_stops_before_unpacking() {
 }
 
 #[tokio::test]
+#[cfg(target_os = "macos")]
 async fn unsigned_update_with_a_matching_checksum_is_rejected() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path().join("src/Hull.app/Contents");
@@ -147,6 +248,7 @@ async fn unsigned_update_with_a_matching_checksum_is_rejected() {
 }
 
 #[test]
+#[cfg(target_os = "macos")]
 fn swap_exchanges_the_bundle_with_the_verified_update() {
     let dir = tempfile::tempdir().unwrap();
     let bundle = dir.path().join("Hull.app");
@@ -173,11 +275,38 @@ fn failed_swap_leaves_the_original_bundle_in_place() {
     std::fs::create_dir_all(&bundle).unwrap();
     std::fs::write(bundle.join("version"), "old").unwrap();
     let result = swap_bundle(&bundle, &dir.path().join("missing/Hull.app"));
+    #[cfg(target_os = "macos")]
     assert!(matches!(result, Err(UpdateError::Io { .. })));
+    #[cfg(not(target_os = "macos"))]
+    assert!(matches!(result, Err(UpdateError::UnsupportedPlatform)));
     assert_eq!(
         std::fs::read_to_string(bundle.join("version")).unwrap(),
         "old"
     );
+}
+
+#[tokio::test]
+async fn a_windows_release_cannot_enter_the_macos_bundle_installer() {
+    let update = select_update(
+        "v0.1.0-alpha.5",
+        vec![windows_release("v0.1.0-alpha.6", true)],
+        UpdatePlatform::WindowsX64,
+    )
+    .unwrap()
+    .unwrap();
+    assert!(matches!(
+        download_update(&update).await,
+        Err(UpdateError::UnsupportedPlatform)
+    ));
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn unsupported_host_refuses_the_bundle_relaunch() {
+    assert!(matches!(
+        relaunch_after_exit(Path::new("Hull.app")),
+        Err(UpdateError::UnsupportedPlatform)
+    ));
 }
 
 #[test]

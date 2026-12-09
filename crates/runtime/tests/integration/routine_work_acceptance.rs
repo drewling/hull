@@ -167,23 +167,45 @@ async fn scheduler_keeps_project_wake_pending_until_context_is_restored()
     .await?;
 
     let unavailable_root = fixture.directory.path().join("project-moved");
-    fs::rename(&fixture.project_root, &unavailable_root)?;
-    assert!(
-        fixture
-            .runtime
-            .register_host_project_context(&fixture.data_dir, fixture.project)
-            .await
-            .is_err()
-    );
-    assert_wake_stays_pending(
-        &fixture.runtime,
-        fixture.project,
-        fixture.wake,
-        fixture.attempts,
-    )
-    .await?;
+    #[cfg(unix)]
+    {
+        fs::rename(&fixture.project_root, &unavailable_root)?;
+        assert!(
+            fixture
+                .runtime
+                .register_host_project_context(&fixture.data_dir, fixture.project)
+                .await
+                .is_err()
+        );
+        assert_wake_stays_pending(
+            &fixture.runtime,
+            fixture.project,
+            fixture.wake,
+            fixture.attempts,
+        )
+        .await?;
 
-    fs::rename(&unavailable_root, &fixture.project_root)?;
+        fs::rename(&unavailable_root, &fixture.project_root)?;
+    }
+    #[cfg(windows)]
+    {
+        let error = fs::rename(&fixture.project_root, &unavailable_root).unwrap_err();
+        assert_eq!(
+            error.raw_os_error(),
+            Some(32),
+            "the project folder is pinned"
+        );
+        assert!(fixture.project_root.is_dir());
+        assert!(!unavailable_root.exists());
+        assert_wake_stays_pending(
+            &fixture.runtime,
+            fixture.project,
+            fixture.wake,
+            fixture.attempts,
+        )
+        .await?;
+    }
+
     fixture
         .runtime
         .register_host_project_context(&fixture.data_dir, fixture.project)

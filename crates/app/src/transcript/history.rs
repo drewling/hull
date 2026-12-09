@@ -18,7 +18,7 @@ impl TranscriptView {
         self.load_task = Some(cx.spawn(async move |this, cx| {
             let result = data.load_seat_transcript_runs(target).await;
             #[cfg(test)]
-            super::tests::wait_descriptor_read((target.project, target.seat)).await;
+            super::tests::wait_descriptor_read(&data, target).await;
             // The view or window may already be closed.
             this.update(cx, |this, cx| {
                 if this.target != target {
@@ -677,7 +677,9 @@ impl TranscriptView {
             .blocks
             .into_iter()
             .filter(|block| {
-                (block.message.role() != Role::System || block.message.covered_up_to().is_some())
+                (block.message.role() != Role::System
+                    || block.message.covered_up_to().is_some()
+                    || block.message.display_text().is_some())
                     // A committed copy can repeat the task prompt; keep its existing row and key.
                     && !loaded.metadata.user_messages.iter().any(|prompt| prompt.id() == block.message.id())
             })

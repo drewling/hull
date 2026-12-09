@@ -1,18 +1,28 @@
-use crate::components::{ActionSize, ActionVariant, action_button, scroll_region_y};
+use crate::components::{ActionSize, ActionVariant, action_button, scroll_region_y_with};
 use crate::theme::ActiveHullTheme as _;
 use crate::transcript::without_control_and_bidi;
 use crate::updater::{Phase, Updater, UpdaterGlobal, display_version};
 use std::sync::Arc;
 
-use crate::theme::{META_SIZE, TITLE_SIZE, spacing};
+use crate::theme::{BODY_LINE_HEIGHT, CONTROL_HEIGHT_SM, META_SIZE, TITLE_SIZE, spacing};
 use gpui::{
     Context, Entity, FontWeight, Image, ImageFormat, IntoElement, Render, ScrollHandle,
     SharedString, Window, div, img, prelude::*, px,
 };
 use gpui_component::Disableable as _;
+#[cfg(all(windows, feature = "offscreen-capture"))]
+use gpui_component::ElementExt as _;
 
 const NOTES_MAX_HEIGHT: f32 = 112.0;
 const UPDATE_COLUMN_WIDTH: f32 = 340.0;
+const ABOUT_META_LINE_HEIGHT: f32 = 15.0;
+const ABOUT_TITLE_LINE_HEIGHT: f32 = 27.0;
+const NOTES_LINE_HEIGHT: f32 = 17.0;
+
+#[cfg(windows)]
+const BUNDLED_CLI_NAME: &str = "hull.exe";
+#[cfg(not(windows))]
+const BUNDLED_CLI_NAME: &str = "hull";
 
 pub(crate) struct AboutWindow {
     icon: Arc<Image>,
@@ -39,8 +49,12 @@ impl AboutWindow {
         }
     }
 
-    /// Links the `hull` command bundled next to this app into `~/.local/bin`.
+    /// Installs the command bundled next to this app into the user's command directory.
     pub(crate) fn install_cli(&mut self, cx: &mut Context<Self>) {
+        #[cfg(all(windows, feature = "offscreen-capture"))]
+        if crate::updater::about_reference_phase().is_some() {
+            return;
+        }
         let Some(host) = cx.try_global::<crate::shell::RuntimeHostGlobal>() else {
             self.cli_install = Some(Err("Hull is still starting.".into()));
             cx.notify();
@@ -48,7 +62,7 @@ impl AboutWindow {
         };
         let bundled = std::env::current_exe()
             .ok()
-            .and_then(|app| Some(app.parent()?.join("hull")))
+            .and_then(|app| Some(app.parent()?.join(BUNDLED_CLI_NAME)))
             .unwrap_or_default();
         let install = host
             .0
@@ -59,10 +73,16 @@ impl AboutWindow {
         self.cli_task = Some(cx.spawn(async move |this, cx| {
             let result = match install.await {
                 Ok(Ok(installed)) if installed.on_path => {
-                    Ok("Installed at ~/.local/bin/hull".into())
+                    Ok(format!("Installed at {}.", installed.path.display()).into())
                 }
-                Ok(Ok(_)) => {
-                    Ok("Installed at ~/.local/bin/hull. Add ~/.local/bin to your PATH.".into())
+                Ok(Ok(installed)) => {
+                    let directory = installed.path.parent().unwrap_or(&installed.path);
+                    Ok(format!(
+                        "Installed at {}. Add {} to your PATH.",
+                        installed.path.display(),
+                        directory.display()
+                    )
+                    .into())
                 }
                 Ok(Err(error)) => Err(format!("Couldn’t install: {error}").into()),
                 Err(error) => Err(format!("Couldn’t install: {error}").into()),
@@ -99,11 +119,13 @@ impl AboutWindow {
                     .child(
                         div()
                             .text_size(px(META_SIZE))
+                            .line_height(px(ABOUT_META_LINE_HEIGHT))
                             .text_color(theme.text_muted)
                             .child("Command line"),
                     )
                     .child(
                         action_button("install-cli", ActionVariant::Default, ActionSize::Default)
+                            .h(px(CONTROL_HEIGHT_SM))
                             .label(if self.cli_task.is_some() {
                                 "Installing…"
                             } else {
@@ -128,8 +150,12 @@ impl AboutWindow {
         let phase = updater.phase();
         let found = updater.update();
         let error = updater.error().filter(|_| phase == Phase::Failed);
+        let manual_release = found.filter(|release| !updater.installs(release));
         let status: Option<(String, gpui::Rgba)> = match (phase, found) {
             (Phase::Checking, _) => Some(("Checking for updates…".into(), theme.text)),
+            (Phase::UpToDate, _) if cfg!(windows) => {
+                Some(("No newer Windows release was found.".into(), theme.text))
+            }
             (Phase::UpToDate, _) => Some(("Hull is up to date.".into(), theme.text)),
             (Phase::Failed, None) => {
                 Some(("Couldn’t check for updates.".into(), theme.status_error))
@@ -150,23 +176,30 @@ impl AboutWindow {
         let (label, enabled) = match phase {
             Phase::Idle | Phase::UpToDate => ("Check for updates", true),
             Phase::Checking => ("Check for updates", false),
+            Phase::Available if manual_release.is_some() => ("Open Windows release", true),
             Phase::Available => ("Update and restart", true),
             Phase::Downloading => ("Downloading…", false),
             Phase::WaitingForAgents => ("Waiting for agents to finish…", false),
             Phase::Installing => ("Restarting…", false),
             Phase::Failed => ("Try again", true),
         };
-        let updater = self.updater.clone();
+        let updater_entity = self.updater.clone();
         let variant = if phase == Phase::Available {
             ActionVariant::Primary
         } else {
             ActionVariant::Default
         };
+        let release_page = manual_release.map(|release| release.release_page().to_owned());
         let button = action_button("update-action", variant, ActionSize::Default)
+            .h(px(CONTROL_HEIGHT_SM))
             .label(label)
             .disabled(!enabled)
             .on_click(move |_, _, cx| {
-                updater.update(cx, |updater, cx| {
+                if let Some(page) = &release_page {
+                    cx.open_url(page);
+                    return;
+                }
+                updater_entity.update(cx, |updater, cx| {
                     if updater.update().is_some() {
                         updater.install(cx);
                     } else {
@@ -174,17 +207,33 @@ impl AboutWindow {
                     }
                 });
             });
+        #[cfg(all(windows, feature = "offscreen-capture"))]
+        let button = if crate::updater::windows_fixture_enabled()
+            || crate::updater::about_reference_phase().is_some()
+        {
+            div()
+                .child(button)
+                .on_prepaint(move |bounds, _, _| {
+                    let x: f32 = (bounds.left() + bounds.size.width / 2.).into();
+                    let y: f32 = (bounds.top() + bounds.size.height / 2.).into();
+                    eprintln!("hull: About fixture action {phase:?} {x:.0} {y:.0}");
+                })
+                .into_any_element()
+        } else {
+            button.into_any_element()
+        };
         div()
             .debug_selector(|| "about-updates".into())
             .w(px(UPDATE_COLUMN_WIDTH))
             .flex()
             .flex_col()
             .items_center()
-            .gap(px(spacing::SM))
-            .mt(px(spacing::SM))
+            .gap(px(spacing::COMPACT))
+            .mt(px(spacing::MD))
             .children(status.map(|(text, color)| {
                 div()
                     .text_size(px(crate::theme::BODY_SIZE))
+                    .line_height(px(BODY_LINE_HEIGHT))
                     .text_color(color)
                     .child(text)
             }))
@@ -192,6 +241,7 @@ impl AboutWindow {
                 div()
                     .w_full()
                     .text_size(px(META_SIZE))
+                    .line_height(px(ABOUT_META_LINE_HEIGHT))
                     .text_color(theme.text_muted)
                     .text_center()
                     .child(reason.to_owned())
@@ -201,31 +251,57 @@ impl AboutWindow {
                 let notes = div()
                     .w_full()
                     .max_h(px(NOTES_MAX_HEIGHT))
-                    .p(px(spacing::XS))
+                    .p(px(spacing::SM))
+                    .pr(px(spacing::LG))
                     .flex()
                     .flex_col()
                     .text_size(px(META_SIZE))
+                    .line_height(px(NOTES_LINE_HEIGHT))
                     .text_color(theme.text_muted)
-                    .children(lines.into_iter().map(|line| div().child(line)));
+                    .children(lines.into_iter().map(|line| {
+                        div()
+                            .flex()
+                            .gap(px(spacing::SM))
+                            .child("•")
+                            .child(div().child(line))
+                    }));
                 div()
                     .w_full()
                     .flex()
                     .flex_col()
                     .items_center()
-                    .gap(px(spacing::SM))
+                    .gap(px(spacing::COMPACT))
                     .child(
                         crate::components::outlined_surface(div(), theme)
                             .w_full()
-                            .rounded(px(crate::theme::CONTROL_RADIUS))
-                            .child(scroll_region_y("update-notes", &self.notes_scroll, notes)),
+                            .bg(theme.surface)
+                            .child(scroll_region_y_with(
+                                "update-notes",
+                                &self.notes_scroll,
+                                notes,
+                                |bar| {
+                                    bar.mode(gpui_component::scroll::ScrollbarMode::Always)
+                                        .styles(|styles| {
+                                            styles.thumb(|thumb| {
+                                                thumb.width(px(3.)).inset(px(8.)).bg(theme.border_strong)
+                                            })
+                                        })
+                                },
+                            )),
                     )
                     .children(found.resets_data.then(|| {
                         div()
+                            .w_full()
                             .text_size(px(META_SIZE))
+                            .line_height(px(ABOUT_META_LINE_HEIGHT))
                             .text_color(theme.text_muted)
                             .text_center()
                             .child(
-                                "This update starts with fresh data. Hull keeps your current data as a backup.",
+                                if updater.installs(found) {
+                                    "This update starts with fresh data. Hull keeps your current data as a backup."
+                                } else {
+                                    "This release changes how Hull stores data. Review the release notes before updating."
+                                },
                             )
                     }))
             }))
@@ -245,7 +321,7 @@ fn plain_notes(notes: &str) -> Vec<SharedString> {
                 .strip_prefix("- ")
                 .or_else(|| line.strip_prefix("* "))?;
             let item = item.trim().replace("**", "");
-            (!item.is_empty()).then(|| SharedString::from(format!("• {item}")))
+            (!item.is_empty()).then(|| SharedString::from(item))
         })
         .collect()
 }
@@ -265,6 +341,7 @@ impl Render for AboutWindow {
             .child(
                 div()
                     .text_size(px(TITLE_SIZE + 7.0))
+                    .line_height(px(ABOUT_TITLE_LINE_HEIGHT))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(cx.hull_theme().text)
                     .child("Hull"),
@@ -272,12 +349,14 @@ impl Render for AboutWindow {
             .child(
                 div()
                     .text_size(px(META_SIZE))
+                    .line_height(px(ABOUT_META_LINE_HEIGHT))
                     .text_color(cx.hull_theme().text_muted)
                     .child("Coordinate AI agent teams in one native workspace."),
             )
             .child(
                 div()
                     .text_size(px(META_SIZE))
+                    .line_height(px(ABOUT_META_LINE_HEIGHT))
                     .text_color(cx.hull_theme().text_faint)
                     .child(format!(
                         "Version {}",
@@ -297,7 +376,7 @@ mod tests {
     #[test]
     fn notes_keep_only_the_change_list_without_hidden_characters() {
         let notes = "Signed, not notarized: read [Using Hull](https://x).\n\n### Fixed\n\n- Faster\u{202e} start\n* **Bold** fix\n\n> [!IMPORTANT]\n> Data resets.\n\n**All changes:** https://x";
-        assert_eq!(plain_notes(notes), ["• Faster start", "• Bold fix"]);
+        assert_eq!(plain_notes(notes), ["Faster start", "Bold fix"]);
     }
 
     fn open_about(release: Option<&'static str>, cx: &mut TestAppContext) -> VisualTestContext {
@@ -313,6 +392,40 @@ mod tests {
         let window = VisualTestContext::from_window(window.into(), cx);
         window.run_until_parked();
         window
+    }
+
+    #[cfg(windows)]
+    #[gpui::test]
+    fn windows_about_offers_release_download_and_retry(cx: &mut TestAppContext) {
+        let mut window = open_about(Some("v0.1.0-alpha.5"), cx);
+        let set_result = |window: &mut VisualTestContext, result| {
+            window.update(|window, cx| {
+                let updater = cx.global::<UpdaterGlobal>().0.clone();
+                updater.update(cx, |updater, cx| {
+                    updater.apply_check_result(result, false, cx)
+                });
+                window.draw(cx).clear(cx);
+            });
+        };
+        let has_action = |window: &mut VisualTestContext, expected| {
+            window.update(|window, _| {
+                gpui_kit::base::test_support::snapshots(window)
+                    .iter()
+                    .any(|item| item.label() == Some(expected))
+            })
+        };
+
+        set_result(
+            &mut window,
+            Ok(Some(hull_runtime::update::windows_update_fixture())),
+        );
+        assert!(has_action(&mut window, "Open Windows release"));
+        assert!(!has_action(&mut window, "Update and restart"));
+
+        let mut window = open_about(Some("v0.1.0-alpha.5"), cx);
+        set_result(&mut window, Err("The fixture release check failed.".into()));
+        assert!(has_action(&mut window, "Try again"));
+        assert!(!has_action(&mut window, "Open Windows release"));
     }
 
     #[gpui::test]

@@ -195,6 +195,10 @@ pub enum RuntimeError {
     McpRefreshUnavailable,
     #[error("MCP settings changed. Refresh the list and review your changes.")]
     McpRegistryChanged,
+    #[error(
+        "MCP configuration could not be safely read. Check its contents and owner-only permissions, then restart Hull."
+    )]
+    McpRegistryUnavailable,
     #[error("MCP invocation was rejected before dispatch")]
     McpCallRejected,
     #[error("provider requested a tool that is not registered")]
