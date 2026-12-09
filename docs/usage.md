@@ -65,6 +65,6 @@ App and CLI share data. With Hull open, status, seat, work, inbox and project co
 - `hull -p PROMPT` runs and saves a prompt; `-v` shows tools and `--output-format stream-json` streams JSON. `hull run` starts the headless runtime; Ctrl-C stops it, or use `--idle-after-seconds N`.
 - `hull status`, `hull seats`, `hull projects` list state; add `--json`. Seat projection fields use `{"Ok": value}` or `{"Err": "unknown"|"unavailable"|"unsupported"}`.
 - `hull seat SEAT_ID transcript` reads one page; pass `next_cursor` to `--cursor`. `hull seat SEAT_ID send TEXT [--route ID] [--effort LEVEL] [--max-output-tokens N]` sends.
-- `hull work create [--seat ID] [--project ID] PROMPT`, `hull work list [--project ID] [--after TASK_ID]`, `hull work status TASK_ID`, `hull work accept TASK_ID` manage work; list is paged.
+- `hull work create [--seat ID] [--project ID] PROMPT`, `hull work list [--project ID] [--after TASK_ID]`, `hull work status TASK_ID`, `hull work accept TASK_ID` manage work; list is paged. `hull work wait TASK_ID` blocks until the work completes and prints it (with `--json`, including `result`); it exits nonzero with the reason if the work is cancelled, blocked or its run fails, and Ctrl-C only stops waiting.
 - `hull inbox` lists decisions; `hull inbox answer DECISION OPTION [RESPONSE]` answers.
 - **Settings > Voice** or `hull voice install` downloads the Parakeet v3 int8 dictation model (CC BY 4.0); it is never installed automatically.

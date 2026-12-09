@@ -86,3 +86,58 @@ async fn commands_run_in_the_open_app_and_fall_back_when_it_is_closed() {
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
+
+#[tokio::test]
+async fn a_request_finishes_after_its_client_disconnects() {
+    let directory = tempfile::tempdir().unwrap();
+    let data_dir = directory.path().to_path_buf();
+    let (runtime, project) = open_runtime(&data_dir).await.unwrap();
+    let seat = SeatId::new();
+    runtime
+        .create_seat(project, seat, "Builder".into(), "implementer".into())
+        .await
+        .unwrap();
+    let contexts = Arc::new(ProjectRuntimeContexts::new(
+        Some(data_dir.clone()),
+        None,
+        runtime.clone(),
+        HostProviderRouteSettings::default(),
+    ));
+    let stop = CancellationToken::new();
+    let server = tokio::spawn(serve_cli(
+        runtime.clone(),
+        contexts,
+        data_dir.clone(),
+        stop.clone(),
+    ));
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !socket_path(&data_dir).exists() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+
+    let mut stream = UnixStream::connect(socket_path(&data_dir)).await.unwrap();
+    let mut request = serde_json::to_vec(&Request {
+        args: words(&["seat", &seat.to_string(), "turn-limit", "9"]),
+        cwd: data_dir.clone(),
+    })
+    .unwrap();
+    request.push(b'\n');
+    stream.write_all(&request).await.unwrap();
+    drop(stream);
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while runtime.seat_turn_limit(seat).await.unwrap()
+            != Some(hull_core::SeatTurnLimit::Limited(9))
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the request still ran");
+
+    stop.cancel();
+    server.await.unwrap().unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
