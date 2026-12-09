@@ -22,3 +22,7 @@ database schema backs up the old database and opens a fresh one.
 The release manifest is signed. Windows may still show a warning based on the
 executable signature or reputation. Verify the ZIP against the release's
 `SHA256SUMS.txt`. The `SHA256SUMS.txt` inside the ZIP covers its executables.
+
+The macOS **Send to Hull** action in the system Services menu is Mac-only.
+Windows does not register that system action or open its Quick Entry composer;
+start a chat or add a project from the Hull window instead.
