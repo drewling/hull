@@ -1,6 +1,14 @@
 use super::{PathBuf, ProjectId, ToolRegistration, schema};
 
-mod task_result_cursor_schema;
+/// The signed token from the previous page, passed back unchanged.
+fn task_result_cursor_schema() -> serde_json::Value {
+    serde_json::json!({
+        "type": "string",
+        "minLength": 1,
+        "description": "The next_cursor from the preceding task result page, unchanged."
+    })
+}
+
 pub(super) mod work_outcome;
 
 pub(super) fn seat_listing_schema() -> hull_core::ToolSchema {
@@ -51,11 +59,11 @@ pub(super) fn host_task_result_schema() -> hull_core::ToolSchema {
         "project.read_task_result",
         serde_json::json!({
             "type": "object",
-            "description": "Read the latest worker result for one task in an active project. Continue an incomplete transcript scan by passing next_cursor unchanged.",
+            "description": "Read the latest worker result for one task in an active project. Pass next_cursor unchanged to read the rest of a long result.",
             "properties": {
                 "project_id": {"type": "string", "minLength": 1, "description": "ID of an active project."},
                 "task_id": {"type": "string", "minLength": 1, "description": "ID of a task in that project."},
-                "cursor": task_result_cursor_schema::host_cursor_schema()
+                "cursor": task_result_cursor_schema()
             },
             "required": ["project_id", "task_id"],
             "additionalProperties": false
@@ -317,9 +325,9 @@ impl ToolRegistration {
                     "task_id": {
                         "type": "string",
                         "minLength": 1,
-                        "description": "ID of a task in the current project. Returns its latest run state and assistant text in bounded pages. If scan_complete is false or next_cursor is present, pass next_cursor unchanged in the next call; an incomplete scan is not a no-result finding."
+                        "description": "ID of a task in the current project. Returns its latest run state and assistant text in bounded pages. If next_cursor is present, pass it unchanged in the next call to read the rest of the result."
                     },
-                    "cursor": task_result_cursor_schema::cursor_schema()
+                    "cursor": task_result_cursor_schema()
                 },
                 "required": ["task_id"],
                 "additionalProperties": false

@@ -431,8 +431,8 @@ fn assert_catalog_and_results(
         assert_eq!(project_result, schema(32, "project.read_task_result"));
         assert!(host_result["required"].as_array().unwrap().contains(&serde_json::json!("project_id")));
         assert!(project_result["properties"].get("project_id").is_none());
-        assert_eq!(host_result["properties"]["cursor"]["oneOf"][0]["properties"]["version"]["enum"], serde_json::json!([4]));
-        assert_eq!(project_result["properties"]["cursor"]["oneOf"][0]["properties"]["version"]["enum"], serde_json::json!([3]));
+        assert_eq!(host_result["properties"]["cursor"]["type"], "string");
+        assert_eq!(host_result["properties"]["cursor"], project_result["properties"]["cursor"]);
         for index in [1, 17, 33] {
             assert!(requests[index].messages.iter().flat_map(Message::content).any(|block| matches!(block,
                 ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Success { content }

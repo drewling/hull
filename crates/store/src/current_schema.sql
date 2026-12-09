@@ -220,6 +220,11 @@ CREATE TABLE task_outcome_evidence(
     artifact_json TEXT NOT NULL CHECK(json_valid(artifact_json)),
     PRIMARY KEY(task_id,kind,ordinal)
 ) WITHOUT ROWID;
+CREATE TABLE run_final_replies(
+    run_id TEXT PRIMARY KEY REFERENCES runs(id),
+    message_id TEXT NOT NULL,
+    text TEXT NOT NULL CHECK(trim(text) <> '')
+);
 CREATE TABLE transcripts(
     id INTEGER PRIMARY KEY,
     run_id TEXT NOT NULL REFERENCES runs(id),

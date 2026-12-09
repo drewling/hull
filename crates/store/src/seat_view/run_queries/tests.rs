@@ -1,6 +1,6 @@
 use super::*;
 use crate::{AttemptId, NewRun};
-use hull_core::{ContentBlock, Message, MessageId, Role, RunTarget};
+use hull_core::{ContentBlock, Message, MessageId, Role, RunState, RunTarget};
 use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 use std::{sync::mpsc, time::Duration};
 
@@ -254,30 +254,25 @@ fn hull_task_result_page_requires_hull_live_attempt_and_binds_cursor() {
         )
         .unwrap()
         .unwrap();
-    let cursor = match first {
-        TaskResultPage::Scanning { cursor, .. } => cursor,
-        TaskResultPage::Text {
-            next_cursor: Some(cursor),
-            ..
-        } => cursor,
-        TaskResultPage::Text {
-            next_cursor: None, ..
-        } => panic!("large result should continue"),
-        TaskResultPage::NoResult { .. } => panic!("completed result should be readable"),
+    let TaskResultPage::Text {
+        next_cursor: Some(cursor),
+        ..
+    } = first
+    else {
+        panic!("large result should continue")
     };
-    let mut encoded = serde_json::to_value(cursor).unwrap();
-    encoded["caller_attempt"] = serde_json::to_value(AttemptId::FIRST.next().unwrap()).unwrap();
-    let forged: TaskResultCursor = serde_json::from_value(encoded).unwrap();
-    assert!(matches!(
-        store.latest_task_result_page_for_hull_owner(
-            hull_run,
-            AttemptId::FIRST,
-            project,
-            task,
-            TaskResultPageRequest::Continue(forged),
-        ),
-        Err(StoreError::Read(crate::ReadErrorKind::InvalidCursor))
-    ));
+    // A token minted for the Hull caller must not read as a project-owner caller.
+    assert!(
+        store
+            .latest_task_result_page_for_owner(
+                hull_run,
+                worker,
+                project,
+                task,
+                TaskResultPageRequest::Continue(cursor),
+            )
+            .is_err()
+    );
     assert!(matches!(
         store.latest_task_result_page_for_hull_owner(
             hull_run,
