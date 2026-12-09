@@ -13,6 +13,13 @@ type Callback =
 
 unsafe extern "C" {
     fn hull_quick_entry_register(context: *mut c_void, callback: Callback);
+    fn hull_quick_entry_return();
+}
+
+/// Hands focus back to the app the last request came from.
+pub(super) fn return_to_source() {
+    // SAFETY: called on the main thread after `register`.
+    unsafe { hull_quick_entry_return() };
 }
 
 /// Registers the Services menu provider; each "Send to Hull" arrives on the returned channel.

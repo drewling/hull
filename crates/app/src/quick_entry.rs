@@ -89,8 +89,7 @@ fn open(request: QuickEntryRequest, cx: &mut App) {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: None,
-        // A non-activating panel takes the keyboard without bringing Hull's windows forward,
-        // so closing it leaves the user in the app they came from.
+        // A panel above every app and Space that leaves Hull's own windows where they are.
         kind: WindowKind::PopUp,
         focus: true,
         show: true,
@@ -434,7 +433,7 @@ impl QuickEntry {
                 .update(cx, |entry, cx| {
                     entry.sending = None;
                     match result {
-                        Ok(_) => cx.defer(dismiss),
+                        Ok(_) => cx.defer(finish),
                         Err(error) => {
                             entry.error = Some(error);
                             entry.sync_composer(cx);
@@ -465,13 +464,19 @@ impl QuickEntry {
     }
 }
 
-/// Closes the panel; the app the user came from is still the active one.
+/// Closes the panel.
 fn dismiss(cx: &mut App) {
     if let Some(window) = cx.global_mut::<QuickEntryState>().window.take() {
         window
             .update(cx, |_, window, _| window.remove_window())
             .ok();
     }
+}
+
+/// Closes the panel and returns the user to the app they sent from.
+fn finish(cx: &mut App) {
+    dismiss(cx);
+    service::return_to_source();
 }
 
 impl Focusable for QuickEntry {
@@ -541,7 +546,7 @@ impl Render for QuickEntry {
             .id("quick-entry")
             .key_context("QuickEntry")
             .track_focus(&self.focus)
-            .on_action(cx.listener(|_, _: &Dismiss, _, cx| cx.defer(dismiss)))
+            .on_action(cx.listener(|_, _: &Dismiss, _, cx| cx.defer(finish)))
             .relative()
             .w(panel_width)
             .flex()

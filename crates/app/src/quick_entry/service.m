@@ -2,12 +2,16 @@
 
 // The "Send to Hull" item in the Services menu (NSServices in Info.plist) calls this provider with
 // the selected text or Finder files. It hands them to Rust on the main thread and returns at once.
+// macOS activates Hull to run the service, so the provider remembers the app the user was in to
+// name it and to hand focus back when the panel closes.
 typedef void (*HullQuickEntryCallback)(void *context, const char *source_app, const char *text,
                                        const char *const *paths, size_t path_count);
 
 @interface HullQuickEntryService : NSObject
 @property(nonatomic) void *context;
 @property(nonatomic) HullQuickEntryCallback callback;
+@property(nonatomic, strong) NSRunningApplication *previous;
+@property(nonatomic, strong) NSRunningApplication *source;
 @end
 
 @implementation HullQuickEntryService
@@ -19,8 +23,8 @@ typedef void (*HullQuickEntryCallback)(void *context, const char *source_app, co
         if (error) *error = @"Select some text or a file to send to Hull.";
         return;
     }
-    // A service runs while the app it was chosen in is still frontmost.
-    NSString *source = NSWorkspace.sharedWorkspace.frontmostApplication.localizedName;
+    self.source = self.previous;
+    NSString *source = self.source.localizedName;
     NSMutableArray<NSString *> *paths = [NSMutableArray arrayWithCapacity:urls.count];
     for (NSURL *url in urls) {
         if (url.path) [paths addObject:url.path];
@@ -40,6 +44,25 @@ void hull_quick_entry_register(void *context, HullQuickEntryCallback callback) {
     hull_quick_entry_service = [HullQuickEntryService new];
     hull_quick_entry_service.context = context;
     hull_quick_entry_service.callback = callback;
+    NSRunningApplication *front = NSWorkspace.sharedWorkspace.frontmostApplication;
+    if (![front isEqual:NSRunningApplication.currentApplication]) hull_quick_entry_service.previous = front;
+    [NSWorkspace.sharedWorkspace.notificationCenter
+        addObserverForName:NSWorkspaceDidActivateApplicationNotification
+                    object:nil
+                     queue:NSOperationQueue.mainQueue
+                usingBlock:^(NSNotification *note) {
+                  NSRunningApplication *app = note.userInfo[NSWorkspaceApplicationKey];
+                  if (![app isEqual:NSRunningApplication.currentApplication]) {
+                      hull_quick_entry_service.previous = app;
+                  }
+                }];
     NSApp.servicesProvider = hull_quick_entry_service;
     NSUpdateDynamicServices();
+}
+
+// Returns focus to the app the last request came from, if Hull still has it.
+void hull_quick_entry_return(void) {
+    NSRunningApplication *source = hull_quick_entry_service.source;
+    hull_quick_entry_service.source = nil;
+    if (source && !source.terminated && NSApp.active) [source activateWithOptions:0];
 }
