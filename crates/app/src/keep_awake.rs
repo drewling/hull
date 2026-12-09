@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use core_foundation::{base::TCFType as _, string::CFString};
-use gpui::{App, AppContext as _};
+use gpui::App;
 use objc2_foundation::{NSActivityOptions, NSProcessInfo, ns_string};
 
 use crate::{shell::RuntimeHostGlobal, voice_preferences::VoicePreferences};
@@ -30,7 +30,7 @@ fn on_external_power() -> bool {
         }
         let snapshot = core_foundation::base::CFType::wrap_under_create_rule(snapshot);
         let source = IOPSGetProvidingPowerSourceType(snapshot.as_CFTypeRef());
-        !source.is_null() && CFString::wrap_under_get_rule(source).to_string() == "AC Power"
+        !source.is_null() && CFString::wrap_under_get_rule(source) == "AC Power"
     }
 }
 
