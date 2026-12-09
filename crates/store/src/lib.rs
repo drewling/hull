@@ -350,6 +350,7 @@ pub enum ProjectErrorKind {
     SourceRevisionChanged,
     NotFound,
     Archived,
+    RootInUse,
 }
 
 impl ProjectErrorKind {
@@ -369,6 +370,7 @@ impl ProjectErrorKind {
             Self::SourceRevisionChanged => "portable source reference changed since it was read",
             Self::NotFound => "project does not exist",
             Self::Archived => "project is archived",
+            Self::RootInUse => "another project already uses this folder",
         }
     }
 }

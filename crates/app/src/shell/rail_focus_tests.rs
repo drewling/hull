@@ -63,6 +63,7 @@ fn sidebar_props(
         },
         command_busy: false,
         stop_team: crate::sidebar::StopTeamState::Hidden,
+        locate_folder: false,
         notice: None,
         switcher_active: false,
     }

@@ -10,7 +10,7 @@ use hull_core::{
 use hull_core::{ProjectLeadDesignation, ProjectMissionSnapshot, ProjectRoster};
 use hull_runtime::ProjectActiveWorkSnapshot;
 use hull_runtime::{ProjectCompletedWorkPage, ProjectHomeSnapshot, Runtime};
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 
 #[derive(Clone)]
 pub(crate) struct ProjectHomeLoadOutcome {
@@ -220,6 +220,17 @@ impl RuntimeProjectData {
             })
             .await
             .map_err(ProjectLoadError::from)?
+    }
+
+    pub async fn locate_project_root(&self, folder: PathBuf) -> ProjectRootRecoveryOutcome {
+        let project_contexts = self.project_contexts.clone();
+        let project = self.project;
+        self.tracker
+            .drain_operation(&self.executor, async move {
+                project_contexts.locate_project_root(project, folder).await
+            })
+            .await
+            .unwrap_or(ProjectRootRecoveryOutcome::CouldNotCheck)
     }
 
     pub async fn retry_project_root_recovery(&self) -> ProjectRootRecoveryOutcome {

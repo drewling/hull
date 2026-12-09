@@ -40,6 +40,72 @@ impl AppShell {
         }
     }
 
+    /// Asks for the project's new folder; cancelling leaves the project as it was.
+    pub(super) fn locate_project_folder(&mut self, cx: &mut Context<Self>) {
+        let Some(data) = self.runtime_data.clone() else {
+            return;
+        };
+        let Some(home) = self.project_home.as_ref() else {
+            return;
+        };
+        if home.project != data.project()
+            || !home.shows_missing_folder_recovery()
+            || home.root_recovery_checking
+            || self.project_root_recovery_task.is_some()
+        {
+            return;
+        }
+        let (project, selection) = (home.project, home.selection);
+        let window_handle = self.window_handle;
+        let response = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Locate".into()),
+        });
+        let task = cx.spawn(async move |this, cx| {
+            let folder = match response.await {
+                Ok(Ok(Some(paths))) => paths.into_iter().next(),
+                Ok(Ok(None)) => None,
+                Ok(Err(error)) => {
+                    tracing::warn!(%error, "folder picker failed");
+                    None
+                }
+                Err(_) => None,
+            };
+            let Some(folder) = folder else {
+                // The view may already be closed.
+                this.update(cx, |shell, _| shell.project_root_recovery_task = None)
+                    .ok();
+                return;
+            };
+            let started = this
+                .update(cx, |shell, cx| {
+                    let started = shell.project_home.as_mut().is_some_and(|home| {
+                        home.project == project
+                            && home.selection == selection
+                            && home.begin_root_recovery()
+                    });
+                    cx.notify();
+                    started
+                })
+                .unwrap_or(false);
+            if !started {
+                return;
+            }
+            let outcome = data.locate_project_root(folder).await;
+            // The view or window may already be closed.
+            cx.update_window(window_handle, move |_, _, app| {
+                this.update(app, |shell, cx| {
+                    shell.finish_project_root_recovery(outcome, project, selection, false, cx);
+                })
+                .ok();
+            })
+            .ok();
+        });
+        self.project_root_recovery_task = Some(task);
+    }
+
     fn retry_project_root_recovery(
         &mut self,
         selection: ProjectSelection,
@@ -133,17 +199,33 @@ fn project_root_recovery_issue_notice(
     }
     let path = model.root_recovery_path.as_deref()?;
     let checking = model.root_recovery_checking;
-    let copy = project_root_recovery_copy(issue)?;
+    let copy = project_root_recovery_copy(issue, model.shows_missing_folder_recovery())?;
+    let locate = model.shows_missing_folder_recovery();
     let result = project_root_recovery_result(model.root_recovery_result);
     Some(
         card.id("project-root-recovery-notice")
             .child(project_root_recovery_details(copy, path, result, cx))
-            .child(project_root_recovery_retry_button(
-                (model.selection, issue),
-                checking,
-                shell,
-                cx,
-            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(spacing::SM))
+                    .child(project_root_recovery_retry_button(
+                        (model.selection, issue),
+                        checking,
+                        if locate {
+                            crate::components::ActionVariant::Default
+                        } else {
+                            crate::components::ActionVariant::Primary
+                        },
+                        shell,
+                        cx,
+                    ))
+                    .when(locate, |row| {
+                        row.child(project_root_locate_button(checking, shell))
+                    }),
+            )
             .into_any_element(),
     )
 }
@@ -182,11 +264,16 @@ fn project_root_missing_path_notice(notice: gpui::Div, cx: &gpui::App) -> AnyEle
 
 fn project_root_recovery_copy(
     issue: crate::runtime_data::ProjectRecoveryIssue,
+    can_locate: bool,
 ) -> Option<(&'static str, &'static str)> {
     match issue {
         crate::runtime_data::ProjectRecoveryIssue::MissingRoot => Some((
             "Project folder not found",
-            "Put the folder back at this path, then try again.",
+            if can_locate {
+                "If you moved or renamed it, locate it. Otherwise put it back and retry."
+            } else {
+                "Put the folder back at this path, then try again."
+            },
         )),
         crate::runtime_data::ProjectRecoveryIssue::RootUnavailable => Some((
             "Project folder unavailable",
@@ -204,6 +291,9 @@ fn project_root_recovery_result(
         ProjectRootRecoveryOutcome::StillMissing => "Still not found.",
         ProjectRootRecoveryOutcome::StillUnavailable => "Still unavailable.",
         ProjectRootRecoveryOutcome::CouldNotCheck => "Could not check the folder. Try again.",
+        ProjectRootRecoveryOutcome::FolderRejected => {
+            "That folder can’t be used for this project. Choose another."
+        }
         ProjectRootRecoveryOutcome::CouldNotFinishRecovery => {
             "Couldn't get this project ready. Try again."
         }
@@ -265,17 +355,21 @@ fn project_root_recovery_details(
 fn project_root_recovery_retry_button(
     (selection, issue): (ProjectSelection, crate::runtime_data::ProjectRecoveryIssue),
     checking: bool,
+    variant: crate::components::ActionVariant,
     shell: &gpui::WeakEntity<AppShell>,
     cx: &gpui::App,
 ) -> AnyElement {
     crate::components::action_button(
         "retry-project-root-recovery",
-        crate::components::ActionVariant::Primary,
+        variant,
         crate::components::ActionSize::Default,
     )
     .debug_selector(|| "retry-project-root-recovery".to_owned())
     .label(if checking { "Checking…" } else { "Retry" })
-    .w(px(crate::theme::WIDE_RETRY_WIDTH))
+    .when(
+        matches!(variant, crate::components::ActionVariant::Primary),
+        |button| button.w(px(crate::theme::WIDE_RETRY_WIDTH)),
+    )
     .when(checking, |button| {
         button
             .role(gpui::Role::Status)
@@ -297,6 +391,27 @@ fn project_root_recovery_retry_button(
                 shell.retry_project_root_recovery(selection, issue, retry_focus, cx);
             })
             .ok();
+        }
+    })
+    .into_any_element()
+}
+
+fn project_root_locate_button(checking: bool, shell: &gpui::WeakEntity<AppShell>) -> AnyElement {
+    crate::components::action_button(
+        "locate-project-folder",
+        crate::components::ActionVariant::Primary,
+        crate::components::ActionSize::Default,
+    )
+    .debug_selector(|| "locate-project-folder".to_owned())
+    .label("Locate Folder…")
+    .tab_stop(true)
+    .disabled(checking)
+    .on_click({
+        let weak = shell.clone();
+        move |_, _, cx| {
+            // The view or window may already be closed.
+            weak.update(cx, |shell, cx| shell.locate_project_folder(cx))
+                .ok();
         }
     })
     .into_any_element()
