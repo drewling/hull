@@ -1,7 +1,7 @@
 //! Reads completed-work evidence text.
 
 use crate::{Runtime, RuntimeError};
-use hull_core::{ContentHash, WorkEvidenceArtifactSelection};
+use hull_core::{ArtifactRef, ContentHash, ProjectId, WorkEvidenceArtifactSelection};
 use std::io::Read;
 
 const MAX_EVIDENCE_TEXT_BYTES: u64 = 16 * 1024 * 1024;
@@ -23,7 +23,16 @@ impl Runtime {
                 store.get_work_evidence_artifact_for_user(&[project], selection)
             })
             .await?;
-        if !crate::workflows::artifact_path_belongs_to_project(selection.project, &artifact.path) {
+        self.work_evidence_artifact_text(project, artifact).await
+    }
+
+    /// Reads an artifact selected from the trusted local host's project task snapshot.
+    pub async fn work_evidence_artifact_text(
+        &self,
+        project: ProjectId,
+        artifact: ArtifactRef,
+    ) -> Result<(Option<String>, String), RuntimeError> {
+        if !crate::workflows::artifact_path_belongs_to_project(project, &artifact.path) {
             return Err(RuntimeError::WorkEvidenceArtifactRead);
         }
         let artifact_root = self.inner.artifact_root.clone();
@@ -58,7 +67,7 @@ impl Runtime {
             || !artifact
                 .path
                 .as_str()
-                .starts_with(&format!("{}/work-evidence/", selection.project))
+                .starts_with(&format!("{}/work-evidence/", project))
         {
             return Err(RuntimeError::WorkEvidenceArtifactRead);
         }
