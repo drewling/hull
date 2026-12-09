@@ -19,7 +19,8 @@ async fn runtime_with_gate(
     release: Arc<Notify>,
 ) -> (Runtime, Arc<ScriptedProvider>) {
     let provider = Arc::new(
-        ScriptedProvider::new(vec![text_turn("partial answer")]).with_gate(started, release),
+        ScriptedProvider::new((0..3).map(|_| text_turn("partial answer")).collect())
+            .with_gate(started, release),
     );
     let route = Route::new(
         RouteId::from("primary"),
@@ -43,14 +44,16 @@ async fn runtime_with_gate(
 }
 
 fn message(seat: SeatId, run: RunId) -> DeliverSeatMessageInput {
+    message_text(seat, run, "Hello")
+}
+
+fn message_text(seat: SeatId, run: RunId, text: &str) -> DeliverSeatMessageInput {
     DeliverSeatMessageInput {
         seat,
         message: Message::new(
             MessageId::new(),
             Role::User,
-            vec![ContentBlock::Text {
-                text: "Hello".into(),
-            }],
+            vec![ContentBlock::Text { text: text.into() }],
         ),
         execution: SeatMessageExecution {
             run,
@@ -256,6 +259,104 @@ async fn cancellation_token_removes_a_queued_seat_message_before_admission() {
 
     release.notify_one();
     first_delivery.wait_for_completion().await.unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_taken_back_message_never_reaches_the_seat_and_the_others_run_in_order() {
+    let root = tempfile::tempdir().unwrap();
+    let provider_started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let (runtime, provider) =
+        runtime_with_gate(root.path(), provider_started.clone(), release.clone()).await;
+    let seat = runtime.hull_seat_id();
+    let send = |text: &str| {
+        let input = message_text(seat, RunId::new(), text);
+        let run = input.execution.run;
+        let runtime = runtime.clone();
+        async move {
+            let handle = runtime
+                .send_to_seat_with_cancellation(input, CancellationToken::new())
+                .await
+                .unwrap();
+            (run, handle)
+        }
+    };
+    let (_, first) = send("first").await;
+    tokio::time::timeout(Duration::from_secs(10), provider_started.notified())
+        .await
+        .unwrap();
+    let (wrong, wrong_handle) = send("use the wrong database").await;
+    let (_, last) = send("also run the tests").await;
+    assert!(wrong_handle.queued && last.queued && !first.queued);
+
+    assert!(runtime.take_back_seat_message(wrong).unwrap());
+    assert!(!runtime.take_back_seat_message(wrong).unwrap());
+    assert!(matches!(
+        wrong_handle.admitted.await.unwrap(),
+        Err(hull_runtime::RuntimeError::RunNotActive)
+    ));
+
+    release.notify_one();
+    first.wait_for_completion().await.unwrap();
+    release.notify_one();
+    last.wait_for_completion().await.unwrap();
+    assert!(runtime.run_record(None, wrong).await.unwrap().is_none());
+    let sent = provider.requests(|requests| {
+        requests
+            .iter()
+            .map(|request| format!("{:?}", request.messages))
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(sent.len(), 2);
+    assert!(sent[1].contains("also run the tests") && !sent.concat().contains("wrong database"));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_message_the_seat_already_claimed_cannot_be_taken_back() {
+    let root = tempfile::tempdir().unwrap();
+    let provider_started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let (runtime, provider) =
+        runtime_with_gate(root.path(), provider_started.clone(), release.clone()).await;
+    let seat = runtime.hull_seat_id();
+    let first = runtime
+        .send_to_seat_with_cancellation(
+            message_text(seat, RunId::new(), "first"),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(10), provider_started.notified())
+        .await
+        .unwrap();
+    let queued_run = RunId::new();
+    let queued = runtime
+        .send_to_seat_with_cancellation(
+            message_text(seat, queued_run, "second"),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert!(queued.queued);
+
+    release.notify_one();
+    first.wait_for_completion().await.unwrap();
+    // The seat reading the message and taking it back race; once admitted, the seat has it.
+    tokio::time::timeout(Duration::from_secs(10), queued.admitted)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(!runtime.take_back_seat_message(queued_run).unwrap());
+    release.notify_one();
+    tokio::time::timeout(Duration::from_secs(10), queued.completion)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(provider.request_count(), 2);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 

@@ -123,10 +123,15 @@ fn shutdown_cancels_an_admitted_active_seat_message_without_reporting_success() 
         })
         .await
         .expect("the active-task send registers its shutdown token");
-        assert!(
-            !send.is_finished(),
-            "the request waits for the occupied seat instead of starting a new task"
-        );
+        let super::super::super::SeatMessageResult::Queued(queued) =
+            tokio::time::timeout(Duration::from_secs(5), send)
+                .await
+                .expect("the busy seat reports the follow-up as queued")
+                .expect("the App send task remains observable")
+                .expect("the follow-up is accepted")
+        else {
+            panic!("the request waits for the occupied seat instead of starting a new task");
+        };
 
         fixture.provider_release.notify_one();
         initial
@@ -134,14 +139,10 @@ fn shutdown_cancels_an_admitted_active_seat_message_without_reporting_success() 
             .await
             .expect("the initial completion is observed")
             .expect("the initial work completes");
-        let result = tokio::time::timeout(Duration::from_secs(5), send)
+        let started = tokio::time::timeout(Duration::from_secs(5), queued.admission)
             .await
             .expect("the active-task follow-up is admitted")
-            .expect("the App send task remains observable")
-            .expect("the follow-up is accepted");
-        let super::super::super::SeatMessageResult::Started(started) = result else {
-            panic!("the active-task follow-up should start a run");
-        };
+            .expect("the follow-up starts a run");
         tokio::time::timeout(Duration::from_secs(5), fixture.provider_started.notified())
             .await
             .expect("the follow-up reaches the provider");

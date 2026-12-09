@@ -30,6 +30,12 @@ impl DeliverSeatMessageInput {
     }
 }
 
+/// Tells a message that never reached its seat's turn that it was withdrawn.
+fn withdraw(queued: crate::QueuedSeatMessage) {
+    drop(queued.started.send(Err(RuntimeError::RunNotActive)));
+    drop(queued.completion.send(Err(RuntimeError::RunNotActive)));
+}
+
 struct SeatMessageRun {
     input: DeliverSeatMessageInput,
     pending_message: Option<hull_store::PendingMessage>,
@@ -162,27 +168,14 @@ impl Runtime {
             if active.contains_key(&run) {
                 None
             } else {
-                let mut queues = self
-                    .inner
-                    .queued_seat_messages
-                    .lock()
-                    .map_err(|_| RuntimeError::StoreWorkerFailed)?;
-                let queued = queues.values_mut().find_map(|queue| {
-                    let position = queue
-                        .messages
-                        .iter()
-                        .position(|message| message.input.execution.run == run)?;
-                    queue.messages.remove(position)
-                });
-                let Some(queued) = queued else {
+                let Some(queued) = self.remove_queued_seat_message(run)? else {
                     return Ok(false);
                 };
                 Some(queued)
             }
         };
         if let Some(queued) = queued {
-            drop(queued.started.send(Err(RuntimeError::RunNotActive)));
-            drop(queued.completion.send(Err(RuntimeError::RunNotActive)));
+            withdraw(queued);
             return Ok(true);
         }
         match self.cancel(run).await {
@@ -190,6 +183,40 @@ impl Runtime {
             Err(RuntimeError::RunNotActive) => Ok(false),
             Err(error) => Err(error),
         }
+    }
+
+    /// Takes back a message the user sent while its seat was busy, before the seat reads it. The
+    /// seat carries on with its other queued messages in order. Returns false once the seat has
+    /// claimed the message, and never touches a running turn.
+    ///
+    /// # Errors
+    /// Returns an error if queue bookkeeping fails.
+    pub fn take_back_seat_message(&self, run: RunId) -> Result<bool, RuntimeError> {
+        // The queue's lock is also what the seat holds to claim its next message, so exactly one
+        // of the two wins.
+        let Some(queued) = self.remove_queued_seat_message(run)? else {
+            return Ok(false);
+        };
+        withdraw(queued);
+        Ok(true)
+    }
+
+    fn remove_queued_seat_message(
+        &self,
+        run: RunId,
+    ) -> Result<Option<crate::QueuedSeatMessage>, RuntimeError> {
+        let mut queues = self
+            .inner
+            .queued_seat_messages
+            .lock()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+        Ok(queues.values_mut().find_map(|queue| {
+            let position = queue
+                .messages
+                .iter()
+                .position(|message| message.input.execution.run == run)?;
+            queue.messages.remove(position)
+        }))
     }
 
     /// Stops a project's whole team: drops every message waiting for its seats, including saved
@@ -250,8 +277,7 @@ impl Runtime {
             let dropped_count = dropped.len();
             for queued in dropped {
                 stopped_tasks.extend(queued.input.execution.work.map(|(_, task)| task));
-                drop(queued.started.send(Err(RuntimeError::RunNotActive)));
-                drop(queued.completion.send(Err(RuntimeError::RunNotActive)));
+                withdraw(queued);
             }
             let active = self
                 .inner
@@ -382,6 +408,7 @@ impl Runtime {
             });
         }
         Ok(Some(RunHandle {
+            queued: true,
             admitted: started_receiver,
             completion: completion_receiver,
             deltas: provisional_receiver,
@@ -430,6 +457,7 @@ impl Runtime {
             tokio::spawn(generation);
         }
         Ok(RunHandle {
+            queued: false,
             admitted: started_receiver,
             completion: completion_receiver,
             deltas: provisional_receiver,

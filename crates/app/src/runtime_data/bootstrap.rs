@@ -103,8 +103,18 @@ pub(crate) struct StartedRun {
     pub completion: oneshot::Receiver<Result<RunState, RuntimeError>>,
 }
 
+/// A message the user sent while its seat was busy. It waits for the seat's current turn and can be
+/// taken back until then.
+pub(crate) struct QueuedSeatMessage {
+    pub run: RunId,
+    /// Resolves when the seat reads the message, or says why it never will.
+    pub admission:
+        std::pin::Pin<Box<dyn std::future::Future<Output = Result<StartedRun, String>> + Send>>,
+}
+
 pub(crate) enum SeatMessageResult {
     Started(StartedRun),
+    Queued(QueuedSeatMessage),
     Compacted,
     Cleared,
 }

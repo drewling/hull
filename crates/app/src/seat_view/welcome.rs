@@ -344,6 +344,7 @@ impl Render for SeatView {
             .when(!welcome, |view| {
                 view.child(self.render_header(window, cx))
                     .child(self.transcript.clone())
+                    .children(self.render_queued_messages(cx))
                     .child(self.render_composer_area(initial_history_pending, window, cx))
             });
         self.track_file_resize(div().relative().size_full().flex(), cx)

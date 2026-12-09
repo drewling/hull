@@ -6,8 +6,8 @@ pub(crate) use bootstrap::{
     PendingAttachment,
 };
 pub(crate) use bootstrap::{
-    PortableProjectFolderOutcome, ProjectCommandError, RunProvisionalEvent, RunProvisionalReceiver,
-    SeatMessageResult, StartedRun, instructions, routines, user_model,
+    PortableProjectFolderOutcome, ProjectCommandError, QueuedSeatMessage, RunProvisionalEvent,
+    RunProvisionalReceiver, SeatMessageResult, StartedRun, instructions, routines, user_model,
 };
 pub(crate) use bootstrap::{
     ProjectHomeLoadOutcome, ProjectRecoveryIssue, ProjectRootRecoveryOutcome,

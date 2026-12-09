@@ -46,7 +46,7 @@ use crate::{
 const LIST_OVERDRAW: f32 = 180.0;
 
 /// The centred chat column every transcript renders into.
-fn chat_column() -> gpui::Div {
+pub(crate) fn chat_column() -> gpui::Div {
     div().w(px(CHAT_COLUMN_MAX_WIDTH)).max_w_full().min_w_0()
 }
 

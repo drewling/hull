@@ -49,6 +49,7 @@ async fn generate_hull_response(
         admitted,
         completion,
         mut deltas,
+        ..
     } = delivery;
     let admission = admitted.await.unwrap();
     let result = match admission {

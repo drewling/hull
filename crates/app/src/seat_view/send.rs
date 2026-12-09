@@ -276,6 +276,9 @@ impl SeatView {
                 }
                 self.attach_started_run(started, cx);
             }
+            Ok(crate::runtime_data::SeatMessageResult::Queued(queued)) => {
+                self.queue_sent_message(queued, cx);
+            }
             Ok(crate::runtime_data::SeatMessageResult::Compacted) => {
                 self.complete_pending_sent_draft(run, cx);
                 self.composer_notice = None;
@@ -305,7 +308,7 @@ impl SeatView {
         }
     }
 
-    fn clear_submitted_attachment(&mut self, pending: &PendingSentDraft) {
+    pub(super) fn clear_submitted_attachment(&mut self, pending: &PendingSentDraft) {
         self.data.composer_attachments().remove(
             pending.target.project,
             pending.target.seat,
