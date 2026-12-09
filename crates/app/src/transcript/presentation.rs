@@ -249,15 +249,14 @@ impl TranscriptView {
     }
 
     fn render_initial_loading_content(cx: &gpui::App) -> gpui::Div {
-        let mut content = div()
-            .flex_1()
-            .w_full()
+        let mut column = chat_column()
+            .debug_selector(|| "transcript-loading-column".to_owned())
             .flex()
             .flex_col()
             .gap(px(crate::theme::spacing::LG))
             .px(px(crate::theme::spacing::MD))
             .py(px(crate::theme::spacing::LG));
-        content = content.child(
+        column = column.child(
             crate::components::loading_status(
                 "transcript-initial-loading",
                 "Loading this seat…",
@@ -266,13 +265,18 @@ impl TranscriptView {
             .test_support(),
         );
         for (first_width, second_width) in TRANSCRIPT_SKELETON_WIDTHS {
-            content = content.child(render_transcript_skeleton_message(
+            column = column.child(render_transcript_skeleton_message(
                 first_width,
                 second_width,
                 cx,
             ));
         }
-        content
+        div()
+            .flex_1()
+            .w_full()
+            .flex()
+            .justify_center()
+            .child(column)
     }
 
     fn render_empty_content(&self, cx: &mut Context<Self>) -> gpui::Div {

@@ -2102,3 +2102,38 @@ async fn cancelling_fragment_page_on_seat_switch_never_publishes_partial_message
         assert!(view.fragment_progress().is_none());
     });
 }
+
+#[gpui::test]
+async fn seat_loading_state_sits_in_the_centered_chat_column(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let (_executor, host) = open_seeded_host_history(root.path());
+    let target = SeatViewTarget {
+        project: None,
+        seat: SeatId::HULL_LEAD,
+    };
+    let (view, window) = mount_host_history(test_cx, host, target);
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.load_task = None;
+            view.history_load_state = TranscriptHistoryLoadState::Loading;
+            cx.notify();
+        })
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+    });
+    let column = window
+        .debug_bounds("transcript-loading-column")
+        .expect("loading column is drawn");
+    let window_width = window.update(|window, _| window.viewport_size().width);
+    assert!(
+        column.size.width < window_width,
+        "capped to the chat column"
+    );
+    assert!(
+        (column.center().x - window_width / 2.).abs() < gpui::px(1.),
+        "loading state is centered: {column:?} in {window_width:?}"
+    );
+}
