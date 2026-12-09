@@ -883,7 +883,19 @@ async fn hull_chat_shell_runs_in_home_without_a_project_and_in_the_target_projec
             .flat_map(Message::content)
         {
             if let ContentBlock::ToolResult(result) = block {
-                results.push(format!("{:?}", result.outcome()));
+                let hull_core::ToolOutcome::Success { content } = result.outcome() else {
+                    panic!("shell command failed: {:?}", result.outcome());
+                };
+                let output = content
+                    .iter()
+                    .find_map(|block| match block {
+                        ContentBlock::Text { text } => serde_json::from_str::<Value>(text)
+                            .ok()
+                            .and_then(|page| page["output"].as_str().map(str::to_owned)),
+                        _ => None,
+                    })
+                    .expect("shell command returned an output page");
+                results.push(output);
             }
         }
         results
