@@ -496,7 +496,8 @@ async fn openai_tool_name_collisions_stay_distinct_and_dispatch_to_the_called_to
 
 #[test]
 fn responses_replay_keeps_the_wire_name_from_the_original_tool_catalog() {
-    let (original_wire_name, call, result, tool) = crate::test_support::wire_name_replay_fixture();
+    let (original_wire_name, call, result, tool) =
+        crate::adapters::shared::wire_name_replay_fixture();
     assert_ne!(original_wire_name, "a__b");
     let continuation = ProviderRequest::new(
         route("http://127.0.0.1:1".into(), "openai"),

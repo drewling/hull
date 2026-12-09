@@ -29,13 +29,13 @@ pub(super) fn parse_scope_tokens(scopes: &str) -> Vec<String> {
 
 /// Provider-safe tool names for one request. `.` becomes `__` so `project.create_seat` is sent as
 /// `project__create_seat`; names that cannot stay readable, or would collide, get a hash suffix.
-pub(crate) struct WireToolNames {
+pub(super) struct WireToolNames {
     /// Wire name to Hull tool name.
     by_wire: BTreeMap<String, String>,
 }
 
 impl WireToolNames {
-    pub(crate) fn new(tools: &[ToolSchema]) -> Result<Self, ProviderError> {
+    pub(super) fn new(tools: &[ToolSchema]) -> Result<Self, ProviderError> {
         let readable = tools
             .iter()
             .map(|tool| (tool.name.as_str(), readable_wire_name(&tool.name)))
@@ -63,7 +63,7 @@ impl WireToolNames {
     }
 
     /// The name to send for a Hull tool, including one no longer in the request's tool list.
-    pub(crate) fn wire(&self, name: &str) -> String {
+    pub(super) fn wire(&self, name: &str) -> String {
         self.by_wire
             .iter()
             .find_map(|(wire, original)| (original == name).then(|| wire.clone()))
@@ -525,6 +525,42 @@ impl SseResponseStream {
             }
         }
     }
+}
+
+/// A continuation whose original tool catalog had a wire-name collision.
+#[cfg(test)]
+pub(super) fn wire_name_replay_fixture() -> (
+    String,
+    hull_core::ToolCall,
+    hull_core::ToolResult,
+    ToolSchema,
+) {
+    use hull_core::{ContentHash, ProviderCallId, ToolCallId};
+
+    let schema = |name: &str| ToolSchema {
+        name: name.to_owned(),
+        version: 1,
+        schema: serde_json::json!({"type":"object"}),
+        schema_hash: ContentHash::sha256(name.as_bytes()),
+    };
+    let first_catalog = [schema("a.b"), schema("a__b")];
+    let original_wire_name = WireToolNames::new(&first_catalog)
+        .expect("fixture names are distinct")
+        .wire("a.b");
+    let call_id = ToolCallId::new();
+    let call = hull_core::ToolCall::new(call_id, "a.b", serde_json::json!({}))
+        .expect("fixture call is valid")
+        .with_provider_call_id(ProviderCallId::new("call-1").expect("fixture provider ID is valid"))
+        .with_provider_wire_name(original_wire_name.clone());
+    let result = hull_core::ToolResult::new(
+        call_id,
+        ToolOutcome::Success {
+            content: vec![ContentBlock::Text {
+                text: "done".into(),
+            }],
+        },
+    );
+    (original_wire_name, call, result, schema("a.b"))
 }
 
 #[cfg(test)]

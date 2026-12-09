@@ -10,7 +10,7 @@ mod oauth_callback;
 mod oauth_common;
 mod openai;
 mod openai_siwc;
-pub(crate) mod shared;
+mod shared;
 
 fn unix_now() -> u64 {
     std::time::SystemTime::now()

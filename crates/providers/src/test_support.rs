@@ -5,44 +5,12 @@ use crate::{
     ProviderModelList, ProviderRequest, ProviderSearchResult, ProviderStream, Route, RouteId,
 };
 use futures_util::{StreamExt, stream};
-use hull_core::{
-    ContentBlock, ContentHash, Message, ProviderCallId, TokenUsage, ToolCall, ToolCallId,
-    ToolOutcome, ToolResult, ToolSchema,
-};
+use hull_core::{Message, ProviderCallId, TokenUsage, ToolSchema};
 use std::sync::{Arc, Mutex, PoisonError};
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 /// The events one `stream` call yields.
 pub type Turn = Vec<Result<ProviderEvent, ProviderError>>;
-
-/// A continuation whose original tool catalog had a wire-name collision.
-#[must_use]
-pub fn wire_name_replay_fixture() -> (String, ToolCall, ToolResult, ToolSchema) {
-    let schema = |name: &str| ToolSchema {
-        name: name.to_owned(),
-        version: 1,
-        schema: serde_json::json!({"type":"object"}),
-        schema_hash: ContentHash::sha256(name.as_bytes()),
-    };
-    let first_catalog = [schema("a.b"), schema("a__b")];
-    let original_wire_name = crate::adapters::shared::WireToolNames::new(&first_catalog)
-        .expect("fixture names are distinct")
-        .wire("a.b");
-    let call_id = ToolCallId::new();
-    let call = ToolCall::new(call_id, "a.b", serde_json::json!({}))
-        .expect("fixture call is valid")
-        .with_provider_call_id(ProviderCallId::new("call-1").expect("fixture provider ID is valid"))
-        .with_provider_wire_name(original_wire_name.clone());
-    let result = ToolResult::new(
-        call_id,
-        ToolOutcome::Success {
-            content: vec![ContentBlock::Text {
-                text: "done".into(),
-            }],
-        },
-    );
-    (original_wire_name, call, result, schema("a.b"))
-}
 
 /// A turn that answers with `text`.
 #[must_use]

@@ -365,7 +365,8 @@ async fn streams_a_tool_call_whose_arguments_arrive_in_fragments() {
 
 #[test]
 fn chat_completions_replay_keeps_the_wire_name_from_the_original_tool_catalog() {
-    let (original_wire_name, call, result, tool) = crate::test_support::wire_name_replay_fixture();
+    let (original_wire_name, call, result, tool) =
+        crate::adapters::shared::wire_name_replay_fixture();
     assert_ne!(original_wire_name, "a__b");
     let continuation = ProviderRequest::new(
         Route::new(
