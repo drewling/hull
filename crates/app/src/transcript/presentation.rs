@@ -822,6 +822,8 @@ fn render_plain_message_row(
     } else {
         role
     };
+    // Seat replies are agent Markdown like the assistant's own text; only typed text stays plain.
+    let markdown = message.role() == Role::Assistant || sender.is_some();
     let research_result = research_result_for_message(message);
     let inbox_question = inbox_question_result_for_message(message);
     let body = research_result
@@ -842,7 +844,7 @@ fn render_plain_message_row(
         render_inbox_question_details(result, expanded, cx)
     } else {
         research_result.as_ref().map_or_else(
-            || render_message_content(key, &body, role, display_role, render_context),
+            || render_message_content(key, &body, markdown, display_role, render_context),
             |result| render_research_result_details(result, expanded, cx),
         )
     };
@@ -1025,17 +1027,28 @@ pub(super) fn sender_display_label(message: &Message) -> Option<String> {
 
 /// Agent-supplied text a person reads: control and bidirectional formatting characters dropped.
 pub(crate) fn without_control_and_bidi(text: &str) -> String {
+    sanitized(text, |_| false)
+}
+
+/// Like [`without_control_and_bidi`] for multi-line message bodies: line breaks and tabs stay so
+/// Markdown still parses.
+fn without_control_and_bidi_keeping_lines(text: &str) -> String {
+    sanitized(text, |character| matches!(character, '\n' | '\t'))
+}
+
+fn sanitized(text: &str, keep: fn(char) -> bool) -> String {
     text.chars()
-        .filter(|character| {
-            !character.is_control()
-                && !matches!(
-                    character,
-                    '\u{061c}'
-                        | '\u{200e}'
-                        | '\u{200f}'
-                        | '\u{202a}'..='\u{202e}'
-                        | '\u{2066}'..='\u{2069}'
-                )
+        .filter(|&character| {
+            keep(character)
+                || (!character.is_control()
+                    && !matches!(
+                        character,
+                        '\u{061c}'
+                            | '\u{200e}'
+                            | '\u{200f}'
+                            | '\u{202a}'..='\u{202e}'
+                            | '\u{2066}'..='\u{2069}'
+                    ))
         })
         .collect()
 }
@@ -1047,7 +1060,7 @@ pub(super) fn transcript_display_message(message: &Message) -> Option<(&'static 
     if let Some(display) = message.display_text() {
         return Some((
             role_label(message.role()),
-            without_control_and_bidi(display),
+            without_control_and_bidi_keeping_lines(display),
         ));
     }
     let text = message_text(message);
@@ -1067,7 +1080,7 @@ pub(super) fn transcript_display_message(message: &Message) -> Option<(&'static 
         };
         let note = context.get("note").and_then(serde_json::Value::as_str).filter(|note| !note.trim().is_empty());
         let display = note.map_or(answer.clone(), |note| format!("{answer}\n{note}"));
-        return Some(("You", without_control_and_bidi(&display)));
+        return Some(("You", without_control_and_bidi_keeping_lines(&display)));
     }
     if message.role() == Role::HookNote
         && let Some(summary) = hook_diagnostic_summary(&text)

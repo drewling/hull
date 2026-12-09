@@ -148,7 +148,7 @@ pub(super) struct TranscriptRenderContext<'a> {
 pub(super) fn render_message_content(
     key: TranscriptMessageKey,
     body: &str,
-    role: &str,
+    markdown: bool,
     display_role: &str,
     context: &TranscriptRenderContext<'_>,
 ) -> gpui::Div {
@@ -162,7 +162,7 @@ pub(super) fn render_message_content(
     let key_suffix = key.suffix();
     for (segment_index, segment) in transcript_segments(body).into_iter().enumerate() {
         match segment {
-            TranscriptSegment::Text(text) if !text.is_empty() && role == "Assistant" => {
+            TranscriptSegment::Text(text) if !text.is_empty() && markdown => {
                 let rendered = if let Some(rich) =
                     context.find.and_then(|find| find.rich(key, segment_index))
                 {

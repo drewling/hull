@@ -119,3 +119,22 @@ fn relayed_seat_messages_show_their_sender_and_never_unsafe_text() {
     let long = sender_display_label(&relayed(&"x".repeat(200))).expect("a long label is kept");
     assert!(long.chars().count() <= 41, "long label is bounded: {long}");
 }
+
+#[test]
+fn relayed_seat_replies_keep_their_line_breaks() {
+    let reply = "Message from Lead on Hull:\n\n**Removed:**\n- Writer\n\tScout\u{202e}";
+    let message = Message::new(
+        MessageId::new(),
+        Role::User,
+        vec![ContentBlock::Text {
+            text: reply.to_owned(),
+        }],
+    )
+    .with_sender_label("Lead".to_owned())
+    .with_display_text(reply.to_owned());
+
+    assert_eq!(
+        transcript_display_message(&message).map(|(_, text)| text),
+        Some("Message from Lead on Hull:\n\n**Removed:**\n- Writer\n\tScout".to_owned())
+    );
+}
