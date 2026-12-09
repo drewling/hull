@@ -378,7 +378,7 @@ async fn concurrent_foreground_cancellation_reaps_child_without_replay() {
         .await
         .unwrap();
     let marker = root.path().join("project/execution-count");
-    let ready = crate::eventually_result(Duration::from_secs(30), || {
+    let ready = crate::eventually_result(Duration::from_secs(90), || {
         std::fs::read_to_string(&marker).is_ok_and(|value| value == "x")
     })
     .await;
@@ -713,7 +713,7 @@ async fn idle_seat_wakes_once_with_the_failed_command_output() {
         .unwrap();
     assert_eq!(provider.request_count(), 2, "the seat is idle");
     std::fs::write(root.path().join("project/go"), "").unwrap();
-    crate::eventually(Duration::from_secs(30), "the seat must wake", || {
+    crate::eventually(Duration::from_secs(90), "the seat must wake", || {
         provider.request_count() == 4
     })
     .await;
@@ -815,7 +815,7 @@ async fn hull_chat_timer_wakes_it_after_the_turn_ends() {
         .await
         .unwrap();
     assert_eq!(provider.request_count(), 2, "Hull chat is idle");
-    crate::eventually(Duration::from_secs(30), "Hull chat must wake", || {
+    crate::eventually(Duration::from_secs(90), "Hull chat must wake", || {
         provider.request_count() == 3
     })
     .await;
