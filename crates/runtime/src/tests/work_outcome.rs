@@ -534,3 +534,33 @@ async fn accept_completed_task(
     );
     accepted_at
 }
+
+#[tokio::test]
+async fn a_final_reply_without_a_declared_result_is_not_a_completed_result() {
+    let data = tempfile::tempdir().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![text_turn(
+        "I read the guide and haven't made the change.",
+    )]));
+    let runtime = test_runtime_with(data.path(), provider);
+    let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
+    create_project_and_task(&runtime, project, seat, task).await;
+    generate_command(
+        &runtime,
+        CommandId::new(),
+        RunId::new(),
+        task,
+        Scope::new(project, None, None).unwrap(),
+        seat,
+        MessageId::new(),
+        "make the change",
+        Some(64),
+    )
+    .await
+    .unwrap();
+    let page = runtime
+        .project_completed_work_page(project, 0)
+        .await
+        .unwrap();
+    assert!(page.items.is_empty(), "{:?}", page.items);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
