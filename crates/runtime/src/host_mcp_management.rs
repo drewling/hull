@@ -176,15 +176,10 @@ impl Runtime {
             let registry = runtime
                 .blocking_call(move || read_registry(&registry_dir))
                 .await?;
-            let server = registry
+            let (endpoint, client) = registry
                 .get(&name)
+                .and_then(sign_in_target)
                 .ok_or(RuntimeError::McpRegistryChanged)?;
-            let text = |key: &str| server.get(key)?.as_str().map(str::to_owned);
-            let endpoint = text("url").ok_or(RuntimeError::McpRegistryChanged)?;
-            let client = text("client_id").map(|id| hull_mcp::OAuthClient {
-                id,
-                secret: text("client_secret"),
-            });
             hull_mcp::sign_in(
                 &endpoint,
                 &crate::host_mcp_lifecycle::auth_directory(&directory),
@@ -376,6 +371,16 @@ fn is_builtin(name: &str, saved: &Registry) -> bool {
             .is_none_or(|server| server.get("command").is_none() && server.get("url").is_none())
 }
 
+/// The URL to sign in to and the OAuth client saved on the server entry, if any.
+fn sign_in_target(server: &Value) -> Option<(String, Option<hull_mcp::OAuthClient>)> {
+    let text = |key: &str| server.get(key)?.as_str().map(str::to_owned);
+    let client = text("client_id").map(|id| hull_mcp::OAuthClient {
+        id,
+        secret: text("client_secret"),
+    });
+    Some((text("url")?, client))
+}
+
 fn edited_server(
     name: &str,
     previous: Option<&Value>,
@@ -425,4 +430,28 @@ fn apply_field<T: Serialize>(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sign_in_uses_the_client_saved_on_the_server_entry() {
+        let entry = serde_json::json!({
+            "type": "http", "url": "https://mcp.example/drive",
+            "client_id": "id-1", "client_secret": "secret-1"
+        });
+        let (endpoint, client) = sign_in_target(&entry).unwrap();
+        let client = client.unwrap();
+        assert_eq!(endpoint, "https://mcp.example/drive");
+        assert_eq!(
+            (client.id.as_str(), client.secret.as_deref()),
+            ("id-1", Some("secret-1"))
+        );
+
+        let plain = serde_json::json!({"type": "http", "url": "https://mcp.example/drive"});
+        assert!(sign_in_target(&plain).unwrap().1.is_none());
+        assert!(sign_in_target(&serde_json::json!({"command": "x"})).is_none());
+    }
 }
