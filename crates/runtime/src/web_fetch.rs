@@ -199,7 +199,10 @@ where
     let page = follow_redirects_with_sender(original, resolver, cancellation, send).await?;
     let (content_type, body, body_truncated) = read_body(page.response, cancellation).await?;
     let render_content_type = content_type.clone();
-    let render = tokio::task::spawn_blocking(move || render_content(&render_content_type, &body));
+    let final_url = page.final_url.clone();
+    let render = tokio::task::spawn_blocking(move || {
+        render_content(&render_content_type, &body, &final_url)
+    });
     let rendered = tokio::select! {
         () = cancellation.cancelled() => return Err(FetchFailure::cancelled()),
         result = render => result.map_err(|_| FetchFailure::conversion_failed())??,
@@ -338,27 +341,28 @@ fn is_html(content_type: &str) -> bool {
     matches!(content_type, "text/html" | "application/xhtml+xml")
 }
 
-fn render_content(content_type: &str, body: &[u8]) -> Result<String, FetchFailure> {
-    let mut source = String::from_utf8_lossy(body).into_owned();
+/// Reduces an HTML page to its readable article as Markdown, dropping navigation,
+/// scripts, styles and page chrome. Other text types pass through unchanged.
+fn render_content(content_type: &str, body: &[u8], base: &Url) -> Result<String, FetchFailure> {
+    let source = String::from_utf8_lossy(body);
     if !is_html(content_type) {
-        Ok(source)
-    } else {
-        normalize_html_doctype(&mut source);
-        validate_html_nesting(&source)?;
-        html2md_rs::to_md::safe_from_html_to_md(source)
-            .map_err(|_| FetchFailure::conversion_failed())
+        return Ok(source.into_owned());
     }
-}
-
-/// The converter wants an upper-case doctype, so fix the case near the top.
-fn normalize_html_doctype(source: &mut String) {
-    let head = source.len().min(512);
-    let Some(head) = source.get(..head).map(str::to_ascii_lowercase) else {
-        return;
+    validate_html_nesting(&source)?;
+    let config = dom_smoothie::Config {
+        text_mode: dom_smoothie::TextMode::Markdown,
+        ..Default::default()
     };
-    if let Some(at) = head.find("<!doctype") {
-        source.replace_range(at..at + "<!doctype".len(), "<!DOCTYPE");
-    }
+    let article =
+        dom_smoothie::Readability::new(source.as_ref(), Some(base.as_str()), Some(config))
+            .and_then(|mut readability| readability.parse())
+            .map_err(|_| FetchFailure::conversion_failed())?;
+    let title = article.title.trim();
+    Ok(if title.is_empty() {
+        article.text_content.to_string()
+    } else {
+        format!("# {title}\n\n{}", article.text_content)
+    })
 }
 
 /// Rejects pages nested deeply enough to overflow the converter's stack.
