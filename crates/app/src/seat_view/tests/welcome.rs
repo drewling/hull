@@ -48,25 +48,6 @@ async fn welcome_examples_fill_a_draft_without_sending_or_overwriting(
         window.debug_bounds("hull-welcome-example-0").is_none(),
         "no-project welcome must not show examples"
     );
-    window.simulate_resize(gpui::size(px(760.), px(480.)));
-    window.update(|window, cx| {
-        view.update(cx, |view, cx| view.set_away(true, cx));
-        window.draw(cx).clear(cx);
-        let snapshots = gpui_kit::base::test_support::snapshots(window);
-        let badge = snapshots
-            .iter()
-            .find(|item| item.label() == Some("Away is on"))
-            .expect("Away remains visible in an empty chat");
-        let title = snapshots
-            .iter()
-            .find(|item| item.label() == Some("Welcome to Hull"))
-            .expect("welcome title");
-        assert!(
-            badge.bounds().bottom() <= title.bounds().top(),
-            "Away is above the title"
-        );
-        view.update(cx, |view, cx| view.set_away(false, cx));
-    });
     window.simulate_resize(gpui::size(px(1280.), px(800.)));
     window.update(|window, _| {
         assert!(

@@ -45,19 +45,28 @@ async fn away_switch_recovers_when_foreground_reads_are_busy(cx: &mut gpui::Test
         })
         .await;
     let guards = crate::runtime_data::test_support::occupy_read_slots(&data, window).await;
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(480.)));
     window.update(|_, cx| away.update(cx, |away, cx| away.request_mode(true, cx)));
     window
         .condition(&away, |away, _| {
             away.footer_state().status == AwayFooterStatus::Away && !away.footer_state().busy
         })
         .await;
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let title = window
+        .debug_bounds("hull-welcome-title")
+        .expect("empty Hull chat shows its welcome");
+    window.update(|window, _| {
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let badge = snapshots
+            .iter()
+            .find(|item| {
+                item.label() == Some("Away is on") && item.role() == Some(gpui::Role::Status)
+            })
+            .expect("Away is on");
         assert!(
-            gpui_kit::base::test_support::snapshots(window)
-                .iter()
-                .any(|item| item.label() == Some("Away is on")
-                    && item.role() == Some(gpui::Role::Status))
+            badge.bounds().bottom() <= title.top(),
+            "the badge floats above the welcome"
         );
     });
     window.update(|_, cx| away.update(cx, |away, cx| away.request_mode(false, cx)));
@@ -74,6 +83,11 @@ async fn away_switch_recovers_when_foreground_reads_are_busy(cx: &mut gpui::Test
                 .any(|item| item.label() == Some("Away is on"))
         );
     });
+    assert_eq!(
+        window.debug_bounds("hull-welcome-title"),
+        Some(title),
+        "toggling Away moves nothing underneath"
+    );
     drop(guards);
 }
 
