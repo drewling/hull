@@ -9,8 +9,6 @@ use hull_runtime::{
 };
 use serde_json::{Value, json};
 use std::{collections::HashMap, path::Path};
-use tokio::sync::broadcast;
-use tokio_util::sync::CancellationToken;
 
 #[cfg(test)]
 mod tests;
@@ -240,50 +238,6 @@ pub(super) async fn work_status(
         "result": result,
         "cancel_reason": work.cancellation.as_ref().filter(|record| record.current).map(|record| &record.reason),
     }))
-}
-
-/// Blocks until the work is completed, then returns its status. Failure, cancellation or a block
-/// that needs a person is an error carrying the reason. Cancelling only stops the wait.
-pub(super) async fn work_wait(
-    runtime: &Runtime,
-    default_project: ProjectId,
-    project: Option<&str>,
-    task: &str,
-    cancellation: CancellationToken,
-) -> Result<Value, CliError> {
-    // Subscribe before the first read so a change between read and wait is not missed.
-    let mut changes = runtime.subscribe_changes();
-    loop {
-        let status = work_status(runtime, default_project, project, task).await?;
-        let text = |key: &str| status[key].as_str().unwrap_or("no reason given").to_owned();
-        match (status["status"].as_str(), status["run_status"].as_str()) {
-            (Some("completed"), _) => return Ok(status),
-            (Some("cancelled"), _) => {
-                return Err(CliError(format!(
-                    "work was cancelled: {}",
-                    text("cancel_reason")
-                )));
-            }
-            (Some("blocked"), _) => {
-                return Err(CliError(format!(
-                    "work is blocked: {}",
-                    text("blocked_reason")
-                )));
-            }
-            (_, Some(run @ ("failed" | "interrupted" | "cancelled"))) => {
-                return Err(CliError(format!("the latest run of this work {run}")));
-            }
-            _ => {}
-        }
-        tokio::select! {
-            () = cancellation.cancelled() => return Err(CliError("stopped waiting; the work continues".into())),
-            change = changes.recv() => {
-                if matches!(change, Err(broadcast::error::RecvError::Closed)) {
-                    return Err(CliError("Hull stopped before the work finished".into()));
-                }
-            }
-        }
-    }
 }
 
 pub(super) async fn work_accept(

@@ -23,6 +23,12 @@ Leads and Hull chat can add, rename, remove and group seats into pods, and creat
 ## Routines
 Recurring or one-off work for a seat: project.create_routine, or project.create_own_routine to schedule yourself. The user sees, runs now, pauses or edits them on the Routines page of the project. Routines run while Hull is open; a missed run catches up once within 24 hours.
 
+## Background commands and timers
+- Long command: shell with action start and wake_on_exit true, then end your turn. When it exits, Hull wakes you once with its task_id and exit status, even if you are idle; read its output with action read. cancel stops it without a wake.
+- Timer: start `sleep N` (N seconds) the same way to be woken after N seconds. Use a routine for recurring or much later work.
+- Hull chat passes a project_id from list_projects for the folder the command runs in.
+- Background commands run inside the open Hull app. Quitting Hull stops them without a wake, and so does a `hull -p` or `hull seat send` that runs without the app when it exits.
+
 ## Other app features
 - Skills: Settings > Skills manages reusable instructions and public GitHub sources; github_skill_install works only from a source the user added and enabled.
 - MCP servers: add, list, enable, disable and remove with mcp_servers, or in Settings > MCP.

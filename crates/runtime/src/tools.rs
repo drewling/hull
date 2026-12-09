@@ -1506,7 +1506,7 @@ impl ToolRegistration {
                     "command": {"type": "string"},
                     "wake_on_exit": {
                         "type": "boolean",
-                        "description": "With start only: keep the command running after this run ends and, when it exits, deliver its task_id and exit status to you once as a new message, starting a turn if you are idle. Output stays readable with read for an hour. Stopping the command with cancel cancels the wake. Use it to end your turn instead of polling a long build."
+                        "description": "With start only: keep the command running after this run ends and, when it exits, deliver its task_id and exit status to you once as a new message, starting a turn if you are idle. Output stays readable with read for an hour. Stopping the command with cancel cancels the wake. Use it to end your turn instead of polling a long build, or start `sleep N` with it as a timer that wakes you after N seconds."
                     },
                     "timeout_seconds": {
                         "type": "integer",
