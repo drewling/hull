@@ -193,6 +193,53 @@ async fn testing_a_server_shows_an_actionable_result_in_its_row(cx: &mut gpui::T
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
 }
 
+#[gpui::test]
+async fn server_row_actions_run_toggle_test_remove_without_sign_in(cx: &mut gpui::TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let registry = serde_json::json!({"mcpServers":{"local":{"command":"hull-no-such-program","cwd":root.path(),"enabled":false}}});
+    std::fs::write(
+        root.path().join("mcp.json"),
+        serde_json::to_vec(&registry).unwrap(),
+    )
+    .unwrap();
+    let mut host =
+        crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
+    let data = host.data();
+    let slot = Rc::new(RefCell::new(None));
+    let capture = slot.clone();
+    let (_, window) = cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| McpSettingsView::new(Some(data), false, window, cx));
+        *capture.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    let view = slot.borrow().clone().unwrap();
+    window
+        .real_condition(&view, "server list loads", |view, _| view.servers.is_some())
+        .await;
+    let (toggle, test, remove, sign_in) = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        let left = |label: &str| {
+            items
+                .iter()
+                .find(|item| item.visible() && item.label() == Some(label))
+                .map(|item| item.bounds().left())
+        };
+        (
+            left("Enable local"),
+            left("Test local"),
+            left("Remove local"),
+            left("Sign in to local"),
+        )
+    });
+    let (toggle, test, remove) = (toggle.unwrap(), test.unwrap(), remove.unwrap());
+    assert!(toggle < test && test < remove);
+    assert!(sign_in.is_none());
+    crate::runtime_data::test_support::shutdown_test_host(&mut host);
+}
+
 fn click(window: &mut gpui::VisualTestContext, label: &str) {
     let bounds = window.update(|window, cx| {
         window.draw(cx).clear(cx);
