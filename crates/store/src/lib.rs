@@ -213,11 +213,6 @@ pub enum StoreOpenError {
         backup: String,
         source: Box<StoreError>,
     },
-    SchemaMigrationFailed {
-        from_version: i64,
-        to_version: i64,
-        source: Box<StoreError>,
-    },
     SqliteTooOld {
         found: String,
     },
@@ -235,10 +230,6 @@ impl std::fmt::Display for StoreOpenError {
                     "Hull moved old data to {backup} before opening failed: {source}"
                 )
             }
-            Self::SchemaMigrationFailed { from_version, to_version, source } => write!(
-                f,
-                "Hull could not safely migrate schema {from_version} to {to_version}; the original database was retained: {source}"
-            ),
             Self::SqliteTooOld { .. } => f.write_str(
                 "Hull needs a newer local database library. Update Hull, then try again.",
             ),
@@ -249,9 +240,7 @@ impl std::fmt::Display for StoreOpenError {
 impl std::error::Error for StoreOpenError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::DataReset { source, .. } | Self::SchemaMigrationFailed { source, .. } => {
-                Some(source.as_ref())
-            }
+            Self::DataReset { source, .. } => Some(source.as_ref()),
             Self::CoordinatorAlreadyRunning | Self::SqliteTooOld { .. } => None,
         }
     }

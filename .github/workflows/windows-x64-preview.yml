@@ -3,13 +3,37 @@ name: Windows x64 preview
 on:
   push:
     branches: [feat/windows-x64-validation]
+  pull_request:
+    branches: [main]
 
 permissions:
   contents: read
 
 jobs:
+  windows-tests:
+    name: Windows x64 tests
+    runs-on: windows-2025
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test private Store and persistence
+        run: cargo test --locked -p hull-store --lib -- --test-threads=1
+      - name: Test provider credentials
+        run: cargo test --locked -p hull-providers --lib -- --test-threads=1
+      - name: Test native Windows runtime paths
+        run: cargo test --locked -p hull-runtime --lib -- windows --test-threads=1
+      - name: Test runtime integration
+        run: cargo test --locked -p hull-runtime --test integration -- --test-threads=4
+      - name: Test desktop CLI routing
+        run: cargo test --locked -p hull-cli --lib -- --test-threads=1
+
   preview:
-    if: github.repository == 'drewling/hull'
+    needs: windows-tests
+    if: github.event_name == 'push' && github.repository == 'drewling/hull'
     runs-on: windows-2025
     timeout-minutes: 60
     env:

@@ -469,8 +469,10 @@ async fn openai_sends_readable_tool_names_and_descriptions_and_dispatches_them()
     assert_eq!(tool["description"], "Adds a seat.");
     assert!(tool["parameters"].get("description").is_none());
     assert!(events.iter().any(|event| matches!(event,
-        Ok(ProviderEvent::ToolCallComplete { name, provider_call_id, .. })
-            if name == "project.create_seat" && provider_call_id.as_str() == "call-dot"
+        Ok(ProviderEvent::ToolCallComplete { name, wire_name, provider_call_id, .. })
+            if name == "project.create_seat"
+                && wire_name == "project__create_seat"
+                && provider_call_id.as_str() == "call-dot"
     )));
 }
 
@@ -490,6 +492,35 @@ async fn openai_tool_name_collisions_stay_distinct_and_dispatch_to_the_called_to
     assert!(dotted.starts_with("a_b_") && dotted.len() <= 64);
     assert_eq!(names.get(&dotted).map(String::as_str), Some("a.b"));
     assert_eq!(names.get("a__b").map(String::as_str), Some("a__b"));
+}
+
+#[test]
+fn responses_replay_keeps_the_wire_name_from_the_original_tool_catalog() {
+    let (original_wire_name, call, result, tool) =
+        crate::adapters::shared::wire_name_replay_fixture();
+    assert_ne!(original_wire_name, "a__b");
+    let continuation = ProviderRequest::new(
+        route("http://127.0.0.1:1".into(), "openai"),
+        vec![
+            Message::new(
+                MessageId::new(),
+                Role::Assistant,
+                vec![ContentBlock::ToolCall(call)],
+            ),
+            Message::new(
+                MessageId::new(),
+                Role::Tool,
+                vec![ContentBlock::ToolResult(result)],
+            ),
+        ],
+        vec![tool],
+        Some(128),
+    );
+
+    let body = super::request_body(&continuation, false).expect("valid continuation");
+    assert_eq!(body["input"][0]["name"], original_wire_name);
+    assert_eq!(body["input"][1]["type"], "function_call_output");
+    assert_eq!(body["input"][1]["call_id"], "call-1");
 }
 
 #[tokio::test]

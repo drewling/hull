@@ -1,7 +1,7 @@
 use super::*;
 use crate::{open_runtime, remote::execute_in_app};
 use hull_core::SeatId;
-use hull_runtime::{HostProviderRouteSettings, ShutdownMode};
+use hull_runtime::ShutdownMode;
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
 use tokio::net::windows::named_pipe::ServerOptions;
@@ -37,9 +37,7 @@ async fn routes_commands_to_the_open_app_and_falls_back_when_closed() {
         .unwrap();
     let contexts = Arc::new(ProjectRuntimeContexts::new(
         Some(data_dir.clone()),
-        None,
         runtime.clone(),
-        HostProviderRouteSettings::default(),
     ));
     let stop = CancellationToken::new();
     let server = tokio::spawn(serve_cli(

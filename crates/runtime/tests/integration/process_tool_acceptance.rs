@@ -176,6 +176,7 @@ impl Provider for ProcessProvider {
                 let complete_call_id = provider_call_id;
                 let start_name = plan.tool_name.clone();
                 let complete_name = plan.tool_name;
+                let wire_name = start_name.clone();
                 let arguments = plan.arguments;
                 let start = stream::once(async move {
                     if let Some(gate) = gate {
@@ -194,6 +195,7 @@ impl Provider for ProcessProvider {
                         index: 0,
                         provider_call_id: complete_call_id,
                         name: complete_name,
+                        wire_name,
                         arguments,
                     }),
                     Ok(ProviderEvent::Usage(TokenUsage {

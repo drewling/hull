@@ -66,3 +66,25 @@ fn transcript_fences_preserve_unclosed_text_and_parse_tilde_crlf_blocks() {
         )]
     );
 }
+
+#[test]
+fn saved_instruction_layer_is_hidden_and_the_typed_message_is_shown() {
+    let layer = "<hull-command name=\"/aside\" source=\"user\" path=\"/Users/x/SKILL.md\">\nSkill body\n</hull-command>";
+    let message = Message::new(
+        MessageId::new(),
+        Role::User,
+        vec![
+            ContentBlock::Text {
+                text: layer.to_owned(),
+            },
+            ContentBlock::Text {
+                text: "/aside check the site".to_owned(),
+            },
+        ],
+    );
+    assert_eq!(message_text(&message), "/aside check the site");
+    assert_eq!(
+        transcript_display_message(&message).map(|(_, text)| text),
+        Some("/aside check the site".to_owned())
+    );
+}

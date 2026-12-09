@@ -27,8 +27,11 @@ async fn runtime(
     provider: Arc<dyn Provider>,
 ) -> Runtime {
     let id = ProviderId::from("fixture");
+    let data = root.join("data");
+    #[cfg(windows)]
+    hull_store::prepare_data_root(&data).unwrap();
     Runtime::open_with_tools(
-        root,
+        &data,
         vec![Route::new(
             RouteId::from("fixture"),
             id.clone(),
@@ -363,7 +366,7 @@ async fn malformed_cursor_key_only_disables_paged_task_result_reads() {
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
         drop(runtime);
 
-        let entries = fs::read_dir(root.path()).unwrap();
+        let entries = fs::read_dir(root.path().join("data")).unwrap();
         let paths = entries
             .map(|entry| entry.unwrap())
             .filter(|entry| {

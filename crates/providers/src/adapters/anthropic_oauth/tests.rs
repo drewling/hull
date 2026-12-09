@@ -8,7 +8,10 @@ use tokio::{
 
 fn file_store() -> Arc<FileAnthropicOAuthStore> {
     Arc::new(FileAnthropicOAuthStore::new(
-        &tempfile::tempdir().expect("scratch data dir").keep(),
+        &tempfile::tempdir()
+            .expect("scratch data dir")
+            .keep()
+            .join("private"),
     ))
 }
 
@@ -809,7 +812,7 @@ async fn write_response(stream: &mut TcpStream, body: &str) {
 fn file_store_round_trips_subscription_tokens_and_debug_is_redacted() {
     let data_dir = tempfile::tempdir().unwrap();
     let reference = CredentialRef::from("account-file-store-test");
-    let store = FileAnthropicOAuthStore::new(data_dir.path());
+    let store = FileAnthropicOAuthStore::new(&data_dir.path().join("private"));
     assert!(store.load(&reference).unwrap().is_none());
     let tokens = StoredTokens {
         access_token: "hidden-access-value".to_owned(),

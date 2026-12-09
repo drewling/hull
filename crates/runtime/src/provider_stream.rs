@@ -411,6 +411,7 @@ impl Runtime {
                     index,
                     provider_call_id,
                     name,
+                    wire_name,
                     arguments,
                 })) => {
                     turn.activity_started = true;
@@ -447,6 +448,7 @@ impl Runtime {
                     }
                     let call = match ToolCall::new(ToolCallId::new(), name, arguments).map(|call| {
                         call.with_provider_call_id(provider_call_id)
+                            .with_provider_wire_name(wire_name)
                             .with_provider_reasoning(std::mem::take(&mut reasoning))
                     }) {
                         Ok(call) => call,

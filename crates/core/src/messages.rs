@@ -29,6 +29,9 @@ pub struct ToolCall {
     arguments: JsonValue,
     #[serde(skip_serializing_if = "Option::is_none")]
     provider_call_id: Option<ProviderCallId>,
+    /// The provider-visible tool name, retained so a later request can replay the same call.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    provider_wire_name: Option<String>,
     /// Opaque provider reasoning items sent before this call, replayed in order within the turn.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     provider_reasoning: Vec<JsonValue>,
@@ -40,6 +43,7 @@ struct ToolCallRepr {
     name: String,
     arguments: JsonValue,
     provider_call_id: Option<ProviderCallId>,
+    provider_wire_name: Option<String>,
     #[serde(default)]
     provider_reasoning: Vec<JsonValue>,
 }
@@ -57,6 +61,7 @@ impl<'de> Deserialize<'de> for ToolCall {
         )
         .map_err(serde::de::Error::custom)?;
         call.provider_call_id = representation.provider_call_id;
+        call.provider_wire_name = representation.provider_wire_name;
         call.provider_reasoning = representation.provider_reasoning;
         Ok(call)
     }
@@ -86,6 +91,7 @@ impl ToolCall {
             name,
             arguments,
             provider_call_id: None,
+            provider_wire_name: None,
             provider_reasoning: Vec::new(),
         })
     }
@@ -94,6 +100,13 @@ impl ToolCall {
     #[must_use]
     pub fn with_provider_call_id(mut self, provider_call_id: ProviderCallId) -> Self {
         self.provider_call_id = Some(provider_call_id);
+        self
+    }
+
+    /// Attaches the provider-visible name needed to replay this tool call in a later request.
+    #[must_use]
+    pub fn with_provider_wire_name(mut self, provider_wire_name: String) -> Self {
+        self.provider_wire_name = Some(provider_wire_name);
         self
     }
 
@@ -122,6 +135,11 @@ impl ToolCall {
     #[must_use]
     pub fn provider_call_id(&self) -> Option<&ProviderCallId> {
         self.provider_call_id.as_ref()
+    }
+
+    #[must_use]
+    pub fn provider_wire_name(&self) -> Option<&str> {
+        self.provider_wire_name.as_deref()
     }
 
     #[must_use]

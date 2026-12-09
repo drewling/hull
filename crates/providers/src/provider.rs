@@ -234,6 +234,7 @@ pub enum ProviderEvent {
         index: u32,
         provider_call_id: hull_core::ProviderCallId,
         name: String,
+        wire_name: String,
         arguments: serde_json::Value,
     },
     Usage(TokenUsage),

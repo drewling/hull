@@ -213,16 +213,6 @@ impl Store {
 ///
 /// Backups preserve the database and its SQLite sidecars before the live files are removed.
 fn open_hull_database(path: &Path) -> Result<(Connection, Option<String>), StoreError> {
-    #[cfg(windows)]
-    return open_hull_database_with_migrator(path, migrate_schema_99_to_100);
-    #[cfg(not(windows))]
-    open_hull_database_with_migrator(path)
-}
-
-fn open_hull_database_with_migrator(
-    path: &Path,
-    #[cfg(windows)] migrate: impl FnOnce(&mut Connection) -> Result<(), StoreError>,
-) -> Result<(Connection, Option<String>), StoreError> {
     if !path.try_exists()? {
         for suffix in ["-wal", "-shm"] {
             let mut sidecar = path.as_os_str().to_os_string();
@@ -242,8 +232,6 @@ fn open_hull_database_with_migrator(
         }
     }
     let connection = Connection::open(path)?;
-    #[cfg(windows)]
-    let mut connection = connection;
     connection.busy_timeout(BUSY_TIMEOUT)?;
     let application_id: i64 =
         connection.pragma_query_value(None, "application_id", |row| row.get(0))?;
@@ -261,20 +249,6 @@ fn open_hull_database_with_migrator(
         let preserved = (!backups.is_empty()).then(|| backups.join(", "));
         return Ok((connection, preserved));
     }
-    #[cfg(windows)]
-    if CURRENT_SCHEMA_VERSION == 100
-        && application_id == HULL_APPLICATION_ID
-        && schema_version == 99
-    {
-        migrate(&mut connection).map_err(|source| {
-            StoreError::Open(crate::StoreOpenError::SchemaMigrationFailed {
-                from_version: 99,
-                to_version: 100,
-                source: Box::new(source),
-            })
-        })?;
-        return Ok((connection, None));
-    }
     connection.set_db_config(
         rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
         true,
@@ -288,49 +262,6 @@ fn open_hull_database_with_migrator(
         })
     })?;
     Ok((connection, Some(backup)))
-}
-
-#[cfg(windows)]
-fn migrate_schema_99_to_100(connection: &mut Connection) -> Result<(), StoreError> {
-    migrate_schema_99_to_100_with(connection, || Ok(()))
-}
-
-#[cfg(windows)]
-fn migrate_schema_99_to_100_with(
-    connection: &mut Connection,
-    before_commit: impl FnOnce() -> Result<(), StoreError>,
-) -> Result<(), StoreError> {
-    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let application_id: i64 =
-        transaction.pragma_query_value(None, "application_id", |row| row.get(0))?;
-    let schema_version: i64 =
-        transaction.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if application_id != HULL_APPLICATION_ID || schema_version != 99 {
-        return Err(StoreError::Persistence(PersistenceError::MalformedRecord));
-    }
-    let columns = table_columns(&transaction, "tasks")?;
-    if columns.iter().any(|name| name == "requester_seat") {
-        return Err(StoreError::Persistence(PersistenceError::MalformedRecord));
-    }
-    transaction.execute_batch("ALTER TABLE tasks ADD COLUMN requester_seat TEXT;")?;
-    transaction.pragma_update(None, "user_version", 100)?;
-    before_commit()?;
-    transaction.commit()?;
-    Ok(())
-}
-
-#[cfg(windows)]
-fn table_columns(connection: &Connection, table: &str) -> Result<Vec<String>, StoreError> {
-    let table = quote_sql_identifier(table);
-    let mut statement = connection.prepare(&format!("PRAGMA table_info({table})"))?;
-    Ok(statement
-        .query_map([], |row| row.get::<_, String>(1))?
-        .collect::<Result<Vec<_>, _>>()?)
-}
-
-#[cfg(windows)]
-fn quote_sql_identifier(value: &str) -> String {
-    format!("\"{}\"", value.replace('"', "\"\""))
 }
 
 fn database_backups(path: &Path) -> Result<Vec<String>, StoreError> {
@@ -490,6 +421,3 @@ fn acquire_coordinator_lock(lock: &File, lock_wait: Duration) -> Result<(), Stor
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(all(test, windows))]
-mod schema_99_migration_tests;

@@ -116,6 +116,7 @@ fn tool_call(name: &str, arguments: serde_json::Value) -> ProviderStream {
             index: 0,
             provider_call_id,
             name,
+            wire_name: "message-call".into(),
             arguments,
         }),
         Ok(ProviderEvent::Completed),

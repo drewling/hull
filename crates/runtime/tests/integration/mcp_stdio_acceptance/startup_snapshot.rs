@@ -6,9 +6,7 @@ async fn project_configuration_is_never_started_or_imported() {
     let root = tempfile::tempdir().unwrap();
     let data = root.path().join("data");
     let project_root = root.path().join("project");
-    for directory in [&data, &project_root] {
-        fs::create_dir(directory).unwrap();
-    }
+    fs::create_dir(&project_root).unwrap();
     let start = root.path().join("project-started");
     let path = project_root.join(".mcp.json");
     let config = serde_json::json!({"mcpServers": {

@@ -50,7 +50,12 @@ impl FileOpenAiSiwcStore {
 }
 
 fn memory_store() -> FileOpenAiSiwcStore {
-    FileOpenAiSiwcStore::new(&tempfile::tempdir().expect("scratch data dir").keep())
+    FileOpenAiSiwcStore::new(
+        &tempfile::tempdir()
+            .expect("scratch data dir")
+            .keep()
+            .join("private"),
+    )
 }
 
 fn manager(store: FileOpenAiSiwcStore, token_endpoint: Url) -> OpenAiSiwcSessionManager {

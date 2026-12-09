@@ -449,14 +449,28 @@ async fn http_servers_of_both_handshakes_accept_a_bearer_header() {
 async fn a_legacy_http_sse_server_is_discovered_and_called() {
     let root = temp_root();
     let call_log = root.join("calls.jsonl");
+    let auth_log = root.join("auth.log");
     let (_child, port) = start_http_fixture(&[
+        ("MCP_EXPECT_BEARER", "fixture".as_ref()),
+        ("MCP_AUTH_LOG", auth_log.as_os_str()),
         ("MCP_TRANSPORT", "sse".as_ref()),
         ("MCP_LIFECYCLE", "initialize".as_ref()),
         ("MCP_CALL_LOG", call_log.as_os_str()),
     ])
     .await;
 
-    let call = discover_and_call(port, "/sse", hull_mcp::HttpHeaders::default(), &call_log).await;
+    let unsigned = McpSession::connect_http(
+        session_key(ProjectId::new()),
+        format!("http://127.0.0.1:{port}/sse"),
+        hull_mcp::HttpHeaders::default(),
+        None,
+        CancellationToken::new(),
+    )
+    .await;
+    assert!(matches!(unsigned, Err(error) if error.needs_sign_in()));
+    let headers =
+        hull_mcp::HttpHeaders::new([("Authorization".into(), "Bearer fixture".into())]).unwrap();
+    let call = discover_and_call(port, "/sse", headers, &call_log).await;
 
     assert_eq!(call["arguments"]["text"], "hello");
 }

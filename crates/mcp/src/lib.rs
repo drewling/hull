@@ -362,15 +362,37 @@ impl McpSession {
             Some(directory) => oauth::stored_manager(&endpoint, directory).await?,
             None => None,
         };
+        // Both HTTP transports send the configured headers. Keep redirects on the original origin.
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::custom(|attempt| {
+                if attempt.previous().len() < 10
+                    && attempt
+                        .previous()
+                        .first()
+                        .is_some_and(|first| first.origin() == attempt.url().origin())
+                {
+                    attempt.follow()
+                } else {
+                    attempt.stop()
+                }
+            }))
+            .referer(false)
+            .build()
+            .map_err(|source| {
+                McpError::caused(
+                    McpError::Connection("HTTP client setup failed".into()),
+                    source,
+                )
+            })?;
         let legacy_headers = config.custom_headers.clone();
         let streamable = match stored {
             Some(manager) => {
-                let client = AuthClient::new(reqwest::Client::new(), manager);
+                let client = AuthClient::new(client.clone(), manager);
                 let transport = StreamableHttpClientTransport::with_client(client, config);
                 Self::from_transport(key.clone(), transport, cancellation.clone()).await
             }
             None => {
-                let transport = StreamableHttpClientTransport::from_config(config);
+                let transport = StreamableHttpClientTransport::with_client(client.clone(), config);
                 Self::from_transport(key.clone(), transport, cancellation.clone()).await
             }
         };
@@ -391,9 +413,20 @@ impl McpSession {
             headers: sse::headers(legacy_headers),
             manager,
         };
-        match sse::connect(&endpoint, auth).await {
+        let legacy = tokio::select! {
+            () = cancellation.cancelled() => return Err(McpError::Closed),
+            result = sse::connect(client, &endpoint, auth) => result,
+        };
+        match legacy {
             Ok(Some(transport)) => Self::from_transport(key, transport, cancellation).await,
-            Ok(None) | Err(_) => Err(error),
+            Ok(None) => Err(error),
+            Err(source) if source.kind() == std::io::ErrorKind::PermissionDenied => {
+                Err(McpError::SignInNeeded)
+            }
+            Err(source) => Err(McpError::caused(
+                McpError::Connection("MCP event stream failed".into()),
+                source,
+            )),
         }
     }
 

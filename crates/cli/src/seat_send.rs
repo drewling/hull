@@ -399,17 +399,26 @@ pub(super) async fn message_for_send(
         return Err(command_diagnostic_error(name, diagnostic));
     }
     let expanded = result.map_err(|error| match error {
-            hull_runtime::commands::CommandError::BuiltIn => CliError(format!(
-                "built-in command /{} is not supported by seat send; use /help for available CLI operations",
-                name.as_deref().unwrap_or_default()
-            )),
-            hull_runtime::commands::CommandError::MissingArgument(index) => CliError(format!(
-                "command /{} is missing required positional argument ${index}; supply values through ${index} after the command",
-                name.as_deref().unwrap_or_default()
-            )),
-            error => CliError(error.to_string()),
-        })?
-        .ok_or_else(|| CliError("slash command could not be parsed".to_owned()))?;
+        hull_runtime::commands::CommandError::BuiltIn => CliError(format!(
+            "built-in command /{} is not supported by seat send; use /help for available CLI operations",
+            name.as_deref().unwrap_or_default()
+        )),
+        hull_runtime::commands::CommandError::MissingArgument(index) => CliError(format!(
+            "command /{} is missing required positional argument ${index}; supply values through ${index} after the command",
+            name.as_deref().unwrap_or_default()
+        )),
+        error => CliError(error.to_string()),
+    })?;
+    // A skill stays as typed; the model loads it through the skill tool.
+    let Some(expanded) = expanded else {
+        return Ok(Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text {
+                text: text.to_owned(),
+            }],
+        ));
+    };
     let display_text = expanded.original_message.clone();
     Ok(Message::new(
         MessageId::new(),

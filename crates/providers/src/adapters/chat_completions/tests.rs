@@ -364,6 +364,44 @@ async fn streams_a_tool_call_whose_arguments_arrive_in_fragments() {
 }
 
 #[test]
+fn chat_completions_replay_keeps_the_wire_name_from_the_original_tool_catalog() {
+    let (original_wire_name, call, result, tool) =
+        crate::adapters::shared::wire_name_replay_fixture();
+    assert_ne!(original_wire_name, "a__b");
+    let continuation = ProviderRequest::new(
+        Route::new(
+            RouteId::from("test"),
+            ProviderId::from("compatible"),
+            "https://example.com",
+            "model",
+            None,
+        ),
+        vec![
+            Message::new(
+                MessageId::new(),
+                Role::Assistant,
+                vec![ContentBlock::ToolCall(call)],
+            ),
+            Message::new(
+                MessageId::new(),
+                Role::Tool,
+                vec![ContentBlock::ToolResult(result)],
+            ),
+        ],
+        vec![tool],
+        Some(128),
+    );
+
+    let body = super::request_body(&continuation).expect("valid continuation");
+    assert_eq!(
+        body["messages"][0]["tool_calls"][0]["function"]["name"],
+        original_wire_name
+    );
+    assert_eq!(body["messages"][1]["role"], "tool");
+    assert_eq!(body["messages"][1]["tool_call_id"], "call-1");
+}
+
+#[test]
 fn openrouter_requests_carry_app_attribution_headers_and_others_do_not() {
     let headers = |base_url| {
         let builder = reqwest::Client::new().post("http://localhost/chat/completions");

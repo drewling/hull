@@ -58,11 +58,11 @@ struct SseWorker {
 /// Opens the event stream and waits for the `endpoint` event. `Ok(None)` means the URL does not
 /// speak legacy HTTP+SSE.
 pub(crate) async fn connect(
+    client: reqwest::Client,
     url: &str,
     auth: SseAuth,
 ) -> io::Result<Option<WorkerTransport<impl Worker<Role = RoleClient, Error = io::Error>>>> {
     let url = Url::parse(url).map_err(io::Error::other)?;
-    let client = reqwest::Client::new();
     let request = auth
         .apply(
             client
@@ -70,7 +70,13 @@ pub(crate) async fn connect(
                 .header(header::ACCEPT, "text/event-stream"),
         )
         .await?;
-    let response = request.send().await.map_err(io::Error::other)?;
+    let response = tokio::time::timeout(ENDPOINT_TIMEOUT, request.send())
+        .await
+        .map_err(|_| io::ErrorKind::TimedOut)?
+        .map_err(io::Error::other)?;
+    if response.status() == reqwest::StatusCode::UNAUTHORIZED {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
     let is_stream = response.status().is_success()
         && response
             .headers()
@@ -80,21 +86,20 @@ pub(crate) async fn connect(
     if !is_stream {
         return Ok(None);
     }
+    let stream_url = response.url().clone();
     let mut events =
         EventReader::new(Box::pin(response.bytes_stream().map(|chunk| {
             chunk.map(|bytes| bytes.to_vec()).map_err(io::Error::other)
         })));
-    let Ok(Some(event)) = tokio::time::timeout(ENDPOINT_TIMEOUT, events.next()).await else {
-        return Ok(None);
-    };
-    let Ok(Event { name, data }) = event else {
-        return Ok(None);
-    };
+    let Event { name, data } = tokio::time::timeout(ENDPOINT_TIMEOUT, events.next())
+        .await
+        .map_err(|_| io::ErrorKind::TimedOut)?
+        .ok_or(io::ErrorKind::UnexpectedEof)??;
     if name != "endpoint" {
         return Ok(None);
     }
     // The server chooses where messages go, so it may only point back at its own origin.
-    let post_url = url.join(data.trim()).map_err(io::Error::other)?;
+    let post_url = stream_url.join(data.trim()).map_err(io::Error::other)?;
     if post_url.origin() != url.origin() {
         return Err(io::Error::other(
             "MCP endpoint event points to another origin",
@@ -136,7 +141,10 @@ impl Worker for SseWorker {
                 () = cancelled.cancelled() => return Err(WorkerQuitReason::Cancelled),
                 request = context.recv_from_handler() => {
                     let request = request?;
-                    let sent = post(&client, &auth, &post_url, &request.message).await;
+                    let sent = tokio::select! {
+                        () = cancelled.cancelled() => return Err(WorkerQuitReason::Cancelled),
+                        result = post(&client, &auth, &post_url, &request.message) => result,
+                    };
                     // The caller learns the outcome; the stream itself stays up.
                     drop(request.responder.send(sent));
                 }
@@ -172,10 +180,14 @@ async fn post(
         .send()
         .await
         .map_err(io::Error::other)?;
-    response
-        .error_for_status()
-        .map(drop)
-        .map_err(io::Error::other)
+    if response.status().is_success() {
+        Ok(())
+    } else {
+        Err(io::Error::other(format!(
+            "MCP POST returned {}",
+            response.status()
+        )))
+    }
 }
 
 struct Event {
@@ -186,69 +198,74 @@ struct Event {
 /// Splits a byte stream into server-sent events.
 struct EventReader {
     source: Events,
-    buffer: Vec<u8>,
+    chunk: std::vec::IntoIter<u8>,
+    block: Vec<u8>,
+    after_cr: bool,
 }
 
 impl EventReader {
     fn new(source: Events) -> Self {
         Self {
             source,
-            buffer: Vec::new(),
+            chunk: Vec::new().into_iter(),
+            block: Vec::new(),
+            after_cr: false,
         }
     }
 
     async fn next(&mut self) -> Option<io::Result<Event>> {
         loop {
-            if let Some(event) = self.take_event() {
-                return Some(Ok(event));
-            }
-            if self.buffer.len() > MAX_EVENT_BYTES {
-                return Some(Err(io::Error::other("MCP event is too large")));
+            for byte in self.chunk.by_ref() {
+                // CR, LF and CRLF each end one line, even when CRLF spans two chunks.
+                let was_cr = std::mem::replace(&mut self.after_cr, byte == b'\r');
+                if was_cr && byte == b'\n' {
+                    continue;
+                }
+                let byte = if self.after_cr { b'\n' } else { byte };
+                if byte == b'\n' && (self.block.is_empty() || self.block.ends_with(b"\n")) {
+                    let event = parse_event(&self.block);
+                    self.block.clear();
+                    if let Some(event) = event {
+                        return Some(Ok(event));
+                    }
+                } else if self.block.len() == MAX_EVENT_BYTES {
+                    return Some(Err(io::Error::other("MCP event is too large")));
+                } else {
+                    self.block.push(byte);
+                }
             }
             match self.source.next().await? {
-                Ok(chunk) => self.buffer.extend_from_slice(&chunk),
+                Ok(chunk) => self.chunk = chunk.into_iter(),
                 Err(error) => return Some(Err(error)),
             }
         }
     }
+}
 
-    fn take_event(&mut self) -> Option<Event> {
-        loop {
-            let (end, separator) = [b"\r\n\r\n".as_slice(), b"\n\n".as_slice()]
-                .into_iter()
-                .filter_map(|separator| {
-                    self.buffer
-                        .windows(separator.len())
-                        .position(|window| window == separator)
-                        .map(|at| (at, separator.len()))
-                })
-                .min()?;
-            let block: Vec<u8> = self.buffer.drain(..end + separator).collect();
-            let block = String::from_utf8_lossy(&block[..end]);
-            let mut name = String::new();
-            let mut data: Vec<&str> = Vec::new();
-            for line in block.lines() {
-                let (field, value) = line.split_once(':').unwrap_or((line, ""));
-                let value = value.strip_prefix(' ').unwrap_or(value);
-                match field {
-                    "event" => value.clone_into(&mut name),
-                    "data" => data.push(value),
-                    _ => {}
-                }
-            }
-            if !data.is_empty() {
-                let name = if name.is_empty() {
-                    "message".into()
-                } else {
-                    name
-                };
-                return Some(Event {
-                    name,
-                    data: data.join("\n"),
-                });
-            }
+fn parse_event(block: &[u8]) -> Option<Event> {
+    let block = String::from_utf8_lossy(block);
+    let mut name = String::new();
+    let mut data: Vec<&str> = Vec::new();
+    for line in block.lines() {
+        let (field, value) = line.split_once(':').unwrap_or((line, ""));
+        let value = value.strip_prefix(' ').unwrap_or(value);
+        match field {
+            "event" => value.clone_into(&mut name),
+            "data" => data.push(value),
+            _ => {}
         }
     }
+    if data.is_empty() {
+        return None;
+    }
+    Some(Event {
+        name: if name.is_empty() {
+            "message".into()
+        } else {
+            name
+        },
+        data: data.join("\n"),
+    })
 }
 
 #[cfg(test)]
@@ -259,7 +276,8 @@ mod tests {
     async fn events_split_across_chunks_with_either_line_ending() {
         let chunks = [
             "event: endpoint\r\ndata: /m",
-            "essages?s=1\r\n\r\n: ping\n\n",
+            "essages?s=1\r",
+            "\n\r\n: ping\r\r",
             "data: {}\ndata: x\n\n",
         ];
         let source = futures_util::stream::iter(chunks.map(|chunk| Ok(chunk.as_bytes().to_vec())));

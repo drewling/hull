@@ -22,7 +22,8 @@ fn stdio_edit(cwd: &Path, program: &str) -> HostMcpEdit {
 #[tokio::test]
 async fn saved_unreachable_server_can_be_repaired_without_reopening() {
     let root = tempfile::tempdir().unwrap();
-    let runtime = open_project_free_host_runtime(root.path(), shell_environment(root.path()).await)
+    let data = root.path().join("data");
+    let runtime = open_project_free_host_runtime(&data, shell_environment(root.path()).await)
         .await
         .unwrap()
         .runtime;
@@ -95,7 +96,8 @@ async fn saved_unreachable_server_can_be_repaired_without_reopening() {
 #[tokio::test]
 async fn rename_conflict_keeps_both_host_entries_unchanged() {
     let root = tempfile::tempdir().unwrap();
-    let runtime = open_project_free_host_runtime(root.path(), shell_environment(root.path()).await)
+    let data = root.path().join("data");
+    let runtime = open_project_free_host_runtime(&data, shell_environment(root.path()).await)
         .await
         .unwrap()
         .runtime;
@@ -107,7 +109,7 @@ async fn rename_conflict_keeps_both_host_entries_unchanged() {
             .await
             .unwrap();
     }
-    let before = fs::read(root.path().join("mcp.json")).unwrap();
+    let before = fs::read(data.join("mcp.json")).unwrap();
     let rows = runtime.host_mcp_servers().await.unwrap();
     let first = rows.iter().find(|row| row.name == "one").unwrap();
     let mut edit = stdio_edit(root.path(), "unused");
@@ -123,7 +125,7 @@ async fn rename_conflict_keeps_both_host_entries_unchanged() {
             .await,
         Err(RuntimeError::McpRegistryChanged)
     ));
-    assert_eq!(fs::read(root.path().join("mcp.json")).unwrap(), before);
+    assert_eq!(fs::read(data.join("mcp.json")).unwrap(), before);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
@@ -131,7 +133,8 @@ async fn rename_conflict_keeps_both_host_entries_unchanged() {
 async fn dropping_save_observer_does_not_abandon_registered_child() {
     use tokio::io::AsyncWriteExt as _;
     let root = tempfile::tempdir().unwrap();
-    let runtime = open_project_free_host_runtime(root.path(), shell_environment(root.path()).await)
+    let data = root.path().join("data");
+    let runtime = open_project_free_host_runtime(&data, shell_environment(root.path()).await)
         .await
         .unwrap()
         .runtime;
@@ -189,7 +192,8 @@ async fn dropping_save_observer_does_not_abandon_registered_child() {
 #[tokio::test]
 async fn a_server_that_never_answers_does_not_block_saving_it() {
     let root = tempfile::tempdir().unwrap();
-    let runtime = open_project_free_host_runtime(root.path(), shell_environment(root.path()).await)
+    let data = root.path().join("data");
+    let runtime = open_project_free_host_runtime(&data, shell_environment(root.path()).await)
         .await
         .unwrap()
         .runtime;
