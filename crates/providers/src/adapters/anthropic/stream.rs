@@ -9,6 +9,7 @@ use tokio_util::sync::CancellationToken;
 struct ActiveTool {
     id: ProviderCallId,
     name: String,
+    wire_name: String,
     arguments: String,
 }
 
@@ -204,15 +205,22 @@ impl AnthropicStreamState {
                             serde_json::from_str(&tool.arguments)
                         }
                         .map_err(|source| ProviderError::with_source(FailureKind::Other, source))?;
-                        Ok((*index, tool.id.clone(), tool.name.clone(), arguments))
+                        Ok((
+                            *index,
+                            tool.id.clone(),
+                            tool.name.clone(),
+                            tool.wire_name.clone(),
+                            arguments,
+                        ))
                     })
                     .collect::<Result<Vec<_>, ProviderError>>()?;
                 self.tools.clear();
-                for (index, provider_call_id, name, arguments) in completed_tools {
+                for (index, provider_call_id, name, wire_name, arguments) in completed_tools {
                     self.pending.push_back(Ok(ProviderEvent::ToolCallComplete {
                         index,
                         provider_call_id,
                         name,
+                        wire_name,
                         arguments,
                     }));
                 }
@@ -280,6 +288,7 @@ impl AnthropicStreamState {
                 ActiveTool {
                     id: id.clone(),
                     name: name.clone(),
+                    wire_name: wire_name.to_owned(),
                     arguments: String::new(),
                 },
             );
@@ -354,6 +363,7 @@ impl AnthropicStreamState {
                 index,
                 provider_call_id: tool.id,
                 name: tool.name,
+                wire_name: tool.wire_name,
                 arguments,
             }));
         }

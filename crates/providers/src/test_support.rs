@@ -49,6 +49,7 @@ pub fn tool_calls_turn(calls: &[(&str, &str, serde_json::Value)]) -> Turn {
                 index,
                 provider_call_id,
                 name: (*name).to_owned(),
+                wire_name: (*name).to_owned(),
                 arguments: arguments.clone(),
             }),
         ]);

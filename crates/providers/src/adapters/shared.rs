@@ -527,6 +527,42 @@ impl SseResponseStream {
     }
 }
 
+/// A continuation whose original tool catalog had a wire-name collision.
+#[cfg(test)]
+pub(super) fn wire_name_replay_fixture() -> (
+    String,
+    hull_core::ToolCall,
+    hull_core::ToolResult,
+    ToolSchema,
+) {
+    use hull_core::{ContentHash, ProviderCallId, ToolCallId};
+
+    let schema = |name: &str| ToolSchema {
+        name: name.to_owned(),
+        version: 1,
+        schema: serde_json::json!({"type":"object"}),
+        schema_hash: ContentHash::sha256(name.as_bytes()),
+    };
+    let first_catalog = [schema("a.b"), schema("a__b")];
+    let original_wire_name = WireToolNames::new(&first_catalog)
+        .expect("fixture names are distinct")
+        .wire("a.b");
+    let call_id = ToolCallId::new();
+    let call = hull_core::ToolCall::new(call_id, "a.b", serde_json::json!({}))
+        .expect("fixture call is valid")
+        .with_provider_call_id(ProviderCallId::new("call-1").expect("fixture provider ID is valid"))
+        .with_provider_wire_name(original_wire_name.clone());
+    let result = hull_core::ToolResult::new(
+        call_id,
+        ToolOutcome::Success {
+            content: vec![ContentBlock::Text {
+                text: "done".into(),
+            }],
+        },
+    );
+    (original_wire_name, call, result, schema("a.b"))
+}
+
 #[cfg(test)]
 mod tests {
     use std::error::Error as _;

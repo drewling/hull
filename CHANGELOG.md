@@ -2,6 +2,34 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-alpha.13 (2026-12-09)
+
+### New
+
+- Press ⌘V in Hull chat or a seat's composer to attach a copied screenshot or files, just like Attach.
+- Take back a message you sent to a busy seat while it is still queued and the chat remains open. The text returns to the composer ahead of any newer draft, and the seat carries on with its other messages.
+- Delete a project from Hull from its menu. Its seats and history are removed from Hull; the project folder and its files stay on disk. Archive is still the reversible option.
+- The About window shows download progress while Hull updates.
+- Connect older HTTP+SSE MCP servers, and sign in to servers that need a pre-registered OAuth app by entering its client ID and secret in Add MCP server. Servers without one sign in with Hull's own client details or register themselves.
+- The Hull website has a Changelog page.
+
+### Improved
+
+- Hull now instructs leads and seats to pass along your requested outcome when delegating and to verify the result after a tool returns.
+- Completed results shows only work that delivered what you asked for, not runs that stopped to explain.
+- A `/skill-name` anywhere in a message loads that skill, in Hull chat as well as in projects.
+- Models see readable tool names with their descriptions.
+- Web fetch returns the readable page, with headings, links and code, instead of site navigation and scripts.
+- Code mode lists the tools a seat can call.
+- The sidebar footer rows are evenly spaced.
+- In Settings > MCP, each server row reads toggle, Test, then a trash button to remove it, with Sign in first when a server needs it.
+- Replies and tool results arrive without the transcript jumping: open tool cards stay open, earlier messages stay put while you're scrolled up, and a reply stays on screen until its saved copy replaces it.
+- OpenAI models signed in with your account keep their reasoning across tool calls in the same turn.
+
+### Fixed
+
+- Command output written in pieces no longer has stream labels inserted inside words, URLs or JSON.
+
 ## v0.1.0-alpha.12 (2026-12-09)
 
 ### New

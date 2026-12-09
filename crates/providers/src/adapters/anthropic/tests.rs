@@ -44,6 +44,43 @@ fn user_image_is_sent_with_native_base64_source() {
 }
 
 #[test]
+fn anthropic_replay_keeps_the_wire_name_from_the_original_tool_catalog() {
+    let (original_wire_name, call, result, tool) =
+        crate::adapters::shared::wire_name_replay_fixture();
+    assert_ne!(original_wire_name, "a__b");
+    let continuation = ProviderRequest::new(
+        Route::new(
+            RouteId::from("test"),
+            ProviderId::from("anthropic"),
+            "https://example.com",
+            "model",
+            None,
+        ),
+        vec![
+            Message::new(
+                MessageId::new(),
+                Role::Assistant,
+                vec![ContentBlock::ToolCall(call)],
+            ),
+            Message::new(
+                MessageId::new(),
+                Role::Tool,
+                vec![ContentBlock::ToolResult(result)],
+            ),
+        ],
+        vec![tool],
+        Some(128),
+    );
+
+    let body = super::request_body(&continuation).expect("valid continuation");
+    assert_eq!(
+        body["messages"][0]["content"][0]["name"],
+        original_wire_name
+    );
+    assert_eq!(body["messages"][1]["content"][0]["tool_use_id"], "call-1");
+}
+
+#[test]
 fn files_use_pdf_document_only_when_bytes_are_pdf() {
     let make_request = |bytes: &[u8]| {
         let artifact = hull_core::ArtifactRef {

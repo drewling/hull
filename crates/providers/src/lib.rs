@@ -7,7 +7,8 @@ mod route;
 mod route_config;
 mod route_resolver;
 mod sse;
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
+#[expect(dead_code, reason = "unit tests use only selected shared fixtures")]
 mod test_support;
 
 pub mod adapters;

@@ -550,7 +550,7 @@ pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderE
                     content.push(json!({
                         "type":"tool_use",
                         "id":id,
-                        "name":names.wire(call.name()),
+                        "name":call.provider_wire_name().map_or_else(|| names.wire(call.name()), str::to_owned),
                         "input":call.arguments(),
                     }));
                 }

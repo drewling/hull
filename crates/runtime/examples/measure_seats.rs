@@ -59,6 +59,7 @@ impl Provider for ReadLoop {
                     index: 0,
                     provider_call_id: id,
                     name: "project.read_file".into(),
+                    wire_name: "project.read_file".into(),
                     arguments,
                 }),
                 Ok(ProviderEvent::Completed),

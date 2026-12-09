@@ -59,6 +59,7 @@ impl CountingCompactionProvider {
                 index: 0,
                 provider_call_id,
                 name: name.into(),
+                wire_name: name.into(),
                 arguments,
             }),
             Ok(ProviderEvent::Completed),
