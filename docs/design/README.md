@@ -8,6 +8,7 @@ Open [product.figcraft](product.figcraft) or [website.figcraft](website.figcraft
 | Project home > Stop team and pods | [Light mode](previews/stop-team-pods-light.png) · [Dark mode](previews/stop-team-pods-dark.png) |
 | Composer > Effort menu | [Light mode](previews/effort-menu-levels-light.png) · [Dark mode](previews/effort-menu-levels-dark.png) |
 | Away is on (floating badge) | [Light mode](previews/away-on-light.png) · [Dark mode](previews/away-on-dark.png) · Narrow: [Light](previews/away-on-narrow-light.png) · [Dark](previews/away-on-narrow-dark.png) |
+| Several attached files | [Light mode](previews/several-attachments-light.png) · [Dark mode](previews/several-attachments-dark.png) · [Narrow, wrapping](previews/several-attachments-narrow.png) |
 | Settings > Tools | [Light mode](previews/settings-tools-light.png) · [Dark mode](previews/settings-tools-dark.png) |
 | Settings > Appearance | [Light mode](previews/settings-appearance-light.png) · [Dark mode](previews/settings-appearance-dark.png) |
 | Settings > Instructions | [Light mode](previews/settings-instructions-light.png) · [Dark mode](previews/settings-instructions-dark.png) |
