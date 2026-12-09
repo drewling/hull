@@ -1,6 +1,6 @@
 # Use HULL_CAPTURE_MCP_ROWS=1 with 760x480 or 1280x800.
 cmd+,
 wait-for-button Add provider
-click:65,326
+click-button MCP
 wait-for-button Remove Context7
 shot mcp-managed-rows
