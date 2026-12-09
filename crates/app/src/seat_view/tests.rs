@@ -144,5 +144,6 @@ mod queued_failure;
 mod queued_take_back;
 mod schedule_transcript;
 mod send;
+mod terminal;
 mod two_failures;
 mod welcome;

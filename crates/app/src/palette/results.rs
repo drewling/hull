@@ -27,6 +27,7 @@ pub enum PaletteCommandId {
     FindInChat,
     ToggleAway,
     BrowseProjectFiles,
+    OpenTerminal,
     Dictate,
     OpenRoutines,
     OpenUserModel,
@@ -178,6 +179,20 @@ pub fn app_palette_results(
                 Availability::Unavailable("Nothing is running in this project".to_owned())
             },
         ));
+    }
+    if selected_seat_exists && !no_project {
+        results.insert(
+            0,
+            PaletteResult::new(
+                PaletteResultId::Command(PaletteCommandId::OpenTerminal),
+                "Actions",
+                "Open Terminal in seat folder".to_owned(),
+                "Run commands in the open seat's working folder".to_owned(),
+                &["terminal", "shell", "console", "command line", "cli"],
+                None,
+                runtime_availability.clone(),
+            ),
+        );
     }
     results.extend(project_actions());
     results.extend(navigation_actions(

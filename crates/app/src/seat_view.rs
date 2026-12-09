@@ -7,6 +7,7 @@ mod effort;
 mod file_resize;
 pub(crate) use file_resize::file_divider_bindings;
 mod file_tree;
+mod terminal;
 pub(crate) use file_tree::file_tree_bindings;
 mod file_viewer;
 pub(crate) use command_suggestions::command_footer_bindings;
@@ -165,6 +166,8 @@ pub(crate) struct SeatView {
     file_viewer_task: Option<Task<()>>,
     file_tree: Option<file_tree::FileTree>,
     file_tree_task: Option<Task<()>>,
+    terminal: Option<terminal::TerminalPanel>,
+    terminal_task: Option<Task<()>>,
     file_request_task: Option<Task<()>>,
     file_viewer_focus: Option<FocusHandle>,
     file_panel_focus: FocusHandle,
@@ -596,6 +599,8 @@ impl SeatView {
             file_viewer_task: None,
             file_tree: None,
             file_tree_task: None,
+            terminal: None,
+            terminal_task: None,
             file_request_task: None,
             file_viewer_focus: None,
             file_panel_focus: cx.focus_handle().tab_stop(true),
@@ -753,6 +758,8 @@ impl SeatView {
             self.file_viewer_task = None;
             self.file_tree_task = None;
             self.file_tree = None;
+            self.terminal = None;
+            self.terminal_task = None;
             self.file_viewer = None;
             self.file_viewer_resize_owner = std::rc::Rc::new(());
             self.file_viewer_focus = None;

@@ -30,6 +30,7 @@ split-debuginfo = "unpacked"
 strip = "symbols"
 
 [workspace.dependencies]
+alacritty_terminal = { version = "=0.26.0", default-features = false }
 bzip2 = "=0.6.1"
 base64 = "=0.23.1"
 clap = { version = "=4.6.7", default-features = false, features = ["derive", "std", "help", "usage", "error-context", "suggestions"] }
