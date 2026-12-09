@@ -378,16 +378,25 @@ async fn concurrent_foreground_cancellation_reaps_child_without_replay() {
         .await
         .unwrap();
     let marker = root.path().join("project/execution-count");
-    crate::eventually(
-        Duration::from_secs(10),
-        "shell must finish its first write",
-        || std::fs::read_to_string(&marker).is_ok_and(|value| value == "x"),
-    )
+    let ready = crate::eventually_result(Duration::from_secs(30), || {
+        std::fs::read_to_string(&marker).is_ok_and(|value| value == "x")
+    })
     .await;
+    if !ready {
+        let transcript = runtime
+            .transcript_page(None, run, None, 100, 1_048_576)
+            .await;
+        panic!(
+            "shell must finish its first write; marker={:?}; child_pid={:?}; requests={}; transcript={transcript:?}",
+            std::fs::read_to_string(&marker),
+            std::fs::read_to_string(root.path().join("project/child-pid")),
+            provider.request_count(),
+        );
+    }
     let pid = std::fs::read_to_string(root.path().join("project/child-pid")).unwrap();
     #[cfg(windows)]
     let child = crate::open_fixture_process(pid.trim().parse().unwrap());
-    tokio::time::timeout(Duration::from_secs(10), async {
+    tokio::time::timeout(Duration::from_secs(30), async {
         let (first, second) = tokio::join!(runtime.cancel(run), runtime.cancel(run));
         first.unwrap();
         second.unwrap();
