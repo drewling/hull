@@ -17,6 +17,7 @@ pub(super) async fn send(
     project: ProjectId,
     artifact_root: &Path,
     command: &super::CliCommand,
+    cancellation: &tokio_util::sync::CancellationToken,
 ) -> Result<Value, CliError> {
     let super::CliCommand::SeatSend {
         seat: seat_id,
@@ -213,36 +214,56 @@ pub(super) async fn send(
     }
     let scope = Scope::new(project, None, None).map_err(|error| CliError(error.to_string()))?;
     let progress = skill_install_progress(runtime, run)?;
-    let result = if explicit_route_override {
-        runtime
-            .generate(
-                seat_id,
-                hull_runtime::SeatMessageExecution {
+    let generation = async {
+        if explicit_route_override {
+            runtime
+                .generate(
+                    seat_id,
+                    hull_runtime::SeatMessageExecution {
+                        run,
+                        work: Some((scope, task)),
+                        route,
+                        max_output_tokens,
+                    },
+                    vec![message],
+                    effort,
+                )
+                .await
+        } else {
+            runtime
+                .generate_with_seat_model_selection(
                     run,
-                    work: Some((scope, task)),
-                    route,
+                    task,
+                    scope,
+                    seat_id,
+                    vec![message],
                     max_output_tokens,
-                },
-                vec![message],
-                effort,
-            )
-            .await
-    } else {
-        runtime
-            .generate_with_seat_model_selection(
-                run,
-                task,
-                scope,
-                seat_id,
-                vec![message],
-                max_output_tokens,
-                effort,
-            )
-            .await
+                    effort,
+                )
+                .await
+        }
+    };
+    tokio::pin!(generation);
+    // A cancelled caller stops this run only; keep polling so the run can finish its cancellation.
+    let result = tokio::select! {
+        result = &mut generation => result,
+        () = stop_run_when_cancelled(runtime, run, cancellation) => generation.await,
     };
     progress.abort();
     result.map_err(|error| generation_cli_error(error, task, seat_id))?;
     Ok(json!({ "seat": seat_id, "task": task, "run": run, "completed": true }))
+}
+
+async fn stop_run_when_cancelled(
+    runtime: &Runtime,
+    run: RunId,
+    cancellation: &tokio_util::sync::CancellationToken,
+) {
+    cancellation.cancelled().await;
+    // Admission may still be in flight, so retry until the run is active and stops.
+    while runtime.cancel(run).await.is_err() {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
 }
 
 pub(super) fn skill_install_progress(
