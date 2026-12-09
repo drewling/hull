@@ -325,33 +325,17 @@ async fn start_created_work(
         .await?;
     let run = RunId::new();
     let progress = super::seat_send::skill_install_progress(runtime, run)?;
-    let generation = if use_seat_model_selection {
-        runtime
-            .generate_with_seat_model_selection(
-                run,
-                task,
-                scope,
-                seat,
-                vec![message],
-                route.max_output_tokens,
-                route.effort,
-            )
-            .await
-    } else {
-        runtime
-            .generate(
-                seat,
-                hull_runtime::SeatMessageExecution {
-                    run,
-                    work: Some((scope, task)),
-                    route: route.route,
-                    max_output_tokens: route.max_output_tokens,
-                },
-                vec![message],
-                route.effort,
-            )
-            .await
-    };
+    let generation = runtime
+        .run_work_turn(hull_runtime::WorkTurn {
+            run,
+            work: (scope, task),
+            owner: seat,
+            message,
+            route: (!use_seat_model_selection).then_some(route.route),
+            effort: route.effort,
+            max_output_tokens: route.max_output_tokens,
+        })
+        .await;
     progress.abort();
     generation.map_err(|error| {
         CliError(format!(
