@@ -389,7 +389,6 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, cas
         let consumer_data = crate::runtime_data::RuntimeHostData::for_test(
             runtime.clone(),
             executor.handle().clone(),
-            project,
             hull_runtime::HostProviderRouteSettings {
                 default_route: Some(route.clone()),
                 ..Default::default()

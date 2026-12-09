@@ -71,7 +71,6 @@ impl ScriptedHost {
         let data = crate::runtime_data::RuntimeHostData::for_test(
             runtime.clone(),
             executor.handle().clone(),
-            hull_core::ProjectId::new(),
             route_settings,
         );
         Self {

@@ -1,7 +1,6 @@
 use super::*;
 use crate::test_wait::RealCondition as _;
 use futures_util::FutureExt as _;
-use hull_core::ProjectId;
 use hull_runtime::{HostProviderRouteSettings, Runtime, ShutdownMode, SkillSourceScope};
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
@@ -30,11 +29,9 @@ async fn discover_lists_registered_sources_and_removes_only_the_selected_registr
         .build()
         .unwrap();
     let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
-    let project = ProjectId::new();
     let data = RuntimeHostData::for_test(
         runtime.clone(),
         executor.handle().clone(),
-        project,
         HostProviderRouteSettings::default(),
     );
     let repository = GitHubSkillRepositoryId {
@@ -319,7 +316,6 @@ async fn discover_uses_runtime_preview_before_install_confirmation(cx: &mut gpui
     let data = RuntimeHostData::for_test(
         runtime.clone(),
         executor.handle().clone(),
-        ProjectId::new(),
         HostProviderRouteSettings::default(),
     );
     let view_slot = Rc::new(RefCell::new(None));

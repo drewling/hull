@@ -278,12 +278,7 @@ async fn dispatch_due_wake(
     wake: crate::WakeIntent,
 ) -> Result<Option<Timestamp>, crate::RuntimeError> {
     if let Some(project) = project {
-        let context_registered = runtime
-            .inner
-            .project_host_contexts
-            .read()
-            .is_ok_and(|contexts| contexts.contains_key(&project));
-        if !context_registered {
+        if !runtime.has_project_context(project) {
             tracing::debug!(project = %project, wake = %wake.id, "scheduled project wake remains pending until its host context is registered");
             return Ok(None);
         }

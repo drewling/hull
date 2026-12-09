@@ -1,7 +1,7 @@
 use super::*;
 use crate::open_runtime;
 use hull_core::SeatId;
-use hull_runtime::{HostProviderRouteSettings, ShutdownMode};
+use hull_runtime::ShutdownMode;
 use std::time::Duration;
 
 fn words(args: &[&str]) -> Vec<String> {
@@ -28,9 +28,7 @@ async fn commands_run_in_the_open_app_and_fall_back_when_it_is_closed() {
 
     let contexts = Arc::new(ProjectRuntimeContexts::new(
         Some(data_dir.clone()),
-        None,
         runtime.clone(),
-        HostProviderRouteSettings::default(),
     ));
     let stop = CancellationToken::new();
     let server = tokio::spawn(serve_cli(
@@ -132,9 +130,7 @@ async fn a_request_finishes_after_its_client_disconnects() {
         .unwrap();
     let contexts = Arc::new(ProjectRuntimeContexts::new(
         Some(data_dir.clone()),
-        None,
         runtime.clone(),
-        HostProviderRouteSettings::default(),
     ));
     let stop = CancellationToken::new();
     let server = tokio::spawn(serve_cli(
