@@ -58,7 +58,10 @@ pub(crate) fn start(cx: &mut App) {
                     );
                 }
                 (true, Some(activity)) => held = Some(activity),
-                (false, Some(activity)) => NSProcessInfo::processInfo().endActivity(&activity),
+                (false, Some(activity)) => {
+                    // SAFETY: `activity` came from `beginActivityWithOptions_reason` and is ended once.
+                    unsafe { NSProcessInfo::processInfo().endActivity(&activity) }
+                }
                 (false, None) => {}
             }
             cx.background_executor().timer(POLL).await;
