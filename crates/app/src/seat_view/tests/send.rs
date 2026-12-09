@@ -1120,13 +1120,25 @@ async fn edit_menu_commands_are_available_only_when_the_composer_can_perform_the
     };
 
     window.update(|window, cx| view.update(cx, |view, cx| view.focus_composer(window, cx)));
-    assert_eq!(available(window), [false, false, false, false], "empty composer");
+    assert_eq!(
+        available(window),
+        [false, false, false, false],
+        "empty composer"
+    );
 
     window.simulate_input("draft");
-    assert_eq!(available(window), [false, false, true, false], "typed, nothing selected");
+    assert_eq!(
+        available(window),
+        [false, false, true, false],
+        "typed, nothing selected"
+    );
 
     window.dispatch_action(SelectAll);
-    assert_eq!(available(window), [true, true, true, false], "text selected");
+    assert_eq!(
+        available(window),
+        [true, true, true, false],
+        "text selected"
+    );
 
     window.dispatch_action(Cut);
     window.update(|_, cx| assert_eq!(view.read(cx).editor.read(cx).value().as_ref(), ""));
