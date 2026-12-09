@@ -185,12 +185,6 @@ pub(super) async fn edit(
         );
     }
 
-    if let Some(message) = runtime
-        .file_claim_refusal(&target.identity, run.owner)
-        .await
-    {
-        return error("file_claimed", &message);
-    }
     let (updated, count, current_hash) = if let Some(page_range) = read_receipt.page_range {
         let offset = call
             .arguments()
@@ -304,11 +298,16 @@ pub(super) async fn edit(
     invalidate_read(runtime, project, run.owner, run.run, &raw_path);
     let identity = target.identity.clone();
     match runtime
-        .write_project_file(target, Some(current_hash), Some(updated), cancellation)
+        .write_project_file(
+            target,
+            run.owner,
+            Some(current_hash),
+            Some(updated),
+            cancellation,
+        )
         .await
     {
         Ok(Some(written)) => {
-            runtime.record_file_saved(&identity, run.owner, Some(written.new_hash.clone()));
             if whole_file_read {
                 // The agent saw the whole file and wrote this content, so it may edit again.
                 record_read(
@@ -331,6 +330,9 @@ pub(super) async fn edit(
             "project file changed before the edit could be installed",
         ),
         Err(ProjectMutationWriteError::Cancelled) => ToolOutcome::Cancelled,
+        Err(ProjectMutationWriteError::Claimed(holder)) => {
+            error("file_claimed", &runtime.file_claim_message(holder).await)
+        }
         Err(ProjectMutationWriteError::InvalidPath) => {
             error("edit_failed", "project edit target is no longer valid")
         }

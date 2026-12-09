@@ -190,3 +190,49 @@ async fn the_same_relative_path_in_another_checkout_is_not_claimed() {
     assert!(!results[0].contains("is editing"));
     assert!(results[1].contains("edited"));
 }
+
+#[tokio::test]
+async fn queued_write_respects_a_claim_acquired_before_installation() {
+    use futures_util::FutureExt as _;
+
+    let root = tempfile::tempdir().unwrap();
+    let runtime = test_runtime(root.path());
+    let path = root.path().join("shared.txt");
+    fs::write(&path, "original").unwrap();
+    let target = crate::project_file_write::resolve_project_mutation_target(
+        root.path(),
+        "shared.txt",
+        false,
+    )
+    .unwrap();
+    let identity = target.identity.clone();
+    let holder = SeatId::new();
+    let cancellation = CancellationToken::new();
+    let write = runtime.write_project_file(
+        target,
+        SeatId::new(),
+        Some(ContentHash::sha256(b"original")),
+        Some(&b"replacement"[..]),
+        cancellation.clone(),
+    );
+    tokio::pin!(write);
+    {
+        let _mutation = runtime.inner.project_mutation_lock.lock().unwrap();
+        // Queue the write before granting the claim, so checking only at tool entry fails.
+        assert!(write.as_mut().now_or_never().is_none());
+        assert_eq!(
+            runtime.set_file_claim_if_active(
+                &identity,
+                (holder, RunId::new()),
+                true,
+                &cancellation
+            ),
+            Ok(Some(()))
+        );
+    }
+    assert!(
+        matches!(write.await, Err(crate::project_mutation::ProjectMutationWriteError::Claimed(seat)) if seat == holder)
+    );
+    assert_eq!(fs::read(path).unwrap(), b"original");
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}

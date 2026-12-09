@@ -917,7 +917,7 @@ impl RuntimeTool for FileClaimTool {
         &self,
         context: ToolExecutionContext,
         call: ToolCall,
-        _cancellation: CancellationToken,
+        cancellation: CancellationToken,
     ) -> ToolFuture<'_> {
         Box::pin(async move {
             let root = context.project_root.clone().ok_or(ToolFailure)?;
@@ -937,22 +937,30 @@ impl RuntimeTool for FileClaimTool {
                     "file path could not be resolved",
                 ));
             };
-            let claimed = context.runtime.set_file_claim(
-                &target.identity,
-                (context.run.owner, context.run.run),
-                !release,
-            );
-            Ok(match claimed {
-                Ok(()) if release => tool_success(format!("released {}", target.display_path)),
-                Ok(()) => tool_success(format!("you are editing {}", target.display_path)),
-                Err(holder) => {
-                    let message = context
-                        .runtime
-                        .file_claim_refusal(&target.identity, context.run.owner)
-                        .await
-                        .unwrap_or_else(|| format!("{holder} is editing this file"));
-                    tool_error("file_claimed", message)
+            let runtime = context.runtime.clone();
+            let identity = target.identity.clone();
+            let owner = context.run.owner;
+            let run = context.run.run;
+            let mutation_lock = runtime.inner.project_mutation_lock.clone();
+            let claimed = tokio::task::spawn_blocking(move || {
+                let _mutation = mutation_lock
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                runtime.set_file_claim_if_active(&identity, (owner, run), !release, &cancellation)
+            })
+            .await
+            .map_err(|_| ToolFailure)?;
+            let Ok(Some(())) = claimed else {
+                if let Err(holder) = claimed {
+                    let message = context.runtime.file_claim_message(holder).await;
+                    return Ok(tool_error("file_claimed", message));
                 }
+                return Ok(ToolOutcome::Cancelled);
+            };
+            Ok(if release {
+                tool_success(format!("released {}", target.display_path))
+            } else {
+                tool_success(format!("you are editing {}", target.display_path))
             })
         })
     }

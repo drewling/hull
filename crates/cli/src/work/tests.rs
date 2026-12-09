@@ -166,6 +166,46 @@ async fn work_wait_returns_finished_work_and_fails_cancelled_work() {
 }
 
 #[tokio::test]
+async fn work_status_returns_the_authenticated_automatic_completion_text() {
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, project) = crate::open_runtime(directory.path()).await.unwrap();
+    let (task, owner, run) = (
+        hull_core::TaskId::new(),
+        hull_core::SeatId::new(),
+        hull_core::RunId::new(),
+    );
+    runtime
+        .create_seat(project, owner, "Worker".into(), "worker".into())
+        .await
+        .unwrap();
+    runtime
+        .create_task(project, task, "Report".into(), owner)
+        .await
+        .unwrap();
+    let message = hull_core::Message::new(
+        hull_core::MessageId::new(),
+        hull_core::Role::Assistant,
+        vec![hull_core::ContentBlock::Text {
+            text: "Watering complete".into(),
+        }],
+    );
+    let evidence = runtime
+        .write_work_evidence_artifact(project, run, &message)
+        .await
+        .unwrap();
+    runtime
+        .complete_work_with_evidence(project, task, owner, vec![evidence])
+        .await
+        .unwrap();
+
+    let status = super::work_status(&runtime, project, None, &task.to_string())
+        .await
+        .unwrap();
+    assert_eq!(status["result"], "Watering complete");
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn work_wait_blocks_until_a_change_finishes_the_work_and_stops_on_cancel() {
     let directory = tempfile::tempdir().expect("temporary CLI data directory");
     let (runtime, project) = crate::open_runtime(directory.path())

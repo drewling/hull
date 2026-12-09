@@ -199,6 +199,30 @@ pub(super) async fn work_status(
     } else {
         task_state_name(work.state)
     };
+    let result = if let Some(result) = work.completion.as_ref().filter(|outcome| outcome.current) {
+        Some(result.result.clone())
+    } else if work.state == TaskState::Completed {
+        let prefix = format!("{project}/work-evidence/");
+        let evidence = work.evidence.iter().find_map(|record| {
+            record
+                .artifact
+                .path
+                .as_str()
+                .starts_with(&prefix)
+                .then(|| record.artifact.clone())
+        });
+        match evidence {
+            Some(evidence) => Some(
+                runtime
+                    .work_evidence_artifact_text(project, evidence)
+                    .await?
+                    .1,
+            ),
+            None => None,
+        }
+    } else {
+        None
+    };
     Ok(json!({
         "project": project,
         "task": work.task,
@@ -213,7 +237,7 @@ pub(super) async fn work_status(
         "blocked_reason": work.blocked_reason,
         "evidence": work.evidence,
         "accepted_at": work.accepted_at,
-        "result": work.completion.as_ref().filter(|outcome| outcome.current).map(|outcome| &outcome.result),
+        "result": result,
         "cancel_reason": work.cancellation.as_ref().filter(|record| record.current).map(|record| &record.reason),
     }))
 }

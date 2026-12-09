@@ -1048,9 +1048,9 @@ impl AppShell {
                         div()
                             .absolute()
                             .inset_0()
-                            .occlude()
                             .bg(backdrop)
                             .child(outgoing)
+                            .child(div().absolute().inset_0().occlude())
                     }))
                     .into_any_element()
             } else {

@@ -968,10 +968,13 @@ async fn project_scoped_message_names_do_not_cross_projects_or_guess() {
     .await
     .expect("the selected worker must receive the message");
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    assert!(
-        admitted.try_recv().is_err(),
-        "rejected targets must not start another run"
-    );
+    while let Ok(start) = admitted.try_recv() {
+        assert_eq!(
+            start.owner,
+            runtime.hull_seat_id(),
+            "rejected targets must not start another run"
+        );
+    }
     assert_eq!(lead_provider.request_count(), 1);
     hull_provider.requests(|requests| {
         let schema = requests[0]

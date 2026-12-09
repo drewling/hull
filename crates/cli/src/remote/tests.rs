@@ -47,6 +47,31 @@ async fn commands_run_in_the_open_app_and_fall_back_when_it_is_closed() {
     .await
     .unwrap();
 
+    let seat_count = runtime
+        .seat_view_snapshot(project, 10)
+        .await
+        .unwrap()
+        .seats
+        .len();
+    let help = execute_pipe_in_app(&data_dir, "/help")
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        help["answer"]
+            .as_str()
+            .is_some_and(|answer| answer.contains("Hull CLI slash commands"))
+    );
+    assert!(
+        runtime
+            .seat_view_snapshot(project, 10)
+            .await
+            .unwrap()
+            .seats
+            .len()
+            == seat_count
+    );
+
     let status = execute_in_app(&data_dir, &words(&["status", "--json"]))
         .await
         .unwrap()
