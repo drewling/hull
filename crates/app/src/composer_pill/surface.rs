@@ -223,6 +223,7 @@ impl Composer {
         motion: ((f32, f32), f32),
         voice_busy: bool,
         attachment_tray: Option<AnyElement>,
+        on_paste: impl Fn(&gpui::ClipboardItem, &mut Window, &mut App) -> bool + 'static,
         cx: &App,
     ) -> gpui::Stateful<gpui::Div> {
         let theme = cx.hull_theme();
@@ -273,6 +274,7 @@ impl Composer {
                     .min_h(editor_height)
                     .child(
                         Textarea::new(&self.editor)
+                            .on_paste(on_paste)
                             .token(|token, _, cx| {
                                 let theme = cx.hull_theme();
                                 InputToken::new(token)

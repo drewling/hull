@@ -113,6 +113,8 @@ pub(crate) enum ComposerEvent {
     Stop,
     OpenFolder,
     AttachFile,
+    /// Pasted image data or copied files, to attach instead of inserting as text.
+    Paste(gpui::ClipboardItem),
     RemoveAttachment(std::sync::Arc<crate::runtime_data::PendingAttachment>),
     RoutineIntent(bool),
     Retry,
@@ -415,8 +417,30 @@ impl Render for Composer {
             window,
             cx,
         );
+        let composer = cx.entity().downgrade();
+        let on_paste = move |item: &gpui::ClipboardItem, _: &mut Window, cx: &mut gpui::App| {
+            let attachable = item.entries().iter().any(|entry| {
+                matches!(
+                    entry,
+                    gpui::ClipboardEntry::Image(_) | gpui::ClipboardEntry::ExternalPaths(_)
+                )
+            });
+            if attachable {
+                composer
+                    .update(cx, |_, cx| cx.emit(ComposerEvent::Paste(item.clone())))
+                    .ok();
+            }
+            attachable
+        };
         let pill = self
-            .surface(editor_height, motion, voice_busy, attachment_tray, cx)
+            .surface(
+                editor_height,
+                motion,
+                voice_busy,
+                attachment_tray,
+                on_paste,
+                cx,
+            )
             // Status above the editor keeps both the editor and toolbar fixed as it changes.
             .when(!status.initial_history_pending, |pill| pill.child(toolbar));
         let open_folder = (!status.initial_history_pending)

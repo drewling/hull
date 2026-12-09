@@ -1092,6 +1092,67 @@ async fn attachment_draft_is_target_scoped_across_seat_view_switches(
 }
 
 #[gpui::test]
+async fn pasting_an_image_attaches_it_and_pasting_text_does_not(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use gpui::{ClipboardEntry, ClipboardItem, Image, ImageFormat};
+
+    crate::theme::prepare_test_app_context(test_cx);
+    let fixture = HullChatResponseFixture::with_provider_input_tokens(Some(65_536));
+    let (_, view, window) = fixture.mount(test_cx);
+    window
+        .condition(&view, |view, cx| {
+            matches!(view.current_run, Ok(None))
+                && !view.transcript.read(cx).is_initial_hull_history_pending()
+        })
+        .await;
+    window.update(|window, cx| view.update(cx, |view, cx| view.focus_composer(window, cx)));
+
+    let png = b"\x89PNG\r\n\x1a\nscreenshot".to_vec();
+    window.update(|_, cx| {
+        cx.write_to_clipboard(ClipboardItem {
+            entries: vec![ClipboardEntry::Image(Image::from_bytes(
+                ImageFormat::Png,
+                png.clone(),
+            ))],
+        });
+    });
+    window.dispatch_action(gpui_component::input::Paste);
+    window
+        .condition(&view, |view, _| {
+            selected_attachment(view).is_some() && view.attachment_task.is_none()
+        })
+        .await;
+    window.update(|_, cx| {
+        let attachment = selected_attachment(view.read(cx)).unwrap();
+        assert_eq!(attachment.display_name, "Pasted image.png");
+        assert!(matches!(
+            &attachment.contents,
+            crate::runtime_data::AttachmentContent::Image { media_type, bytes }
+                if media_type == "image/png" && *bytes == png
+        ));
+    });
+
+    window.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string("plain words".into())));
+    window.dispatch_action(gpui_component::input::Paste);
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert_eq!(view.editor.read(cx).value().as_ref(), "plain words");
+        assert_eq!(
+            view.data
+                .composer_attachments()
+                .get(view.target.project, view.target.seat)
+                .len(),
+            1
+        );
+    });
+    fixture
+        .executor
+        .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 #[expect(
     clippy::too_many_lines,
     reason = "Follows several files from the picker through removal, a seat switch and one send."

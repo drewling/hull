@@ -308,6 +308,7 @@ impl SeatView {
         match event {
             ComposerEvent::Send => self.send_message(cx),
             ComposerEvent::AttachFile => self.select_attachment(window, cx),
+            ComposerEvent::Paste(item) => self.paste_attachments(item, window, cx),
             ComposerEvent::RemoveAttachment(attachment) => {
                 self.remove_attachment(attachment, window, cx);
             }
