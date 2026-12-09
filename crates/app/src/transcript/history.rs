@@ -469,6 +469,9 @@ impl TranscriptView {
         self.error = Some(error);
         self.error_owner = std::sync::Arc::new(());
         self.failed_page = Some((run, cursor));
+        // A refresh deferred behind this load won't run after an error, so its saved copy won't come.
+        self.provisional_drop_armed |= std::mem::take(&mut self.provisional_drop_requested);
+        self.drop_armed_provisional();
     }
 
     fn load_run_page(
@@ -572,11 +575,7 @@ impl TranscriptView {
             self.pending_run_refresh = Some(run);
             return;
         }
-        self.code_scroll_controls
-            .retain(|target, _| target.run() != run);
-        self.expanded_message_details.retain(|key| key.run() != run);
-        self.expanded_tool_calls
-            .retain(|(key, _), _| key.run() != run);
+        self.provisional_drop_armed = std::mem::take(&mut self.provisional_drop_requested);
         if let Some(loaded) = self
             .loaded_runs
             .iter_mut()
@@ -595,7 +594,24 @@ impl TranscriptView {
             self.insert_loaded_run(metadata, self.loaded_runs.len(), cx);
         }
         self.error = None;
+        if !self
+            .loaded_runs
+            .iter()
+            .any(|loaded| loaded.metadata.run == run)
+        {
+            // No saved copy will load for this run, so nothing replaces the live reply.
+            self.drop_armed_provisional();
+        }
         self.load_run_page(run, None, cx);
+    }
+
+    fn drop_armed_provisional(&mut self) {
+        if std::mem::take(&mut self.provisional_drop_armed) {
+            self.provisional_text.clear();
+            self.provisional_attempt = None;
+            self.provisional_sequence = 0;
+            self.remeasure_provisional_row();
+        }
     }
 
     pub(super) fn load_next_page(&mut self, cx: &mut Context<Self>) {
@@ -706,8 +722,19 @@ impl TranscriptView {
             } else {
                 self.row_end_for_run(run)..self.row_end_for_run(run)
             };
-        self.rows.splice(range.clone(), rows);
-        self.list.splice(range, count);
+        // Keep unchanged leading rows so their measured height and scroll position stay put.
+        let kept = self.rows[range.clone()]
+            .iter()
+            .zip(&rows)
+            .take_while(|(old, new)| match (&old.kind, &new.kind) {
+                (TranscriptRowKind::Block(old), TranscriptRowKind::Block(new)) => old == new,
+                _ => false,
+            })
+            .count();
+        let range = range.start + kept..range.end;
+        self.rows.splice(range.clone(), rows.into_iter().skip(kept));
+        self.list.splice(range, count - kept);
+        self.drop_armed_provisional();
         if let Some(loaded) = self
             .loaded_runs
             .iter_mut()
