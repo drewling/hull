@@ -386,6 +386,7 @@ fn install_app_commands(cx: &mut App, data_dir: Option<&std::path::Path>) {
     cx.bind_keys(seat_view::file_divider_bindings());
     cx.bind_keys(seat_view::terminal_bindings());
     cx.bind_keys(seat_view::file_tree_bindings());
+    cx.bind_keys(seat_view::pdf_viewer_bindings());
     cx.bind_keys(routines_view::editor_tab_bindings());
     cx.bind_keys(components::error_row_bindings());
     cx.bind_keys(transcript::navigator_bindings());
