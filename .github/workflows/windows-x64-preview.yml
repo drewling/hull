@@ -1,0 +1,60 @@
+name: Windows x64 preview
+
+on:
+  push:
+    branches: [feat/windows-x64-validation]
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    if: github.repository == 'drewling/hull'
+    runs-on: windows-2025
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build desktop and CLI
+        run: |
+          rustc --version
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo build --locked --target x86_64-pc-windows-msvc -p hull-app -p hull-cli
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Assemble unsigned preview
+        run: |
+          $package = New-Item -ItemType Directory -Path preview
+          $bin = 'target/x86_64-pc-windows-msvc/debug'
+          Copy-Item "$bin/hull-app.exe", "$bin/hull.exe", LICENSE -Destination $package.FullName
+          $driverName = 'cua-driver-rs-0.73.3-windows-x86_64'
+          $driverZip = Join-Path $env:RUNNER_TEMP "$driverName.zip"
+          Invoke-WebRequest "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.73.3/$driverName.zip" -OutFile $driverZip
+          $driverHash = 'c0ee69bde9d6c28b269b75863539708b2fed0dcefd8e3ce88e35bf06aae9c183'
+          if ((Get-FileHash -Algorithm SHA256 $driverZip).Hash -ne $driverHash) {
+            throw 'Cua Driver archive failed SHA-256 verification.'
+          }
+          Expand-Archive $driverZip (Join-Path $env:RUNNER_TEMP 'hull-driver')
+          $driver = New-Item -ItemType Directory (Join-Path $package.FullName 'cua-driver')
+          foreach ($name in 'cua-driver.exe', 'cua-driver-uia.exe', 'cua-cursor-theme.exe', 'LICENSE', 'THIRD_PARTY_NOTICES.md') {
+            Copy-Item (Join-Path $env:RUNNER_TEMP "hull-driver/$driverName/$name") -Destination $driver.FullName
+          }
+          Push-Location $package.FullName
+          Get-ChildItem -Recurse -Filter '*.exe' -File | Sort-Object FullName | ForEach-Object {
+            $relative = (Resolve-Path -Relative -LiteralPath $_.FullName).Substring(2).Replace('\', '/')
+            "$((Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLowerInvariant())  $relative"
+          } | Set-Content -Encoding ascii SHA256SUMS.txt
+          "Source commit $env:GITHUB_SHA" | Set-Content -Encoding ascii BUILD.txt
+          Copy-Item ../docs/windows-preview.md README.md
+          ./hull.exe --version
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Pop-Location
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: Hull-Windows-x64-${{ github.sha }}
+          path: preview/
+          if-no-files-found: error
+          retention-days: 14

@@ -15,11 +15,8 @@ and `hull -p` use an owner-only Windows named pipe to the app. Closing a client
 during `hull -p` cancels that run. The standalone `hull run` command needs the
 desktop closed or a different data directory.
 
-This Windows build upgrades Hull schema 99 to 100 in place. Its migration
-preserves existing project data, runs, and transcripts, and leaves historical
-requester seats unknown. If that migration fails, Hull reports the failure and
-keeps the prior schema. Other unsupported versions retain the upstream alpha
-backup and fresh-database behavior.
+The [Windows x64 review build](windows-preview.md) uses schema 104. Use a
+disposable profile. Hull backs up older alpha databases and starts fresh.
 
 The default desktop build includes local dictation. For a build without voice
 dependencies, use `cargo build --locked -p hull-app --no-default-features`.
