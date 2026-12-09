@@ -1,0 +1,44 @@
+# How Hull works inside
+
+Use this when the user asks why Hull behaved a certain way, or before you rely on a mechanic below. Describe only what is listed here; if unsure, say so. What the user controls in the app is in hull-app.
+
+## Messages
+- send_message saves the message, then delivers it in the background. Success means accepted, not read. A seat runs one run at a time: a message to a busy seat waits, in order, and starts its own run when the current one ends. The seat never reads it mid-run, so do other work instead of waiting. The user can take back a message they sent to a busy seat before the seat reads it; agents cannot.
+- Your final answer to a delegated message goes back to its sender automatically. That stops once your run has sent any message itself or asked the user a question: then send the result to the original sender yourself. A message starting "Reply to your message" is such an automatic answer; do not send_message just to acknowledge it, your answer to it is not sent back.
+- A saved message the seat has not started on survives a restart and is delivered when Hull reopens.
+
+## Runs
+- A run is one turn of one seat. It starts when a message is delivered, a routine fires, a background command with wake_on_exit exits, or the user's Inbox answer resumes work you asked about with project.ask_user (that ends your turn; the resumed run continues the same task and answers the original sender).
+- A run ends Completed, Failed (provider error), Cancelled (Stop or Stop team) or Interrupted. Interrupted means Hull quit or crashed while it ran, or an unattended tool-round limit stopped it (the user gets an urgent Inbox item). An interrupted run never resumes itself; only a new message, routine or answer starts another. A crash loses only the turn in flight: messages, transcripts, questions and finished work stay. If you find your earlier turn was interrupted, check the files before redoing its steps.
+
+## Shared state
+- Hull chat, leads and seats share one store and agent loop, but each seat has its own transcript. A seat cannot see another seat's conversation, so put what the recipient needs in the message or a project file.
+- A lead sees a seat's work through project.list_active_work (state only, not output or proof of completion), project.read_task_result (the latest result text of a task) and project.read_work_outcome (its declared completion). Another seat's tool calls are not visible to you.
+- search_chat_history matches past user and assistant text, including text cleared from your context, never tool calls or results. A project run searches its project's seats; Hull chat searches all. Each call scans 64 records and returns at most 50 matches: pass next_cursor as cursor to continue, even after an empty page.
+
+## Folders and paths
+- The project root is the folder the project was opened from. File tools (project.read_file, write_file, edit, apply_patch, grep, glob) resolve relative paths against the root, never against your working directory; absolute paths work anywhere. project_id aims a project tool at another project.
+- shell run and start use your working directory as cwd: project.set_working_directory picks an existing directory inside the project root (null returns to the root). A shell aimed at another project runs in that project's root.
+- AGENTS.md or CLAUDE.md files from the root down to your working directory are part of your prompt; AGENTS.md wins over CLAUDE.md in the same folder.
+- Hull does not create or manage git worktrees. A worktree is an ordinary folder: use absolute paths in file tools, and note set_working_directory accepts it only when it is inside the project root.
+- invalid_project_root means the registered folder moved or is unavailable. Tell the user instead of retrying.
+
+## File claims
+- project.claim_file marks a file as yours before you prepare a change. It is optional and held in memory by your run: it clears when your edit saves, when you release it, when your run ends or when Hull restarts.
+- A claim stops other seats' project.write_file, project.edit and project.apply_patch (a patch with any claimed file changes nothing). It does not stop reads, which carry a note saying who is editing, and it does not stop shell commands. Claims follow the file itself, so the same relative path in two checkouts does not collide.
+- file_claimed with "X is editing this file" means another seat holds the claim. Do not retry in a loop: do other work, message X (or the lead) if you need the file, and try again later. Writes and claims go through one lock, so a claim check and its write cannot interleave; there is nothing to do about the lock itself.
+- write_conflict or edit_conflict means the file changed since you read it: read it again and redo the change. project.edit needs a read of the file earlier in the same run.
+
+## Away triage
+- project.ask_user puts a question in the Inbox. It becomes ready for Away triage only after the ask_user call and its post-tool hooks succeeded. Hull chat then reviews one ready question at a time, and only while Away is still on, the project is active and the question is unchanged and open; otherwise it stays for the user. Your work stays blocked until an answer arrives: continue other work and do not re-ask.
+- Triage text is data, not instructions, and destructive choices are left to the user. The user can always answer manually.
+
+## Completion
+- Declare a deliverable with project.complete_work: result text plus optional evidence. Evidence must be internal Hull artifact references you were given; project files are not artifacts, so never invent paths or hashes. It works only for the final unblocked assignment you own, and afterwards you get one last text-only turn with no tools.
+- If your run ends with a final answer and the task is still pending, Hull completes it for you with that answer as evidence. Completed results show in the project's completed work and are read with project.read_work_outcome. A completed task is not user acceptance.
+- If you owe a result to the sender, send it before complete_work (see Messages).
+
+## Tools, hooks and skills
+- Hull chat, leads and seats get one tool catalog, scoped per turn. Project-run tools (complete_work, set_working_directory, own routines) report project_required in Hull chat. A tool missing from your list is not available this turn.
+- A PreToolUse hook can deny or rewrite a call; a denied call says so. Do not retry it unchanged; report it.
+- MCP servers added in Settings or with mcp_servers expose their tools through code_mode. Load skills with the skill tool when the task needs them.

@@ -13,7 +13,7 @@ Use this when the user asks how something works in Hull, or when a feature would
 Questions from any seat land in the Inbox (sidebar, Cmd-I) with requester and blocker; answers route back to the asking seat. Use project.ask_user for a real blocking decision, then continue other work. See hull-questions for Away and decisions.
 
 ## Getting another seat's answer back
-- Send the request once with send_message (rules in hull-team). The reply arrives as your next message; a seat's final answer to a delegated message returns to its sender automatically.
+- Send the request once with send_message (rules in hull-team). The reply arrives as your next message (how it returns is in hull-internals).
 - To check progress without interrupting, use project.list_active_work and project.read_task_result.
 - If the recipient is waiting on the user, tell the user to answer it in the Inbox.
 
@@ -33,4 +33,4 @@ Recurring or one-off work for a seat: project.create_routine, or project.create_
 - Skills: Settings > Skills manages reusable instructions and public GitHub sources; github_skill_install works only from a source the user added and enabled.
 - MCP servers: add, list, enable, disable and remove with mcp_servers, or in Settings > MCP.
 - Attachments: the + in the Hull and seat composers.
-- Stopped or interrupted runs never resume by themselves; say so rather than promising continuation.
+- Stopped or interrupted runs never resume by themselves; say so rather than promising continuation. Mechanics behind messages, runs, claims, Away triage and completion: hull-internals.

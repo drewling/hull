@@ -28,6 +28,11 @@ const BUILTIN_SKILLS: &[(&str, &str, &str)] = &[
         include_str!("skills/hull-app.txt"),
     ),
     (
+        "hull-internals",
+        "How Hull works inside: message delivery and queuing, runs and Interrupted, shared state and history, working folders and paths, file claims, Away triage, completion, tools. Load when asked why Hull behaved a certain way, or before relying on one of these mechanics.",
+        include_str!("skills/hull-internals.txt"),
+    ),
+    (
         "hull-team",
         "Coordinate projects, leads and seats in Hull.",
         include_str!("skills/hull-team.txt"),
