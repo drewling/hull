@@ -16,9 +16,9 @@ pub use decision::{
     DecisionUrgency, DecisionValue, PinnedProposal, ReviewLink,
 };
 pub use occurrence::{
-    HoldReason, NominalRange, NominalScheduledOccurrenceKey, Occurrence, OccurrenceDisposition,
-    OccurrenceError, OccurrenceFailureReason, OccurrenceKey, OccurrenceResolution,
-    OccurrenceResolutionError, OccurrenceTiming, SkipReason,
+    NominalScheduledOccurrenceKey, Occurrence, OccurrenceDisposition, OccurrenceError,
+    OccurrenceFailureReason, OccurrenceKey, OccurrenceResolution, OccurrenceResolutionError,
+    OccurrenceTiming,
 };
 pub use routine::{
     MissedRunPolicy, NextDue, PausedRange, PinnedRoutineWork, Recurrence, RoutineDefinition,

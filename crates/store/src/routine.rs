@@ -168,9 +168,6 @@ impl Store {
             input.definition.paused_ranges.push(hull_core::PausedRange {
                 paused_at: input.scheduled_at,
                 resumed_at: None,
-                first: None,
-                last: None,
-                skipped_count: 0,
             });
         }
         validate_routine_definition(&input.definition)?;
@@ -305,9 +302,6 @@ impl Store {
                     .push(hull_core::PausedRange {
                         paused_at: input.paused_at,
                         resumed_at: None,
-                        first: None,
-                        last: None,
-                        skipped_count: 0,
                     });
             } else {
                 record.definition.enabled = true;
@@ -406,9 +400,6 @@ impl Store {
 fn occurrence_disposition_label(disposition: &OccurrenceDisposition) -> &'static str {
     match disposition {
         OccurrenceDisposition::Pending => "pending",
-        OccurrenceDisposition::Held { .. } => "held",
-        OccurrenceDisposition::Skipped { .. } => "skipped",
-        OccurrenceDisposition::Coalesced { .. } => "coalesced",
         OccurrenceDisposition::Running => "running",
         OccurrenceDisposition::Interrupted => "interrupted",
         OccurrenceDisposition::Completed => "completed",

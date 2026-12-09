@@ -31,7 +31,7 @@ pub(super) async fn seed_result(
     let task = runtime
         .admit_scheduled_occurrence(project, candidate)
         .await?
-        .task
+        .and_then(|run| run.task)
         .ok_or("routine was not admitted")?;
     let run = RunId::new();
     let text = "The release checklist is reviewed and the summary is ready.".into();

@@ -1,49 +1,93 @@
 use super::*;
-use hull_core::{NominalScheduledOccurrenceKey, RoutineRevision, Timestamp};
+use hull_core::{
+    MissedRunPolicy, PausedRange, PinnedRoutineWork, Recurrence, RoutineRevision, Scope, SeatId,
+    ValidatedZone,
+};
+
+fn at(text: &str) -> Timestamp {
+    Timestamp::from_utc(text.parse().unwrap()).unwrap()
+}
+
+fn daily_at_nine_utc(paused_ranges: Vec<PausedRange>) -> RoutineDefinition {
+    let mut definition = RoutineDefinition {
+        id: RoutineId::new(),
+        revision: RoutineRevision::FIRST,
+        scope: Scope::of_project(ProjectId::new()),
+        target: SeatId::new(),
+        work: PinnedRoutineWork {
+            outcome: "Review".into(),
+            done_condition: "Reviewed".into(),
+            instruction: "Review the work".into(),
+        },
+        recurrence: Recurrence::Daily {
+            at_local: jiff::civil::time(9, 0, 0, 0),
+            zone: ValidatedZone::parse("UTC").unwrap(),
+        },
+        enabled: true,
+        missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
+        paused_ranges,
+        next_due: None,
+    };
+    definition.next_due =
+        crate::routine_scheduler::next_due(&definition, at("2026-01-01T00:00:00Z"));
+    definition
+}
+
+fn prepare(definition: &RoutineDefinition, now: Timestamp) -> AdmitScheduledOccurrenceInput {
+    prepare_scheduled_input(
+        definition,
+        definition.id,
+        definition.next_due.clone().unwrap(),
+        now,
+    )
+    .unwrap()
+}
+
+fn scheduled_for(input: &AdmitScheduledOccurrenceInput) -> Option<Timestamp> {
+    input
+        .occurrence
+        .as_ref()
+        .map(|occurrence| match occurrence.timing {
+            OccurrenceTiming::Scheduled {
+                resolution: OccurrenceResolution::Resolved { scheduled_for, .. },
+            } => scheduled_for,
+            _ => panic!("a started run has a resolved time"),
+        })
+}
 
 #[test]
-fn missed_ticks_keep_paused_ticks_explicit_without_recording_coalesced_ticks() {
-    let routine = RoutineId::new();
-    let revision = RoutineRevision::FIRST;
-    let now = Timestamp::now();
-    let due = |hours_ago| {
-        let at = Timestamp::from_utc(now.as_utc() - jiff::SignedDuration::from_hours(hours_ago))
-            .unwrap();
-        DueNominal {
-            due: NextDue {
-                nominal: NominalScheduledOccurrenceKey::OneOff {
-                    routine,
-                    revision,
-                    at,
-                },
-                resolved_at: Some(at),
-            },
-            resolution: OccurrenceResolution::Resolved {
-                scheduled_for: at,
-                offset_seconds: 0,
-            },
-            paused: hours_ago == 2,
-        }
-    };
-    let missed = vec![due(4), due(3), due(2), due(1)];
-    let mut history = Vec::new();
+fn reopening_after_missed_days_starts_only_the_latest_time_within_a_day() {
+    let definition = daily_at_nine_utc(Vec::new());
+    let now = at("2026-01-05T10:00:00Z");
 
-    append_catch_up_history(
-        &missed,
-        Timestamp::from_utc(now.as_utc() - jiff::SignedDuration::from_hours(24)),
-        now,
-        &mut history,
-    );
+    let input = prepare(&definition, now);
 
-    assert_eq!(history.len(), 1);
-    assert!(matches!(
-        &history[0].disposition,
-        OccurrenceDisposition::Skipped {
-            reason: SkipReason::RoutinePaused
-        }
-    ));
+    assert_eq!(scheduled_for(&input), Some(at("2026-01-05T09:00:00Z")));
     assert_eq!(
-        history[0].key,
-        OccurrenceKey::Scheduled(missed[2].due.nominal.clone())
+        input.following_due.unwrap().resolved_at,
+        Some(at("2026-01-06T09:00:00Z"))
+    );
+}
+
+#[test]
+fn times_older_than_a_day_or_inside_a_pause_only_advance_the_schedule() {
+    let mut one_off = daily_at_nine_utc(Vec::new());
+    one_off.recurrence = Recurrence::OneOff {
+        at: at("2026-01-01T09:00:00Z"),
+    };
+    one_off.next_due = crate::routine_scheduler::next_due(&one_off, at("2026-01-01T00:00:00Z"));
+    let input = prepare(&one_off, at("2026-01-03T09:00:00Z"));
+    assert!(input.occurrence.is_none());
+    assert!(input.following_due.is_none());
+
+    let paused = daily_at_nine_utc(vec![PausedRange {
+        paused_at: at("2026-01-04T08:00:00Z"),
+        resumed_at: Some(at("2026-01-04T10:00:00Z")),
+    }]);
+    let input = prepare(&paused, at("2026-01-04T11:00:00Z"));
+    assert!(input.occurrence.is_none());
+    assert_eq!(
+        input.following_due.unwrap().resolved_at,
+        Some(at("2026-01-05T09:00:00Z"))
     );
 }

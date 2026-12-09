@@ -132,6 +132,7 @@ async fn admit_routine(
         .admit_scheduled_occurrence(project, occurrence)
         .await
         .expect("admit routine occurrence")
+        .expect("routine run starts")
         .wake
         .expect("routine occurrence creates a wake")
 }

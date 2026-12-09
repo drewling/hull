@@ -169,7 +169,8 @@ async fn prepare_due_wake(fixture: &RoutineProofFixture, routine: RoutineId) -> 
         .runtime
         .admit_scheduled_occurrence(fixture.project, candidate)
         .await
-        .expect("admit due one-off occurrence");
+        .expect("admit due one-off occurrence")
+        .expect("due one-off starts a run");
     assert_eq!(occurrence.routine, routine);
     let task = occurrence.task.expect("scheduled occurrence has task");
     let wake_id = occurrence.wake.expect("scheduled occurrence has wake");

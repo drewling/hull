@@ -4,196 +4,81 @@ use hull_core::{
     EditRoutineInput, RoutineListItem, RoutineListPage, SetRoutinePausedInput,
 };
 use hull_core::{
-    NextDue, NominalScheduledOccurrenceKey, Occurrence, OccurrenceDisposition, OccurrenceId,
-    OccurrenceKey, OccurrenceResolution, OccurrenceTiming, ProjectId, RoutineDefinition, RoutineId,
-    RunId, SkipReason, TaskId, Timestamp, WakeId,
+    NextDue, Occurrence, OccurrenceDisposition, OccurrenceId, OccurrenceKey, OccurrenceResolution,
+    OccurrenceTiming, ProjectId, RoutineDefinition, RoutineId, RunId, TaskId, Timestamp, WakeId,
 };
 
 const MAX_SCHEDULED_CATCH_UP_KEYS: usize = 128;
 
-struct DueNominal {
-    due: NextDue,
-    resolution: OccurrenceResolution,
-    paused: bool,
-}
-
-fn append_catch_up_history(
-    missed: &[DueNominal],
-    cutoff: Option<Timestamp>,
-    now: Timestamp,
-    history: &mut Vec<Occurrence>,
-) {
-    for item in missed {
-        let reason = if item.paused {
-            SkipReason::RoutinePaused
-        } else if matches!(item.resolution, OccurrenceResolution::SkippedGap { .. }) {
-            SkipReason::DstGap
-        } else if matches!(item.resolution, OccurrenceResolution::Error { .. })
-            || matches!(item.resolution, OccurrenceResolution::Resolved { scheduled_for, .. }
-                if cutoff.is_some_and(|cutoff| scheduled_for < cutoff))
-        {
-            SkipReason::SupersededByCatchUp
-        } else {
-            continue;
-        };
-        history.push(scheduled_history_occurrence(
-            item,
-            now,
-            OccurrenceDisposition::Skipped { reason },
-        ));
-    }
-}
-
-fn scheduled_history_occurrence(
-    item: &DueNominal,
-    now: Timestamp,
-    disposition: OccurrenceDisposition,
-) -> Occurrence {
-    Occurrence {
-        id: OccurrenceId::new(),
-        key: OccurrenceKey::Scheduled(item.due.nominal.clone()),
-        routine: match &item.due.nominal {
-            NominalScheduledOccurrenceKey::OneOff { routine, .. }
-            | NominalScheduledOccurrenceKey::Recurring { routine, .. } => *routine,
-        },
-        routine_revision: match &item.due.nominal {
-            NominalScheduledOccurrenceKey::OneOff { revision, .. }
-            | NominalScheduledOccurrenceKey::Recurring { revision, .. } => *revision,
-        },
-        timing: OccurrenceTiming::Scheduled {
-            resolution: item.resolution.clone(),
-        },
-        disposition,
-        task: None,
-        wake: None,
-        run: None,
-        created_at: now,
-        started_at: None,
-        finished_at: None,
-        result: None,
-    }
-}
-
-fn collect_due_nominals(
-    definition: &RoutineDefinition,
-    first_due: NextDue,
-    now: Timestamp,
-) -> (Vec<DueNominal>, bool) {
-    let mut due = first_due;
-    let mut missed = Vec::new();
-    for _ in 0..=MAX_SCHEDULED_CATCH_UP_KEYS {
-        let resolution = crate::routine_scheduler::resolve_nominal(&due.nominal);
-        if !crate::routine_scheduler::is_due(&due.nominal, &resolution, now) {
-            return (missed, false);
-        }
-        let paused = match &resolution {
-            OccurrenceResolution::Resolved { scheduled_for, .. } => {
-                definition.paused_ranges.iter().any(|range| {
-                    *scheduled_for >= range.paused_at
-                        && range
-                            .resumed_at
-                            .is_none_or(|resumed_at| *scheduled_for < resumed_at)
-                })
-            }
-            _ => false,
-        };
-        let following =
-            crate::routine_scheduler::following_due(definition, &due.nominal, &resolution);
-        missed.push(DueNominal {
-            due,
-            resolution,
-            paused,
-        });
-        let Some(following) = following else {
-            return (missed, false);
-        };
-        if missed.len() > MAX_SCHEDULED_CATCH_UP_KEYS {
-            let following_resolution =
-                crate::routine_scheduler::resolve_nominal(&following.nominal);
-            return (
-                missed,
-                crate::routine_scheduler::is_due(&following.nominal, &following_resolution, now),
-            );
-        }
-        due = following;
-    }
-    (missed, false)
-}
-
+/// Advances past every due time and starts only the latest one that resolved, fell outside a
+/// pause and is at most 24 hours old. Times that do not run leave no record.
 fn prepare_scheduled_input(
     definition: &RoutineDefinition,
     routine: RoutineId,
     expected_due: NextDue,
     now: Timestamp,
 ) -> Option<AdmitScheduledOccurrenceInput> {
-    let (missed, has_more_due) = collect_due_nominals(definition, expected_due.clone(), now);
-    let last_index = missed.len().checked_sub(1)?;
     let cutoff = now
         .as_utc()
         .checked_sub(jiff::SignedDuration::from_hours(24))
         .ok()
         .and_then(Timestamp::from_utc);
-    let eligible_anchor = missed.iter().rposition(|item| {
-        !item.paused
-            && matches!(item.resolution, OccurrenceResolution::Resolved { scheduled_for, .. }
-                if cutoff.is_none_or(|cutoff| scheduled_for >= cutoff))
-    });
-    let anchor_index = if has_more_due {
-        last_index
-    } else {
-        eligible_anchor.unwrap_or(last_index)
-    };
-    let anchor = &missed[anchor_index];
-    let occurrence_id = OccurrenceId::new();
-    let mut history = Vec::new();
-    append_catch_up_history(&missed[..anchor_index], cutoff, now, &mut history);
-
-    let is_candidate = !has_more_due && eligible_anchor == Some(anchor_index);
-    let disposition = if is_candidate {
-        OccurrenceDisposition::Pending
-    } else {
-        let reason = if anchor.paused {
-            SkipReason::RoutinePaused
-        } else if matches!(anchor.resolution, OccurrenceResolution::SkippedGap { .. }) {
-            SkipReason::DstGap
-        } else {
-            SkipReason::SupersededByCatchUp
+    let mut nominal = expected_due.nominal.clone();
+    let mut resolution = crate::routine_scheduler::resolve_nominal(&nominal);
+    if !crate::routine_scheduler::is_due(&nominal, &resolution, now) {
+        return None;
+    }
+    let mut latest = None;
+    let mut following_due;
+    let mut visited = 0;
+    loop {
+        visited += 1;
+        if let OccurrenceResolution::Resolved { scheduled_for, .. } = resolution
+            && cutoff.is_none_or(|cutoff| scheduled_for >= cutoff)
+            && !definition.paused_ranges.iter().any(|range| {
+                scheduled_for >= range.paused_at
+                    && range
+                        .resumed_at
+                        .is_none_or(|resumed_at| scheduled_for < resumed_at)
+            })
+        {
+            latest = Some((nominal.clone(), resolution.clone()));
+        }
+        following_due = crate::routine_scheduler::following_due(definition, &nominal, &resolution);
+        let Some(next) = &following_due else {
+            break;
         };
-        OccurrenceDisposition::Skipped { reason }
-    };
-    let (task, wake) = if is_candidate {
-        (Some(TaskId::new()), Some(WakeId::new()))
-    } else {
-        (None, None)
-    };
-    let occurrence = Occurrence {
-        id: occurrence_id,
-        key: OccurrenceKey::Scheduled(anchor.due.nominal.clone()),
+        let next_resolution = crate::routine_scheduler::resolve_nominal(&next.nominal);
+        if !crate::routine_scheduler::is_due(&next.nominal, &next_resolution, now) {
+            break;
+        }
+        if visited == MAX_SCHEDULED_CATCH_UP_KEYS {
+            // ponytail: a long backlog only advances here; the next pass reaches the recent times.
+            latest = None;
+            break;
+        }
+        nominal = next.nominal.clone();
+        resolution = next_resolution;
+    }
+    let occurrence = latest.map(|(nominal, resolution)| Occurrence {
+        id: OccurrenceId::new(),
+        key: OccurrenceKey::Scheduled(nominal),
         routine,
         routine_revision: definition.revision,
-        timing: OccurrenceTiming::Scheduled {
-            resolution: anchor.resolution.clone(),
-        },
-        disposition,
-        task,
-        wake,
+        timing: OccurrenceTiming::Scheduled { resolution },
+        disposition: OccurrenceDisposition::Pending,
+        task: Some(TaskId::new()),
+        wake: Some(WakeId::new()),
         run: None,
         created_at: now,
         started_at: None,
         finished_at: None,
         result: None,
-    };
-    let following_due = crate::routine_scheduler::following_due(
-        definition,
-        &anchor.due.nominal,
-        &anchor.resolution,
-    );
-
+    });
     Some(AdmitScheduledOccurrenceInput {
         expected_due,
         following_due,
         occurrence,
-        history,
     })
 }
 
@@ -213,9 +98,9 @@ impl Runtime {
             .await
     }
 
-    /// Freezes one due routine occurrence candidate for exact retry.
+    /// Freezes the next schedule advance, and the run it starts if any, for exact retry.
     ///
-    /// The returned input owns its command, occurrence, task, and wake identifiers.
+    /// The returned input owns its occurrence, task, and wake identifiers.
     /// Keep and resubmit this exact value after an ambiguous admission result. Missing, disabled,
     /// or not-yet-due routines return `None` without side effects.
     ///
@@ -248,7 +133,8 @@ impl Runtime {
         ))
     }
 
-    /// Atomically admits a frozen occurrence.
+    /// Atomically advances the schedule and starts the frozen run, if any. Returns the started run,
+    /// or `None` when nothing was due to run or another run of this routine is still active.
     ///
     /// # Errors
     /// Returns an error when Runtime is stopping, the routine is not in the project, the revision
@@ -257,7 +143,7 @@ impl Runtime {
         &self,
         project: ProjectId,
         input: AdmitScheduledOccurrenceInput,
-    ) -> Result<Occurrence, RuntimeError> {
+    ) -> Result<Option<Occurrence>, RuntimeError> {
         let _operation = self.begin_public_operation()?;
         self.with_routine_admission(project, move |store, project| {
             store.admit_scheduled_occurrence(input, project)

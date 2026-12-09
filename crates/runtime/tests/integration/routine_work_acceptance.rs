@@ -121,7 +121,9 @@ async fn context_ready_wake_fixture() -> Result<ContextReadyWakeFixture, Box<dyn
         .runtime
         .admit_scheduled_occurrence(project, candidate)
         .await?;
-    let wake = admitted.wake.expect("a due routine creates a project wake");
+    let wake = admitted
+        .and_then(|run| run.wake)
+        .expect("a due routine creates a project wake");
     let attempts = runtime_fixture
         .runtime
         .pending_wakes_due(project, Timestamp::now(), 10)

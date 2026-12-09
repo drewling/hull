@@ -81,24 +81,11 @@ pub enum OccurrenceResolutionError {
 #[serde(tag = "kind", content = "state", rename_all = "snake_case")]
 pub enum OccurrenceDisposition {
     Pending,
-    Held {
-        reason: HoldReason,
-    },
-    Skipped {
-        reason: SkipReason,
-    },
-    Coalesced {
-        into: OccurrenceId,
-        covered: NominalRange,
-        count: u64,
-    },
     Running,
     Interrupted,
     Completed,
     Cancelled,
-    Failed {
-        reason: OccurrenceFailureReason,
-    },
+    Failed { reason: OccurrenceFailureReason },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -111,28 +98,6 @@ pub enum OccurrenceFailureReason {
     ExecutionFailed,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum HoldReason {
-    ActiveOccurrence,
-    ResolutionError,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SkipReason {
-    DstGap,
-    RoutinePaused,
-    ExplicitSkip,
-    SupersededByCatchUp,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct NominalRange {
-    pub first: NominalScheduledOccurrenceKey,
-    pub last: NominalScheduledOccurrenceKey,
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 #[non_exhaustive]
 pub enum OccurrenceError {
@@ -140,10 +105,8 @@ pub enum OccurrenceError {
     StaleRoutineRevision,
     #[error("occurrence transition is invalid")]
     InvalidTransition,
-    #[error("occurrence range is invalid")]
-    InvalidRange,
-    #[error("occurrence range must not be empty")]
-    EmptyRange,
+    #[error("occurrence time does not match its key")]
+    InvalidKey,
     #[error("occurrence scope does not match routine scope")]
     ScopeMismatch,
     #[error("occurrence resolution blocks execution")]
@@ -175,93 +138,20 @@ impl Occurrence {
         self.validate_observations()
     }
 
+    /// Only resolved times create work; DST gaps and resolution errors just advance the schedule.
     fn validate_disposition(&self) -> Result<(), OccurrenceError> {
-        match (&self.timing, &self.disposition) {
-            (
-                OccurrenceTiming::Scheduled {
-                    resolution: OccurrenceResolution::Error { .. },
-                },
-                OccurrenceDisposition::Held {
-                    reason: HoldReason::ResolutionError,
-                },
-            )
-            | (
-                OccurrenceTiming::Scheduled {
-                    resolution: OccurrenceResolution::SkippedGap { .. },
-                },
-                OccurrenceDisposition::Skipped {
-                    reason: SkipReason::DstGap,
-                },
-            ) => {
-                if self.has_work_links() {
-                    Err(OccurrenceError::ResolutionBlocked)
-                } else {
-                    Ok(())
-                }
-            }
-            (
-                OccurrenceTiming::Scheduled {
-                    resolution:
-                        OccurrenceResolution::Error { .. } | OccurrenceResolution::SkippedGap { .. },
-                },
-                _,
-            ) => Err(OccurrenceError::ResolutionBlocked),
-            (
-                OccurrenceTiming::Scheduled {
-                    resolution: OccurrenceResolution::Resolved { .. },
-                },
-                OccurrenceDisposition::Skipped {
-                    reason: SkipReason::DstGap,
-                }
-                | OccurrenceDisposition::Held {
-                    reason: HoldReason::ResolutionError,
-                },
-            )
-            | (
-                OccurrenceTiming::RunNow { .. },
-                OccurrenceDisposition::Skipped {
-                    reason: SkipReason::RoutinePaused | SkipReason::DstGap,
-                }
-                | OccurrenceDisposition::Held {
-                    reason: HoldReason::ResolutionError,
-                },
-            ) => Err(OccurrenceError::InvalidTransition),
-            (
-                _,
-                OccurrenceDisposition::Coalesced {
-                    into,
-                    covered,
-                    count,
-                },
-            ) => {
-                if *count == 0 || *into == self.id {
-                    return Err(OccurrenceError::EmptyRange);
-                }
-                covered.validate()?;
-                let OccurrenceKey::Scheduled(key) = &self.key else {
-                    return Err(OccurrenceError::InvalidRange);
-                };
-                if !covered.contains(key) {
-                    return Err(OccurrenceError::InvalidRange);
-                }
-                if self.has_work_links() {
-                    return Err(OccurrenceError::InvalidTransition);
-                }
-                Ok(())
-            }
-            (_, OccurrenceDisposition::Skipped { .. }) if self.has_work_links() => {
-                Err(OccurrenceError::InvalidTransition)
-            }
+        match &self.timing {
+            OccurrenceTiming::Scheduled {
+                resolution:
+                    OccurrenceResolution::Error { .. } | OccurrenceResolution::SkippedGap { .. },
+            } => Err(OccurrenceError::ResolutionBlocked),
             _ => Ok(()),
         }
     }
 
     fn validate_observations(&self) -> Result<(), OccurrenceError> {
         let observations_valid = match &self.disposition {
-            OccurrenceDisposition::Pending
-            | OccurrenceDisposition::Held { .. }
-            | OccurrenceDisposition::Skipped { .. }
-            | OccurrenceDisposition::Coalesced { .. } => {
+            OccurrenceDisposition::Pending => {
                 self.started_at.is_none() && self.finished_at.is_none()
             }
             OccurrenceDisposition::Running | OccurrenceDisposition::Interrupted => {
@@ -288,10 +178,6 @@ impl Occurrence {
         Ok(())
     }
 
-    fn has_work_links(&self) -> bool {
-        self.task.is_some() || self.wake.is_some() || self.run.is_some()
-    }
-
     fn routine_revision_for_key(&self) -> (RoutineId, RoutineRevision) {
         match &self.key {
             OccurrenceKey::Scheduled(
@@ -313,12 +199,12 @@ fn validate_resolution_key(
 ) -> Result<(), OccurrenceError> {
     match (key, resolution) {
         (NominalScheduledOccurrenceKey::OneOff { .. }, OccurrenceResolution::SkippedGap { .. }) => {
-            Err(OccurrenceError::InvalidRange)
+            Err(OccurrenceError::InvalidKey)
         }
         (
             NominalScheduledOccurrenceKey::OneOff { at, .. },
             OccurrenceResolution::Resolved { scheduled_for, .. },
-        ) if at != scheduled_for => Err(OccurrenceError::InvalidRange),
+        ) if at != scheduled_for => Err(OccurrenceError::InvalidKey),
         (
             NominalScheduledOccurrenceKey::Recurring {
                 local, zone_name, ..
@@ -331,12 +217,12 @@ fn validate_resolution_key(
             || zone_name != resolution_zone
             || !valid_zone(zone_name) =>
         {
-            Err(OccurrenceError::InvalidRange)
+            Err(OccurrenceError::InvalidKey)
         }
         (
             NominalScheduledOccurrenceKey::Recurring { zone_name, .. },
             OccurrenceResolution::Resolved { .. },
-        ) if !valid_zone(zone_name) => Err(OccurrenceError::InvalidRange),
+        ) if !valid_zone(zone_name) => Err(OccurrenceError::InvalidKey),
         _ => Ok(()),
     }
 }
@@ -345,83 +231,9 @@ fn valid_zone(name: &str) -> bool {
     super::ValidatedZone::parse(name).is_ok_and(|zone| zone.name() == name)
 }
 
-impl NominalRange {
-    /// Checks that both endpoints belong to the same routine and form an ordered range.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`OccurrenceError`] when endpoints have incompatible identities or are not ordered.
-    pub fn validate(&self) -> Result<(), OccurrenceError> {
-        let (first_routine, first_revision) = self.first.routine_revision();
-        let (last_routine, last_revision) = self.last.routine_revision();
-        if first_routine != last_routine || first_revision != last_revision {
-            return Err(OccurrenceError::InvalidRange);
-        }
-        match (&self.first, &self.last) {
-            (
-                NominalScheduledOccurrenceKey::OneOff { at: first, .. },
-                NominalScheduledOccurrenceKey::OneOff { at: last, .. },
-            ) if first <= last => Ok(()),
-            (
-                NominalScheduledOccurrenceKey::Recurring {
-                    local: first,
-                    zone_name: first_zone,
-                    ..
-                },
-                NominalScheduledOccurrenceKey::Recurring {
-                    local: last,
-                    zone_name: last_zone,
-                    ..
-                },
-            ) if first <= last
-                && first_zone == last_zone
-                && valid_zone(first_zone)
-                && valid_zone(last_zone) =>
-            {
-                Ok(())
-            }
-            _ => Err(OccurrenceError::InvalidRange),
-        }
-    }
-
-    fn contains(&self, key: &NominalScheduledOccurrenceKey) -> bool {
-        if self.validate().is_err() {
-            return false;
-        }
-        let (first_routine, first_revision) = self.first.routine_revision();
-        if key.routine_revision() != (first_routine, first_revision) {
-            return false;
-        }
-        match (&self.first, key, &self.last) {
-            (
-                NominalScheduledOccurrenceKey::OneOff { at: first, .. },
-                NominalScheduledOccurrenceKey::OneOff { at, .. },
-                NominalScheduledOccurrenceKey::OneOff { at: last, .. },
-            ) => first <= at && at <= last,
-            (
-                NominalScheduledOccurrenceKey::Recurring {
-                    local: first,
-                    zone_name: first_zone,
-                    ..
-                },
-                NominalScheduledOccurrenceKey::Recurring {
-                    local, zone_name, ..
-                },
-                NominalScheduledOccurrenceKey::Recurring {
-                    local: last,
-                    zone_name: last_zone,
-                    ..
-                },
-            ) => {
-                first_zone == zone_name && zone_name == last_zone && first <= local && local <= last
-            }
-            _ => false,
-        }
-    }
-}
-
 impl NominalScheduledOccurrenceKey {
-    pub(super) fn routine_revision(&self) -> (RoutineId, RoutineRevision) {
+    #[must_use]
+    pub fn routine_revision(&self) -> (RoutineId, RoutineRevision) {
         match self {
             Self::OneOff {
                 routine, revision, ..

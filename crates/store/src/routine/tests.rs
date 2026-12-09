@@ -99,7 +99,7 @@ impl Fixture {
     fn admit_scheduled(
         &self,
         input: AdmitScheduledOccurrenceInput,
-    ) -> Result<Occurrence, StoreError> {
+    ) -> Result<Option<Occurrence>, StoreError> {
         self.store.admit_scheduled_occurrence(input, self.project)
     }
 }
@@ -268,7 +268,7 @@ fn scheduled_input(
     AdmitScheduledOccurrenceInput {
         expected_due: due.clone(),
         following_due: None,
-        occurrence: Occurrence {
+        occurrence: Some(Occurrence {
             id: OccurrenceId::new(),
             key: OccurrenceKey::Scheduled(due.nominal),
             routine: fixture.input.routine,
@@ -287,8 +287,7 @@ fn scheduled_input(
             started_at: None,
             finished_at: None,
             result: None,
-        },
-        history: Vec::new(),
+        }),
     }
 }
 
@@ -543,7 +542,7 @@ fn routine_run_admissions_reject_missing_task_identity() {
         .next_due
         .unwrap();
     let mut missing_scheduled_task = scheduled_input(&fixture, due.clone(), Timestamp::now());
-    missing_scheduled_task.occurrence.task = None;
+    missing_scheduled_task.occurrence.as_mut().unwrap().task = None;
     assert!(matches!(
         fixture.admit_scheduled(missing_scheduled_task),
         Err(StoreError::Routine(crate::RoutineErrorKind::Invalid))
