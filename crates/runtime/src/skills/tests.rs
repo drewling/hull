@@ -84,7 +84,7 @@ fn symlinked_skill_metadata_is_reported_and_not_discovered() {
 
     let registry = SkillRegistry::discover(Some(&project), None);
 
-    assert_eq!(registry.entries().len(), 4);
+    assert_eq!(registry.entries().len(), 5);
     assert_eq!(registry.diagnostics().len(), 1);
     let diagnostic = &registry.diagnostics()[0];
     assert_eq!(diagnostic.source, source);

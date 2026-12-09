@@ -366,7 +366,8 @@ impl AppShell {
                     .label("About Hull")
                     .flex_shrink_0()
                     .on_click(move |_, window, cx| {
-                        cx.dispatch_action(&crate::ShowAbout);
+                        // `cx.dispatch_action` would re-enter this window mid-click and be dropped.
+                        window.dispatch_action(Box::new(crate::ShowAbout), cx);
                         notification
                             .update(cx, |notice, cx| notice.dismiss(window, cx))
                             .ok();
