@@ -156,17 +156,16 @@ fn load_completion(
     task: TaskId,
     current_revision: i64,
 ) -> Result<Option<hull_core::WorkOutcomeRecord>, StoreError> {
-    type CompletionRow = (i64, String, String, String, String, String);
+    type CompletionRow = (i64, String, String, String, String);
     let row: Option<CompletionRow> = transaction
         .query_row(
-            "SELECT outcome_revision,outcome_result,outcome_actor_json,outcome_declared_at,outcome_source_task_id,
-                    outcome_evidence_json
+            "SELECT outcome_revision,outcome_result,outcome_actor_json,outcome_declared_at,outcome_source_task_id
              FROM tasks WHERE id=?1 AND outcome_revision IS NOT NULL",
             params![task.to_string()],
-            |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?)),
+            |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?)),
         )
         .optional()?;
-    row.map(|(revision, result, actor, declared_at, item, evidence)| {
+    row.map(|(revision, result, actor, declared_at, item)| {
         let revision = u64::try_from(revision).map_err(|source| {
             StoreError::caused(
                 StoreError::Persistence(crate::PersistenceError::MalformedRecord),
@@ -180,7 +179,13 @@ fn load_completion(
             actor: serde_json::from_str(&actor)?,
             declared_at: parse_timestamp(&declared_at)?,
             source_task: parse_id(&item)?,
-            evidence: serde_json::from_str(&evidence)?,
+            evidence: crate::work_outcome::evidence_rows::read_page(
+                transaction,
+                task,
+                hull_core::WorkOutcomeKind::Completion,
+                0,
+                usize::MAX,
+            )?,
             current,
         })
     })
@@ -191,18 +196,17 @@ pub(super) fn load_cancellation(
     transaction: &Transaction<'_>,
     task: TaskId,
 ) -> Result<Option<WorkCancellationRecord>, StoreError> {
-    type CancellationRow = (i64, String, String, String, String, String, u32, String);
+    type CancellationRow = (i64, String, String, String, String, String, u32);
     let row: Option<CancellationRow> = transaction
         .query_row(
-            "SELECT cancellation_revision,cancellation_reason,cancellation_actor_json,cancellation_declared_at,cancellation_source_task_id,cancellation_source_run_id,cancellation_source_attempt,
-                    cancellation_evidence_json
+            "SELECT cancellation_revision,cancellation_reason,cancellation_actor_json,cancellation_declared_at,cancellation_source_task_id,cancellation_source_run_id,cancellation_source_attempt
              FROM tasks WHERE id=?1 AND cancellation_revision IS NOT NULL",
             params![task.to_string()],
-            |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?,row.get(6)?,row.get(7)?)),
+            |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?,row.get(6)?)),
         )
         .optional()?;
     row.map(
-        |(revision, reason, actor, declared_at, item, run, attempt, evidence)| {
+        |(revision, reason, actor, declared_at, item, run, attempt)| {
             let revision = u64::try_from(revision).map_err(|source| {
                 StoreError::caused(
                     StoreError::Persistence(crate::PersistenceError::MalformedRecord),
@@ -219,7 +223,13 @@ pub(super) fn load_cancellation(
                 source_attempt: hull_core::AttemptId::from_number(attempt).ok_or(
                     StoreError::Persistence(crate::PersistenceError::MalformedRecord),
                 )?,
-                evidence: serde_json::from_str(&evidence)?,
+                evidence: crate::work_outcome::evidence_rows::read_page(
+                    transaction,
+                    task,
+                    hull_core::WorkOutcomeKind::Cancellation,
+                    0,
+                    usize::MAX,
+                )?,
                 // Evidence attachment advances work revision but does not supersede cancellation.
                 current: true,
             })

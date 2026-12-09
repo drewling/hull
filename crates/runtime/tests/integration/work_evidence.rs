@@ -536,16 +536,10 @@ fn replace_single_outcome_reference(
     let [artifact] = evidence else {
         panic!("expected one fixture reference")
     };
-    let json = serde_json::to_string(artifact).unwrap();
-    let index = [
-        1_u32.to_le_bytes(),
-        u32::try_from(json.len()).unwrap().to_le_bytes(),
-    ]
-    .concat();
     connection
         .execute(
-            "UPDATE tasks SET outcome_evidence_json=?1,outcome_evidence_index=?2 WHERE id=?3",
-            rusqlite::params![format!("[{json}]"), index, task.to_string()],
+            "UPDATE task_outcome_evidence SET artifact_json=?1 WHERE task_id=?2 AND kind='completion' AND ordinal=0",
+            rusqlite::params![serde_json::to_string(artifact).unwrap(), task.to_string()],
         )
         .unwrap();
 }
@@ -576,12 +570,12 @@ async fn evidence_text_rejects_symlinked_paths_even_when_target_bytes_match() {
     let connection = rusqlite::Connection::open(fixture.root.path().join("hull.sqlite")).unwrap();
     let evidence_json: String = connection
         .query_row(
-            "SELECT outcome_evidence_json FROM tasks WHERE id=?1",
+            "SELECT artifact_json FROM task_outcome_evidence WHERE task_id=?1 AND kind='completion' AND ordinal=0",
             [fixture.selection.task.to_string()],
             |row| row.get(0),
         )
         .unwrap();
-    let mut evidence: Vec<ArtifactRef> = serde_json::from_str(&evidence_json).unwrap();
+    let mut evidence: Vec<ArtifactRef> = vec![serde_json::from_str(&evidence_json).unwrap()];
     evidence.first_mut().unwrap().path = unsafe_path;
     replace_single_outcome_reference(&connection, fixture.selection.task, &evidence);
     drop(connection);
