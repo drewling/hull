@@ -14,8 +14,8 @@ use crate::theme::{ActiveHullTheme as _, CONTROL_HEIGHT_SM, META_SIZE, spacing};
 /// Slot heights of each entry in the rail and when expanded; see `NavItem`.
 const CHAT_SLOTS: (f32, f32) = (32.0, 28.0);
 const INBOX_SLOTS: (f32, f32) = (40.0, 28.0);
-const AWAY_SLOTS: (f32, f32) = (32.0, 36.0);
-const SETTINGS_SLOTS: (f32, f32) = (32.0, 28.0);
+/// The Away, Briefing and Settings rows share one size.
+const FOOTER_SLOTS: (f32, f32) = (32.0, 36.0);
 
 pub(super) fn hull_chat_row(
     window: &mut Window,
@@ -137,8 +137,8 @@ pub(super) fn settings_row(
         Icon::new(IconName::Settings),
         "Settings",
         morph,
-        SETTINGS_SLOTS,
-        SETTINGS_SLOTS.1,
+        FOOTER_SLOTS,
+        FOOTER_SLOTS.1,
     )
     .selected(active)
     .icon_color(cx.hull_theme().text_muted)
@@ -180,8 +180,8 @@ pub(super) fn away_row(
         Icon::default().path("icons/moon.svg"),
         "I'm away",
         morph,
-        AWAY_SLOTS,
-        AWAY_SLOTS.1,
+        FOOTER_SLOTS,
+        FOOTER_SLOTS.1,
     )
     .selected(checked)
     .icon_color(if checked {
@@ -234,8 +234,8 @@ pub(super) fn briefing_row(
             Icon::new(IconName::FileText),
             label,
             morph,
-            AWAY_SLOTS,
-            AWAY_SLOTS.1,
+            FOOTER_SLOTS,
+            FOOTER_SLOTS.1,
         )
         .icon_color(cx.hull_theme().text_muted)
         .accessibility_label(accessibility_label)
