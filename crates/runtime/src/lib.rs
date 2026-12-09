@@ -192,6 +192,7 @@ pub use hull_core::{DecisionInboxFilter, DecisionInboxPage};
 use hull_store::{Store, StoreError};
 pub use manual_compaction::CompactContextInput;
 pub use tools::{
+    ChatHistoryMatch, ChatHistoryPage,
     McpServerFailure, McpServerRegistration, McpTransportConfig, NativeSearchContext,
     ProcessLimits, RuntimeTool, ToolExecutionContext, ToolFailure, ToolFuture, ToolRegistration,
     ToolRegistrationError,

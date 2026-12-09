@@ -1,10 +1,10 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     ops::Range,
 };
 
 use gpui::{
-    Context, Entity, FocusHandle, Focusable, HighlightStyle, Subscription, Window, prelude::*,
+    Context, Entity, Task, FocusHandle, Focusable, HighlightStyle, Subscription, Window, prelude::*,
 };
 use gpui_component::{
     Disableable, IconName,
@@ -12,24 +12,44 @@ use gpui_component::{
     text::{RangeHighlight, TextViewState},
 };
 
-use super::{TranscriptMessageKey, TranscriptView, presentation};
+use super::{TranscriptMessageKey, TranscriptView, presentation, transcript_error_copy};
+use hull_core::RunId;
 use crate::theme::ActiveHullTheme as _;
 
 type SegmentKey = (TranscriptMessageKey, usize);
 
 pub(super) struct FindState {
-    input: Entity<InputState>,
+    pub(super) input: Entity<InputState>,
     _input_subscription: Subscription,
     _text_subscriptions: Vec<Subscription>,
     previous_focus: Option<FocusHandle>,
     pub(super) results: FindResults,
+    older: OlderMatches,
+    /// The older run being loaded so its match can be shown.
+    jump: Option<RunId>,
+}
+
+impl FindState {
+    pub(super) fn has_older_match(&self) -> bool {
+        !self.older.runs.is_empty()
+    }
+}
+
+/// One entry per saved-chat match in a run that is not loaded yet, newest first.
+#[derive(Default)]
+struct OlderMatches {
+    query: String,
+    runs: VecDeque<RunId>,
+    cursor: Option<String>,
+    searching: bool,
+    task: Option<Task<()>>,
 }
 
 #[derive(Clone, Default)]
 pub(super) struct FindResults {
     segments: HashMap<SegmentKey, FindSegment>,
-    matches: Vec<FindMatch>,
-    selected: usize,
+    pub(super) matches: Vec<FindMatch>,
+    pub(super) selected: usize,
     pending_query_reveal: HashSet<gpui::EntityId>,
 }
 
@@ -51,8 +71,8 @@ impl FindSegment {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-struct FindMatch {
-    row: usize,
+pub(super) struct FindMatch {
+    pub(super) row: usize,
     segment: SegmentKey,
     range: Range<usize>,
 }
@@ -62,9 +82,12 @@ impl TranscriptView {
         if self.find.is_none() {
             let previous_focus = window.focused(cx);
             let input =
-                cx.new(|cx| InputState::new(window, cx).placeholder("Find in loaded messages"));
+                cx.new(|cx| InputState::new(window, cx).placeholder("Find in this chat"));
             let subscription = cx.subscribe(&input, |this, _, event, cx| match event {
-                InputEvent::Change => this.refresh_find_matches(true, false, None, cx),
+                InputEvent::Change => {
+                    this.refresh_find_matches(true, false, None, cx);
+                    this.search_older_matches(cx);
+                }
                 InputEvent::PressEnter { shift, .. } => this.move_find_match(*shift, cx),
                 _ => {}
             });
@@ -74,6 +97,8 @@ impl TranscriptView {
                 _text_subscriptions: Vec::new(),
                 previous_focus,
                 results: FindResults::default(),
+                older: OlderMatches::default(),
+                jump: None,
             });
             self.rebuild_find(cx);
         }
@@ -156,6 +181,135 @@ impl TranscriptView {
             find.results.pending_query_reveal.clear();
         }
         self.refresh_find_matches(false, true, None, cx);
+        self.settle_older_matches();
+        self.advance_jump(cx);
+    }
+
+    /// Looks up the query in the saved chat, so Find can reach runs that are not loaded.
+    fn search_older_matches(&mut self, cx: &mut Context<Self>) {
+        let Some(find) = &mut self.find else { return };
+        let query = find.input.read(cx).value().to_string();
+        find.jump = None;
+        find.older = OlderMatches {
+            searching: !query.trim().is_empty(),
+            query,
+            ..OlderMatches::default()
+        };
+        self.fetch_older_page(cx);
+    }
+
+    fn fetch_older_page(&mut self, cx: &mut Context<Self>) {
+        let Some(find) = &mut self.find else { return };
+        if !find.older.searching {
+            return;
+        }
+        let (query, cursor) = (find.older.query.clone(), find.older.cursor.take());
+        let (data, target) = (self.data.clone(), self.target);
+        find.older.task = Some(cx.spawn(async move |this, cx| {
+            let result = data.search_seat_chat(target, query.clone(), cursor).await;
+            this.update(cx, |this, cx| {
+                let Some(find) = this.find.as_mut().filter(|find| find.older.query == query)
+                else {
+                    return;
+                };
+                find.older.task = None;
+                match result {
+                    Ok(page) => {
+                        let known = this
+                            .run_descriptors
+                            .iter()
+                            .map(|descriptor| descriptor.run)
+                            .collect::<HashSet<_>>();
+                        let find = this.find.as_mut().expect("checked above");
+                        for item in page.matches {
+                            let run = item.run_id;
+                            if known.contains(&run)
+                                                                && !this.loaded_runs.iter().any(|l| l.metadata.run == run)
+                            {
+                                find.older.runs.push_back(run);
+                            }
+                        }
+                        let find = this.find.as_mut().expect("checked above");
+                        find.older.cursor = page.next_cursor;
+                        find.older.searching = find.older.cursor.is_some();
+                        if find.older.searching {
+                            this.fetch_older_page(cx);
+                        }
+                    }
+                    Err(error) => {
+                        find.older.searching = false;
+                        this.error = Some(transcript_error_copy(&error));
+                        this.error_owner = std::sync::Arc::new(());
+                        this.sync_error_toast(cx);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    /// Drops matches whose runs have since loaded.
+    fn settle_older_matches(&mut self) {
+        let loaded: HashSet<_> = self
+            .loaded_runs
+            .iter()
+            .map(|loaded| loaded.metadata.run)
+            .collect();
+        let Some(find) = &mut self.find else { return };
+        find.older.runs.retain(|run| !loaded.contains(run));
+    }
+
+    /// Loads the newest older run that holds a match; Find shows its match once it arrives.
+    fn jump_to_older_match(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(find) = &mut self.find else {
+            return false;
+        };
+        let Some(run) = find.older.runs.front().copied() else {
+            return false;
+        };
+        find.older.runs.retain(|older| *older != run);
+        find.jump = Some(run);
+        self.advance_jump(cx);
+        true
+    }
+
+    fn advance_jump(&mut self, cx: &mut Context<Self>) {
+        eprintln!("DBG states={:?} advance jump={:?} loaded={} err={:?} next={} hist={:?} olderstate={:?}", self.loaded_runs.iter().map(|l| (l.metadata.run, l.page_load_state)).collect::<Vec<_>>(), self.find.as_ref().map(|f| f.jump), self.loaded_runs.len(), self.error, self.next_older_run_index, self.history_load_state, self.older_run_load_state);
+        let Some(run) = self.find.as_ref().and_then(|find| find.jump) else {
+            return;
+        };
+        let loaded = self
+            .loaded_runs
+            .iter()
+            .find(|loaded| loaded.metadata.run == run);
+        if loaded.is_some_and(|loaded| loaded.page_load_state.first_page_loaded()) {
+            if let Some(find) = &mut self.find {
+                find.jump = None;
+                let last = find
+                    .results
+                    .matches
+                    .iter()
+                    .rposition(|item| self.rows[item.row].run == run);
+                if let Some(index) = last {
+                    find.results.selected = index;
+                    self.apply_find_highlights(cx);
+                    self.reveal_find_match(cx);
+                }
+            }
+            cx.notify();
+        } else if self.error.is_some()
+            || !self
+                .run_descriptors
+                .iter()
+                .any(|descriptor| descriptor.run == run)
+        {
+            if let Some(find) = &mut self.find {
+                find.jump = None;
+            }
+        } else if loaded.is_none() {
+            self.request_older_run(cx);
+        }
     }
 
     fn refresh_find_matches(
@@ -254,10 +408,16 @@ impl TranscriptView {
         cx.notify();
     }
 
-    fn move_find_match(&mut self, previous: bool, cx: &mut Context<Self>) {
+    pub(super) fn move_find_match(&mut self, previous: bool, cx: &mut Context<Self>) {
         let Some(find) = &mut self.find else { return };
         find.results.pending_query_reveal.clear();
         let count = find.results.matches.len();
+        if (count == 0 || (previous && find.results.selected == 0))
+            && self.jump_to_older_match(cx)
+        {
+            return;
+        }
+        let Some(find) = &mut self.find else { return };
         if count == 0 {
             return;
         }
@@ -326,8 +486,9 @@ impl TranscriptView {
                     .as_ref()
                     .is_some_and(|find| find.input.entity_id() == input_id)
         };
-        let count = find.results.matches.len();
-        let position = if count == 0 {
+        let loaded_count = find.results.matches.len();
+        let count = loaded_count + find.older.runs.len();
+        let position = if loaded_count == 0 {
             0
         } else {
             find.results.selected + 1
@@ -343,14 +504,18 @@ impl TranscriptView {
             .border_color(cx.hull_theme().border)
             .child(
                 crate::components::search_input(Input::new(&find.input), cx)
-                    .aria_label("Find in loaded messages")
+                    .aria_label("Find in this chat")
                     .w_full(),
             )
             .child(
                 gpui::div()
                     .flex_shrink_0()
                     .text_color(cx.hull_theme().text_muted)
-                    .child(format!("{position} of {count} · loaded messages")),
+                    .child(if find.older.searching {
+                        format!("{position} of {count} · Searching earlier messages…")
+                    } else {
+                        format!("{position} of {count}")
+                    }),
             )
             .child(
                 crate::components::action_button(
