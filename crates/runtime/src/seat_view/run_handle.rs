@@ -3,6 +3,9 @@ use tokio::sync::{mpsc, oneshot};
 
 /// Admission, completion, and provisional deltas for one user-initiated seat message.
 pub struct RunHandle {
+    /// True when the seat was busy, so the message waits for its current turn and can still be
+    /// taken back with [`Runtime::take_back_seat_message`](crate::Runtime::take_back_seat_message).
+    pub queued: bool,
     /// Authoritative receipt sent after durable admission.
     pub admitted: oneshot::Receiver<Result<RunAdmitted, RuntimeError>>,
     /// Authoritative run completion. Closing the provisional stream does not complete the run.
@@ -21,6 +24,7 @@ impl RunHandle {
             admitted,
             completion,
             deltas,
+            ..
         } = self;
         drop(deltas);
         admitted

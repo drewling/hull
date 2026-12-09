@@ -13,6 +13,7 @@ mod header;
 mod instructions;
 mod presentation;
 mod provider_recovery;
+mod queued;
 mod send;
 pub(crate) mod welcome;
 
@@ -192,6 +193,7 @@ pub(crate) struct SeatView {
     schedule_selected: bool,
     latest_submitted_run: Option<RunId>,
     pending_sent_drafts: Vec<PendingSentDraft>,
+    queued_sends: Vec<queued::QueuedSend>,
     failed_sent_drafts: Vec<(PendingSentDraft, String)>,
     stop_requested_for: Option<(SeatViewTarget, RunId)>,
     stop_error: Option<(SeatViewTarget, RunId, String)>,
@@ -629,6 +631,7 @@ impl SeatView {
             schedule_selected: initial_draft.schedule,
             latest_submitted_run: None,
             pending_sent_drafts: Vec::new(),
+            queued_sends: Vec::new(),
             failed_sent_drafts: Vec::new(),
             stop_requested_for: None,
             stop_error: None,
@@ -755,6 +758,7 @@ impl SeatView {
             }
             self.latest_submitted_run = None;
             self.pending_sent_drafts.clear();
+            self.queued_sends.clear();
             self.failed_sent_drafts.clear();
             self.dismiss_provider_recovery_toast(cx);
             self.clear_effort_retry(window, cx);
