@@ -1,21 +1,26 @@
 use super::*;
 use hull_runtime::{HostMcpRecordedStatus, open_project_free_host_runtime};
 
+fn write_private_registry(data: &Path, registry: &serde_json::Value) {
+    let guard = hull_store::prepare_data_root(data).unwrap();
+    let directory = guard.try_clone_directory().unwrap();
+    let file = hull_store::PrivateDataFile::new(&directory, "mcp.json").unwrap();
+    let lock = file.lock("fixture.lock").unwrap();
+    let snapshot = lock.snapshot(1).unwrap();
+    lock.replace(&snapshot, &serde_json::to_vec(registry).unwrap())
+        .unwrap();
+}
+
 #[tokio::test]
 async fn host_registry_records_a_collision_with_an_existing_host_tool() {
     let root = tempfile::tempdir().unwrap();
     let data = root.path().join("data");
-    hull_store::prepare_data_root(&data).unwrap();
     let start = root.path().join("started");
     let registry = serde_json::json!({"mcpServers": {"fixture": {
         "command": FIXTURE_PYTHON, "args": [fixture(), "stdio"], "cwd": root.path(),
         "env": {"MCP_START_MARKER":start, "MCP_TOOL_NAME":"github_skill_install"}
     }}});
-    fs::write(
-        data.join("mcp.json"),
-        serde_json::to_vec(&registry).unwrap(),
-    )
-    .unwrap();
+    write_private_registry(&data, &registry);
     let runtime = open_project_free_host_runtime(&data, shell_environment(root.path()).await)
         .await
         .unwrap()
@@ -120,7 +125,6 @@ async fn hull_and_project_seats_share_one_host_mcp_session() {
 async fn an_http_server_that_answers_401_is_listed_as_needing_sign_in() {
     let root = tempfile::tempdir().unwrap();
     let data = root.path().join("data");
-    hull_store::prepare_data_root(&data).unwrap();
     let auth_log = root.path().join("auth.log");
     let (_child, endpoint) = start_http_fixture(
         &root.path().join("calls"),
@@ -133,11 +137,7 @@ async fn an_http_server_that_answers_401_is_listed_as_needing_sign_in() {
     .await;
     let registry =
         serde_json::json!({"mcpServers": {"granola": {"type": "http", "url": endpoint}}});
-    fs::write(
-        data.join("mcp.json"),
-        serde_json::to_vec(&registry).unwrap(),
-    )
-    .unwrap();
+    write_private_registry(&data, &registry);
 
     let runtime = open_project_free_host_runtime(&data, shell_environment(root.path()).await)
         .await
@@ -154,7 +154,6 @@ async fn testing_a_host_server_lists_tools_without_changing_its_status() {
     use hull_runtime::{HostMcpTestFailure, HostMcpTestResult};
     let root = tempfile::tempdir().unwrap();
     let data = root.path().join("data");
-    hull_store::prepare_data_root(&data).unwrap();
     let registry = serde_json::json!({"mcpServers": {
         "fixture": {
             "command": FIXTURE_PYTHON, "args": [fixture(), "stdio"], "cwd": root.path(),
@@ -163,11 +162,7 @@ async fn testing_a_host_server_lists_tools_without_changing_its_status() {
         "missing": {"command": "hull-no-such-program", "cwd": root.path()},
         "broken": {"type": "http"}
     }});
-    fs::write(
-        data.join("mcp.json"),
-        serde_json::to_vec(&registry).unwrap(),
-    )
-    .unwrap();
+    write_private_registry(&data, &registry);
     let runtime = open_project_free_host_runtime(&data, shell_environment(root.path()).await)
         .await
         .unwrap()
