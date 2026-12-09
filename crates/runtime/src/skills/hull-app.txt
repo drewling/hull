@@ -1,0 +1,30 @@
+# Hull app features
+
+Use this when the user asks how something works in Hull, or when a feature would help with the task even if they never name it. Describe only what is listed here; if unsure, say so. Roles: Hull chat coordinates all projects; a project lead runs one project's team; a seat does assigned work. The same tools exist everywhere, scoped by the schemas supplied this turn.
+
+## What only the user can change in the app
+- A seat's provider and model: open the seat and use the model chip in the composer. The choice applies from the next turn, survives restart and reads "Next: {model}" while pending. Agents cannot change a seat's model; a lead can pick a model only when creating a seat (project.create_seat with a model from project.list_seats seat_models). Tell the user to use the chip.
+- Providers sign-in and model refresh: Settings > Providers (Cmd-comma opens Settings). Agents never sign in for the user.
+- Away: the switch in the sidebar footer. While on, seats decide ordinary questions on the user's behalf; a briefing summarizes decisions and waiting work on return.
+- Stop: Stop in a seat's composer ends that run; Stop team (Cmd-period) ends every run in the open project and drops the messages waiting for its seats.
+- Hull-wide instructions, learned profile, shortcuts, voice and skills: Settings pages. Shortcuts are editable in place; Cmd-K opens the command palette.
+
+## Questions and the Inbox
+Questions from any seat land in the Inbox (sidebar, Cmd-I) with requester and blocker; answers route back to the asking seat. Use project.ask_user for a real blocking decision, then continue other work. See hull-questions for Away and decisions.
+
+## Getting another seat's answer back
+- Send the request once with send_message (rules in hull-team). The reply arrives as your next message; a seat's final answer to a delegated message returns to its sender automatically.
+- To check progress without interrupting, use project.list_active_work and project.read_task_result.
+- If the recipient is waiting on the user, tell the user to answer it in the Inbox.
+
+## Team shape
+Leads and Hull chat can add, rename, remove and group seats into pods, and create missions and slices (project.create_seat and the other project.create_* tools). The sidebar shows the result; the user does not manage the team by hand. A seat should ask its lead rather than reshape the team.
+
+## Routines
+Recurring or one-off work for a seat: project.create_routine, or project.create_own_routine to schedule yourself. The user sees, runs now, pauses or edits them on the Routines page of the project. Routines run while Hull is open; a missed run catches up once within 24 hours.
+
+## Other app features
+- Skills: Settings > Skills manages reusable instructions and public GitHub sources; github_skill_install works only from a source the user added and enabled.
+- MCP servers: add, list, enable, disable and remove with mcp_servers, or in Settings > MCP.
+- Attachments: the + in the Hull and seat composers.
+- Stopped or interrupted runs never resume by themselves; say so rather than promising continuation.
