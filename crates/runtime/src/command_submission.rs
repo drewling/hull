@@ -241,6 +241,24 @@ impl Runtime {
         .await
     }
 
+    /// Stops a project's work and permanently removes the project and its history from Hull.
+    /// The project folder on disk is never touched.
+    ///
+    /// # Errors
+    /// Returns an error if work cannot be stopped or the Store cannot remove the project.
+    pub async fn delete_project(&self, project: ProjectId) -> Result<(), RuntimeError> {
+        self.stop_project(project).await?;
+        let _operation = self.begin_public_operation()?;
+        self.store_change(None, None, move |store| store.delete_project(project))
+            .await?;
+        self.inner
+            .project_roots
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&project);
+        Ok(())
+    }
+
     /// Adds a seat to a project.
     ///
     /// # Errors

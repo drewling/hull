@@ -311,6 +311,13 @@ pub(super) fn project_actions_menu(
                 context_focus,
             },
         ))
+        .item(PopupMenuItem::separator())
+        .item(
+            item("Delete project…", |id, _, _, _| {
+                SidebarEvent::DeleteProject(id)
+            })
+            .danger(),
+        )
 }
 
 /// "Stop team" with its shortcut, first in the menu while a seat in the project is running.
