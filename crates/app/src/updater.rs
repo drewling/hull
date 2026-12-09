@@ -9,13 +9,16 @@ use gpui::{
 };
 use hull_runtime::{
     ShutdownMode,
-    update::{self, AvailableUpdate},
+    update::{self, AvailableUpdate, DownloadProgress},
 };
 
 use crate::{runtime_data::RuntimeHostData, shell::RuntimeHostGlobal};
 
 /// How often to look for active work to end once an update is downloaded.
 const ACTIVE_WORK_POLL: Duration = Duration::from_secs(2);
+
+/// Longest wait between About repaints while the archive downloads.
+const PROGRESS_INTERVAL: Duration = Duration::from_millis(200);
 
 pub(crate) struct UpdaterGlobal(pub(crate) Entity<Updater>);
 
@@ -47,6 +50,8 @@ pub(crate) struct Updater {
     /// Why the last check or install failed; shown in About while the phase is `Failed`.
     error: Option<String>,
     update: Option<AvailableUpdate>,
+    /// Archive bytes received while the phase is `Downloading`.
+    progress: DownloadProgress,
     task: Option<Task<()>>,
 }
 
@@ -68,6 +73,7 @@ impl Updater {
             phase: Phase::Idle,
             error: None,
             update: None,
+            progress: DownloadProgress::default(),
             task: None,
         }
     }
@@ -86,6 +92,10 @@ impl Updater {
 
     pub(crate) fn update(&self) -> Option<&AvailableUpdate> {
         self.update.as_ref()
+    }
+
+    pub(crate) fn progress(&self) -> DownloadProgress {
+        self.progress
     }
 
     fn set_phase(&mut self, phase: Phase, cx: &mut Context<Self>) {
@@ -160,6 +170,7 @@ impl Updater {
             Err(error) => return self.fail(&error, cx),
         };
         self.error = None;
+        self.progress = DownloadProgress::default();
         self.set_phase(Phase::Downloading, cx);
         self.task = Some(cx.spawn(async move |this, cx| {
             if let Err(error) = install_and_restart(&this, host, found, cx).await {
@@ -175,9 +186,30 @@ async fn install_and_restart(
     found: AvailableUpdate,
     cx: &mut AsyncApp,
 ) -> Result<(), String> {
+    let (sender, mut receiver) = tokio::sync::watch::channel(DownloadProgress::default());
+    // Ends when the download drops its sender.
+    cx.spawn({
+        let this = this.clone();
+        async move |cx| {
+            while receiver.changed().await.is_ok() {
+                let progress = *receiver.borrow_and_update();
+                if this
+                    .update(cx, |this, cx| {
+                        this.progress = progress;
+                        cx.notify();
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+                cx.background_executor().timer(PROGRESS_INTERVAL).await;
+            }
+        }
+    })
+    .detach();
     let download = host
         .executor()
-        .spawn(async move { update::download_update(&found).await });
+        .spawn(async move { update::download_update(&found, &sender).await });
     let staged = download
         .await
         .map_err(|error| error.to_string())?

@@ -15,6 +15,7 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
+use tokio::sync::watch;
 
 const RELEASES_URL: &str = "https://api.github.com/repos/drewling/hull/releases?per_page=10";
 const DOWNLOAD_PREFIX: &str = "https://github.com/drewling/hull/releases/download/";
@@ -316,7 +317,10 @@ impl StagedUpdate {
 /// # Errors
 /// Returns an error if the download, checksum, signature or identity check fails, or Hull is not
 /// running from a writable app bundle. Nothing is left behind and the running app is untouched.
-pub async fn download_update(update: &AvailableUpdate) -> Result<StagedUpdate, UpdateError> {
+pub async fn download_update(
+    update: &AvailableUpdate,
+    progress: &watch::Sender<DownloadProgress>,
+) -> Result<StagedUpdate, UpdateError> {
     let bundle = running_bundle()?;
     let parent = bundle.parent().ok_or(UpdateError::NotInBundle)?;
     let staging = tempfile::Builder::new()
@@ -331,7 +335,7 @@ pub async fn download_update(update: &AvailableUpdate) -> Result<StagedUpdate, U
     let archive = staging.path().join(&update.archive_name);
     let actual = tokio::time::timeout(
         DOWNLOAD_TIMEOUT,
-        download_archive(&client, &update.archive_url, &archive),
+        download_archive(&client, &update.archive_url, &archive, progress),
     )
     .await
     .map_err(|_| UpdateError::Response("the download timed out"))??;
@@ -351,11 +355,19 @@ fn checksum_for(sums: &str, name: &str) -> Option<String> {
     })
 }
 
+/// How much of the update archive has arrived; `total` is `None` when the server did not say.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct DownloadProgress {
+    pub received: u64,
+    pub total: Option<u64>,
+}
+
 /// Streams the archive to `path` and returns its SHA-256.
 async fn download_archive(
     client: &reqwest::Client,
     url: &str,
     path: &Path,
+    progress: &watch::Sender<DownloadProgress>,
 ) -> Result<String, UpdateError> {
     let response = get(client, url).await?;
     if response
@@ -366,6 +378,7 @@ async fn download_archive(
             limit: ARCHIVE_BYTE_LIMIT,
         });
     }
+    let total = response.content_length();
     let mut file = std::fs::File::create(path).map_err(io_error("create", path))?;
     let mut hasher = Sha256::new();
     let mut written = 0_u64;
@@ -378,6 +391,10 @@ async fn download_archive(
                 limit: ARCHIVE_BYTE_LIMIT,
             });
         }
+        progress.send_replace(DownloadProgress {
+            received: written,
+            total,
+        });
         hasher.update(&chunk);
         file.write_all(&chunk).map_err(io_error("write", path))?;
     }

@@ -2,17 +2,19 @@ use crate::components::{ActionSize, ActionVariant, action_button, scroll_region_
 use crate::theme::ActiveHullTheme as _;
 use crate::transcript::without_control_and_bidi;
 use crate::updater::{Phase, Updater, UpdaterGlobal, display_version};
+use hull_runtime::update::DownloadProgress;
 use std::sync::Arc;
 
 use crate::theme::{META_SIZE, TITLE_SIZE, spacing};
 use gpui::{
     Context, Entity, FontWeight, Image, ImageFormat, IntoElement, Render, ScrollHandle,
-    SharedString, Window, div, img, prelude::*, px,
+    SharedString, Window, div, img, prelude::*, px, relative,
 };
 use gpui_component::Disableable as _;
 
 const NOTES_MAX_HEIGHT: f32 = 112.0;
 const UPDATE_COLUMN_WIDTH: f32 = 340.0;
+const PROGRESS_BAR_WIDTH: f32 = 260.0;
 
 pub(crate) struct AboutWindow {
     icon: Arc<Image>,
@@ -127,6 +129,7 @@ impl AboutWindow {
         let updater = self.updater.read(cx);
         let phase = updater.phase();
         let found = updater.update();
+        let progress = updater.progress();
         let error = updater.error().filter(|_| phase == Phase::Failed);
         let status: Option<(String, gpui::Rgba)> = match (phase, found) {
             (Phase::Checking, _) => Some(("Checking for updates…".into(), theme.text)),
@@ -140,6 +143,10 @@ impl AboutWindow {
                     display_version(current)
                 ),
                 theme.status_error,
+            )),
+            (Phase::Downloading, Some(found)) => Some((
+                format!("Downloading Hull {}", display_version(&found.version)),
+                theme.text,
             )),
             (_, Some(found)) => Some((
                 format!("Hull {} is available", display_version(&found.version)),
@@ -157,12 +164,15 @@ impl AboutWindow {
             Phase::Failed => ("Try again", true),
         };
         let updater = self.updater.clone();
-        let variant = if phase == Phase::Available {
-            ActionVariant::Primary
+        let downloading = phase == Phase::Downloading;
+        let (variant, size) = if downloading {
+            (ActionVariant::Primary, ActionSize::Small)
+        } else if phase == Phase::Available {
+            (ActionVariant::Primary, ActionSize::Default)
         } else {
-            ActionVariant::Default
+            (ActionVariant::Default, ActionSize::Default)
         };
-        let button = action_button("update-action", variant, ActionSize::Default)
+        let button = action_button("update-action", variant, size)
             .label(label)
             .disabled(!enabled)
             .on_click(move |_, _, cx| {
@@ -230,7 +240,56 @@ impl AboutWindow {
                     }))
             }))
             .child(button)
+            .children(
+                (downloading && progress.received > 0).then(|| download_progress(progress, &theme)),
+            )
     }
+}
+
+/// The bar's fill and the caption for the archive download. Without a known size there is no
+/// fill, only the bytes so far.
+fn download_caption(progress: DownloadProgress) -> (Option<f32>, String) {
+    let megabytes = |bytes: u64| format!("{:.1}", bytes as f64 / 1_000_000.0);
+    match progress.total.filter(|total| *total > 0) {
+        Some(total) => {
+            let fraction = (progress.received as f32 / total as f32).clamp(0., 1.);
+            let caption = format!(
+                "{:.0}% · {} of {} MB",
+                fraction * 100.,
+                megabytes(progress.received),
+                megabytes(total)
+            );
+            (Some(fraction), caption)
+        }
+        None => (
+            None,
+            format!("{} MB downloaded", megabytes(progress.received)),
+        ),
+    }
+}
+
+fn download_progress(progress: DownloadProgress, theme: &crate::theme::Theme) -> impl IntoElement {
+    let (fraction, caption) = download_caption(progress);
+    div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(px(spacing::XS))
+        .children(fraction.map(|fraction| {
+            div()
+                .w(px(PROGRESS_BAR_WIDTH))
+                .h(px(4.))
+                .rounded_full()
+                .overflow_hidden()
+                .bg(theme.border)
+                .child(div().h_full().w(relative(fraction)).bg(theme.accent))
+        }))
+        .child(
+            div()
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_muted)
+                .child(caption),
+        )
 }
 
 /// The release's change list as plain bullets. The install preamble, headings, links line and
@@ -298,6 +357,23 @@ mod tests {
     fn notes_keep_only_the_change_list_without_hidden_characters() {
         let notes = "Signed, not notarized: read [Using Hull](https://x).\n\n### Fixed\n\n- Faster\u{202e} start\n* **Bold** fix\n\n> [!IMPORTANT]\n> Data resets.\n\n**All changes:** https://x";
         assert_eq!(plain_notes(notes), ["• Faster start", "• Bold fix"]);
+    }
+
+    #[test]
+    fn download_caption_reports_percent_when_the_size_is_known() {
+        let known = DownloadProgress {
+            received: 12_400_000,
+            total: Some(29_600_000),
+        };
+        assert_eq!(download_caption(known).1, "42% · 12.4 of 29.6 MB");
+        let unknown = DownloadProgress {
+            received: 12_400_000,
+            total: None,
+        };
+        assert_eq!(
+            download_caption(unknown),
+            (None, "12.4 MB downloaded".into())
+        );
     }
 
     fn open_about(release: Option<&'static str>, cx: &mut TestAppContext) -> VisualTestContext {
