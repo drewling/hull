@@ -115,7 +115,7 @@ fn encode<T: Serialize>(configuration: &T) -> Result<Vec<u8>, RuntimeError> {
 
 #[cfg(test)]
 mod tests {
-    use super::mutate_configuration;
+    use super::{PrivateDataFile, mutate_configuration};
     use crate::RuntimeError;
     use serde::{Deserialize, Serialize};
     use std::{
@@ -133,6 +133,16 @@ mod tests {
 
     fn config_path(temp: &TempDir) -> std::path::PathBuf {
         temp.path().join("settings/skill-sources.json")
+    }
+
+    fn write_private_fixture(path: &std::path::Path, bytes: &[u8]) {
+        let guard = super::prepare_data_root(path.parent().unwrap()).unwrap();
+        let directory = guard.try_clone_directory().unwrap();
+        let file =
+            PrivateDataFile::new(&directory, path.file_name().unwrap().to_str().unwrap()).unwrap();
+        let lock = file.lock("fixture.lock").unwrap();
+        let snapshot = lock.snapshot(1).unwrap();
+        lock.replace(&snapshot, bytes).unwrap();
     }
 
     #[test]
@@ -187,8 +197,7 @@ mod tests {
         let temp = TempDir::new().unwrap();
         let path = config_path(&temp);
         let corrupt = b"{ deliberately invalid";
-        let _guard = super::prepare_data_root(path.parent().unwrap()).unwrap();
-        fs::write(&path, corrupt).unwrap();
+        write_private_fixture(&path, corrupt);
         let result = mutate_configuration::<Settings, _>(&path, |settings| {
             settings.enabled = true;
             Ok(((), true))
@@ -226,8 +235,7 @@ mod tests {
         let temp = TempDir::new().unwrap();
         let path = config_path(&temp);
         let bytes = vec![b' '; 1_048_577];
-        let _guard = super::prepare_data_root(path.parent().unwrap()).unwrap();
-        fs::write(&path, &bytes).unwrap();
+        write_private_fixture(&path, &bytes);
         let result = mutate_configuration::<Settings, _>(&path, |settings| {
             settings.enabled = true;
             Ok(((), true))
