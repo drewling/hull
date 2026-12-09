@@ -58,6 +58,7 @@ pub(crate) enum SidebarEvent {
         expected: Option<hull_core::Timestamp>,
         context_focus: Option<FocusHandle>,
     },
+    DeleteProject(ProjectId),
     OpenRoutines(ProjectId),
     StopTeam(ProjectId),
     OpenSeat(hull_core::SeatId),

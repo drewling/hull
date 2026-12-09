@@ -197,3 +197,74 @@ async fn stopping_a_team_cancels_its_runs_and_drops_every_waiting_message() {
             .all(|item| item.task == planned_task || item.title == "Plan")
     );
 }
+
+#[tokio::test]
+async fn deleting_a_project_stops_its_work_and_removes_it_for_good_but_keeps_the_folder() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("kept");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("notes.txt"), "mine").unwrap();
+    let (project, other) = (ProjectId::new(), ProjectId::new());
+    let started = Arc::new(Notify::new());
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![text_turn("working")])
+            .with_gate(started.clone(), Arc::new(Notify::new())),
+    );
+    let runtime = Runtime::open_with_tools(
+        root.path(),
+        vec![Route::new(
+            RouteId::from("doomed"),
+            ProviderId::from("doomed"),
+            "https://example.invalid",
+            "scripted",
+            None,
+        )],
+        vec![ProviderRegistration {
+            id: ProviderId::from("doomed"),
+            name: "doomed".into(),
+            adapter: provider,
+        }],
+        vec![],
+        None,
+    )
+    .await
+    .unwrap();
+    runtime
+        .create_project(project, "Doomed".into(), folder.clone())
+        .await
+        .unwrap();
+    runtime
+        .create_project(other, "Survivor".into(), root.path().into())
+        .await
+        .unwrap();
+    let lead = runtime
+        .ensure_default_project_lead(project)
+        .await
+        .unwrap()
+        .designation
+        .seat
+        .unwrap();
+    runtime
+        .request_seat_model_change(project, lead, SeatModelRoute::new("doomed").unwrap())
+        .await
+        .unwrap();
+    let (run, handle) = send(&runtime, project, lead, "doomed", "Work").await;
+    tokio::time::timeout(WAIT, started.notified())
+        .await
+        .unwrap();
+
+    tokio::time::timeout(WAIT, runtime.delete_project(project))
+        .await
+        .unwrap()
+        .unwrap();
+
+    assert!(handle.wait_for_completion().await.is_err());
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    let store = hull_store::Store::open(root.path().join("hull.sqlite")).unwrap();
+    assert_eq!(store.run_record(Some(project), run).unwrap(), None);
+    assert_eq!(store.pending_messages(Some(project)).unwrap(), Vec::new());
+    let remaining = store.list_projects(0, 10).unwrap();
+    let names: Vec<_> = remaining.projects.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["Survivor"]);
+    assert_eq!(std::fs::read(folder.join("notes.txt")).unwrap(), b"mine");
+}
