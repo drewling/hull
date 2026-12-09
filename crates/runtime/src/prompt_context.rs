@@ -125,7 +125,7 @@ impl Runtime {
             _ => base,
         };
         let skill_index = self
-            .skill_model_index(project)
+            .skill_model_index(Some(project))
             .await
             .filter(|value| !value.is_empty());
         let layers = ordered_layers(
@@ -182,7 +182,7 @@ impl Runtime {
             .map(generation::truncation_warning)
             .collect::<Vec<_>>();
         let skill_index = if include_skills {
-            self.skill_model_index(project)
+            self.skill_model_index(Some(project))
                 .await
                 .filter(|value| !value.is_empty())
         } else {

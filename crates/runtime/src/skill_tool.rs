@@ -68,6 +68,7 @@ fn load_from_registry(
     user_root_missing: bool,
     name: &str,
 ) -> ToolOutcome {
+    let name = name.trim().trim_start_matches('/');
     match registry.load_for_model(name) {
         Ok(skill) => ToolOutcome::Success {
             content: vec![ContentBlock::Text {

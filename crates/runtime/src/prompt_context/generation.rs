@@ -51,7 +51,17 @@ pub(crate) async fn prepare_generation_instructions(
             .filter(|layer| layer.truncated)
             .map(truncation_warning)
             .collect();
-        (super::system_messages(&instructions.layers), warnings)
+        let skill_index = runtime
+            .skill_model_index(None)
+            .await
+            .filter(|value| !value.is_empty());
+        let layers = super::ordered_layers(
+            super::layer(PromptLayerKind::Base, None, String::new(), false),
+            instructions.layers,
+            skill_index,
+            None,
+        );
+        (super::system_messages(&layers), warnings)
     };
     for text in warnings {
         if activation.transcript_history.iter().any(|message| {
