@@ -1,6 +1,7 @@
 use super::*;
 
 const MESSAGE: &str = "Please run /release-notes for the alpha";
+const LEADING: &str = "/release-notes for the alpha";
 
 fn skill_result(request: &RecordedRequest) -> Option<String> {
     request
@@ -114,6 +115,70 @@ async fn inline_skill_mentions_load_in_hull_chat_and_seat_turns() {
             let loaded = skill_result(&requests[first + 1]).expect("skill result");
             assert!(loaded.contains("SKILL-BODY-MARKER"), "{loaded}");
         }
+    });
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn leading_skill_invocation_keeps_the_typed_message_and_loads_the_skill_once() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("home");
+    let skill_dir = home.join(".agents/skills/release-notes");
+    std::fs::create_dir_all(&skill_dir).unwrap();
+    std::fs::write(
+        skill_dir.join("SKILL.md"),
+        "---\nname: release-notes\ndescription: Draft release notes.\n---\nSKILL-BODY-MARKER",
+    )
+    .unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![text_turn("chat done")]));
+    let runtime = test_runtime_with_hooks_and_tools(
+        root.path(),
+        root.path(),
+        root.path(),
+        provider.clone(),
+        vec![ToolRegistration::skill(&home)],
+    )
+    .await;
+    let message = Message::new(
+        MessageId::new(),
+        Role::User,
+        vec![ContentBlock::Text {
+            text: LEADING.into(),
+        }],
+    );
+    let id = message.id();
+    runtime
+        .send_to_seat_with_cancellation(
+            crate::DeliverSeatMessageInput {
+                seat: runtime.hull_seat_id(),
+                message,
+                execution: crate::SeatMessageExecution {
+                    run: RunId::new(),
+                    work: None,
+                    route: RouteId::from("scripted-route"),
+                    max_output_tokens: Some(64),
+                },
+            },
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap()
+        .wait_for_completion()
+        .await
+        .unwrap();
+    provider.requests(|requests| {
+        let user = requests[0]
+            .messages
+            .iter()
+            .find(|message| message.id() == id)
+            .expect("typed message reaches the model");
+        assert_eq!(
+            user.content(),
+            [ContentBlock::Text {
+                text: LEADING.into()
+            }]
+        );
+        assert!(!system_text(&requests[0]).contains("SKILL-BODY-MARKER"));
     });
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
