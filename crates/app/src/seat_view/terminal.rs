@@ -9,33 +9,47 @@ use alacritty_terminal::{
     event::{Event, EventListener, WindowSize},
     event_loop::{EventLoop, EventLoopSender, Msg},
     grid::{Dimensions, Scroll},
+    index::Point,
     sync::FairMutex,
     term::{Config, TermMode, cell::Flags},
     tty,
-    vte::ansi::{Color, NamedColor},
+    vte::ansi::{Color, CursorShape, NamedColor},
 };
 use gpui::{
-    Context, FocusHandle, Focusable as _, Hsla, InteractiveElement, IntoElement, Keystroke,
-    ParentElement, Pixels, Render, Rgba, SharedString, StatefulInteractiveElement, Styled,
+    Context, FocusHandle, Focusable as _, Hsla, InteractiveElement, IntoElement, KeyBinding,
+    Keystroke, ParentElement, Pixels, Render, Rgba, SharedString, StatefulInteractiveElement, Styled,
     StyledText, TextRun, Window, div, prelude::*, px,
 };
-use gpui_component::{ActiveTheme as _, Icon};
+use gpui_component::{ActiveTheme as _, Icon, input::Paste};
 use gpui_kit::assets::IconName;
 use tokio::sync::mpsc;
 
 use super::SeatView;
-use crate::theme::{ActiveHullTheme as _, BODY_SIZE, INLINE_ICON_SIZE, Theme, spacing};
+use crate::theme::{
+    ActiveHullTheme as _, BODY_SIZE, INLINE_ICON_SIZE, META_SIZE, Theme, spacing,
+};
 
 type Term = alacritty_terminal::Term<Events>;
 
-const HEADER_HEIGHT: f32 = 40.0;
+const HEADER_HEIGHT: f32 = 36.0;
 const LINE_HEIGHT: f32 = 20.0;
+const CARET_HEIGHT: f32 = 15.0;
+/// Whole panel, header included.
 const DEFAULT_HEIGHT: f32 = 240.0;
 const MIN_HEIGHT: f32 = 120.0;
 const DIVIDER_HIT_HEIGHT: f32 = 8.0;
 const SCROLLBACK_LINES: usize = 10_000;
 
-gpui::actions!(hull_terminal_divider, [ResizeUp, ResizeDown]);
+gpui::actions!(hull_terminal, [ResizeUp, ResizeDown]);
+
+/// ⌘V is bound here because the app binds Paste only for text inputs.
+pub(crate) fn terminal_bindings() -> [KeyBinding; 3] {
+    [
+        KeyBinding::new("up", ResizeUp, Some("TerminalDivider")),
+        KeyBinding::new("down", ResizeDown, Some("TerminalDivider")),
+        KeyBinding::new("cmd-v", Paste, Some("Terminal")),
+    ]
+}
 
 #[derive(Clone)]
 struct TerminalResize(Rc<Cell<Pixels>>);
@@ -166,6 +180,16 @@ impl TerminalPanel {
         self.input.send(Msg::Input(bytes.into())).ok();
     }
 
+    fn paste(&self, text: &str) {
+        let text = if self.term.lock().mode().contains(TermMode::BRACKETED_PASTE) {
+            // A pasted end marker would end the paste early and run the rest as typed input.
+            format!("\x1b[200~{}\x1b[201~", text.replace('\x1b', ""))
+        } else {
+            text.replace("\r\n", "\r").replace('\n', "\r")
+        };
+        self.write(text.into_bytes());
+    }
+
     fn resize(&self, columns: usize, lines: usize) {
         if self.size.replace((columns, lines)) == (columns, lines) {
             return;
@@ -181,7 +205,7 @@ impl TerminalPanel {
             .ok();
     }
 
-    /// The visible grid as plain text, one line per row.
+    /// The visible grid as plain text, one line per row, for VoiceOver.
     pub(super) fn text(&self) -> String {
         let term = self.term.lock();
         let grid = term.grid();
@@ -242,11 +266,6 @@ impl SeatView {
         }
     }
 
-    #[cfg(test)]
-    pub(super) fn terminal_text(&self) -> Option<String> {
-        self.terminal.as_ref().map(TerminalPanel::text)
-    }
-
     fn terminal_max_height(window: &Window) -> f32 {
         (f32::from(window.viewport_size().height) * 0.7).max(MIN_HEIGHT)
     }
@@ -274,7 +293,8 @@ impl SeatView {
         let terminal = self.terminal.as_mut()?;
         terminal.height = terminal.height.min(Self::terminal_max_height(window));
         let focused = terminal.focus.contains_focused(window, cx);
-        let rows = grid_rows(&terminal.term.lock(), &theme, &font, focused);
+        let text = terminal.text();
+        let (rows, caret) = grid_rows(&terminal.term.lock(), &theme, &font, focused);
         let resize_panel = cx.entity();
         let home = std::env::home_dir();
         let folder = match home
@@ -293,7 +313,7 @@ impl SeatView {
                 .flex_none()
                 .relative()
                 .w_full()
-                .h(px(height + HEADER_HEIGHT))
+                .h(px(height))
                 .flex()
                 .flex_col()
                 .bg(theme.bg)
@@ -315,23 +335,34 @@ impl SeatView {
                         .track_focus(&focus)
                         .role(gpui::Role::Terminal)
                         .aria_label("Terminal")
+                        .aria_value(text)
                         .relative()
                         .flex_1()
                         .min_h_0()
                         .overflow_hidden()
                         .px(px(spacing::MD))
-                        .py(px(spacing::XS))
+                        .py(px(spacing::SM))
                         .font(font)
                         .text_size(px(BODY_SIZE))
                         .line_height(px(LINE_HEIGHT))
                         .text_color(theme.text)
                         .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
-                            if let Some(terminal) = &this.terminal
-                                && let Some(bytes) =
-                                    key_bytes(&event.keystroke, terminal.term.lock().mode())
-                            {
+                            let Some(terminal) = &this.terminal else {
+                                return;
+                            };
+                            // Copy the mode out: `write` takes the same lock, which is not reentrant.
+                            let mode = *terminal.term.lock().mode();
+                            if let Some(bytes) = key_bytes(&event.keystroke, &mode) {
                                 terminal.write(bytes);
                                 cx.stop_propagation();
+                            }
+                        }))
+                        .on_action(cx.listener(|this, _: &Paste, _, cx| {
+                            if let Some(terminal) = &this.terminal
+                                && let Some(text) =
+                                    cx.read_from_clipboard().and_then(|item| item.text())
+                            {
+                                terminal.paste(&text);
                             }
                         }))
                         .on_scroll(cx.listener(move |this, event: &gpui::ScrollEvent, _, cx| {
@@ -357,7 +388,7 @@ impl SeatView {
                                             let columns =
                                                 (inner / cell_width).floor().max(2.) as usize;
                                             let lines = ((bounds.size.height
-                                                - px(2. * spacing::XS))
+                                                - px(2. * spacing::SM))
                                                 / px(LINE_HEIGHT))
                                             .floor()
                                             .max(1.)
@@ -369,8 +400,25 @@ impl SeatView {
                                 |_, (), _, _| {},
                             )
                             .absolute()
+                            .top_0()
+                            .left_0()
                             .size_full(),
                         )
+                        .children(caret.map(|point| {
+                            let caret = div()
+                                .absolute()
+                                .left(px(spacing::MD) + cell_width * point.column.0 as f32)
+                                .top(px(spacing::SM
+                                    + point.line.0 as f32 * LINE_HEIGHT
+                                    + (LINE_HEIGHT - CARET_HEIGHT) / 2.))
+                                .w(cell_width)
+                                .h(px(CARET_HEIGHT));
+                            if focused {
+                                caret.bg(theme.text)
+                            } else {
+                                caret.border_1().border_color(theme.text_faint)
+                            }
+                        }))
                         .children(rows),
                 ),
         )
@@ -426,8 +474,9 @@ impl SeatView {
             .flex_none()
             .flex()
             .items_center()
-            .gap(px(spacing::ICON_GAP))
-            .px(px(spacing::MD))
+            .gap(px(spacing::XS))
+            .pl(px(spacing::MD))
+            .pr(px(spacing::XS))
             .border_b_1()
             .border_color(theme.border)
             .child(
@@ -440,7 +489,7 @@ impl SeatView {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(BODY_SIZE))
+                    .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
                     .child(SharedString::from(folder.to_owned())),
             )
@@ -458,7 +507,13 @@ impl SeatView {
     }
 }
 
-fn grid_rows(term: &Term, theme: &Theme, font: &gpui::Font, focused: bool) -> Vec<gpui::Div> {
+/// The rows to draw, and where the caret goes when the shell shows it on screen.
+fn grid_rows(
+    term: &Term,
+    theme: &Theme,
+    font: &gpui::Font,
+    focused: bool,
+) -> (Vec<gpui::Div>, Option<Point>) {
     let content = term.renderable_content();
     let columns = term.columns();
     let lines = term.screen_lines();
@@ -475,8 +530,9 @@ fn grid_rows(term: &Term, theme: &Theme, font: &gpui::Font, focused: bool) -> Ve
             *slot = Some(cell.cell.clone());
         }
     }
-    let cursor = (content.display_offset == 0).then_some(content.cursor.point);
-    cells
+    let cursor = (content.display_offset == 0 && content.cursor.shape != CursorShape::Hidden)
+        .then_some(content.cursor.point);
+    let rows = cells
         .into_iter()
         .enumerate()
         .map(|(row, cells)| {
@@ -495,9 +551,11 @@ fn grid_rows(term: &Term, theme: &Theme, font: &gpui::Font, focused: bool) -> Ve
                 } else {
                     cell.c
                 };
-                let at_cursor = cursor
-                    .is_some_and(|point| point.line.0 == row as i32 && point.column.0 == column);
-                let run = text_run(&cell, character.len_utf8(), at_cursor, focused, theme, font);
+                let under_caret = focused
+                    && cursor.is_some_and(|point| {
+                        point.line.0 == row as i32 && point.column.0 == column
+                    });
+                let run = text_run(&cell, character.len_utf8(), under_caret, theme, font);
                 text.push(character);
                 match runs.last_mut() {
                     Some(last) if same_style(last, &run) => last.len += run.len,
@@ -510,7 +568,8 @@ fn grid_rows(term: &Term, theme: &Theme, font: &gpui::Font, focused: bool) -> Ve
                 .whitespace_nowrap()
                 .child(StyledText::new(text).with_runs(runs))
         })
-        .collect()
+        .collect();
+    (rows, cursor)
 }
 
 fn same_style(a: &TextRun, b: &TextRun) -> bool {
@@ -524,8 +583,7 @@ fn same_style(a: &TextRun, b: &TextRun) -> bool {
 fn text_run(
     cell: &alacritty_terminal::term::cell::Cell,
     len: usize,
-    at_cursor: bool,
-    focused: bool,
+    under_caret: bool,
     theme: &Theme,
     font: &gpui::Font,
 ) -> TextRun {
@@ -537,16 +595,11 @@ fn text_run(
     if cell.flags.contains(Flags::DIM) {
         foreground = foreground.opacity(0.6);
     }
-    let mut background = (cell.bg != Color::Named(NamedColor::Background)
+    let background = (cell.bg != Color::Named(NamedColor::Background)
         || cell.flags.contains(Flags::INVERSE))
     .then_some(background);
-    if at_cursor {
-        if focused {
-            background = Some(theme.text);
-            foreground = theme.bg;
-        } else {
-            background = Some(theme.text_faint);
-        }
+    if under_caret {
+        foreground = theme.bg;
     }
     let mut font = font.clone();
     if cell.flags.intersects(Flags::BOLD) {

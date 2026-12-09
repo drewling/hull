@@ -8,6 +8,7 @@ mod file_resize;
 pub(crate) use file_resize::file_divider_bindings;
 mod file_tree;
 mod terminal;
+pub(crate) use terminal::terminal_bindings;
 pub(crate) use file_tree::file_tree_bindings;
 mod file_viewer;
 pub(crate) use command_suggestions::command_footer_bindings;

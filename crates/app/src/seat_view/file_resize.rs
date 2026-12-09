@@ -15,12 +15,10 @@ const FILE_TREE_MIN_WIDTH: f32 = 96.0;
 
 gpui::actions!(hull_file_divider, [ResizeLeft, ResizeRight]);
 
-pub(crate) fn file_divider_bindings() -> [KeyBinding; 4] {
+pub(crate) fn file_divider_bindings() -> [KeyBinding; 2] {
     [
         KeyBinding::new("left", ResizeLeft, Some("FileDivider")),
         KeyBinding::new("right", ResizeRight, Some("FileDivider")),
-        KeyBinding::new("up", super::terminal::ResizeUp, Some("TerminalDivider")),
-        KeyBinding::new("down", super::terminal::ResizeDown, Some("TerminalDivider")),
     ]
 }
 
