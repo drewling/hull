@@ -27,6 +27,7 @@ Open [product.figcraft](product.figcraft) or [website.figcraft](website.figcraft
 | Seat chat > Terminal panel | [Light mode](previews/seat-terminal-panel-light.png) · [Dark mode](previews/seat-terminal-panel-dark.png) |
 | Command palette > Open Terminal in seat folder | [Light mode](previews/palette-open-terminal-light.png) · [Dark mode](previews/palette-open-terminal-dark.png) |
 | Settings > Tools > Add MCP server with OAuth app | [Light mode](previews/mcp-add-server-oauth-light.png) · [Dark mode](previews/mcp-add-server-oauth-dark.png) |
+| Settings > MCP > Row actions (toggle, Test, trash, Sign in) | [Light mode](previews/mcp-row-actions-light.png) · [Dark mode](previews/mcp-row-actions-dark.png) |
 | Website | [Desktop](previews/website-desktop.png) · [Mobile](previews/website-mobile.png) · Changelog: [Desktop](previews/changelog-desktop.png) · [Mobile](previews/changelog-mobile.png) |
 
 ## Edit a branch copy
