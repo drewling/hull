@@ -1174,7 +1174,20 @@ pub(super) fn transcript_truncation_notice(has_more: bool) -> Option<&'static st
 
 pub(super) fn message_text(message: &Message) -> String {
     let mut parts = Vec::new();
-    append_content(&mut parts, message.content());
+    // A saved or custom-command message may carry its instruction layer ahead of what the user
+    // typed; the person sees only their own words.
+    let content = match message.content() {
+        [ContentBlock::Text { text }, rest @ ..]
+            if message.role() == Role::User
+                && !rest.is_empty()
+                && text.starts_with("<hull-command ")
+                && text.ends_with("</hull-command>") =>
+        {
+            rest
+        }
+        content => content,
+    };
+    append_content(&mut parts, content);
     let text = if parts.is_empty() {
         "No text content".to_owned()
     } else {

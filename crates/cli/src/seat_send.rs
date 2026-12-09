@@ -409,7 +409,17 @@ pub(super) async fn message_for_send(
             )),
             error => CliError(error.to_string()),
         })?
-        .ok_or_else(|| CliError("slash command could not be parsed".to_owned()))?;
+        ;
+    // A skill stays as typed; the model loads it through the skill tool.
+    let Some(expanded) = expanded else {
+        return Ok(Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text {
+                text: text.to_owned(),
+            }],
+        ));
+    };
     Ok(Message::new(
         MessageId::new(),
         Role::User,

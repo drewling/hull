@@ -327,10 +327,12 @@ impl CommandRegistry {
         let Some(invocation) = self.parse(original_message)? else {
             return Ok(None);
         };
-        if invocation.entry.kind == CommandKind::BuiltIn {
-            return Err(CommandError::BuiltIn);
+        match invocation.entry.kind {
+            CommandKind::BuiltIn => Err(CommandError::BuiltIn),
+            // The model loads a skill through the skill tool, so the message stays as typed.
+            CommandKind::Skill => Ok(None),
+            CommandKind::Custom => self.expand(&invocation, self.project_root()).map(Some),
         }
-        self.expand(&invocation, self.project_root()).map(Some)
     }
 
     fn matching_entry_and_rest<'registry, 'text>(
@@ -351,8 +353,8 @@ impl CommandRegistry {
 
     /// Expand a command or skill shortcut into a labeled instruction layer.
     ///
-    /// Built-ins are deliberately not expanded as prompt templates. Skills are loaded through the
-    /// same `SkillRegistry` used by model tool calls.
+    /// Built-ins are deliberately not expanded as prompt templates. Skills are not expanded
+    /// either: the model loads them through the skill tool.
     ///
     /// # Errors
     /// Returns a [`CommandError`] when command content changed, arguments are missing, or a
@@ -365,6 +367,7 @@ impl CommandRegistry {
         let source = invocation.entry.source.as_deref();
         let body = match invocation.entry.kind {
             CommandKind::BuiltIn => return Err(CommandError::BuiltIn),
+            CommandKind::Skill => return Err(CommandError::NotFound),
             CommandKind::Custom => {
                 let source = source.ok_or(CommandError::Changed)?;
                 let command_root = source.parent().ok_or(CommandError::Changed)?;
@@ -376,40 +379,20 @@ impl CommandRegistry {
                 }
                 read_project_file(&canonical_source)?
             }
-            CommandKind::Skill => {
-                self.skills
-                    .load(&invocation.entry.name)
-                    .map_err(|_| CommandError::Changed)?
-                    .body
-            }
         };
-        let expanded = if invocation.entry.kind == CommandKind::Custom {
-            expand_arguments(&body, &invocation.arguments)?
-        } else {
-            body
-        };
+        let expanded = expand_arguments(&body, &invocation.arguments)?;
         let expanded = context_files::expand_context_files(&expanded, project_root)?;
-        let source_path = if invocation.entry.kind == CommandKind::Skill {
-            let path = source.and_then(Path::to_str).ok_or(CommandError::Changed)?;
-            format!(
-                " path={}",
-                serde_json::to_string(path).map_err(|_| CommandError::Changed)?
-            )
-        } else {
-            String::new()
-        };
         Ok(ExpandedCommand {
             entry: invocation.entry.clone(),
             original_message: invocation.original_message.clone(),
             instruction_layer: format!(
-                "<hull-command name=\"/{}\" source=\"{}\"{}>\n{}\n</hull-command>",
+                "<hull-command name=\"/{}\" source=\"{}\">\n{}\n</hull-command>",
                 invocation.entry.name,
                 match invocation.entry.scope {
                     Some(CommandScope::Project) => "project",
                     Some(CommandScope::User) => "user",
                     None => "built-in",
                 },
-                source_path,
                 expanded.trim()
             ),
         })
