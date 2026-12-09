@@ -2,10 +2,63 @@ use super::*;
 use crate::runtime_error::RuntimeStoreFailure;
 
 impl Runtime {
+    /// Applies a hand-edited team file to the store. Used when a project opens and on import.
     pub(crate) async fn prepare_project_team_definition(
         &self,
         project: ProjectId,
     ) -> Result<ProjectTeamDefinitionPreparation, RuntimeError> {
+        let (snapshot, bound) = self.read_team_file_state(project).await?;
+        let Some((bound_root, file)) = bound else {
+            return Ok(unpinned_team_definition(snapshot));
+        };
+        self.reconcile_project_team_file(project, snapshot, bound_root, file)
+            .await
+    }
+
+    /// Reads the team file without importing it, so an ordinary change commits once in the
+    /// store and is exported afterwards. A file that differs from the store was hand-edited and
+    /// is preserved until the next project open imports it.
+    pub(crate) async fn prepare_project_team_export(
+        &self,
+        project: ProjectId,
+    ) -> Result<ProjectTeamDefinitionPreparation, RuntimeError> {
+        let (snapshot, bound) = self.read_team_file_state(project).await?;
+        let Some((bound_root, file)) = bound else {
+            return Ok(unpinned_team_definition(snapshot));
+        };
+        let preserved = match &file.status {
+            ProjectTeamFileStatus::Found(definition) => {
+                *definition != snapshot.definition
+                    && !self.hash_is_synced(project, file.expected_hash.as_ref())
+            }
+            ProjectTeamFileStatus::Missing => false,
+            ProjectTeamFileStatus::Invalid(_) | ProjectTeamFileStatus::Unavailable(_) => true,
+        };
+        if preserved {
+            self.set_team_definition_issue(
+                project,
+                Some(ProjectTeamDefinitionIssueKind::SyncWriteFailed),
+            );
+            report_team_definition_issue(file.issue());
+        }
+        Ok(prepared_team_definition(
+            snapshot,
+            bound_root,
+            file.expected_hash,
+            preserved,
+        ))
+    }
+
+    async fn read_team_file_state(
+        &self,
+        project: ProjectId,
+    ) -> Result<
+        (
+            hull_store::ProjectTeamDefinitionSnapshot,
+            Option<(std::sync::Arc<BoundProjectRoot>, ProjectTeamFileRead)>,
+        ),
+        RuntimeError,
+    > {
         let snapshot = self
             .store_call(move |store| store.project_team_definition(project))
             .await?;
@@ -16,22 +69,14 @@ impl Runtime {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .contains_key(&project);
         if !root_is_pinned {
-            return Ok(ProjectTeamDefinitionPreparation {
-                root: snapshot.root,
-                bound_root: None,
-                definition: snapshot.definition,
-                expected_hash: None,
-                invalid_file: false,
-                file_missing: true,
-            });
+            return Ok((snapshot, None));
         }
         let bound_root = self.bound_project_root(project).await?;
         if bound_root.path() != snapshot.root.as_path() {
             return Err(RuntimeError::ProjectRootChanged);
         }
         let file = self.read_bound_team_file(bound_root.clone()).await?;
-        self.reconcile_project_team_file(project, snapshot, bound_root, file)
-            .await
+        Ok((snapshot, Some((bound_root, file))))
     }
 
     async fn reconcile_project_team_file(
@@ -68,12 +113,10 @@ impl Runtime {
                 self.set_team_definition_issue(project, Some(kind));
                 report_team_definition_issue(issue);
                 Ok(ProjectTeamDefinitionPreparation {
-                    root: snapshot.root,
                     bound_root: Some(bound_root),
                     definition: snapshot.definition,
                     expected_hash,
                     invalid_file: true,
-                    file_missing: false,
                 })
             }
         }
@@ -89,13 +132,25 @@ impl Runtime {
     ) -> Result<ProjectTeamDefinitionPreparation, RuntimeError> {
         if definition == snapshot.definition {
             self.set_team_definition_issue(project, None);
+            self.record_team_file_hash(project, expected_hash.clone());
             return Ok(prepared_team_definition(
                 snapshot,
                 bound_root,
                 expected_hash,
                 false,
-                false,
             ));
+        }
+        if self.hash_is_synced(project, expected_hash.as_ref()) {
+            // The file is stale because the last export failed; the store is newer.
+            return self
+                .finish_team_definition_reconciliation(
+                    project,
+                    snapshot,
+                    bound_root,
+                    expected_hash,
+                    definition,
+                )
+                .await;
         }
         if !self
             .apply_project_team_definition(snapshot.root.clone(), &definition)
@@ -110,7 +165,6 @@ impl Runtime {
                 bound_root,
                 expected_hash,
                 true,
-                false,
             ));
         }
         let current = self
@@ -141,11 +195,11 @@ impl Runtime {
                 bound_root,
                 expected_hash,
                 false,
-                false,
             ));
         }
         match self
             .write_team_definition_file(
+                project,
                 bound_root.clone(),
                 current.definition.clone(),
                 expected_hash.clone(),
@@ -159,7 +213,6 @@ impl Runtime {
                     bound_root,
                     Some(hash),
                     false,
-                    false,
                 ))
             }
             Err(error) => {
@@ -170,7 +223,6 @@ impl Runtime {
                     bound_root,
                     expected_hash,
                     invalid_file,
-                    false,
                 ))
             }
         }
@@ -185,6 +237,7 @@ impl Runtime {
     ) -> Result<ProjectTeamDefinitionPreparation, RuntimeError> {
         match self
             .write_team_definition_file(
+                project,
                 bound_root.clone(),
                 snapshot.definition.clone(),
                 expected_hash,
@@ -198,14 +251,11 @@ impl Runtime {
                     bound_root,
                     Some(hash),
                     false,
-                    false,
                 ))
             }
             Err(error) => {
                 self.record_team_definition_write_issue(project, &error);
-                Ok(prepared_team_definition(
-                    snapshot, bound_root, None, false, true,
-                ))
+                Ok(prepared_team_definition(snapshot, bound_root, None, false))
             }
         }
     }
@@ -250,13 +300,37 @@ impl Runtime {
         }));
     }
 
+    fn hash_is_synced(&self, project: ProjectId, hash: Option<&ContentHash>) -> bool {
+        hash.is_some()
+            && self
+                .inner
+                .project_team_file_hashes
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(&project)
+                == hash
+    }
+
+    fn record_team_file_hash(&self, project: ProjectId, hash: Option<ContentHash>) {
+        let mut hashes = self
+            .inner
+            .project_team_file_hashes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match hash {
+            Some(hash) => hashes.insert(project, hash),
+            None => hashes.remove(&project),
+        };
+    }
+
     async fn write_team_definition_file(
         &self,
+        project: ProjectId,
         bound_root: std::sync::Arc<BoundProjectRoot>,
         definition: ProjectTeamDefinition,
         expected_hash: Option<ContentHash>,
     ) -> Result<ContentHash, ProjectTeamFileWriteError> {
-        tokio::task::spawn_blocking(move || {
+        let hash = tokio::task::spawn_blocking(move || {
             if bound_root.verify_current().is_err() {
                 return Err(ProjectTeamFileWriteError::Conflict);
             }
@@ -267,29 +341,28 @@ impl Runtime {
             Ok(hash)
         })
         .await
-        .map_err(|_| ProjectTeamFileWriteError::Io)?
+        .map_err(|_| ProjectTeamFileWriteError::Io)??;
+        self.record_team_file_hash(project, Some(hash.clone()));
+        Ok(hash)
     }
 
+    /// Commits one change in the store, then exports the team file once. A failed export is
+    /// reported on Project Home and never undoes the committed change.
     pub(crate) async fn store_change_with_team_definition<T, F>(
         &self,
         project: ProjectId,
         event_project: Option<ProjectId>,
         decision: Option<DecisionId>,
-        policy: ProjectTeamDefinitionWritePolicy,
         operation: F,
     ) -> Result<T, RuntimeError>
     where
         T: Send + 'static,
         F: FnOnce(Store) -> Result<T, StoreError> + Send + 'static,
     {
-        let preparation = self.prepare_project_team_definition(project).await?;
-        if preparation.invalid_file && policy == ProjectTeamDefinitionWritePolicy::RollbackOnFailure
-        {
-            return Err(RuntimeError::ProjectTeamDefinitionSyncFailed);
-        }
+        let preparation = self.prepare_project_team_export(project).await?;
         let result = self.store_call(operation).await?;
         let write_result = self
-            .write_project_team_definition_after_change(project, preparation, policy)
+            .write_project_team_definition_after_change(project, preparation)
             .await;
         if decision.is_none() {
             self.notify_project_team_definition_change(event_project);
@@ -308,7 +381,6 @@ impl Runtime {
         &self,
         project: ProjectId,
         preparation: ProjectTeamDefinitionPreparation,
-        policy: ProjectTeamDefinitionWritePolicy,
     ) -> Result<(), RuntimeError> {
         if preparation.invalid_file {
             return Ok(());
@@ -324,74 +396,17 @@ impl Runtime {
         }
         match self
             .write_team_definition_file(
-                bound_root.clone(),
+                project,
+                bound_root,
                 current.definition,
-                preparation.expected_hash.clone(),
+                preparation.expected_hash,
             )
             .await
         {
-            Ok(_) => {
-                self.set_team_definition_issue(project, None);
-                Ok(())
-            }
-            Err(error) => {
-                self.finish_team_definition_write_failure(
-                    project,
-                    preparation,
-                    bound_root,
-                    policy,
-                    error,
-                )
-                .await
-            }
+            Ok(_) => self.set_team_definition_issue(project, None),
+            Err(error) => self.record_team_definition_write_issue(project, &error),
         }
-    }
-
-    async fn finish_team_definition_write_failure(
-        &self,
-        project: ProjectId,
-        preparation: ProjectTeamDefinitionPreparation,
-        bound_root: std::sync::Arc<BoundProjectRoot>,
-        policy: ProjectTeamDefinitionWritePolicy,
-        error: ProjectTeamFileWriteError,
-    ) -> Result<(), RuntimeError> {
-        let (file_valid, kind) = match self.read_bound_team_file(bound_root).await {
-            Ok(file) => match file.status {
-                ProjectTeamFileStatus::Found(_) => {
-                    (true, ProjectTeamDefinitionIssueKind::SyncWriteFailed)
-                }
-                ProjectTeamFileStatus::Missing | ProjectTeamFileStatus::Unavailable(_) => {
-                    (false, ProjectTeamDefinitionIssueKind::SyncWriteFailed)
-                }
-                ProjectTeamFileStatus::Invalid(_) => {
-                    (false, ProjectTeamDefinitionIssueKind::InvalidFile)
-                }
-            },
-            Err(_) => (true, ProjectTeamDefinitionIssueKind::SyncWriteFailed),
-        };
-        self.set_team_definition_issue(project, Some(kind));
-        report_team_definition_issue(Some(ProjectTeamDefinitionIssue {
-            path: TEAM_DEFINITION_FILE_PATH.to_owned(),
-            reason: error.to_string(),
-        }));
-        if policy == ProjectTeamDefinitionWritePolicy::RollbackOnFailure
-            && file_valid
-            && !preparation.file_missing
-        {
-            let root = preparation.root;
-            let definition = preparation.definition;
-            self.store_call(move |store| {
-                store
-                    .sync_project_team_definition(&root, &definition)
-                    .map(|_| ())
-            })
-            .await?;
-        }
-        if policy == ProjectTeamDefinitionWritePolicy::RollbackOnFailure && file_valid {
-            Err(RuntimeError::ProjectTeamDefinitionSyncFailed)
-        } else {
-            Ok(())
-        }
+        Ok(())
     }
 
     async fn read_bound_team_file(
@@ -519,20 +534,28 @@ impl Runtime {
     }
 }
 
+fn unpinned_team_definition(
+    snapshot: hull_store::ProjectTeamDefinitionSnapshot,
+) -> ProjectTeamDefinitionPreparation {
+    ProjectTeamDefinitionPreparation {
+        bound_root: None,
+        definition: snapshot.definition,
+        expected_hash: None,
+        invalid_file: false,
+    }
+}
+
 fn prepared_team_definition(
     snapshot: hull_store::ProjectTeamDefinitionSnapshot,
     bound_root: std::sync::Arc<BoundProjectRoot>,
     expected_hash: Option<ContentHash>,
     invalid_file: bool,
-    file_missing: bool,
 ) -> ProjectTeamDefinitionPreparation {
     ProjectTeamDefinitionPreparation {
-        root: snapshot.root,
         bound_root: Some(bound_root),
         definition: snapshot.definition,
         expected_hash,
         invalid_file,
-        file_missing,
     }
 }
 

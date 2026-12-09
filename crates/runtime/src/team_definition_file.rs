@@ -87,18 +87,10 @@ pub(crate) enum ProjectTeamFileWriteError {
 }
 
 pub(crate) struct ProjectTeamDefinitionPreparation {
-    pub(crate) root: PathBuf,
     pub(crate) bound_root: Option<std::sync::Arc<BoundProjectRoot>>,
     pub(crate) definition: ProjectTeamDefinition,
     pub(crate) expected_hash: Option<ContentHash>,
     pub(crate) invalid_file: bool,
-    pub(crate) file_missing: bool,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum ProjectTeamDefinitionWritePolicy {
-    RollbackOnFailure,
-    KeepStoreChangesOnFailure,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

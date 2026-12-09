@@ -2,7 +2,6 @@ use super::{
     AnswerDecisionInput, ArtifactRef, ProjectId, Runtime, RuntimeError, TaskId, workflows,
 };
 use crate::runtime_error::RuntimeStoreFailure;
-use crate::team_definition_file::ProjectTeamDefinitionWritePolicy;
 use hull_core::SeatId;
 use std::{fs, path::PathBuf};
 
@@ -213,13 +212,9 @@ impl Runtime {
         name: String,
     ) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        self.store_change_with_team_definition(
-            project,
-            None,
-            None,
-            ProjectTeamDefinitionWritePolicy::RollbackOnFailure,
-            move |store| store.rename_project(project, &name),
-        )
+        self.store_change_with_team_definition(project, None, None, move |store| {
+            store.rename_project(project, &name)
+        })
         .await
     }
 
@@ -290,24 +285,18 @@ impl Runtime {
         role: String,
     ) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        self.store_change_with_team_definition(
-            project,
-            Some(project),
-            None,
-            ProjectTeamDefinitionWritePolicy::KeepStoreChangesOnFailure,
-            move |store| {
-                store.create_seat_configured(hull_core::CreateSeatInput {
-                    project,
-                    seat,
-                    name,
-                    role,
-                    icon: None,
-                    role_prompt: None,
-                    actor: hull_core::Actor::User,
-                    initial_model: None,
-                })
-            },
-        )
+        self.store_change_with_team_definition(project, Some(project), None, move |store| {
+            store.create_seat_configured(hull_core::CreateSeatInput {
+                project,
+                seat,
+                name,
+                role,
+                icon: None,
+                role_prompt: None,
+                actor: hull_core::Actor::User,
+                initial_model: None,
+            })
+        })
         .await
     }
 }
