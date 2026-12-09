@@ -86,7 +86,7 @@ pub(crate) fn composer_config(show_model_chip: bool) -> ComposerConfig {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(crate) struct SeatViewTarget {
     pub project: Option<hull_core::ProjectId>,
     pub seat: hull_core::SeatId,
@@ -194,6 +194,8 @@ pub(crate) struct SeatView {
     latest_submitted_run: Option<RunId>,
     pending_sent_drafts: Vec<PendingSentDraft>,
     queued_sends: Vec<queued::QueuedSend>,
+    /// Waiting messages of chats that are not open, restored when their chat returns.
+    parked_queued_sends: std::collections::HashMap<SeatViewTarget, Vec<queued::QueuedSend>>,
     failed_sent_drafts: Vec<(PendingSentDraft, String)>,
     stop_requested_for: Option<(SeatViewTarget, RunId)>,
     stop_error: Option<(SeatViewTarget, RunId, String)>,
@@ -632,6 +634,7 @@ impl SeatView {
             latest_submitted_run: None,
             pending_sent_drafts: Vec::new(),
             queued_sends: Vec::new(),
+            parked_queued_sends: std::collections::HashMap::new(),
             failed_sent_drafts: Vec::new(),
             stop_requested_for: None,
             stop_error: None,
@@ -758,7 +761,7 @@ impl SeatView {
             }
             self.latest_submitted_run = None;
             self.pending_sent_drafts.clear();
-            self.queued_sends.clear();
+            self.swap_queued_sends(target);
             self.failed_sent_drafts.clear();
             self.dismiss_provider_recovery_toast(cx);
             self.clear_effort_retry(window, cx);
