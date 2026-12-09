@@ -21,7 +21,7 @@ class BuildChangelogTests(unittest.TestCase):
         )
 
     def test_rejects_non_version_release_headings(self):
-        changelog = '## v1.2.3" onmouseover="alert(1) (2026-12-09)\n\n### New\n\n- Nope\n'
+        changelog = "## v1.2.3~preview (2026-12-09)\n\n### New\n\n- Nope\n"
         self.assertEqual(build_changelog.release_sections(changelog, set(), True), [])
 
 
