@@ -310,9 +310,7 @@ impl Runtime {
             event_input,
         } = spec;
         let authority = match (&paths.scope, context.project()) {
-            (hooks::HookScope::Host { .. }, None) => {
-                super::bounded_process::ProcessAuthority::HostHook
-            }
+            (hooks::HookScope::Host { .. }, None) => super::bounded_process::ProcessAuthority::Host,
             (hooks::HookScope::Project { .. }, Some(project)) => {
                 super::bounded_process::ProcessAuthority::Project(project)
             }

@@ -43,7 +43,7 @@ struct ShellTaskState {
 }
 
 struct ShellTask {
-    project: ProjectId,
+    project: Option<ProjectId>,
     owner: SeatId,
     run: RunId,
     /// Outlives its run and wakes its seat once when it finishes.
@@ -104,7 +104,7 @@ impl ShellTasks {
 
     pub(super) fn start(
         &self,
-        project: ProjectId,
+        project: Option<ProjectId>,
         owner: SeatId,
         run: RunId,
         output: std::fs::File,
@@ -227,7 +227,7 @@ impl ShellTasks {
     pub(super) fn read(
         &self,
         id: &str,
-        project: ProjectId,
+        project: Option<ProjectId>,
         owner: SeatId,
         run: RunId,
         after_offset: u64,
@@ -284,7 +284,7 @@ impl ShellTasks {
     pub(super) async fn cancel(
         self: &Arc<Self>,
         id: &str,
-        project: ProjectId,
+        project: Option<ProjectId>,
         owner: SeatId,
         run: RunId,
     ) -> Result<ShellTaskView, ShellTaskAccessError> {
@@ -367,7 +367,7 @@ impl ShellTasks {
     fn lookup(
         &self,
         id: &str,
-        project: ProjectId,
+        project: Option<ProjectId>,
         owner: SeatId,
         run: RunId,
     ) -> Result<Arc<ShellTask>, ShellTaskAccessError> {

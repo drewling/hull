@@ -793,3 +793,72 @@ async fn hull_chat_timer_wakes_it_after_the_turn_ends() {
     );
     assert_eq!(provider.request_count(), 3, "the wake arrives once");
 }
+
+#[tokio::test]
+async fn hull_chat_shell_runs_in_home_without_a_project_and_in_the_target_project() {
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "no-project",
+            "shell",
+            json!({"action":"run","command":"pwd"}),
+        ),
+        tool_turn(
+            "targeted",
+            "shell",
+            json!({"project_id":project,"action":"run","command":"pwd"}),
+        ),
+        text_turn("Done"),
+    ]));
+    let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
+    runtime.pin_project_roots().await.unwrap();
+    runtime
+        .send_to_seat_with_cancellation(
+            DeliverSeatMessageInput {
+                seat: runtime.hull_seat_id(),
+                message: Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "Where am I?".into(),
+                    }],
+                ),
+                execution: SeatMessageExecution {
+                    run: RunId::new(),
+                    work: None,
+                    route: RouteId::from("scripted"),
+                    max_output_tokens: None,
+                },
+            },
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .unwrap()
+        .wait_for_completion()
+        .await
+        .unwrap();
+    let results = provider.requests(|requests| {
+        let mut results = Vec::new();
+        for block in requests
+            .last()
+            .unwrap()
+            .messages
+            .iter()
+            .flat_map(Message::content)
+        {
+            if let ContentBlock::ToolResult(result) = block {
+                results.push(format!("{:?}", result.outcome()));
+            }
+        }
+        results
+    });
+    let home = std::env::home_dir().unwrap();
+    assert!(
+        results[0].contains(home.to_str().unwrap()),
+        "{}",
+        results[0]
+    );
+    assert!(results[1].contains("project"), "{}", results[1]);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
