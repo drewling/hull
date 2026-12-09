@@ -173,15 +173,22 @@ impl Runtime {
         tokio::spawn(async move {
             let _operation = operation;
             let registry_dir = directory.clone();
-            let endpoint = runtime
+            let registry = runtime
                 .blocking_call(move || read_registry(&registry_dir))
-                .await?
+                .await?;
+            let server = registry
                 .get(&name)
-                .and_then(|server| server.get("url")?.as_str().map(str::to_owned))
                 .ok_or(RuntimeError::McpRegistryChanged)?;
+            let text = |key: &str| server.get(key)?.as_str().map(str::to_owned);
+            let endpoint = text("url").ok_or(RuntimeError::McpRegistryChanged)?;
+            let client = text("client_id").map(|id| hull_mcp::OAuthClient {
+                id,
+                secret: text("client_secret"),
+            });
             hull_mcp::sign_in(
                 &endpoint,
                 &crate::host_mcp_lifecycle::auth_directory(&directory),
+                client,
                 crate::auth::launch_browser,
             )
             .await
@@ -356,6 +363,8 @@ fn summarize(
             endpoint: present("url"),
             env: present("env"),
             headers: present("headers"),
+            client_id: present("client_id"),
+            client_secret: present("client_secret"),
         },
     })
 }
@@ -389,6 +398,8 @@ fn edited_server(
     apply_field(&mut fields, "url", edit.endpoint)?;
     apply_field(&mut fields, "env", edit.env)?;
     apply_field(&mut fields, "headers", edit.headers)?;
+    apply_field(&mut fields, "client_id", edit.client_id)?;
+    apply_field(&mut fields, "client_secret", edit.client_secret)?;
     let server = Value::Object(fields);
     if !validate_host_mcp_import(name, &server) {
         return Err(RuntimeError::InvalidToolRegistration);

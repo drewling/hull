@@ -438,3 +438,116 @@ async fn a_legacy_http_sse_server_is_discovered_and_called() {
 
     assert_eq!(call["arguments"]["text"], "hello");
 }
+
+/// Opens `url` the way a browser would: follows the authorization server's redirect back to
+/// Hull's loopback callback.
+fn browse(url: &str) -> std::io::Result<bool> {
+    use std::io::{Read, Write};
+    let mut url = url.to_owned();
+    for _ in 0..2 {
+        let rest = url.strip_prefix("http://").unwrap().to_owned();
+        let (host, path) = rest.split_once('/').unwrap();
+        let mut stream = std::net::TcpStream::connect(host)?;
+        write!(
+            stream,
+            "GET /{path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n"
+        )?;
+        let mut reply = String::new();
+        stream.read_to_string(&mut reply)?;
+        match reply
+            .lines()
+            .find_map(|line| line.strip_prefix("Location: "))
+        {
+            Some(location) => url = location.to_owned(),
+            None => break,
+        }
+    }
+    Ok(true)
+}
+
+/// Signs in to a fixture authorization server, then connects with the saved tokens and calls a tool.
+/// Returns what the authorization server saw, one JSON entry per line.
+async fn sign_in_and_call(
+    oauth: &[(&str, &str)],
+    client: Option<hull_mcp::OAuthClient>,
+) -> Vec<serde_json::Value> {
+    let root = temp_root();
+    let (oauth_log, call_log) = (root.join("oauth.log"), root.join("calls.jsonl"));
+    let auth_log = root.join("auth.log");
+    let mut environment = vec![
+        ("MCP_OAUTH_LOG", oauth_log.as_os_str()),
+        ("MCP_CALL_LOG", call_log.as_os_str()),
+        ("MCP_AUTH_LOG", auth_log.as_os_str()),
+        ("MCP_EXPECT_BEARER", "access-token".as_ref()),
+    ];
+    environment.extend(oauth.iter().map(|(name, value)| (*name, value.as_ref())));
+    let (_child, port) = start_http_fixture(&environment).await;
+    let endpoint = format!("http://127.0.0.1:{port}/mcp");
+    let auth = root.join("auth");
+
+    hull_mcp::sign_in(&endpoint, &auth, client, browse_in_background)
+        .await
+        .unwrap();
+
+    let project = ProjectId::new();
+    let session = McpSession::connect_http(
+        session_key(project),
+        endpoint,
+        hull_mcp::HttpHeaders::default(),
+        Some(&auth),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    let catalog = session.discover_tools().await.unwrap();
+    let schema = tool_schema(&catalog.tools, "echo");
+    let call = make_call(project, catalog.revision, schema, "signed in");
+    session
+        .invoke_with_dispatch_hook(&call, &CancellationToken::new(), || ())
+        .await
+        .unwrap();
+    assert_eq!(log_lines(&call_log), 1);
+    fs::read_to_string(oauth_log)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+fn browse_in_background(url: &str) -> std::io::Result<bool> {
+    let url = url.to_owned();
+    std::thread::spawn(move || browse(&url));
+    Ok(true)
+}
+
+#[tokio::test]
+async fn a_supplied_client_id_and_secret_are_used_for_sign_in() {
+    let client = hull_mcp::OAuthClient {
+        id: "supplied-client".into(),
+        secret: Some("supplied-secret".into()),
+    };
+
+    let seen = sign_in_and_call(&[], Some(client)).await;
+
+    assert_eq!(seen[0]["authorize"]["client_id"], "supplied-client");
+    assert_eq!(seen[1]["token"]["client_id"], "supplied-client");
+    assert_eq!(seen[1]["token"]["secret_sent"], true);
+}
+
+#[tokio::test]
+async fn a_client_id_metadata_document_identifies_hull_when_the_server_accepts_one() {
+    let seen = sign_in_and_call(&[("MCP_OAUTH_CIMD", "1")], None).await;
+
+    assert_eq!(
+        seen[0]["authorize"]["client_id"],
+        "https://drewling.github.io/hull/oauth/client.json"
+    );
+}
+
+#[tokio::test]
+async fn hull_registers_dynamically_when_the_server_offers_no_other_way() {
+    let seen = sign_in_and_call(&[("MCP_OAUTH_REGISTRATION", "1")], None).await;
+
+    assert_eq!(seen[0]["register"], "Hull");
+    assert_eq!(seen[1]["authorize"]["client_id"], "registered-client");
+}
