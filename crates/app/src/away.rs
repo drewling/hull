@@ -256,7 +256,6 @@ mod tests {
         let data = crate::runtime_data::RuntimeHostData::for_test(
             runtime,
             executor.handle().clone(),
-            hull_core::ProjectId::new(),
             hull_runtime::HostProviderRouteSettings::default(),
         );
         let fixture = AwayView {

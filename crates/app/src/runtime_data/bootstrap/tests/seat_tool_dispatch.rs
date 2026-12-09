@@ -63,6 +63,10 @@ async fn different_seats_start_while_a_long_shell_tool_is_running() {
         .create_project(project, "Parallel seat test".into(), project_root.clone())
         .await
         .unwrap();
+    runtime
+        .register_host_project_context(&data_dir, project)
+        .await
+        .unwrap();
     for (seat, name, role) in [(seat_a, "Seat A", "lead"), (seat_b, "Seat B", "worker")] {
         runtime
             .create_seat(project, seat, name.to_owned(), role.to_owned())

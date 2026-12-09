@@ -51,12 +51,7 @@ pub(crate) async fn scripted_host_runtime(
 pub(crate) fn host_without_projects(runtime: Runtime, executor: Handle) -> RuntimeHostData {
     let route_settings = HostProviderRouteSettings::default();
     RuntimeHostData {
-        project_contexts: Arc::new(ProjectRuntimeContexts::new(
-            None,
-            None,
-            runtime.clone(),
-            route_settings.clone(),
-        )),
+        project_contexts: Arc::new(ProjectRuntimeContexts::new(None, runtime.clone())),
         runtime,
         executor,
         route_settings,
@@ -415,7 +410,6 @@ impl RuntimeProjectData {
             host: RuntimeHostData::for_test(
                 runtime,
                 executor,
-                project,
                 HostProviderRouteSettings::default(),
             ),
             project,
@@ -431,14 +425,8 @@ impl RuntimeProjectData {
         data_dir: PathBuf,
     ) -> Self {
         let route_settings = HostProviderRouteSettings::default();
-        let mut host =
-            RuntimeHostData::for_test(runtime.clone(), executor, project, route_settings.clone());
-        host.project_contexts = Arc::new(ProjectRuntimeContexts::new(
-            Some(data_dir),
-            Some(project),
-            runtime,
-            route_settings,
-        ));
+        let mut host = RuntimeHostData::for_test(runtime.clone(), executor, route_settings.clone());
+        host.project_contexts = Arc::new(ProjectRuntimeContexts::new(Some(data_dir), runtime));
         Self {
             host,
             project,
@@ -451,16 +439,10 @@ impl RuntimeHostData {
     pub(crate) fn for_test(
         runtime: Runtime,
         executor: Handle,
-        project: ProjectId,
         route_settings: HostProviderRouteSettings,
     ) -> Self {
         Self {
-            project_contexts: Arc::new(ProjectRuntimeContexts::new(
-                None,
-                Some(project),
-                runtime.clone(),
-                route_settings.clone(),
-            )),
+            project_contexts: Arc::new(ProjectRuntimeContexts::new(None, runtime.clone())),
             runtime,
             executor,
             route_settings,

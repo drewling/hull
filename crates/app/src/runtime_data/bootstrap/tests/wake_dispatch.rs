@@ -134,16 +134,14 @@ async fn due_wake_in_an_unopened_project_starts_once() {
     runtime.pin_project_roots().await.unwrap();
     let contexts = Arc::new(ProjectRuntimeContexts::new(
         Some(root.path().to_owned()),
-        None,
         runtime.clone(),
-        host_route_settings(),
     ));
-    assert!(contexts.opened().await.is_empty());
+    assert!(!contexts.is_open(project));
 
     runtime.start_routine_scheduler(Some(&contexts)).unwrap();
     wait_until(|| provider.request_count() == 1).await;
 
-    assert_eq!(contexts.opened().await.len(), 1);
+    assert!(contexts.is_open(project));
     wait_until_no_pending(&runtime, project).await;
     contexts.shutdown().await;
     assert_eq!(provider.request_count(), 1, "the wake starts only once");
@@ -165,9 +163,7 @@ async fn project_with_a_moved_folder_stays_paused_until_recovered() {
     std::fs::rename(&project_root, &moved_root).unwrap();
     let contexts = Arc::new(ProjectRuntimeContexts::new(
         Some(root.path().to_owned()),
-        None,
         runtime.clone(),
-        host_route_settings(),
     ));
 
     runtime.start_routine_scheduler(Some(&contexts)).unwrap();
@@ -230,9 +226,7 @@ async fn held_runs_do_not_block_other_wakes_and_quitting_drains_them() {
     runtime.pin_project_roots().await.unwrap();
     let contexts = Arc::new(ProjectRuntimeContexts::new(
         Some(root.path().to_owned()),
-        None,
         runtime.clone(),
-        host_route_settings(),
     ));
     let mut admitted = run_starts(&runtime);
     let mut changes = runtime.subscribe_changes();

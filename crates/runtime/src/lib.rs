@@ -140,7 +140,7 @@ pub use project_active_work::{
     ActiveWorkSeatFreshness, ProjectActiveWorkItem, ProjectActiveWorkSnapshot,
 };
 pub use project_contexts::{
-    ProjectRecoveryIssue, ProjectRootRecoveryOutcome, ProjectRuntimeContext, ProjectRuntimeContexts,
+    ProjectRecoveryIssue, ProjectRootRecoveryOutcome, ProjectRuntimeContexts,
 };
 pub use project_definition::{
     ProjectDefinitionError, ProjectFolderImport, ProjectFolderImportError,

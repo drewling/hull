@@ -56,6 +56,10 @@ impl RoutineProofFixture {
                 .create_seat(project, target, "Support triage".into(), "worker".into())
                 .await
                 .expect("requested routine seat");
+            runtime
+                .register_host_project_context(&root, project)
+                .await
+                .expect("project opens");
         });
         let lead = executor
             .block_on(runtime.ensure_default_project_lead(project))
@@ -64,12 +68,7 @@ impl RoutineProofFixture {
             .seat
             .expect("lead seat");
         let data = RuntimeProjectData {
-            host: RuntimeHostData::for_test(
-                runtime.clone(),
-                executor.handle().clone(),
-                project,
-                settings,
-            ),
+            host: RuntimeHostData::for_test(runtime.clone(), executor.handle().clone(), settings),
             project,
             project_name: "Routine proof".into(),
         };

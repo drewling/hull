@@ -150,6 +150,9 @@ impl ComposerStartFixture {
         executor
             .block_on(runtime.create_project(project, "Start proof".into(), root.to_path_buf()))
             .unwrap();
+        executor
+            .block_on(runtime.register_host_project_context(root, project))
+            .unwrap();
         (runtime, executor)
     }
 
@@ -163,7 +166,6 @@ impl ComposerStartFixture {
             host: super::super::RuntimeHostData::for_test(
                 runtime,
                 executor.handle().clone(),
-                project,
                 route_settings,
             ),
             project,
