@@ -7,7 +7,7 @@ fn owner() -> SeatId {
 
 fn start_task(
     tasks: &ShellTasks,
-    project: ProjectId,
+    project: Option<ProjectId>,
     owner: SeatId,
     run: RunId,
 ) -> ShellTaskHandle {
@@ -28,7 +28,7 @@ fn start_task(
 #[tokio::test]
 async fn background_task_admission_waits_for_capacity_and_keeps_completed_reads() {
     let tasks = ShellTasks::default();
-    let project = ProjectId::new();
+    let project = Some(ProjectId::new());
     let owner = owner();
     let run = RunId::new();
     let handles = (0..MAX_ACTIVE_TASKS)
@@ -87,7 +87,7 @@ async fn background_task_admission_waits_for_capacity_and_keeps_completed_reads(
 #[tokio::test]
 async fn cancelled_queued_task_keeps_its_completion_record() {
     let tasks = ShellTasks::default();
-    let project = ProjectId::new();
+    let project = Some(ProjectId::new());
     let owner = owner();
     let run = RunId::new();
     let _handles = (0..MAX_ACTIVE_TASKS)
@@ -127,7 +127,7 @@ async fn cancelled_queued_task_keeps_its_completion_record() {
 #[test]
 fn task_reads_are_bounded_and_handles_are_fenced_to_their_run() {
     let tasks = ShellTasks::default();
-    let project = ProjectId::new();
+    let project = Some(ProjectId::new());
     let owner = owner();
     let run = RunId::new();
     let handle = start_task(&tasks, project, owner, run);
@@ -159,13 +159,20 @@ fn task_reads_are_bounded_and_handles_are_fenced_to_their_run() {
 #[test]
 fn task_handles_are_scoped_to_their_project_seat_and_run() {
     let tasks = ShellTasks::default();
-    let project = ProjectId::new();
+    let project = Some(ProjectId::new());
     let owner = owner();
     let run = RunId::new();
     let handle = start_task(&tasks, project, owner, run);
 
     assert!(matches!(
-        tasks.read(&handle.id, ProjectId::new(), owner, run, 0, MAX_READ_BYTES),
+        tasks.read(
+            &handle.id,
+            Some(ProjectId::new()),
+            owner,
+            run,
+            0,
+            MAX_READ_BYTES
+        ),
         Err(ShellTaskAccessError::Denied)
     ));
     assert!(matches!(
@@ -177,7 +184,7 @@ fn task_handles_are_scoped_to_their_project_seat_and_run() {
 #[test]
 fn paged_output_retains_utf8_before_the_old_ring_limit() {
     let tasks = ShellTasks::default();
-    let project = ProjectId::new();
+    let project = Some(ProjectId::new());
     let owner = owner();
     let run = RunId::new();
     let handle = start_task(&tasks, project, owner, run);
@@ -196,7 +203,7 @@ fn paged_output_retains_utf8_before_the_old_ring_limit() {
 #[test]
 fn stdout_stays_contiguous_across_reads_and_stderr_is_labelled_on_switches() {
     let tasks = ShellTasks::default();
-    let project = ProjectId::new();
+    let project = Some(ProjectId::new());
     let owner = owner();
     let run = RunId::new();
     let handle = start_task(&tasks, project, owner, run);
@@ -228,7 +235,7 @@ async fn failed_spool_terminates_a_no_timeout_process_ignoring_broken_pipe() {
     let project = ProjectId::new();
     let owner = owner();
     let run = RunId::new();
-    let handle = start_task(&tasks, project, owner, run);
+    let handle = start_task(&tasks, Some(project), owner, run);
     handle.output.task.state.lock().unwrap().output = std::fs::File::open("/dev/null").unwrap();
     let context = hull_core::RunContext {
         run,
@@ -290,7 +297,7 @@ async fn background_reader_error_marks_output_failed_and_cancels_task() {
         }
     }
     let tasks = ShellTasks::default();
-    let handle = start_task(&tasks, ProjectId::new(), owner(), RunId::new());
+    let handle = start_task(&tasks, Some(ProjectId::new()), owner(), RunId::new());
     let result = crate::bounded_process::read_limited(
         FailedReader,
         MAX_READ_BYTES,
@@ -306,7 +313,7 @@ async fn background_reader_error_marks_output_failed_and_cancels_task() {
 #[test]
 fn failed_output_write_is_reported_instead_of_a_complete_page() {
     let tasks = ShellTasks::default();
-    let project = ProjectId::new();
+    let project = Some(ProjectId::new());
     let owner = owner();
     let run = RunId::new();
     let handle = start_task(&tasks, project, owner, run);
@@ -347,7 +354,7 @@ async fn cancelling_a_reader_waits_for_its_started_spool_write() {
     use tokio::io::AsyncWriteExt;
 
     let tasks = ShellTasks::default();
-    let handle = start_task(&tasks, ProjectId::new(), owner(), RunId::new());
+    let handle = start_task(&tasks, Some(ProjectId::new()), owner(), RunId::new());
     let held_task = handle.output.task.clone();
     let (locked, locked_receiver) = tokio::sync::oneshot::channel();
     let (release, release_receiver) = std::sync::mpsc::channel();
@@ -392,7 +399,7 @@ async fn cancelling_a_reader_waits_for_its_started_spool_write() {
 #[tokio::test]
 async fn finishing_a_run_cancels_and_removes_its_background_handles() {
     let tasks = ShellTasks::default();
-    let project = ProjectId::new();
+    let project = Some(ProjectId::new());
     let owner = owner();
     let run = RunId::new();
     let handle = start_task(&tasks, project, owner, run);

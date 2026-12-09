@@ -16,7 +16,7 @@ pub(super) enum ProcessAuthority {
         run: hull_core::RunId,
         owner: hull_core::SeatId,
     },
-    HostHook,
+    Host,
 }
 
 impl ProcessAuthority {
@@ -26,7 +26,7 @@ impl ProcessAuthority {
             Self::TargetedProject { source, run, owner } => {
                 context.project() == source && context.run == run && context.owner == owner
             }
-            Self::HostHook => context.project().is_none(),
+            Self::Host => context.project().is_none(),
         }
     }
 }
@@ -584,7 +584,7 @@ mod tests {
         for (authority, actual) in [
             (super::ProcessAuthority::Project(ProjectId::new()), &context),
             (super::ProcessAuthority::Project(project), &host),
-            (super::ProcessAuthority::HostHook, &context),
+            (super::ProcessAuthority::Host, &context),
         ] {
             let result = super::spawn_sanitized_process(
                 tokio::process::Command::new("/bin/true"),

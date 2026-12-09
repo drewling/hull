@@ -653,7 +653,7 @@ impl RuntimeTool for UpdateInstructionsTool {
 }
 
 struct ShellTool {
-    project: ProjectId,
+    project: Option<ProjectId>,
     schema: ToolSchema,
 }
 
@@ -663,7 +663,7 @@ impl RuntimeTool for ShellTool {
     }
 
     fn project_scope(&self) -> Option<ProjectId> {
-        Some(self.project)
+        self.project
     }
 
     fn validate(&self, context: &RunContext, call: &ToolCall) -> bool {
@@ -671,7 +671,7 @@ impl RuntimeTool for ShellTool {
             .arguments()
             .get("project_id")
             .and_then(|value| serde_json::from_value(value.clone()).ok());
-        (context.project() == Some(self.project) || target == Some(self.project))
+        (context.project() == self.project || (target.is_some() && target == self.project))
             && crate::project_shell::validate_project_shell_arguments(call.arguments()).is_ok()
     }
 
@@ -682,37 +682,44 @@ impl RuntimeTool for ShellTool {
         cancellation: CancellationToken,
     ) -> ToolFuture<'_> {
         Box::pin(async move {
-            let root = context.project_root.clone().ok_or(ToolFailure)?;
+            // Hull chat has no project: its commands start in the user's home folder.
+            let root = match self.project {
+                Some(_) => context.project_root.clone(),
+                None => std::env::home_dir(),
+            };
             let action = call
                 .arguments()
                 .get("action")
                 .and_then(serde_json::Value::as_str);
             let working_root = if matches!(action, None | Some("run" | "start")) {
-                let working_directory = if context.run.project() == Some(self.project) {
-                    context
-                        .runtime
-                        .resolved_seat_working_directory(
-                            self.project,
-                            context.run.owner,
-                            Some(root.as_path()),
-                        )
-                        .await
-                        .map_err(|_| ToolFailure)?
-                } else {
-                    None
+                let working_directory = match (self.project, &root) {
+                    (Some(project), Some(root)) if context.run.project() == Some(project) => {
+                        context
+                            .runtime
+                            .resolved_seat_working_directory(
+                                project,
+                                context.run.owner,
+                                Some(root.as_path()),
+                            )
+                            .await
+                            .map_err(|_| ToolFailure)?
+                    }
+                    _ => None,
                 };
-                Some(working_directory.unwrap_or(root))
+                working_directory.or(root)
             } else {
                 None
             };
-            let authority = if call.arguments().get("project_id").is_some() {
-                crate::bounded_process::ProcessAuthority::TargetedProject {
-                    source: context.run.project(),
-                    run: context.run.run,
-                    owner: context.run.owner,
+            let authority = match self.project {
+                _ if call.arguments().get("project_id").is_some() => {
+                    crate::bounded_process::ProcessAuthority::TargetedProject {
+                        source: context.run.project(),
+                        run: context.run.run,
+                        owner: context.run.owner,
+                    }
                 }
-            } else {
-                crate::bounded_process::ProcessAuthority::Project(self.project)
+                Some(project) => crate::bounded_process::ProcessAuthority::Project(project),
+                None => crate::bounded_process::ProcessAuthority::Host,
             };
             Ok(context
                 .runtime
@@ -1533,6 +1540,15 @@ impl ToolRegistration {
     /// argument restrictions of [`Self::bounded_process`].
     #[must_use]
     pub fn project_shell(project: ProjectId) -> Self {
+        Self::shell(Some(project))
+    }
+
+    /// Hull chat's shell, which runs in the user's home folder because no project is selected.
+    pub(crate) fn host_shell() -> Self {
+        Self::shell(None)
+    }
+
+    fn shell(project: Option<ProjectId>) -> Self {
         let schema = project_shell_schema();
         Self::new(Arc::new(ShellTool { project, schema }))
     }
@@ -1678,7 +1694,7 @@ pub(crate) fn project_shell_schema() -> hull_core::ToolSchema {
         serde_json::json!({
             "type": "object",
             "properties": {
-                "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
+                "project_id": {"type": "string", "description": "Target project ID; omit to use the current project. Hull chat runs in the user's home folder when omitted."},
                 "action": {
                     "type": "string",
                     "enum": ["run", "start", "read", "cancel"],
