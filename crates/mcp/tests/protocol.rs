@@ -371,3 +371,70 @@ async fn a_401_from_the_server_is_reported_as_needing_sign_in() {
         matches!(result, Err(hull_mcp::McpError::Caused { context, .. }) if matches!(*context, hull_mcp::McpError::SignInNeeded))
     );
 }
+
+/// Connects over HTTP with the given headers, discovers tools and makes one call.
+async fn discover_and_call(
+    port: u16,
+    path: &str,
+    headers: hull_mcp::HttpHeaders,
+    call_log: &Path,
+) -> serde_json::Value {
+    let project = ProjectId::new();
+    let session = McpSession::connect_http(
+        session_key(project),
+        format!("http://127.0.0.1:{port}{path}"),
+        headers,
+        None,
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    let catalog = session.discover_tools().await.unwrap();
+    let schema = tool_schema(&catalog.tools, "echo");
+    let call = make_call(project, catalog.revision, schema, "hello");
+    session
+        .invoke_with_dispatch_hook(&call, &CancellationToken::new(), || ())
+        .await
+        .unwrap();
+    let logged = fs::read_to_string(call_log).unwrap();
+    serde_json::from_str(logged.lines().next().unwrap()).unwrap()
+}
+
+#[tokio::test]
+async fn http_servers_of_both_handshakes_accept_a_bearer_header() {
+    for lifecycle in ["modern", "initialize"] {
+        let root = temp_root();
+        let call_log = root.join("calls.jsonl");
+        let auth_log = root.join("auth.log");
+        let (_child, port) = start_http_fixture(&[
+            ("MCP_LIFECYCLE", lifecycle.as_ref()),
+            ("MCP_CALL_LOG", call_log.as_os_str()),
+            ("MCP_EXPECT_BEARER", "secret".as_ref()),
+            ("MCP_AUTH_LOG", auth_log.as_os_str()),
+        ])
+        .await;
+        let headers =
+            hull_mcp::HttpHeaders::new([("Authorization".into(), "Bearer secret".into())]).unwrap();
+
+        let call = discover_and_call(port, "/mcp", headers, &call_log).await;
+
+        assert_eq!(call["arguments"]["text"], "hello", "{lifecycle}");
+        assert!(!fs::read_to_string(&auth_log).unwrap().contains("denied"));
+    }
+}
+
+#[tokio::test]
+async fn a_legacy_http_sse_server_is_discovered_and_called() {
+    let root = temp_root();
+    let call_log = root.join("calls.jsonl");
+    let (_child, port) = start_http_fixture(&[
+        ("MCP_TRANSPORT", "sse".as_ref()),
+        ("MCP_LIFECYCLE", "initialize".as_ref()),
+        ("MCP_CALL_LOG", call_log.as_os_str()),
+    ])
+    .await;
+
+    let call = discover_and_call(port, "/sse", hull_mcp::HttpHeaders::default(), &call_log).await;
+
+    assert_eq!(call["arguments"]["text"], "hello");
+}

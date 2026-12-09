@@ -1,6 +1,6 @@
 # hull-mcp
 
-MCP sessions and transports (stdio and streamable HTTP). Not a second harness.
+MCP sessions and transports (stdio, streamable HTTP and legacy HTTP+SSE). Not a second harness.
 
 - Entry: [src/lib.rs](src/lib.rs); real-transport tests in [tests/protocol.rs](tests/protocol.rs).
 - Allowed deps: `hull-core`.
