@@ -81,6 +81,7 @@ impl Runtime {
                 .into_iter()
                 .chain(crate::tools::project_run_tool_schemas())
                 .for_each(|schema| add(ToolRegistration::project_required(schema)));
+            add(ToolRegistration::host_shell());
         }
         self.inner
             .host_mcp
@@ -281,6 +282,7 @@ impl Runtime {
         let scope = if targetable_tool {
             match targeted_project.or_else(|| context.project()) {
                 Some(project) => Some(project),
+                None if call.name() == "shell" => None,
                 None => {
                     return finish_tool_call(
                         call,

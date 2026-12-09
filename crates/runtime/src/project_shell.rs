@@ -33,7 +33,7 @@ impl Runtime {
         &self,
         selection: (
             Option<PathBuf>,
-            hull_core::ProjectId,
+            Option<hull_core::ProjectId>,
             super::bounded_process::ProcessAuthority,
         ),
         context: &RunContext,

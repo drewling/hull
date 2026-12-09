@@ -110,7 +110,8 @@ async fn a_queued_message_can_be_taken_back_before_the_seat_reads_it(
     let run = window.update(|_, cx| view.read(cx).queued_sends[0].pending.run);
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
-            view.finish_take_back(run, Ok(false), window, cx);
+            let target = view.target;
+            view.finish_take_back(target, run, Ok(false), window, cx);
         });
     });
     super::settle_toasts(window);
@@ -125,6 +126,23 @@ async fn a_queued_message_can_be_taken_back_before_the_seat_reads_it(
         );
         assert_eq!(view.read(cx).queued_sends.len(), 1);
     });
+
+    // Leaving the chat parks the waiting message; returning brings Take back with it.
+    window.update(|window, cx| {
+        view.update(cx, |view, _| {
+            let other = SeatViewTarget {
+                project: Some(hull_core::ProjectId::new()),
+                seat: hull_core::SeatId::new(),
+            };
+            view.swap_queued_sends(other);
+            assert!(view.queued_sends.is_empty());
+            assert_eq!(view.parked_queued_sends[&target].len(), 1);
+            view.swap_queued_sends(target);
+            assert_eq!(view.queued_sends.len(), 1);
+        });
+        window.refresh();
+    });
+    window.update(|window, cx| window.draw(cx).clear(cx));
 
     window.simulate_click(take_back, Modifiers::default());
     window
