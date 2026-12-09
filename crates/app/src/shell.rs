@@ -847,7 +847,31 @@ fn system_increase_contrast_enabled() -> bool {
     NSWorkspace::sharedWorkspace().accessibilityDisplayShouldIncreaseContrast()
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+fn system_increase_contrast_enabled() -> bool {
+    use windows_sys::Win32::UI::{
+        Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW},
+        WindowsAndMessaging::{SPI_GETHIGHCONTRAST, SystemParametersInfoW},
+    };
+
+    let mut contrast = HIGHCONTRASTW {
+        cbSize: std::mem::size_of::<HIGHCONTRASTW>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: The structure is initialized, its size is set, and the mutable pointer stays
+    // valid for the synchronous, read-only system query.
+    let queried = unsafe {
+        SystemParametersInfoW(
+            SPI_GETHIGHCONTRAST,
+            contrast.cbSize,
+            (&raw mut contrast).cast(),
+            0,
+        ) != 0
+    };
+    queried && contrast.dwFlags & HCF_HIGHCONTRASTON != 0
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
 fn system_increase_contrast_enabled() -> bool {
     false
 }
