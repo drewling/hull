@@ -122,7 +122,7 @@ impl super::RuntimeHostData {
         project_seat: Option<(RuntimeProjectData, hull_core::SeatView)>,
         text: String,
         run: RunId,
-        attachment: Option<hull_core::ContentBlock>,
+        attachments: Vec<hull_core::ContentBlock>,
     ) -> Result<SeatMessageResult, String> {
         match (target.project, project_seat) {
             (Some(project), Some((data, seat)))
@@ -131,14 +131,14 @@ impl super::RuntimeHostData {
                     && seat.project == project
                     && seat.seat == target.seat =>
             {
-                data.send_seat_message(seat, text, run, attachment).await
+                data.send_seat_message(seat, text, run, attachments).await
             }
             (None, None) if target.seat == self.hull_seat_id() => {
                 let text = text.trim().to_owned();
-                if text.is_empty() && attachment.is_none() {
+                if text.is_empty() && attachments.is_empty() {
                     return Err("Write a message for Hull.".to_owned());
                 }
-                if attachment.is_none()
+                if attachments.is_empty()
                     && hull_runtime::commands::parse_clear_command(&text)
                         .map_err(|error| error.to_string())?
                 {
@@ -153,9 +153,7 @@ impl super::RuntimeHostData {
                 } else {
                     message_blocks(None, text)
                 };
-                if let Some(attachment) = attachment {
-                    blocks.push(attachment);
-                }
+                blocks.extend(attachments);
                 self.dispatch_seat_message(DeliverSeatMessageInput {
                     seat: target.seat,
                     message: Message::new(MessageId::new(), Role::User, blocks),

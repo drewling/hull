@@ -45,12 +45,12 @@ impl SeatView {
 
     pub(super) fn send_message(&mut self, cx: &mut Context<Self>) {
         let submitted_draft = self.editor.read(cx).value().to_string();
-        let attachment = self
+        let attachments = self
             .data
             .composer_attachments()
             .get(self.target.project, self.target.seat);
         let message = submitted_draft.trim().to_owned();
-        if (message.is_empty() && attachment.is_none())
+        if (message.is_empty() && attachments.is_empty())
             || self.attachment_task.is_some()
             || self.composer_sending
             || self.dictation_active(cx)
@@ -65,7 +65,7 @@ impl SeatView {
             return;
         }
         let run = RunId::new();
-        self.record_pending_sent_draft(self.target, run, submitted_draft, attachment.clone(), cx);
+        self.record_pending_sent_draft(self.target, run, submitted_draft, attachments.clone(), cx);
         self.composer_sending = true;
         self.composer_error = None;
         self.composer_notice = None;
@@ -77,52 +77,48 @@ impl SeatView {
         let submitted_run = run;
         let window_handle = self.window_handle;
         self.message_task = Some(cx.spawn(async move |this, cx| {
-            let block = match attachment.as_deref() {
-                Some(PendingAttachment {
-                    contents: AttachmentContent::Image { media_type, bytes },
-                    ..
-                }) => data
-                    .write_image_attachment(bytes.clone(), media_type.clone())
-                    .await
-                    .map(|artifact| Some(hull_core::ContentBlock::Image { artifact })),
-                Some(PendingAttachment {
-                    display_name,
-                    contents: AttachmentContent::File(bytes),
-                }) => data
-                    .write_file_attachment(bytes.clone())
-                    .await
-                    .map(|artifact| {
-                        Some(hull_core::ContentBlock::File {
-                            artifact,
-                            name: display_name.clone(),
-                        })
-                    }),
-                None => Ok(None),
-            };
-            let result = match (block, schedule, project_seat) {
+            let blocks: Result<Vec<_>, String> = async {
+                let mut blocks = Vec::with_capacity(attachments.len());
+                for attachment in &attachments {
+                    blocks.push(match &attachment.contents {
+                        AttachmentContent::Image { media_type, bytes } => {
+                            hull_core::ContentBlock::Image {
+                                artifact: data
+                                    .write_image_attachment(bytes.clone(), media_type.clone())
+                                    .await?,
+                            }
+                        }
+                        AttachmentContent::File(bytes) => hull_core::ContentBlock::File {
+                            artifact: data.write_file_attachment(bytes.clone()).await?,
+                            name: attachment.display_name.clone(),
+                        },
+                    });
+                }
+                Ok(blocks)
+            }
+            .await;
+            let result = match (blocks, schedule, project_seat) {
                 (Err(error), _, _) => Err(error),
-                (Ok(block), true, Some((project, _))) => project
+                (Ok(blocks), true, Some((project, _))) => project
                     .send_routine_intent_to_lead(
                         message,
                         None,
                         Some(target.seat),
                         submitted_run,
-                        block,
+                        blocks,
                     )
                     .await
                     .map(|(_, result)| result),
                 (Ok(_), true, None) => Err(
                     "The project lead is unavailable. Keep this draft and try again.".to_owned(),
                 ),
-                (Ok(block), false, project_seat) => {
-                    data.send_seat_message(target, project_seat, message, submitted_run, block)
+                (Ok(blocks), false, project_seat) => {
+                    data.send_seat_message(target, project_seat, message, submitted_run, blocks)
                         .await
                 }
             };
-            if result.is_ok()
-                && let Some(attachment) = attachment.as_ref()
-            {
-                attachment_drafts.remove_if_matches(target.project, target.seat, attachment);
+            if result.is_ok() {
+                attachment_drafts.remove(target.project, target.seat, &attachments);
             }
             // The view or window may already be closed.
             window_handle
@@ -146,7 +142,7 @@ impl SeatView {
         target: SeatViewTarget,
         run: RunId,
         text: String,
-        attachment: Option<Arc<PendingAttachment>>,
+        attachments: Vec<Arc<PendingAttachment>>,
         cx: &mut Context<Self>,
     ) {
         let editor = self.editor.read(cx);
@@ -160,7 +156,7 @@ impl SeatView {
             target,
             run,
             content,
-            attachment,
+            attachments,
             schedule: self.project_lead == Some(true) && self.schedule_selected,
             previous_failures: self
                 .failed_sent_drafts
@@ -310,13 +306,10 @@ impl SeatView {
     }
 
     fn clear_submitted_attachment(&mut self, pending: &PendingSentDraft) {
-        let Some(attachment) = pending.attachment.as_ref() else {
-            return;
-        };
-        self.data.composer_attachments().remove_if_matches(
+        self.data.composer_attachments().remove(
             pending.target.project,
             pending.target.seat,
-            attachment,
+            &pending.attachments,
         );
     }
 

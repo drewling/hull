@@ -17,7 +17,6 @@ fn retained_attachment_remove_keeps_replacement(test_cx: &mut gpui::TestAppConte
         contents: crate::runtime_data::AttachmentContent::File(vec![1]),
     });
     let replacement = Arc::new(first.as_ref().clone());
-    drafts.set(target.project, target.seat, first.clone(), false);
     let (harness, window) = test_cx.add_window_view(|window, cx| {
         let view = SeatView::new(data.host_data(), target, Some((data, seat)), window, cx).unwrap();
         SeatViewFocusHarness { view }
@@ -33,10 +32,10 @@ fn retained_attachment_remove_keeps_replacement(test_cx: &mut gpui::TestAppConte
     window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(480.)));
     window.run_until_parked();
     for replace in [false, true] {
-        drafts.set(target.project, target.seat, first.clone(), false);
+        drafts.add(target.project, target.seat, [first.clone()], false);
         window.update(|window, cx| window.draw(cx).clear(cx));
         let position = window
-            .debug_bounds("seat-chat.attachment-remove")
+            .debug_bounds("seat-chat.attachment-remove-0")
             .expect("mounted remove button")
             .center();
         window.update(|window, cx| {
@@ -57,12 +56,8 @@ fn retained_attachment_remove_keeps_replacement(test_cx: &mut gpui::TestAppConte
                     .read(cx)
                     .focus_handle(cx)
                     .focus(window, cx);
-                drafts.set(target.project, target.seat, replacement.clone(), false);
-                assert!(
-                    drafts
-                        .get(target.project, target.seat)
-                        .is_some_and(|attachment| Arc::ptr_eq(&attachment, &replacement))
-                );
+                drafts.remove(target.project, target.seat, std::slice::from_ref(&first));
+                drafts.add(target.project, target.seat, [replacement.clone()], false);
             }
             window.dispatch_event(
                 gpui::MouseUpEvent {
@@ -109,12 +104,12 @@ fn retained_attachment_remove_keeps_replacement(test_cx: &mut gpui::TestAppConte
         let current = drafts.get(target.project, target.seat);
         if replace {
             assert!(
-                current.is_some_and(|attachment| Arc::ptr_eq(&attachment, &replacement)),
+                matches!(current.as_slice(), [only] if Arc::ptr_eq(only, &replacement)),
                 "retained Remove deleted the replacement"
             );
         } else {
             assert!(
-                current.is_none(),
+                current.is_empty(),
                 "fresh Remove did not remove the displayed attachment"
             );
         }
@@ -202,7 +197,13 @@ fn seat_send_clears_only_after_completed_run_and_preserves_newer_draft(
     window.run_until_parked();
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
-            view.record_pending_sent_draft(target, failed_run, "spoken words".to_owned(), None, cx);
+            view.record_pending_sent_draft(
+                target,
+                failed_run,
+                "spoken words".to_owned(),
+                Vec::new(),
+                cx,
+            );
             view.apply_send_result(
                 Err("temporary send failure".to_owned()),
                 failed_run,
@@ -228,7 +229,7 @@ fn seat_send_clears_only_after_completed_run_and_preserves_newer_draft(
                 target,
                 completed_run,
                 "spoken words".to_owned(),
-                None,
+                Vec::new(),
                 cx,
             );
             view.apply_run_transition(target, completed_run, RunState::Failed, cx);
@@ -258,7 +259,7 @@ fn seat_send_clears_only_after_completed_run_and_preserves_newer_draft(
                 target,
                 edited_run,
                 "submitted text".to_owned(),
-                None,
+                Vec::new(),
                 cx,
             );
             view.editor.update(cx, |editor, editor_cx| {
@@ -290,7 +291,13 @@ fn seat_send_clears_only_after_completed_run_and_preserves_newer_draft(
     let restored_run = RunId::new();
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
-            view.record_pending_sent_draft(target, restored_run, "original draft".into(), None, cx);
+            view.record_pending_sent_draft(
+                target,
+                restored_run,
+                "original draft".into(),
+                Vec::new(),
+                cx,
+            );
             view.focus_composer(window, cx);
         });
     });
@@ -330,7 +337,7 @@ fn seat_send_clears_only_after_completed_run_and_preserves_newer_draft(
                     )
                     .unwrap();
             });
-            view.record_pending_sent_draft(target, token_run, "/review ".into(), None, cx);
+            view.record_pending_sent_draft(target, token_run, "/review ".into(), Vec::new(), cx);
             view.editor.update(cx, |editor, cx| {
                 editor.set_value("/review ", window, cx);
             });
@@ -377,11 +384,11 @@ fn seat_send_clears_only_after_completed_run_and_preserves_newer_draft(
                 target,
                 failed_image_run,
                 "/review ".into(),
-                Some(image.clone()),
+                vec![image.clone()],
                 cx,
             );
             view.record_failed_sent_draft(failed_image_run, "failed".into(), cx);
-            view.record_pending_sent_draft(target, later_run, "/review ".into(), None, cx);
+            view.record_pending_sent_draft(target, later_run, "/review ".into(), Vec::new(), cx);
             let pending = view.pending_sent_drafts.last().unwrap().clone();
             view.clear_submitted_draft(&pending, cx);
             content
@@ -433,8 +440,8 @@ fn seat_send_clears_only_after_completed_run_and_preserves_newer_draft(
     let second_run = RunId::new();
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
-            view.record_pending_sent_draft(target, first_run, "first".into(), None, cx);
-            view.record_pending_sent_draft(target, second_run, "second".into(), None, cx);
+            view.record_pending_sent_draft(target, first_run, "first".into(), Vec::new(), cx);
+            view.record_pending_sent_draft(target, second_run, "second".into(), Vec::new(), cx);
             view.record_failed_sent_draft(second_run, "failed".into(), cx);
             view.record_failed_sent_draft(first_run, "failed".into(), cx);
             assert_eq!(view.transcript.read(cx).live_failure, Some(first_run));
@@ -1087,6 +1094,151 @@ async fn attachment_draft_is_target_scoped_across_seat_view_switches(
 #[gpui::test]
 #[expect(
     clippy::too_many_lines,
+    reason = "Follows several files from the picker through removal, a seat switch and one send."
+)]
+async fn several_files_stay_with_their_chat_and_send_together(test_cx: &mut gpui::TestAppContext) {
+    crate::theme::prepare_test_app_context(test_cx);
+    let fixture = HullChatResponseFixture::with_provider_input_tokens(Some(65_536));
+    let (target, view, window) = fixture.mount(test_cx);
+    window
+        .condition(&view, |view, cx| {
+            matches!(view.current_run, Ok(None))
+                && !view.transcript.read(cx).is_initial_hull_history_pending()
+                && view.model_picker.as_ref().is_some_and(|picker| {
+                    picker.read(cx).first_load_blocker().is_none()
+                        && picker.read(cx).submission_blocker().is_none()
+                })
+        })
+        .await;
+    let path = |name: &str| {
+        let path = fixture.root.path().join(name);
+        std::fs::write(&path, name).unwrap();
+        path
+    };
+    let names = |view: &SeatView| {
+        view.data
+            .composer_attachments()
+            .get(view.target.project, view.target.seat)
+            .iter()
+            .map(|file| file.display_name.clone())
+            .collect::<Vec<_>>()
+    };
+    let (first, second, third) = (path("before.png.txt"), path("after.txt"), path("build.log"));
+
+    // One picker selection adds both files; a later one adds to them.
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let attach = window
+        .debug_bounds("seat-chat.attach-file")
+        .unwrap()
+        .center();
+    window.simulate_click(attach, Modifiers::default());
+    window.simulate_path_prompt_response(move |options| {
+        assert!(options.multiple);
+        Some(vec![first, second])
+    });
+    window
+        .condition(&view, |view, _| {
+            names(view).len() == 2 && view.attachment_task.is_none()
+        })
+        .await;
+    select_attachment_path(window, Some(third));
+    window
+        .condition(&view, |view, _| {
+            names(view).len() == 3 && view.attachment_task.is_none()
+        })
+        .await;
+
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let remove_second = window
+        .debug_bounds("seat-chat.attachment-remove-1")
+        .expect("each file has its own Remove");
+    window.simulate_click(remove_second.center(), Modifiers::default());
+    window
+        .condition(&view, |view, _| {
+            names(view) == ["before.png.txt", "build.log"]
+        })
+        .await;
+
+    let (other_target, project_data, seat) = fixture.project_seat("Several files project");
+    let host_data = fixture.data.clone();
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.set_target(
+                host_data.clone(),
+                other_target,
+                Some((project_data, seat)),
+                window,
+                cx,
+            )
+            .expect("the other project seat is valid");
+        });
+    });
+    window
+        .condition(&view, |view, _| {
+            view.target == other_target && names(view).is_empty()
+        })
+        .await;
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.set_target(host_data, target, None, window, cx)
+                .expect("the Hull target is valid");
+        });
+    });
+    window
+        .condition(&view, |view, cx| {
+            view.target == target
+                && names(view) == ["before.png.txt", "build.log"]
+                && !view.transcript.read(cx).is_hull_history_unresolved()
+                && view.model_picker.as_ref().is_some_and(|picker| {
+                    picker.read(cx).first_load_blocker().is_none()
+                        && picker.read(cx).submission_blocker().is_none()
+                })
+        })
+        .await;
+
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let send = window
+        .debug_bounds("seat-chat.send")
+        .expect("files alone enable Send");
+    window.simulate_click(send.center(), Modifiers::default());
+    window
+        .condition(&view, |view, _| {
+            !view.composer_sending && matches!(view.current_run, Ok(None)) && names(view).is_empty()
+        })
+        .await;
+    let runs = fixture
+        .executor
+        .block_on(fixture.data.load_seat_transcript_runs(target))
+        .unwrap();
+    assert_eq!(runs.len(), 1);
+    let page = fixture
+        .executor
+        .block_on(fixture.data.load_transcript_page(target, runs[0].run, None))
+        .unwrap();
+    let sent = page
+        .blocks
+        .iter()
+        .filter(|block| block.message.role() == hull_core::Role::User)
+        .flat_map(|block| block.message.content())
+        .filter_map(|content| match content {
+            hull_core::ContentBlock::File { name, .. } => Some(name.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        sent,
+        ["before.png.txt", "build.log"],
+        "one message carries the kept files in order"
+    );
+    fixture
+        .executor
+        .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
+#[expect(
+    clippy::too_many_lines,
     reason = "Verifies file selection preservation and explicit-send persistence through the shared Hull composer."
 )]
 async fn hull_chat_text_file_stays_draft_until_send_and_reaches_the_run(
@@ -1132,7 +1284,7 @@ async fn hull_chat_text_file_stays_draft_until_send_and_reaches_the_run(
     window.simulate_path_prompt_response(move |options| {
         assert!(options.files);
         assert!(!options.directories);
-        assert!(!options.multiple);
+        assert!(options.multiple);
         Some(vec![selected_path])
     });
     window
@@ -1170,10 +1322,14 @@ async fn hull_chat_text_file_stays_draft_until_send_and_reaches_the_run(
             && selected_attachment(view).as_deref().is_some_and(|attachment| matches!(&attachment.contents, crate::runtime_data::AttachmentContent::File(bytes) if bytes == &[0xff, 0xfe]))
     }).await;
     window.update(|_, cx| assert_eq!(view.read(cx).editor.read(cx).value(), "Review this file"));
-    select_attachment_path(window, Some(file_path.clone()));
+    // A second selection adds to the draft; removing it leaves the first file.
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let remove_binary = window
+        .debug_bounds("seat-chat.attachment-remove-1")
+        .unwrap();
+    window.simulate_click(remove_binary.center(), Modifiers::default());
     window.condition(&view, |view, _| {
-        view.attachment_task.is_none()
-            && selected_attachment(view).as_deref().is_some_and(|attachment| matches!(&attachment.contents, crate::runtime_data::AttachmentContent::File(bytes) if bytes == file_text.as_bytes()))
+        selected_attachment(view).as_deref().is_some_and(|attachment| matches!(&attachment.contents, crate::runtime_data::AttachmentContent::File(bytes) if bytes == file_text.as_bytes()))
     }).await;
 
     let too_large = fixture.root.path().join("large.weird");
@@ -1226,7 +1382,7 @@ async fn hull_chat_text_file_stays_draft_until_send_and_reaches_the_run(
 
     window.update(|window, cx| window.draw(cx).clear(cx));
     let remove_bounds = window
-        .debug_bounds("seat-chat.attachment-remove")
+        .debug_bounds("seat-chat.attachment-remove-0")
         .expect("the attachment chip exposes Remove");
     window.simulate_click(remove_bounds.center(), Modifiers::default());
     window
@@ -1652,7 +1808,7 @@ async fn image_open_failure_and_provider_rejection_preserve_the_composer_draft(
         window.draw(cx).clear(cx);
     });
     let remove = window
-        .debug_bounds("seat-chat.attachment-remove")
+        .debug_bounds("seat-chat.attachment-remove-0")
         .expect("attachment can be removed");
     window.simulate_click(remove.center(), Modifiers::default());
     window
@@ -1737,10 +1893,12 @@ async fn send_hull_message(
         .await;
 }
 
+/// The most recently added file in the view's draft.
 fn selected_attachment(view: &SeatView) -> Option<Arc<crate::runtime_data::PendingAttachment>> {
     view.data
         .composer_attachments()
         .get(view.target.project, view.target.seat)
+        .pop()
 }
 
 fn select_attachment_path(
@@ -1755,7 +1913,7 @@ fn select_attachment_path(
     window.simulate_path_prompt_response(move |options| {
         assert!(options.files);
         assert!(!options.directories);
-        assert!(!options.multiple);
+        assert!(options.multiple);
         selection.map(|path| vec![path])
     });
 }

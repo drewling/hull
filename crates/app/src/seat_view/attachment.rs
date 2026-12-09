@@ -106,7 +106,7 @@ impl SeatView {
         let options = PathPromptOptions {
             files: true,
             directories: false,
-            multiple: false,
+            multiple: true,
             prompt: Some("Files up to 5 MiB.".into()),
         };
         #[cfg(feature = "offscreen-capture")]
@@ -142,12 +142,12 @@ impl SeatView {
             };
             #[cfg(not(feature = "offscreen-capture"))]
             let response = response.await;
-            let path = match response {
-                Ok(Ok(Some(paths))) => paths.into_iter().next(),
+            let paths = match response {
+                Ok(Ok(Some(paths))) => paths,
                 // A failed or cancelled picker leaves the existing draft untouched.
-                Ok(Ok(None)) | Ok(Err(_)) | Err(_) => None,
+                Ok(Ok(None)) | Ok(Err(_)) | Err(_) => Vec::new(),
             };
-            let Some(path) = path else {
+            if paths.is_empty() {
                 // Cancellation leaves the selected file and text draft untouched.
                 this.update(cx, |view, cx| {
                     if view.target == target {
@@ -157,9 +157,9 @@ impl SeatView {
                 })
                 .ok();
                 return;
-            };
-            let result = background
-                .spawn(async move { read_attachment(&path) })
+            }
+            let results = background
+                .spawn(async move { paths.iter().map(|path| read_attachment(path)).collect() })
                 .await;
             // The view may have been retargeted or released while the file was read.
             cx.update_window(window_handle, |_, window, cx| {
@@ -167,7 +167,7 @@ impl SeatView {
                     if view.target != target {
                         return;
                     }
-                    view.finish_attachment_read(result, window, cx);
+                    view.finish_attachment_read(results, window, cx);
                 })
                 .ok();
             })
@@ -178,37 +178,39 @@ impl SeatView {
 
     fn finish_attachment_read(
         &mut self,
-        result: Result<PendingAttachment, AttachmentError>,
+        results: Vec<Result<PendingAttachment, AttachmentError>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.attachment_task = None;
-        match result {
-            Ok(attachment) => {
-                self.data.composer_attachments().set(
-                    self.target.project,
-                    self.target.seat,
-                    Arc::new(attachment),
-                    self.schedule_selected,
-                );
-            }
-            Err(error) => {
-                let message = error.message();
-                let note = crate::toast_stack::Notice::error()
-                    .id1::<Self>(("attachment", cx.entity_id()))
-                    .with_dismiss("attachment-error-dismiss")
-                    .content(move || {
-                        div()
-                            .id("attachment-error-message")
-                            .role(gpui::Role::Status)
-                            .aria_label(message)
-                            .text_size(px(crate::theme::BODY_SIZE))
-                            .child(message)
-                            .test_support()
-                            .into_any_element()
-                    });
-                window.push_toast(note, cx);
-            }
+        let mut error = None;
+        let attachments = results
+            .into_iter()
+            .filter_map(|result| result.map_err(|failed| error = error.or(Some(failed))).ok())
+            .map(Arc::new);
+        self.data.composer_attachments().add(
+            self.target.project,
+            self.target.seat,
+            attachments.collect::<Vec<_>>(),
+            self.schedule_selected,
+        );
+        // The files that could be read stay attached; the first failure says why one could not.
+        if let Some(error) = error {
+            let message = error.message();
+            let note = crate::toast_stack::Notice::error()
+                .id1::<Self>(("attachment", cx.entity_id()))
+                .with_dismiss("attachment-error-dismiss")
+                .content(move || {
+                    div()
+                        .id("attachment-error-message")
+                        .role(gpui::Role::Status)
+                        .aria_label(message)
+                        .text_size(px(crate::theme::BODY_SIZE))
+                        .child(message)
+                        .test_support()
+                        .into_any_element()
+                });
+            window.push_toast(note, cx);
         }
         cx.notify();
     }
@@ -222,14 +224,21 @@ impl SeatView {
         if self.attachment_task.is_some() || self.composer_sending {
             return;
         }
-        if !self.data.composer_attachments().remove_if_matches(
+        if !self.data.composer_attachments().remove(
             self.target.project,
             self.target.seat,
-            attachment,
+            std::slice::from_ref(attachment),
         ) {
             return;
         }
-        if self.schedule_selected && self.editor.read(cx).value().is_empty() {
+        if self.schedule_selected
+            && self.editor.read(cx).value().is_empty()
+            && self
+                .data
+                .composer_attachments()
+                .get(self.target.project, self.target.seat)
+                .is_empty()
+        {
             self.schedule_selected = false;
             let lead = self.project_lead == Some(true);
             self.composer.update(cx, |composer, cx| {

@@ -301,9 +301,9 @@ impl RuntimeProjectData {
         seat: RuntimeSeatView,
         text: String,
         run: RunId,
-        attachment: Option<hull_core::ContentBlock>,
+        attachments: Vec<hull_core::ContentBlock>,
     ) -> Result<SeatMessageResult, String> {
-        let instruction = if attachment.is_none() && text.trim_start().starts_with('/') {
+        let instruction = if attachments.is_empty() && text.trim_start().starts_with('/') {
             let registry = self.discover_commands().await?;
             let original = text.clone();
             let (result, invalid_invocation) = self
@@ -342,14 +342,12 @@ impl RuntimeProjectData {
         } else {
             None
         };
-        let mut blocks = if text.trim().is_empty() && attachment.is_some() {
+        let mut blocks = if text.trim().is_empty() && !attachments.is_empty() {
             Vec::new()
         } else {
             message_blocks(instruction, text.trim().to_owned())
         };
-        if let Some(attachment) = attachment {
-            blocks.push(attachment);
-        }
+        blocks.extend(attachments);
         let message = Message::new(MessageId::new(), Role::User, blocks);
         self.send_seat_message_with_instruction_inner(seat, text, message, run)
             .await
@@ -361,7 +359,7 @@ impl RuntimeProjectData {
         requested_seat: Option<SeatId>,
         expected_lead: Option<SeatId>,
         run: RunId,
-        attachment: Option<hull_core::ContentBlock>,
+        attachments: Vec<hull_core::ContentBlock>,
     ) -> Result<(SeatId, SeatMessageResult), String> {
         let project = self.project;
         self.project_runtime_context(project).await?;
@@ -459,7 +457,7 @@ impl RuntimeProjectData {
             Some(instruction),
             text.trim().to_owned(),
             Some(display_text),
-            attachment,
+            attachments,
         );
         let result = self
             .send_seat_message_with_instruction_inner(seat, text, message, run)

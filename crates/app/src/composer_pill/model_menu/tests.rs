@@ -195,8 +195,7 @@ fn an_attachment_does_not_make_the_composer_taller(cx: &mut TestAppContext) {
                 display_name: "notes.txt".to_owned(),
                 contents: crate::runtime_data::AttachmentContent::File(b"notes".to_vec()),
             });
-            this.props.attachment_name = Some(attachment.display_name.clone());
-            this.props.attachment_identity = Some(attachment);
+            this.props.attachments = vec![attachment];
             cx.notify();
         });
     });

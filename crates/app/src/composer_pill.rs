@@ -69,7 +69,8 @@ pub(crate) struct ComposerPillFocusHandles {
     pub voice_discard: FocusHandle,
     pub send: FocusHandle,
     pub attach_file: FocusHandle,
-    pub remove_attachment: FocusHandle,
+    /// One per attached file, in tray order; grown as files are added.
+    pub remove_attachments: Vec<FocusHandle>,
     pub routine: FocusHandle,
     pub recovery_actions: Vec<FocusHandle>,
 }
@@ -159,8 +160,7 @@ pub(crate) struct ComposerStatus {
     pub show_open_folder: bool,
     /// Only the Hull chat composer has the gradient outline and glow; seat and lead composers keep a plain outline.
     pub glow: ComposerGlow,
-    pub attachment_name: Option<String>,
-    pub attachment_identity: Option<std::sync::Arc<crate::runtime_data::PendingAttachment>>,
+    pub attachments: Vec<std::sync::Arc<crate::runtime_data::PendingAttachment>>,
     pub attachment_busy: bool,
     pub routine_selected: bool,
     pub model: String,
@@ -211,7 +211,7 @@ struct ComposerPillPresentation {
 }
 
 fn presentation(ask: &str, status: &ComposerStatus, voice_busy: bool) -> ComposerPillPresentation {
-    let ask_is_empty = ask.trim().is_empty() && status.attachment_name.is_none();
+    let ask_is_empty = ask.trim().is_empty() && status.attachments.is_empty();
     let send_disabled = status.sending
         || voice_busy
         || status.attachment_busy
@@ -257,7 +257,7 @@ impl Composer {
             voice_discard: cx.focus_handle(),
             send: cx.focus_handle(),
             attach_file: cx.focus_handle(),
-            remove_attachment: cx.focus_handle(),
+            remove_attachments: Vec::new(),
             routine: cx.focus_handle(),
             recovery_actions: Vec::new(),
         };
@@ -284,6 +284,8 @@ impl Composer {
     }
 
     pub(crate) fn set_status(&mut self, status: ComposerStatus, cx: &mut Context<Self>) {
+        let handles = &mut self.focus.remove_attachments;
+        handles.extend((handles.len()..status.attachments.len()).map(|_| cx.focus_handle()));
         self.status = status;
         cx.notify();
     }
@@ -298,10 +300,10 @@ impl Composer {
             &focus.voice,
             &focus.send,
             &focus.attach_file,
-            &focus.remove_attachment,
             &focus.routine,
         ]
         .into_iter()
+        .chain(&focus.remove_attachments)
         .chain(&focus.recovery_actions)
         .any(|handle| handle.is_focused(window))
     }
@@ -361,7 +363,7 @@ impl Composer {
             format!("Sending {}", config.send_label.to_lowercase())
         } else if let Some(reason) = status.send_disabled_reason.as_deref() {
             format!("{} unavailable: {reason}", config.send_label)
-        } else if ask.trim().is_empty() && status.attachment_name.is_none() {
+        } else if ask.trim().is_empty() && status.attachments.is_empty() {
             config.empty_send_label.to_owned()
         } else if presentation.send_disabled {
             format!("{} unavailable", config.send_label)
@@ -432,7 +434,12 @@ mod tests {
     #[test]
     fn attachment_alone_is_sendable_and_file_reading_disables_send() {
         let mut status = ComposerStatus {
-            attachment_name: Some("notes.txt".to_owned()),
+            attachments: vec![std::sync::Arc::new(
+                crate::runtime_data::PendingAttachment {
+                    display_name: "notes.txt".to_owned(),
+                    contents: crate::runtime_data::AttachmentContent::File(b"notes".to_vec()),
+                },
+            )],
             ..Default::default()
         };
         let ready = presentation("", &status, false);

@@ -1385,7 +1385,7 @@ async fn failed_host_turn_is_visible_after_scratch_host_reopens(
     };
     let run = RunId::new();
     let result = data
-        .send_seat_message(target, None, "durable prompt".to_owned(), run, None)
+        .send_seat_message(target, None, "durable prompt".to_owned(), run, Vec::new())
         .await
         .unwrap();
     let crate::runtime_data::SeatMessageResult::Started(started) = result else {

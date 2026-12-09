@@ -75,7 +75,7 @@ async fn streamed_response_stays_visible_until_durable_completion(
     });
     let run = RunId::new();
     let result = data
-        .send_seat_message(target, None, "hello".to_owned(), run, None)
+        .send_seat_message(target, None, "hello".to_owned(), run, Vec::new())
         .await
         .unwrap();
     let crate::runtime_data::SeatMessageResult::Started(started) = result else {

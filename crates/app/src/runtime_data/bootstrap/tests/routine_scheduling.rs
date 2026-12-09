@@ -270,7 +270,7 @@ fn lead_one_off_routine_runs_through_the_app_scheduler_once() {
                 Some(fixture.target),
                 Some(fixture.lead),
                 submitted_run,
-                None,
+                Vec::new(),
             )
             .await
             .expect("routine intent reaches current project lead");
