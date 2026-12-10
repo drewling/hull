@@ -23,7 +23,7 @@ async fn a_queued_message_can_be_taken_back_before_the_seat_reads_it(
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
-    let (release, server) =
+    let (release, request_seen, server) =
         crate::runtime_data::test_support::gated_provider(root.path(), 1, Some("wrong database"));
     let mut host =
         crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
@@ -47,6 +47,11 @@ async fn a_queued_message_can_be_taken_back_before_the_seat_reads_it(
                 && view.editor.read(cx).value().is_empty()
         })
         .await;
+
+    // The provider holds the first request, so the seat cannot read a queued message before this.
+    request_seen
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .expect("the provider receives the first request");
 
     send_text(window, &view, "use the wrong database");
     window
@@ -85,14 +90,12 @@ async fn a_queued_message_can_be_taken_back_before_the_seat_reads_it(
 
     window.simulate_click(take_back, Modifiers::default());
     window
-        .condition(&view, |view, _| view.queued_messages.is_empty())
+        .condition(&view, |view, cx| {
+            // The queue empties when the runtime lets go of the message, before the view gets the text back.
+            view.queued_messages.is_empty()
+                && view.editor.read(cx).value() == "use the wrong database\n\nalso run the tests"
+        })
         .await;
-    window.update(|_, cx| {
-        assert_eq!(
-            view.read(cx).editor.read(cx).value(),
-            "use the wrong database\n\nalso run the tests"
-        );
-    });
 
     release.send(()).unwrap();
     window
