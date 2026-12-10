@@ -10,9 +10,9 @@ use gpui_kit::TestSupportExt;
 
 use super::SeatView;
 use crate::components::CHAT_PANE_MIN_WIDTH;
-use crate::theme::{FILE_DIVIDER_HIT_WIDTH, FILE_VIEWER_NARROW_WINDOW, spacing};
+use crate::theme::{FILE_DIVIDER_HIT_WIDTH, spacing};
 
-const FILE_VIEWER_MIN_WIDTH: f32 = 240.0;
+pub(super) const FILE_VIEWER_MIN_WIDTH: f32 = 240.0;
 const FILE_TREE_MIN_WIDTH: f32 = 96.0;
 
 gpui::actions!(hull_file_divider, [ResizeLeft, ResizeRight]);
@@ -188,25 +188,26 @@ impl SeatView {
         ))
     }
 
-    fn owns_file_divider(
-        &self,
-        divider: FileDivider,
-        owner: Option<&Rc<()>>,
-        window: &Window,
-    ) -> bool {
+    fn owns_file_divider(&self, divider: FileDivider, owner: Option<&Rc<()>>) -> bool {
         if !self.active || self.file_viewer.is_none() {
             return false;
         }
         owner.is_some_and(|owner| match divider {
             FileDivider::Viewer => {
-                window.viewport_size().width >= px(FILE_VIEWER_NARROW_WINDOW)
-                    && Rc::ptr_eq(owner, &self.file_viewer_resize_owner)
+                !self.viewer_replaces_chat() && Rc::ptr_eq(owner, &self.file_viewer_resize_owner)
             }
             FileDivider::Tree => self
                 .file_tree
                 .as_ref()
                 .is_some_and(|tree| tree.visible && Rc::ptr_eq(owner, &tree.identity)),
         })
+    }
+
+    /// Whether the seat pane is too narrow for the chat and the viewer side by side.
+    /// Unmeasured (first frame) counts as wide.
+    pub(super) fn viewer_replaces_chat(&self) -> bool {
+        let pane = self.pane_width.get();
+        pane > 0. && pane < CHAT_PANE_MIN_WIDTH + FILE_VIEWER_MIN_WIDTH
     }
 
     pub(super) fn file_panel_width(&self, divider: FileDivider, window: &Window) -> f32 {
@@ -218,25 +219,24 @@ impl SeatView {
     }
 
     fn clamp_file_panel_width(&self, divider: FileDivider, width: f32, window: &Window) -> f32 {
-        let viewport = f32::from(window.viewport_size().width);
         let pane = self.pane_width.get();
         let (minimum, maximum) = match divider {
             FileDivider::Viewer => (
                 FILE_VIEWER_MIN_WIDTH,
-                // The chat pane never gives way to the viewer, even below the viewer's own minimum.
-                (pane * 0.75).min(pane - CHAT_PANE_MIN_WIDTH).max(0.),
+                // The chat pane never gives way to the viewer; narrower panes show the viewer alone.
+                (pane * 0.75).min(pane - CHAT_PANE_MIN_WIDTH),
             ),
             FileDivider::Tree => {
-                let maximum = if viewport < FILE_VIEWER_NARROW_WINDOW {
+                let maximum = if self.viewer_replaces_chat() {
                     // The narrow viewer replaces chat. Leave space for its reading pane.
-                    (viewport * 0.75).min(viewport - FILE_VIEWER_MIN_WIDTH - FILE_DIVIDER_HIT_WIDTH)
+                    (pane * 0.75).min(pane - FILE_VIEWER_MIN_WIDTH - FILE_DIVIDER_HIT_WIDTH)
                 } else {
                     self.file_panel_width(FileDivider::Viewer, window) * 0.75
                 };
                 (FILE_TREE_MIN_WIDTH, maximum)
             }
         };
-        width.clamp(minimum.min(maximum), maximum)
+        width.clamp(minimum, maximum.max(minimum))
     }
 
     fn resize_file_divider(

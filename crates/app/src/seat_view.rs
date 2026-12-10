@@ -182,7 +182,6 @@ pub(crate) struct SeatView {
     file_viewer_focus: Option<FocusHandle>,
     file_panel_focus: FocusHandle,
     file_viewer_resize_focus: FocusHandle,
-    _file_viewer_bounds: Subscription,
     file_tree_resize_focus: FocusHandle,
     file_viewer_resize_owner: std::rc::Rc<()>,
     file_viewer_width: f32,
@@ -623,16 +622,6 @@ impl SeatView {
             file_viewer_focus: None,
             file_panel_focus: cx.focus_handle().tab_stop(true),
             file_viewer_resize_focus: cx.focus_handle().tab_stop(true),
-            _file_viewer_bounds: cx.observe_window_bounds(window, |view, window, cx| {
-                if view.file_viewer.is_some()
-                    && window.viewport_size().width
-                        < gpui::px(crate::theme::FILE_VIEWER_NARROW_WINDOW)
-                    && (view.file_viewer_resize_focus.is_focused(window)
-                        || view.editor.read(cx).focus_handle(cx).is_focused(window))
-                {
-                    view.file_panel_focus.focus(window, cx);
-                }
-            }),
             file_tree_resize_focus: cx.focus_handle().tab_stop(true),
             file_viewer_resize_owner: std::rc::Rc::new(()),
             file_viewer_width: FILE_VIEWER_WIDTH,

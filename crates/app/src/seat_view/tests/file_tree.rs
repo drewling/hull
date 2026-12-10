@@ -119,15 +119,27 @@ async fn narrowing_the_window_keeps_the_chat_pane_at_its_minimum(cx: &mut gpui::
     window
         .condition(&view, |view, _| view.file_browser_visible())
         .await;
-    for width in [1100., 900., 850.] {
+    for width in [1008., 1100., 1280.] {
         window.simulate_resize(size(px(width), px(800.)));
         for _ in 0..3 {
             window.update(|window, cx| window.draw(cx).clear(cx));
         }
         let chat = window.debug_bounds("seat-chat-pane").unwrap().size.width;
+        let viewer = window.debug_bounds("file-viewer").unwrap().size.width;
         assert!(
-            chat >= px(crate::components::CHAT_PANE_MIN_WIDTH),
-            "chat pane is {chat:?} at {width}px"
+            chat >= px(crate::components::CHAT_PANE_MIN_WIDTH) && viewer >= px(240.),
+            "chat {chat:?} and viewer {viewer:?} at {width}px"
+        );
+    }
+    for width in [1007., 900., 760.] {
+        window.simulate_resize(size(px(width), px(800.)));
+        for _ in 0..3 {
+            window.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        assert!(
+            window.debug_bounds("seat-chat-pane").is_none()
+                && window.debug_bounds("file-viewer").is_some(),
+            "the viewer alone shows at {width}px"
         );
     }
     executor

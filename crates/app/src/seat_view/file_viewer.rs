@@ -416,6 +416,7 @@ impl SeatView {
         let subtitle = self.file_viewer_subtitle(viewer);
         div()
             .id("file-viewer")
+            .debug_selector(|| "file-viewer".into())
             .track_focus(&self.file_panel_focus)
             .h_full()
             .min_h_0()
