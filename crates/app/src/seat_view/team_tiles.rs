@@ -219,14 +219,16 @@ impl TeamTiles {
             };
             let data = self.data.clone();
             let transcript = cx.new(|cx| {
-                TranscriptView::new(
+                let mut transcript = TranscriptView::new(
                     data,
                     target,
                     seat.display_name.clone(),
                     Some(&seat),
                     window,
                     cx,
-                )
+                );
+                transcript.hide_turn_navigator();
+                transcript
             });
             cx.observe(&transcript, |_, _, cx| cx.notify()).detach();
             self.tiles.insert(
@@ -501,7 +503,10 @@ impl TeamTiles {
             .key_context("FileDivider")
             .absolute()
             .top_0()
-            .right(px(-FILE_DIVIDER_HIT_WIDTH / 2.))
+            // The resting line is the column's last pixel, where the tile header's border ends.
+            .left(px((column + 1) as f32 * self.tile_width
+                - FILE_DIVIDER_HIT_WIDTH / 2.
+                - 1.))
             .on_action(cx.listener(move |tiles, _: &ResizeLeft, _, cx| {
                 tiles.resize(column, tiles.tile_width - spacing::SM, cx);
             }))
@@ -548,7 +553,6 @@ impl Render for TeamTiles {
                 let rows = tiles.len();
                 div()
                     .id(("team-column", column))
-                    .relative()
                     .flex_none()
                     .w(px(width))
                     .h_full()
@@ -568,7 +572,20 @@ impl Render for TeamTiles {
                     .when(rows == 1 && (self.lead.is_none() || column > 0), |column| {
                         column.child(div().flex_1())
                     })
-                    .children(self.render_divider(column, cx))
+            })
+            .collect();
+        // Dividers paint after every column, so the next column's chat never covers them.
+        let dividers: Vec<_> = rendered
+            .clone()
+            .filter_map(|column| {
+                let divider = self.render_divider(column, cx)?;
+                Some(
+                    div()
+                        .id(("team-divider", column))
+                        .absolute()
+                        .inset_0()
+                        .child(divider),
+                )
             })
             .collect();
         div()
@@ -603,11 +620,13 @@ impl Render for TeamTiles {
             }))
             .child(
                 div()
+                    .relative()
                     .h_full()
                     .w(px(width * self.column_count() as f32))
                     .flex()
                     .child(div().flex_none().w(px(width * rendered.start as f32)))
-                    .children(columns),
+                    .children(columns)
+                    .children(dividers),
             )
     }
 }
