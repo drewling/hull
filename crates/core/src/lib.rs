@@ -10,6 +10,7 @@ pub mod mcp;
 pub mod messages;
 pub mod paths;
 pub mod project;
+pub mod project_folders;
 pub mod routine_commands;
 pub mod scope;
 pub mod seat_model;
@@ -58,6 +59,7 @@ pub use project::{
     ProjectMissionSnapshot, ProjectRecord, ProjectRoster, ProjectSeatCursor, ProjectSeatPage,
     ProjectSlice, RenamePodInput, RenameSeatInput, SEAT_ICON_NAMES, SeatRecord, SetSeatPodInput,
 };
+pub use project_folders::{ProjectFolder, ProjectFolders};
 pub use routine_commands::{
     AdmitScheduledOccurrenceInput, CreateRoutineInput, DeleteOwnRoutineInput, DeleteRoutineInput,
     EditRoutineInput, RoutineLastRun, RoutineLastRunState, RoutineListItem, RoutineListPage,

@@ -1,10 +1,10 @@
 use crate::runtime_error::RuntimeStoreFailure;
 use crate::{Runtime, RuntimeError};
-use hull_core::ProjectRecord;
 use hull_core::{
     ContentBlock, ContentHash, Message, MessageId, ProjectId, ProjectRelativePath, Role, SeatId,
     SourceRevision,
 };
+use hull_core::{ProjectFolders, ProjectRecord};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -97,14 +97,16 @@ impl Runtime {
                 error => error,
             })?;
         let root = project_root(self, &roster.project).await?;
-        let working_directory = self
-            .resolved_seat_working_directory(project, seat, Some(root.as_path()))
-            .await?;
+        let (folders, working_directory) =
+            self.resolved_seat_working_directory(project, seat).await?;
         let seat_source = self.seat_instruction_source(project, seat).await?;
         let data_dir = self.global_instructions_dir();
         let mut instructions = load_prompt_instructions(
             Some(root.as_path()),
-            working_directory.as_deref(),
+            Some((
+                folder_root(&folders, &working_directory),
+                &working_directory,
+            )),
             data_dir.as_deref(),
             seat_source.as_ref(),
         )
@@ -132,7 +134,7 @@ impl Runtime {
             layer(PromptLayerKind::Base, None, base, false),
             instructions.layers,
             skill_index,
-            Some(environment_layer(working_directory.as_deref())),
+            Some(environment_layer(&folders, &working_directory)),
         );
         let combined_prompt = layers
             .iter()
@@ -163,14 +165,16 @@ impl Runtime {
     ) -> Result<(Vec<Message>, Vec<String>), RuntimeError> {
         let roster = self.project_roster_internal(project, 1).await?;
         let project_root = project_root(self, &roster.project).await?;
-        let working_directory = self
-            .resolved_seat_working_directory(project, seat, Some(project_root.as_path()))
-            .await?;
+        let (folders, working_directory) =
+            self.resolved_seat_working_directory(project, seat).await?;
         let seat_source = self.seat_instruction_source(project, seat).await?;
         let data_dir = self.global_instructions_dir();
         let instructions = load_prompt_instructions(
             Some(project_root.as_path()),
-            working_directory.as_deref(),
+            Some((
+                folder_root(&folders, &working_directory),
+                &working_directory,
+            )),
             data_dir.as_deref(),
             seat_source.as_ref(),
         )
@@ -192,7 +196,7 @@ impl Runtime {
             layer(PromptLayerKind::Base, None, String::new(), false),
             instructions.layers,
             skill_index,
-            Some(environment_layer(working_directory.as_deref())),
+            Some(environment_layer(&folders, &working_directory)),
         );
         Ok((
             system_messages(
@@ -214,16 +218,24 @@ impl Runtime {
             .await
     }
 
+    /// The project's folders and the folder a seat works in: its saved working directory, else
+    /// the registered root.
     pub(crate) async fn resolved_seat_working_directory(
         &self,
         project: ProjectId,
         seat: SeatId,
-        project_root: Option<&Path>,
-    ) -> Result<Option<PathBuf>, RuntimeError> {
-        let preference = self
-            .store_call(move |store| store.seat_working_directory(project, seat))
+    ) -> Result<(ProjectFolders, PathBuf), RuntimeError> {
+        let (folders, preference) = self
+            .store_call(move |store| {
+                Ok((
+                    store.project_folders(project)?,
+                    store.seat_working_directory(project, seat)?,
+                ))
+            })
             .await?;
-        resolve_working_directory(project_root, preference.path.as_ref()).await
+        let working_directory =
+            resolve_working_directory(&folders, preference.path.as_ref()).await?;
+        Ok((folders, working_directory))
     }
 }
 
@@ -254,9 +266,11 @@ fn ordered_layers(
     ordered
 }
 
+/// `working_directory` pairs the seat's folder with the project folder that contains it, which
+/// bounds the layered `AGENTS.md` walk.
 pub(crate) async fn load_prompt_instructions(
     project_root: Option<&Path>,
-    working_directory: Option<&Path>,
+    working_directory: Option<(&Path, &Path)>,
     user_data_dir: Option<&Path>,
     seat_source: Option<&SourceRevision>,
 ) -> Result<LoadedPromptInstructions, RuntimeError> {
@@ -314,9 +328,9 @@ pub(crate) async fn load_prompt_instructions(
         );
     }
 
-    if let (Some(root), Some(working_directory)) = (root.as_deref(), working_directory) {
+    if let Some((folder, working_directory)) = working_directory {
         append_project_instruction_layers(
-            root,
+            folder,
             working_directory,
             &mut byte_budget,
             &mut layers,
@@ -468,41 +482,49 @@ async fn load_project_instruction_source(
     read_instruction_file(canonical, Some(expected_hash), budget).await
 }
 
-fn environment_layer(working_directory: Option<&Path>) -> String {
-    let cwd = working_directory.map_or_else(
-        || "unavailable (project has no registered root)".to_owned(),
-        |working_directory| working_directory.display().to_string(),
-    );
-    format!(
+fn environment_layer(folders: &ProjectFolders, working_directory: &Path) -> String {
+    let mut text = format!(
         "Date: {}\nOS: {}\nCWD: {}\nBranch: unavailable (branch discovery is not configured)",
         hull_core::Timestamp::now()
             .as_utc()
             .to_zoned(jiff::tz::TimeZone::system())
             .strftime("%Y-%m-%d"),
         std::env::consts::OS,
-        cwd
-    )
+        working_directory.display()
+    );
+    if folders.is_multiple() {
+        text.push_str("\nProject folders (a relative path that starts with a folder name means that folder; write paths that way in messages so links open the right file):");
+        for folder in folders.folders() {
+            text.push_str(&format!("\n- {}: {}", folder.name, folder.root.display()));
+        }
+    }
+    text
 }
 
-async fn resolve_working_directory(
-    project_root: Option<&Path>,
+/// The project folder that contains a resolved working directory.
+fn folder_root<'a>(folders: &'a ProjectFolders, working_directory: &Path) -> &'a Path {
+    folders
+        .containing(working_directory)
+        .map_or_else(|| folders.root(), |folder| folder.root.as_path())
+}
+
+/// Resolves a saved working directory inside one of the project's folders.
+pub(crate) async fn resolve_working_directory(
+    folders: &ProjectFolders,
     relative: Option<&ProjectRelativePath>,
-) -> Result<Option<PathBuf>, RuntimeError> {
-    let Some(root) = project_root else {
-        return if relative.is_some() {
-            Err(RuntimeError::ContextSourceUnavailable)
-        } else {
-            Ok(None)
-        };
-    };
-    let candidate = relative.map_or_else(|| root.to_path_buf(), |path| root.join(path.as_str()));
+) -> Result<PathBuf, RuntimeError> {
+    let root = folders.root();
+    let candidate = relative.map_or_else(
+        || root.to_path_buf(),
+        |path| folders.resolve(root, Path::new(path.as_str())),
+    );
     let working_directory = tokio::fs::canonicalize(candidate)
         .await
         .map_err(context_source_error)?;
-    if !working_directory.starts_with(root) || !working_directory.is_dir() {
+    if folders.containing(&working_directory).is_none() || !working_directory.is_dir() {
         return Err(RuntimeError::ContextSourceUnavailable);
     }
-    Ok(Some(working_directory))
+    Ok(working_directory)
 }
 
 fn truncation_diagnostic(path: &Path) -> String {

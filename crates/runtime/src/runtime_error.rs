@@ -54,6 +54,7 @@ pub enum RuntimeStoreErrorKind {
     RevisionConflict,
     ProjectArchived,
     ProjectRootInUse,
+    ProjectFolderNameTaken,
     InvalidTransition,
     LimitExceeded,
     WorkNotAuthorized,
@@ -109,6 +110,9 @@ impl RuntimeStoreFailure {
             }
             StoreError::Project(hull_store::ProjectErrorKind::RootInUse) => {
                 RuntimeStoreErrorKind::ProjectRootInUse
+            }
+            StoreError::Project(hull_store::ProjectErrorKind::FolderNameTaken) => {
+                RuntimeStoreErrorKind::ProjectFolderNameTaken
             }
             StoreError::Run(hull_store::RunErrorKind::InvalidTransition) => {
                 RuntimeStoreErrorKind::InvalidTransition

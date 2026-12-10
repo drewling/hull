@@ -1,0 +1,174 @@
+use hull_core::{
+    ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId, ToolOutcome,
+};
+use hull_providers::{ProviderId, Route, RouteId};
+use hull_runtime::{
+    ProviderRegistration, Runtime, ShutdownMode,
+    testing::{ScriptedProvider, text_turn, tool_calls_turn},
+};
+use hull_store::Store;
+use std::{fs, path::PathBuf, sync::Arc};
+
+/// A lead given one request across an app and an API folder reaches each folder by name, and a
+/// link or mention to either README opens the one it meant.
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "One journey covers tools, working folder, links and mentions across two folders."
+)]
+async fn a_project_with_two_folders_resolves_each_path_to_the_folder_it_names() {
+    let scratch = tempfile::tempdir().unwrap();
+    let app = fs::canonicalize(scratch.path()).unwrap().join("app");
+    let api = fs::canonicalize(scratch.path()).unwrap().join("repos/api");
+    fs::create_dir_all(&app).unwrap();
+    fs::create_dir_all(api.join("src")).unwrap();
+    fs::write(app.join("README.md"), "app readme").unwrap();
+    fs::write(api.join("README.md"), "api readme").unwrap();
+
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    let route = RouteId::from("folders-route");
+    let provider_id = ProviderId::from("folders-provider");
+    let patch = "*** Begin Patch\n*** Add File: api/NOTES.md\n+api notes\n*** End Patch\n";
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_calls_turn(&[
+            (
+                "read-api",
+                "project.read_file",
+                serde_json::json!({"path":"api/README.md"}),
+            ),
+            (
+                "read-app",
+                "project.read_file",
+                serde_json::json!({"path":"app/README.md"}),
+            ),
+            (
+                "patch-api",
+                "project.apply_patch",
+                serde_json::json!({"patch":patch}),
+            ),
+            (
+                "cwd-api",
+                "project.set_working_directory",
+                serde_json::json!({"path":"api/src"}),
+            ),
+        ]),
+        text_turn("done"),
+    ]));
+    let runtime = Runtime::open_with_tools(
+        scratch.path(),
+        vec![Route::new(
+            route.clone(),
+            provider_id.clone(),
+            "https://example.invalid",
+            "qa-model",
+            None,
+        )],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "folders".into(),
+            adapter: provider,
+        }],
+        hull_runtime::host_tool_registrations(project, &app, scratch.path()),
+        None,
+    )
+    .await
+    .unwrap();
+    runtime
+        .create_project(project, "Product".into(), app.clone())
+        .await
+        .unwrap();
+    let added = runtime
+        .add_project_folder(project, api.clone())
+        .await
+        .unwrap();
+    assert_eq!(added.name, "api");
+    runtime
+        .create_seat(project, seat, "Lead".into(), "lead".into())
+        .await
+        .unwrap();
+    runtime
+        .create_task(project, task, "Update app and API".into(), seat)
+        .await
+        .unwrap();
+    runtime
+        .generate(
+            seat,
+            hull_runtime::SeatMessageExecution {
+                run,
+                work: Some((Scope::of_project(project), task)),
+                route,
+                max_output_tokens: Some(256),
+            },
+            vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Read both READMEs and note the API.".into(),
+                }],
+            )],
+            None,
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(
+        fs::read_to_string(api.join("NOTES.md")).unwrap(),
+        "api notes\n"
+    );
+    assert!(!app.join("api").exists());
+    assert_eq!(
+        runtime.seat_working_directory(project, seat).await.unwrap(),
+        api.join("src")
+    );
+    for (link, expected) in [
+        ("api/README.md", api.join("README.md")),
+        ("app/README.md", app.join("README.md")),
+        ("README.md", app.join("README.md")),
+    ] {
+        assert_eq!(
+            runtime
+                .resolve_user_file_path(Some(project), PathBuf::from(link))
+                .await
+                .unwrap(),
+            expected
+        );
+    }
+    let mentions = runtime.project_files(project, seat).await.unwrap();
+    assert!(mentions.paths.contains(&"api/README.md".to_owned()));
+    assert!(mentions.paths.contains(&"app/README.md".to_owned()));
+    assert_eq!(mentions.mention("api/README.md"), "api/README.md");
+
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+    let transcript = Store::open(scratch.path().join("hull.sqlite"))
+        .unwrap()
+        .transcripts_for_run(run)
+        .unwrap();
+    let results = transcript
+        .iter()
+        .flat_map(|record| record.message.content())
+        .filter_map(|block| match block {
+            ContentBlock::ToolResult(result) => Some(format!("{:?}", result.outcome())),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(results.len(), 4, "{transcript:?}");
+    assert!(results[0].contains("api readme"), "{results:?}");
+    assert!(results[1].contains("app readme"), "{results:?}");
+    assert!(
+        transcript
+            .iter()
+            .flat_map(|record| record.message.content())
+            .all(|block| !matches!(
+                block,
+                ContentBlock::ToolResult(result)
+                    if matches!(result.outcome(), ToolOutcome::Error { .. })
+            )),
+        "{results:?}"
+    );
+    // The transcript keeps the path the model wrote.
+    assert!(format!("{transcript:?}").contains("api/README.md"));
+}

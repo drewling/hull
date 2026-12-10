@@ -103,10 +103,11 @@ pub(crate) struct FilePreview {
     host_min_width: f32,
     file_viewer: Option<FileViewer>,
     /// The project folder the viewer names files from, once a link or the file tree resolved it.
-    project_root: Option<PathBuf>,
+    project_folders: Option<hull_core::ProjectFolders>,
     file_viewer_task: Option<Task<()>>,
     file_tree: Option<tree::FileTree>,
     file_tree_task: Option<Task<()>>,
+    project_folders_task: Option<Task<()>>,
     file_request_task: Option<Task<()>>,
     file_viewer_focus: Option<FocusHandle>,
     file_panel_focus: FocusHandle,
@@ -143,10 +144,11 @@ impl FilePreview {
             host_focus,
             host_min_width,
             file_viewer: None,
-            project_root: None,
+            project_folders: None,
             file_viewer_task: None,
             file_tree: None,
             file_tree_task: None,
+            project_folders_task: None,
             file_request_task: None,
             file_viewer_focus: None,
             file_panel_focus: cx.focus_handle().tab_stop(true),
@@ -185,9 +187,10 @@ impl FilePreview {
         self.file_request_task = None;
         self.file_viewer_task = None;
         self.file_tree_task = None;
+        self.project_folders_task = None;
         self.file_tree = None;
         self.file_viewer = None;
-        self.project_root = None;
+        self.project_folders = None;
         self.file_viewer_resize_owner = Rc::new(());
         self.file_viewer_focus = None;
         cx.notify();
@@ -207,13 +210,13 @@ impl FilePreview {
         self.file_request_task = Some(cx.spawn_in(window, async move |this, cx| {
             let result = data.resolve_user_file_path(project, path.clone()).await;
             // A file outside a project, as in Hull chat, keeps its full folder path.
-            let root = data
-                .resolve_user_file_path(project, PathBuf::new())
-                .await
-                .ok();
+            let folders = match project {
+                Some(project) => data.project_folders(project).await.ok(),
+                None => None,
+            };
             // The seat or window can close while the project root is loading.
             this.update_in(cx, |this, window, cx| {
-                this.project_root = root;
+                this.project_folders = folders;
                 if this.file_viewer.is_none() && this.file_viewer_focus.is_none() {
                     this.file_viewer_focus = focus;
                 }
@@ -459,17 +462,18 @@ impl FilePreview {
             )
     }
 
-    /// The muted line under the viewer title: the file's folder within the project, the project
-    /// name for a file at its root, or the full folder outside a project.
+    /// The muted line under the viewer title: the file's folder within the project, named by its
+    /// project folder when there are several, the project name for a file at a single root, or
+    /// the full folder outside a project.
     fn file_viewer_subtitle(&self, viewer: &FileViewer) -> String {
         if matches!(viewer.content, FileContent::Browse) {
             return "Project files".to_owned();
         }
         viewer.path.parent().map_or_else(String::new, |parent| {
             let folder = match self
-                .project_root
-                .as_deref()
-                .and_then(|root| parent.strip_prefix(root).ok())
+                .project_folders
+                .as_ref()
+                .and_then(|folders| folders.display(parent))
             {
                 Some(relative) if relative.as_os_str().is_empty() => {
                     self.project_name.as_deref().map_or_else(
@@ -477,7 +481,7 @@ impl FilePreview {
                         Into::into,
                     )
                 }
-                Some(relative) => relative.to_string_lossy(),
+                Some(relative) => relative.to_string_lossy().into_owned().into(),
                 None => parent.to_string_lossy(),
             };
             crate::transcript::without_control_and_bidi(&folder)

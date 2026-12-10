@@ -198,6 +198,31 @@ impl RuntimeHostData {
             .map_err(|error| error.to_string())
     }
 
+    pub(crate) async fn project_folders(
+        &self,
+        project: ProjectId,
+    ) -> Result<hull_core::ProjectFolders, String> {
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move { runtime.project_folders(project).await })
+            .await
+            .map_err(|error| error.to_string())?
+            .map_err(|error| error.to_string())
+    }
+
+    pub(crate) async fn remove_project_folder(
+        &self,
+        project: ProjectId,
+        name: String,
+    ) -> Result<(), String> {
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move { runtime.remove_project_folder(project, name).await })
+            .await
+            .map_err(|error| error.to_string())?
+            .map_err(|error| error.to_string())
+    }
+
     /// The login shell's variables, which a Terminal starts with like an agent's shell does.
     pub(crate) fn terminal_environment(
         &self,

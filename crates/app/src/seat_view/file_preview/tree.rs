@@ -8,7 +8,10 @@ use gpui::{
     Context, FocusHandle, IntoElement, ParentElement, ScrollHandle, Styled, Window, div,
     prelude::*, px,
 };
-use gpui_component::Icon;
+use gpui_component::{
+    Icon,
+    menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem},
+};
 use gpui_kit::assets::IconName;
 
 use super::{FileContent, FilePreview, FilePreviewEvent, FileViewer};
@@ -62,15 +65,18 @@ impl FileTree {
         mut entries: Vec<(PathBuf, bool)>,
         cx: &mut Context<FilePreview>,
     ) {
-        entries.sort_by(|a, b| {
-            b.1.cmp(&a.1).then_with(|| {
-                let a = a.0.file_name().unwrap_or_default().to_string_lossy();
-                let b = b.0.file_name().unwrap_or_default().to_string_lossy();
-                a.to_lowercase()
-                    .cmp(&b.to_lowercase())
-                    .then_with(|| a.cmp(&b))
-            })
-        });
+        // Project folders keep the project's order, registered root first.
+        if !directory.as_os_str().is_empty() {
+            entries.sort_by(|a, b| {
+                b.1.cmp(&a.1).then_with(|| {
+                    let a = a.0.file_name().unwrap_or_default().to_string_lossy();
+                    let b = b.0.file_name().unwrap_or_default().to_string_lossy();
+                    a.to_lowercase()
+                        .cmp(&b.to_lowercase())
+                        .then_with(|| a.cmp(&b))
+                })
+            });
+        }
         for (path, _) in &entries {
             if path
                 .to_str()
@@ -84,13 +90,28 @@ impl FileTree {
         self.entries.insert(directory, entries);
     }
 
+    /// The row a path sits under. With several project folders the tree root is an unnamed,
+    /// unshown row whose children are the folders.
+    fn parent_row<'a>(&self, path: &'a std::path::Path) -> Option<&'a std::path::Path> {
+        let folder = self.root.as_os_str().is_empty()
+            && self
+                .entries
+                .get(&self.root)
+                .is_some_and(|folders| folders.iter().any(|(folder, _)| folder == path));
+        if folder {
+            Some(std::path::Path::new(""))
+        } else {
+            path.parent()
+        }
+    }
+
     fn contains_visible_row(&self, path: &std::path::Path, is_directory: bool) -> bool {
         if path == self.root {
             return is_directory && self.row_focus.contains_key(path);
         }
         let mut child = path;
         let mut directory = is_directory;
-        while let Some(parent) = child.parent() {
+        while let Some(parent) = self.parent_row(child) {
             if !self.expanded.contains(parent)
                 || !self.entries.get(parent).is_some_and(|entries| {
                     entries
@@ -122,7 +143,8 @@ fn append_rows(
     if !tree.expanded.contains(directory) {
         return;
     }
-    let depth = depth + usize::from(directory == &tree.root);
+    let depth =
+        depth + usize::from(directory == &tree.root && tree.row_focus.contains_key(directory));
     if let Some(entries) = tree.entries.get(directory) {
         for (path, is_directory) in entries {
             rows.push((path.clone(), *is_directory, depth));
@@ -150,10 +172,9 @@ impl FilePreview {
     }
 
     pub(crate) fn open_project_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(project) = self.project else {
+        if self.project.is_none() {
             return;
-        };
-        let data = self.data.clone();
+        }
         if let Some(tree) = &mut self.file_tree {
             if !tree.visible {
                 tree.visible = true;
@@ -180,36 +201,80 @@ impl FilePreview {
             entries: BTreeMap::new(),
             row_focus: BTreeMap::new(),
             scroll: ScrollHandle::new(),
-            loading: Some(PathBuf::new()),
+            loading: None,
             error: None,
             visible: true,
         });
         cx.emit(FilePreviewEvent::BrowserVisibilityChanged);
         window.focus(&self.file_panel_focus, cx);
-        self.file_tree_task = Some(cx.spawn_in(window, async move |this, cx| {
+        self.load_project_tree(cx);
+    }
+
+    /// Reloads the open tree when a project folder was added or removed.
+    pub(crate) fn refresh_project_folders(&mut self, cx: &mut Context<Self>) {
+        let (Some(project), Some(_)) = (self.project, &self.file_tree) else {
+            return;
+        };
+        let data = self.data.clone();
+        self.project_folders_task = Some(cx.spawn(async move |this, cx| {
+            let Ok(folders) = data.project_folders(project).await else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                if this.project == Some(project)
+                    && this.file_tree.is_some()
+                    && this.project_folders.as_ref() != Some(&folders)
+                {
+                    this.load_project_tree(cx);
+                }
+            })
+            .ok();
+        }));
+    }
+
+    /// Lists the project's root, or each of its folders by name when it has several.
+    fn load_project_tree(&mut self, cx: &mut Context<Self>) {
+        let (Some(project), Some(tree)) = (self.project, &mut self.file_tree) else {
+            return;
+        };
+        tree.root = PathBuf::new();
+        tree.expanded.clear();
+        tree.entries.clear();
+        tree.row_focus.clear();
+        tree.loading = Some(PathBuf::new());
+        tree.error = None;
+        let data = self.data.clone();
+        self.file_tree_task = Some(cx.spawn(async move |this, cx| {
             let result = async {
-                let root = data
-                    .resolve_user_file_path(Some(project), PathBuf::new())
-                    .await?;
-                let entries = data.list_user_directory(None, root.clone()).await?;
-                Ok::<_, String>((root, entries))
+                let folders = data.project_folders(project).await?;
+                let (root, entries) = if folders.is_multiple() {
+                    let folder_rows = folders.folders().map(|folder| (folder.root.clone(), true));
+                    (PathBuf::new(), folder_rows.collect())
+                } else {
+                    let root = folders.root().to_path_buf();
+                    let entries = data.list_user_directory(None, root.clone()).await?;
+                    (root, entries)
+                };
+                Ok::<_, String>((folders, root, entries))
             }
             .await;
-            this.update_in(cx, |this, _, cx| {
+            this.update(cx, |this, cx| {
                 if let Some(tree) = &mut this.file_tree {
                     tree.loading = None;
                     match result {
-                        Ok((root, entries)) => {
+                        Ok((folders, root, entries)) => {
                             tree.expanded.insert(root.clone());
-                            tree.row_focus.insert(root.clone(), cx.focus_handle());
+                            if !folders.is_multiple() {
+                                tree.row_focus.insert(root.clone(), cx.focus_handle());
+                            }
                             tree.insert_entries(root.clone(), entries, cx);
-                            tree.root = root.clone();
-                            this.project_root = Some(root.clone());
+                            tree.root = root;
                             if let Some(viewer) = &mut this.file_viewer
                                 && matches!(viewer.content, FileContent::Browse)
                             {
-                                viewer.path = root;
+                                viewer.path = folders.root().to_path_buf();
                             }
+                            this.project_folders = Some(folders);
                         }
                         Err(_) => tree.error = Some(Rc::new(PathBuf::new())),
                     }
@@ -219,6 +284,69 @@ impl FilePreview {
             .ok();
         }));
         cx.notify();
+    }
+
+    /// A project folder row's context menu: Reveal in Finder, and Remove from Project for a folder
+    /// added beside the registered root.
+    fn folder_menu(
+        &self,
+        root: &std::path::Path,
+        path: &std::path::Path,
+        cx: &Context<Self>,
+    ) -> Option<impl Fn(PopupMenu) -> PopupMenu + 'static> {
+        let folders = self.project_folders.as_ref()?;
+        let folder = folders
+            .folders()
+            .find(|folder| root.as_os_str().is_empty() && folder.root == path)?;
+        let removable = folder.root != folders.root();
+        let (name, reveal) = (folder.name.clone(), folder.root.clone());
+        let weak = cx.entity().downgrade();
+        Some(move |popup: PopupMenu| {
+            let reveal = reveal.clone();
+            let popup = popup.item(
+                PopupMenuItem::new("Reveal in Finder")
+                    .on_click(move |_, _, cx| cx.reveal_path(&reveal)),
+            );
+            if !removable {
+                return popup;
+            }
+            let (weak, name) = (weak.clone(), name.clone());
+            popup.item(
+                PopupMenuItem::new("Remove from Project").on_click(move |_, _, cx| {
+                    // The view may already be closed.
+                    weak.update(cx, |this, cx| {
+                        this.remove_project_folder(name.clone(), cx);
+                    })
+                    .ok();
+                }),
+            )
+        })
+    }
+
+    fn remove_project_folder(&mut self, name: String, cx: &mut Context<Self>) {
+        let Some(project) = self.project else {
+            return;
+        };
+        let data = self.data.clone();
+        self.project_folders_task = Some(cx.spawn(async move |this, cx| {
+            let removed = data.remove_project_folder(project, name).await;
+            this.update(cx, |this, cx| {
+                if this.project != Some(project) {
+                    return;
+                }
+                match removed {
+                    Ok(()) => this.load_project_tree(cx),
+                    Err(error) => {
+                        tracing::warn!(%error, "could not remove the project folder");
+                        if let Some(tree) = &mut this.file_tree {
+                            tree.error = Some(Rc::new(PathBuf::new()));
+                        }
+                        cx.notify();
+                    }
+                }
+            })
+            .ok();
+        }));
     }
 
     fn toggle_directory(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
@@ -297,7 +425,7 @@ impl FilePreview {
                 self.toggle_directory(path.clone(), window, cx);
                 return Some(());
             }
-            NavigateFileTree::Left => path.parent().and_then(|parent| {
+            NavigateFileTree::Left => tree.parent_row(path).and_then(|parent| {
                 rows.iter()
                     .position(|(path, _, _)| path.as_path() == parent)
             }),
@@ -400,88 +528,97 @@ impl FilePreview {
             // At narrow widths, keep a label slot even for deeply nested files.
             let indent = (depth as f32 * spacing::SM)
                 .min((tree_width - ICON_SIZE_SM - INLINE_ICON_SIZE - 4. * spacing::SM).max(0.));
-            list = list.child(
-                crate::hull_row::HullRow::new(format!("project-file-{}", path.display()))
-                    .selected(selected)
-                    .interaction_feedback(focus.is_some())
-                    .filled_focus()
-                    .items_center()
-                    .w_auto()
-                    .ml(px(spacing::XXS + indent))
-                    .mr(px(spacing::XXS))
-                    .rounded(px(crate::theme::CONTROL_RADIUS))
-                    .h(px(FILE_TREE_ROW_HEIGHT))
-                    .flex_shrink_0()
-                    .justify_start()
-                    .pl(px(spacing::XXS))
-                    .pr(px(spacing::XS))
-                    .text_size(px(BODY_SIZE))
-                    .when(focus.is_none(), |row| row.text_color(theme.text_faint))
-                    .accessibility_label(tooltip.clone())
-                    .child(
-                        div()
-                            .w_full()
-                            .flex()
-                            .items_center()
-                            .gap(px(spacing::XXS))
-                            .min_w_0()
-                            .child(if is_directory {
-                                div()
-                                    .flex_shrink_0()
-                                    .child(crate::components::DisclosureChevron::new(
-                                        gpui::ElementId::Name(
-                                            format!("file-chevron-{}", path.display()).into(),
-                                        ),
-                                        expanded,
-                                        ICON_SIZE_SM,
-                                    ))
-                                    .into_any_element()
+            let folder_menu = self.folder_menu(&tree.root, &path, cx);
+            let row = crate::hull_row::HullRow::new(format!("project-file-{}", path.display()))
+                .selected(selected)
+                .interaction_feedback(focus.is_some())
+                .filled_focus()
+                .items_center()
+                .w_auto()
+                .ml(px(spacing::XXS + indent))
+                .mr(px(spacing::XXS))
+                .rounded(px(crate::theme::CONTROL_RADIUS))
+                .h(px(FILE_TREE_ROW_HEIGHT))
+                .flex_shrink_0()
+                .justify_start()
+                .pl(px(spacing::XXS))
+                .pr(px(spacing::XS))
+                .text_size(px(BODY_SIZE))
+                .when(focus.is_none(), |row| row.text_color(theme.text_faint))
+                .accessibility_label(tooltip.clone())
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .gap(px(spacing::XXS))
+                        .min_w_0()
+                        .child(if is_directory {
+                            div()
+                                .flex_shrink_0()
+                                .child(crate::components::DisclosureChevron::new(
+                                    gpui::ElementId::Name(
+                                        format!("file-chevron-{}", path.display()).into(),
+                                    ),
+                                    expanded,
+                                    ICON_SIZE_SM,
+                                ))
+                                .into_any_element()
+                        } else {
+                            div().w(px(ICON_SIZE_SM)).flex_shrink_0().into_any_element()
+                        })
+                        .child(
+                            Icon::new(if is_directory {
+                                IconName::Folder
                             } else {
-                                div().w(px(ICON_SIZE_SM)).flex_shrink_0().into_any_element()
+                                IconName::FileText
                             })
-                            .child(
-                                Icon::new(if is_directory {
-                                    IconName::Folder
-                                } else {
-                                    IconName::FileText
-                                })
-                                .size(px(INLINE_ICON_SIZE))
-                                .flex_shrink_0(),
-                            )
-                            .child(
-                                div()
-                                    .ml(px(spacing::XXXS))
-                                    .min_w_0()
-                                    .truncate()
-                                    .child(label),
-                            ),
-                    )
-                    .tooltip(tooltip)
-                    .when_some(focus, |row, focus| {
-                        let row_focus = focus.clone();
-                        let focus = focus.clone().tab_stop(tab_stop.as_ref() == Some(focus));
-                        row.track_focus(&focus)
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                let Some(tree) = this
-                                    .file_tree
-                                    .as_ref()
-                                    .filter(|tree| this.active && tree.visible)
-                                else {
-                                    return;
-                                };
-                                if tree.row_focus.get(&clicked) != Some(&row_focus)
-                                    || !tree.contains_visible_row(&clicked, is_directory)
-                                {
-                                    return;
-                                }
-                                if is_directory {
-                                    this.toggle_directory(clicked.clone(), window, cx);
-                                } else {
-                                    this.request_file(clicked.clone(), None, window, cx);
-                                }
-                            }))
-                    }),
-            );
+                            .size(px(INLINE_ICON_SIZE))
+                            .flex_shrink_0(),
+                        )
+                        .child(
+                            div()
+                                .ml(px(spacing::XXXS))
+                                .min_w_0()
+                                .truncate()
+                                .child(label),
+                        ),
+                )
+                .tooltip(tooltip)
+                .when_some(focus, |row, focus| {
+                    let row_focus = focus.clone();
+                    let focus = focus.clone().tab_stop(tab_stop.as_ref() == Some(focus));
+                    row.track_focus(&focus)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            let Some(tree) = this
+                                .file_tree
+                                .as_ref()
+                                .filter(|tree| this.active && tree.visible)
+                            else {
+                                return;
+                            };
+                            if tree.row_focus.get(&clicked) != Some(&row_focus)
+                                || !tree.contains_visible_row(&clicked, is_directory)
+                            {
+                                return;
+                            }
+                            if is_directory {
+                                this.toggle_directory(clicked.clone(), window, cx);
+                            } else {
+                                this.request_file(clicked.clone(), None, window, cx);
+                            }
+                        }))
+                });
+            list = list.child(match folder_menu {
+                Some(menu) => div()
+                    .id(format!("project-folder-menu-{}", path.display()))
+                    .flex()
+                    .flex_col()
+                    .child(row)
+                    .context_menu(move |popup, _, _| menu(popup))
+                    .into_any_element(),
+                None => row.into_any_element(),
+            });
         }
         if tree.loading.is_some() {
             list = list.child(
@@ -670,6 +807,103 @@ mod tests {
                 "hidden child activated from the previous frame"
             );
         });
+        executor
+            .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+            .unwrap();
+    }
+
+    #[gpui::test]
+    async fn project_files_show_each_folder_by_name_and_follow_a_removed_folder(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::seat_view::tests::catalog;
+        use gpui::size;
+
+        cx.executor().allow_parking();
+        cx.update(crate::theme::init_test_app);
+        let root = tempfile::TempDir::new().unwrap();
+        let elsewhere = tempfile::TempDir::new().unwrap();
+        let api = elsewhere.path().canonicalize().unwrap().join("api");
+        std::fs::create_dir(&api).unwrap();
+        std::fs::write(api.join("README.md"), "api readme").unwrap();
+        let executor = tokio::runtime::Runtime::new().unwrap();
+        let (runtime, data, target, seat, _) = catalog::scripted_model_fixture(
+            root.path(),
+            &executor,
+            std::sync::Arc::new(hull_runtime::testing::ScriptedProvider::new(vec![])),
+        );
+        let project = target.project.unwrap();
+        executor
+            .block_on(runtime.add_project_folder(project, api.clone()))
+            .unwrap();
+        let (view, window) = catalog::mount_catalog_view(cx, data, target, seat);
+        window.simulate_resize(size(px(1280.), px(800.)));
+        let preview = window.update(|window, cx| {
+            let preview = view.read(cx).file_preview.clone();
+            preview.update(cx, |preview, cx| preview.open_project_files(window, cx));
+            preview
+        });
+        let folders = |preview: &FilePreview| {
+            preview
+                .file_tree
+                .as_ref()
+                .filter(|tree| tree.loading.is_none())
+                .and_then(|tree| tree.entries.get(&tree.root))
+                .map(|rows| {
+                    rows.iter()
+                        .map(|(path, _)| path.clone())
+                        .collect::<Vec<_>>()
+                })
+        };
+        let registered = root.path().canonicalize().unwrap();
+        window
+            .condition(&preview, |preview, _| {
+                folders(preview).is_some_and(|rows| rows.len() == 2)
+            })
+            .await;
+        window.update(|window, cx| {
+            assert_eq!(
+                folders(preview.read(cx)).unwrap(),
+                [registered.clone(), api.clone()],
+                "the registered root comes first, then the added folder"
+            );
+            window.draw(cx).clear(cx);
+            let labels = gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .filter_map(|item| item.label().map(str::to_owned))
+                .collect::<Vec<_>>();
+            assert!(
+                labels.iter().any(|label| label == api.to_str().unwrap()),
+                "the api folder is a root row: {labels:?}"
+            );
+            preview.update(cx, |preview, cx| {
+                preview.request_file(PathBuf::from("api/README.md"), None, window, cx);
+            });
+        });
+        window
+            .condition(&preview, |preview, _| {
+                preview
+                    .file_viewer
+                    .as_ref()
+                    .is_some_and(|viewer| viewer.path == api.join("README.md"))
+            })
+            .await;
+        window.update(|_, cx| {
+            let preview = preview.read(cx);
+            assert_eq!(
+                preview.file_viewer_subtitle(preview.file_viewer.as_ref().unwrap()),
+                "api",
+                "the viewer names the file's folder"
+            );
+        });
+        executor
+            .block_on(runtime.remove_project_folder(project, "api".into()))
+            .unwrap();
+        window
+            .condition(&preview, |preview, _| {
+                folders(preview).is_some_and(|rows| !rows.contains(&api))
+            })
+            .await;
         executor
             .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
             .unwrap();

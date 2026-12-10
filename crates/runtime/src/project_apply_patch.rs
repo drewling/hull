@@ -19,6 +19,24 @@ const UPDATE: &str = "*** Update File: ";
 const DELETE: &str = "*** Delete File: ";
 const END_OF_FILE: &str = "*** End of File";
 
+/// Rewrites each file header's path with `resolve`, leaving the rest of the patch unchanged.
+pub(crate) fn map_patch_targets(patch: &str, resolve: impl Fn(&str) -> String) -> String {
+    patch
+        .split_inclusive('\n')
+        .map(|line| {
+            let header = [ADD, UPDATE, DELETE]
+                .into_iter()
+                .find_map(|header| Some((header, line.strip_prefix(header)?)));
+            let Some((header, rest)) = header else {
+                return line.to_owned();
+            };
+            let path = rest.trim_end_matches(['\r', '\n']);
+            let ending = rest.strip_prefix(path).unwrap_or_default();
+            format!("{header}{}{ending}", resolve(path))
+        })
+        .collect()
+}
+
 pub(crate) fn patch_targets_are_absolute(patch: &str) -> bool {
     parse::parse_patch(patch).is_ok_and(|operations| {
         !operations.is_empty()
