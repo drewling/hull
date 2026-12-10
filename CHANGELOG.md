@@ -2,6 +2,16 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-alpha.17 (2026-12-10)
+
+### Improved
+
+- The README demo now also shows moving between Inbox questions with J and K, answering from the keyboard and the briefing waiting for you when you come back from Away.
+
+### Fixed
+
+- About Hull scrolls when release notes, the backup notice and download progress don't fit, so Install hull command is always within reach.
+
 ## v0.1.0-alpha.16 (2026-12-10)
 
 ### New
