@@ -1,6 +1,7 @@
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     ops::Range,
+    rc::Rc,
 };
 
 use gpui::{
@@ -23,10 +24,11 @@ pub(super) struct FindState {
     _input_subscription: Subscription,
     _text_subscriptions: Vec<Subscription>,
     previous_focus: Option<FocusHandle>,
-    pub(super) results: FindResults,
+    /// Shared with the list renderer, so a frame takes a handle instead of a copy.
+    pub(super) results: Rc<FindResults>,
     pub(super) older: OlderMatches,
     /// The older run being loaded so its match can be shown.
-    jump: Option<RunId>,
+    pub(super) jump: Option<RunId>,
 }
 
 /// One entry per saved-chat match in a run that is not loaded yet, newest first.
@@ -81,7 +83,8 @@ impl TranscriptView {
             let input = cx.new(|cx| InputState::new(window, cx).placeholder("Find in this chat"));
             let subscription = cx.subscribe(&input, |this, _, event, cx| match event {
                 InputEvent::Change => {
-                    this.refresh_find_matches(true, false, None, cx);
+                    this.build_find_segments(cx);
+                    this.refresh_find_matches(true, true, None, cx);
                     this.reset_older_matches(cx);
                 }
                 InputEvent::PressEnter { shift, .. } => this.move_find_match(*shift, cx),
@@ -92,7 +95,7 @@ impl TranscriptView {
                 _input_subscription: subscription,
                 _text_subscriptions: Vec::new(),
                 previous_focus,
-                results: FindResults::default(),
+                results: Rc::default(),
                 older: OlderMatches::default(),
                 jump: None,
             });
@@ -119,9 +122,30 @@ impl TranscriptView {
         if self.find.is_none() {
             return;
         }
+        self.build_find_segments(cx);
+        self.refresh_find_matches(false, true, None, cx);
+        self.settle_older_matches();
+        self.advance_jump(cx);
+    }
+
+    /// Collects the loaded text segments that can hold the query. Only those get a Markdown view
+    /// to search and highlight; a view whose text is unchanged is kept, so typing does not parse
+    /// it again.
+    fn build_find_segments(&mut self, cx: &mut Context<Self>) {
+        let Some(find) = &mut self.find else { return };
+        let query = find.input.read(cx).value().to_string();
+        let words = query_words(&query);
+        let results = Rc::make_mut(&mut find.results);
+        let mut previous = std::mem::take(&mut results.segments);
+        results.pending_query_reveal.clear();
         let mut segments = HashMap::new();
         let mut subscriptions = Vec::new();
-        for (row_index, row) in self.rows.iter().enumerate() {
+        let rows: &[super::TranscriptRow] = if query.trim().is_empty() {
+            &[]
+        } else {
+            &self.rows
+        };
+        for (row_index, row) in rows.iter().enumerate() {
             let message = row.message();
             if !matches!(
                 message.role(),
@@ -152,8 +176,19 @@ impl TranscriptView {
                         (text, false, Some(index))
                     }
                 };
+                if !may_hold(&text, &words, &query) {
+                    continue;
+                }
+                let kept = previous
+                    .remove(&(key, index))
+                    .filter(|segment| segment.text == text)
+                    .and_then(|segment| segment.rich);
                 let rich = markdown.then(|| {
-                    cx.new(|cx| TextViewState::markdown(&super::links::linkify_paths(&text), cx))
+                    kept.unwrap_or_else(|| {
+                        cx.new(|cx| {
+                            TextViewState::markdown(&super::links::linkify_paths(&text), cx)
+                        })
+                    })
                 });
                 if let Some(rich) = &rich {
                     subscriptions.push(cx.observe(rich, |this, rich, cx| {
@@ -171,14 +206,8 @@ impl TranscriptView {
                 );
             }
         }
-        if let Some(find) = &mut self.find {
-            find._text_subscriptions = subscriptions;
-            find.results.segments = segments;
-            find.results.pending_query_reveal.clear();
-        }
-        self.refresh_find_matches(false, true, None, cx);
-        self.settle_older_matches();
-        self.advance_jump(cx);
+        results.segments = segments;
+        find._text_subscriptions = subscriptions;
     }
 
     /// Forgets saved-chat matches for the previous query; they are searched when Find moves past
@@ -292,7 +321,7 @@ impl TranscriptView {
                         self.rows.get(item.row).is_some_and(|row| row.run == run)
                     });
                 if let Some(index) = last {
-                    find.results.selected = index;
+                    Rc::make_mut(&mut find.results).selected = index;
                     self.apply_find_highlights(cx);
                     self.reveal_find_match(cx);
                 }
@@ -307,8 +336,21 @@ impl TranscriptView {
             if let Some(find) = &mut self.find {
                 find.jump = None;
             }
-        } else if loaded.is_none() {
-            self.request_older_run(cx);
+        } else if loaded.is_none()
+            && self.history_load_state == super::TranscriptHistoryLoadState::Loaded
+            && !self
+                .loaded_runs
+                .iter()
+                .any(|loaded| loaded.page_load_state.is_loading())
+            && let Some(metadata) = self
+                .run_descriptors
+                .iter()
+                .find(|descriptor| descriptor.run == run)
+                .cloned()
+        {
+            // Load only the run holding the match; runs between stay in the saved transcript.
+            self.insert_loaded_run(metadata, 0, cx);
+            self.load_run_page(run, None, cx);
         }
     }
 
@@ -321,13 +363,14 @@ impl TranscriptView {
     ) {
         let Some(find) = &mut self.find else { return };
         let query = find.input.read(cx).value();
+        let results = Rc::make_mut(&mut find.results);
         let needle: Vec<_> = if query.trim().is_empty() {
             Vec::new()
         } else {
             query.chars().flat_map(char::to_lowercase).collect()
         };
         let mut matches = Vec::new();
-        for (key, segment) in &find.results.segments {
+        for (key, segment) in &results.segments {
             let text = segment
                 .rich
                 .as_ref()
@@ -346,21 +389,21 @@ impl TranscriptView {
         }
         matches.sort_by_key(|item| (item.row, item.segment.1, item.range.start));
         if query_changed {
-            find.results.pending_query_reveal.clear();
+            results.pending_query_reveal.clear();
             if !needle.is_empty() && matches.is_empty() {
-                find.results.pending_query_reveal.extend(
-                    find.results.segments.values().filter_map(|segment| {
+                results
+                    .pending_query_reveal
+                    .extend(results.segments.values().filter_map(|segment| {
                         let rich = segment.rich.as_ref()?;
                         segment.is_parsing(cx).then(|| rich.entity_id())
-                    }),
-                );
+                    }));
             }
         }
         let pending_match = changed_rich
-            .filter(|id| find.results.pending_query_reveal.contains(id))
+            .filter(|id| results.pending_query_reveal.contains(id))
             .and_then(|id| {
                 matches.iter().position(|item| {
-                    find.results
+                    results
                         .segments
                         .get(&item.segment)
                         .and_then(|segment| segment.rich.as_ref())
@@ -368,7 +411,7 @@ impl TranscriptView {
                 })
             });
         if let Some(id) = changed_rich
-            && find.results.segments.values().any(|segment| {
+            && results.segments.values().any(|segment| {
                 segment
                     .rich
                     .as_ref()
@@ -376,12 +419,12 @@ impl TranscriptView {
                     && !segment.is_parsing(cx)
             })
         {
-            find.results.pending_query_reveal.remove(&id);
+            results.pending_query_reveal.remove(&id);
         }
-        if matches == find.results.matches && !rebuilt && pending_match.is_none() {
+        if matches == results.matches && !rebuilt && pending_match.is_none() {
             return;
         }
-        let selected = find.results.matches.get(find.results.selected);
+        let selected = results.matches.get(results.selected);
         let selected = if query_changed {
             0
         } else if let Some(index) = pending_match {
@@ -397,10 +440,10 @@ impl TranscriptView {
         };
         let reveal = query_changed || pending_match.is_some();
         if reveal && !matches.is_empty() {
-            find.results.pending_query_reveal.clear();
+            results.pending_query_reveal.clear();
         }
-        find.results.matches = matches;
-        find.results.selected = selected;
+        results.matches = matches;
+        results.selected = selected;
         self.apply_find_highlights(cx);
         if reveal {
             self.reveal_find_match(cx);
@@ -410,7 +453,7 @@ impl TranscriptView {
 
     pub(super) fn move_find_match(&mut self, previous: bool, cx: &mut Context<Self>) {
         let Some(find) = &mut self.find else { return };
-        find.results.pending_query_reveal.clear();
+        Rc::make_mut(&mut find.results).pending_query_reveal.clear();
         let count = find.results.matches.len();
         if (count == 0 || (previous && find.results.selected == 0)) && self.jump_to_older_match(cx)
         {
@@ -420,10 +463,11 @@ impl TranscriptView {
         if count == 0 {
             return;
         }
-        find.results.selected = if previous {
-            (find.results.selected + count - 1) % count
+        let results = Rc::make_mut(&mut find.results);
+        results.selected = if previous {
+            (results.selected + count - 1) % count
         } else {
-            (find.results.selected + 1) % count
+            (results.selected + 1) % count
         };
         self.apply_find_highlights(cx);
         self.reveal_find_match(cx);
@@ -617,6 +661,28 @@ impl FindResults {
     }
 }
 
+/// The query's lower-cased words. Markdown rendering drops markup characters but keeps words, so a
+/// segment missing any of them cannot match.
+fn query_words(query: &str) -> Vec<String> {
+    query
+        .chars()
+        .flat_map(char::to_lowercase)
+        .collect::<String>()
+        .split(|character: char| !character.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+fn may_hold(text: &str, words: &[String], query: &str) -> bool {
+    let folded: String = text.chars().flat_map(char::to_lowercase).collect();
+    if words.is_empty() {
+        let query: String = query.trim().chars().flat_map(char::to_lowercase).collect();
+        return folded.contains(&query);
+    }
+    words.iter().all(|word| folded.contains(word.as_str()))
+}
+
 fn find_ranges(text: &str, needle: &[char]) -> Vec<Range<usize>> {
     if needle.is_empty() {
         return Vec::new();
@@ -692,26 +758,28 @@ mod tests {
                 view.load_task = None;
                 view.error = None;
                 view.run = Some(run);
-                view.rows = (0..30)
-                    .map(|sequence| TranscriptRow {
-                        run,
-                        kind: TranscriptRowKind::Block(TranscriptMessageBlock {
-                            sequence,
-                            message: Message::new(
-                                MessageId::new(),
-                                Role::Assistant,
-                                vec![ContentBlock::Text {
-                                    text: if sequence == 0 {
-                                        body.clone()
-                                    } else {
-                                        format!("Message {sequence}")
-                                    },
-                                }],
-                            ),
-                            committed_at: None,
-                        }),
-                    })
-                    .collect();
+                view.edit_rows(|rows| {
+                    *rows = (0..30)
+                        .map(|sequence| TranscriptRow {
+                            run,
+                            kind: TranscriptRowKind::Block(TranscriptMessageBlock {
+                                sequence,
+                                message: Message::new(
+                                    MessageId::new(),
+                                    Role::Assistant,
+                                    vec![ContentBlock::Text {
+                                        text: if sequence == 0 {
+                                            body.clone()
+                                        } else {
+                                            format!("Message {sequence}")
+                                        },
+                                    }],
+                                ),
+                                committed_at: None,
+                            }),
+                        })
+                        .collect()
+                });
                 view.list.reset(view.rows.len());
                 view
             });
@@ -722,10 +790,8 @@ mod tests {
                     view.open_find(window, cx);
                     let find = view.find.as_ref().unwrap();
                     assert!(
-                        find.results
-                            .segments
-                            .values()
-                            .any(|segment| segment.is_parsing(cx))
+                        find.results.segments.is_empty(),
+                        "an empty query parses nothing"
                     );
                     let input = find.input.clone();
                     input.update(cx, |input, cx| {
@@ -735,6 +801,14 @@ mod tests {
                     assert!(view.find.as_ref().unwrap().results.matches.is_empty());
                 });
                 before
+            });
+            window.update(|_, cx| {
+                let results = &view.read(cx).find.as_ref().unwrap().results;
+                assert!(results.matches.is_empty());
+                // Only the long message holds the query, so only it gets a Markdown view.
+                let segments: Vec<_> = results.segments.values().collect();
+                assert_eq!(segments.len(), usize::from(expected_match));
+                assert!(segments.iter().all(|segment| segment.is_parsing(cx)));
             });
             if cancel {
                 window.update(|_, cx| {
@@ -806,22 +880,24 @@ mod tests {
             view.load_task = None;
             view.error = None;
             view.run = Some(run);
-            view.rows = vec![TranscriptRow {
-                run,
-                kind: TranscriptRowKind::Block(TranscriptMessageBlock {
-                    sequence: 1,
-                    message: Message::new(
-                        MessageId::new(),
-                        Role::Assistant,
-                        vec![ContentBlock::Text {
+            view.edit_rows(|rows| {
+                *rows = vec![TranscriptRow {
+                    run,
+                    kind: TranscriptRowKind::Block(TranscriptMessageBlock {
+                        sequence: 1,
+                        message: Message::new(
+                            MessageId::new(),
+                            Role::Assistant,
+                            vec![ContentBlock::Text {
                             text:
                                 "**Écho** [écho](https://example.com)\n```rust\nlet écho = 1;\n```"
                                     .into(),
                         }],
-                    ),
-                    committed_at: None,
-                }),
-            }];
+                        ),
+                        committed_at: None,
+                    }),
+                }]
+            });
             view.list.reset(view.rows.len());
             view
         });
@@ -908,23 +984,25 @@ mod tests {
             view.update(cx, |view, cx| {
                 assert_eq!(view.find.as_ref().unwrap().results.selected, 2);
                 let selected = view.find.as_ref().unwrap().results.matches[2].clone();
-                view.rows.insert(
-                    0,
-                    TranscriptRow {
-                        run,
-                        kind: TranscriptRowKind::Block(TranscriptMessageBlock {
-                            sequence: 0,
-                            message: Message::new(
-                                MessageId::new(),
-                                Role::User,
-                                vec![ContentBlock::Text {
-                                    text: "écho older".into(),
-                                }],
-                            ),
-                            committed_at: None,
-                        }),
-                    },
-                );
+                view.edit_rows(|rows| {
+                    rows.insert(
+                        0,
+                        TranscriptRow {
+                            run,
+                            kind: TranscriptRowKind::Block(TranscriptMessageBlock {
+                                sequence: 0,
+                                message: Message::new(
+                                    MessageId::new(),
+                                    Role::User,
+                                    vec![ContentBlock::Text {
+                                        text: "écho older".into(),
+                                    }],
+                                ),
+                                committed_at: None,
+                            }),
+                        },
+                    )
+                });
                 view.list.splice(0..0, 1);
                 view.rebuild_find(cx);
                 let results = &view.find.as_ref().unwrap().results;
