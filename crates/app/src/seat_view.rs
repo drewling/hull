@@ -125,8 +125,8 @@ pub(crate) enum SeatViewEvent {
     Back,
     /// The seat's Terminal opened; the app shell keeps the session while Hull runs.
     TerminalOpened(gpui::Entity<TerminalSession>),
-    /// Close terminal ended this seat session.
-    TerminalClosed(gpui::Entity<TerminalSession>),
+    /// Close terminal ended the seat's session.
+    TerminalClosed,
 }
 
 impl EventEmitter<SeatViewEvent> for SeatView {}
@@ -1017,6 +1017,9 @@ impl SeatView {
                 });
             }
             self.command_task = None;
+            // Only the shown view opens a Terminal, so the shell never gets a session for a
+            // view that already left.
+            self.terminal_task = None;
             self.command_registry = None;
             self.sync_command_error_toast(cx);
             self.provider_recovery_id = std::rc::Rc::new(());
