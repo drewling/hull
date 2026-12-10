@@ -104,6 +104,8 @@ async fn latest_revision_inner(
         .await
         .map_err(install_issue)?
         .into_iter()
+        // GitHub reports 0 and 0 for a modified file whose diff it did not compute.
+        .filter(|file| file.additions + file.deletions > 0)
         .filter_map(|file| {
             let relative = file.filename.strip_prefix(&prefix)?;
             Some((relative.to_owned(), (file.additions, file.deletions)))
