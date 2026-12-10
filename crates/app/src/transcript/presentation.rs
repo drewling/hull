@@ -446,7 +446,7 @@ impl TranscriptView {
                                 expanded_tool_calls: &expanded_tool_calls,
                                 tool_pairs: &tool_pairs,
                                 assistant_name: &assistant_name,
-                                find: find_results.as_ref(),
+                                find: find_results.as_deref(),
                                 window,
                             };
                             let rendered = rows.get(index).map_or_else(

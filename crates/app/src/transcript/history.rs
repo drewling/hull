@@ -2,6 +2,11 @@ mod fragments;
 
 use super::*;
 
+/// Rows the view may hold before it drops runs away from the reading position.
+pub(super) const MAX_LOADED_ROWS: usize = 200;
+/// Runs with a row this close to the top visible row stay loaded.
+const NEARBY_ROWS: usize = 50;
+
 impl TranscriptView {
     pub(super) fn load_history(&mut self, cx: &mut Context<Self>) {
         if !self.history_lookup_allowed
@@ -196,16 +201,99 @@ impl TranscriptView {
         self.recalculate_loaded_run_count();
     }
 
+    /// Older history continues past the oldest loaded run; runs dropped between it and the newest
+    /// load again when scrolled back to.
     pub(super) fn recalculate_loaded_run_count(&mut self) {
         self.next_older_run_index = self
-            .run_descriptors
+            .loaded_runs
             .iter()
-            .take_while(|descriptor| {
-                self.loaded_runs
-                    .iter()
-                    .any(|loaded| loaded.metadata.run == descriptor.run)
+            .map(|loaded| loaded.descriptor_index)
+            .filter(|index| *index < self.run_descriptors.len())
+            .max()
+            .map_or(0, |index| index + 1);
+    }
+
+    /// Keeps the loaded rows near the reading position. Past `MAX_LOADED_ROWS`, runs with no row
+    /// near the top visible row are dropped, farthest first; the newest run, the active run and
+    /// `keep` stay. Then the run missing beside a nearby gap loads from the saved transcript, so
+    /// the conversation reads in order.
+    pub(super) fn settle_working_set(&mut self, keep: Option<RunId>, cx: &mut Context<Self>) {
+        if self.history_load_state != TranscriptHistoryLoadState::Loaded
+            || self.scroll_motion.is_active()
+            || self
+                .loaded_runs
+                .iter()
+                .any(|loaded| loaded.page_load_state.is_loading())
+        {
+            return;
+        }
+        if self.rows.len() > MAX_LOADED_ROWS {
+            let top = self.list.logical_scroll_top().item_ix;
+            let near = top.saturating_sub(NEARBY_ROWS)..top.saturating_add(NEARBY_ROWS);
+            let mut far: Vec<_> = self
+                .loaded_runs
+                .iter()
+                .filter(|loaded| {
+                    let run = Some(loaded.metadata.run);
+                    loaded.descriptor_index != 0 && run != self.run && run != keep
+                })
+                .filter_map(|loaded| {
+                    let run = loaded.metadata.run;
+                    let start = self.rows.iter().position(|row| row.run == run)?;
+                    let end = self.rows.iter().rposition(|row| row.run == run)? + 1;
+                    let distance = if end <= near.start {
+                        near.start - end
+                    } else if start >= near.end {
+                        start - near.end
+                    } else {
+                        return None;
+                    };
+                    Some((distance, run))
+                })
+                .collect();
+            far.sort_by_key(|(distance, _)| std::cmp::Reverse(*distance));
+            let mut dropped = false;
+            for (_, run) in far {
+                if self.rows.len() <= MAX_LOADED_ROWS {
+                    break;
+                }
+                self.unload_run(run);
+                dropped = true;
+            }
+            if dropped {
+                self.rebuild_find(cx);
+                cx.notify();
+            }
+        }
+        if self.find.as_ref().is_some_and(|find| find.jump.is_some()) {
+            return;
+        }
+        // Dropping shifts the rows above the reading position, so read it again.
+        let top = self.list.logical_scroll_top().item_ix;
+        let missing = self.loaded_runs.windows(2).find_map(|pair| {
+            let [newer, older] = pair else {
+                return None;
+            };
+            if older.descriptor_index >= self.run_descriptors.len()
+                || older.descriptor_index <= newer.descriptor_index + 1
+            {
+                return None;
+            }
+            // The newer run's rows start where the older run's end.
+            let boundary = self.row_end_for_run(older.metadata.run);
+            (boundary.abs_diff(top) <= NEARBY_ROWS).then(|| {
+                if top < boundary {
+                    older.descriptor_index - 1
+                } else {
+                    newer.descriptor_index + 1
+                }
             })
-            .count();
+        });
+        if let Some(metadata) = missing.and_then(|index| self.run_descriptors.get(index).cloned()) {
+            let run = metadata.run;
+            self.insert_loaded_run(metadata, 0, cx);
+            self.load_run_page(run, None, cx);
+        }
     }
 
     pub(super) fn insert_loaded_run(
@@ -395,6 +483,14 @@ impl TranscriptView {
     }
 
     pub(super) fn remove_run(&mut self, run: RunId) {
+        self.unload_run(run);
+        self.expanded_message_details.retain(|key| key.run() != run);
+        self.expanded_tool_calls
+            .retain(|(key, _), _| key.run() != run);
+    }
+
+    /// Drops a run's rows; what the user opened in it stays open when it loads again.
+    fn unload_run(&mut self, run: RunId) {
         let start = self.rows.iter().position(|row| row.run == run);
         let old_count = self.rows.iter().filter(|row| row.run == run).count();
         if let Some(start) = start {
@@ -403,9 +499,6 @@ impl TranscriptView {
         }
         self.loaded_runs.retain(|loaded| loaded.metadata.run != run);
         Rc::make_mut(&mut self.code_scroll_controls).retain(|target, _| target.run() != run);
-        self.expanded_message_details.retain(|key| key.run() != run);
-        self.expanded_tool_calls
-            .retain(|(key, _), _| key.run() != run);
         self.recalculate_loaded_run_count();
     }
 
@@ -479,7 +572,7 @@ impl TranscriptView {
         self.drop_armed_provisional();
     }
 
-    fn load_run_page(
+    pub(super) fn load_run_page(
         &mut self,
         run: RunId,
         cursor: Option<TranscriptCursor>,
@@ -545,6 +638,9 @@ impl TranscriptView {
                 this.restore_older_retry();
                 this.sync_error_toast(cx);
                 this.rebuild_find(cx);
+                if this.error.is_none() {
+                    this.settle_working_set(Some(run), cx);
+                }
                 cx.notify();
             })
             .ok();

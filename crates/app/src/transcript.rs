@@ -591,6 +591,9 @@ impl TranscriptView {
                     if view.list.logical_scroll_top().item_ix == 0 {
                         view.request_older_run(cx);
                     }
+                    if view.error.is_none() {
+                        view.settle_working_set(None, cx);
+                    }
                     let viewport = view.navigator_viewport();
                     if viewport != view.navigator.viewport {
                         view.navigator.viewport = viewport;
