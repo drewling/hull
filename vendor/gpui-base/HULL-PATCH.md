@@ -15,3 +15,8 @@ Each listener is now installed only while its command can act:
 
 Keystrokes redraw a dirty window before dispatch, so shortcuts see the same state as the menu.
 Drop this patch when upstream offers an equivalent.
+
+A resize handle's band blocks mouse input to what lies behind it except scrolling
+(`src/resizable/resize_handle.rs`: `block_mouse_except_scroll` instead of `occlude`), so a divider
+inside a scrolling region, such as Hull's tiled team chats, does not stop the region scrolling
+when the pointer rests on it.
