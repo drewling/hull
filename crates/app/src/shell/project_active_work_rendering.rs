@@ -2,8 +2,11 @@ use super::project_home_rendering::{
     project_home_active_work_error, project_home_raised_group, project_home_section,
 };
 use super::{
-    AppDestination, AppShell, BODY_SIZE, META_SIZE, ProjectHomeModel, ProjectHomeSection, spacing,
+    AppDestination, AppShell, BODY_SIZE, META_SIZE, ProjectHomeModel, ProjectHomeRow,
+    ProjectHomeSection, spacing,
 };
+
+const PROJECT_HOME_MISSION_ROW_HEIGHT: f32 = 48.0;
 use crate::components::empty_state_note;
 use crate::hull_row::HullRow;
 use crate::theme::ActiveHullTheme as _;
@@ -11,56 +14,59 @@ use gpui::prelude::FluentBuilder;
 use gpui::{
     InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px,
 };
-use gpui_component::{ElementExt as _, Icon, IconName, h_flex, tooltip::Tooltip};
+use gpui_component::{ElementExt as _, h_flex, tooltip::Tooltip};
 
 pub(super) fn project_home_active_work(
     model: &ProjectHomeModel,
     shell: &gpui::WeakEntity<AppShell>,
-    scroll: &gpui::ScrollHandle,
-    window: &mut gpui::Window,
-    cx: &mut gpui::App,
-) -> gpui::AnyElement {
+    cx: &gpui::App,
+) -> Option<gpui::AnyElement> {
     match &model.active_work {
-        ProjectHomeSection::Loading => super::widgets::loading_active_work(cx).into_any_element(),
-        ProjectHomeSection::Failed(_) => project_home_active_work_error(
-            model.selection,
-            model.active_work_read,
-            AppDestination::ProjectHome,
-            shell,
-            cx,
-        )
-        .into_any_element(),
-        ProjectHomeSection::Ready(snapshot) => {
-            let missions = mission_rows(model, shell, scroll, window, cx);
-            let content = if snapshot.items.is_empty() && missions.is_none() {
-                empty_state_note("Nothing running here yet", cx).into_any_element()
-            } else {
-                div()
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .gap(px(spacing::XS))
-                    .when(!snapshot.items.is_empty(), |content| {
-                        content.child(project_home_active_work_rows(snapshot, model, shell, cx))
-                    })
-                    .when_some(missions, ParentElement::child)
-                    .into_any_element()
-            };
-            project_home_section(
-                format!("Active work · {}", snapshot.items.len()),
-                content,
+        ProjectHomeSection::Loading => {
+            Some(super::widgets::loading_active_work(cx).into_any_element())
+        }
+        ProjectHomeSection::Failed(_) => Some(
+            project_home_active_work_error(
+                model.selection,
+                model.active_work_read,
+                AppDestination::ProjectHome,
+                shell,
                 cx,
             )
-            .into_any_element()
+            .into_any_element(),
+        ),
+        // An idle project with missions shows no Active work heading at all.
+        ProjectHomeSection::Ready(snapshot) if snapshot.items.is_empty() => {
+            let has_missions = matches!(
+                &model.mission_tree,
+                ProjectHomeSection::Ready(tree) if !tree.missions.is_empty()
+            );
+            (!has_missions).then(|| {
+                project_home_section(
+                    "Active work",
+                    empty_state_note("Nothing running here yet", cx),
+                    cx,
+                )
+                .into_any_element()
+            })
         }
+        ProjectHomeSection::Ready(snapshot) => Some(
+            project_home_section(
+                "Active work",
+                project_home_active_work_rows(snapshot, model, shell, cx),
+                cx,
+            )
+            .into_any_element(),
+        ),
     }
 }
 
-/// One row per mission, so a mission opens its scope view without a sidebar tree.
-fn mission_rows(
+/// One row per mission; the name is the link and the whole row opens the mission's scope view.
+pub(super) fn project_home_missions(
     model: &ProjectHomeModel,
     shell: &gpui::WeakEntity<AppShell>,
     scroll: &gpui::ScrollHandle,
+    row_focus: &std::collections::HashMap<ProjectHomeRow, gpui::FocusHandle>,
     window: &mut gpui::Window,
     cx: &mut gpui::App,
 ) -> Option<gpui::AnyElement> {
@@ -73,18 +79,11 @@ fn mission_rows(
     }
     let mut list = div().w_full().flex().flex_col();
     let selection = model.selection;
-    for mission in &tree.missions {
+    for (index, mission) in tree.missions.iter().enumerate() {
         let scope = hull_core::Scope::new(model.project, Some(mission.id), None).ok()?;
         let weak = shell.clone();
         let waiting = mission.needs_you_count;
-        let focus = window
-            .use_keyed_state(
-                format!("project-home-mission-focus-{}", mission.id),
-                cx,
-                |_, cx| cx.focus_handle().tab_stop(true),
-            )
-            .read(cx)
-            .clone();
+        let focus = row_focus.get(&ProjectHomeRow::Mission(mission.id))?.clone();
         let was_focused = window
             .use_keyed_state(
                 format!("project-home-mission-reveal-{}", mission.id),
@@ -93,9 +92,15 @@ fn mission_rows(
             )
             .read(cx)
             .clone();
+        let label = if waiting == 0 {
+            mission.name.clone()
+        } else {
+            format!("{}, {waiting} waiting on you", mission.name)
+        };
         list = list.child(
             div()
                 .w_full()
+                .when(index > 0, |row| row.border_t_1().border_color(theme.border))
                 .on_prepaint(crate::components::reveal_focused(
                     scroll.clone(),
                     focus.clone(),
@@ -104,44 +109,32 @@ fn mission_rows(
                 .child(
                     HullRow::new(format!("project-home-mission-{}", mission.id))
                         .track_focus(&focus)
-                        .accessibility_label(format!("Mission: {}", mission.name))
+                        .accessibility_label(label)
                         .hover_background(theme.hover)
                         .w_full()
-                        .min_h(px(crate::theme::CONTROL_HEIGHT + spacing::XS))
+                        .h(px(PROJECT_HOME_MISSION_ROW_HEIGHT))
                         .items_center()
                         .justify_between()
                         .gap(px(spacing::SM))
                         .px(px(spacing::MD))
-                        .py(px(spacing::XS))
                         .cursor_pointer()
+                        .text_size(px(BODY_SIZE))
                         .child(
                             div()
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(px(BODY_SIZE))
-                                .child(format!("Mission: {}", mission.name)),
+                                .text_color(theme.accent)
+                                .child(mission.name.clone()),
                         )
-                        .child(
-                            h_flex()
-                                .min_w_0()
-                                .items_center()
-                                .gap(px(spacing::XS))
-                                .text_color(theme.text_muted)
-                                .child(div().min_w_0().text_size(px(META_SIZE)).child(
-                                    if waiting == 0 {
-                                        "Open".to_owned()
-                                    } else {
-                                        format!("{waiting} waiting on you")
-                                    },
-                                ))
-                                .child(
-                                    div().flex_none().child(
-                                        Icon::new(IconName::ChevronRight)
-                                            .size(px(crate::theme::INLINE_ICON_SIZE)),
-                                    ),
-                                ),
-                        )
+                        .when(waiting > 0, |row| {
+                            row.child(
+                                div()
+                                    .flex_none()
+                                    .text_color(theme.text)
+                                    .child(format!("{waiting} waiting on you")),
+                            )
+                        })
                         .on_click(move |_, _, cx| {
                             // The view or window may already be closed.
                             weak.update(cx, |shell, cx| {
@@ -159,7 +152,10 @@ fn mission_rows(
                 ),
         );
     }
-    Some(list.into_any_element())
+    Some(
+        project_home_section("Missions", project_home_raised_group(list, cx), cx)
+            .into_any_element(),
+    )
 }
 
 fn project_home_active_work_rows(

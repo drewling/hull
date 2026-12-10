@@ -229,6 +229,8 @@ pub struct AppShell {
     no_project_open_folder_focus: FocusHandle,
     no_project_open_folder_focus_pending: bool,
     project_home_title_focus: FocusHandle,
+    /// J/K stops on Project Home; key handlers focus them outside render.
+    project_home_row_focus: std::collections::HashMap<ProjectHomeRow, FocusHandle>,
     project_home_scroll: gpui::ScrollHandle,
     overlay_focus_handle: FocusHandle,
     rail_index: usize,
@@ -578,6 +580,7 @@ impl AppShell {
             no_project_open_folder_focus,
             no_project_open_folder_focus_pending,
             project_home_title_focus,
+            project_home_row_focus: std::collections::HashMap::new(),
             project_home_scroll: gpui::ScrollHandle::new(),
             overlay_focus_handle,
             rail_index: 0,

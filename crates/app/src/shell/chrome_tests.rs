@@ -310,7 +310,10 @@ fn mount_seat_project(
 #[gpui::test]
 async fn project_mission_and_slice_rows_open_with_keyboard(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
-    test_cx.update(crate::theme::init_test_app);
+    test_cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_global(KeymapState::default());
+    });
     let root = tempfile::tempdir().unwrap();
     let executor = tokio::runtime::Runtime::new().unwrap();
     let (_runtime, data, seat) = seat_fixture(root.path(), &executor);
@@ -350,11 +353,20 @@ async fn project_mission_and_slice_rows_open_with_keyboard(test_cx: &mut gpui::T
             );
             home.mission_tree = crate::project_home::ProjectHomeSection::Ready(tree.clone());
             shell.set_destination(AppDestination::ProjectHome, cx);
-            shell.focus_handle.focus(window, cx);
+            shell.main_content_focus.focus(window, cx);
         });
         window.draw(cx).clear(cx);
     });
-    assert!(focus_visible_label(window, "Mission: Release").await);
+    window.simulate_keystrokes("j");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Release, 1 waiting on you")
+                    && item.focused() == Some(true))
+        );
+    });
     window.simulate_keystrokes("enter");
     window.update(|_, cx| {
         shell.update(cx, |shell, cx| {
