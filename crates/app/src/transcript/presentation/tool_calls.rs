@@ -888,8 +888,7 @@ fn sanitize_tool_output(text: &str) -> String {
         .collect::<Vec<_>>()
         .join("\n");
     let redacted = redact_embedded_urls(&clean);
-    let redacted = super::credential_redaction::redact_tool_text(&redacted);
-    redacted
+    super::credential_redaction::redact_tool_text(&redacted)
 }
 
 pub(in crate::transcript) fn decode_provider_tool_name(name: &str) -> Option<String> {
