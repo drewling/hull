@@ -113,24 +113,9 @@ impl AppShell {
                             shell
                                 .seat_terminals
                                 .insert(target, (session.clone(), exited));
-                            // A view still drawn while it leaves can finish opening after the
-                            // seat's new view was built; show the session there too.
-                            if let Some(current) = shell.seat_view.clone().filter(|current| {
-                                current != view && current.read(cx).target() == target
-                            }) {
-                                current.update(cx, |current, cx| {
-                                    current.restore_terminal(session.clone(), window, cx);
-                                });
-                            }
                         }
-                        crate::seat_view::SeatViewEvent::TerminalClosed(session) => {
-                            if shell
-                                .seat_terminals
-                                .get(&target)
-                                .is_some_and(|(kept, _)| kept == session)
-                            {
-                                shell.seat_terminals.remove(&target);
-                            }
+                        crate::seat_view::SeatViewEvent::TerminalClosed => {
+                            shell.seat_terminals.remove(&target);
                         }
                         _ if shell.seat_view.as_ref() != Some(view) => {}
                         crate::seat_view::SeatViewEvent::FileBrowserVisibilityChanged => {

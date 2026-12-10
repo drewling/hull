@@ -126,7 +126,7 @@ pub(crate) enum SeatViewEvent {
     /// The seat's Terminal opened; the app shell keeps the session while Hull runs.
     TerminalOpened(gpui::Entity<TerminalSession>),
     /// Close terminal ended this seat session.
-    TerminalClosed(gpui::Entity<TerminalSession>),
+    TerminalClosed,
 }
 
 impl EventEmitter<SeatViewEvent> for SeatView {}
@@ -985,6 +985,9 @@ impl SeatView {
             self.restore_effort_retry_toast(cx);
             self.update_command_suggestions(cx);
         } else {
+            // An inactive view never finishes opening a terminal, so the shell only hears from
+            // the seat's current view.
+            self.terminal_task = None;
             if let Some(picker) = self.model_picker.clone() {
                 let view = cx.weak_entity();
                 let window = self.window_handle;
