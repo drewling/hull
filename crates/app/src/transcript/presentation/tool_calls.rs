@@ -370,7 +370,7 @@ pub(in crate::transcript) fn tool_result_details_text(result: Option<&ToolResult
                     if parts.is_empty() {
                         "Completed without output".to_owned()
                     } else {
-                        parts.join("\n")
+                        shell_output_text(parts.join("\n"))
                     }
                 }
             }
@@ -386,6 +386,29 @@ pub(in crate::transcript) fn tool_result_details_text(result: Option<&ToolResult
         }
     };
     clean_tool_output(&details)
+}
+
+/// A shell result reaches the model as a JSON envelope; show the command's own output, with the
+/// exit status first when it did not complete cleanly.
+fn shell_output_text(text: String) -> String {
+    let Ok(serde_json::Value::Object(envelope)) = serde_json::from_str(text.trim()) else {
+        return text;
+    };
+    let (Some(output), Some(status), true) = (
+        envelope.get("output").and_then(serde_json::Value::as_str),
+        envelope.get("status").and_then(serde_json::Value::as_str),
+        envelope.contains_key("task_id"),
+    ) else {
+        return text;
+    };
+    match envelope
+        .get("exit_code")
+        .and_then(serde_json::Value::as_i64)
+    {
+        Some(0) if status == "completed" => output.to_owned(),
+        Some(code) => format!("Exit code {code}\n{output}"),
+        None => format!("Status {status}\n{output}"),
+    }
 }
 
 fn clean_tool_output(text: &str) -> String {
@@ -533,6 +556,17 @@ fn count_line(items: Option<&Vec<serde_json::Value>>, noun: &str, partial: bool)
     })
 }
 
+fn mcp_servers_title(arguments: &serde_json::Value) -> Option<&'static str> {
+    Some(match arguments.get("action")?.as_str()? {
+        "list" => "Listed MCP servers",
+        "add" => "Added MCP server",
+        "set_enabled" if arguments.get("enabled")?.as_bool()? => "Enabled MCP server",
+        "set_enabled" => "Disabled MCP server",
+        "remove" => "Removed MCP server",
+        _ => return None,
+    })
+}
+
 fn run_state_line(state: &str) -> String {
     match state {
         "running" => "Still running".to_owned(),
@@ -587,6 +621,7 @@ fn team_tool_summary(
                 .and_then(serde_json::Value::as_str)
                 .map(run_state_line),
         ),
+        "mcp_servers" => (mcp_servers_title(arguments)?.to_owned(), None),
         "project.ask_user" => ("Asked you a question".to_owned(), None),
         "project.set_working_directory" => ("Set working folder".to_owned(), None),
         "project.complete_work" => ("Marked work complete".to_owned(), None),
@@ -680,6 +715,9 @@ pub(in crate::transcript) fn tool_name_display(name: &str) -> (String, Option<St
         .split(['_', '-'])
         .filter(|word| !word.is_empty())
         .map(|word| {
+            if matches!(word, "mcp" | "url" | "id" | "api") {
+                return word.to_uppercase();
+            }
             let mut chars = word.chars();
             chars.next().map_or_else(String::new, |first| {
                 first.to_uppercase().collect::<String>() + chars.as_str()

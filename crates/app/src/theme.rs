@@ -498,6 +498,7 @@ pub(crate) fn init_test_app(cx: &mut gpui::App) {
     cx.bind_keys(crate::seat_view::file_divider_bindings());
     cx.bind_keys(crate::seat_view::terminal_bindings());
     cx.bind_keys(crate::seat_view::file_tree_bindings());
+    cx.bind_keys(crate::seat_view::pdf_viewer_bindings());
     cx.bind_keys(crate::components::error_row_bindings());
     Theme::set_active(WindowAppearance::Light, false, cx);
 }

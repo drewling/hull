@@ -210,6 +210,7 @@ impl SeatView {
                             tree.row_focus.insert(root.clone(), cx.focus_handle());
                             tree.insert_entries(root.clone(), entries, cx);
                             tree.root = root.clone();
+                            this.project_root = Some(root.clone());
                             if let Some(viewer) = &mut this.file_viewer
                                 && matches!(viewer.content, FileContent::Browse)
                             {

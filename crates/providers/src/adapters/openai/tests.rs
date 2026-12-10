@@ -388,6 +388,39 @@ fn user_file_keeps_name_and_bytes_in_responses_input() {
 }
 
 #[test]
+fn user_files_declare_their_real_media_type_in_responses_input() {
+    for (bytes, stored, sent) in [
+        (&b"plain notes"[..], "text/plain", "text/plain"),
+        (
+            &b"%PDF-bytes"[..],
+            "application/octet-stream",
+            "application/pdf",
+        ),
+    ] {
+        let artifact = hull_core::ArtifactRef {
+            path: hull_core::ProjectRelativePath::new("attachments/test").unwrap(),
+            content_hash: ContentHash::sha256(bytes),
+            media_type: Some(stored.into()),
+        };
+        let message = Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::File {
+                artifact: artifact.clone(),
+                name: "file".into(),
+            }],
+        );
+        let request = request("http://127.0.0.1:1".into(), "openai", vec![message])
+            .with_images(vec![(artifact, bytes.to_vec())]);
+        let body = super::request_body(&request, false).unwrap();
+        let data = body["input"][0]["content"][0]["file_data"]
+            .as_str()
+            .unwrap();
+        assert!(data.starts_with(&format!("data:{sent};base64,")));
+    }
+}
+
+#[test]
 fn tool_result_reuses_the_native_provider_call_id() {
     let internal_id = ToolCallId::new();
     let native_id = ProviderCallId::new("call_native_123").expect("valid provider call ID");

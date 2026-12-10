@@ -1,11 +1,11 @@
 use std::{path::PathBuf, sync::Arc};
 
 use gpui::{
-    Context, Entity, Image, ImageFormat, IntoElement, Styled, StyledImage, Window, div, img,
-    prelude::*, px,
+    Context, Entity, Image, ImageFormat, IntoElement, RenderImage, Styled, StyledImage, Window,
+    div, img, prelude::*, px,
 };
 use gpui_component::{
-    Icon, Selectable as _,
+    Disableable as _, Icon, Selectable as _,
     button::Button,
     input::{Editor, EditorState},
     tooltip::Tooltip,
@@ -21,6 +21,7 @@ use gpui_kit::{
 
 use super::{SeatView, file_resize::FileDivider};
 
+mod pdf;
 #[cfg(test)]
 mod tests;
 use crate::theme::{
@@ -37,6 +38,18 @@ const FILE_VIEWER_MARKDOWN_LINE_HEIGHT: f32 = 22.0;
 const FILE_VIEWER_MARKDOWN_MAX_WIDTH: f32 = 560.0;
 const FILE_VIEWER_STATUS_ICON_SIZE: f32 = 24.0;
 const FILE_VIEWER_STATUS_LINE_HEIGHT: f32 = 17.0;
+const PDF_PAGER_HEIGHT: f32 = 48.0;
+
+gpui::actions!(hull_pdf_viewer, [PreviousPdfPage, NextPdfPage]);
+
+pub(crate) fn pdf_viewer_bindings() -> [gpui::KeyBinding; 4] {
+    [
+        gpui::KeyBinding::new("left", PreviousPdfPage, Some("PdfViewer")),
+        gpui::KeyBinding::new("pageup", PreviousPdfPage, Some("PdfViewer")),
+        gpui::KeyBinding::new("right", NextPdfPage, Some("PdfViewer")),
+        gpui::KeyBinding::new("pagedown", NextPdfPage, Some("PdfViewer")),
+    ]
+}
 
 pub(super) enum FileContent {
     Browse,
@@ -44,9 +57,18 @@ pub(super) enum FileContent {
     Markdown(String),
     Source(Entity<EditorState>),
     Image(Arc<Image>),
+    Pdf(PdfPages),
     Unsupported,
     Error(Arc<()>),
     ResolutionError(Arc<()>),
+}
+
+pub(super) struct PdfPages {
+    bytes: Arc<[u8]>,
+    /// The 1-based page shown, or being rendered to replace `image`.
+    page: usize,
+    count: usize,
+    image: Arc<RenderImage>,
 }
 
 pub(super) struct FileViewer {
@@ -69,11 +91,17 @@ impl SeatView {
             let result = data
                 .resolve_user_file_path(target.project, path.clone())
                 .await;
+            // A file outside a project, as in Hull chat, keeps its full folder path.
+            let root = data
+                .resolve_user_file_path(target.project, PathBuf::new())
+                .await
+                .ok();
             // The seat or window can close while the project root is loading.
             this.update_in(cx, |this, window, cx| {
                 if this.target != target {
                     return;
                 }
+                this.project_root = root;
                 if this.file_viewer.is_none() && this.file_viewer_focus.is_none() {
                     this.file_viewer_focus = focus;
                 }
@@ -110,6 +138,22 @@ impl SeatView {
         self.focus_file_preview(window, cx);
         self.file_viewer_task = Some(cx.spawn_in(window, async move |this, cx| {
             let result = data.read_user_confirmed_file(path.clone()).await;
+            let pdf = match &result {
+                Ok(bytes) if is_pdf(&path) => {
+                    let bytes: Arc<[u8]> = bytes.as_slice().into();
+                    let render = bytes.clone();
+                    let page = cx
+                        .background_spawn(async move { pdf::render_page(&render, 1) })
+                        .await;
+                    Some(page.map(|page| PdfPages {
+                        bytes,
+                        page: 1,
+                        count: page.count,
+                        image: page.image,
+                    }))
+                }
+                _ => None,
+            };
             // The seat or window may close before the read finishes.
             this.update_in(cx, |this, window, cx| {
                 if this.target == target
@@ -117,9 +161,10 @@ impl SeatView {
                         viewer.path == path && matches!(viewer.content, FileContent::Loading)
                     })
                 {
-                    let content = match result {
-                        Ok(bytes) => file_content(&path, bytes, window, cx),
-                        Err(_) => FileContent::Error(Arc::new(())),
+                    let content = match (result, pdf) {
+                        (_, Some(Some(pages))) => FileContent::Pdf(pages),
+                        (Ok(bytes), None) => file_content(&path, bytes, window, cx),
+                        _ => FileContent::Error(Arc::new(())),
                     };
                     if let Some(viewer) = &mut this.file_viewer {
                         viewer.content = content;
@@ -175,6 +220,161 @@ impl SeatView {
         cx.notify();
     }
 
+    /// Moves the open PDF `step` pages, keeping the current page drawn until the next one renders.
+    fn turn_pdf_page(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(FileViewer {
+            path,
+            content: FileContent::Pdf(pages),
+        }) = &mut self.file_viewer
+        else {
+            return;
+        };
+        let Some(page) = pages
+            .page
+            .checked_add_signed(step)
+            .filter(|page| (1..=pages.count).contains(page))
+        else {
+            return;
+        };
+        pages.page = page;
+        let (path, bytes) = (path.clone(), pages.bytes.clone());
+        let target = self.target;
+        self.file_viewer_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let render = bytes.clone();
+            let rendered = cx
+                .background_spawn(async move { pdf::render_page(&render, page) })
+                .await;
+            // The seat or window may close before the page renders.
+            this.update(cx, |this, cx| {
+                let Some(viewer) = this.file_viewer.as_mut().filter(|viewer| {
+                    this.target == target
+                        && viewer.path == path
+                        && matches!(&viewer.content, FileContent::Pdf(pages)
+                            if Arc::ptr_eq(&pages.bytes, &bytes) && pages.page == page)
+                }) else {
+                    return;
+                };
+                match (&mut viewer.content, rendered) {
+                    (FileContent::Pdf(pages), Some(rendered)) => pages.image = rendered.image,
+                    (content, _) => *content = FileContent::Error(Arc::new(())),
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
+    fn render_pdf_pager(&self, pages: &PdfPages, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.hull_theme();
+        let position = format!("Page {} of {}", pages.page, pages.count);
+        let target = self.target;
+        let path = self.file_viewer.as_ref().map(|viewer| viewer.path.clone());
+        let page_button =
+            |id: &'static str, label: &'static str, icon, enabled: bool, step: isize| {
+                crate::components::action_button(
+                    id,
+                    crate::components::ActionVariant::Icon,
+                    crate::components::ActionSize::Small,
+                )
+                .accessibility_label(label)
+                .child(Icon::new(icon).size(px(INLINE_ICON_SIZE)))
+                .tooltip(label)
+                .disabled(!enabled)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if this.active && this.target == target {
+                        this.turn_pdf_page(step, window, cx);
+                    }
+                }))
+            };
+        div()
+            .id("pdf-pager")
+            .h(px(PDF_PAGER_HEIGHT))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_between()
+            .px(px(spacing::SM))
+            .bg(theme.bg)
+            .border_t_1()
+            .border_color(theme.border)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(spacing::XXS))
+                    .child(page_button(
+                        "previous-pdf-page",
+                        "Previous page",
+                        IconName::ChevronLeft,
+                        pages.page > 1,
+                        -1,
+                    ))
+                    .child(
+                        div()
+                            .id("pdf-page-position")
+                            .role(gpui::Role::Status)
+                            .aria_label(position.clone())
+                            .text_size(px(META_SIZE))
+                            .text_color(theme.text_muted)
+                            .child(position),
+                    )
+                    .child(page_button(
+                        "next-pdf-page",
+                        "Next page",
+                        IconName::ChevronRight,
+                        pages.page < pages.count,
+                        1,
+                    )),
+            )
+            .child(
+                crate::components::action_button(
+                    "open-pdf-system",
+                    crate::components::ActionVariant::Default,
+                    crate::components::ActionSize::Small,
+                )
+                .label("Open in default app")
+                .text_size(px(BODY_SIZE))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if let Some(path) = path.clone().filter(|path| {
+                        this.active
+                            && this.target == target
+                            && this
+                                .file_viewer
+                                .as_ref()
+                                .is_some_and(|viewer| &viewer.path == path)
+                    }) {
+                        crate::transcript::links::open_external_file(path, window, cx);
+                    }
+                })),
+            )
+    }
+
+    /// The muted line under the viewer title: the file's folder within the project, the project
+    /// name for a file at its root, or the full folder outside a project.
+    fn file_viewer_subtitle(&self, viewer: &FileViewer) -> String {
+        if matches!(viewer.content, FileContent::Browse) {
+            return "Project files".to_owned();
+        }
+        viewer.path.parent().map_or_else(String::new, |parent| {
+            let folder = match self
+                .project_root
+                .as_deref()
+                .and_then(|root| parent.strip_prefix(root).ok())
+            {
+                Some(relative) if relative.as_os_str().is_empty() => {
+                    self.project_seat.as_ref().map_or_else(
+                        || parent.file_name().unwrap_or_default().to_string_lossy(),
+                        |(project, _)| project.project_name().into(),
+                    )
+                }
+                Some(relative) => relative.to_string_lossy(),
+                None => parent.to_string_lossy(),
+            };
+            crate::transcript::without_control_and_bidi(&folder)
+        })
+    }
+
     pub(super) fn render_file_viewer(
         &self,
         narrow: bool,
@@ -196,13 +396,7 @@ impl SeatView {
             || label.clone(),
             |name| crate::transcript::without_control_and_bidi(&name.to_string_lossy()),
         );
-        let subtitle = if matches!(viewer.content, FileContent::Browse) {
-            "Project files".to_owned()
-        } else {
-            path.parent().map_or_else(String::new, |parent| {
-                crate::transcript::without_control_and_bidi(&parent.to_string_lossy())
-            })
-        };
+        let subtitle = self.file_viewer_subtitle(viewer);
         div()
             .id("file-viewer")
             .track_focus(&self.file_panel_focus)
@@ -217,6 +411,16 @@ impl SeatView {
                     .flex_shrink_0()
             })
             .bg(theme.bg)
+            .when(matches!(viewer.content, FileContent::Pdf(_)), |panel| {
+                panel
+                    .key_context("PdfViewer")
+                    .on_action(cx.listener(|this, _: &PreviousPdfPage, window, cx| {
+                        this.turn_pdf_page(-1, window, cx);
+                    }))
+                    .on_action(cx.listener(|this, _: &NextPdfPage, window, cx| {
+                        this.turn_pdf_page(1, window, cx);
+                    }))
+            })
             .child(
                 div()
                     .h(px(FILE_VIEWER_HEADER_HEIGHT))
@@ -394,6 +598,13 @@ impl SeatView {
                     .when(tree_visible, |body| {
                         body.child(self.file_resize_handle(FileDivider::Tree, window, cx))
                     }),
+            )
+            .when_some(
+                match &viewer.content {
+                    FileContent::Pdf(pages) => Some(self.render_pdf_pager(pages, cx)),
+                    _ => None,
+                },
+                ParentElement::child,
             )
             .into_any_element()
     }
@@ -609,6 +820,25 @@ impl SeatView {
                     )
                     .into_any_element()
             }
+            FileContent::Pdf(pages) => {
+                let size = pages.image.size(0);
+                // `img` takes its pixel height when only the width is relative, so the wrapper
+                // holds the page's shape and the image fills it.
+                #[expect(
+                    clippy::cast_precision_loss,
+                    reason = "Rendered sides are capped at a few thousand pixels."
+                )]
+                let ratio = size.width.0 as f32 / size.height.0 as f32;
+                div()
+                    .id("pdf-page")
+                    .debug_selector(|| "pdf-page".into())
+                    .w_full()
+                    .aspect_ratio(ratio)
+                    .border_1()
+                    .border_color(theme.border)
+                    .child(img(pages.image.clone()).size_full())
+                    .into_any_element()
+            }
             FileContent::Source(editor) => Editor::new(editor)
                 .readonly(true)
                 .appearance(false)
@@ -695,6 +925,11 @@ fn file_viewer_error(retry: Button, theme: crate::theme::Theme) -> gpui::AnyElem
         )
         .child(retry.label("Retry").w(px(FILE_VIEWER_RETRY_WIDTH)))
         .into_any_element()
+}
+
+fn is_pdf(path: &std::path::Path) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"))
 }
 
 fn file_content(

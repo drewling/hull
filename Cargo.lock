@@ -2712,8 +2712,6 @@ dependencies = [
 [[package]]
 name = "gpui-base"
 version = "0.12.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0296d93e971b951da67b429d718f38aee2779e14d0dd400fe40ee52e69475d90"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -3789,9 +3787,12 @@ dependencies = [
  "hull-core",
  "hull-runtime",
  "hull-voice",
+ "image",
  "jiff 0.2.38",
  "libc",
  "objc2-app-kit 0.3.2",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
  "objc2-foundation 0.3.2",
  "percent-encoding",
  "raw-window-handle",
