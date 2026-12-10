@@ -147,7 +147,7 @@ impl Runtime {
                 // Later tool rows belong after this turn's input, not before it as prior history.
                 let mut current_transcript_ids = raw_projected_transcript.iter().map(hull_core::Message::id).collect();
                 let mut todo_nudge = None;
-                // A leading `/skill` loads that skill once, as a tool call of its own, before the
+                // A `/skill` word loads that skill once, as a tool call of its own, before the
                 // model's first call. The user's message stays exactly as typed.
                 let mut invoked_skill_turn = match messages
                     .iter()

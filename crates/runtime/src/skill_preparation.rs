@@ -75,24 +75,26 @@ impl Runtime {
         .await
     }
 
-    /// The installed skill a message invokes with a leading `/name`, when the model may load it.
+    /// The first installed skill a message names as a `/name` word, when the model may load it. A URL
+    /// path is not a word of its own, so it never counts.
     pub(super) async fn invoked_skill(
         &self,
         project: Option<ProjectId>,
         text: &str,
     ) -> Option<String> {
-        let name = text
-            .trim_start()
-            .strip_prefix('/')?
+        let words = text
             .split_whitespace()
-            .next()?
-            .to_owned();
+            .filter_map(|word| word.strip_prefix('/'))
+            .map(|word| word.trim_end_matches(|c: char| c.is_ascii_punctuation() && c != '_'))
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
         self.with_skill_registry(project, move |registry, _| {
-            registry
-                .entries()
-                .iter()
-                .any(|entry| entry.name == name && !entry.disable_model_invocation)
-                .then_some(name)
+            words.into_iter().find(|name| {
+                registry
+                    .entries()
+                    .iter()
+                    .any(|entry| entry.name == *name && !entry.disable_model_invocation)
+            })
         })
         .await
         .flatten()

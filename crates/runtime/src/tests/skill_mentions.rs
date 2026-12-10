@@ -336,3 +336,62 @@ async fn hull_chat_acts_on_a_named_skill_with_described_tools() {
     });
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
+
+/// #6789: a `/skill` in the middle of a sentence loads the skill before the first model call, and
+/// the slashes of a URL in the same message do not count as skill mentions.
+#[tokio::test]
+async fn mid_sentence_skill_mention_loads_before_the_first_model_call() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("home");
+    for name in ["aside", "workspace"] {
+        let dir = home.join(".agents/skills").join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: A skill.\n---\nSKILL-BODY-MARKER {name}"),
+        )
+        .unwrap();
+    }
+    let provider = Arc::new(ScriptedProvider::new(vec![text_turn("on it")]));
+    let runtime = test_runtime_with_hooks_and_tools(
+        root.path(),
+        root.path(),
+        root.path(),
+        provider.clone(),
+        vec![ToolRegistration::skill(&home)],
+    )
+    .await;
+    runtime
+        .send_to_seat_with_cancellation(
+            crate::DeliverSeatMessageInput {
+                seat: runtime.hull_seat_id(),
+                message: Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "yo can you use /aside to setup the google drive mcp for drewl? https://developers.google.com/workspace/drive/api/guides/configure-mcp-server".into(),
+                    }],
+                ),
+                execution: crate::SeatMessageExecution {
+                    run: RunId::new(),
+                    work: None,
+                    route: RouteId::from("scripted-route"),
+                    max_output_tokens: Some(64),
+                },
+            },
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap()
+        .wait_for_completion()
+        .await
+        .unwrap();
+
+    provider.requests(|requests| {
+        assert_eq!(requests.len(), 1);
+        let loaded = skill_result(&requests[0]).expect("skill loaded before the first call");
+        assert!(loaded.contains("SKILL-BODY-MARKER aside"), "{loaded}");
+        assert_eq!(skill_results(&requests[0]), 1, "the URL path loads nothing");
+    });
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
