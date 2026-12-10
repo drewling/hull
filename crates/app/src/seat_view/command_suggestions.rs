@@ -33,6 +33,24 @@ pub(crate) fn command_footer_bindings() -> [gpui::KeyBinding; 2] {
     ]
 }
 
+/// The project's files for `@` mentions, as root-relative paths.
+#[derive(Clone, Default)]
+pub(super) struct MentionFiles {
+    /// Set when the seat works outside the project root, so mentions are absolute and resolve there.
+    absolute_root: Option<std::path::PathBuf>,
+    paths: std::rc::Rc<[String]>,
+}
+
+impl MentionFiles {
+    /// The text a mention inserts: the path the receiving seat resolves to this file.
+    fn mention(&self, path: &str) -> String {
+        self.absolute_root.as_ref().map_or_else(
+            || path.to_owned(),
+            |root| root.join(path).display().to_string(),
+        )
+    }
+}
+
 pub(super) struct CommandDiscoveryError {
     query: String,
     identity: std::rc::Rc<()>,
@@ -424,6 +442,7 @@ impl SeatView {
             .file_mention(cx)
             .and(self.project_seat.as_ref())
             .map(|(data, _)| data.clone());
+        let seat = self.target.seat;
         let Some(project) = project else {
             self.file_mention_task = None;
             self.project_files = None;
@@ -433,7 +452,13 @@ impl SeatView {
             return;
         }
         self.file_mention_task = Some(cx.spawn(async move |this, cx| {
-            let files = project.project_files().await.map(Into::into);
+            let files = project
+                .project_files(seat)
+                .await
+                .map(|(absolute_root, paths)| MentionFiles {
+                    absolute_root,
+                    paths: paths.into(),
+                });
             // A released seat view no longer needs the file list.
             this.update(cx, |view, cx| {
                 view.file_mention_task = None;
@@ -464,7 +489,7 @@ impl SeatView {
                 )));
             }
         };
-        let indices = file_mention_indices(&files, query);
+        let indices = file_mention_indices(&files.paths, query);
         if indices.is_empty() {
             return Some(panel.child(Self::suggestion_status(
                 "file-mention-no-matches",
@@ -477,7 +502,7 @@ impl SeatView {
         let draft = self.editor.read(cx).value().to_string();
         let focused = self.editor.read(cx).focus_handle(cx).is_focused(window);
         for index in indices {
-            let Some(path) = files.get(index) else {
+            let Some(path) = files.paths.get(index) else {
                 continue;
             };
             let highlighted = focused && selected == Some(index);
@@ -506,9 +531,9 @@ impl SeatView {
                     && view.command_dismissed.as_deref() != Some(current.as_str())
                     && let Some((range, _)) = view.file_mention(cx)
                     && let Some(Ok(files)) = view.project_files.clone()
-                    && let Some(path) = files.get(index)
+                    && let Some(path) = files.paths.get(index)
                 {
-                    view.insert_file_mention(range, path, window, cx);
+                    view.insert_file_mention(range, &files.mention(path), window, cx);
                 }
             }));
             panel = panel.child(self.suggestion_item(index, highlighted, row, cx));
@@ -516,7 +541,7 @@ impl SeatView {
         Some(panel)
     }
 
-    /// Replaces `@query` with the plain project-relative path and a space to keep typing.
+    /// Replaces `@query` with the plain path and a space to keep typing.
     fn insert_file_mention(
         &mut self,
         range: std::ops::Range<usize>,
@@ -788,7 +813,7 @@ impl SeatView {
             return false;
         };
         let files = files.clone().unwrap_or_default();
-        let indices = file_mention_indices(&files, query);
+        let indices = file_mention_indices(&files.paths, query);
         match action {
             CommandSuggestionKeyAction::Escape => {
                 self.dismiss_suggestions(text, cx);
@@ -815,9 +840,9 @@ impl SeatView {
             } => {
                 if let Some(path) = self
                     .selected_suggestion(&indices)
-                    .and_then(|selected| files.get(selected))
+                    .and_then(|selected| files.paths.get(selected))
                 {
-                    self.insert_file_mention(range, path, window, cx);
+                    self.insert_file_mention(range, &files.mention(path), window, cx);
                 }
                 true
             }

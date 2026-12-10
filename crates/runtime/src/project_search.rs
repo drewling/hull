@@ -349,7 +349,8 @@ fn walker(base: &Path) -> WalkBuilder {
 
 /// The project's files as root-relative paths for the composer's `@` mentions. Ignored files and
 /// `.git` are skipped like grep and glob skip them, and the scan stops at the shared budget.
-pub(crate) fn project_files(root: &Path) -> Result<Vec<String>, ()> {
+/// Also returns the canonical root the paths are relative to.
+pub(crate) fn project_files(root: &Path) -> Result<(PathBuf, Vec<String>), ()> {
     let (root, _) = resolve_base(root, None)?;
     let mut walk = walker(&root);
     walk.filter_entry(|entry| entry.file_name() != ".git");
@@ -369,7 +370,7 @@ pub(crate) fn project_files(root: &Path) -> Result<Vec<String>, ()> {
             files.push(relative.to_owned());
         }
     }
-    Ok(files)
+    Ok((root, files))
 }
 
 fn walk_budgeted(

@@ -152,7 +152,7 @@ pub(crate) struct SeatView {
     effort_retry: Option<std::rc::Rc<effort::EffortSaveFailure>>,
     effort_save_owner: std::rc::Rc<()>,
     file_mention_task: Option<Task<()>>,
-    project_files: Option<Result<std::rc::Rc<[String]>, String>>,
+    project_files: Option<Result<command_suggestions::MentionFiles, String>>,
     command_task: Option<Task<()>>,
     command_registry: Option<
         Result<hull_runtime::commands::CommandRegistry, command_suggestions::CommandDiscoveryError>,
