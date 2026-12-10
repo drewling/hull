@@ -305,12 +305,13 @@ optional = true
 
 [dependencies.gpui-base]
 version = "0.13.0"
-path = "../base"
+path = "../gpui-base"
 default-features = false
 
 [dependencies.gpui-component-macros]
 version = "0.13.0"
-path = "../component-macros"
+git = "https://github.com/longbridge/gpui-kit"
+rev = "87be3e5d4378743fe1880587c22800a93be1d9f6"
 
 [dependencies.gpui-fast]
 version = "0.1.22"
@@ -320,7 +321,8 @@ package = "gpui-fast"
 
 [dependencies.gpui-kit-assets]
 version = "0.13.0"
-path = "../assets"
+git = "https://github.com/longbridge/gpui-kit"
+rev = "87be3e5d4378743fe1880587c22800a93be1d9f6"
 default-features = false
 
 [dependencies.gpui_macros]

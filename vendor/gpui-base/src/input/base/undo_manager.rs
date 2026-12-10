@@ -356,6 +356,20 @@ impl UndoManager {
         self.last_changed_at = None;
     }
 
+    /// Whether [`Self::undo`] would replay something, including changes still
+    /// pending in an open transaction.
+    pub(super) fn can_undo(&self) -> bool {
+        !self.undo_transactions.is_empty()
+            || self.pending.as_ref().is_some_and(|pending| !pending.changes.is_empty())
+    }
+
+    /// Whether [`Self::redo`] would replay something. Committing pending
+    /// changes clears the redo stack, so they rule redo out.
+    pub(super) fn can_redo(&self) -> bool {
+        !self.redo_transactions.is_empty()
+            && self.pending.as_ref().is_none_or(|pending| pending.changes.is_empty())
+    }
+
     pub(super) fn undo(&mut self) -> Option<Replay> {
         self.commit_all_transactions();
         let transaction = self.undo_transactions.pop()?;

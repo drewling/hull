@@ -5989,11 +5989,19 @@ impl<M: InputModeKind> InputBaseState<M> {
                     .on_action(window.listener_for(&entity, InputBaseState::enter))
                     .on_action(window.listener_for(&entity, InputBaseState::escape))
                     .on_action(window.listener_for(&entity, InputBaseState::paste))
-                    .on_action(window.listener_for(&entity, InputBaseState::cut))
+                    // Hull patch: Cut, Undo and Redo listen only while they can act, so
+                    // native menu validation (`is_action_available`) disables them.
+                    .when(self.is_copyable(), |this| {
+                        this.on_action(window.listener_for(&entity, InputBaseState::cut))
+                    })
                     .on_action(window.listener_for(&entity, InputBaseState::correct_spelling))
                     .on_action(window.listener_for(&entity, InputBaseState::learn_spelling))
-                    .on_action(window.listener_for(&entity, InputBaseState::undo))
-                    .on_action(window.listener_for(&entity, InputBaseState::redo))
+                    .when(self.undo_manager.can_undo(), |this| {
+                        this.on_action(window.listener_for(&entity, InputBaseState::undo))
+                    })
+                    .when(self.undo_manager.can_redo(), |this| {
+                        this.on_action(window.listener_for(&entity, InputBaseState::redo))
+                    })
                     .when(self.is_multi_line(), |this| {
                         this.on_action(window.listener_for(&entity, InputBaseState::indent_inline))
                             .on_action(window.listener_for(&entity, InputBaseState::outdent_inline))
@@ -6054,7 +6062,10 @@ impl<M: InputModeKind> InputBaseState<M> {
                     }
                 }
             })
-            .on_action(window.listener_for(&entity, InputBaseState::copy))
+            // Hull patch: with nothing to copy here, Copy falls through to `Root`.
+            .when(self.is_copyable(), |this| {
+                this.on_action(window.listener_for(&entity, InputBaseState::copy))
+            })
             .on_action(window.listener_for(&entity, InputBaseState::on_action_search))
             .on_action(window.listener_for(&entity, InputBaseState::on_action_replace))
             .on_mouse_down(

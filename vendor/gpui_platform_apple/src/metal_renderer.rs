@@ -2,8 +2,8 @@ use crate::metal_atlas::MetalAtlas;
 use anyhow::{Context as _, Result};
 use block2::RcBlock;
 use gpui::{
-    AtlasTextureId, Bounds, ContentMask, DevicePixels, PaintSurface, PaintedPath, PrimitiveBatch,
-    ScaledPixels, Scene, Size, quad_depth, quad_depth_scale, size,
+    AtlasTextureId, BorderStyle, Bounds, ContentMask, DevicePixels, PaintSurface, PaintedPath,
+    PrimitiveBatch, ScaledPixels, Scene, Size, quad_depth, quad_depth_scale, size,
 };
 #[cfg(any(test, feature = "bench-support", feature = "test-support"))]
 use image::RgbaImage;
@@ -132,6 +132,7 @@ pub struct MetalRenderer {
     shadows_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     quads_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     opaque_quads_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    glass_cutout_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     underlines_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     monochrome_sprites_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     polychrome_sprites_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
@@ -316,6 +317,7 @@ impl MetalRenderer {
             MTLPixelFormat::BGRA8Unorm,
             false,
         )?;
+        let glass_cutout_pipeline_state = build_glass_cutout_pipeline_state(&device, &library)?;
         let underlines_pipeline_state = build_pipeline_state(
             &device,
             &library,
@@ -399,6 +401,7 @@ impl MetalRenderer {
             shadows_pipeline_state,
             quads_pipeline_state,
             opaque_quads_pipeline_state,
+            glass_cutout_pipeline_state,
             underlines_pipeline_state,
             monochrome_sprites_pipeline_state,
             polychrome_sprites_pipeline_state,
@@ -775,7 +778,18 @@ impl MetalRenderer {
                 }
                 PrimitiveBatch::Quads(range) => {
                     quad_cursor += range.len() as u32;
-                    self.draw_quads(range, instance_bindings, &command_encoder)
+                    // Hull patch: draw runs of glass cutout quads with the clearing pipeline.
+                    let is_clear = |i: usize| scene.quads[i].border_style == BorderStyle::Clear;
+                    let mut start = range.start;
+                    while start < range.end {
+                        let clear = is_clear(start);
+                        let mut end = start + 1;
+                        while end < range.end && is_clear(end) == clear {
+                            end += 1;
+                        }
+                        self.draw_quads(start..end, clear, instance_bindings, &command_encoder);
+                        start = end;
+                    }
                 }
                 PrimitiveBatch::Paths(range) => {
                     let tiles_start = path_tile_cursor;
@@ -1014,6 +1028,7 @@ impl MetalRenderer {
     fn draw_quads(
         &self,
         quads: Range<usize>,
+        clear: bool,
         instance_bindings: &InstanceBindings,
         command_encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
     ) {
@@ -1021,7 +1036,11 @@ impl MetalRenderer {
             return;
         }
 
-        command_encoder.setRenderPipelineState(&self.quads_pipeline_state);
+        command_encoder.setRenderPipelineState(if clear {
+            &self.glass_cutout_pipeline_state
+        } else {
+            &self.quads_pipeline_state
+        });
         // SAFETY: The scene's quad range matches the uploaded shader layouts and slots.
         // Metal retains the buffers, and writer.finish publishes their writes.
         unsafe {
@@ -1392,6 +1411,40 @@ fn build_pipeline_state(
     device
         .newRenderPipelineStateWithDescriptor_error(&descriptor)
         .with_context(|| format!("creating {label} render pipeline"))
+}
+
+/// Hull patch: the quad pipeline with blending that multiplies the destination by
+/// one minus the quad's coverage, which clears the scene inside the quad.
+fn build_glass_cutout_pipeline_state(
+    device: &ProtocolObject<dyn MTLDevice>,
+    library: &ProtocolObject<dyn MTLLibrary>,
+) -> Result<Retained<ProtocolObject<dyn MTLRenderPipelineState>>> {
+    let vertex_fn = library
+        .newFunctionWithName(&NSString::from_str("quad_vertex"))
+        .context("locating vertex function quad_vertex")?;
+    let fragment_fn = library
+        .newFunctionWithName(&NSString::from_str("quad_fragment"))
+        .context("locating fragment function quad_fragment")?;
+
+    let descriptor = MTLRenderPipelineDescriptor::new();
+    descriptor.setLabel(Some(&NSString::from_str("glass_cutout")));
+    descriptor.setVertexFunction(Some(vertex_fn.as_ref()));
+    descriptor.setFragmentFunction(Some(fragment_fn.as_ref()));
+    // SAFETY: Index zero is within the pipeline's color attachment array.
+    let color_attachment = unsafe { descriptor.colorAttachments().objectAtIndexedSubscript(0) };
+    color_attachment.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
+    color_attachment.setBlendingEnabled(true);
+    color_attachment.setRgbBlendOperation(MTLBlendOperation::Add);
+    color_attachment.setAlphaBlendOperation(MTLBlendOperation::Add);
+    color_attachment.setSourceRGBBlendFactor(MTLBlendFactor::Zero);
+    color_attachment.setSourceAlphaBlendFactor(MTLBlendFactor::Zero);
+    color_attachment.setDestinationRGBBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
+    color_attachment.setDestinationAlphaBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
+    descriptor.setDepthAttachmentPixelFormat(MTLPixelFormat::Depth32Float);
+
+    device
+        .newRenderPipelineStateWithDescriptor_error(&descriptor)
+        .context("creating glass cutout render pipeline")
 }
 
 fn build_depth_stencil_state(

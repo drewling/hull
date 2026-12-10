@@ -12,17 +12,42 @@ use gpui::{
 use gpui_base::{ElementExt as _, LogicalStyledExt as _, TextSelectionScopeId, motion::Transition};
 use rust_i18n::t;
 
+/// Lets the host app lay one overlay over every dialog surface while it enters or exits.
+/// The function gets a key unique per stacked dialog and how far the surface is from its resting
+/// state, 1 at the start of the entrance and 0 once it has settled.
+#[derive(Clone, Copy)]
+pub struct DialogSurfaceOverlay(pub fn(String, f32) -> AnyElement);
+
+impl gpui::Global for DialogSurfaceOverlay {}
+
+/// Set by the app to make dialogs crossfade, instead of appearing at once, while Reduce Motion is on.
+/// The crossfade is opacity only, over `duration_fast`, with no travel and no blur.
+#[derive(Clone, Copy)]
+pub struct DialogCrossfade;
+
+impl gpui::Global for DialogCrossfade {}
+
 use crate::{
     ActiveTheme as _, IconName, Sizable as _, StyledExt, TITLE_BAR_HEIGHT, WindowExt as _,
-    animation::cubic_bezier,
     button::{Button, ButtonVariant, ButtonVariants as _},
     dialog::{DialogContent, DialogDispatchAnchor, DialogTitle},
     scroll::ScrollableElement as _,
     styled::FOCUS_RING_WIDTH,
+    theme::MotionTokens,
     v_flex,
 };
 
-pub static ANIMATION_DURATION: LazyLock<Duration> = LazyLock::new(|| Duration::from_secs_f64(0.25));
+/// How long a dialog's entrance spring takes to settle at the default motion tokens. Exits are
+/// shorter, so this bounds both.
+pub static ANIMATION_DURATION: LazyLock<Duration> =
+    LazyLock::new(|| enter_spring(MotionTokens::default().surface_enter).0);
+
+/// The entrance curve: a critically damped spring whose period is `perceptual`, like SwiftUI's
+/// `.spring(duration:)` with no bounce, sampled over its settling time.
+fn enter_spring(perceptual: Duration) -> (Duration, impl Fn(f32) -> f32) {
+    let omega = std::f32::consts::TAU / perceptual.as_secs_f32().max(f32::EPSILON);
+    gpui::sampled_easing(gpui::SpringConfig::new(omega * omega, 2. * omega, 1.), 0.002)
+}
 pub use gpui_base::actions::{Cancel, Confirm};
 
 type OkHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) -> bool + 'static>;
@@ -588,7 +613,7 @@ impl Dialog {
         self
     }
 
-    /// Sets how the dialog enters, defaulting to [`DialogEntrance::SlideDown`].
+    /// Sets how the dialog enters, defaulting to [`DialogEntrance::FadeSlide`].
     ///
     /// This controls the surface and backdrop together, and closing animates
     /// both back out. Reduced motion skips both and shows the final state
@@ -603,26 +628,32 @@ impl Dialog {
     /// Mirrors the entrance: [`DialogEntrance::None`], reduced motion, and a
     /// zero theme duration leave nothing to animate out.
     pub(crate) fn exit_duration(&self, cx: &App) -> Duration {
-        if cx.reduce_motion() {
+        if self.props.entrance == DialogEntrance::None {
             return Duration::ZERO;
         }
-
-        match self.props.entrance {
-            DialogEntrance::None => Duration::ZERO,
-            DialogEntrance::SlideDown => *ANIMATION_DURATION,
-            _ => cx.theme().motion_tokens().duration_normal,
+        if cx.reduce_motion() {
+            return if cx.has_global::<DialogCrossfade>() {
+                cx.theme().motion_tokens().duration_fast
+            } else {
+                Duration::ZERO
+            };
         }
+        cx.theme().motion_tokens().surface_exit
     }
 
-    pub(crate) fn motion_transition(&self, cx: &App) -> Transition {
-        let transition = Transition::new(self.exit_duration(cx));
-        // Use the same curve in both directions: changing the curve at the
-        // reversal would resample the entrance at a different position.
-        if self.props.entrance == DialogEntrance::SlideDown {
-            transition.ease(cubic_bezier(1. / 3., 0.72, 2. / 3., 1.))
+    /// Enter on a critically damped spring and leave faster on an ease-in curve. Each
+    /// direction continues from the position it was interrupted at.
+    pub(crate) fn motion_transition(&self, closing: bool, cx: &App) -> Transition {
+        let tokens = cx.theme().motion_tokens();
+        if closing {
+            let easing = tokens.easing_exit.clone();
+            Transition::new(self.exit_duration(cx))
+                .ease(move |delta| easing.sample(delta).clamp(0., 1.))
+        } else if cx.reduce_motion() || self.props.entrance == DialogEntrance::None {
+            Transition::new(Duration::ZERO)
         } else {
-            let easing = cx.theme().motion_tokens().easing_enter.clone();
-            transition.ease(move |delta| easing.sample(delta).clamp(0., 1.))
+            let (duration, easing) = enter_spring(tokens.surface_enter);
+            Transition::new(duration).ease(easing)
         }
     }
 
@@ -697,6 +728,7 @@ impl RenderOnce for Dialog {
         let layer_ix = self.layer_ix;
         let selection_scope = self.selection_scope;
         let on_close = self.button_props.close_handler();
+        let exit_duration = self.exit_duration(cx);
         let on_ok = self.button_props.ok_handler();
         let on_cancel = self.button_props.cancel_handler();
 
@@ -731,7 +763,13 @@ impl RenderOnce for Dialog {
         // instead: it then fades with the surface on the entrance too,
         // as it already did on the exit.
         let paint_overlay = self.props.overlay_visible;
-        let travel = motion.distance_short.to_pixels(window.rem_size());
+        let surface_overlay = cx.try_global::<DialogSurfaceOverlay>().copied().map(|overlay| {
+            (overlay.0)(
+                format!("dialog-surface-overlay-{}", self.stack_depth),
+                if cx.reduce_motion() { 0. } else { 1.0 - visibility },
+            )
+        });
+        let travel = motion.distance_medium.to_pixels(window.rem_size());
         let width = self
             .props
             .width
@@ -809,7 +847,19 @@ impl RenderOnce for Dialog {
                             .on_cancel(move |event, window, cx| {
                                 !closing && on_cancel(event, window, cx)
                             })
-                            .on_close(move |event, window, cx| on_close(event, window, cx))
+                            .on_close(move |event, window, cx| {
+                                // The builder runs every frame of the exit, and callers clear what it
+                                // reads here, so the callback waits for the exit to finish. The click
+                                // that closes a dialog always lands before `closing` is set.
+                                if closing {
+                                    return;
+                                }
+                                let (event, on_close) = (event.clone(), on_close.clone());
+                                let opened = WindowState::read(window, cx).next_dialog_id;
+                                crate::root::run_after_exit(exit_duration, opened, window, cx, move |window, cx| {
+                                    on_close(&event, window, cx)
+                                });
+                            })
                             .request_close(move |deferred, window, cx| {
                                 // A dialog already leaving must not close
                                 // whatever sits below it.
@@ -911,6 +961,7 @@ impl RenderOnce for Dialog {
                                                     .child(footer),
                                             )
                                         })
+                                        .children(surface_overlay)
                                         .children(self.props.close_button.then(|| {
                                             let top = (paddings.top - px(10.)).max(px(8.));
                                             let right = (paddings.right - px(10.)).max(px(8.));
@@ -1239,7 +1290,7 @@ pub(crate) mod tests {
     fn test_dialog_entrance_builder(cx: &mut TestAppContext) {
         cx.update(crate::init);
         cx.update(|cx| {
-            assert_eq!(Dialog::new(cx).props.entrance, DialogEntrance::SlideDown);
+            assert_eq!(Dialog::new(cx).props.entrance, DialogEntrance::FadeSlide);
             for entrance in [
                 DialogEntrance::SlideDown,
                 DialogEntrance::Fade,
@@ -1787,6 +1838,12 @@ pub(crate) mod tests {
         // Let the entrance finish so the surface is at its resting size.
         cx.background_executor
             .advance_clock(*ANIMATION_DURATION + Duration::from_millis(1));
+        frame(cx);
+        assert!(
+            cx.debug_bounds("focus-ring").is_none(),
+            "a dialog opened without the keyboard shows no ring on its focused input"
+        );
+        cx.simulate_keystrokes("left");
         frame(cx);
         let ring = cx
             .debug_bounds("focus-ring")

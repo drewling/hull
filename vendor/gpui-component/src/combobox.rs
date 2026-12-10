@@ -1105,6 +1105,7 @@ fn render_popup_shell<D: SearchableListDelegate + 'static>(
                 Length::Definite(w) => this.w(w),
             })
             .popover_style(cx)
+            .rounded(px(crate::styled::MENU_RADIUS))
             .child(
                 List::new(list)
                     .when_some(search_placeholder, |this, placeholder| {

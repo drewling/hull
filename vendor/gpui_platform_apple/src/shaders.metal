@@ -71,7 +71,8 @@ float quad_depth(uint quad_id, float depth_scale) {
 
 // Opaque rectangles are drawn by the opaque pass instead of the quad pass.
 bool is_opaque_rectangle(Quad quad) {
-  return quad.background.tag == 0u && quad.background.solid.a >= 1.0 &&
+  return quad.border_style != BorderStyle_Clear && quad.background.tag == 0u &&
+         quad.background.solid.a >= 1.0 &&
          !has_rounded_corners(quad.corner_radii) &&
          !has_border(quad.border_widths);
 }

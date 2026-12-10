@@ -5481,6 +5481,22 @@ impl Window {
         )
     }
 
+    /// Hull patch: clears the scene within a rounded rectangle so native material below can show through.
+    #[cfg(target_os = "macos")]
+    pub fn paint_glass_cutout(&mut self, bounds: Bounds<Pixels>, radius: Pixels) {
+        self.invalidator.debug_assert_paint();
+        self.next_frame.scene.insert_primitive(Quad {
+            order: 0,
+            border_style: BorderStyle::Clear,
+            bounds: self.snap_bounds(bounds),
+            content_mask: self.snapped_content_mask(),
+            background: crate::white().into(),
+            border_color: transparent_black(),
+            corner_radii: Corners::all(radius).scale(self.scale_factor()),
+            border_widths: Edges::default(),
+        });
+    }
+
     /// Paint one or more quads into the scene for the next frame at the current stacking context.
     /// Quads are colored rectangular regions with an optional background, border, and corner radius.
     /// see [`fill`], [`outline`], and [`quad`] to construct this type.

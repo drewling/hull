@@ -20,6 +20,9 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 const CONTEXT: &str = "PopupMenu";
+/// Rows are 28 px with a 2 px gap, and their radius is concentric with the surface.
+const MENU_ROW_RADIUS: f32 = crate::styled::MENU_RADIUS - 4.;
+const MENU_RADIUS: f32 = crate::styled::MENU_RADIUS;
 
 /// How many frames a newly opened scrollable menu waits for its items to be
 /// measured before it gives up scrolling to the checked item.
@@ -1369,8 +1372,8 @@ impl PopupMenu {
         let clickable = item.is_clickable();
 
         let (item_height, radius) = match self.size {
-            Size::Small => (rems(1.25), options.radius.half()),
-            _ => (rems(1.625), options.radius),
+            Size::Small => (gpui::AbsoluteLength::Rems(rems(1.25)), options.radius.half()),
+            _ => (gpui::AbsoluteLength::Pixels(px(28.)), options.radius),
         };
 
         let this = MenuItemElement::new(ix)
@@ -1724,7 +1727,7 @@ impl Render for PopupMenu {
         let options = RenderOptions {
             has_left_icon,
             check_side: self.check_side,
-            radius: cx.theme().radius.min(px(8.)),
+            radius: px(MENU_ROW_RADIUS),
         };
 
         v_flex()
@@ -1744,14 +1747,15 @@ impl Render for PopupMenu {
             .on_action(cx.listener(Self::dismiss))
             .on_mouse_down_out(cx.listener(Self::on_mouse_down_out))
             .popover_style(cx)
+            .rounded(px(MENU_RADIUS))
             .text_color(cx.theme().popover_foreground)
             .relative()
             .occlude()
             .child(
                 v_flex()
                     .id("items")
-                    .p_1()
-                    .gap_y_0p5()
+                    .p(px(4.))
+                    .gap_y(px(2.))
                     .min_w(rems(8.))
                     .when_some(self.min_width, |this, min_width| this.min_w(min_width))
                     .map(|this| match self.max_width {

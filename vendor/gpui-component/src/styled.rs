@@ -196,6 +196,9 @@ impl<T: Styled + Sized> ThemeStyled for T {
     }
 }
 
+/// Corner radius of menu, select and combobox popups; the app's `MENU_RADIUS` is this value.
+pub const MENU_RADIUS: f32 = 14.;
+
 fn border_widths(style: &StyleRefinement, rem_size: Pixels) -> Edges<Pixels> {
     let width = |value: Option<gpui::AbsoluteLength>| {
         value.map(|v| v.to_pixels(rem_size)).unwrap_or_default()
@@ -277,6 +280,11 @@ pub(crate) fn focus_style_in<T: Styled + ParentElement>(
     window: &Window,
     cx: &App,
 ) -> T {
+    // Keyboard focus only: a control focused by a click, or by a dialog opening
+    // after one, shows no ring until the next key press.
+    if !window.last_input_was_keyboard() {
+        return element;
+    }
     let theme = cx.theme();
     if theme.focus_ring {
         return focus_ring_in(

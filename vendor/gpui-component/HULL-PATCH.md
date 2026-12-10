@@ -1,0 +1,55 @@
+# Hull patch to gpui-component 0.13.0
+
+`gpui-component` 0.13.0 from GPUI Kit at `87be3e5d4378743fe1880587c22800a93be1d9f6` (the pinned git revision, built on standalone `gpui` 0.3.0) plus `Button::underlay` (about 30 lines) and the dialog surface overlay below. `Button::underlay` is in
+`src/button/button.rs`. The manifest is the normalized one `cargo vendor` writes, with `gpui-base` pointed at `../gpui-base` and `gpui-component-macros` / `gpui-kit-assets` at the same GPUI Kit revision.
+
+Hull draws native glass behind a button. A glass layer added with `Button::child` lands inside the
+clipped, padded `content` row, so it shrinks to the label, and it makes `children.is_empty()` false,
+so icon-only buttons lose their fixed square size.
+
+- `underlay: Option<AnyElement>` field and `Button::underlay(impl IntoElement)`.
+- In `render`, the underlay is appended as a child of the root just before `content`, outside it and
+  not counted in the icon-button check.
+  It sits in an absolute full-size wrapper that drops to 20% opacity while the button is disabled, so
+  the fill dims with the label.
+- When an underlay is set, the root joins the `button-underlay` group. If the button is interactive and
+  not selected, an absolute `underlay-feedback` overlay (the top-left corner radius of the button's
+  style, else its `rounded` setting) tints on group hover (hovered bg at 20% opacity) and group
+  active (35%).
+
+Drop this patch when upstream offers an equivalent.
+
+## Dialog surface overlay
+
+`dialog::DialogSurfaceOverlay(fn(String, f32) -> AnyElement)`, a global the app may set. Dialog and
+AlertDialog share one render, which adds the returned element as the last child of the surface with
+the entrance progress (1 at the start, 0 once settled) so Hull can blur the surface while it enters.
+Upstream now paints the backdrop inside the fading dialog layer, so the old backdrop opacity hunk is gone.
+The patch is about 12 lines in `src/dialog/dialog.rs`. Drop it when upstream offers an equivalent.
+
+## Input placeholder tone
+
+`src/input/input.rs` passes `muted_foreground.opacity(0.7)` as the editor style's `muted_foreground`, which the editor uses for placeholder text only, to match FigCraft's lighter placeholder. Drop it when the editor style gains a placeholder color.
+
+## Dialog motion
+
+`theme::MotionTokens` gains `surface_enter` (320ms) and `surface_exit` (180ms). Dialogs and alerts enter on a critically damped spring of that perceptual duration (`FadeSlide`, now the default, with the medium travel) and leave on `easing_exit` over `surface_exit`. `Dialog::motion_transition` takes `closing`. `ANIMATION_DURATION` is the entrance's settling time. Numbers and sources are in `docs/design/motion.md`.
+
+Under Reduce Motion, `root.rs` crossfades dialogs over `duration_fast` with no travel or blur when the app registers the `DialogCrossfade` global; otherwise they change instantly. `Dialog::on_close` is deferred by the exit duration (immediate when it is zero) so builders keep their content while the dialog leaves.
+
+## Keyboard-only focus ring
+- `focus_style` (the ring every control draws) and the `Input` focused border apply only when
+  `window.last_input_was_keyboard()`. A control focused by a click, or by a dialog opening after one,
+  shows nothing until the next key press, as Hull's own `focus_ring_on` already does.
+
+## Dialog close action width
+
+`DialogClose` wraps its trigger in a `flex_none` div instead of `size_full`, so a lone Done or Cancel button keeps its size and sits at the footer's end edge.
+
+## Menu radius
+
+`styled::MENU_RADIUS` (14 px) rounds popup menus, selects and comboboxes; menu rows are 28 px with a 2 px gap and 4 px padding, their radius concentric with the surface (`src/menu/popup_menu.rs`, `src/select.rs`, `src/combobox.rs`).
+
+## Dialog footer Enter
+
+`lib.rs` binds Enter to `NoAction` in `DialogFooter > Button` (the footer gains that key context and `Button` a `Button` context), so Enter on a focused footer button activates that button instead of the dialog's default action.

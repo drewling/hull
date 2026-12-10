@@ -678,6 +678,7 @@ where
                                     Length::Definite(w) => this.w(w),
                                 })
                                 .popover_style(cx)
+                                .rounded(px(crate::styled::MENU_RADIUS))
                                 .child(
                                     List::new(&self.state.list)
                                         .when_some(

@@ -1,6 +1,6 @@
 use crate::{
     ActiveTheme, ElementExt, Placement,
-    dialog::{ANIMATION_DURATION, Dialog, DialogId, DialogMotion},
+    dialog::{ANIMATION_DURATION, Dialog, DialogCrossfade, DialogId, DialogMotion},
     input::AnyInputState,
     native_menu::FallbackMenuOverlay,
     notification::{Notification, NotificationList},
@@ -94,7 +94,7 @@ pub(crate) struct WindowState {
     sheet_size: Option<DefiniteLength>,
     pending_focus_restore: Option<WeakFocusHandle>,
     /// Source of stable dialog identities, including their rendered subtrees.
-    next_dialog_id: usize,
+    pub(crate) next_dialog_id: usize,
     _focus_lost: Subscription,
 }
 
@@ -122,6 +122,8 @@ pub(crate) struct ActiveDialog {
     /// `DialogEntrance::None`, reduced motion, and a zero theme duration all
     /// close in a single frame.
     exit_enabled: Rc<Cell<bool>>,
+    /// How long the exit transition runs, refreshed on every render with `exit_enabled`.
+    exit_duration: Rc<Cell<std::time::Duration>>,
     /// Set until the first frame that shows the dialog has been drawn, when
     /// focus moves from the dialog container to its first tab stop.
     initial_focus_pending: Rc<Cell<bool>>,
@@ -151,6 +153,7 @@ impl ActiveDialog {
             selection_scope,
             builder: Rc::new(builder),
             exit_enabled: Rc::new(Cell::new(false)),
+            exit_duration: Rc::new(Cell::new(std::time::Duration::ZERO)),
             initial_focus_pending: Rc::new(Cell::new(true)),
             closing: false,
         }
@@ -165,6 +168,67 @@ impl ActiveDialog {
 /// Keys one dialog's shared entrance and exit transition.
 fn dialog_presence_id(id: usize) -> ElementId {
     ElementId::NamedInteger("dialog-presence".into(), id as u64)
+}
+
+#[derive(Clone, Copy)]
+struct Crossfade {
+    from: f32,
+    to: f32,
+    started_at: std::time::Instant,
+}
+
+/// A linear opacity fade for a dialog under Reduce Motion, from 0 when it first appears. A
+/// reversal continues from the current opacity.
+fn crossfade(
+    id: ElementId,
+    present: bool,
+    duration: std::time::Duration,
+    window: &mut Window,
+    cx: &mut App,
+) -> f32 {
+    let now = cx.background_executor().now();
+    let to = if present { 1. } else { 0. };
+    let state = window.use_keyed_state(id, cx, |_, _| Crossfade { from: 0., to: 1., started_at: now });
+    let at = |fade: Crossfade| {
+        let elapsed = now.saturating_duration_since(fade.started_at).as_secs_f32();
+        fade.from + (fade.to - fade.from) * (elapsed / duration.as_secs_f32()).clamp(0., 1.)
+    };
+    let mut fade = *state.read(cx);
+    if fade.to != to {
+        fade = Crossfade { from: at(fade), to, started_at: now };
+        state.update(cx, |state, _| *state = fade);
+    }
+    let value = at(fade);
+    if value != to {
+        window.request_animation_frame();
+    }
+    value
+}
+
+/// Runs `then` after `duration` (at once when zero), unless a dialog opened after `opened`
+/// dialogs had been opened:
+/// the stale callback would clear state the new dialog owns.
+pub(crate) fn run_after_exit(
+    duration: std::time::Duration,
+    opened: usize,
+    window: &mut Window,
+    cx: &mut App,
+    then: impl FnOnce(&mut Window, &mut App) + 'static,
+) {
+    if duration.is_zero() {
+        return then(window, cx);
+    }
+    window
+        .spawn(cx, async move |cx| {
+            cx.background_executor().timer(duration).await;
+            cx.update(|window, cx| {
+                if WindowState::read(window, cx).next_dialog_id == opened {
+                    then(window, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
 }
 
 impl WindowState {
@@ -390,17 +454,33 @@ impl WindowState {
             // exit transition has to play at all.
             let exit_duration = dialog.exit_duration(cx);
             active_dialog.exit_enabled.set(!exit_duration.is_zero());
+            active_dialog.exit_duration.set(exit_duration);
 
-            let sample =
-                Presence::new(dialog_presence_id(active_dialog.id), !active_dialog.closing)
-                    .transition(dialog.motion_transition(cx))
-                    .sample(window, cx);
-            if active_dialog.closing && !sample.should_render() {
+            let (visibility, gone) = if cx.reduce_motion()
+                && cx.has_global::<DialogCrossfade>()
+                && !exit_duration.is_zero()
+            {
+                let fade = crossfade(
+                    dialog_presence_id(active_dialog.id),
+                    !active_dialog.closing,
+                    cx.theme().motion_tokens().duration_fast,
+                    window,
+                    cx,
+                );
+                (fade, active_dialog.closing && fade <= 0.)
+            } else {
+                let sample =
+                    Presence::new(dialog_presence_id(active_dialog.id), !active_dialog.closing)
+                        .transition(dialog.motion_transition(active_dialog.closing, cx))
+                        .sample(window, cx);
+                (sample.progress, active_dialog.closing && !sample.should_render())
+            };
+            if gone {
                 Self::schedule_dialog_removal(root, active_dialog.id, window, cx);
                 continue;
             }
             dialog.motion = Some(DialogMotion {
-                visibility: sample.progress,
+                visibility,
                 closing: active_dialog.closing,
             });
             if !active_dialog.closing && active_dialog.initial_focus_pending.replace(false) {
@@ -616,6 +696,24 @@ impl WindowState {
         if dialog.focus_handle.contains_focused(window, cx) {
             window.blur(cx);
         }
+    }
+
+    /// Closes the newest dialog, then runs `then` once its exit has finished (at once when it
+    /// has none). Callers clear the state the dialog's builder reads in `then`, so the dialog
+    /// keeps its content while it leaves. `then` is dropped if another dialog opened meanwhile.
+    pub fn close_dialog_then(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<'_, WindowState>,
+        then: impl FnOnce(&mut Window, &mut App) + 'static,
+    ) {
+        let duration = self
+            .active_dialogs
+            .iter()
+            .rfind(|dialog| !dialog.closing)
+            .map_or(std::time::Duration::ZERO, |dialog| dialog.exit_duration.get());
+        self.close_dialog(window, cx);
+        run_after_exit(duration, self.next_dialog_id, window, cx, then);
     }
 
     pub fn close_dialog(&mut self, window: &mut Window, cx: &mut Context<'_, WindowState>) {

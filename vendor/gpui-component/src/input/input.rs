@@ -705,7 +705,8 @@ impl RenderOnce for Input {
         state.set_editor_style(
             gpui_base::input::InputEditorStyle {
                 foreground: cx.theme().foreground,
-                muted_foreground: cx.theme().muted_foreground,
+                // Hull: the editor uses this color only for placeholder text, which FigCraft draws lighter than muted text.
+                muted_foreground: cx.theme().muted_foreground.opacity(0.7),
                 background: cx.theme().editor_background(),
                 border: cx.theme().border,
                 selection: cx.theme().selection,
@@ -828,6 +829,8 @@ impl RenderOnce for Input {
             })
             .read(cx)
             .clone();
+        // Like the ring, the focused border is for keyboard focus only.
+        let keyboard_focus = window.last_input_was_keyboard();
         let focused = !presentation.is_disabled()
             && (state.has_selection_focus(window, cx)
                 || frame_focus_handle.contains_focused(window, cx));
@@ -918,8 +921,18 @@ impl RenderOnce for Input {
             .styles(|styles| {
                 styles.focused(|style| {
                     style.when(
-                        self.appearance && self.bordered && self.focus_bordered,
-                        |style| style.border_1().border_color(cx.theme().ring),
+                        self.appearance
+                            && self.bordered
+                            && self.focus_bordered
+                            && keyboard_focus,
+                        // A caller's border colour (the invalid state) stays visible while focused.
+                        |style| {
+                            style
+                                .border_1()
+                                .when(self.style.border_color.is_none(), |style| {
+                                    style.border_color(cx.theme().ring)
+                                })
+                        },
                     )
                 })
             })

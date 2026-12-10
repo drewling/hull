@@ -229,12 +229,20 @@ impl Scene {
         }
 
         let kind = primitive.kind();
+        // Hull patch: a glass cutout shares the draw order of the topmost primitive it
+        // overlaps, so the sort by kind draws it before that primitive's text and icons.
+        let max_shared_kind = match &primitive {
+            Primitive::Quad(quad) if quad.border_style == BorderStyle::Clear => {
+                PrimitiveKind::NativeView
+            }
+            _ => kind.max_shared_kind(),
+        };
         if let Some(&layer) = self.layer_stack.last()
             && let Some(layer) = self.layers.get_mut(layer)
         {
             layer.bounds = layer.bounds.join(&clipped_bounds);
             layer.max_kind = layer.max_kind.max(kind);
-            layer.max_shared_kind = layer.max_shared_kind.min(kind.max_shared_kind());
+            layer.max_shared_kind = layer.max_shared_kind.min(max_shared_kind);
             layer.has_native_view |= kind == PrimitiveKind::NativeView;
             let index = self.paint_operations.len();
             match layer.primitives.last_mut() {
@@ -244,7 +252,7 @@ impl Scene {
         } else {
             let order = self
                 .primitive_bounds
-                .insert(clipped_bounds, kind, kind.max_shared_kind());
+                .insert(clipped_bounds, kind, max_shared_kind);
             self.push_primitive(primitive.clone(), order);
         }
         self.paint_operations
@@ -930,6 +938,8 @@ pub enum BorderStyle {
     Solid = 0,
     /// A dashed border.
     Dashed = 1,
+    /// Hull patch: not a border. Marks a glass cutout quad that clears the scene.
+    Clear = 2,
 }
 
 /// A data type representing a 2 dimensional transformation that can be applied to an element.

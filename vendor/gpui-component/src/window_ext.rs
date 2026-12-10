@@ -116,6 +116,10 @@ pub trait WindowExt: Sized {
     /// Does nothing when it is already closed.
     fn close_dialog_by_id(&mut self, id: DialogId, cx: &mut App);
 
+    /// Closes the newest dialog and runs `then` after its exit, where callers clear the state
+    /// its builder reads. Dropped if another dialog opens first.
+    fn close_dialog_then(&mut self, cx: &mut App, then: impl FnOnce(&mut Window, &mut App) + 'static);
+
     /// Closes all active Dialogs.
     fn close_all_dialogs(&mut self, cx: &mut App);
 
@@ -209,6 +213,12 @@ impl WindowExt for Window {
     fn close_dialog(&mut self, cx: &mut App) {
         WindowState::update(self, cx, |root, window, cx| {
             root.close_dialog(window, cx);
+        })
+    }
+
+    fn close_dialog_then(&mut self, cx: &mut App, then: impl FnOnce(&mut Window, &mut App) + 'static) {
+        WindowState::update(self, cx, |root, window, cx| {
+            root.close_dialog_then(window, cx, then);
         })
     }
 
