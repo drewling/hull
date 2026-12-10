@@ -9,6 +9,37 @@ use std::{
 };
 
 #[test]
+fn a_tool_without_a_description_is_sent_with_an_empty_one() {
+    let route = Route::new(
+        RouteId::from("test"),
+        ProviderId::from("anthropic"),
+        "https://example.com",
+        "model",
+        None,
+    );
+    let tool = hull_core::ToolSchema {
+        name: "mcp__plain".to_owned(),
+        version: 1,
+        schema: serde_json::json!({"type":"object","properties":{}}),
+        schema_hash: hull_core::ContentHash::sha256(b"mcp__plain"),
+    };
+    let message = Message::new(
+        MessageId::new(),
+        Role::User,
+        vec![ContentBlock::Text { text: "hi".into() }],
+    );
+    let body = super::request_body(&ProviderRequest::new(
+        route,
+        vec![message],
+        vec![tool],
+        None,
+    ))
+    .unwrap();
+    // Anthropic rejects the whole request when a description is null (#6788).
+    assert_eq!(body["tools"][0]["description"], "");
+}
+
+#[test]
 fn user_image_is_sent_with_native_base64_source() {
     let bytes = b"image bytes".to_vec();
     let artifact = hull_core::ArtifactRef {
