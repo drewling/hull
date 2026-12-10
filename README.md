@@ -13,7 +13,7 @@
   <img src="assets/readme/demo.webp" width="100%" alt="Hull’s Inbox: move between questions with J and K, press 2 to choose an answer and Command-Return to send it, turn on Away, then read the briefing of what is still waiting when you come back.">
 </p>
 
-<p align="center"><sub>Frames from the signed macOS app at <a href="https://github.com/drewling/hull/commit/3594e28d2"><code>3594e28</code></a> using a sample project.</sub></p>
+<p align="center"><sub>Frames from the signed macOS app at <a href="https://github.com/drewling/hull/commit/d3eff4352"><code>d3eff435</code></a> using a sample project.</sub></p>
 
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
