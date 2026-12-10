@@ -374,7 +374,7 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            validate_project_exists(&transaction, project)?;
+            crate::project_folders::check_root_name(&transaction, project, root)?;
             let taken = transaction
                 .query_row(
                     "SELECT 1 FROM projects WHERE root=?2 AND id<>?1",
@@ -457,6 +457,7 @@ impl Store {
                 "DELETE FROM portable_definition_sources WHERE project_id=?1".to_owned(),
                 "DELETE FROM seats WHERE project_id=?1".to_owned(),
                 "DELETE FROM pods WHERE project_id=?1".to_owned(),
+                "DELETE FROM project_folders WHERE project_id=?1".to_owned(),
                 "DELETE FROM projects WHERE id=?1".to_owned(),
             ] {
                 transaction.execute(&statement, [project.to_string()])?;
