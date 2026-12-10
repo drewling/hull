@@ -24,6 +24,7 @@ use research::{
     render_inbox_question_details, render_research_result_details, research_result_from_content,
     result_details_button,
 };
+pub(super) use tool_calls::ToolGroups;
 #[cfg(test)]
 pub(super) use tool_calls::decode_provider_tool_name;
 use tool_calls::render_tool_call_row;
@@ -371,6 +372,9 @@ impl TranscriptView {
         let expanded_message_details = self.expanded_message_details.clone();
         let expanded_tool_calls = self.expanded_tool_calls.clone();
         let tool_pairs = self.tool_pairs.clone();
+        let tool_groups = self.tool_groups.clone();
+        let expanded_tool_groups = self.expanded_tool_groups.clone();
+        let live_shell = self.live_shell.clone();
         // A running tool row already shows a spinner; the status line repeats it only to say
         // what the tool is doing.
         let activity_visible = activity_visible
@@ -445,6 +449,11 @@ impl TranscriptView {
                                 expanded_message_details: &expanded_message_details,
                                 expanded_tool_calls: &expanded_tool_calls,
                                 tool_pairs: &tool_pairs,
+                                tool_groups: &tool_groups,
+                                expanded_tool_groups: &expanded_tool_groups,
+                                live_shell: &live_shell,
+                                rows: &rows,
+                                row_index: index,
                                 assistant_name: &assistant_name,
                                 find: find_results.as_deref(),
                                 window,

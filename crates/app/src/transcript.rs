@@ -45,6 +45,8 @@ use crate::{
 };
 
 const LIST_OVERDRAW: f32 = 180.0;
+/// How often a running shell call's elapsed time and latest output refresh.
+const LIVE_SHELL_TICK: Duration = Duration::from_secs(1);
 
 /// The centred chat column every transcript renders into.
 pub(crate) fn chat_column() -> gpui::Div {
@@ -67,6 +69,7 @@ pub(crate) struct TranscriptView {
     /// only through `edit_rows`, which keeps `tool_pairs` in step.
     rows: Rc<Vec<TranscriptRow>>,
     tool_pairs: Rc<TranscriptToolPairs>,
+    tool_groups: Rc<presentation::ToolGroups>,
     next_older_run_index: usize,
     history_load_state: TranscriptHistoryLoadState,
     // Reloads reuse history_load_state, but must not withdraw an already available composer.
@@ -95,6 +98,10 @@ pub(crate) struct TranscriptView {
     expanded_message_details: HashSet<TranscriptMessageKey>,
     /// Open tool rows map to `true`; a row still animating closed maps to `false`.
     expanded_tool_calls: HashMap<(TranscriptMessageKey, ToolCallId), bool>,
+    /// Open tool-call groups, by the row that starts the group.
+    expanded_tool_groups: HashSet<TranscriptMessageKey>,
+    /// What the active run's running shell calls have printed so far.
+    live_shell: Rc<HashMap<ToolCallId, hull_runtime::LiveShellOutput>>,
     provisional_text: String,
     context_usage: hull_runtime::ContextUsageState,
     provisional_attempt: Option<AttemptId>,
@@ -530,6 +537,7 @@ impl TranscriptView {
             loaded_runs: Vec::new(),
             rows: Rc::default(),
             tool_pairs: Rc::default(),
+            tool_groups: Rc::default(),
             next_older_run_index: 0,
             history_load_state: TranscriptHistoryLoadState::NotLoaded,
             initial_history: InitialHistory::Pending,
@@ -556,6 +564,8 @@ impl TranscriptView {
             code_scroll_controls: Rc::default(),
             expanded_message_details: HashSet::new(),
             expanded_tool_calls: HashMap::new(),
+            expanded_tool_groups: HashSet::new(),
+            live_shell: Rc::default(),
             provisional_text: String::new(),
             context_usage: hull_runtime::ContextUsageState::Unknown,
             provisional_attempt: None,
@@ -651,6 +661,7 @@ impl TranscriptView {
         self.code_scroll_controls = Rc::default();
         self.expanded_message_details.clear();
         self.expanded_tool_calls.clear();
+        self.expanded_tool_groups.clear();
         self.question_answers.clear();
         self.set_context_usage(hull_runtime::ContextUsageState::Unknown, cx);
         self.run_descriptors.clear();
@@ -788,6 +799,7 @@ impl TranscriptView {
         self.tool_activity_task = None;
         self.skill_install_presenter = None;
         self.skill_install_presentation_task = None;
+        self.live_shell = Rc::default();
         self.tool_activity = initial_activity;
         self.active_run_waiting = self
             .tool_activity
@@ -817,6 +829,8 @@ impl TranscriptView {
                 .ok();
             }
             let mut provisional_closed = false;
+            // One tick per second however often the reply streams, so elapsed time keeps moving.
+            let mut shell_tick = cx.background_executor().timer(LIVE_SHELL_TICK);
             loop {
                 // Completion is terminal; settle published provisional state before refreshing rows.
                 tokio::select! {
@@ -854,6 +868,10 @@ impl TranscriptView {
                             provisional_closed = true;
                         },
                     },
+                    () = &mut shell_tick => {
+                        shell_tick = cx.background_executor().timer(LIVE_SHELL_TICK);
+                        Self::refresh_live_shell(&this, cx, target, run).await;
+                    }
                 }
             }
         }));
@@ -1040,6 +1058,7 @@ impl TranscriptView {
         self.tool_activity_task = None;
         self.skill_install_presenter = None;
         self.skill_install_presentation_task = None;
+        self.live_shell = Rc::default();
         self.provisional_drop_requested = true;
         self.refresh_run_content(run, cx);
     }
@@ -1062,6 +1081,7 @@ impl TranscriptView {
     fn edit_rows<R>(&mut self, edit: impl FnOnce(&mut Vec<TranscriptRow>) -> R) -> R {
         let edited = edit(Rc::make_mut(&mut self.rows));
         self.tool_pairs = Rc::new(transcript_tool_pairs(&self.rows));
+        self.tool_groups = Rc::new(presentation::ToolGroups::new(&self.rows, &self.tool_pairs));
         edited
     }
 

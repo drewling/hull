@@ -487,6 +487,7 @@ impl TranscriptView {
         self.expanded_message_details.retain(|key| key.run() != run);
         self.expanded_tool_calls
             .retain(|(key, _), _| key.run() != run);
+        self.expanded_tool_groups.retain(|key| key.run() != run);
     }
 
     /// Drops a run's rows; what the user opened in it stays open when it loads again.
