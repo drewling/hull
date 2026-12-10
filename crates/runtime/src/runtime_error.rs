@@ -265,6 +265,8 @@ pub enum RuntimeError {
     ProjectRootChanged,
     #[error("command is not a project-list mutation")]
     InvalidProjectCommand,
+    #[error("chat history query is invalid: {0}")]
+    InvalidChatHistoryQuery(String),
     #[error("task input is missing or does not match its message")]
     InvalidWorkExecutionInput,
     #[error("user-model rewrite has no eligible evidence or another rewrite is already active")]
