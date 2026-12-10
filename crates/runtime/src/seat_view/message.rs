@@ -30,6 +30,13 @@ impl DeliverSeatMessageInput {
     }
 }
 
+/// A message waiting for its busy seat's turn.
+#[derive(Clone, Debug, PartialEq)]
+pub struct QueuedSeatMessageInfo {
+    pub run: RunId,
+    pub message: Message,
+}
+
 /// Tells a message that never reached its seat's turn that it was withdrawn.
 fn withdraw(queued: crate::QueuedSeatMessage) {
     drop(queued.started.send(Err(RuntimeError::RunNotActive)));
@@ -185,20 +192,46 @@ impl Runtime {
         }
     }
 
-    /// Takes back a message the user sent while its seat was busy, before the seat reads it. The
-    /// seat carries on with its other queued messages in order. Returns false once the seat has
-    /// claimed the message, and never touches a running turn.
+    /// The messages waiting for a busy seat's turn, in the order the seat will read them.
     ///
     /// # Errors
     /// Returns an error if queue bookkeeping fails.
-    pub fn take_back_seat_message(&self, run: RunId) -> Result<bool, RuntimeError> {
+    pub fn queued_seat_messages(
+        &self,
+        project: Option<ProjectId>,
+        seat: SeatId,
+    ) -> Result<Vec<QueuedSeatMessageInfo>, RuntimeError> {
+        let queues = self
+            .inner
+            .queued_seat_messages
+            .lock()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+        Ok(queues
+            .get(&(project, seat))
+            .into_iter()
+            .flat_map(|queue| &queue.messages)
+            .map(|queued| QueuedSeatMessageInfo {
+                run: queued.input.execution.run,
+                message: queued.input.message.clone(),
+            })
+            .collect())
+    }
+
+    /// Takes back a message the user sent while its seat was busy, before the seat reads it, and
+    /// returns it. The seat carries on with its other queued messages in order. Returns None once
+    /// the seat has claimed the message, and never touches a running turn.
+    ///
+    /// # Errors
+    /// Returns an error if queue bookkeeping fails.
+    pub fn take_back_seat_message(&self, run: RunId) -> Result<Option<Message>, RuntimeError> {
         // The queue's lock is also what the seat holds to claim its next message, so exactly one
         // of the two wins.
         let Some(queued) = self.remove_queued_seat_message(run)? else {
-            return Ok(false);
+            return Ok(None);
         };
+        let message = queued.input.message.clone();
         withdraw(queued);
-        Ok(true)
+        Ok(Some(message))
     }
 
     fn remove_queued_seat_message(
