@@ -165,6 +165,8 @@ pub(crate) struct SeatView {
     welcome_example_focus: [(FocusHandle, std::rc::Rc<std::cell::Cell<bool>>); 3],
     transcript: Entity<crate::transcript::TranscriptView>,
     file_viewer: Option<file_viewer::FileViewer>,
+    /// The project folder the viewer names files from, once a link or the file tree resolved it.
+    project_root: Option<std::path::PathBuf>,
     file_viewer_task: Option<Task<()>>,
     file_tree: Option<file_tree::FileTree>,
     file_tree_task: Option<Task<()>>,
@@ -598,6 +600,7 @@ impl SeatView {
             }),
             transcript,
             file_viewer: None,
+            project_root: None,
             file_viewer_task: None,
             file_tree: None,
             file_tree_task: None,

@@ -91,11 +91,17 @@ impl SeatView {
             let result = data
                 .resolve_user_file_path(target.project, path.clone())
                 .await;
+            // A file outside a project, as in Hull chat, keeps its full folder path.
+            let root = data
+                .resolve_user_file_path(target.project, PathBuf::new())
+                .await
+                .ok();
             // The seat or window can close while the project root is loading.
             this.update_in(cx, |this, window, cx| {
                 if this.target != target {
                     return;
                 }
+                this.project_root = root;
                 if this.file_viewer.is_none() && this.file_viewer_focus.is_none() {
                     this.file_viewer_focus = focus;
                 }
@@ -344,6 +350,31 @@ impl SeatView {
             )
     }
 
+    /// The muted line under the viewer title: the file's folder within the project, the project
+    /// name for a file at its root, or the full folder outside a project.
+    fn file_viewer_subtitle(&self, viewer: &FileViewer) -> String {
+        if matches!(viewer.content, FileContent::Browse) {
+            return "Project files".to_owned();
+        }
+        viewer.path.parent().map_or_else(String::new, |parent| {
+            let folder = match self
+                .project_root
+                .as_deref()
+                .and_then(|root| parent.strip_prefix(root).ok())
+            {
+                Some(relative) if relative.as_os_str().is_empty() => {
+                    self.project_seat.as_ref().map_or_else(
+                        || parent.file_name().unwrap_or_default().to_string_lossy(),
+                        |(project, _)| project.project_name().into(),
+                    )
+                }
+                Some(relative) => relative.to_string_lossy(),
+                None => parent.to_string_lossy(),
+            };
+            crate::transcript::without_control_and_bidi(&folder)
+        })
+    }
+
     pub(super) fn render_file_viewer(
         &self,
         narrow: bool,
@@ -365,13 +396,7 @@ impl SeatView {
             || label.clone(),
             |name| crate::transcript::without_control_and_bidi(&name.to_string_lossy()),
         );
-        let subtitle = if matches!(viewer.content, FileContent::Browse) {
-            "Project files".to_owned()
-        } else {
-            path.parent().map_or_else(String::new, |parent| {
-                crate::transcript::without_control_and_bidi(&parent.to_string_lossy())
-            })
-        };
+        let subtitle = self.file_viewer_subtitle(viewer);
         div()
             .id("file-viewer")
             .track_focus(&self.file_panel_focus)
