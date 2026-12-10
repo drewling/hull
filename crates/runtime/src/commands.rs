@@ -482,9 +482,8 @@ fn expand_arguments(body: &str, arguments: &[String]) -> Result<String, CommandE
                 digits.push(digit);
                 chars.next();
             }
-            let index = digits
-                .parse::<usize>()
-                .map_err(|_| CommandError::InvalidArguments)?;
+            // An unreadable placeholder is a fault in the command file, not in what was typed.
+            let index = digits.parse::<usize>().map_err(|_| CommandError::Changed)?;
             if index == 0 {
                 expanded.push('$');
                 expanded.push_str(&digits);
