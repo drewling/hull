@@ -212,6 +212,29 @@ pub struct ToolExecutionContext {
 }
 
 impl ToolExecutionContext {
+    /// The folder relative paths mean in file tools and shell: the seat's working folder in its
+    /// own project, else the project's root. Containment and claims use canonical paths.
+    pub(crate) async fn resolve_working_folder(
+        &self,
+        project: ProjectId,
+        root: PathBuf,
+    ) -> Result<PathBuf, ToolFailure> {
+        if self.run.project() != Some(project) {
+            return Ok(root);
+        }
+        let folder = self
+            .runtime
+            .resolved_seat_working_directory(project, self.run.owner, Some(root.as_path()))
+            .await
+            .map_err(|_| ToolFailure)?;
+        Ok(folder.unwrap_or(root))
+    }
+
+    async fn file_working_folder(&self, project: ProjectId) -> Result<PathBuf, ToolFailure> {
+        let root = self.project_root.clone().ok_or(ToolFailure)?;
+        self.resolve_working_folder(project, root).await
+    }
+
     pub(crate) fn decision_source(&self, call: hull_core::ToolCallId) -> hull_core::DecisionSource {
         hull_core::DecisionSource::ToolCall {
             run: self.run.run,
@@ -692,21 +715,12 @@ impl RuntimeTool for ShellTool {
                 .get("action")
                 .and_then(serde_json::Value::as_str);
             let working_root = if matches!(action, None | Some("run" | "start")) {
-                let working_directory = match (self.project, &root) {
-                    (Some(project), Some(root)) if context.run.project() == Some(project) => {
-                        context
-                            .runtime
-                            .resolved_seat_working_directory(
-                                project,
-                                context.run.owner,
-                                Some(root.as_path()),
-                            )
-                            .await
-                            .map_err(|_| ToolFailure)?
+                match (self.project, root) {
+                    (Some(project), Some(root)) => {
+                        Some(context.resolve_working_folder(project, root).await?)
                     }
-                    _ => None,
-                };
-                working_directory.or(root)
+                    (_, root) => root,
+                }
             } else {
                 None
             };
@@ -840,7 +854,7 @@ impl RuntimeTool for FileReadTool {
         cancellation: CancellationToken,
     ) -> ToolFuture<'_> {
         Box::pin(async move {
-            let root = context.project_root.clone().ok_or(ToolFailure)?;
+            let root = context.file_working_folder(self.project).await?;
             Ok(context
                 .runtime
                 .project_file_read(
@@ -899,7 +913,7 @@ impl RuntimeTool for FileEditTool {
         cancellation: CancellationToken,
     ) -> ToolFuture<'_> {
         Box::pin(async move {
-            let root = context.project_root.clone().ok_or(ToolFailure)?;
+            let root = context.file_working_folder(self.project).await?;
             Ok(crate::project_edit::edit(
                 &context.runtime,
                 (self.project, call.arguments().get("project_id").is_some()),
@@ -947,7 +961,7 @@ impl RuntimeTool for FileClaimTool {
         cancellation: CancellationToken,
     ) -> ToolFuture<'_> {
         Box::pin(async move {
-            let root = context.project_root.clone().ok_or(ToolFailure)?;
+            let root = context.file_working_folder(self.project).await?;
             let path = call.arguments()["path"]
                 .as_str()
                 .unwrap_or_default()
@@ -1026,7 +1040,7 @@ impl RuntimeTool for PatchTool {
         cancellation: CancellationToken,
     ) -> ToolFuture<'_> {
         Box::pin(async move {
-            let root = context.project_root.clone().ok_or(ToolFailure)?;
+            let root = context.file_working_folder(self.project).await?;
             if !root.is_dir() {
                 return Ok(invalid_tool_arguments());
             }
@@ -1088,7 +1102,7 @@ impl RuntimeTool for FileWriteTool {
         cancellation: CancellationToken,
     ) -> ToolFuture<'_> {
         Box::pin(async move {
-            let root = context.project_root.clone().ok_or(ToolFailure)?;
+            let root = context.file_working_folder(self.project).await?;
             Ok(context
                 .runtime
                 .project_file_write(self.project, root, &context.run, &call, cancellation)
@@ -1151,6 +1165,9 @@ impl RuntimeTool for SearchTool {
                 .bound_project_root(self.project)
                 .await
                 .map_err(|_| ToolFailure)?;
+            let root = context
+                .resolve_working_folder(self.project, root.path().to_path_buf())
+                .await?;
             let target = call
                 .arguments()
                 .get("project_id")

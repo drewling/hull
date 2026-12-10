@@ -306,6 +306,7 @@ impl Sidebar {
             open: self.menu_project == Some(id),
             selected,
             host: self.data.clone(),
+            locate_folder: props.locate_folder && current,
             stop_team: match props.stop_team {
                 super::StopTeamState::Ready(project) if project == id => Some(false),
                 super::StopTeamState::Stopping(project) if project == id => Some(true),
