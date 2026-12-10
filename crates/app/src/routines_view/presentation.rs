@@ -521,7 +521,8 @@ impl RoutinesView {
                             .label(self.data.project_name())
                             .w_auto()
                             .flex_shrink_0()
-                            .px_0()
+                            // The label shares the title's left edge; the quiet button's padding sits outside it.
+                            .ml(px(-spacing::SM))
                             .text_size(px(META_SIZE))
                             .text_color(theme.text_muted)
                             .on_click(
