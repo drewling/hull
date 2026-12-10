@@ -324,7 +324,8 @@ async fn hull_chat_acts_on_a_named_skill_with_described_tools() {
         let project_tools = requests[0]
             .tools
             .iter()
-            .filter(|tool| tool.name.starts_with("project."))
+            // project.ask_user asks the user directly, so it works without a project.
+            .filter(|tool| tool.name.starts_with("project.") && tool.name != "project.ask_user")
             .count();
         assert_eq!(
             project_tools, 0,
