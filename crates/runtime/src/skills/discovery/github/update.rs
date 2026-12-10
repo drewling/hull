@@ -4,7 +4,7 @@ use super::super::{
 };
 use super::client::{PinnedGitHubClient, install_issue};
 use super::scan::CandidateScan;
-use std::time::Duration;
+use std::{collections::BTreeMap, time::Duration};
 
 const CHECK_DEADLINE: Duration = Duration::from_secs(120);
 
@@ -85,28 +85,69 @@ async fn latest_revision_inner(
     .await
     .map_err(scan_install_issue)?;
     let prefix = format!("{skill_path}/");
-    let changes = client
+    let installed_tree = client
+        .recursive_tree(repository, installed_directory_tree_sha)
+        .await
+        .map_err(install_issue)?;
+    if installed_tree.truncated {
+        return Err(GitHubSkillInstallIssue::TreeTruncated);
+    }
+    let changes = changed_files(&installed_tree.tree, &tree.tree, &prefix);
+    // GitHub caps compare at 300 repository-wide files; use it only for optional line counts.
+    let stats = client
         .compare(repository, installed_commit_sha, &commit_sha)
         .await
-        .map_err(install_issue)?
-        .into_iter()
+        .map_err(install_issue)?;
+    let line_counts: BTreeMap<_, _> = stats
+        .iter()
+        .filter(|file| file.additions != 0 || file.deletions != 0)
         .filter_map(|file| {
-            let path = file.filename.strip_prefix(&prefix)?.to_owned();
-            let kind = match file.status.as_str() {
-                "added" => GitHubSkillFileChangeKind::Added,
-                "removed" => GitHubSkillFileChangeKind::Removed,
-                _ => GitHubSkillFileChangeKind::Modified,
-            };
-            // GitHub reports 0 and 0 for a file whose diff it did not compute.
-            let lines =
-                (file.additions + file.deletions > 0).then_some((file.additions, file.deletions));
-            Some(GitHubSkillFileChange { path, kind, lines })
+            Some((
+                file.filename.strip_prefix(&prefix)?,
+                (file.additions, file.deletions),
+            ))
+        })
+        .collect();
+    let changes = changes
+        .into_iter()
+        .map(|(path, kind)| GitHubSkillFileChange {
+            path: path.to_owned(),
+            kind,
+            lines: line_counts.get(path).copied(),
         })
         .collect();
     Ok(LatestRevision::Changed(Box::new(LatestSkill {
         candidate,
         changes,
     })))
+}
+
+pub(super) fn changed_files<'a>(
+    installed: &'a [super::client::TreeEntry],
+    latest: &'a [super::client::TreeEntry],
+    prefix: &str,
+) -> BTreeMap<&'a str, GitHubSkillFileChangeKind> {
+    let mut previous: BTreeMap<_, _> = installed
+        .iter()
+        .filter(|entry| entry.object_type == "blob")
+        .map(|entry| (entry.path.as_str(), entry))
+        .collect();
+    let mut changes = BTreeMap::new();
+    for entry in latest.iter().filter(|entry| entry.object_type == "blob") {
+        let Some(path) = entry.path.strip_prefix(prefix) else {
+            continue;
+        };
+        let kind = match previous.remove(path) {
+            Some(old) if old.sha == entry.sha && old.mode == entry.mode => continue,
+            Some(_) => GitHubSkillFileChangeKind::Modified,
+            None => GitHubSkillFileChangeKind::Added,
+        };
+        changes.insert(path, kind);
+    }
+    for path in previous.into_keys() {
+        changes.insert(path, GitHubSkillFileChangeKind::Removed);
+    }
+    changes
 }
 
 fn scan_install_issue(issue: GitHubSkillScanIssue) -> GitHubSkillInstallIssue {

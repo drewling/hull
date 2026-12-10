@@ -64,14 +64,13 @@ pub(super) struct TreeEntry {
 
 #[derive(Deserialize)]
 struct CompareResponse {
-    #[serde(default)]
+    status: String,
     files: Vec<CompareFile>,
 }
 
 #[derive(Deserialize)]
 pub(super) struct CompareFile {
     pub(super) filename: String,
-    pub(super) status: String,
     pub(super) additions: u64,
     pub(super) deletions: u64,
 }
@@ -216,7 +215,12 @@ impl PinnedGitHubClient {
             .await?;
         let compare: CompareResponse =
             serde_json::from_slice(&bytes).map_err(|_| RequestFailure::InvalidResponse)?;
-        Ok(compare.files)
+        // A diverged comparison counts lines from the merge base, not the installed commit.
+        Ok(if compare.status == "ahead" {
+            compare.files
+        } else {
+            Vec::new()
+        })
     }
 
     pub(super) async fn raw_file(

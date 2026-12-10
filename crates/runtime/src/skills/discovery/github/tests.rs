@@ -8,6 +8,28 @@ use super::{
 };
 
 #[test]
+fn skill_update_lists_both_sides_of_moves_and_mode_changes_from_the_pinned_trees() {
+    use super::super::GitHubSkillFileChangeKind::{Added, Modified, Removed};
+    let file = |path, mode| tree_entry(path, mode, "blob", Some(2));
+    let installed = [
+        file("old.md", "100644"),
+        file("tool", "100644"),
+        file("SKILL.md", "100644"),
+    ];
+    let latest = [
+        file("demo/new.md", "100644"),
+        file("demo/tool", "100755"),
+        file("demo/SKILL.md", "100644"),
+        file("other/old.md", "100644"),
+    ];
+    let changes = super::update::changed_files(&installed, &latest, "demo/");
+    assert_eq!(
+        changes.into_iter().collect::<Vec<_>>(),
+        [("new.md", Added), ("old.md", Removed), ("tool", Modified)]
+    );
+}
+
+#[test]
 fn repository_paths_reject_traversal_controls_and_platform_separators() {
     assert!(safe_git_path("skills/demo/SKILL.md"));
     for path in [
