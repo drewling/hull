@@ -129,7 +129,7 @@ impl SeatView {
         let start = Rc::new(Cell::new(Pixels::ZERO));
         let handle_focus = focus.clone();
         let press = cx.listener(move |view, _: &gpui::MouseDownEvent, window, cx| {
-            if view.owns_file_divider(divider, pointer_owner.as_ref(), window) {
+            if view.owns_file_divider(divider, pointer_owner.as_ref()) {
                 handle_focus.focus(window, cx);
             }
         });
@@ -163,12 +163,12 @@ impl SeatView {
                 .top_0()
         })
         .on_action(cx.listener(move |view, _: &ResizeLeft, window, cx| {
-            if view.owns_file_divider(divider, left_owner.as_ref(), window) {
+            if view.owns_file_divider(divider, left_owner.as_ref()) {
                 view.resize_file_divider(divider, -spacing::SM, window, cx);
             }
         }))
         .on_action(cx.listener(move |view, _: &ResizeRight, window, cx| {
-            if view.owns_file_divider(divider, right_owner.as_ref(), window) {
+            if view.owns_file_divider(divider, right_owner.as_ref()) {
                 view.resize_file_divider(divider, spacing::SM, window, cx);
             }
         }))
@@ -178,7 +178,7 @@ impl SeatView {
         panel.on_drag_move(cx.listener(
             |view, event: &gpui::DragMoveEvent<FileResize>, window, cx| {
                 let drag = event.drag(cx);
-                if !view.owns_file_divider(drag.divider, drag.owner.as_ref(), window) {
+                if !view.owns_file_divider(drag.divider, drag.owner.as_ref()) {
                     return;
                 }
                 let position = event.event.position.x;
