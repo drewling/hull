@@ -361,7 +361,7 @@ async fn file_viewer_retries_and_restores_the_draft_after_narrow_close(
         .unwrap();
 }
 
-/// A valid PDF with `count` blank 200 x 300 pt pages.
+/// A valid PDF with `count` blank pages, 300 pt tall; page `n` is `100 * (n + 1)` pt wide.
 fn blank_pdf(count: usize) -> Vec<u8> {
     let kids = (0..count)
         .map(|index| format!("{} 0 R", index + 3))
@@ -371,9 +371,12 @@ fn blank_pdf(count: usize) -> Vec<u8> {
         "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
         format!("<< /Type /Pages /Kids [{kids}] /Count {count} >>"),
     ];
-    objects.extend(
-        (0..count).map(|_| "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 300] >>".to_owned()),
-    );
+    objects.extend((1..=count).map(|page| {
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {} 300] >>",
+            100 * (page + 1)
+        )
+    }));
     let mut pdf = b"%PDF-1.4\n".to_vec();
     let mut offsets = Vec::new();
     for (index, object) in objects.iter().enumerate() {
@@ -429,11 +432,15 @@ async fn pdf_link_pages_beside_the_conversation(cx: &mut gpui::TestAppContext) {
         let transcript = view.read(cx).transcript.downgrade();
         crate::transcript::links::open_link(&transcript, "proof.pdf", None, window, cx);
     });
+    // Each page has its own width, so the drawn image says which page rendered, at Retina scale.
     let shows_page = |view: &SeatView, page: usize| {
         view.file_viewer.as_ref().is_some_and(|viewer| {
             matches!(&viewer.content, FileContent::Pdf(pages)
-                if pages.page == page && pages.count == 3)
-        }) && view.file_viewer_task.is_none()
+                if pages.page == page
+                    && pages.count == 3
+                    && pages.image.size(0).width.0 == 200 * (i32::try_from(page).unwrap() + 1)
+                    && pages.image.size(0).height.0 == 600)
+        })
     };
     window
         .real_condition_for(
@@ -443,17 +450,11 @@ async fn pdf_link_pages_beside_the_conversation(cx: &mut gpui::TestAppContext) {
             |view, _| shows_page(view, 1),
         )
         .await;
-    let page_size = window.update(|_, cx| match &view.read(cx).file_viewer {
-        Some(FileViewer {
-            content: FileContent::Pdf(pages),
-            ..
-        }) => pages.image.size(0),
-        _ => unreachable!(),
-    });
-    assert_eq!(
-        (page_size.width.0, page_size.height.0),
-        (400, 600),
-        "the page renders at Retina scale"
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let page = window.debug_bounds("pdf-page").expect("page drawn");
+    assert!(
+        (f32::from(page.size.height) - f32::from(page.size.width) * 1.5).abs() < 2.0,
+        "the 200 x 300 pt page keeps its shape at the viewer's width: {page:?}"
     );
     let labels = |window: &mut gpui::VisualTestContext| {
         window.update(|window, cx| {

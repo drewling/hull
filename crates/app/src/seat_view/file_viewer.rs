@@ -795,13 +795,25 @@ impl SeatView {
                     )
                     .into_any_element()
             }
-            FileContent::Pdf(pages) => img(pages.image.clone())
-                .id("pdf-page")
-                .debug_selector(|| "pdf-page".into())
-                .w_full()
-                .border_1()
-                .border_color(theme.border)
-                .into_any_element(),
+            FileContent::Pdf(pages) => {
+                let size = pages.image.size(0);
+                // `img` takes its pixel height when only the width is relative, so the wrapper
+                // holds the page's shape and the image fills it.
+                #[expect(
+                    clippy::cast_precision_loss,
+                    reason = "Rendered sides are capped at a few thousand pixels."
+                )]
+                let ratio = size.width.0 as f32 / size.height.0 as f32;
+                div()
+                    .id("pdf-page")
+                    .debug_selector(|| "pdf-page".into())
+                    .w_full()
+                    .aspect_ratio(ratio)
+                    .border_1()
+                    .border_color(theme.border)
+                    .child(img(pages.image.clone()).size_full())
+                    .into_any_element()
+            }
             FileContent::Source(editor) => Editor::new(editor)
                 .readonly(true)
                 .appearance(false)
