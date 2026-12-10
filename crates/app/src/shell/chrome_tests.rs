@@ -1139,7 +1139,7 @@ async fn switching_seats_keeps_a_queued_message_that_can_be_taken_back(
         .build()
         .unwrap();
     let root = tempfile::tempdir().unwrap();
-    let (release, server) =
+    let (release, request_seen, server) =
         crate::runtime_data::test_support::gated_provider(root.path(), 1, Some("wrong database"));
     let (shell, window) = mount_roster_shell_at(test_cx, root.path()).await;
     let host = window.update(|_, cx| shell.read(cx).host_runtime_data().unwrap());
@@ -1232,6 +1232,10 @@ async fn switching_seats_keeps_a_queued_message_that_can_be_taken_back(
         window.run_until_parked();
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
+    // The provider holds the first request, so the seat cannot read a queued message before this.
+    request_seen
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .expect("the provider receives the first request");
     send("use the wrong database", window);
     window
         .real_condition_for(&shell, SHELL_WAIT, "the message waits", |_, _| {
