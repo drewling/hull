@@ -34,7 +34,7 @@ pub(super) async fn work_create(
     let requested_seat = seat
         .map(|seat| parse_id::<SeatId>(seat, "seat"))
         .transpose()?;
-    let (start_route, queued_reason) = if let Some(seat) = requested_seat {
+    let (start_route, mut queued_reason) = if let Some(seat) = requested_seat {
         let selection = runtime.seat_model_selection(project, seat).await?;
         let route_status = Some(&selection.current_route);
         let no_host_default = matches!(
@@ -132,20 +132,26 @@ pub(super) async fn work_create(
         ),
         None => None,
     };
-    let start_reason = if start_result.is_some() {
-        None
-    } else {
-        queued_reason
-    };
+    let mut status = start_result
+        .as_ref()
+        .map_or("queued", |(_, _, status)| *status);
+    if detach && start_result.is_none() {
+        let reason = "No provider route is available to run this work.";
+        runtime
+            .block_work(project, task, seat, reason.into())
+            .await?;
+        queued_reason = Some(reason);
+        status = "blocked";
+    }
     Ok(json!({
         "project": project,
         "task": task,
         "seat": seat,
         "title": title,
-        "status": start_result.as_ref().map_or("queued", |(_, _, status)| *status),
+        "status": status,
         "run": start_result.as_ref().map(|(run, _, _)| run),
         "run_status": start_result.as_ref().map_or("not_started", |(_, state, _)| *state),
-        "start_reason": start_reason
+        "start_reason": queued_reason
     }))
 }
 
