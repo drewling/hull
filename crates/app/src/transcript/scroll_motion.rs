@@ -4,7 +4,7 @@ use std::{
     time::Duration,
 };
 
-use gpui::{Context, FollowMode, Pixels, Window, point};
+use gpui::{Context, FollowMode, ListOffset, Pixels, Window, point};
 
 use super::TranscriptView;
 
@@ -32,6 +32,17 @@ impl ScrollMotion {
     ) {
         let list = view.list.clone();
         list.set_follow_mode(FollowMode::Normal);
+        // A newly loaded Find result has not been measured yet. `scroll_to_reveal_item` then
+        // cannot derive a pixel offset and leaves the viewport where it was. A logical anchor
+        // makes the next layout measure and display the selected row.
+        if list.bounds_for_item(index).is_none() {
+            list.scroll_to(ListOffset {
+                item_ix: index,
+                offset_in_item: Pixels::ZERO,
+            });
+            cx.notify();
+            return;
+        }
         let start = list.scroll_px_offset_for_scrollbar().y;
         list.scroll_to_reveal_item(index);
         let target = list.scroll_px_offset_for_scrollbar().y;

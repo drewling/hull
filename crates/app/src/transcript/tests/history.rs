@@ -2321,6 +2321,18 @@ async fn find_pages_a_loaded_run_until_it_reaches_a_saved_match(
             })
         })
         .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let view = view.read(cx);
+        let find = view.find.as_ref().unwrap();
+        let row = find.results.matches[find.results.selected].row;
+        assert!(
+            view.list.bounds_for_item(row).is_some(),
+            "saved Find must reveal the loaded match in the visible viewport"
+        );
+    });
 }
 
 /// Twenty runs of thirteen rows each: a prompt, ten tool calls with their results and a reply.
