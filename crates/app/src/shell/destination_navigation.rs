@@ -207,9 +207,10 @@ impl AppShell {
                 task,
             } => shell.open_handoff(*project, *seat, *task, window, cx),
             crate::seat_view::SeatViewEvent::Back => shell.return_from_handoff(window, cx),
-            // Hull chat has no project folder, so it never opens a Terminal.
+            // Hull chat has no project folder or team, so it never opens a Terminal or tiles.
             crate::seat_view::SeatViewEvent::TerminalOpened(_)
-            | crate::seat_view::SeatViewEvent::TerminalClosed => {}
+            | crate::seat_view::SeatViewEvent::TerminalClosed
+            | crate::seat_view::SeatViewEvent::ToggleTeamChats => {}
         })
         .detach();
         let active = self.destination == AppDestination::HullConversation;

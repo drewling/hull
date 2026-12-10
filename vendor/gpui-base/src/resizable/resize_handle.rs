@@ -26,9 +26,10 @@ type DragConstructor<T, E> = Box<dyn Fn(&T, &Point<Pixels>, &mut Window, &mut Ap
 /// hover that a surrounding drawer has to count as its own -- goes on the
 /// handle through the interactive element traits.
 ///
-/// The band occludes. While the pointer is on it nothing behind it reads as
-/// hovered, its own container included, so a container that has to know the
-/// pointer is still over it listens on the handle as well.
+/// The band occludes everything but scrolling. While the pointer is on it
+/// nothing behind it reads as hovered, its own container included, so a
+/// container that has to know the pointer is still over it listens on the
+/// handle as well. A scroll still reaches the scrollable region behind it.
 ///
 /// The band's element id, its `"handle"` group, its occlusion and its drag
 /// are base's: an `id`, `group`, hitbox behavior or `on_drag` set through the
@@ -287,7 +288,7 @@ impl<T: 'static, E: 'static + Render> Element for ResizeHandle<T, E> {
             let mut el = base
                 .id(self.id.clone())
                 .test_support()
-                .occlude()
+                .block_mouse_except_scroll()
                 .absolute()
                 .flex_shrink_0()
                 .group("handle")

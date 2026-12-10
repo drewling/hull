@@ -390,6 +390,7 @@ fn install_app_commands(cx: &mut App, data_dir: Option<&std::path::Path>) {
     cx.set_global(keymap::KeymapState::load(data_dir));
     cx.bind_keys(seat_view::command_footer_bindings());
     cx.bind_keys(seat_view::file_divider_bindings());
+    cx.bind_keys(seat_view::team_tile_bindings());
     cx.bind_keys(seat_view::terminal_bindings());
     cx.bind_keys(seat_view::file_tree_bindings());
     cx.bind_keys(seat_view::pdf_viewer_bindings());

@@ -344,7 +344,10 @@ impl Render for SeatView {
             .when(welcome, |view| view.child(self.render_welcome(window, cx)))
             .when(!welcome, |view| {
                 view.child(self.render_header(window, cx))
-                    .child(self.transcript.clone())
+                    .map(|view| match &self.team_tiles {
+                        Some(tiles) => view.child(tiles.clone()),
+                        None => view.child(self.transcript.clone()),
+                    })
                     .children(self.render_queued_messages(cx))
                     .child(self.render_composer_area(initial_history_pending, window, cx))
             });
@@ -538,6 +541,44 @@ impl SeatView {
             }))
     }
 
+    /// Names the recipient above the shared composer while the team chats are tiled.
+    fn render_replying_to(&self, cx: &Context<Self>) -> Option<impl IntoElement> {
+        self.team_tiles.as_ref()?;
+        let seat = self.seat()?;
+        let theme = cx.hull_theme();
+        let (path, tone) = crate::seat_symbol::seat_icon(seat.seat, seat.icon.as_deref());
+        Some(
+            div()
+                .debug_selector(|| "seat-replying-to".into())
+                .w_full()
+                .max_w(px(CHAT_COLUMN_MAX_WIDTH))
+                .flex()
+                .items_center()
+                .gap(px(spacing::ICON_GAP))
+                .text_size(px(crate::theme::META_SIZE))
+                .text_color(theme.text_muted)
+                .child("Replying to")
+                .child(
+                    gpui::svg()
+                        .path(path)
+                        .flex_none()
+                        .ml(px(spacing::XS))
+                        .size(px(crate::theme::INLINE_ICON_SIZE))
+                        .text_color(crate::seat_symbol::seat_tone(&theme, tone)),
+                )
+                .child(
+                    div()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .whitespace_nowrap()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(theme.text)
+                        .child(seat.display_name.clone()),
+                ),
+        )
+    }
+
     fn render_model_save_recovery(
         &self,
         window: &Window,
@@ -705,6 +746,7 @@ impl SeatView {
                             .child(menu),
                     )
                 })
+                .children(self.render_replying_to(cx))
                 .child(
                     div()
                         .w_full()

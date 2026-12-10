@@ -32,7 +32,8 @@ gpui_kit::assets::icon_assets!(
         Trash,
         ArrowUpRight,
         ScrollText,
-        Webhook
+        Webhook,
+        LayoutGrid
     ]
 );
 

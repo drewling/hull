@@ -197,6 +197,8 @@ pub struct AppShell {
     /// The previous seat's view, drawn over `seat_view` until its first history load settles so a
     /// switch changes the screen in one frame instead of showing a loading skeleton.
     outgoing_seat_view: Option<gpui::Entity<SeatViewEntity>>,
+    /// The project's seat chats tiled beside the lead, while the seat header's toggle is on.
+    team_tiles: Option<gpui::Entity<crate::seat_view::TeamTiles>>,
     /// The chat a handoff was opened from, kept alive so Back restores its scroll and draft.
     handoff_return: Option<HandoffReturn>,
     runtime_bootstrap_task: Option<Task<()>>,
@@ -546,6 +548,7 @@ impl AppShell {
             seat_view: None,
             seat_terminals: std::collections::HashMap::new(),
             outgoing_seat_view: None,
+            team_tiles: None,
             handoff_return: None,
             runtime_bootstrap_task: None,
             selection_epochs: ProjectSelectionEpoch::default(),
