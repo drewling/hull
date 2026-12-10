@@ -205,9 +205,11 @@ pub(crate) struct SeatView {
     schedule_selected: bool,
     latest_submitted_run: Option<RunId>,
     pending_sent_drafts: Vec<PendingSentDraft>,
+    /// What Runtime holds for this seat while it is busy, shown under the transcript.
+    queued_messages: Vec<crate::runtime_data::QueuedMessage>,
+    /// Receipts for the queued messages this view sent.
     queued_sends: Vec<queued::QueuedSend>,
-    /// Waiting messages of chats that are not open, restored when their chat returns.
-    parked_queued_sends: std::collections::HashMap<SeatViewTarget, Vec<queued::QueuedSend>>,
+    taking_back: std::collections::HashSet<RunId>,
     failed_sent_drafts: Vec<(PendingSentDraft, String)>,
     stop_requested_for: Option<(SeatViewTarget, RunId)>,
     stop_error: Option<(SeatViewTarget, RunId, String)>,
@@ -427,6 +429,7 @@ impl SeatView {
                 false,
             );
         }
+        let queued_messages = data.queued_seat_messages(target).unwrap_or_default();
         let current_run = project_seat
             .as_ref()
             .map_or(Err(ViewError::Unknown), |(_, seat)| seat.current_run);
@@ -648,8 +651,9 @@ impl SeatView {
             schedule_selected: initial_draft.schedule,
             latest_submitted_run: None,
             pending_sent_drafts: Vec::new(),
+            queued_messages,
             queued_sends: Vec::new(),
-            parked_queued_sends: std::collections::HashMap::new(),
+            taking_back: std::collections::HashSet::new(),
             failed_sent_drafts: Vec::new(),
             stop_requested_for: None,
             stop_error: None,
@@ -778,11 +782,13 @@ impl SeatView {
             }
             self.latest_submitted_run = None;
             self.pending_sent_drafts.clear();
-            self.swap_queued_sends(target);
+            self.queued_sends.clear();
+            self.taking_back.clear();
             self.failed_sent_drafts.clear();
             self.dismiss_provider_recovery_toast(cx);
             self.clear_effort_retry(window, cx);
             self.target = target;
+            self.refresh_queued_messages(cx);
             self.context_usage = hull_runtime::ContextUsageState::Unknown;
             self.message_task = None;
             self.attachment_task = None;
@@ -955,6 +961,7 @@ impl SeatView {
                         }
                         view.refresh_transcript_for(target, cx);
                         view.refresh_run_state(cx);
+                        view.refresh_queued_messages(cx);
                         if let Some(change) = change
                             && let Some(state) = change.state
                         {

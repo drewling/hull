@@ -6,6 +6,63 @@ use hull_runtime::{AnswerDecisionInput, HostProviderRouteSettings, Runtime};
 use std::{path::PathBuf, sync::Arc};
 use tokio::runtime::Handle;
 
+/// A loopback chat provider, written into `root` as the default route, that answers `connections`
+/// requests, each once `release` is signalled. A request that mentions `forbidden` fails the test.
+pub(crate) fn gated_provider(
+    root: &std::path::Path,
+    connections: usize,
+    forbidden: Option<&'static str>,
+) -> (std::sync::mpsc::Sender<()>, std::thread::JoinHandle<()>) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let routes = serde_json::json!({"default_route":"local", "routes":[{"id":"local", "provider_id":"local", "provider":"chat_completions", "endpoint":format!("http://{}/v1", listener.local_addr().unwrap()), "api_key_env":"PATH", "model":"fixture"}]});
+    std::fs::write(
+        root.join("provider-routes.json"),
+        serde_json::to_vec(&routes).unwrap(),
+    )
+    .unwrap();
+    let (release, wait) = std::sync::mpsc::channel();
+    let server = std::thread::spawn(move || {
+        for _ in 0..connections {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                .unwrap();
+            let mut bytes = Vec::new();
+            let mut buffer = [0; 4096];
+            loop {
+                let count = socket.read(&mut buffer).unwrap();
+                assert_ne!(count, 0);
+                bytes.extend_from_slice(&buffer[..count]);
+                let request = String::from_utf8_lossy(&bytes);
+                if let Some((head, body)) = request.split_once("\r\n\r\n") {
+                    let length = head
+                        .lines()
+                        .find_map(|line| {
+                            line.to_ascii_lowercase()
+                                .strip_prefix("content-length:")?
+                                .trim()
+                                .parse::<usize>()
+                                .ok()
+                        })
+                        .unwrap_or(0);
+                    if body.len() >= length {
+                        break;
+                    }
+                }
+            }
+            if let Some(forbidden) = forbidden {
+                assert!(!String::from_utf8_lossy(&bytes).contains(forbidden));
+            }
+            wait.recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap();
+            let body = "data: {\"choices\":[{\"delta\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+            write!(socket, "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
+        }
+    });
+    (release, server)
+}
+
 /// Only projects under test need existing directories. List-only rows can have offline roots.
 pub(crate) fn seed_project_list(
     root: &tempfile::TempDir,

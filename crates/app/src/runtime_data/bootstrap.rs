@@ -112,6 +112,18 @@ pub(crate) struct QueuedSeatMessage {
         std::pin::Pin<Box<dyn std::future::Future<Output = Result<StartedRun, String>> + Send>>,
 }
 
+/// A message waiting for its busy seat, as the seat will read it.
+pub(crate) struct QueuedMessage {
+    pub run: RunId,
+    pub text: String,
+}
+
+/// A queued message returned to its sender, with the files it cited.
+pub(crate) struct TakenBackMessage {
+    pub text: String,
+    pub attachments: Vec<std::sync::Arc<PendingAttachment>>,
+}
+
 pub(crate) enum SeatMessageResult {
     Started(StartedRun),
     Queued(QueuedSeatMessage),

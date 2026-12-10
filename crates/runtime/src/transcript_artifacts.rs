@@ -57,7 +57,11 @@ impl Runtime {
         })
     }
 
-    pub(super) async fn load_image_attachments(
+    /// Reads back the files and images a user message cites.
+    ///
+    /// # Errors
+    /// Returns an error if an attachment is missing, changed or cannot be read.
+    pub async fn load_image_attachments(
         &self,
         messages: &[Message],
     ) -> Result<Vec<(ArtifactRef, Vec<u8>)>, RuntimeError> {
