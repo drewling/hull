@@ -45,6 +45,7 @@ async fn routes_commands_to_the_open_app_and_falls_back_when_closed() {
         contexts,
         data_dir.clone(),
         stop.clone(),
+        None,
     ));
 
     let status = tokio::time::timeout(Duration::from_secs(10), async {
@@ -78,6 +79,72 @@ async fn routes_commands_to_the_open_app_and_falls_back_when_closed() {
             .unwrap(),
         None
     );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn routes_quick_entry_once_to_the_open_app() {
+    let directory = tempfile::tempdir().unwrap();
+    let data_dir = directory.path().to_path_buf();
+    let (runtime, _) = open_runtime(&data_dir).await.unwrap();
+    let contexts = Arc::new(ProjectRuntimeContexts::new(
+        Some(data_dir.clone()),
+        runtime.clone(),
+    ));
+    let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+    let stop = CancellationToken::new();
+    let server = tokio::spawn(serve_cli(
+        runtime.clone(),
+        contexts,
+        data_dir.clone(),
+        stop.clone(),
+        Some(sender),
+    ));
+    let request = QuickEntryRequest {
+        source_app: Some("Mail".into()),
+        text: Some("selected text".into()),
+        paths: vec![data_dir.join("attachment.txt")],
+    };
+    let client_root = data_dir.clone();
+    let client_request = request.clone();
+    let client = tokio::spawn(async move {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                match execute_quick_entry_in_app(&client_root, client_request.clone()).await? {
+                    Some(value) => break Ok::<_, CliError>(value),
+                    None => tokio::time::sleep(Duration::from_millis(20)).await,
+                }
+            }
+        })
+        .await
+        .unwrap()
+    });
+    let intent = tokio::time::timeout(Duration::from_secs(10), receiver.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(intent.request, request);
+    intent.confirm(true);
+    let response = client.await.unwrap().unwrap();
+    assert_eq!(response["queued"], true);
+    assert!(receiver.try_recv().is_err());
+
+    let rejected = tokio::spawn({
+        let data_dir = data_dir.clone();
+        let request = request.clone();
+        async move { execute_quick_entry_in_app(&data_dir, request).await }
+    });
+    receiver.recv().await.unwrap().confirm(false);
+    assert!(
+        rejected
+            .await
+            .unwrap()
+            .unwrap_err()
+            .to_string()
+            .contains("could not show")
+    );
+    stop.cancel();
+    server.await.unwrap().unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 

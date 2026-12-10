@@ -21,6 +21,8 @@ use std::{
     sync::Arc,
 };
 use tokio::io::{AsyncRead, AsyncReadExt};
+#[cfg(windows)]
+use tokio::sync::{mpsc::UnboundedSender, oneshot};
 #[cfg(unix)]
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
@@ -42,6 +44,30 @@ struct Request {
     /// The prompt for `hull -p`, already joined with stdin by the client.
     #[serde(default)]
     prompt: Option<String>,
+    #[serde(default)]
+    quick_entry: Option<QuickEntryRequest>,
+}
+
+/// Content sent to the desktop Quick Entry composer.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct QuickEntryRequest {
+    pub source_app: Option<String>,
+    pub text: Option<String>,
+    pub paths: Vec<PathBuf>,
+}
+
+/// One request to the UI, with an acknowledgement after the popup is shown.
+#[cfg(windows)]
+pub struct QuickEntryIntent {
+    pub request: QuickEntryRequest,
+    confirmation: oneshot::Sender<bool>,
+}
+
+#[cfg(windows)]
+impl QuickEntryIntent {
+    pub fn confirm(self, shown: bool) {
+        let _ = self.confirmation.send(shown);
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -83,6 +109,15 @@ pub async fn execute_pipe_in_app(data_dir: &Path, prompt: &str) -> Result<Option
     request_in_app(data_dir, &["-p".to_owned()], Some(prompt.to_owned())).await
 }
 
+/// Shows the running Windows app's Quick Entry composer. Returns `None` when no app is listening.
+#[cfg(windows)]
+pub async fn open_quick_entry_in_app(
+    data_dir: &Path,
+    request: QuickEntryRequest,
+) -> Result<Option<Value>, CliError> {
+    windows::execute_quick_entry_in_app(data_dir, request).await
+}
+
 #[cfg(unix)]
 async fn request_in_app(
     data_dir: &Path,
@@ -107,6 +142,7 @@ async fn request_in_app(
         args: args.to_vec(),
         cwd,
         prompt,
+        quick_entry: None,
     })
     .map_err(|error| super::json_error(&error))?;
     request.push(b'\n');
@@ -206,7 +242,19 @@ pub async fn serve_cli(
     data_dir: PathBuf,
     cancellation: CancellationToken,
 ) -> std::io::Result<()> {
-    windows::serve_cli(runtime, contexts, data_dir, cancellation).await
+    windows::serve_cli(runtime, contexts, data_dir, cancellation, None).await
+}
+
+/// Serves CLI commands and forwards Quick Entry requests to the Windows app UI.
+#[cfg(windows)]
+pub async fn serve_cli_with_quick_entry(
+    runtime: Runtime,
+    contexts: Arc<ProjectRuntimeContexts>,
+    data_dir: PathBuf,
+    cancellation: CancellationToken,
+    quick_entry: UnboundedSender<QuickEntryIntent>,
+) -> std::io::Result<()> {
+    windows::serve_cli(runtime, contexts, data_dir, cancellation, Some(quick_entry)).await
 }
 
 #[cfg(unix)]
@@ -273,9 +321,34 @@ async fn respond<R: AsyncRead + Unpin + Send + 'static>(
     contexts: &ProjectRuntimeContexts,
     data_dir: &Path,
     cancellation: CancellationToken,
+    #[cfg(windows)] quick_entry: Option<&UnboundedSender<QuickEntryIntent>>,
 ) -> Result<Value, CliError> {
     let request: Request =
         serde_json::from_str(line).map_err(|_| CliError("invalid CLI request".into()))?;
+    #[cfg(windows)]
+    if let Some(entry) = request.quick_entry {
+        if !request.args.is_empty() || request.prompt.is_some() {
+            return Err(CliError("invalid Quick Entry request".into()));
+        }
+        let (confirmation, shown) = oneshot::channel();
+        quick_entry
+            .ok_or_else(|| CliError("the Hull app cannot open Quick Entry".into()))?
+            .send(QuickEntryIntent {
+                request: entry,
+                confirmation,
+            })
+            .map_err(|_| CliError("the Hull app stopped listening for Quick Entry".into()))?;
+        let shown = tokio::select! {
+            () = cancellation.cancelled() => return Err(CliError("the Hull app is closing".into())),
+            result = tokio::time::timeout(std::time::Duration::from_secs(30), shown) => result
+                .map_err(|_| CliError("the Hull app did not confirm Quick Entry".into()))?
+                .map_err(|_| CliError("the Hull app closed before showing Quick Entry".into()))?,
+        };
+        if !shown {
+            return Err(CliError("the Hull app could not show Quick Entry".into()));
+        }
+        return Ok(serde_json::json!({ "queued": true }));
+    }
     let command = match parse_args(&request.args) {
         Ok(parsed) => parsed.command,
         Err(ParseError::Usage(message) | ParseError::Display(message)) => {

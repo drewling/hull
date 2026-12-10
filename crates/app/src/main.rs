@@ -42,7 +42,7 @@ mod offscreen_capture;
 mod palette;
 mod panic_log;
 mod project_home;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 mod quick_entry;
 mod quit_warning;
 mod routines_view;
@@ -178,6 +178,29 @@ fn main() {
         }
         return;
     }
+    #[cfg(windows)]
+    if let Some(request) = launch.quick_entry.clone() {
+        let data_dir = launch
+            .data_dir
+            .clone()
+            .map_or_else(hull_cli::default_data_dir, Ok);
+        let data_dir = match data_dir {
+            Ok(path) => path,
+            Err(error) => {
+                eprintln!("Hull data directory is unavailable: {error}");
+                std::process::exit(2);
+            }
+        };
+        let tokio = tokio::runtime::Runtime::new().expect("Quick Entry runtime");
+        match tokio.block_on(hull_cli::open_quick_entry_in_app(&data_dir, request)) {
+            Ok(Some(_)) => return,
+            Ok(None) => {}
+            Err(error) => {
+                eprintln!("Hull Quick Entry could not reach the app: {error}");
+                std::process::exit(2);
+            }
+        }
+    }
     // Capture only the shell inputs Hull passes to child processes, once at startup.
     (launch.shell_path, launch.inherited_shell_environment) = hull_runtime::startup_shell_inputs();
     let panic_data_dir = launch
@@ -260,8 +283,10 @@ fn main() {
                 cx.set_global(startup_trace);
             }
             install_app_commands(cx, launch.data_dir.as_deref());
+            #[cfg(windows)]
+            quick_entry::install(cx, launch.quick_entry.clone());
             #[cfg(target_os = "macos")]
-            quick_entry::install(cx);
+            quick_entry::install(cx, None);
             cx.set_global(QuitWarningState::default());
             let updater = cx.new(|_| updater::Updater::new(RELEASE_VERSION));
             cx.set_global(updater::UpdaterGlobal(updater));

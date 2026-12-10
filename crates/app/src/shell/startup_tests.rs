@@ -336,6 +336,8 @@ pub(super) fn scratch_launch(root: &Path, shell: &Path) -> crate::launch::AppLau
         data_dir: Some(root.to_owned()),
         #[cfg(windows)]
         install_managed: false,
+        #[cfg(windows)]
+        quick_entry: None,
         shell_path: Some(shell.to_owned()),
         inherited_shell_environment: crate::runtime_data::test_support::test_environment(root),
     }

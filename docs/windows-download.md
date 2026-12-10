@@ -23,6 +23,10 @@ The release manifest is signed. Windows may still show a warning based on the
 executable signature or reputation. Verify the ZIP against the release's
 `SHA256SUMS.txt`. The `SHA256SUMS.txt` inside the ZIP covers its executables.
 
-The macOS **Send to Hull** action in the system Services menu is Mac-only.
-Windows does not register that system action or open its Quick Entry composer;
-start a chat or add a project from the Hull window instead.
+The macOS **Send to Hull** action lives in the system Services menu. On Windows,
+run `hull-app.exe --quick-entry` to open the same floating composer. Add
+`--text "selected text" --source-app "app name"` to quote text, or put file
+paths after `--quick-entry` to attach them. If Hull is already open, the
+launcher forwards the request to that session through its private local pipe.
+The Windows launcher does not yet register an Explorer action or capture the
+selection in another app automatically.

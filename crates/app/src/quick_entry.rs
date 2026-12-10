@@ -16,6 +16,7 @@ use gpui_component::{
     searchable_list::SearchableListItem,
     select::{Select, SelectEvent, SelectState},
 };
+use hull_cli::QuickEntryRequest;
 use hull_core::{ProjectId, RunId};
 
 use crate::{
@@ -27,6 +28,7 @@ use crate::{
     theme::{ActiveHullTheme as _, COMPOSER_RADIUS, LABEL_SIZE, META_SIZE, spacing},
 };
 
+#[cfg(target_os = "macos")]
 mod service;
 #[cfg(test)]
 mod tests;
@@ -42,14 +44,6 @@ const PICKER_WIDTH: f32 = 200.0;
 const PICKER_MENU_CLEARANCE: f32 = 6.0 + 8.0 + 2.0 * (4.0 + 1.0);
 const QUOTE_MAX_HEIGHT: f32 = 120.0;
 
-/// What the Services menu handed over.
-#[derive(Debug, Default, PartialEq)]
-pub(crate) struct QuickEntryRequest {
-    pub source_app: Option<String>,
-    pub text: Option<String>,
-    pub paths: Vec<PathBuf>,
-}
-
 /// The open panel, and a request that arrived before Hull's runtime started.
 #[derive(Default)]
 struct QuickEntryState {
@@ -59,31 +53,49 @@ struct QuickEntryState {
 
 impl gpui::Global for QuickEntryState {}
 
-pub(crate) fn install(cx: &mut App) {
-    cx.set_global(QuickEntryState::default());
+pub(crate) fn install(cx: &mut App, initial: Option<QuickEntryRequest>) {
+    cx.set_global(QuickEntryState {
+        pending: initial,
+        ..Default::default()
+    });
     cx.bind_keys([KeyBinding::new("escape", Dismiss, Some("QuickEntry"))]);
     cx.observe_global::<RuntimeHostGlobal>(|cx| {
+        #[cfg(windows)]
+        if let Some(host) = cx.try_global::<RuntimeHostGlobal>()
+            && let Some(mut requests) = host.0.take_quick_entry_requests()
+        {
+            cx.spawn(async move |cx| {
+                while let Some(intent) = requests.recv().await {
+                    let shown = cx.update(|cx| open(intent.request.clone(), cx));
+                    intent.confirm(shown);
+                }
+            })
+            .detach();
+        }
         if let Some(request) = cx.global_mut::<QuickEntryState>().pending.take() {
             open(request, cx);
         }
     })
     .detach();
-    let mut requests = service::register();
-    cx.spawn(async move |cx| {
-        while let Some(request) = requests.recv().await {
-            cx.update(|cx| open(request, cx));
-        }
-    })
-    .detach();
+    #[cfg(target_os = "macos")]
+    {
+        let mut requests = service::register();
+        cx.spawn(async move |cx| {
+            while let Some(request) = requests.recv().await {
+                cx.update(|cx| open(request, cx));
+            }
+        })
+        .detach();
+    }
 }
 
-fn open(request: QuickEntryRequest, cx: &mut App) {
+fn open(request: QuickEntryRequest, cx: &mut App) -> bool {
     let Some(host) = cx
         .try_global::<RuntimeHostGlobal>()
         .map(|host| host.0.data())
     else {
         cx.global_mut::<QuickEntryState>().pending = Some(request);
-        return;
+        return false;
     };
     // A second request replaces the open panel rather than stacking another one.
     dismiss(cx);
@@ -117,8 +129,12 @@ fn open(request: QuickEntryRequest, cx: &mut App) {
                 tracing::warn!(%error, "quick entry closed before it was shown");
             }
             cx.global_mut::<QuickEntryState>().window = window.downcast();
+            true
         }
-        Err(error) => tracing::error!(%error, "failed to open quick entry"),
+        Err(error) => {
+            tracing::error!(%error, "failed to open quick entry");
+            false
+        }
     }
 }
 
@@ -494,6 +510,7 @@ fn dismiss(cx: &mut App) {
 /// Closes the panel and returns the user to the app they sent from.
 fn finish(cx: &mut App) {
     dismiss(cx);
+    #[cfg(target_os = "macos")]
     service::return_to_source();
 }
 
