@@ -10,8 +10,7 @@ impl SkillRegistry {
     #[must_use]
     pub fn list(&self) -> SkillListPage {
         let mut entries = Vec::new();
-        let mut omitted = 0;
-        for entry in self
+        let entries: Vec<_> = self
             .entries
             .iter()
             .filter(|entry| entry.scope == SkillScope::BuiltIn)
@@ -21,61 +20,24 @@ impl SkillRegistry {
                     .filter(|entry| entry.scope != SkillScope::BuiltIn),
             )
             .filter(|entry| !entry.disable_model_invocation)
-        {
-            if entries.len() == MAX_SKILL_LIST_ENTRIES {
-                omitted += 1;
-                continue;
-            }
-            let description = entry
-                .description
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ");
-            entries.push(SkillListEntry {
-                name: entry.name.clone(),
-                description,
-                scope: entry.scope,
-            });
-        }
-
-        let discovery_incomplete = self
-            .diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.kind == SkillDiagnosticKind::IncompleteDiscovery);
-
-        SkillListPage {
-            entries,
-            omitted,
-            discovery_incomplete,
-        }
-    }
-
-    /// Returns the bounded metadata-only index supplied to the model.
-    #[must_use]
-    pub fn model_index(&self) -> String {
-        let mut index = String::from(
-            "Available skills. When the user names one, as `/name` or in words, load it with the skill tool first and follow it. Use skill without a name to list metadata:\n",
-        );
+            .collect();
+        // Every name is worth more than any description: a skill the user names must be
+        // matchable, so descriptions are written only while the remaining names still fit.
+        // ponytail: 64 bytes is room for the omitted-count line below.
+        let budget = MAX_INDEX_BYTES - 64;
+        let mut names_left: usize = entries.iter().map(|entry| entry.name.len() + 3).sum();
         let mut omitted = 0;
-        for entry in self
-            .entries
-            .iter()
-            .filter(|entry| entry.scope == SkillScope::BuiltIn)
-            .chain(
-                self.entries
-                    .iter()
-                    .filter(|entry| entry.scope != SkillScope::BuiltIn),
-            )
-        {
-            if entry.disable_model_invocation {
-                continue;
-            }
+        for entry in entries {
+            let name_only = format!("- {}\n", entry.name);
+            names_left -= name_only.len();
             let line = format!("- {}: {}\n", entry.name, entry.description);
-            if index.len().saturating_add(line.len()) > MAX_INDEX_BYTES {
+            if index.len() + line.len() + names_left <= budget {
+                index.push_str(&line);
+            } else if index.len() + name_only.len() <= budget {
+                index.push_str(&name_only);
+            } else {
                 omitted += 1;
-                continue;
             }
-            index.push_str(&line);
         }
         if omitted > 0 {
             // Formatting into a String cannot fail.

@@ -106,3 +106,31 @@ fn symlinked_skill_metadata_is_reported_and_not_discovered() {
             .contains("skill metadata file is a symlink and was ignored")
     );
 }
+
+/// A user with many skills can still name any of them: past the index budget the descriptions go,
+/// not the names.
+#[test]
+fn a_full_skill_index_keeps_every_name() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    let description = "d".repeat(400);
+    for number in 0..60 {
+        let name = format!("skill-{number:02}");
+        write_skill(
+            &project,
+            &format!(".agents/skills/{name}/SKILL.md"),
+            &name,
+            &description,
+            "body",
+        );
+    }
+    let index = SkillRegistry::discover(Some(&project), None).model_index();
+    assert!(index.len() <= MAX_INDEX_BYTES, "{} bytes: {index}", index.len());
+    assert!(index.contains("- skill-59\n"), "{index}");
+    for number in 0..60 {
+        assert!(
+            index.contains(&format!("- skill-{number:02}")),
+            "skill-{number:02} missing"
+        );
+    }
+}

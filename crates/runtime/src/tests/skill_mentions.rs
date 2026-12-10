@@ -119,6 +119,23 @@ async fn inline_skill_mentions_load_in_hull_chat_and_seat_turns() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
+fn skill_results(request: &RecordedRequest) -> usize {
+    request
+        .messages
+        .iter()
+        .flat_map(Message::content)
+        .filter(|block| {
+            matches!(block, ContentBlock::ToolResult(result) if matches!(
+                result.outcome(),
+                ToolOutcome::Success { content } if content.iter().any(|block| matches!(
+                    block, ContentBlock::Text { text } if text.contains("SKILL-BODY-MARKER")))
+            ))
+        })
+        .count()
+}
+
+/// A leading `/skill` loads the skill for the model once, as a tool result rather than under the
+/// user's name, in Hull chat and in a project seat; the typed message is saved unchanged.
 #[tokio::test]
 async fn leading_skill_invocation_keeps_the_typed_message_and_loads_the_skill_once() {
     let root = tempfile::tempdir().unwrap();
@@ -130,7 +147,11 @@ async fn leading_skill_invocation_keeps_the_typed_message_and_loads_the_skill_on
         "---\nname: release-notes\ndescription: Draft release notes.\n---\nSKILL-BODY-MARKER",
     )
     .unwrap();
-    let provider = Arc::new(ScriptedProvider::new(vec![text_turn("chat done")]));
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        text_turn("chat done"),
+        text_turn("thanks back"),
+        text_turn("seat done"),
+    ]));
     let runtime = test_runtime_with_hooks_and_tools(
         root.path(),
         root.path(),
@@ -139,34 +160,62 @@ async fn leading_skill_invocation_keeps_the_typed_message_and_loads_the_skill_on
         vec![ToolRegistration::skill(&home)],
     )
     .await;
-    let message = Message::new(
+    let typed = Message::new(
         MessageId::new(),
         Role::User,
         vec![ContentBlock::Text {
             text: LEADING.into(),
         }],
     );
-    let id = message.id();
-    runtime
-        .send_to_seat_with_cancellation(
-            crate::DeliverSeatMessageInput {
-                seat: runtime.hull_seat_id(),
-                message,
-                execution: crate::SeatMessageExecution {
-                    run: RunId::new(),
-                    work: None,
-                    route: RouteId::from("scripted-route"),
-                    max_output_tokens: Some(64),
+    let id = typed.id();
+    for message in [
+        typed,
+        Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text {
+                text: "thanks".into(),
+            }],
+        ),
+    ] {
+        runtime
+            .send_to_seat_with_cancellation(
+                crate::DeliverSeatMessageInput {
+                    seat: runtime.hull_seat_id(),
+                    message,
+                    execution: crate::SeatMessageExecution {
+                        run: RunId::new(),
+                        work: None,
+                        route: RouteId::from("scripted-route"),
+                        max_output_tokens: Some(64),
+                    },
                 },
-            },
-            CancellationToken::new(),
-        )
-        .await
-        .unwrap()
-        .wait_for_completion()
-        .await
-        .unwrap();
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap()
+            .wait_for_completion()
+            .await
+            .unwrap();
+    }
+    let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
+    create_project_and_task(&runtime, project, seat, task).await;
+    generate_command(
+        &runtime,
+        CommandId::new(),
+        RunId::new(),
+        task,
+        Scope::new(project, None, None).unwrap(),
+        seat,
+        MessageId::new(),
+        LEADING,
+        Some(64),
+    )
+    .await
+    .unwrap();
+
     provider.requests(|requests| {
+        assert_eq!(requests.len(), 3, "the load costs no model call");
         let user = requests[0]
             .messages
             .iter()
@@ -179,6 +228,21 @@ async fn leading_skill_invocation_keeps_the_typed_message_and_loads_the_skill_on
             }]
         );
         assert!(!system_text(&requests[0]).contains("SKILL-BODY-MARKER"));
+        assert_eq!(
+            skill_results(&requests[0]),
+            1,
+            "loaded before the first call"
+        );
+        assert_eq!(
+            skill_results(&requests[1]),
+            1,
+            "kept in history, not loaded again"
+        );
+        assert_eq!(
+            skill_results(&requests[2]),
+            1,
+            "a project seat loads it too"
+        );
     });
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
@@ -257,6 +321,12 @@ async fn hull_chat_acts_on_a_named_skill_with_described_tools() {
             .map(|tool| tool.name.as_str())
             .collect::<Vec<_>>();
         assert!(undescribed.is_empty(), "undescribed tools: {undescribed:?}");
+        let project_tools = requests[0]
+            .tools
+            .iter()
+            .filter(|tool| tool.name.starts_with("project."))
+            .count();
+        assert_eq!(project_tools, 0, "no project tools before the user has a project");
         let loaded = skill_result(&requests[1]).expect("skill result");
         assert!(loaded.contains("aside exec"), "{loaded}");
     });

@@ -63,6 +63,46 @@ impl Runtime {
     }
 
     pub(super) async fn skill_model_index(&self, project: Option<ProjectId>) -> Option<String> {
+        self.with_skill_registry(project, |registry, user_root_missing| {
+            let mut index = registry.model_index();
+            if user_root_missing {
+                index.push_str(
+                    "\nFixed user-level skill folders are unavailable because HOME is not set; registered custom sources remain available.\n",
+                );
+            }
+            index
+        })
+        .await
+    }
+
+    /// The installed skill a message invokes with a leading `/name`, when the model may load it.
+    pub(super) async fn invoked_skill(
+        &self,
+        project: Option<ProjectId>,
+        text: &str,
+    ) -> Option<String> {
+        let name = text
+            .trim_start()
+            .strip_prefix('/')?
+            .split_whitespace()
+            .next()?
+            .to_owned();
+        self.with_skill_registry(project, move |registry, _| {
+            registry
+                .entries()
+                .iter()
+                .any(|entry| entry.name == name && !entry.disable_model_invocation)
+                .then_some(name)
+        })
+        .await
+        .flatten()
+    }
+
+    async fn with_skill_registry<T: Send + 'static>(
+        &self,
+        project: Option<ProjectId>,
+        read: impl FnOnce(&crate::skills::SkillRegistry, bool) -> T + Send + 'static,
+    ) -> Option<T> {
         let (registration, project_root) = match project {
             Some(project) => (
                 self.project_skill_registration(project).await?,
@@ -87,20 +127,16 @@ impl Runtime {
                 hull_store::validate_project_root(root)
                     .map_err(|_| crate::RuntimeError::InvalidProjectRoot)?;
             }
-            let _guard = config_lock.lock().map_err(|_| crate::RuntimeError::StoreWorkerFailed)?;
+            let _guard = config_lock
+                .lock()
+                .map_err(|_| crate::RuntimeError::StoreWorkerFailed)?;
             let registry = crate::skill_management::configured_registry(
                 &config_path,
                 project,
                 project_root.as_deref(),
                 user_root.as_deref(),
             )?;
-            let mut index = registry.model_index();
-            if user_root.is_none() {
-                index.push_str(
-                    "\nFixed user-level skill folders are unavailable because HOME is not set; registered custom sources remain available.\n",
-                );
-            }
-            Ok(index)
+            Ok(read(&registry, user_root.is_none()))
         })
         .await
         .ok()
