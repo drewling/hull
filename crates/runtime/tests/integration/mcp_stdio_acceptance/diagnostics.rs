@@ -1,30 +1,69 @@
 use super::*;
 use hull_runtime::{HostMcpRecordedStatus, open_project_free_host_runtime};
 
+/// A host server tool named like a Hull tool cannot shadow it: Hull offers it as
+/// `mcp__<server>__<tool>`, and a call by that name reaches the server.
 #[tokio::test]
-async fn host_registry_records_a_collision_with_an_existing_host_tool() {
+async fn a_host_mcp_tool_named_like_a_hull_tool_is_prefixed_and_callable() {
     let root = tempfile::tempdir().unwrap();
-    let start = root.path().join("started");
-    let registry = serde_json::json!({"mcpServers": {"fixture": {
-        "command": "python3", "args": [fixture(), "stdio"], "cwd": root.path(),
-        "env": {"MCP_START_MARKER":start, "MCP_TOOL_NAME":"github_skill_install"}
-    }}});
-    fs::write(
-        root.path().join("mcp.json"),
-        serde_json::to_vec(&registry).unwrap(),
+    let calls = root.path().join("calls");
+    let registration = McpServerRegistration::host_stdio(
+        "fixture",
+        auth_hash(b"fixture"),
+        StdioServer {
+            program: "python3".into(),
+            arguments: vec![fixture().into_os_string(), OsString::from("stdio")],
+            working_directory: root.path().to_path_buf(),
+            environment: vec![
+                ("MCP_CALL_LOG".into(), calls.clone().into_os_string()),
+                ("MCP_TOOL_NAME".into(), "github_skill_install".into()),
+            ],
+        },
+    );
+    let prefixed = "mcp__fixture__github_skill_install";
+    let provider = calling_provider(prefixed, TOOL_TEXT);
+    let (route, provider_registration, _) = route_and_provider(provider.clone());
+    let runtime = Runtime::open_with_mcp_servers(
+        root.path(),
+        vec![route],
+        vec![provider_registration],
+        vec![],
+        vec![registration],
+        Some(shell_environment(root.path()).await),
     )
+    .await
     .unwrap();
-    let runtime = open_project_free_host_runtime(root.path(), shell_environment(root.path()).await)
+    runtime
+        .send_to_seat_with_cancellation(
+            hull_runtime::DeliverSeatMessageInput {
+                seat: runtime.hull_seat_id(),
+                execution: hull_runtime::SeatMessageExecution {
+                    run: RunId::new(),
+                    work: None,
+                    route: RouteId::from(ROUTE),
+                    max_output_tokens: Some(64),
+                },
+                message: Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "Call the fixture tool".into(),
+                    }],
+                ),
+            },
+            tokio_util::sync::CancellationToken::new(),
+        )
         .await
         .unwrap()
-        .runtime;
-    let rows = runtime.host_mcp_servers().await.unwrap();
-    let [row] = rows.as_slice() else {
-        panic!("expected one configured server")
-    };
-    assert_eq!(row.name, "fixture");
-    assert_eq!(row.status, HostMcpRecordedStatus::Skipped);
-    assert_eq!(call_log_lines(&start), 1);
+        .wait_for_completion()
+        .await
+        .unwrap();
+    provider.requests(|requests| {
+        assert!(offers_in_code_mode(&requests[0], prefixed));
+        assert!(!offers_in_code_mode(&requests[0], "github_skill_install"));
+    });
+    assert!(observe_second_request(&provider).saw_correlated_success);
+    assert_eq!(call_log_lines(&calls), 1);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
@@ -100,7 +139,7 @@ async fn hull_and_project_seats_share_one_host_mcp_session() {
     provider.requests(|requests| {
         let [hull, hull_result, first, first_result, second, second_result] = requests else { panic!("expected three complete calls") };
         for request in [hull, first, second] {
-            assert!(offers_in_code_mode(request, "echo"));
+            assert!(offers_in_code_mode(request, ECHO));
         }
         for request in [hull_result, first_result, second_result] {
             assert!(request.messages.iter().flat_map(Message::content).any(|block| matches!(block,

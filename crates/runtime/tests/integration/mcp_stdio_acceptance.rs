@@ -52,7 +52,7 @@ async fn replaced_project_root_rejects_mcp_before_server_invocation() {
     let release = Arc::new(tokio::sync::Notify::new());
     let provider = Arc::new(
         ScriptedProvider::new(vec![
-            tool_turn("call", "echo", serde_json::json!({"text":"must not run"})),
+            tool_turn("call", ECHO, serde_json::json!({"text":"must not run"})),
             text_turn("done"),
         ])
         .with_gate(started.clone(), release.clone()),
@@ -95,6 +95,8 @@ async fn replaced_project_root_rejects_mcp_before_server_invocation() {
 const PROVIDER_CALL_ID: &str = "qa-mcp-call-1";
 const ROUTE: &str = "qa-mcp-route";
 const TOOL_TEXT: &str = "fixture round trip";
+/// The fixture server's `echo` tool as Hull offers it: `mcp__<server>__<tool>`.
+const ECHO: &str = "mcp__fixture__echo";
 
 struct NextRequestObservation {
     saw_tool_schema: bool,
@@ -104,11 +106,16 @@ struct NextRequestObservation {
 
 /// Proposes an `echo` call on every other request and answers once it sees the result.
 fn mcp_provider(call_text: &str) -> Arc<ScriptedProvider> {
+    calling_provider(ECHO, call_text)
+}
+
+/// Proposes a call to `tool` on every other request and answers once it sees the result.
+fn calling_provider(tool: &str, call_text: &str) -> Arc<ScriptedProvider> {
     let call = || {
         with_usage(
             tool_turn(
                 PROVIDER_CALL_ID,
-                "echo",
+                tool,
                 serde_json::json!({"text": call_text}),
             ),
             7,
@@ -155,7 +162,7 @@ fn observe_second_request(provider: &ScriptedProvider) -> NextRequestObservation
             })
             .collect::<Vec<_>>();
         NextRequestObservation {
-            saw_tool_schema: offers_in_code_mode(request, "echo"),
+            saw_tool_schema: offers_in_code_mode(request, ECHO),
             saw_correlated_success: calls.iter().any(|call| {
                 call.provider_call_id()
                     .is_some_and(|id| id.as_str() == PROVIDER_CALL_ID)
@@ -493,7 +500,7 @@ async fn runtime_excludes_foreign_schema_and_denies_forced_call_without_server_i
     assert_eq!(provider.request_count(), 2);
     assert!(observe_second_request(&provider).saw_denied_result);
     assert!(
-        provider.requests(|requests| !offers_in_code_mode(&requests[0], "echo")),
+        provider.requests(|requests| !offers_in_code_mode(&requests[0], ECHO)),
         "foreign-project tool schema must not be sent to the provider"
     );
     assert_eq!(
@@ -665,7 +672,7 @@ async fn seat_code_mode_runs_project_mcp_and_file_tools() {
         tool_turn(
             "code",
             "code_mode",
-            serde_json::json!({"code": "const echo = await tools.echo({text: 'via code'}); const note = await tools['project.read_file']({path: 'note.txt'}); return JSON.stringify([echo, note, Object.keys(tools)]);"}),
+            serde_json::json!({"code": "const echo = await tools.mcp__fixture__echo({text: 'via code'}); const note = await tools['project.read_file']({path: 'note.txt'}); return JSON.stringify([echo, note, Object.keys(tools)]);"}),
         ),
         text_turn("done"),
     ]));
@@ -686,7 +693,7 @@ async fn seat_code_mode_runs_project_mcp_and_file_tools() {
         .unwrap();
 
     provider.requests(|requests| {
-        assert!(offers_in_code_mode(&requests[0], "echo"));
+        assert!(offers_in_code_mode(&requests[0], ECHO));
         let result = requests[1]
             .messages
             .iter()
@@ -709,7 +716,7 @@ async fn seat_code_mode_runs_project_mcp_and_file_tools() {
         assert!(text.contains("via code"), "{text}");
         assert!(text.contains("project note"), "{text}");
         // `Object.keys(tools)` lists what code can call, not tools that need a direct call.
-        assert!(text.contains(r#""echo""#), "{text}");
+        assert!(text.contains(&format!(r#""{ECHO}""#)), "{text}");
         assert!(text.contains(r#""project.read_file""#), "{text}");
         for direct in ["code_mode", "project.ask_user", "project.complete_work"] {
             assert!(!text.contains(&format!(r#""{direct}""#)), "{text}");
