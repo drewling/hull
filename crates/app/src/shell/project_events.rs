@@ -328,13 +328,11 @@ impl AppShell {
                             .selected_index
                             .and_then(|index| shell.snapshot.seats.get(index))
                             .map(|seat| seat.seat);
-                        if let Some(snapshot) = &seat_snapshot {
-                            shell.drop_deleted_seat_terminals(snapshot);
-                        }
-                        shell.snapshot = seat_snapshot.map_or_else(
+                        let roster = seat_snapshot.map_or_else(
                             || SeatRoster::load_error(project_name.clone()),
                             |snapshot| SeatRoster::from_runtime(project_name.clone(), snapshot),
                         );
+                        shell.set_roster(roster, cx);
                         shell.sync_routines_roster(cx);
                         shell.selected_index = selected_seat.and_then(|id| {
                             shell.snapshot.seats.iter().position(|seat| seat.seat == id)
@@ -620,6 +618,7 @@ impl AppShell {
     pub(super) fn apply_project_event_seat_snapshot(
         &mut self,
         snapshot: &hull_core::SeatViewSnapshot,
+        cx: &mut Context<Self>,
     ) {
         let previously_selected = self
             .selected_index
@@ -629,7 +628,7 @@ impl AppShell {
             .runtime_data
             .as_ref()
             .map_or_else(|| "Hull".to_owned(), |data| data.project_name().to_owned());
-        self.snapshot = SeatRoster::from_runtime(project_name, snapshot.clone());
+        self.set_roster(SeatRoster::from_runtime(project_name, snapshot.clone()), cx);
         self.selected_index = selected_seat_position(
             &self.snapshot.seats,
             &mut self.started_seat_to_select,
@@ -642,7 +641,6 @@ impl AppShell {
         if let Some(home) = self.project_home.as_mut() {
             home.apply_seat_snapshot(snapshot);
         }
-        self.drop_deleted_seat_terminals(snapshot);
     }
 
     /// Ends every Terminal of an archived or deleted project, including one on screen.
@@ -659,14 +657,28 @@ impl AppShell {
             .retain(|target, _| target.project != Some(project));
     }
 
-    /// A deleted seat's Terminal has nobody left to show it.
-    pub(super) fn drop_deleted_seat_terminals(&mut self, snapshot: &hull_core::SeatViewSnapshot) {
-        if snapshot.availability.is_ok() {
-            self.seat_terminals.retain(|target, _| {
-                target.project != Some(snapshot.project)
-                    || snapshot.seats.iter().any(|seat| seat.seat == target.seat)
-            });
+    /// Applies a loaded roster. A deleted seat's Terminal has nobody left to show it, so its
+    /// session ends, on screen or not.
+    pub(super) fn set_roster(&mut self, roster: SeatRoster, cx: &mut Context<Self>) {
+        let project = self.runtime_data.as_ref().map(RuntimeProjectData::project);
+        if let Some(project) = project
+            && roster.availability == crate::view_model::RosterAvailability::Available
+        {
+            let deleted = |target: &SeatViewTarget| {
+                target.project == Some(project)
+                    && !roster.seats.iter().any(|seat| seat.seat == target.seat)
+            };
+            for view in [self.seat_view.clone(), self.outgoing_seat_view.clone()]
+                .into_iter()
+                .flatten()
+            {
+                if deleted(&view.read(cx).target()) {
+                    view.update(cx, |view, cx| view.end_terminal(cx));
+                }
+            }
+            self.seat_terminals.retain(|target, _| !deleted(target));
         }
+        self.snapshot = roster;
     }
 }
 

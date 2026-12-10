@@ -1108,12 +1108,12 @@ async fn switching_seats_keeps_each_seats_terminal_running(test_cx: &mut gpui::T
     let ended = session.downgrade();
     drop(session);
     window.update(|_, cx| {
-        shell.update(cx, |shell, _| {
+        shell.update(cx, |shell, cx| {
             let mut snapshot = executor
                 .block_on(host.runtime.seat_view_snapshot(project, 20))
                 .unwrap();
             snapshot.seats.retain(|seat| seat.seat != first_seat);
-            shell.apply_project_event_seat_snapshot(&snapshot);
+            shell.apply_project_event_seat_snapshot(&snapshot, cx);
         });
     });
     window
