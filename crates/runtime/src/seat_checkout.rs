@@ -58,10 +58,19 @@ impl Git<'_> {
         arguments.extend([(&branch).into(), worktree.clone().into(), "HEAD".into()]);
         self.run(project_root, &arguments, cancellation).await?;
         let checkout = worktree.join(prefix);
-        tokio::fs::canonicalize(&checkout)
-            .await
-            .map(|checkout| Some((checkout, branch)))
-            .map_err(|error| format!("{} is unavailable: {error}", checkout.display()))
+        match tokio::fs::canonicalize(&checkout).await {
+            Ok(checkout) => Ok(Some((checkout, branch))),
+            Err(error) => {
+                // Git does not recreate an untracked project subdirectory in a new checkout.
+                let cleanup = self
+                    .remove_worktree(project_root, &worktree, cancellation)
+                    .await;
+                Err(format!(
+                    "{} is unavailable: {error}. {cleanup}",
+                    checkout.display()
+                ))
+            }
+        }
     }
 
     /// Removes a seat's worktree and its branch only when Git finds nothing to lose, and says
