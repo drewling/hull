@@ -223,8 +223,8 @@ impl SeatView {
         let (minimum, maximum) = match divider {
             FileDivider::Viewer => (
                 FILE_VIEWER_MIN_WIDTH,
-                // The chat pane never gives way to the viewer; the viewer stops at its minimum.
-                (pane * 0.75).min(pane - CHAT_PANE_MIN_WIDTH),
+                // The chat pane never gives way to the viewer, even below the viewer's own minimum.
+                (pane * 0.75).min(pane - CHAT_PANE_MIN_WIDTH).max(0.),
             ),
             FileDivider::Tree => {
                 let maximum = if viewport < FILE_VIEWER_NARROW_WINDOW {
@@ -236,7 +236,7 @@ impl SeatView {
                 (FILE_TREE_MIN_WIDTH, maximum)
             }
         };
-        width.clamp(minimum, maximum.max(minimum))
+        width.clamp(minimum.min(maximum), maximum)
     }
 
     fn resize_file_divider(

@@ -101,6 +101,41 @@ fn dragging_the_file_divider_never_squeezes_the_chat_below_its_minimum(
 }
 
 #[gpui::test]
+async fn narrowing_the_window_keeps_the_chat_pane_at_its_minimum(cx: &mut gpui::TestAppContext) {
+    use gpui::{px, size};
+
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let root = TempDir::new().unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let (runtime, data, target, seat, _) = catalog::scripted_model_fixture(
+        root.path(),
+        &executor,
+        Arc::new(ScriptedProvider::new(vec![])),
+    );
+    let (view, window) = catalog::mount_catalog_view(cx, data, target, seat);
+    window.simulate_resize(size(px(1280.), px(800.)));
+    window.update(|window, cx| view.update(cx, |view, cx| view.open_project_files(window, cx)));
+    window
+        .condition(&view, |view, _| view.file_browser_visible())
+        .await;
+    for width in [1100., 900., 850.] {
+        window.simulate_resize(size(px(width), px(800.)));
+        for _ in 0..3 {
+            window.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        let chat = window.debug_bounds("seat-chat-pane").unwrap().size.width;
+        assert!(
+            chat >= px(crate::components::CHAT_PANE_MIN_WIDTH),
+            "chat pane is {chat:?} at {width}px"
+        );
+    }
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 async fn file_dividers_receive_tab_focus_and_resize_with_arrow_keys(cx: &mut gpui::TestAppContext) {
     use gpui::{px, size};
 
