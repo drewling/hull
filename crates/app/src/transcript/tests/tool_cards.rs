@@ -822,6 +822,7 @@ fn running_shell_row_shows_a_safe_summary_elapsed_time_and_latest_output(
                     hull_runtime::LiveShellOutput {
                         elapsed: std::time::Duration::from_secs(252),
                         output,
+                        truncated: false,
                     },
                 );
                 cx.notify();

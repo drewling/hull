@@ -80,8 +80,10 @@ pub(super) struct ShellTaskHandle {
 pub struct LiveShellOutput {
     /// Time since the call started the command.
     pub elapsed: std::time::Duration,
-    /// The latest retained output, at most one read page long.
+    /// The latest complete retained output lines, at most one read page long.
     pub output: String,
+    /// Earlier output was left out of this live view.
+    pub truncated: bool,
 }
 
 pub(super) struct ShellTaskView {
@@ -316,9 +318,20 @@ impl ShellTasks {
             .iter()
             .position(|byte| byte & 0xC0 != 0x80)
             .unwrap_or(tail.len());
+        let tail = &tail[first..];
+        // A bounded read can begin inside a line, including inside a credential. Show only
+        // complete lines rather than handing a partial token to the display redactor.
+        let tail = if start > 0 {
+            tail.iter()
+                .position(|byte| *byte == b'\n')
+                .map_or(&[][..], |newline| &tail[newline + 1..])
+        } else {
+            tail
+        };
         Some(LiveShellOutput {
             elapsed: task.started.elapsed(),
-            output: String::from_utf8_lossy(&tail[first..]).into_owned(),
+            output: String::from_utf8_lossy(tail).into_owned(),
+            truncated: start > 0,
         })
     }
 

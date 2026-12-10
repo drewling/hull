@@ -65,24 +65,31 @@ pub(super) async fn invoke_registered_mcp(
     Ok(outcome)
 }
 
-/// The server's own failure text with secrets scrubbed, control characters dropped and at most 300 characters.
-fn cause_summary(cause: Option<&str>) -> String {
+/// Maps transport failures to safe explanations without rendering arbitrary server text.
+fn cause_summary(cause: Option<&str>) -> &'static str {
     let Some(cause) = cause else {
-        return "the cause is unknown".into();
+        return "the cause is unknown";
     };
-    // URLs can carry credentials in userinfo or query values that the keyword pass misses.
-    let cause = cause
-        .split(' ')
-        .map(|word| if word.contains("://") { "[url]" } else { word })
-        .collect::<Vec<_>>()
-        .join(" ");
-    let cause = crate::hooks::redact_sensitive_text(&cause);
-    let cause: String = cause
-        .chars()
-        .filter(|character| !character.is_control())
-        .take(300)
-        .collect();
-    format!("cause: {cause}")
+    let cause = cause.to_ascii_lowercase();
+    if cause.contains("connection refused") {
+        "the server refused the connection"
+    } else if cause.contains("timed out") || cause.contains("timeout") {
+        "the server did not respond in time"
+    } else if cause.contains("dns error")
+        || cause.contains("failed to lookup address")
+        || cause.contains("name or service not known")
+    {
+        "the server address could not be resolved"
+    } else if cause.contains("unauthorized")
+        || cause.contains("authentication failed")
+        || cause.contains("authentication required")
+    {
+        "the server rejected authentication"
+    } else if cause.contains("connection reset") || cause.contains("broken pipe") {
+        "the connection closed unexpectedly"
+    } else {
+        "the cause is unknown"
+    }
 }
 
 pub(super) async fn invoke_mcp_tool(
@@ -120,7 +127,10 @@ pub(super) async fn invoke_mcp_tool(
         },
         _ => ToolOutcome::Error {
             code: "mcp_call_not_sent".into(),
-            message: "The MCP call was not sent: the server could not be reached or its tools changed. Nothing ran; check mcp_servers before retrying.".into(),
+            message: format!(
+                "The MCP call was not sent: the server could not be reached or its tools changed ({}). Nothing ran; check mcp_servers before retrying.",
+                cause_summary(cause.as_deref())
+            ),
         },
     };
     Ok((outcome, Vec::new()))

@@ -456,7 +456,12 @@ fn live_output_shows_the_latest_output_of_the_running_call() {
     handle.output.append("stdout", b"\nlatest line\n");
 
     let live = tasks.live_output(run, call).expect("running call");
-    assert!(live.output.ends_with("\nlatest line\n"));
+    assert!(live.output.ends_with("latest line\n"));
+    assert!(live.truncated);
+    assert!(
+        !live.output.contains('é'),
+        "a partial retained line is withheld from the live view"
+    );
     assert!(live.output.len() <= MAX_READ_BYTES);
     assert!(
         !live.output.starts_with('\u{FFFD}'),

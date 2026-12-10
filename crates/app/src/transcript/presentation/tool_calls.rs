@@ -223,6 +223,15 @@ fn render_tool_group_row(
         let title = tool_call_title(call, None, render_context.live_shell.get(&call.id()));
         let row = row::render_tool_call_row(&id, &title, None, None, open, cx);
         (row, title)
+    } else if let Some((_, result)) = calls.iter().rev().find(|(_, result)| {
+        !matches!(
+            result.map(ToolResult::outcome),
+            Some(hull_core::ToolOutcome::Success { .. })
+        )
+    }) {
+        let title = tool_group_summary(&calls);
+        let row = row::render_tool_call_row(&id, &title, None, *result, open, cx);
+        (row, title)
     } else {
         let title = tool_group_summary(&calls);
         let row = row::render_collapsed_success_tool_row(&id, &title, None, open, None, cx);
@@ -421,12 +430,19 @@ fn live_shell_text(
     else {
         return Some("No output yet".to_owned());
     };
+    // Mask the full retained page before taking its tail: otherwise the tail can begin in the
+    // middle of a credential and defeat a token-based masker.
+    let output = sanitize_tool_output(output);
     let skip = output
         .chars()
         .count()
         .saturating_sub(MAX_HOOK_TOOL_RESULT_CHARS);
-    let text = clean_tool_output(&output.chars().skip(skip).collect::<String>());
-    Some(if skip > 0 { format!("…{text}") } else { text })
+    let text = output.chars().skip(skip).collect::<String>();
+    Some(if live.is_some_and(|live| live.truncated) || skip > 0 {
+        format!("Earlier output not shown.\n{text}")
+    } else {
+        text
+    })
 }
 
 impl TranscriptView {
@@ -862,6 +878,10 @@ pub(in crate::transcript) fn shell_result_text(
 }
 
 fn clean_tool_output(text: &str) -> String {
+    bounded_text(&sanitize_tool_output(text), MAX_HOOK_TOOL_RESULT_CHARS)
+}
+
+fn sanitize_tool_output(text: &str) -> String {
     let clean = text
         .split('\n')
         .map(super::without_control_and_bidi)
@@ -869,7 +889,7 @@ fn clean_tool_output(text: &str) -> String {
         .join("\n");
     let redacted = redact_embedded_urls(&clean);
     let redacted = super::credential_redaction::redact_tool_text(&redacted);
-    bounded_text(&redacted, MAX_HOOK_TOOL_RESULT_CHARS)
+    redacted
 }
 
 pub(in crate::transcript) fn decode_provider_tool_name(name: &str) -> Option<String> {
@@ -1184,7 +1204,8 @@ pub(in crate::transcript) fn tool_name_display(name: &str) -> (String, Option<St
 
 #[cfg(test)]
 mod collapsed_success_display_tests {
-    use super::clean_tool_output;
+    use super::{MAX_HOOK_TOOL_RESULT_CHARS, clean_tool_output, live_shell_text};
+    use hull_core::ToolCall;
 
     #[test]
     fn expanded_message_masks_credentials_and_preserves_lines() {
@@ -1195,5 +1216,30 @@ mod collapsed_success_display_tests {
         assert!(text.contains("Last line"));
         assert!(!text.contains("sk-proj-fixture-token"));
         assert!(!text.contains("fixture-key-material"));
+    }
+
+    #[test]
+    fn live_shell_tail_masks_a_credential_cut_by_the_tail_boundary() {
+        let call = ToolCall::new(
+            hull_core::ToolCallId::new(),
+            "shell",
+            serde_json::json!({"action":"run"}),
+        )
+        .unwrap();
+        let secret = "sk-fixture-live-shell-secret";
+        let output = format!(
+            "{} {secret} complete",
+            "x".repeat(MAX_HOOK_TOOL_RESULT_CHARS)
+        );
+        let live = hull_runtime::LiveShellOutput {
+            elapsed: std::time::Duration::ZERO,
+            output,
+            truncated: false,
+        };
+
+        let shown = live_shell_text(&call, Some(&live)).unwrap();
+
+        assert!(!shown.contains(secret));
+        assert!(shown.contains("[credential redacted]"));
     }
 }
