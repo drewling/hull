@@ -156,6 +156,66 @@ async fn testing_a_server_shows_an_actionable_result_in_its_row(cx: &mut gpui::T
 }
 
 #[gpui::test]
+async fn testing_a_disabled_server_that_needs_sign_in_offers_sign_in(
+    cx: &mut gpui::TestAppContext,
+) {
+    use std::io::{Read as _, Write as _};
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut request = [0; 8192];
+            drop(stream.read(&mut request));
+            drop(stream.write_all(
+                b"HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Bearer\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            ));
+        }
+    });
+    let root = tempfile::tempdir().unwrap();
+    let registry = serde_json::json!({"mcpServers":{"remote":{"type":"http","url":format!("http://127.0.0.1:{port}/mcp"),"enabled":false}}});
+    std::fs::write(
+        root.path().join("mcp.json"),
+        serde_json::to_vec(&registry).unwrap(),
+    )
+    .unwrap();
+    let mut host =
+        crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
+    let data = host.data();
+    let slot = Rc::new(RefCell::new(None));
+    let capture = slot.clone();
+    let (_, window) = cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| McpSettingsView::new(Some(data), false, window, cx));
+        *capture.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    let view = slot.borrow().clone().unwrap();
+    window
+        .real_condition(&view, "server list loads", |view, _| view.servers.is_some())
+        .await;
+    click(window, "Test remote");
+    window
+        .real_condition(&view, "result shown", |view, _| {
+            view.testing.is_none() && !view.test_results.is_empty()
+        })
+        .await;
+    let shown = view.read_with(window, |view, _| view.test_results["remote"].clone());
+    assert_eq!(shown, ("Sign in needed. Use Sign in.".to_owned(), true));
+    let offered = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .any(|item| item.visible() && item.label() == Some("Sign in to remote"))
+    });
+    assert!(
+        offered,
+        "the row offers Sign in after Test finds it is needed"
+    );
+    crate::runtime_data::test_support::shutdown_test_host(&mut host);
+}
+
+#[gpui::test]
 async fn server_row_actions_run_toggle_test_remove_without_sign_in(cx: &mut gpui::TestAppContext) {
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
