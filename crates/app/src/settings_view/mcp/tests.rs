@@ -72,7 +72,7 @@ async fn adding_a_basic_server_preserves_existing_configuration(cx: &mut gpui::T
     click(window, "Server name");
     window.simulate_input("new-server");
     click(window, "Server command");
-    window.simulate_input("/bin/echo");
+    window.simulate_input("/bin/echo -y \"two words\"");
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let items = gpui_kit::base::test_support::snapshots(window);
@@ -81,7 +81,7 @@ async fn adding_a_basic_server_preserves_existing_configuration(cx: &mut gpui::T
             .iter()
             .find(|item| item.visible() && item.label() == Some("Server command"))
             .unwrap();
-        assert_eq!(command.value(), Some("/bin/echo"));
+        assert_eq!(command.value(), Some("/bin/echo -y \"two words\""));
         assert!(!items.iter().any(|item| {
             item.visible()
                 && item.label().is_some_and(|label| {
@@ -109,6 +109,10 @@ async fn adding_a_basic_server_preserves_existing_configuration(cx: &mut gpui::T
         original["mcpServers"]["existing"]
     );
     assert_eq!(saved["mcpServers"]["new-server"]["command"], "/bin/echo");
+    assert_eq!(
+        saved["mcpServers"]["new-server"]["args"],
+        serde_json::json!(["-y", "two words"])
+    );
     assert_eq!(saved["mcpServers"]["new-server"]["enabled"], false);
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
 }
