@@ -32,7 +32,7 @@ fn wait_for_opened_file(window: &mut gpui::VisualTestContext) {
 }
 
 #[gpui::test]
-fn a_question_file_opens_beside_it_and_closing_keeps_the_answer(
+async fn a_question_file_opens_beside_it_and_closing_keeps_the_answer(
     test_cx: &mut gpui::TestAppContext,
 ) {
     test_cx.executor().allow_parking();
@@ -50,6 +50,15 @@ fn a_question_file_opens_beside_it_and_closing_keeps_the_answer(
         crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
     let data = crate::runtime_data::test_support::create_host_project(&host);
     let project = data.project();
+    let requester = SeatId::new();
+    data.host_data()
+        .submit_project_command(move |runtime| async move {
+            runtime
+                .create_seat(project, requester, "Reviewer".into(), "reviewer".into())
+                .await
+        })
+        .await
+        .unwrap();
     let notes = std::fs::canonicalize(root.path())
         .unwrap()
         .join("test-project/release-notes.md");
@@ -68,6 +77,7 @@ fn a_question_file_opens_beside_it_and_closing_keeps_the_answer(
         view.update(cx, |view, cx| {
             view.load_task = None;
             let (mut snapshot, _) = crate::decisions::test_support::fixture();
+            snapshot.request.origin.requester = requester;
             snapshot.request.scope = hull_core::DecisionScope::Project(
                 hull_core::Scope::new(project, None, None).unwrap(),
             );
