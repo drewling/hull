@@ -54,7 +54,7 @@ impl SkillRegistry {
     #[must_use]
     pub fn model_index(&self) -> String {
         let mut index = String::from(
-            "Available skills. Use skill without a name to list metadata or pass a name to load one explicitly:\n",
+            "Available skills. When the user names one, as `/name` or in words, load it with the skill tool first and follow it. Use skill without a name to list metadata:\n",
         );
         let mut omitted = 0;
         for entry in self

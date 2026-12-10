@@ -1,0 +1,9 @@
+# Pair with HULL_CAPTURE_VIEWER=pdf.
+sleep:1200
+click:75,177
+sleep:700
+click:480,247
+sleep:800
+click-button Next page
+sleep:500
+shot file-viewer-pdf

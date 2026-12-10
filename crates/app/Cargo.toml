@@ -11,6 +11,8 @@ alacritty_terminal.workspace = true
 percent-encoding = "2"
 gpui = { package = "gpui-pre", version = "=0.3.15" }
 futures-util.workspace = true
+# Holds rendered PDF pages as the BGRA frames gpui draws.
+image = { version = "=0.25.10", default-features = false }
 # Only for the shared offscreen UI-capture build, which needs the platform's renderer readback.
 gpui-platform = { package = "gpui-pre-platform", version = "=0.3.15", optional = true }
 gpui-component = { version = "=0.12.0", default-features = false, features = ["gpui-pre"] }
@@ -53,6 +55,9 @@ raw-window-handle = "=0.6.2"
 core-foundation = "=0.10.1"
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSWorkspace", "NSAccessibility", "NSApplication", "NSOpenPanel", "NSPanel", "NSResponder", "NSSavePanel", "NSWindow"] }
 objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSProcessInfo", "NSString"] }
+# Renders PDF pages for the file viewer.
+objc2-core-foundation = { version = "=0.3.2", default-features = false, features = ["std", "CFCGTypes", "CFData"] }
+objc2-core-graphics = { version = "=0.3.2", default-features = false, features = ["std", "CGBitmapContext", "CGColorSpace", "CGContext", "CGDataProvider", "CGImage", "CGPDFDocument", "CGPDFPage"] }
 
 [lints]
 workspace = true

@@ -1564,6 +1564,7 @@ impl ToolRegistration {
             "skill",
             serde_json::json!({
                 "type": "object",
+                "description": "Load an installed skill's instructions by name, then follow them to do the task. Omit name to list the installed skills.",
                 "properties": {
                     "name": {
                         "type": "string",
@@ -1693,6 +1694,7 @@ pub(crate) fn project_shell_schema() -> hull_core::ToolSchema {
         "shell",
         serde_json::json!({
             "type": "object",
+            "description": "Run a command in the user's login shell on their Mac. Use it for builds, tests, git and installed command-line tools.",
             "properties": {
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project. Hull chat runs in the user's home folder when omitted."},
                 "action": {
