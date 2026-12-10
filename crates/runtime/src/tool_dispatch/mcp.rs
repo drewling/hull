@@ -65,6 +65,20 @@ pub(super) async fn invoke_registered_mcp(
     Ok(outcome)
 }
 
+/// The server's own failure text with secrets scrubbed, control characters dropped and at most 300 characters.
+fn cause_summary(cause: Option<&str>) -> String {
+    let Some(cause) = cause else {
+        return "the cause is unknown".into();
+    };
+    let cause = crate::hooks::redact_sensitive_text(cause);
+    let cause: String = cause
+        .chars()
+        .filter(|character| !character.is_control())
+        .take(300)
+        .collect();
+    format!("cause: {cause}")
+}
+
 pub(super) async fn invoke_mcp_tool(
     request: &McpCall,
     session: &McpSession,
@@ -79,6 +93,7 @@ pub(super) async fn invoke_mcp_tool(
         Err(error) => error,
     };
     // A transport failure arrives wrapped with its cause; the kind is the wrapped error.
+    let cause = error.cause_text();
     while let McpError::Caused { context, .. } = error {
         error = *context;
     }
@@ -88,7 +103,8 @@ pub(super) async fn invoke_mcp_tool(
         McpError::CallFailed(reason) => ToolOutcome::Error {
             code: "mcp_call_failed".into(),
             message: format!(
-                "MCP call failed after it was sent ({reason}). It may still have acted; check state before retrying. It is not replayed."
+                "MCP call failed after it was sent ({reason}; {}). It may still have acted; check state before retrying. It is not replayed.",
+                cause_summary(cause.as_deref())
             ),
         },
         McpError::ScopeMismatch => return Err(RuntimeError::McpCallRejected),

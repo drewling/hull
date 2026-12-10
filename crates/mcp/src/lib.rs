@@ -252,6 +252,15 @@ impl McpError {
         }
     }
 
+    /// The wrapped transport or protocol failure's text, for the caller to scrub before showing it.
+    #[must_use]
+    pub fn cause_text(&self) -> Option<String> {
+        match self {
+            Self::Caused { source, .. } => Some(source.0.to_string()),
+            _ => None,
+        }
+    }
+
     fn caused(context: Self, source: impl StdError + Send + Sync + 'static) -> Self {
         Self::Caused {
             context: Box::new(context),

@@ -770,7 +770,8 @@ async fn a_failed_mcp_call_is_returned_to_the_model_and_the_run_continues() {
             .flat_map(Message::content)
             .any(|block| {
                 matches!(block, ContentBlock::ToolResult(result)
-                    if matches!(result.outcome(), ToolOutcome::Error { code, .. } if code == "mcp_call_failed"))
+                    if matches!(result.outcome(), ToolOutcome::Error { code, message }
+                        if code == "mcp_call_failed" && message.contains("cause:") && message.contains("It may still have acted")))
             });
         assert!(failed, "the model sees why the call failed");
     });
