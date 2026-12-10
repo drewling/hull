@@ -16,6 +16,7 @@ struct InstallContext {
     user_root: Option<PathBuf>,
     repository_path: PathBuf,
     source_path: PathBuf,
+    installs_path: PathBuf,
     lock: Arc<Mutex<()>>,
 }
 
@@ -129,6 +130,9 @@ impl Runtime {
             user_root,
             repository_path: github_repositories_configuration_path(&self.inner.artifact_root),
             source_path: super::super::configuration_path(&self.inner.artifact_root),
+            installs_path: super::super::storage::github_skill_installs_path(
+                &self.inner.artifact_root,
+            ),
             lock: Arc::clone(&self.inner.skill_config_lock),
         })
     }
@@ -317,7 +321,7 @@ fn validate_preview_destination(
     }
 }
 
-fn candidate_target_name(
+pub(super) fn candidate_target_name(
     candidate: &GitHubSkillCandidate,
 ) -> Result<&str, GitHubSkillInstallIssue> {
     candidate
@@ -377,18 +381,30 @@ fn commit_install(request: InstallCommit) -> Result<GitHubSkillInstallOutcome, R
     };
     let target_path = request.preview.target_path.clone();
     let candidate = &request.preview.candidate;
+    let files = super::update::package_blob_shas(&request.package.files);
     match discovery::install::install_package(
         &current_root,
         candidate,
         request.package,
         request.preview.root_identity,
+        discovery::install::InstallTarget::New,
     ) {
-        Ok(path) => Ok(GitHubSkillInstallOutcome::Installed {
-            source_id: request.preview.destination.source_id.clone(),
-            path,
-            commit_sha: candidate.commit_sha.clone(),
-            skill_path: candidate.skill_path.clone(),
-        }),
+        Ok(path) => {
+            if let Err(error) = super::update::record_install(
+                &request.context.installs_path,
+                path.clone(),
+                (**candidate).clone(),
+                files,
+            ) {
+                tracing::warn!(%error, "installed skill but could not record its GitHub source");
+            }
+            Ok(GitHubSkillInstallOutcome::Installed {
+                source_id: request.preview.destination.source_id.clone(),
+                path,
+                commit_sha: candidate.commit_sha.clone(),
+                skill_path: candidate.skill_path.clone(),
+            })
+        }
         Err(discovery::install::PackageInstallError::Conflict) => {
             Ok(GitHubSkillInstallOutcome::Conflict { path: target_path })
         }
@@ -398,7 +414,7 @@ fn commit_install(request: InstallCommit) -> Result<GitHubSkillInstallOutcome, R
     }
 }
 
-fn package_install_issue(
+pub(super) fn package_install_issue(
     error: discovery::install::PackageInstallError,
 ) -> GitHubSkillInstallIssue {
     match error {

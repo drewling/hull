@@ -165,6 +165,7 @@ pub(super) fn definition_view(
         would_be_active,
         can_delete: metadata.scope != SkillScope::BuiltIn,
         can_disable: true,
+        github: None,
     }
 }
 

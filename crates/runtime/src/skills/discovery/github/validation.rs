@@ -5,7 +5,7 @@ pub(super) fn valid_sha(value: &str) -> bool {
     value.len() == 40 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-pub(super) fn git_blob_sha(bytes: &[u8]) -> String {
+pub(crate) fn git_blob_sha(bytes: &[u8]) -> String {
     let header = format!("blob {}\0", bytes.len());
     let mut hasher = sha1_smol::Sha1::new();
     hasher.update(header.as_bytes());

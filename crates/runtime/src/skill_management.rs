@@ -11,7 +11,7 @@ use crate::{
     },
     skills::{
         LoadedSkill, SkillDefinitionIdentity, SkillDiagnostic, SkillMetadata, SkillRegistry,
-        SkillScope, SkillSourceId,
+        SkillScope, SkillSourceId, discovery::GitHubSkillInstallation,
     },
 };
 use discovery::{discover_registry, snapshot};
@@ -88,6 +88,8 @@ pub struct SkillDefinitionView {
     pub would_be_active: bool,
     pub can_delete: bool,
     pub can_disable: bool,
+    /// Set when Hull installed this definition's directory from GitHub.
+    pub github: Option<GitHubSkillInstallation>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -130,16 +132,19 @@ impl Runtime {
             .and_then(crate::ShellEnvironment::user_root)
             .map(Path::to_path_buf);
         let config_path = configuration_path(&self.inner.artifact_root);
+        let installs_path = storage::github_skill_installs_path(&self.inner.artifact_root);
         let lock = Arc::clone(&self.inner.skill_config_lock);
         self.blocking_call(move || {
             let _guard = lock.lock().map_err(|_| RuntimeError::StoreWorkerFailed)?;
             let configuration = read_configuration(&config_path)?;
-            Ok(snapshot(
+            let mut snapshot = snapshot(
                 project,
                 project_root.as_deref(),
                 user_root.as_deref(),
                 &configuration,
-            ))
+            );
+            github::attach_installations(&installs_path, &mut snapshot.definitions)?;
+            Ok(snapshot)
         })
         .await
     }
