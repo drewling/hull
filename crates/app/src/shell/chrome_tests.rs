@@ -1002,118 +1002,7 @@ async fn switching_seats_keeps_each_seats_terminal_running(test_cx: &mut gpui::T
             });
         });
     };
-    let (done, kept) = (root.path().join("done.txt"), root.path().join("kept"));
-    let written = |file: std::path::PathBuf| move |_: &AppShell, _: &gpui::App| file.exists();
-    window.update(|window, cx| {
-        shell.update(cx, |shell, cx| {
-            mount_seat_project(shell, data.clone(), first.clone(), window, cx);
-            shell.snapshot.seats = seats;
-            shell.selected_index = Some(
-                shell
-                    .snapshot
-                    .seats
-                    .iter()
-                    .position(|seat| seat.seat == first.seat)
-                    .unwrap(),
-            );
-            shell.set_destination(AppDestination::Seats, cx);
-            shell.sync_seat_view(window, cx);
-        })
-    });
-    window
-        .real_condition(&shell, "first seat history loaded", |shell, cx| {
-            shell
-                .seat_view
-                .as_ref()
-                .is_some_and(|view| view.read(cx).is_history_settled(cx))
-        })
-        .await;
-    let first_view = window.update(|_, cx| shell.read(cx).seat_view.clone().unwrap());
-
-    window.update(|window, cx| {
-        shell.update(cx, |shell, cx| {
-            shell.selected_index = shell
-                .snapshot
-                .seats
-                .iter()
-                .position(|seat| seat.seat == second);
-            shell.sync_seat_view(window, cx);
-        })
-    });
-    let (outgoing, current) = window.update(|_, cx| {
-        let shell = shell.read(cx);
-        (shell.outgoing_seat_view.clone(), shell.seat_view.clone())
-    });
-    assert_eq!(outgoing, Some(first_view), "the old chat stays drawn");
-    assert_ne!(current, outgoing);
-
-    window
-        .real_condition(&shell, "second seat history loaded", |shell, _| {
-            shell.outgoing_seat_view.is_none()
-        })
-        .await;
-}
-
-/// A seat's Terminal keeps running while another seat is shown: a command started before the
-/// switch finishes in the same session, which the seat shows again on return at the height it was
-/// left and with keys going to the shell. Deleting the seat ends its session.
-#[gpui::test]
-async fn switching_seats_keeps_each_seats_terminal_running(test_cx: &mut gpui::TestAppContext) {
-    const SHELL_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
-    test_cx.executor().allow_parking();
-    test_cx.update(crate::theme::init_test_app);
-    let executor = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    let (shell, window, root) = mount_roster_shell(test_cx).await;
-    // The seats live in the shell's own Runtime, which opens their Terminal folders.
-    let host = window.update(|_, cx| shell.read(cx).host_runtime_data().unwrap());
-    let project = hull_core::ProjectId::new();
-    let [first_seat, second] = [hull_core::SeatId::new(), hull_core::SeatId::new()];
-    executor
-        .block_on(
-            host.runtime
-                .create_project(project, "Project".into(), root.path().to_owned()),
-        )
-        .unwrap();
-    for (seat, name) in [(first_seat, "Builder"), (second, "Reviewer")] {
-        executor
-            .block_on(
-                host.runtime
-                    .create_seat(project, seat, name.into(), "worker".into()),
-            )
-            .unwrap();
-    }
-    let seats = executor
-        .block_on(host.runtime.seat_view_snapshot(project, 20))
-        .unwrap()
-        .seats;
-    let first = seats
-        .iter()
-        .find(|seat| seat.seat == first_seat)
-        .unwrap()
-        .clone();
-    let data = host.for_project(project, "Project");
-    let first_target = SeatViewTarget {
-        project: Some(first.project),
-        seat: first.seat,
-    };
-    let select = |seat: hull_core::SeatId, window: &mut gpui::VisualTestContext| {
-        window.update(|window, cx| {
-            shell.update(cx, |shell, cx| {
-                shell.selected_index = shell.snapshot.seats.iter().position(|s| s.seat == seat);
-                shell.sync_seat_view(window, cx);
-            });
-        });
-    };
-    let screen = |shell: &AppShell, cx: &gpui::App| {
-        shell
-            .seat_terminals
-            .get(&first_target)
-            .map(|(session, _)| session.read(cx).text())
-            .unwrap_or_default()
-    };
+    let (done, kept) = (root.path().join("done.txt"), root.path().join("k"));
     window.update(|window, cx| {
         shell.update(cx, |shell, cx| {
             mount_seat_project(shell, data.clone(), first.clone(), window, cx);
@@ -1167,12 +1056,9 @@ async fn switching_seats_keeps_each_seats_terminal_running(test_cx: &mut gpui::T
         "the other seat shows no Terminal"
     );
     window
-        .real_condition_for(
-            &shell,
-            SHELL_WAIT,
-            "the hidden command finishes",
-            written(done.clone()),
-        )
+        .real_condition_for(&shell, SHELL_WAIT, "the hidden command finishes", |_, _| {
+            done.exists()
+        })
         .await;
 
     select(first.seat, window);
@@ -1197,14 +1083,15 @@ async fn switching_seats_keeps_each_seats_terminal_running(test_cx: &mut gpui::T
         );
     });
     // The terminal had focus when the seat was left, so typing goes to the shell again.
-    window.simulate_keystrokes("t o u c h space k enter");
+    window.write_to_clipboard(gpui::ClipboardItem::new_string(format!(
+        "cd '{}'",
+        root.path().display()
+    )));
+    window.simulate_keystrokes("cmd-v enter t o u c h space k enter");
     window
-        .real_condition_for(
-            &shell,
-            SHELL_WAIT,
-            "typed keys reach the shell",
-            written(kept),
-        )
+        .real_condition_for(&shell, SHELL_WAIT, "typed keys reach the shell", |_, _| {
+            kept.exists()
+        })
         .await;
 
     // An agent removes the first seat while the other one is shown.

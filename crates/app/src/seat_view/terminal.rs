@@ -23,7 +23,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, StyledText, TextRun, Window, div, prelude::*, px,
 };
 use gpui_component::{ActiveTheme as _, Icon, input::Paste, tooltip::Tooltip};
-use gpui_kit::assets::IconName;
+use gpui_kit::{TestSupportExt as _, assets::IconName};
 use tokio::sync::mpsc;
 
 use super::SeatView;
@@ -122,7 +122,11 @@ impl Drop for TerminalSession {
 }
 
 impl TerminalSession {
-    fn spawn(folder: PathBuf, cx: &mut App) -> std::io::Result<Entity<Self>> {
+    fn spawn(
+        folder: PathBuf,
+        env: std::collections::HashMap<String, String>,
+        cx: &mut App,
+    ) -> std::io::Result<Entity<Self>> {
         let (events, mut received) = mpsc::unbounded_channel();
         let size = Size {
             columns: 80,
@@ -146,6 +150,7 @@ impl TerminalSession {
         let pty = tty::new(
             &tty::Options {
                 working_directory: Some(folder),
+                env,
                 ..tty::Options::default()
             },
             window_size,
@@ -220,17 +225,6 @@ impl TerminalSession {
                 cell_height: 1,
             }))
             .ok();
-    }
-
-    /// The visible grid as plain text, one line per row, for tests that read a hidden panel.
-    #[cfg(test)]
-    pub(crate) fn text(&self) -> String {
-        let (cells, _) = screen_cells(&self.term.lock());
-        cells
-            .iter()
-            .map(|row| row_text(row))
-            .collect::<Vec<_>>()
-            .join("\n")
     }
 }
 
@@ -323,6 +317,7 @@ impl Render for TerminalGrid {
         let session = self.session.clone();
         div()
             .id("terminal-grid")
+            .test_support()
             .key_context("Terminal")
             .track_focus(&self.focus)
             .role(gpui::Role::Terminal)
@@ -418,13 +413,14 @@ impl SeatView {
         let data = self.data.clone();
         let target = self.target;
         self.terminal_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let launch = data.terminal_environment();
             let folder = data.seat_working_directory(project, seat).await;
             this.update_in(cx, |this, window, cx| {
                 if this.target != target || this.terminal.is_some() {
                     return;
                 }
-                let spawned = folder.and_then(|folder| {
-                    TerminalSession::spawn(folder, cx).map_err(|e| e.to_string())
+                let spawned = launch.and_then(|env| {
+                    TerminalSession::spawn(folder?, env, cx).map_err(|e| e.to_string())
                 });
                 match spawned {
                     Ok(session) => {
@@ -652,16 +648,6 @@ fn cell_char(cell: &alacritty_terminal::term::cell::Cell) -> Option<char> {
     } else {
         Some(cell.c)
     }
-}
-
-#[cfg(test)]
-fn row_text(row: &[Option<alacritty_terminal::term::cell::Cell>]) -> String {
-    row.iter()
-        .flatten()
-        .filter_map(cell_char)
-        .collect::<String>()
-        .trim_end()
-        .to_owned()
 }
 
 /// The rows to draw, where the caret goes, and the screen as plain text for VoiceOver.

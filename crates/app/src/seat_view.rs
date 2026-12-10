@@ -778,8 +778,6 @@ impl SeatView {
             self.file_viewer_task = None;
             self.file_tree_task = None;
             self.file_tree = None;
-            self.terminal = None;
-            self.terminal_task = None;
             self.file_viewer = None;
             self.file_viewer_resize_owner = std::rc::Rc::new(());
             self.file_viewer_focus = None;

@@ -31,6 +31,12 @@ impl ShellEnvironment {
     pub fn user_root(&self) -> Option<&Path> {
         self.user_root.as_deref()
     }
+
+    /// The variables a user-facing shell, such as the Terminal, starts with.
+    #[must_use]
+    pub fn values(&self) -> &[(OsString, OsString)] {
+        &self.values
+    }
 }
 
 /// Captures a login shell's filtered environment once before opening the runtime.

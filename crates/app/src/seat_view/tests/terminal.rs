@@ -42,20 +42,26 @@ fn move_seat(
     executor.block_on(result.wait_for_completion()).unwrap();
 }
 
-fn screen(view: &SeatView, cx: &gpui::App) -> Vec<String> {
-    view.terminal
-        .as_ref()
-        .map(|terminal| {
-            let text = terminal.session.read(cx).text();
-            text.lines().map(str::to_owned).collect()
+/// Waits for the shell to write `expected` to `file`: its output reaches the test without
+/// reading the grid.
+async fn wait_for_file(
+    window: &mut gpui::VisualTestContext,
+    view: &Entity<SeatView>,
+    file: &std::path::Path,
+    expected: &str,
+) {
+    window
+        .real_condition_for(view, SHELL_WAIT, "the shell writes a file", |_, _| {
+            std::fs::read_to_string(file).is_ok_and(|text| text == expected)
         })
-        .unwrap_or_default()
+        .await;
 }
 
-/// Pastes a command that prints the shell's folder and waits for the printed line.
+/// Pastes a command into the shell that prints its folder to a file, and waits for it.
 async fn shell_folder(
     window: &mut gpui::VisualTestContext,
     view: &Entity<SeatView>,
+    out: &std::path::Path,
     folder: &std::path::Path,
 ) {
     window
@@ -64,19 +70,12 @@ async fn shell_folder(
         })
         .await;
     window.update(|window, cx| window.draw(cx).clear(cx));
-    window.write_to_clipboard(gpui::ClipboardItem::new_string(
-        "printf 'cwd=%s\\n' \"$(pwd -P)\"".to_owned(),
-    ));
+    window.write_to_clipboard(gpui::ClipboardItem::new_string(format!(
+        "pwd -P > '{}'",
+        out.display()
+    )));
     window.simulate_keystrokes("cmd-v enter");
-    let expected = format!("cwd={}", folder.display());
-    window
-        .real_condition_for(
-            view,
-            SHELL_WAIT,
-            "the shell prints its folder",
-            |view, cx| screen(view, cx).join("").contains(&expected),
-        )
-        .await;
+    wait_for_file(window, view, out, &format!("{}\n", folder.display())).await;
 }
 
 /// Open Terminal starts a shell in the open seat's own folder. Tab and Escape reach the shell
@@ -154,23 +153,47 @@ async fn terminal_opens_a_shell_in_the_seats_folder(test_cx: &mut gpui::TestAppC
     let (view, window) = catalog::mount_catalog_view(test_cx, data, target, seat_view);
 
     window.update(|window, cx| view.update(cx, |view, cx| view.open_terminal(window, cx)));
-    shell_folder(window, &view, &folder).await;
+    let (cwd, keys, ready) = (
+        root.path().join("cwd.txt"),
+        root.path().join("keys.txt"),
+        root.path().join("ready.txt"),
+    );
+    shell_folder(window, &view, &cwd, &folder).await;
 
-    window.write_to_clipboard(gpui::ClipboardItem::new_string(
-        "printf 'ready\\n'; cat -t".to_owned(),
-    ));
+    window.write_to_clipboard(gpui::ClipboardItem::new_string(format!(
+        "printf ready > '{}'; cat -t > '{}'",
+        ready.display(),
+        keys.display()
+    )));
     window.simulate_keystrokes("cmd-v enter");
-    window
-        .real_condition_for(&view, SHELL_WAIT, "cat is reading keys", |view, cx| {
-            screen(view, cx).iter().any(|line| line == "ready")
-        })
-        .await;
-    window.simulate_keystrokes("tab escape enter");
-    window
-        .real_condition_for(&view, SHELL_WAIT, "Tab and Escape reach cat", |view, cx| {
-            screen(view, cx).iter().any(|line| line == "^I^[")
-        })
-        .await;
+    wait_for_file(window, &view, &ready, "ready").await;
+    // Tab and Escape reach cat, and Control-D ends it so it writes what it read.
+    window.simulate_keystrokes("tab escape enter ctrl-d");
+    wait_for_file(window, &view, &keys, "^I^[\n").await;
+
+    // What the shell prints is what the grid exposes to VoiceOver. The quotes keep the typed
+    // command from matching the printed line.
+    window.write_to_clipboard(gpui::ClipboardItem::new_string("echo vis''ible".to_owned()));
+    window.simulate_keystrokes("cmd-v enter");
+    let deadline = std::time::Instant::now() + SHELL_WAIT;
+    while !window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .any(|item| {
+                item.role() == Some(gpui::Role::Terminal)
+                    && item
+                        .value()
+                        .is_some_and(|text| text.lines().any(|line| line == "visible"))
+            })
+    }) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "timed out waiting for the printed line in the grid"
+        );
+        window.run_until_parked();
+        std::thread::sleep(Duration::from_millis(10));
+    }
 
     // Control-Tab leaves the grid for the composer.
     window.simulate_keystrokes("ctrl-tab");
