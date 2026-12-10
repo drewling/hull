@@ -698,7 +698,17 @@ fn parse_create_seat_arguments(
             "seat creation is missing the required `name` field",
         ));
     }
-    serde_json::from_value(arguments.clone()).map_err(|_| invalid_seat_arguments())
+    serde_json::from_value(arguments.clone()).map_err(|_| {
+        match arguments.get("pod") {
+            Some(pod) if !pod.is_null() && serde_json::from_value::<PodId>(pod.clone()).is_err() => {
+                tool_error(
+                    "invalid_seat_command",
+                    "`pod` must be the pod ID returned by project.create_pod or listed in the project roster, not the pod name",
+                )
+            }
+            _ => invalid_seat_arguments(),
+        }
+    })
 }
 
 fn invalid_seat_arguments() -> ToolOutcome {
@@ -806,5 +816,22 @@ fn slice_command_failure(error: RuntimeError) -> ToolOutcome {
             "slices cannot be created in an archived project",
         ),
         error => tool_error("slice_creation_failed", error.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_create_seat_arguments;
+    use hull_core::ToolOutcome;
+
+    #[test]
+    fn a_pod_name_instead_of_an_id_is_named_in_the_seat_error() {
+        let arguments =
+            serde_json::json!({"name": "Alpha", "instructions": "go", "pod": "Frontend"});
+        let Err(ToolOutcome::Error { message, .. }) = parse_create_seat_arguments(&arguments)
+        else {
+            panic!("a pod name is not a pod ID");
+        };
+        assert!(message.contains("`pod`") && message.contains("project.create_pod"));
     }
 }
