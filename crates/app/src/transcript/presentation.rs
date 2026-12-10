@@ -252,7 +252,6 @@ impl TranscriptView {
 
     fn render_initial_loading_content(cx: &gpui::App) -> gpui::Div {
         let mut column = chat_column()
-            .debug_selector(|| "transcript-loading-column".to_owned())
             .flex()
             .flex_col()
             .gap(px(crate::theme::spacing::LG))
