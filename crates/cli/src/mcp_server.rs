@@ -1,0 +1,153 @@
+//! `hull mcp`: a stdio MCP server that lets a local client list projects, submit work and read
+//! its status and result. Each tool call is a CLI command forwarded to the running app, so the
+//! work is the app's own and appears there.
+
+use super::{CliError, execute_in_app};
+use serde_json::{Value, json};
+use std::path::Path;
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
+
+const PROTOCOL_VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+
+/// Serves MCP JSON-RPC lines from `input` until it closes, answering on `output`.
+///
+/// # Errors
+/// Returns an error when reading the client or writing an answer fails.
+pub async fn serve_mcp(
+    data_dir: &Path,
+    input: impl AsyncRead + Unpin,
+    mut output: impl AsyncWrite + Unpin,
+) -> Result<(), CliError> {
+    let io_error = |error: std::io::Error| CliError(format!("MCP stdio: {error}"));
+    let mut lines = BufReader::new(input).lines();
+    while let Some(line) = lines.next_line().await.map_err(io_error)? {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let Some(answer) = answer(data_dir, &line).await else {
+            continue;
+        };
+        let mut bytes = answer.to_string().into_bytes();
+        bytes.push(b'\n');
+        output.write_all(&bytes).await.map_err(io_error)?;
+        output.flush().await.map_err(io_error)?;
+    }
+    Ok(())
+}
+
+// Notifications and client responses get no answer.
+async fn answer(data_dir: &Path, line: &str) -> Option<Value> {
+    let Ok(message) = serde_json::from_str::<Value>(line) else {
+        return Some(rpc_error(&Value::Null, -32700, "invalid JSON"));
+    };
+    let id = message.get("id")?.clone();
+    let method = message["method"].as_str()?;
+    let params = &message["params"];
+    let result = match method {
+        "initialize" => {
+            let requested = params["protocolVersion"].as_str().unwrap_or_default();
+            let version = PROTOCOL_VERSIONS
+                .into_iter()
+                .find(|version| *version == requested)
+                .unwrap_or(PROTOCOL_VERSIONS[0]);
+            json!({
+                "protocolVersion": version,
+                "capabilities": { "tools": {} },
+                "serverInfo": { "name": "hull", "version": env!("CARGO_PKG_VERSION") },
+                "instructions": "Submit work to a Hull project, then poll work_status with the returned project and task until status is completed; result is the final answer. Hull must be open.",
+            })
+        }
+        "ping" => json!({}),
+        "tools/list" => json!({ "tools": tools() }),
+        "tools/call" => match command(params) {
+            Ok(args) => tool_result(execute_in_app(data_dir, &args).await),
+            Err(message) => return Some(rpc_error(&id, -32602, &message)),
+        },
+        _ => return Some(rpc_error(&id, -32601, "method not found")),
+    };
+    Some(json!({ "jsonrpc": "2.0", "id": id, "result": result }))
+}
+
+fn tools() -> Value {
+    let string = |description: &str| json!({ "type": "string", "description": description });
+    json!([
+        {
+            "name": "list_projects",
+            "description": "List the Hull projects work can be submitted to.",
+            "inputSchema": { "type": "object", "properties": {} },
+        },
+        {
+            "name": "submit_work",
+            "description": "Ask the Hull team to do work in a project. Returns once the work starts; the work also appears in Hull. Poll work_status with the returned project and task.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": string("Project ID from list_projects."),
+                    "prompt": string("What the team should do."),
+                },
+                "required": ["project", "prompt"],
+            },
+        },
+        {
+            "name": "work_status",
+            "description": "Read the status of submitted work. When status is completed, result holds the final answer.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": string("Project ID returned by submit_work."),
+                    "task": string("Task ID returned by submit_work."),
+                },
+                "required": ["project", "task"],
+            },
+        },
+    ])
+}
+
+// The CLI command for a tool call; the app parses and validates it like any CLI request.
+fn command(params: &Value) -> Result<Vec<String>, String> {
+    let arguments = &params["arguments"];
+    let text = |name: &str| {
+        arguments[name]
+            .as_str()
+            .map(str::to_owned)
+            .ok_or_else(|| format!("{name} must be a string"))
+    };
+    let words: Vec<String> = match params["name"].as_str() {
+        Some("list_projects") => vec!["projects".into()],
+        Some("submit_work") => vec![
+            "work".into(),
+            "create".into(),
+            "--detach".into(),
+            "--project".into(),
+            text("project")?,
+            "--".into(),
+            text("prompt")?,
+        ],
+        Some("work_status") => vec![
+            "work".into(),
+            "status".into(),
+            "--project".into(),
+            text("project")?,
+            "--".into(),
+            text("task")?,
+        ],
+        _ => return Err("unknown tool".into()),
+    };
+    Ok(words)
+}
+
+fn tool_result(result: Result<Option<Value>, CliError>) -> Value {
+    let (text, is_error) = match result {
+        Ok(Some(value)) => (
+            serde_json::to_string_pretty(&value).unwrap_or_else(|_| value.to_string()),
+            false,
+        ),
+        Ok(None) => ("Hull is not open. Open Hull, then try again.".into(), true),
+        Err(error) => (error.to_string(), true),
+    };
+    json!({ "content": [{ "type": "text", "text": text }], "isError": is_error })
+}
+
+fn rpc_error(id: &Value, code: i64, message: &str) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
+}

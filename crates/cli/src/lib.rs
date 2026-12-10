@@ -100,6 +100,8 @@ pub enum CliCommand {
     WorkCreate {
         seat: Option<String>,
         project: Option<String>,
+        /// Return once the work starts; the running app finishes it.
+        detach: bool,
         prompt: String,
     },
     WorkList {
@@ -120,6 +122,7 @@ pub enum CliCommand {
         option: String,
         response: Option<String>,
     },
+    Mcp,
     VoiceInstall,
     Auth(AuthCommand),
 }
@@ -137,6 +140,8 @@ use runtime_setup::load_or_create_project_id;
 pub use runtime_setup::{default_data_dir, open_runtime};
 mod install;
 pub use install::{CliInstall, install_cli};
+mod mcp_server;
+pub use mcp_server::serve_mcp;
 mod remote;
 pub use remote::{execute_in_app, execute_pipe_in_app, is_remote_command, serve_cli};
 #[cfg(test)]
@@ -193,8 +198,8 @@ pub async fn execute_with_cancellation(
         CliCommand::Pipe { .. } => Err(CliError(
             "pipe mode requires the foreground command runner".into(),
         )),
-        CliCommand::Run { .. } => Err(CliError(
-            "run requires the foreground command runner".into(),
+        CliCommand::Run { .. } | CliCommand::Mcp => Err(CliError(
+            "run and mcp require the foreground command runner".into(),
         )),
         CliCommand::Status => status(runtime, project).await,
         CliCommand::Seats => {
@@ -224,6 +229,7 @@ pub async fn execute_with_cancellation(
         CliCommand::WorkCreate {
             seat,
             project: selected,
+            detach,
             prompt,
         } => {
             Box::pin(work::work_create(
@@ -232,6 +238,7 @@ pub async fn execute_with_cancellation(
                 selected.as_deref(),
                 seat.as_deref(),
                 prompt,
+                *detach,
                 artifact_root,
             ))
             .await
