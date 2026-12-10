@@ -338,6 +338,7 @@ impl Runtime {
                 context.owner,
                 (text, Some(format!("Shell command finished ({status})"))),
                 None,
+                None,
             )
             .await
         {

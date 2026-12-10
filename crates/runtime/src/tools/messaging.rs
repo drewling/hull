@@ -41,6 +41,9 @@ pub(crate) struct SendSeatMessageInput<'a> {
     pub name_project: Option<ProjectId>,
     pub content: (String, Option<String>),
     pub run: Option<RunId>,
+    /// The task the sender works on, so the answer this message brings back continues the
+    /// request that task serves (see `Runtime::queue_seat_message`).
+    pub origin: Option<TaskId>,
 }
 
 pub(crate) fn tool_schema() -> ToolSchema {
@@ -153,6 +156,7 @@ pub(crate) async fn send_message(
             name_project,
             content: (arguments.text, None),
             run: Some(context.run.run),
+            origin: context.run.task(),
         })
         .await
     {
@@ -210,8 +214,6 @@ pub(crate) struct FinalAnswer {
     pub project: ProjectId,
     pub task: TaskId,
     pub seat: SeatId,
-    pub to: SeatId,
-    pub request: String,
 }
 
 /// Names the request an automatic reply answers, so a sender with several outstanding
@@ -230,7 +232,8 @@ fn framed_text(sender: &str, text: &str) -> String {
 }
 
 /// The run's final answer, or its completed work's result when it ended without one. None when
-/// the run already messaged someone itself or is waiting for the user's answer.
+/// the run is waiting for the user's answer or already messaged someone itself: it either
+/// replied, or passed the work on and its request stays open until that result comes back.
 fn final_answer(records: &[hull_core::TranscriptRecord]) -> Option<String> {
     let mut calls = std::collections::HashMap::new();
     let mut completed = None;
@@ -243,12 +246,7 @@ fn final_answer(records: &[hull_core::TranscriptRecord]) -> Option<String> {
                 if matches!(result.outcome(), ToolOutcome::Success { .. }) =>
             {
                 match calls.get(&result.call_id()) {
-                    Some(call)
-                        if matches!(call.name(), "send_message" | "project.ask_user")
-                            // ponytail: code_mode records its inner calls only as script text.
-                            || (call.name() == "code_mode"
-                                && call.arguments().to_string().contains("send_message")) =>
-                    {
+                    Some(call) if matches!(call.name(), "send_message" | "project.ask_user") => {
                         return None;
                     }
                     Some(call) if call.name() == "project.complete_work" => {
@@ -300,6 +298,7 @@ impl Runtime {
             name_project,
             content: (text, display_text),
             run,
+            origin,
         } = input;
         // People already see the sender's label, so they read the message without its frame.
         let display_text = Some(display_text.unwrap_or_else(|| text.clone()));
@@ -338,19 +337,30 @@ impl Runtime {
         }
         let sender_run = run.map(|run| (run, expected_name));
         let work = self
-            .queue_seat_message((project, seat), from_seat, (text, display_text), sender_run)
+            .queue_seat_message(
+                (project, seat),
+                from_seat,
+                (text, display_text),
+                sender_run,
+                origin,
+            )
             .await?;
         Ok(Some((seat, work)))
     }
 
     /// Saves a message for a seat, in a project or Hull chat, and starts its delivery. A
     /// `sender_run` makes the save fail unless that run still owns the sender's project.
+    ///
+    /// The message's task serves the request of `origin`, the task the sender works on, so a
+    /// delegated request stays open until its result comes back. A message delivered to that
+    /// request's requester is a reply instead, and continues the requester's own open request.
     pub(crate) async fn queue_seat_message(
         &self,
         (project, seat): (Option<ProjectId>, SeatId),
         from_seat: SeatId,
         (text, display_text): (String, Option<String>),
         sender_run: Option<(RunId, Option<String>)>,
+        origin: Option<TaskId>,
     ) -> Result<Option<(ProjectId, TaskId)>, SendMessageFailure> {
         let text = text + &self.worktree_note(from_seat).await?;
         let message = PendingMessage {
@@ -381,14 +391,22 @@ impl Runtime {
         };
         let stored = message.clone();
         self.store_change(project, None, move |store| {
+            let origin = match origin.map(|task| store.open_request(task, from_seat)) {
+                Some(Ok(Some((request, requester, _)))) if requester == seat => {
+                    store.open_request(request, seat)?.map(|request| request.0)
+                }
+                Some(request) => request?.map(|request| request.0),
+                None => None,
+            };
+            let work = work.as_ref().map(|work| (work, origin));
             if let Some((run, expected_name)) = &sender_run {
                 store.insert_pending_message_for_run(
                     &stored,
-                    work.as_ref(),
+                    work,
                     (*run, expected_name.as_deref()),
                 )
             } else {
-                store.insert_pending_message(&stored, work.as_ref())
+                store.insert_pending_message(&stored, work)
             }
         })
         .await
@@ -494,7 +512,6 @@ impl Runtime {
             message: initial_message,
             execution,
         };
-        let request = message.text.clone();
         self.wait_for_handoff(input, message).await?;
         if let Some((project, task)) = work {
             self.send_final_answer(FinalAnswer {
@@ -502,40 +519,48 @@ impl Runtime {
                 project,
                 task,
                 seat,
-                to: from_seat,
-                request,
             })
             .await;
         }
         Ok(())
     }
 
-    /// Sends a finished run's final answer to whoever sent the message that started it, so the
-    /// sender hears back even when the seat did not call `send_message`.
+    /// Sends a finished run's final answer to whoever sent the request it serves, so the sender
+    /// hears back even when the seat did not call `send_message`. A reply to work the seat passed
+    /// on answers the request the seat was asked, once.
     pub(crate) async fn send_final_answer(&self, answer: FinalAnswer) {
         let FinalAnswer {
             run,
             project,
             task,
             seat,
-            to,
-            request,
         } = answer;
-        // A reply is never answered automatically, and a seat's own wake has no one to answer.
-        if request.starts_with(REPLY) || to == seat {
-            return;
-        }
-        let answer = match self
-            .store_call(move |store| store.transcripts_for_run(run))
-            .await
-        {
-            Ok(records) => final_answer(&records),
+        let read = self
+            .store_call(move |store| {
+                let Some((request_task, to, request)) = store.open_request(task, seat)? else {
+                    return Ok(None);
+                };
+                Ok(Some((
+                    (request_task, to, request),
+                    store.transcripts_for_run(run)?,
+                )))
+            })
+            .await;
+        let ((task, to, request), records) = match read {
+            Ok(Some(read)) => read,
+            Ok(None) => return,
             Err(error) => {
                 tracing::warn!(%error, "final answer could not be read");
                 return;
             }
         };
-        let Some(answer) = answer else { return };
+        // A reply is never answered automatically, and a seat's own wake has no one to answer.
+        if request.starts_with(REPLY) || to == seat {
+            return;
+        }
+        let Some(answer) = final_answer(&records) else {
+            return;
+        };
         let target = if to == self.hull_seat_id() {
             None
         } else {
@@ -560,6 +585,7 @@ impl Runtime {
                 name_project: None,
                 content: (reply_text(task, &request, &answer), Some(answer)),
                 run: None,
+                origin: Some(task),
             })
             .await;
         if !matches!(sent, Ok(Some(_))) {

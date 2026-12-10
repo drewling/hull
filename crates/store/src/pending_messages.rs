@@ -232,14 +232,15 @@ impl Store {
         self.with_connection(|connection| sender_label(connection, recipient_project, from_seat))
     }
 
-    /// Records a message and, for a project seat, the task that will receive it in one transaction.
+    /// Records a message and, for a project seat, the task that will receive it in one transaction,
+    /// with the request that task serves (see [`Store::open_request`]).
     ///
     /// # Errors
     /// Returns an error if the seat does not exist or the write fails.
     pub fn insert_pending_message(
         &self,
         message: &PendingMessage,
-        work: Option<&CreateWorkInput>,
+        work: Option<(&CreateWorkInput, Option<TaskId>)>,
     ) -> Result<(), StoreError> {
         self.insert_pending_message_inner(message, work, None)
     }
@@ -252,7 +253,7 @@ impl Store {
     pub fn insert_pending_message_for_run(
         &self,
         message: &PendingMessage,
-        work: Option<&CreateWorkInput>,
+        work: Option<(&CreateWorkInput, Option<TaskId>)>,
         authority: (RunId, Option<&str>),
     ) -> Result<(), StoreError> {
         self.insert_pending_message_inner(message, work, Some(authority))
@@ -261,7 +262,7 @@ impl Store {
     fn insert_pending_message_inner(
         &self,
         message: &PendingMessage,
-        work: Option<&CreateWorkInput>,
+        work: Option<(&CreateWorkInput, Option<TaskId>)>,
         authority: Option<(RunId, Option<&str>)>,
     ) -> Result<(), StoreError> {
         self.with_connection(|connection| {
@@ -287,7 +288,7 @@ impl Store {
                     crate::seat_view::validate_seat_scope(&transaction, None, message.seat)?;
                 }
             }
-            if let Some(work) = work {
+            if let Some((work, origin)) = work {
                 if message.work != Some((work.scope.project(), work.task))
                     || message.seat != work.owner
                 {
@@ -309,8 +310,12 @@ impl Store {
                 }
                 persist_create_work(&transaction, work)?;
                 transaction.execute(
-                    "UPDATE tasks SET requester_seat=?2 WHERE id=?1",
-                    params![work.task.to_string(), message.from_seat.to_string()],
+                    "UPDATE tasks SET requester_seat=?2,origin_task=?3 WHERE id=?1",
+                    params![
+                        work.task.to_string(),
+                        message.from_seat.to_string(),
+                        origin.map(|task| task.to_string())
+                    ],
                 )?;
             }
             insert_pending_in_transaction(&transaction, message)?;
@@ -395,20 +400,32 @@ impl Store {
         })
     }
 
-    /// Reads the seat whose message created a task; None for work nobody messaged in.
+    /// The message request `owner` owes an answer to when `task` finishes: the request `task`
+    /// serves when `owner` owns that request, so a result coming back continues it, or else `task`
+    /// itself when `owner` owns it. Returns the request's task, its requester and its text.
     ///
     /// # Errors
-    /// Returns an error if the read fails or the stored ID is malformed.
-    pub fn task_requester(&self, task: TaskId) -> Result<Option<SeatId>, StoreError> {
+    /// Returns an error if the read fails or a stored ID is malformed.
+    pub fn open_request(
+        &self,
+        task: TaskId,
+        owner: SeatId,
+    ) -> Result<Option<(TaskId, SeatId, String)>, StoreError> {
         self.with_connection(|connection| {
-            let seat: Option<Option<String>> = connection
+            let row: Option<(String, String, String)> = connection
                 .query_row(
-                    "SELECT requester_seat FROM tasks WHERE id = ?1",
-                    [task.to_string()],
-                    |row| row.get(0),
+                    "SELECT request.id,request.requester_seat,request.outcome
+                     FROM tasks task LEFT JOIN tasks origin ON origin.id=task.origin_task
+                     JOIN tasks request ON request.id=CASE
+                         WHEN origin.owner=?2 THEN origin.id WHEN task.owner=?2 THEN task.id END
+                     WHERE task.id=?1 AND request.requester_seat IS NOT NULL
+                         AND request.outcome IS NOT NULL",
+                    params![task.to_string(), owner.to_string()],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
                 )
                 .optional()?;
-            seat.flatten().as_deref().map(parse_id).transpose()
+            row.map(|(task, requester, text)| Ok((parse_id(&task)?, parse_id(&requester)?, text)))
+                .transpose()
         })
     }
 

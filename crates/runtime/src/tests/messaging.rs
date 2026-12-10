@@ -298,15 +298,18 @@ async fn admitted_pending_message_is_consumed_before_provider_turn() {
     store
         .insert_pending_message(
             &message,
-            Some(&hull_core::CreateWorkInput {
-                task,
-                scope: Scope::of_project(project),
-                title: "handle once".into(),
-                outcome: "handle once".into(),
-                done_condition: "Done".into(),
-                owner: seat,
-                input: vec![input.clone()],
-            }),
+            Some((
+                &hull_core::CreateWorkInput {
+                    task,
+                    scope: Scope::of_project(project),
+                    title: "handle once".into(),
+                    outcome: "handle once".into(),
+                    done_condition: "Done".into(),
+                    owner: seat,
+                    input: vec![input.clone()],
+                },
+                None,
+            )),
         )
         .unwrap();
     let mut admitted = crate::testing::run_starts(&runtime);
@@ -375,15 +378,18 @@ async fn saved_message_is_delivered_after_restart_without_opening_the_project() 
                 display_text: None,
                 created_at: Timestamp::now(),
             },
-            Some(&hull_core::CreateWorkInput {
-                task,
-                scope: Scope::new(project, None, None).unwrap(),
-                title: "ping".into(),
-                outcome: "ping".into(),
-                done_condition: "Replied".into(),
-                owner: bravo,
-                input: vec![input.clone()],
-            }),
+            Some((
+                &hull_core::CreateWorkInput {
+                    task,
+                    scope: Scope::new(project, None, None).unwrap(),
+                    title: "ping".into(),
+                    outcome: "ping".into(),
+                    done_condition: "Replied".into(),
+                    owner: bravo,
+                    input: vec![input.clone()],
+                },
+                None,
+            )),
         )
         .unwrap();
     drop(store);
