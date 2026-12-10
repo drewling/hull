@@ -319,6 +319,12 @@ async fn check_worktree_cleanup(change_branches: bool) {
     let branches = git(&root, &["branch", "--list", "hull/*"]);
     assert!(branches.contains(&alpha_branch) && branches.contains(&beta_branch));
 
+    // Beta's upstream already includes its change but the project branch does not.
+    git(&root, &["branch", "handoff", &beta_branch]);
+    git(
+        &root,
+        &["branch", "--set-upstream-to=handoff", &beta_branch],
+    );
     if change_branches {
         git(&alpha_folder, &["switch", "-qc", "owner-branch"]);
         git(&alpha_folder, &["restore", "notes.txt"]);

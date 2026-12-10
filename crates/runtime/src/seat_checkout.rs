@@ -103,6 +103,21 @@ impl Git<'_> {
         if let Err(error) = self.run(project_root, &remove, cancellation).await {
             return format!("Its worktree at {} was kept: {error}", worktree.display());
         }
+        // Git's branch -d can use the branch's upstream instead of the project HEAD.
+        if self
+            .run(
+                project_root,
+                &["merge-base", "--is-ancestor", &branch, "HEAD"],
+                cancellation,
+            )
+            .await
+            .is_err()
+        {
+            return format!(
+                "Its worktree at {} was removed; branch {branch} was kept.",
+                worktree.display()
+            );
+        }
         match self
             .run(project_root, &["branch", "-d", &branch], cancellation)
             .await
