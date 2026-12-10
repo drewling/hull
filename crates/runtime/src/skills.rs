@@ -20,7 +20,6 @@ use thiserror::Error;
 const MAX_DISCOVERED_DIRECTORIES: usize = 512;
 const RESERVED_STAGING_DIRECTORY_PREFIX: &str = ".hull-skill-install-";
 const MAX_SKILL_LIST_ENTRIES: usize = 50;
-const MAX_INDEX_BYTES: usize = 12 * 1024;
 const BUILTIN_SKILLS: &[(&str, &str, &str)] = &[
     (
         "hull-app",

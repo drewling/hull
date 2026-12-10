@@ -107,8 +107,7 @@ fn symlinked_skill_metadata_is_reported_and_not_discovered() {
     );
 }
 
-/// A user with many skills can still name any of them: past the index budget the descriptions go,
-/// not the names.
+/// A user with many skills can still name any of them.
 #[test]
 fn a_full_skill_index_keeps_every_name() {
     let temp = tempfile::tempdir().unwrap();
@@ -125,15 +124,9 @@ fn a_full_skill_index_keeps_every_name() {
         );
     }
     let index = SkillRegistry::discover(Some(&project), None).model_index();
-    assert!(
-        index.len() <= MAX_INDEX_BYTES,
-        "{} bytes: {index}",
-        index.len()
-    );
-    assert!(index.contains("- skill-59\n"), "{index}");
     for number in 0..60 {
         assert!(
-            index.contains(&format!("- skill-{number:02}")),
+            index.contains(&format!("- skill-{number:02}: {description}")),
             "skill-{number:02} missing"
         );
     }
