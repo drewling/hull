@@ -863,6 +863,7 @@ pub(super) fn visible_results(
 ) -> Vec<PaletteResult> {
     if query.trim().is_empty() {
         let priority = [
+            PaletteCommandId::OpenTerminal,
             PaletteCommandId::OpenProject,
             PaletteCommandId::OpenInbox,
             PaletteCommandId::OpenSettings,
