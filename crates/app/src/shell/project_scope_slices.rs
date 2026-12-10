@@ -83,11 +83,11 @@ pub(super) fn project_scope_slices(
                         )
                     }),
             )
-            .on_click(move |_, _, cx| {
+            .on_click(move |_, window, cx| {
                 // The view or window may already be closed.
                 weak.update(cx, |shell, cx| {
                     if shell.destination == AppDestination::ProjectScope(scope) {
-                        shell.open_project_scope(slice_scope, cx);
+                        shell.open_project_scope(slice_scope, window, cx);
                     }
                 })
                 .ok();

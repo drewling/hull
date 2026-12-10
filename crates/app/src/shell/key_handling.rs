@@ -333,7 +333,7 @@ impl AppShell {
                 let Ok(scope) = hull_core::Scope::new(project, Some(mission), None) else {
                     return false;
                 };
-                self.open_project_scope(scope, cx);
+                self.open_project_scope(scope, window, cx);
             }
             ProjectHomeRow::Inbox => self.enter_project_inbox(project, window, cx),
         }

@@ -164,11 +164,12 @@ pub(super) fn project_scope_view(
         .icon(IconName::ArrowLeft)
         .label(back_label.clone())
         .accessibility_label(back_label)
-        .on_click(move |_, _, cx| {
+        .on_click(move |_, window, cx| {
             // The view or window may already be closed.
             weak.update(cx, |shell, cx| {
                 if shell.destination == AppDestination::ProjectScope(scope) {
                     shell.show_project_home(cx);
+                    shell.main_content_focus.focus(window, cx);
                 }
             })
             .ok();
