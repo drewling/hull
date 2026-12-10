@@ -395,7 +395,7 @@ async fn completed_work_landing_rejects_proposed_tools_without_dispatch() {
         message.role() == Role::System
             && message.content().iter().any(|block| {
                 matches!(block, ContentBlock::Text { text }
-                    if text.contains("Work was completed before this final landing turn")
+                    if text.contains("Tools were unavailable in this final text-only turn")
                         && text.contains("none were dispatched"))
             })
     }));
