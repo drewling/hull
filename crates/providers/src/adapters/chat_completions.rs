@@ -236,7 +236,7 @@ pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderE
         for block in message.content() {
             match block {
                 ContentBlock::Text { text: part } => {
-                    text.push(part.as_str());
+                    text.push(part.clone());
                     content.push(json!({"type":"text", "text":part}));
                 }
                 ContentBlock::Image { artifact } => {
@@ -254,7 +254,11 @@ pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderE
                     }
                     let bytes = request.file(artifact)?;
                     if !bytes.starts_with(b"%PDF-") {
-                        return Err(ProviderError::UnsupportedFile);
+                        let part = ProviderRequest::file_text(bytes, name)
+                            .ok_or(ProviderError::UnsupportedFile)?;
+                        content.push(json!({"type":"text", "text":part}));
+                        text.push(part);
+                        continue;
                     }
                     let data = base64::engine::general_purpose::STANDARD.encode(bytes);
                     content.push(json!({"type":"file", "file":{"filename":name, "file_data":format!("data:application/pdf;base64,{data}")}}));

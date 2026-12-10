@@ -30,6 +30,7 @@ split-debuginfo = "unpacked"
 strip = "symbols"
 
 [workspace.dependencies]
+alacritty_terminal = { version = "=0.26.0", default-features = false }
 bzip2 = "=0.6.1"
 base64 = "=0.23.1"
 clap = { version = "=4.6.7", default-features = false, features = ["derive", "std", "help", "usage", "error-context", "suggestions"] }
@@ -73,10 +74,11 @@ uuid = { version = "=1.29.0", features = ["serde", "v5", "v7"] }
 
 [patch.crates-io]
 sherpa-onnx-sys = { path = "vendor/sherpa-onnx-sys" }
-# Published 0.3.15 plus the glass cutout patch; see the README in each directory.
+# Published crates plus small Hull patches; see HULL-PATCH.md in each directory.
 gpui-pre = { path = "vendor/gpui-pre" }
 gpui-pre-apple = { path = "vendor/gpui-pre-apple" }
 gpui-component = { path = "vendor/gpui-component" }
+gpui-base = { path = "vendor/gpui-base" }
 
 [workspace.lints.rust]
 # warn, not deny: CI's -D warnings still blocks, and half-finished local edits keep compiling.

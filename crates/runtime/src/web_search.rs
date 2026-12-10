@@ -32,6 +32,7 @@ const DEFAULT_COOLDOWN: Duration = Duration::from_secs(60);
 fn tool_schema() -> Value {
     json!({
         "type": "object",
+        "description": "Search the web and return matching pages with titles, URLs and snippets.",
         "properties": {
             "query": {"type": "string", "minLength": 1, "maxLength": 512},
             "max_results": {"type": "integer"}

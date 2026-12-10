@@ -948,3 +948,188 @@ async fn switching_seats_keeps_the_previous_chat_until_the_new_one_has_its_histo
         })
         .await;
 }
+
+/// A seat's Terminal keeps running while another seat is shown: a command started before the
+/// switch finishes in the same session, which the seat shows again on return at the height it was
+/// left and with keys going to the shell. Deleting the seat ends its session.
+#[gpui::test]
+async fn switching_seats_keeps_each_seats_terminal_running(test_cx: &mut gpui::TestAppContext) {
+    const SHELL_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (shell, window, root) = mount_roster_shell(test_cx).await;
+    // The seats live in the shell's own Runtime, which opens their Terminal folders.
+    let host = window.update(|_, cx| shell.read(cx).host_runtime_data().unwrap());
+    let project = hull_core::ProjectId::new();
+    let [first_seat, second] = [hull_core::SeatId::new(), hull_core::SeatId::new()];
+    executor
+        .block_on(
+            host.runtime
+                .create_project(project, "Project".into(), root.path().to_owned()),
+        )
+        .unwrap();
+    for (seat, name) in [(first_seat, "Builder"), (second, "Reviewer")] {
+        executor
+            .block_on(
+                host.runtime
+                    .create_seat(project, seat, name.into(), "worker".into()),
+            )
+            .unwrap();
+    }
+    let seats = executor
+        .block_on(host.runtime.seat_view_snapshot(project, 20))
+        .unwrap()
+        .seats;
+    let first = seats
+        .iter()
+        .find(|seat| seat.seat == first_seat)
+        .unwrap()
+        .clone();
+    let data = host.for_project(project, "Project");
+    let first_target = SeatViewTarget {
+        project: Some(first.project),
+        seat: first.seat,
+    };
+    let select = |seat: hull_core::SeatId, window: &mut gpui::VisualTestContext| {
+        window.update(|window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.selected_index = shell.snapshot.seats.iter().position(|s| s.seat == seat);
+                shell.sync_seat_view(window, cx);
+            });
+        });
+    };
+    let screen = |shell: &AppShell, cx: &gpui::App| {
+        shell
+            .seat_terminals
+            .get(&first_target)
+            .map(|(session, _)| session.read(cx).text())
+            .unwrap_or_default()
+    };
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            mount_seat_project(shell, data.clone(), first.clone(), window, cx);
+            shell.snapshot.seats = seats;
+            shell.set_destination(AppDestination::Seats, cx);
+        });
+    });
+    select(first.seat, window);
+    window.update(|window, cx| {
+        let view = shell.read(cx).seat_view.clone().unwrap();
+        view.update(cx, |view, cx| view.open_terminal(window, cx));
+    });
+    window
+        .real_condition_for(&shell, SHELL_WAIT, "Terminal opens", |shell, _| {
+            shell.seat_terminals.contains_key(&first_target)
+        })
+        .await;
+    let session = window.update(|_, cx| shell.read(cx).seat_terminals[&first_target].0.clone());
+    // The quotes keep the typed command from matching the printed line.
+    window.write_to_clipboard(gpui::ClipboardItem::new_string(
+        "sleep 1; echo do''ne".to_owned(),
+    ));
+    window.simulate_keystrokes("cmd-v enter");
+    // Drag the panel's top edge up to make it taller.
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let panel = window.debug_bounds("terminal-panel").unwrap();
+    let edge = point(panel.center().x, panel.origin.y);
+    window.simulate_mouse_down(edge, MouseButton::Left, Modifiers::default());
+    for step in 1..=4 {
+        let to = point(edge.x, edge.y - px(20. * step as f32));
+        window.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::default());
+    }
+    window.simulate_mouse_up(
+        point(edge.x, edge.y - px(80.)),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let height = window.debug_bounds("terminal-panel").unwrap().size.height;
+    assert!(height > panel.size.height, "the drag made the panel taller");
+
+    select(second, window);
+    window
+        .real_condition_for(&shell, SHELL_WAIT, "the other seat is shown", |shell, _| {
+            shell.outgoing_seat_view.is_none()
+        })
+        .await;
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        window.debug_bounds("terminal-panel").is_none(),
+        "the other seat shows no Terminal"
+    );
+    window
+        .real_condition_for(
+            &shell,
+            SHELL_WAIT,
+            "the hidden command finishes",
+            |shell, cx| screen(shell, cx).lines().any(|line| line == "done"),
+        )
+        .await;
+
+    select(first.seat, window);
+    window
+        .real_condition_for(&shell, SHELL_WAIT, "the first seat is shown", |shell, _| {
+            shell.outgoing_seat_view.is_none()
+        })
+        .await;
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    assert_eq!(
+        window
+            .debug_bounds("terminal-panel")
+            .map(|panel| panel.size.height),
+        Some(height),
+        "returning shows the seat's Terminal at the height it was left"
+    );
+    window.update(|_, cx| {
+        let shell = shell.read(cx);
+        assert_eq!(
+            shell.seat_terminals[&first_target].0, session,
+            "the same session"
+        );
+        assert!(screen(shell, cx).lines().any(|line| line == "done"));
+    });
+    // The terminal had focus when the seat was left, so typing goes to the shell again.
+    window.simulate_keystrokes("e c h o space k e p t enter");
+    window
+        .real_condition_for(
+            &shell,
+            SHELL_WAIT,
+            "typed keys reach the shell",
+            |shell, cx| screen(shell, cx).lines().any(|line| line == "kept"),
+        )
+        .await;
+
+    // An agent removes the first seat while the other one is shown.
+    select(second, window);
+    let ended = session.downgrade();
+    drop(session);
+    window.update(|_, cx| {
+        shell.update(cx, |shell, _| {
+            let mut snapshot = executor
+                .block_on(host.runtime.seat_view_snapshot(project, 20))
+                .unwrap();
+            snapshot.seats.retain(|seat| seat.seat != first_seat);
+            shell.apply_project_event_seat_snapshot(&snapshot);
+        });
+    });
+    window
+        .real_condition_for(
+            &shell,
+            SHELL_WAIT,
+            "the old chat is released",
+            |shell, _| shell.outgoing_seat_view.is_none(),
+        )
+        .await;
+    window.run_until_parked();
+    window.update(|_, cx| {
+        assert!(!shell.read(cx).seat_terminals.contains_key(&first_target));
+        assert!(
+            ended.upgrade().is_none(),
+            "the deleted seat's shell is ended"
+        );
+    });
+}

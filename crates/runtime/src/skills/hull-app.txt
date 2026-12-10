@@ -1,6 +1,6 @@
 # Hull app features
 
-Use this when the user asks how something works in Hull, or when a feature would help with the task even if they never name it. Describe only what is listed here; if unsure, say so. Roles: Hull chat coordinates all projects; a project lead runs one project's team; a seat does assigned work. The same tools exist everywhere, scoped by the schemas supplied this turn.
+Use this when the user asks how something works in Hull, or when a feature would help with the task even if they never name it. Describe only what is listed here; if unsure, say so. Roles: Hull chat is the user's own agent and hands project work to project leads; a project lead runs one project's team; a seat does assigned work. The same tools exist everywhere, scoped by the schemas supplied this turn.
 
 ## What only the user can change in the app
 - A seat's provider and model: open the seat and use the model chip in the composer. The choice applies from the next turn, survives restart and reads "Next: {model}" while pending. Agents cannot change a seat's model; a lead can pick a model only when creating a seat (project.create_seat with a model from project.list_seats seat_models). Tell the user to use the chip.

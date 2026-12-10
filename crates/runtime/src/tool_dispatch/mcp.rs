@@ -64,20 +64,36 @@ pub(super) async fn invoke_mcp_tool(
     cancellation: CancellationToken,
     dispatch_started: impl FnOnce() -> Option<super::super::tool_activity::ToolActivityGuard> + Send,
 ) -> Result<(ToolOutcome, Vec<(String, Vec<u8>)>), RuntimeError> {
-    let outcome = match session
+    let mut error = match session
         .invoke_with_dispatch_hook(request, &cancellation, dispatch_started)
         .await
     {
         Ok((result, images)) => return Ok((result.outcome().clone(), images)),
-        Err(McpError::CancelledBeforeDispatch | McpError::Closed) => ToolOutcome::Cancelled,
-        Err(McpError::CallFailed(_)) if cancellation.is_cancelled() => ToolOutcome::Cancelled,
-        Err(McpError::CallFailed(reason)) => ToolOutcome::Error {
+        Err(error) => error,
+    };
+    let needs_sign_in = error.needs_sign_in();
+    // A transport failure arrives wrapped with its cause; the kind is the wrapped error.
+    while let McpError::Caused { context, .. } = error {
+        error = *context;
+    }
+    let outcome = match error {
+        McpError::CancelledBeforeDispatch | McpError::Closed => ToolOutcome::Cancelled,
+        McpError::CallFailed(_) if cancellation.is_cancelled() => ToolOutcome::Cancelled,
+        McpError::CallFailed(reason) => ToolOutcome::Error {
             code: "mcp_call_failed".into(),
             message: format!(
                 "MCP call failed after it was sent ({reason}). It may still have acted; check state before retrying. It is not replayed."
             ),
         },
-        Err(_) => return Err(RuntimeError::McpCallRejected),
+        McpError::ScopeMismatch => return Err(RuntimeError::McpCallRejected),
+        _ if needs_sign_in => ToolOutcome::Error {
+            code: "mcp_needs_sign_in".into(),
+            message: "This MCP server needs sign-in, so the call was not sent. The user signs in from Settings > MCP.".into(),
+        },
+        _ => ToolOutcome::Error {
+            code: "mcp_call_not_sent".into(),
+            message: "The MCP call was not sent: the server could not be reached or its tools changed. Nothing ran; check mcp_servers before retrying.".into(),
+        },
     };
     Ok((outcome, Vec::new()))
 }

@@ -90,6 +90,7 @@ impl WebFetchTool {
     fn new(resolver: Arc<dyn AddressResolver>) -> Self {
         let schema_value: Value = serde_json::json!({
             "type": "object",
+            "description": "Fetch a public web page and return its text.",
             "properties": {
                 "url": {"type": "string", "minLength": 1}
             },

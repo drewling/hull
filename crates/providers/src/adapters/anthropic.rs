@@ -529,7 +529,10 @@ pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderE
                     }
                     let bytes = request.file(artifact)?;
                     if !bytes.starts_with(b"%PDF-") {
-                        return Err(ProviderError::UnsupportedFile);
+                        let text = ProviderRequest::file_text(bytes, name)
+                            .ok_or(ProviderError::UnsupportedFile)?;
+                        content.push(json!({"type":"text", "text":text}));
+                        continue;
                     }
                     content.push(json!({"type":"document", "title":name, "source": {
                         "type":"base64", "media_type":"application/pdf",

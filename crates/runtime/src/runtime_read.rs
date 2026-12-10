@@ -34,6 +34,23 @@ impl Runtime {
         }
     }
 
+    /// The folder a project seat works in: its saved working directory, else the project root.
+    ///
+    /// # Errors
+    /// Returns the project or seat error, or the context error when the folder is gone or leaves the root.
+    pub async fn seat_working_directory(
+        &self,
+        project: ProjectId,
+        seat: SeatId,
+    ) -> Result<std::path::PathBuf, RuntimeError> {
+        let root = self
+            .store_call(move |store| store.project_root(project))
+            .await?;
+        self.resolved_seat_working_directory(project, seat, Some(root.as_path()))
+            .await
+            .map(|directory| directory.unwrap_or(root))
+    }
+
     /// Lists the immediate entries of a user-selected directory without an entry limit.
     /// If a child's metadata is unavailable, leave it as a file row so opening it can report the error.
     ///

@@ -16,6 +16,7 @@ pub(super) fn seat_listing_schema() -> hull_core::ToolSchema {
         "project.list_seats",
         serde_json::json!({
             "type": "object",
+            "description": "List a project's seats (ID, name, role, pod) and the seat_models available for new seats.",
             "properties": {
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
                 "cursor": {
@@ -76,6 +77,7 @@ pub(super) fn rename_seat_schema() -> hull_core::ToolSchema {
         "project.rename_seat",
         serde_json::json!({
             "type": "object",
+            "description": "Rename a seat in a project.",
             "properties": {
                 "project_id": {"type": "string", "description": "Target project; omit to use the current project."},
                 "seat": {"type": "string"},
@@ -108,6 +110,7 @@ pub(super) fn create_slice_schema() -> hull_core::ToolSchema {
         "project.create_slice",
         serde_json::json!({
             "type": "object",
+            "description": "Add a named slice of work to an existing mission.",
             "properties": {
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
                 "mission_id": {"type": "string", "description": "ID of an existing mission in the current project."},
@@ -124,6 +127,7 @@ pub(super) fn create_mission_schema() -> hull_core::ToolSchema {
         "project.create_mission",
         serde_json::json!({
             "type": "object",
+            "description": "Create a mission: a named project goal with an optional done condition.",
             "properties": {
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
                 "name": {"type": "string", "minLength": 1},
@@ -141,13 +145,14 @@ pub(super) fn create_seat_schema() -> hull_core::ToolSchema {
         "project.create_seat",
         serde_json::json!({
             "type": "object",
+            "description": "Add a seat to a project's team with a role, model and first instructions. The instructions brief the seat; no reply comes back from them, so assign each task with send_message, whose reply arrives as your next message.",
             "properties": {
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
                 "name": {"type": "string"},
                 "icon": {"type": "string", "enum": hull_core::SEAT_ICON_NAMES.as_slice(), "description": "Choose a relevant icon for the seat's role."},
                 "role_prompt": {"type": "string", "description": "A persistent system prompt addendum for the seat's team role, separate from the initial instructions."},
-                "instructions": {"type": "string", "description": "Instructions sent as the new seat's first delegated message. They are not stored as a reusable prompt. Provide this or instructions_path, but not both."},
-                "instructions_path": {"type": "string", "description": "Project-relative file whose contents are sent as the new seat's first delegated message. Provide this or instructions, but not both."},
+                "instructions": {"type": "string", "description": "The new seat's brief (role, scope, how to work), sent as its first message. No reply comes back from it. They are not stored as a reusable prompt. Provide this or instructions_path, but not both."},
+                "instructions_path": {"type": "string", "description": "Project-relative file whose contents are sent as the new seat's brief. Provide this or instructions, but not both."},
                 "pod": {"type": ["string", "null"], "description": "Optional project pod for the new seat."},
                 "model": {"type": "string", "description": "Model for the new seat, from seat_models in project.list_seats. Choose deliberately: a strong model for writing, judgement or review roles, a cheaper one for mechanical work. Omit to use your own model."},
                 "source": {"type": "string", "description": "The matching source from seat_models when that model appears more than once. Omit when the model has one source."},
@@ -358,7 +363,7 @@ pub(crate) fn project_file_read_schema() -> hull_core::ToolSchema {
             "type": "object",
             "description": "Read UTF-8 project text. Path-only returns the full read for small files and the first bounded page for oversized files. Continue a page by passing its next_offset and version, with max_bytes<=65536. Offsets are bytes at UTF-8 boundaries; page ends round down to a boundary. Paged responses include exact coverage and a full observed-content hash, not an atomic snapshot. A page may authorize one exact edit wholly inside that page in a later tool round of the same run by passing its version and byte offset to project.edit; replace_all is not supported for page-based edits.",
             "properties": {
-                "path": {"type": "string", "description": "Path relative to the project root unless absolute. Parent components and symlinks are followed."},
+                "path": {"type": "string", "description": "Path relative to your working folder unless absolute. Parent components and symlinks are followed."},
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
                 "offset": {"type": "integer", "description": "Nonnegative byte offset at a UTF-8 boundary."},
                 "max_bytes": {"type": "integer", "description": "Page byte budget from 4 through 65536, inclusive."},
@@ -375,9 +380,9 @@ pub(crate) fn project_file_write_schema() -> hull_core::ToolSchema {
         "project.write_file",
         serde_json::json!({
             "type": "object",
-            "description": "Write a UTF-8 file atomically. Paths are relative to the project root unless absolute; parent components and symlinks are followed.",
+            "description": "Write a UTF-8 file atomically. Paths are relative to your working folder unless absolute; parent components and symlinks are followed.",
             "properties": {
-                "path": {"type": "string", "description": "File path relative to the project root unless absolute."},
+                "path": {"type": "string", "description": "File path relative to your working folder unless absolute."},
                 "content": {"type": "string"},
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
                 "expected_hash": {"type": ["string", "null"]}
@@ -393,9 +398,9 @@ pub(crate) fn project_edit_schema() -> hull_core::ToolSchema {
         "project.edit",
         serde_json::json!({
             "type": "object",
-            "description": "Edit a file read earlier in the same run. Paths are relative to the project root unless absolute; parent components and symlinks are followed. For a paged read, also pass that page's version and the absolute byte offset of old_string; the match must fit wholly within the page and replace_all must be false. Without offset and version, the read must be a complete file read.",
+            "description": "Edit a file read earlier in the same run. Paths are relative to your working folder unless absolute; parent components and symlinks are followed. For a paged read, also pass that page's version and the absolute byte offset of old_string; the match must fit wholly within the page and replace_all must be false. Without offset and version, the read must be a complete file read.",
             "properties": {
-                "path": {"type": "string", "description": "File path relative to the project root unless absolute."},
+                "path": {"type": "string", "description": "File path relative to your working folder unless absolute."},
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
                 "old_string": {"type": "string"},
                 "new_string": {"type": "string"},
@@ -414,7 +419,7 @@ pub(crate) fn project_claim_file_schema() -> hull_core::ToolSchema {
         "project.claim_file",
         serde_json::json!({
             "type": "object",
-            "description": "Mark a file as being edited by you before you prepare a change, so other seats see who is editing it and cannot edit it through project file tools. Other seats can still read it. The claim clears when your edit is saved, when you release it, or when your run ends. Paths are relative to the project root unless absolute.",
+            "description": "Mark a file as being edited by you before you prepare a change, so other seats see who is editing it and cannot edit it through project file tools. Other seats can still read it. The claim clears when your edit is saved, when you release it, or when your run ends. Paths are relative to your working folder unless absolute.",
             "properties": {
                 "path": {"type": "string"},
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
@@ -431,11 +436,11 @@ pub(crate) fn project_grep_schema() -> hull_core::ToolSchema {
         "project.grep",
         serde_json::json!({
             "type": "object",
-            "description": "Search files relative to the project root by default; absolute paths, parent components, and symlinks are followed. If a scan is incomplete, narrow the path or pattern and retry.",
+            "description": "Search files relative to your working folder by default; absolute paths, parent components, and symlinks are followed. If a scan is incomplete, narrow the path or pattern and retry.",
             "properties": {
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
                 "pattern": {"type": "string"},
-                "path": {"type": "string", "description": "Directory or file to search, relative to the project root unless absolute."},
+                "path": {"type": "string", "description": "Directory or file to search, relative to your working folder unless absolute."},
                 "glob": {"type": "string"},
                 "case_insensitive": {"type": "boolean"},
                 "context": {"type": "integer"},
@@ -453,11 +458,11 @@ pub(crate) fn project_glob_schema() -> hull_core::ToolSchema {
         "project.glob",
         serde_json::json!({
             "type": "object",
-            "description": "Match paths relative to the project root by default; absolute paths, parent components, and symlinks are followed. If a scan is incomplete, narrow the path or pattern and retry.",
+            "description": "Match paths relative to your working folder by default; absolute paths, parent components, and symlinks are followed. If a scan is incomplete, narrow the path or pattern and retry.",
             "properties": {
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
                 "pattern": {"type": "string"},
-                "path": {"type": "string", "description": "Directory or file to search, relative to the project root unless absolute."},
+                "path": {"type": "string", "description": "Directory or file to search, relative to your working folder unless absolute."},
                 "head_limit": {"type": "integer", "description": "Maximum results to return. Increase this value when the response reports omitted results."}
             },
             "required": ["pattern"],
@@ -471,7 +476,7 @@ pub(crate) fn project_apply_patch_schema() -> hull_core::ToolSchema {
         "project.apply_patch",
         serde_json::json!({
             "type": "object",
-            "description": "Apply a V4A file patch. Operation paths are relative to the project root unless absolute; parent components and symlinks are followed. Read existing targets before patching them.",
+            "description": "Apply a V4A file patch. Operation paths are relative to your working folder unless absolute; parent components and symlinks are followed. Read existing targets before patching them.",
             "properties": {"project_id": {"type": "string", "description": "Target project ID; omit to use the current project."}, "patch": {"type": "string"}},
             "required": ["patch"],
             "additionalProperties": false
@@ -484,6 +489,7 @@ pub(crate) fn project_set_seat_pod_schema() -> hull_core::ToolSchema {
         "project.set_seat_pod",
         serde_json::json!({
             "type": "object",
+            "description": "Move a seat into a pod, or pass null to leave it ungrouped.",
             "properties": {
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
                 "seat": {"type": "string"},
@@ -500,6 +506,7 @@ pub(crate) fn project_rename_pod_schema() -> hull_core::ToolSchema {
         "project.rename_pod",
         serde_json::json!({
             "type": "object",
+            "description": "Rename a pod in a project.",
             "properties": {
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
                 "pod": {"type": "string"},
@@ -516,6 +523,7 @@ pub(crate) fn project_list_missions_schema() -> hull_core::ToolSchema {
         "project.list_missions",
         serde_json::json!({
             "type": "object",
+            "description": "List a project's missions and their slices.",
             "properties": {"project_id": {"type": "string", "description": "Target project ID; omit to use the current project."}},
             "required": [],
             "additionalProperties": false
@@ -528,6 +536,7 @@ pub(crate) fn project_update_lead_seat_instructions_schema() -> hull_core::ToolS
         "project.update_lead_seat_instructions",
         serde_json::json!({
             "type": "object",
+            "description": "Replace your own portable seat instruction file.",
             "properties": {
                 "instructions": {"type": "string", "description": "Replacement text for the invoking seat's existing portable instruction file."}
             },
@@ -542,6 +551,7 @@ pub(crate) fn project_set_working_directory_schema() -> hull_core::ToolSchema {
         "project.set_working_directory",
         serde_json::json!({
             "type": "object",
+            "description": "Set the folder your shell and file tools start from, relative to the project root.",
             "properties": {
                 "path": {"type": ["string", "null"], "description": "Project-relative directory. Use null to return to the project root."}
             },
@@ -556,6 +566,7 @@ pub(crate) fn project_create_routine_schema() -> hull_core::ToolSchema {
         "project.create_routine",
         serde_json::json!({
             "type": "object",
+            "description": "Schedule a one-off or repeating instruction for a project target.",
             "properties": {
                 "title": {"type": "string"},
                 "instruction": {"type": "string"},
@@ -598,6 +609,7 @@ pub(crate) fn project_create_own_routine_schema() -> hull_core::ToolSchema {
         "project.create_own_routine",
         serde_json::json!({
             "type": "object",
+            "description": "Schedule a one-off instruction to yourself at a set time.",
             "properties": {
                 "title": {"type": "string"},
                 "instruction": {"type": "string"},
@@ -617,6 +629,7 @@ pub(crate) fn project_list_own_routines_schema() -> hull_core::ToolSchema {
         "project.list_own_routines",
         serde_json::json!({
             "type": "object",
+            "description": "List the routines that target your seat.",
             "properties": {
                 "offset": {
                     "type": "integer",
@@ -634,6 +647,7 @@ pub(crate) fn project_cancel_own_routine_schema() -> hull_core::ToolSchema {
         "project.cancel_own_routine",
         serde_json::json!({
             "type": "object",
+            "description": "Cancel a routine that targets your seat.",
             "properties": {
                 "routine_id": {
                     "type": "string",

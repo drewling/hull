@@ -1092,6 +1092,73 @@ async fn attachment_draft_is_target_scoped_across_seat_view_switches(
 }
 
 #[gpui::test]
+async fn edit_menu_commands_are_available_only_when_the_composer_can_perform_them(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use gpui_component::input::{Copy, Cut, Redo, SelectAll, Undo};
+
+    crate::theme::prepare_test_app_context(test_cx);
+    let fixture = HullChatResponseFixture::with_provider_input_tokens(Some(65_536));
+    let (_, view, window) = fixture.mount(test_cx);
+    window
+        .condition(&view, |view, cx| {
+            matches!(view.current_run, Ok(None))
+                && !view.transcript.read(cx).is_initial_hull_history_pending()
+        })
+        .await;
+    // The native Edit menu validates each item with `is_action_available` on the drawn frame.
+    let available = |window: &mut gpui::VisualTestContext| {
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            [
+                window.is_action_available(&Cut, cx),
+                window.is_action_available(&Copy, cx),
+                window.is_action_available(&Undo, cx),
+                window.is_action_available(&Redo, cx),
+            ]
+        })
+    };
+
+    window.update(|window, cx| view.update(cx, |view, cx| view.focus_composer(window, cx)));
+    assert_eq!(
+        available(window),
+        [false, false, false, false],
+        "empty composer"
+    );
+
+    window.simulate_input("draft");
+    assert_eq!(
+        available(window),
+        [false, false, true, false],
+        "typed, nothing selected"
+    );
+
+    window.dispatch_action(SelectAll);
+    assert_eq!(
+        available(window),
+        [true, true, true, false],
+        "text selected"
+    );
+
+    window.dispatch_action(Cut);
+    window.update(|_, cx| assert_eq!(view.read(cx).editor.read(cx).value().as_ref(), ""));
+    assert_eq!(available(window), [false, false, true, false], "after Cut");
+
+    window.dispatch_action(Undo);
+    window.update(|_, cx| assert_eq!(view.read(cx).editor.read(cx).value().as_ref(), "draft"));
+    assert!(available(window)[3], "Redo is available after Undo");
+
+    window.dispatch_action(Redo);
+    window.update(|_, cx| assert_eq!(view.read(cx).editor.read(cx).value().as_ref(), ""));
+    assert!(!available(window)[3], "Redo is spent");
+
+    fixture
+        .executor
+        .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 async fn pasting_an_image_attaches_it_and_pasting_text_does_not(
     test_cx: &mut gpui::TestAppContext,
 ) {

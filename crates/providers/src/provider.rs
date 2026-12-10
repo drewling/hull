@@ -168,7 +168,10 @@ impl ProviderRequest {
     }
 
     pub(crate) fn file(&self, artifact: &hull_core::ArtifactRef) -> Result<&[u8], ProviderError> {
-        if artifact.media_type.as_deref() != Some("application/octet-stream") {
+        if !matches!(
+            artifact.media_type.as_deref(),
+            Some("text/plain" | "application/octet-stream")
+        ) {
             return Err(ProviderError::InvalidRequest);
         }
         self.images
@@ -176,6 +179,14 @@ impl ProviderRequest {
             .find(|(candidate, _)| candidate == artifact)
             .map(|(_, bytes)| bytes.as_slice())
             .ok_or(ProviderError::InvalidRequest)
+    }
+
+    /// A text attachment as a prompt text part, or `None` for any other file.
+    pub(crate) fn file_text(bytes: &[u8], name: &str) -> Option<String> {
+        let text = std::str::from_utf8(bytes)
+            .ok()
+            .filter(|text| !text.contains('\0'))?;
+        Some(format!("Attached file {name}:\n{text}"))
     }
 
     #[must_use]
