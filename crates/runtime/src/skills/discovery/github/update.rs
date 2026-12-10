@@ -1,22 +1,17 @@
 use super::super::{
-    GitHubSkillCandidate, GitHubSkillInstallIssue, GitHubSkillRepositoryId, GitHubSkillScanIssue,
+    GitHubSkillCandidate, GitHubSkillFileChange, GitHubSkillFileChangeKind,
+    GitHubSkillInstallIssue, GitHubSkillRepositoryId, GitHubSkillScanIssue,
 };
 use super::client::{PinnedGitHubClient, install_issue};
 use super::scan::CandidateScan;
-use std::{
-    collections::{BTreeMap, HashMap},
-    time::Duration,
-};
+use std::time::Duration;
 
 const CHECK_DEADLINE: Duration = Duration::from_secs(120);
 
 /// The skill as it is at the default branch head, when its directory changed.
 pub(crate) struct LatestSkill {
     pub(crate) candidate: GitHubSkillCandidate,
-    /// Blob SHA by path relative to the skill directory.
-    pub(crate) files: BTreeMap<String, String>,
-    /// Added and removed lines by path relative to the skill directory.
-    pub(crate) lines: HashMap<String, (u64, u64)>,
+    pub(crate) changes: Vec<GitHubSkillFileChange>,
 }
 
 pub(crate) enum LatestRevision {
@@ -90,31 +85,27 @@ async fn latest_revision_inner(
     .await
     .map_err(scan_install_issue)?;
     let prefix = format!("{skill_path}/");
-    let files = tree
-        .tree
-        .iter()
-        .filter(|entry| entry.object_type == "blob")
-        .filter_map(|entry| {
-            let relative = entry.path.strip_prefix(&prefix)?;
-            Some((relative.to_owned(), entry.sha.clone()))
-        })
-        .collect();
-    let lines = client
+    let changes = client
         .compare(repository, installed_commit_sha, &commit_sha)
         .await
         .map_err(install_issue)?
         .into_iter()
-        // GitHub reports 0 and 0 for a modified file whose diff it did not compute.
-        .filter(|file| file.additions + file.deletions > 0)
         .filter_map(|file| {
-            let relative = file.filename.strip_prefix(&prefix)?;
-            Some((relative.to_owned(), (file.additions, file.deletions)))
+            let path = file.filename.strip_prefix(&prefix)?.to_owned();
+            let kind = match file.status.as_str() {
+                "added" => GitHubSkillFileChangeKind::Added,
+                "removed" => GitHubSkillFileChangeKind::Removed,
+                _ => GitHubSkillFileChangeKind::Modified,
+            };
+            // GitHub reports 0 and 0 for a file whose diff it did not compute.
+            let lines =
+                (file.additions + file.deletions > 0).then_some((file.additions, file.deletions));
+            Some(GitHubSkillFileChange { path, kind, lines })
         })
         .collect();
     Ok(LatestRevision::Changed(Box::new(LatestSkill {
         candidate,
-        files,
-        lines,
+        changes,
     })))
 }
 

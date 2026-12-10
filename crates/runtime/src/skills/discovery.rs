@@ -169,9 +169,9 @@ pub enum GitHubSkillInstallOutcome {
 /// Where an installed skill came from, recorded when Hull installed it from GitHub.
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 pub struct GitHubSkillInstallation {
-    pub repository: GitHubSkillRepositoryId,
-    pub skill_path: String,
-    pub commit_sha: String,
+    /// Installed skill directory.
+    pub path: PathBuf,
+    pub candidate: GitHubSkillCandidate,
     pub installed_at: jiff::Timestamp,
 }
 
@@ -189,8 +189,8 @@ pub struct GitHubSkillUpdate {
     pub(crate) installed_commit_sha: String,
     pub(crate) candidate: GitHubSkillCandidate,
     pub changes: Vec<GitHubSkillFileChange>,
-    /// Installed files the user changed, added or removed since Hull installed the skill.
-    pub local_edits: Vec<String>,
+    /// The installed files no longer match the installed revision.
+    pub edited: bool,
 }
 
 impl GitHubSkillUpdate {
@@ -214,7 +214,7 @@ pub struct GitHubSkillFileChange {
     /// Path relative to the skill directory.
     pub path: String,
     pub kind: GitHubSkillFileChangeKind,
-    /// Added and removed lines, when GitHub's compare listed the file.
+    /// Added and removed lines, when GitHub's compare computed them.
     pub lines: Option<(u64, u64)>,
 }
 
@@ -232,7 +232,7 @@ pub enum GitHubSkillUpdateOutcome {
         revision: hull_core::ContentHash,
     },
     /// The installed copy was edited and was left unchanged.
-    LocalChanges(Vec<String>),
+    LocalChanges,
     Rejected(GitHubSkillInstallIssue),
 }
 

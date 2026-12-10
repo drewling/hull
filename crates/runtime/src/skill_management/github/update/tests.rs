@@ -1,19 +1,14 @@
-use super::{
-    GitHubInstallRecords, UpdateCommit, commit_update, github_skill_installs_path,
-    package_blob_shas, read_configuration, record_install,
+use super::{UpdateCommit, commit_update, record_install};
+use crate::skill_management::{
+    SkillConfiguration,
+    storage::{configuration_path, read_configuration},
 };
-use crate::skills::{
-    SkillDefinitionIdentity, SkillSourceId,
-    discovery::{
-        GitHubSkillCandidate, GitHubSkillRepositoryId, GitHubSkillUpdate, GitHubSkillUpdateOutcome,
-        github::VerifiedSkillPackage,
-        install::{InstallTarget, PackageFile, inspect_install_target, install_package},
-    },
+use crate::skills::discovery::{
+    GitHubSkillCandidate, GitHubSkillRepositoryId, GitHubSkillUpdateOutcome,
+    github::VerifiedSkillPackage,
+    install::{InstallTarget, PackageFile, inspect_install_target, install_package},
 };
-use crate::{Runtime, ShutdownMode};
 use hull_core::ContentHash;
-use hull_providers::Route;
-use hull_store::Store;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -23,42 +18,22 @@ use tempfile::TempDir;
 
 const OLD_SKILL: &[u8] = b"---\nname: demo\ndescription: Demo\n---\nold";
 const NEW_SKILL: &[u8] = b"---\nname: demo\ndescription: Demo\n---\nnew";
+/// `git write-tree` of the old package below.
+const OLD_TREE: &str = "6a96fc83f25fdb9d8958f23626afad92969acdae";
 
-#[tokio::test]
-async fn local_edits_block_an_update_and_keep_the_users_copy() {
+#[test]
+fn local_edits_block_an_update_and_keep_the_users_copy() {
     let scratch = TempDir::new().unwrap();
     let artifact_root = scratch.path().join("artifacts");
     let directory = installed_skill(&scratch, &artifact_root);
     let edited = b"---\nname: demo\ndescription: Demo\n---\nmy notes";
     fs::write(directory.join("SKILL.md"), edited).unwrap();
-    let runtime = Runtime::new(
-        Store::open(scratch.path().join("hull.sqlite")).unwrap(),
-        artifact_root.clone(),
-        Vec::<Route>::new(),
-        Vec::new(),
-    )
-    .unwrap();
 
-    let outcome = runtime
-        .update_github_skill(
-            identity(&directory),
-            GitHubSkillUpdate {
-                installed_commit_sha: "a".repeat(40),
-                candidate: candidate("e"),
-                changes: Vec::new(),
-                local_edits: Vec::new(),
-            },
-        )
-        .await
-        .unwrap();
+    let outcome = commit_update(update(&artifact_root, &directory)).unwrap();
 
-    assert_eq!(
-        outcome,
-        GitHubSkillUpdateOutcome::LocalChanges(vec!["SKILL.md".to_owned()])
-    );
+    assert_eq!(outcome, GitHubSkillUpdateOutcome::LocalChanges);
     assert_eq!(fs::read(directory.join("SKILL.md")).unwrap(), edited);
     assert_eq!(recorded_commit(&artifact_root), "a".repeat(40));
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[test]
@@ -66,16 +41,10 @@ fn update_replaces_the_installed_files_and_records_the_new_revision() {
     let scratch = TempDir::new().unwrap();
     let artifact_root = scratch.path().join("artifacts");
     let directory = installed_skill(&scratch, &artifact_root);
+    // Finder metadata is not a local edit.
+    fs::write(directory.join(".DS_Store"), b"finder").unwrap();
 
-    let outcome = commit_update(UpdateCommit {
-        installs_path: github_skill_installs_path(&artifact_root),
-        lock: Arc::new(Mutex::new(())),
-        directory: directory.clone(),
-        installed_commit_sha: "a".repeat(40),
-        candidate: candidate("e"),
-        package: package(&[("SKILL.md", NEW_SKILL), ("references/layout.md", b"layout")]),
-    })
-    .unwrap();
+    let outcome = commit_update(update(&artifact_root, &directory)).unwrap();
 
     assert_eq!(
         outcome,
@@ -102,8 +71,11 @@ fn installed_skill(scratch: &TempDir, artifact_root: &Path) -> PathBuf {
     let root = scratch.path().join("skills");
     fs::create_dir(&root).unwrap();
     let root = fs::canonicalize(root).unwrap();
-    let old = package(&[("SKILL.md", OLD_SKILL), ("guide.md", b"guide")]);
-    let files = package_blob_shas(&old.files);
+    let old = package(&[
+        ("SKILL.md", OLD_SKILL),
+        ("guide.md", b"guide"),
+        ("sub/run.sh", b"x"),
+    ]);
     let (root_identity, _) = inspect_install_target(&root, "demo").unwrap();
     let directory = install_package(
         &root,
@@ -115,26 +87,32 @@ fn installed_skill(scratch: &TempDir, artifact_root: &Path) -> PathBuf {
     .unwrap();
     fs::create_dir_all(artifact_root).unwrap();
     record_install(
-        &github_skill_installs_path(artifact_root),
+        &configuration_path(artifact_root),
         directory.clone(),
         candidate("a"),
-        files,
     )
     .unwrap();
     directory
 }
 
-fn recorded_commit(artifact_root: &Path) -> String {
-    let records: GitHubInstallRecords =
-        read_configuration(&github_skill_installs_path(artifact_root)).unwrap();
-    records.installs[0].candidate.commit_sha.clone()
+fn update(artifact_root: &Path, directory: &Path) -> UpdateCommit {
+    UpdateCommit {
+        config_path: configuration_path(artifact_root),
+        lock: Arc::new(Mutex::new(())),
+        directory: directory.to_path_buf(),
+        installed_commit_sha: "a".repeat(40),
+        candidate: candidate("e"),
+        package: package(&[("SKILL.md", NEW_SKILL), ("references/layout.md", b"layout")]),
+    }
 }
 
-fn identity(directory: &Path) -> SkillDefinitionIdentity {
-    SkillDefinitionIdentity::File {
-        source_id: SkillSourceId("user".to_owned()),
-        canonical_path: directory.join("SKILL.md"),
-    }
+fn recorded_commit(artifact_root: &Path) -> String {
+    let configuration: SkillConfiguration =
+        read_configuration(&configuration_path(artifact_root)).unwrap();
+    configuration.github_installs[0]
+        .candidate
+        .commit_sha
+        .clone()
 }
 
 fn candidate(commit: &str) -> GitHubSkillCandidate {
@@ -145,12 +123,12 @@ fn candidate(commit: &str) -> GitHubSkillCandidate {
         },
         commit_sha: commit.repeat(40),
         tree_sha: "b".repeat(40),
-        directory_tree_sha: "c".repeat(40),
+        directory_tree_sha: OLD_TREE.to_owned(),
         skill_path: "skills/demo".to_owned(),
         skill_blob_sha: "d".repeat(40),
         name: "demo".to_owned(),
         description: "Demo".to_owned(),
-        file_count: 2,
+        file_count: 3,
         total_bytes: 0,
     }
 }
@@ -162,7 +140,7 @@ fn package(files: &[(&str, &[u8])]) -> VerifiedSkillPackage {
             .map(|(path, bytes)| PackageFile {
                 relative_path: (*path).to_owned(),
                 bytes: bytes.to_vec(),
-                executable: false,
+                executable: path.ends_with(".sh"),
             })
             .collect(),
     }

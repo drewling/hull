@@ -189,9 +189,9 @@ impl SkillsView {
                 "GitHub",
                 div().min_w_0().truncate().child(format!(
                     "{}/{} · {}",
-                    discover::safe_text(&github.repository.owner),
-                    discover::safe_text(&github.repository.repo),
-                    discover::safe_text(&github.skill_path),
+                    discover::safe_text(&github.candidate.repository.owner),
+                    discover::safe_text(&github.candidate.repository.repo),
+                    discover::safe_text(&github.candidate.skill_path),
                 )),
                 theme,
             ))
@@ -199,13 +199,17 @@ impl SkillsView {
                 "Revision",
                 format!(
                     "{} · installed {installed}",
-                    render::short_commit(&github.commit_sha)
+                    render::short_commit(&github.candidate.commit_sha)
                 ),
                 theme,
             ))
             .child(detail_row(
                 "Updates",
-                self.render_detail_updates(detail.identity.clone(), &github.commit_sha, cx),
+                self.render_detail_updates(
+                    detail.identity.clone(),
+                    &github.candidate.commit_sha,
+                    cx,
+                ),
                 theme,
             ))
     }
@@ -253,24 +257,16 @@ impl SkillsView {
                 )),
                 check("Try again", false, cx).into_any_element(),
             ),
-            Some(SkillUpdateState::Updating(update)) => {
-                return self.render_update_available(
-                    &identity,
-                    &installed,
-                    &update,
-                    (false, true),
-                    cx,
-                );
-            }
             Some(SkillUpdateState::Available {
                 update,
                 show_changes,
+                updating,
             }) => {
                 return self.render_update_available(
                     &identity,
                     &installed,
                     &update,
-                    (show_changes, false),
+                    (show_changes, updating),
                     cx,
                 );
             }
@@ -300,13 +296,12 @@ impl SkillsView {
     ) -> AnyElement {
         let theme = cx.hull_theme();
         let latest = render::short_commit(update.commit_sha());
-        let edited = !update.local_edits.is_empty();
+        let edited = update.edited;
         let (title, message) = if edited {
             (
                 "Local changes",
                 format!(
-                    "You’ve edited {} here, so Hull won’t update this skill. Your copy is unchanged. {latest} is available upstream.",
-                    edited_files(&update.local_edits)
+                    "You’ve edited this skill’s files here, so Hull won’t update it. Your copy is unchanged. {latest} is available upstream."
                 ),
             )
         } else {
@@ -382,7 +377,7 @@ impl SkillsView {
                         .text_size(px(META_SIZE))
                         .text_color(theme.text_muted)
                         .child(
-                            "To take the update, delete this definition and add it again from Discover.",
+                            "To take the update, use Reveal in Finder to move this skill’s folder to the Trash, then add the skill again from Discover.",
                         ),
                 )
             })
@@ -529,16 +524,6 @@ fn detail_row(
                 .child(label),
         )
         .child(div().flex_1().min_w_0().child(value))
-}
-
-fn edited_files(paths: &[String]) -> String {
-    let first = paths.first().map(|path| discover::safe_text(path));
-    match (first, paths.len()) {
-        (Some(first), 1) => first,
-        (Some(first), 2) => format!("{first} and 1 other file"),
-        (Some(first), count) => format!("{first} and {} other files", count - 1),
-        (None, _) => "files".to_owned(),
-    }
 }
 
 fn file_change_label(change: &GitHubSkillFileChange) -> String {

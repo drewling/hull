@@ -71,6 +71,7 @@ struct CompareResponse {
 #[derive(Deserialize)]
 pub(super) struct CompareFile {
     pub(super) filename: String,
+    pub(super) status: String,
     pub(super) additions: u64,
     pub(super) deletions: u64,
 }

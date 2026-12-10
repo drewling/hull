@@ -342,7 +342,7 @@ fn render_skill_row(
     );
     if let Some(github) = &definition.github {
         meta.push_str(" · GitHub ");
-        meta.push_str(&short_commit(&github.commit_sha));
+        meta.push_str(&short_commit(&github.candidate.commit_sha));
         if matches!(
             view.updates.get(&definition.identity),
             Some(SkillUpdateState::Available { .. })

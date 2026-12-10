@@ -17,5 +17,5 @@ pub(crate) use install::{VerifiedSkillPackage, prepare_candidate, validate_insta
 pub(crate) use scan::scan_repository;
 pub(crate) use update::{LatestRevision, latest_revision};
 pub(crate) use validation::{
-    git_blob_sha, parse_repository_input, safe_git_path, source_view, valid_repository_id,
+    parse_repository_input, safe_git_path, source_view, valid_repository_id,
 };

@@ -100,13 +100,6 @@ pub(super) fn github_repositories_configuration_path(artifact_root: &Path) -> Pa
         .join("github-skill-sources.json")
 }
 
-pub(super) fn github_skill_installs_path(artifact_root: &Path) -> PathBuf {
-    artifact_root
-        .parent()
-        .unwrap_or(artifact_root)
-        .join("github-skill-installs.json")
-}
-
 pub(super) fn github_skill_agent_install_configuration_path(artifact_root: &Path) -> PathBuf {
     artifact_root
         .parent()

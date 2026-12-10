@@ -37,8 +37,8 @@ enum SkillUpdateState {
     Available {
         update: Rc<GitHubSkillUpdate>,
         show_changes: bool,
+        updating: bool,
     },
-    Updating(Rc<GitHubSkillUpdate>),
     Failed {
         title: &'static str,
         reason: String,
@@ -630,6 +630,7 @@ impl SkillsView {
                     Ok(GitHubSkillUpdateCheck::Available(update)) => SkillUpdateState::Available {
                         update: Rc::new(*update),
                         show_changes: false,
+                        updating: false,
                     },
                     Ok(GitHubSkillUpdateCheck::Failed(issue)) => SkillUpdateState::Failed {
                         title: "Couldn’t check for updates",
@@ -651,18 +652,20 @@ impl SkillsView {
 
     /// Installs the checked revision; Runtime refuses when the installed files were edited.
     fn update_skill(&mut self, identity: SkillDefinitionIdentity, cx: &mut Context<Self>) {
-        let Some(SkillUpdateState::Available { update, .. }) = self.updates.get(&identity) else {
-            return;
-        };
-        let update = update.clone();
-        if !update.local_edits.is_empty() || self.update_tasks.contains_key(&identity) {
-            return;
-        }
         let Some(data) = self.data.clone() else {
             return;
         };
-        self.updates
-            .insert(identity.clone(), SkillUpdateState::Updating(update.clone()));
+        let Some(SkillUpdateState::Available {
+            update, updating, ..
+        }) = self.updates.get_mut(&identity)
+        else {
+            return;
+        };
+        if update.edited || *updating {
+            return;
+        }
+        *updating = true;
+        let update = update.clone();
         let key = identity.clone();
         let target = identity.clone();
         let request = (*update).clone();
@@ -692,12 +695,13 @@ impl SkillsView {
                         view.refresh(cx);
                         SkillUpdateState::UpToDate
                     }
-                    Ok(GitHubSkillUpdateOutcome::LocalChanges(local_edits)) => {
+                    Ok(GitHubSkillUpdateOutcome::LocalChanges) => {
                         let mut update = (*update).clone();
-                        update.local_edits = local_edits;
+                        update.edited = true;
                         SkillUpdateState::Available {
                             update: Rc::new(update),
                             show_changes: false,
+                            updating: false,
                         }
                     }
                     Ok(GitHubSkillUpdateOutcome::Rejected(issue)) => SkillUpdateState::Failed {

@@ -20,8 +20,6 @@ use std::{
 mod install;
 mod update;
 
-pub(super) use update::attach_installations;
-
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 struct GitHubRepositoryConfiguration {
     repositories: Vec<GitHubSkillRepositoryId>,

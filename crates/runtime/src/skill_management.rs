@@ -106,6 +106,8 @@ struct SkillConfiguration {
     sources: Vec<RegisteredSource>,
     #[serde(default)]
     disabled: Vec<SkillDefinitionIdentity>,
+    #[serde(default)]
+    github_installs: Vec<GitHubSkillInstallation>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -132,19 +134,16 @@ impl Runtime {
             .and_then(crate::ShellEnvironment::user_root)
             .map(Path::to_path_buf);
         let config_path = configuration_path(&self.inner.artifact_root);
-        let installs_path = storage::github_skill_installs_path(&self.inner.artifact_root);
         let lock = Arc::clone(&self.inner.skill_config_lock);
         self.blocking_call(move || {
             let _guard = lock.lock().map_err(|_| RuntimeError::StoreWorkerFailed)?;
             let configuration = read_configuration(&config_path)?;
-            let mut snapshot = snapshot(
+            Ok(snapshot(
                 project,
                 project_root.as_deref(),
                 user_root.as_deref(),
                 &configuration,
-            );
-            github::attach_installations(&installs_path, &mut snapshot.definitions)?;
-            Ok(snapshot)
+            ))
         })
         .await
     }
