@@ -256,3 +256,42 @@ async fn cross_host_redirect_is_not_followed_or_forwarded_credentials_and_prompt
         "redirect target must not receive the request"
     );
 }
+
+#[tokio::test]
+async fn authenticated_errors_show_the_provider_text_and_when_to_retry() {
+    for (status_line, retry_after, expected) in [
+        (
+            "400 Bad Request",
+            None,
+            "HTTP 400: tools.6.custom.description: Input should be a valid string",
+        ),
+        (
+            "429 Too Many Requests",
+            Some("120"),
+            "HTTP 429: tools.6.custom.description: Input should be a valid string Try again in 2 minutes.",
+        ),
+    ] {
+        let body = serde_json::json!({"type": "error", "error": {
+            "type": "invalid_request_error",
+            "message": "tools.6.custom.description: Input should be a valid string"
+        }})
+        .to_string();
+        let (endpoint, _captured, server) = fixture(status_line, body, retry_after);
+        let adapter = AnthropicAdapter::new(
+            ProviderId::from("anthropic"),
+            endpoint.clone(),
+            Arc::new(FixtureCredentials),
+        );
+        let Err(error) = adapter
+            .stream(
+                request(endpoint, vec![text_message(Role::User, "hi")], Vec::new()),
+                CancellationToken::new(),
+            )
+            .await
+        else {
+            panic!("expected provider error");
+        };
+        server.join().unwrap();
+        assert!(error.to_string().ends_with(expected), "{error}");
+    }
+}
