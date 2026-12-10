@@ -129,6 +129,9 @@ pub use hull_core::{
 pub use hull_providers::ModelListCompleteness;
 #[cfg(feature = "test-support")]
 pub mod testing;
+pub use hooks::{
+    HookDiagnostic, HookEvent, HookFile, HookHandler, HookIssue, HookSource, ProjectHooks,
+};
 pub use hull_providers::{
     CredentialRef, FailureKind, Provider, ProviderEffort, ProviderError, ProviderEvent,
     ProviderFuture, ProviderId, ProviderModel, ProviderModelPricing, ProviderRequest,
