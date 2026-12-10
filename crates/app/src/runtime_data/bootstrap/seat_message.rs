@@ -463,6 +463,24 @@ async fn await_admission(
     }
 }
 
+/// What the user wrote: the text shown for the message, without any instruction layer ahead of it.
+fn user_text(message: &Message) -> String {
+    message
+        .display_text()
+        .map(str::to_owned)
+        .or_else(|| {
+            message
+                .content()
+                .iter()
+                .rev()
+                .find_map(|block| match block {
+                    hull_core::ContentBlock::Text { text } => Some(text.clone()),
+                    _ => None,
+                })
+        })
+        .unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -489,22 +507,4 @@ mod tests {
             Some("Stopped before this message was sent. Send it again when you're ready.")
         );
     }
-}
-
-/// What the user wrote: the text shown for the message, without any instruction layer ahead of it.
-fn user_text(message: &Message) -> String {
-    message
-        .display_text()
-        .map(str::to_owned)
-        .or_else(|| {
-            message
-                .content()
-                .iter()
-                .rev()
-                .find_map(|block| match block {
-                    hull_core::ContentBlock::Text { text } => Some(text.clone()),
-                    _ => None,
-                })
-        })
-        .unwrap_or_default()
 }
