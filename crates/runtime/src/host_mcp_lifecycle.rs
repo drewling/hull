@@ -1,9 +1,6 @@
-use std::{
-    collections::{HashMap, HashSet},
-    sync::Arc,
-};
+use std::{collections::HashMap, sync::Arc};
 
-use crate::{McpSession, Runtime, RuntimeError, ToolRegistration};
+use crate::{McpServerFailure, McpSession, Runtime, RuntimeError, ToolRegistration};
 
 /// Where OAuth tokens for HTTP servers live, next to `mcp.json`.
 pub(crate) fn auth_directory(data_dir: &std::path::Path) -> std::path::PathBuf {
@@ -89,10 +86,16 @@ impl Runtime {
         )
         .await;
         failures.extend(failed.into_iter().map(|(_, failure)| failure));
-        failures.extend(
-            self.add_host_mcp_connections(connected, &mut tools, &mut sessions)
-                .await,
-        );
+        for entry in connected {
+            let session = entry.session.clone();
+            match register_host_mcp_catalog(&mut tools, entry) {
+                Ok(()) => sessions.push(session),
+                Err(failure) => {
+                    crate::tools::close_logged(std::slice::from_ref(&session)).await;
+                    failures.push(failure);
+                }
+            }
+        }
         {
             let mut context = self
                 .inner
@@ -150,66 +153,67 @@ impl Runtime {
             Err(RuntimeError::StoreWorkerFailed)
         }
     }
-
-    async fn add_host_mcp_connections(
-        &self,
-        connected: Vec<crate::tools::ConnectedMcpServer>,
-        tools: &mut HashMap<String, ToolRegistration>,
-        sessions: &mut Vec<Arc<McpSession>>,
-    ) -> Vec<crate::McpServerFailure> {
-        let mut failures = Vec::new();
-        for entry in connected {
-            let server = entry.session.key().server().to_owned();
-            let existing = tools.keys().map(String::as_str).collect::<HashSet<_>>();
-            if mcp_names_conflict(
-                &existing,
-                &server,
-                entry
-                    .catalog
-                    .tools
-                    .iter()
-                    .map(|schema| schema.name.as_str()),
-            ) {
-                crate::tools::close_logged(std::slice::from_ref(&entry.session)).await;
-                failures.push(crate::McpServerFailure {
-                    server,
-                    reason: "MCP server tool name conflicts with another server.".into(),
-                });
-                continue;
-            }
-            for schema in entry.catalog.tools {
-                let registration = ToolRegistration::mcp(
-                    None,
-                    entry.session.clone(),
-                    entry.catalog.revision.clone(),
-                    schema,
-                );
-                tools.insert(registration.schema().name.clone(), registration);
-            }
-            sessions.push(entry.session);
-        }
-        failures
-    }
 }
 
-fn mcp_names_conflict<'a>(
-    existing: &HashSet<&str>,
+pub(crate) fn register_host_mcp_catalog(
+    tools: &mut HashMap<String, ToolRegistration>,
+    entry: crate::tools::ConnectedMcpServer,
+) -> Result<(), McpServerFailure> {
+    let server = entry.session.key().server().to_owned();
+    if host_mcp_catalog_conflicts(
+        tools,
+        &server,
+        entry
+            .catalog
+            .tools
+            .iter()
+            .map(|schema| schema.name.as_str()),
+    ) {
+        return Err(McpServerFailure {
+            server,
+            reason: "MCP server tool name conflicts with another server.".into(),
+        });
+    }
+    for schema in entry.catalog.tools {
+        let registration = ToolRegistration::mcp(
+            None,
+            entry.session.clone(),
+            entry.catalog.revision.clone(),
+            schema,
+        );
+        tools.insert(registration.schema().name.clone(), registration);
+    }
+    Ok(())
+}
+
+fn host_mcp_catalog_conflicts<'a>(
+    tools: &HashMap<String, ToolRegistration>,
     server: &str,
     mut tool_names: impl Iterator<Item = &'a str>,
 ) -> bool {
-    tool_names.any(|tool| existing.contains(crate::tools::mcp_tool_name(server, tool).as_str()))
+    tool_names.any(|tool| tools.contains_key(&crate::tools::mcp_tool_name(server, tool)))
 }
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashSet;
+    use hull_core::{ContentHash, ToolSchema};
+    use std::collections::HashMap;
 
     #[test]
     fn rejects_a_catalog_when_separator_boundaries_make_its_tool_name_ambiguous() {
-        let existing_name = crate::tools::mcp_tool_name("a", "_b");
-        let existing = HashSet::from([existing_name.as_str()]);
-        assert!(super::mcp_names_conflict(
-            &existing,
+        let mut tools = HashMap::new();
+        let existing = crate::tools::mcp_tool_name("a", "_b");
+        tools.insert(
+            existing.clone(),
+            crate::ToolRegistration::lead(ToolSchema {
+                name: existing,
+                version: 1,
+                schema: serde_json::json!({"type":"object"}),
+                schema_hash: ContentHash::sha256(b"fixture"),
+            }),
+        );
+        assert!(super::host_mcp_catalog_conflicts(
+            &tools,
             "a_",
             ["b"].into_iter(),
         ));

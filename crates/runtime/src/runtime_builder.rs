@@ -253,33 +253,37 @@ impl Runtime {
             tokio_util::sync::CancellationToken::new(),
         )
         .await;
-        let failures: HashMap<Option<super::ProjectId>, Vec<super::McpServerFailure>> = failures
-            .into_iter()
-            .fold(HashMap::new(), |mut failures, (project, failure)| {
-                failures.entry(project).or_default().push(failure);
-                failures
-            });
+        let mut failures: HashMap<Option<super::ProjectId>, Vec<super::McpServerFailure>> =
+            failures
+                .into_iter()
+                .fold(HashMap::new(), |mut failures, (project, failure)| {
+                    failures.entry(project).or_default().push(failure);
+                    failures
+                });
         let mut sessions = Vec::with_capacity(connected.len());
         let mut host_tools = HashMap::new();
         let mut host_sessions = Vec::new();
         for entry in connected {
             let project = entry.session.key().project();
-            for schema in entry.catalog.tools {
-                let registration = ToolRegistration::mcp(
-                    project,
-                    entry.session.clone(),
-                    entry.catalog.revision.clone(),
-                    schema,
-                );
-                if project.is_none() {
-                    host_tools.insert(registration.schema().name.clone(), registration);
-                } else {
+            if project.is_none() {
+                let session = entry.session.clone();
+                match crate::host_mcp_lifecycle::register_host_mcp_catalog(&mut host_tools, entry) {
+                    Ok(()) => host_sessions.push(session),
+                    Err(failure) => {
+                        close_logged(std::slice::from_ref(&session)).await;
+                        failures.entry(None).or_default().push(failure);
+                    }
+                }
+            } else {
+                for schema in entry.catalog.tools {
+                    let registration = ToolRegistration::mcp(
+                        project,
+                        entry.session.clone(),
+                        entry.catalog.revision.clone(),
+                        schema,
+                    );
                     tools.push(registration);
                 }
-            }
-            if project.is_none() {
-                host_sessions.push(entry.session);
-            } else {
                 sessions.push(entry.session);
             }
         }
