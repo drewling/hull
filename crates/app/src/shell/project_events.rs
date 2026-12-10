@@ -645,6 +645,20 @@ impl AppShell {
         self.drop_deleted_seat_terminals(snapshot);
     }
 
+    /// Ends every Terminal of an archived or deleted project, including one on screen.
+    pub(super) fn end_project_terminals(&mut self, project: ProjectId, cx: &mut Context<Self>) {
+        for view in [self.seat_view.clone(), self.outgoing_seat_view.clone()]
+            .into_iter()
+            .flatten()
+        {
+            if view.read(cx).target().project == Some(project) {
+                view.update(cx, |view, cx| view.end_terminal(cx));
+            }
+        }
+        self.seat_terminals
+            .retain(|target, _| target.project != Some(project));
+    }
+
     /// A deleted seat's Terminal has nobody left to show it.
     pub(super) fn drop_deleted_seat_terminals(&mut self, snapshot: &hull_core::SeatViewSnapshot) {
         if snapshot.availability.is_ok() {
