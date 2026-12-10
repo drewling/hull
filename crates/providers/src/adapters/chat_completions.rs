@@ -205,6 +205,7 @@ impl Provider for ChatCompletionsAdapter {
                 tool_names,
                 tools: BTreeMap::new(),
                 usage: TokenUsage::default(),
+                max_output_tokens: request.max_output_tokens(),
                 finish_reason: None,
                 done: false,
             };
@@ -377,6 +378,7 @@ struct StreamState {
     tool_names: WireToolNames,
     tools: BTreeMap<u32, ActiveTool>,
     usage: TokenUsage,
+    max_output_tokens: Option<u32>,
     finish_reason: Option<String>,
     done: bool,
 }
@@ -446,7 +448,9 @@ impl StreamState {
             self.tool_call_delta(call)?;
         }
         if let Some(reason) = choice.get("finish_reason").and_then(Value::as_str) {
-            self.complete_tools()?;
+            if !matches!(reason, "length" | "content_filter") {
+                self.complete_tools()?;
+            }
             self.finish_reason = Some(reason.to_owned());
         }
         Ok(())
@@ -536,11 +540,13 @@ impl StreamState {
         self.done = true;
         let reason = self.finish_reason.take().ok_or(ProviderError::Protocol)?;
         self.pending.push_back(Ok(ProviderEvent::Usage(self.usage)));
-        self.pending.push_back(Ok(if reason == "length" {
-            ProviderEvent::Incomplete
-        } else {
-            ProviderEvent::Completed
-        }));
+        self.pending.push_back(match reason.as_str() {
+            "length" => Err(ProviderError::MaxTokens {
+                max_output_tokens: self.max_output_tokens.unwrap_or_default(),
+            }),
+            "content_filter" => Ok(ProviderEvent::Incomplete),
+            _ => Ok(ProviderEvent::Completed),
+        });
         Ok(())
     }
 }

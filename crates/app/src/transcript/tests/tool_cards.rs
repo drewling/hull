@@ -38,13 +38,15 @@ fn mount_tool_history<'a>(
             })
             .collect();
         view.prepare_code_scroll_controls(run, &blocks, cx);
-        view.rows = blocks
-            .into_iter()
-            .map(|block| TranscriptRow {
-                run,
-                kind: TranscriptRowKind::Block(block),
-            })
-            .collect();
+        view.edit_rows(|rows| {
+            *rows = blocks
+                .into_iter()
+                .map(|block| TranscriptRow {
+                    run,
+                    kind: TranscriptRowKind::Block(block),
+                })
+                .collect()
+        });
         view.list.reset(view.rows.len());
         view
     });
@@ -164,7 +166,7 @@ fn stale_tool_row_does_not_pause_new_transcript(test_cx: &mut gpui::TestAppConte
             view.set_target(host.clone(), target, "Seat".into(), Some(&seat), cx);
             view.load_task = None;
             view.history_lookup_allowed = false;
-            view.rows = rows;
+            view.edit_rows(|old| old.clone_from(&rows));
             view.list.reset(view.rows.len());
             view.run = Some(previous_run);
         });
@@ -346,6 +348,8 @@ fn tool_card_labels_mask_credentials_and_announce_terminal_status_once(
         messages.push(result);
     }
     let (_executor, view, window) = mount_tool_history(test_cx, root.path(), messages);
+    // The five consecutive calls share one row; open it to read every call's label.
+    click_label(window, "Show 5 tool calls");
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
@@ -634,4 +638,218 @@ fn structured_handoff_row_opens_its_recipient_at_the_handoff(cx: &mut gpui::Test
         view.read_with(window, |view, _| view.expanded_tool_calls.is_empty()),
         "opening the recipient does not also expand the row"
     );
+}
+
+fn shell_round(command: &str, outcome: Option<ToolOutcome>) -> (ToolCallId, Vec<Message>) {
+    let id = ToolCallId::new();
+    let call = ToolCall::new(id, "shell", serde_json::json!({ "command": command })).unwrap();
+    let mut messages = vec![Message::new(
+        MessageId::new(),
+        Role::Assistant,
+        vec![ContentBlock::ToolCall(call)],
+    )];
+    if let Some(outcome) = outcome {
+        messages.push(Message::new(
+            MessageId::new(),
+            Role::Tool,
+            vec![ContentBlock::ToolResult(ToolResult::new(id, outcome))],
+        ));
+    }
+    (id, messages)
+}
+
+fn shell_page(exit_code: i32, output: &str) -> String {
+    serde_json::json!({
+        "task_id": "task", "status": if exit_code == 0 { "completed" } else { "failed" },
+        "exit_code": exit_code, "detail": null, "cleanup_complete": null, "output": output,
+        "next_offset": output.len(), "has_more": false, "gap": false,
+    })
+    .to_string()
+}
+
+fn visible_labels(
+    window: &mut gpui::VisualTestContext,
+) -> Vec<(String, gpui::Bounds<gpui::Pixels>)> {
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .filter(|item| item.visible())
+            .filter_map(|item| Some((item.label()?.to_owned(), item.bounds())))
+            .collect()
+    })
+}
+
+/// Every labelled element, including tool output still springing open.
+fn rendered_labels(window: &mut gpui::VisualTestContext) -> Vec<String> {
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .filter_map(|item| Some(item.label()?.to_owned()))
+            .collect()
+    })
+}
+
+fn click_label(window: &mut gpui::VisualTestContext, prefix: &str) {
+    let labels = visible_labels(window);
+    let (_, bounds) = labels
+        .iter()
+        .find(|(label, _)| label.starts_with(prefix))
+        .unwrap_or_else(|| panic!("no visible {prefix:?} in {labels:?}"));
+    window.simulate_click(bounds.center(), gpui::Modifiers::default());
+}
+
+#[gpui::test]
+fn consecutive_tool_calls_share_one_row_that_opens_in_order(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let success = |output: &str| ToolOutcome::Success {
+        content: vec![ContentBlock::Text {
+            text: shell_page(0, output),
+        }],
+    };
+    let mut messages = Vec::new();
+    messages.extend(shell_round("git status --short", Some(success("clean"))).1);
+    let read = ToolCallId::new();
+    messages.push(Message::new(
+        MessageId::new(),
+        Role::Assistant,
+        vec![ContentBlock::ToolCall(
+            ToolCall::new(
+                read,
+                "project.read_file",
+                serde_json::json!({"path":"README.md"}),
+            )
+            .unwrap(),
+        )],
+    ));
+    messages.push(Message::new(
+        MessageId::new(),
+        Role::Tool,
+        vec![ContentBlock::ToolResult(ToolResult::new(
+            read,
+            success("# Readme"),
+        ))],
+    ));
+    let failure = ToolOutcome::Error {
+        code: "process_failed".into(),
+        message: format!(
+            "authorized process exited unsuccessfully\nRetained output page: {}",
+            shell_page(1, "lint: 2 problems")
+        ),
+    };
+    messages.extend(shell_round("npm run lint", Some(failure)).1);
+    messages.push(Message::new(
+        MessageId::new(),
+        Role::Assistant,
+        vec![ContentBlock::Text {
+            text: "Lint found two problems.".into(),
+        }],
+    ));
+    messages.extend(shell_round("npm run lint -- --fix", Some(success("fixed"))).1);
+    let (_executor, _view, window) = mount_tool_history(test_cx, root.path(), messages);
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(600.)));
+
+    let labels = visible_labels(window);
+    let has = |labels: &[(String, _)], prefix: &str| {
+        labels.iter().any(|(label, _)| label.starts_with(prefix))
+    };
+    assert!(
+        has(&labels, "Show 3 tool calls: Ran 2 commands, read 1 file"),
+        "{labels:?}"
+    );
+    assert!(
+        has(&labels, "Show details for Ran npm run lint · Failed"),
+        "failures stay visible"
+    );
+    assert!(
+        !has(&labels, "Show details for Ran git status --short"),
+        "{labels:?}"
+    );
+    assert!(
+        !has(&labels, "Show details for Read README.md"),
+        "{labels:?}"
+    );
+    assert!(
+        has(&labels, "Show details for Ran npm run lint -- --fix"),
+        "a call after assistant prose starts its own row"
+    );
+
+    click_label(window, "Show 3 tool calls");
+    let labels = visible_labels(window);
+    let top = |prefix: &str| {
+        labels
+            .iter()
+            .find(|(label, _)| label.starts_with(prefix))
+            .unwrap_or_else(|| panic!("no {prefix:?} in {labels:?}"))
+            .1
+            .top()
+    };
+    assert!(has(&labels, "Hide 3 tool calls"), "{labels:?}");
+    assert!(top("Show details for Ran git status") < top("Show details for Read README.md"));
+    assert!(top("Show details for Read README.md") < top("Show details for Ran npm run lint ·"));
+
+    click_label(window, "Show details for Ran npm run lint ·");
+    let labels = rendered_labels(window);
+    let output = labels
+        .iter()
+        .find(|label| label.contains("lint: 2 problems"))
+        .unwrap_or_else(|| panic!("the failed command's saved output in {labels:?}"));
+    assert!(output.starts_with("Exit code 1\n"), "{output:?}");
+}
+
+#[gpui::test]
+fn running_shell_row_shows_a_safe_summary_elapsed_time_and_latest_output(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let (id, messages) = shell_round(
+        "API_TOKEN=sk-fixture-shell-token cargo test --workspace\nrm -rf target/secret-step",
+        None,
+    );
+    let (_executor, view, window) = mount_tool_history(test_cx, root.path(), messages);
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(600.)));
+    let set_live = |window: &mut gpui::VisualTestContext, output: &str| {
+        let output = output.to_owned();
+        window.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                std::rc::Rc::make_mut(&mut view.live_shell).insert(
+                    id,
+                    hull_runtime::LiveShellOutput {
+                        elapsed: std::time::Duration::from_secs(252),
+                        output,
+                        truncated: false,
+                    },
+                );
+                cx.notify();
+            });
+        });
+    };
+    set_live(window, "");
+    let label = visible_labels(window)
+        .into_iter()
+        .map(|(label, _)| label)
+        .find(|label| label.starts_with("Show details for Running"))
+        .expect("running shell row");
+    assert!(label.ends_with("… · 4m 12s, status Running"), "{label:?}");
+    assert!(!label.contains("sk-fixture-shell-token"), "{label:?}");
+    assert!(!label.contains("secret-step"), "{label:?}");
+
+    click_label(window, "Show details for Running");
+    assert!(
+        rendered_labels(window)
+            .iter()
+            .any(|label| label == "No output yet"),
+        "a quiet command still shows it is running"
+    );
+    set_live(window, "Compiling hull-app\nlatest line");
+    let output = rendered_labels(window)
+        .into_iter()
+        .find(|label| label.contains("latest line"))
+        .expect("latest output while running");
+    assert!(output.starts_with("Compiling hull-app"), "{output:?}");
 }

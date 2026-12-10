@@ -93,6 +93,7 @@ pub use setup_transfer::{
     SetupImportChoices, SetupImportPlan, SetupItem, SetupMcpNeed, SetupMcpPreview, SetupSignIn,
     SetupValueKind,
 };
+pub use shell::LiveShellOutput;
 mod shell_environment;
 mod skill_management;
 mod skill_preparation;

@@ -2,18 +2,110 @@ mod row;
 
 use super::{
     CompactionDivider, ContentBlock, MAX_HOOK_TOOL_RESULT_CHARS, MAX_TOOL_CARD_PATH_CHARS,
-    MAX_TOOL_CARD_PREVIEW_CHARS, Message, ToolFileCardDetails, ToolResult, TranscriptMessageKey,
-    TranscriptRenderContext, append_content, bounded_text, div,
-    inbox_question_result_for_tool_result, px, redact_embedded_urls, render_plain_message_row,
-    research_result_from_content, visible_tool_error,
+    MAX_TOOL_CARD_PREVIEW_CHARS, Message, RunId, SeatViewTarget, ToolCallId, ToolFileCardDetails,
+    ToolResult, TranscriptMessageKey, TranscriptRenderContext, TranscriptRow, TranscriptToolPairs,
+    TranscriptView, append_content, bounded_text, div, inbox_question_result_for_tool_result, px,
+    redact_embedded_urls, render_plain_message_row, research_result_from_content,
+    transcript_message_for_display, transcript_message_without_paired_results, visible_tool_error,
 };
 use crate::theme::ActiveHullTheme as _;
 use gpui::prelude::*;
 use gpui_component::ActiveTheme as _;
+use std::collections::{HashMap, HashSet};
 
 /// How long closing tool details stay mounted: `spring_control` (180 ms perceptual) settles
 /// within its epsilon by then.
 const TOOL_DETAILS_CLOSE: std::time::Duration = std::time::Duration::from_millis(300);
+/// The first line of a shell command shown in its row; the full script stays in the call.
+const MAX_SHELL_SUMMARY_CHARS: usize = 60;
+
+/// Consecutive tool rounds with no assistant prose between them share one row: the row that
+/// starts the group summarizes it, and the calls show once the group is opened.
+#[derive(Default)]
+pub(in crate::transcript) struct ToolGroups {
+    /// For each row in a group of two or more calls, the index of the row that starts the group.
+    starts: Vec<Option<usize>>,
+    /// The last row of each group, by the index of its first row.
+    ends: HashMap<usize, usize>,
+}
+
+impl ToolGroups {
+    pub(in crate::transcript) fn new(rows: &[TranscriptRow], pairs: &TranscriptToolPairs) -> Self {
+        let mut groups = Self {
+            starts: vec![None; rows.len()],
+            ends: HashMap::new(),
+        };
+        // The rows of the open group and how many calls they hold.
+        let mut members: Vec<usize> = Vec::new();
+        let mut calls = 0;
+        for (index, row) in rows.iter().enumerate() {
+            let Some((row_calls, prose)) = row_shape(row, pairs) else {
+                continue;
+            };
+            let continues = row_calls > 0
+                && !prose
+                && members
+                    .first()
+                    .and_then(|first| rows.get(*first))
+                    .is_some_and(|first| first.run == row.run);
+            if !continues {
+                groups.close(&members, calls);
+                members.clear();
+                calls = 0;
+                if row_calls == 0 {
+                    continue;
+                }
+            }
+            members.push(index);
+            calls += row_calls;
+        }
+        groups.close(&members, calls);
+        groups
+    }
+
+    fn close(&mut self, members: &[usize], calls: usize) {
+        let (Some(&first), Some(&last)) = (members.first(), members.last()) else {
+            return;
+        };
+        if calls < 2 {
+            return;
+        }
+        for &member in members {
+            if let Some(start) = self.starts.get_mut(member) {
+                *start = Some(first);
+            }
+        }
+        self.ends.insert(first, last);
+    }
+
+    fn start(&self, row: usize) -> Option<usize> {
+        self.starts.get(row).copied().flatten()
+    }
+}
+
+/// How many calls a row shows and whether it shows anything else; `None` when it shows nothing.
+fn row_shape(row: &TranscriptRow, pairs: &TranscriptToolPairs) -> Option<(usize, bool)> {
+    let message = transcript_message_for_display(row.message())?;
+    let mut calls = 0;
+    let mut other = 0;
+    for block in message.content() {
+        match block {
+            ContentBlock::ToolCall(_) => calls += 1,
+            ContentBlock::ToolResult(result)
+                if pairs.paired_results.contains(&(row.run, result.call_id())) => {}
+            ContentBlock::Text { .. }
+            | ContentBlock::Image { .. }
+            | ContentBlock::File { .. }
+            | ContentBlock::ToolResult(_) => other += 1,
+        }
+    }
+    if calls == 0 && other == 0 {
+        // A paired result usually shows nothing, but a hook's result keeps its own row.
+        return transcript_message_without_paired_results(&message, row.run, pairs)
+            .map(|_| (0, true));
+    }
+    Some((calls, other > 0))
+}
 
 pub(super) fn render_tool_call_row(
     message: &Message,
@@ -39,6 +131,18 @@ pub(super) fn render_tool_call_row(
             render_context,
         ));
     }
+    let groups = render_context.tool_groups;
+    let group = groups.start(render_context.row_index);
+    let open = group
+        .and_then(|start| render_context.rows.get(start))
+        .is_some_and(|start| render_context.expanded_tool_groups.contains(&start.key()));
+    if group == Some(render_context.row_index) {
+        row = row.child(render_tool_group_row(
+            render_context.row_index,
+            open,
+            render_context,
+        ));
+    }
     for call in message.content().iter().filter_map(|block| match block {
         ContentBlock::ToolCall(call) => Some(call),
         ContentBlock::Text { .. }
@@ -46,9 +150,372 @@ pub(super) fn render_tool_call_row(
         | ContentBlock::File { .. }
         | ContentBlock::ToolResult(_) => None,
     }) {
-        row = row.child(render_tool_call_card(call, key, render_context));
+        let card = || render_tool_call_card(call, key, render_context);
+        if group.is_none() {
+            row = row.child(card());
+        } else if open {
+            row = row.child(
+                div()
+                    .w_full()
+                    .pl(px(crate::theme::spacing::LG))
+                    .child(card()),
+            );
+        } else if stays_visible_in_group(call, tool_result(call, key, render_context)) {
+            row = row.child(card());
+        }
     }
     row
+}
+
+fn tool_result<'a>(
+    call: &hull_core::ToolCall,
+    key: TranscriptMessageKey,
+    render_context: &TranscriptRenderContext<'a>,
+) -> Option<&'a ToolResult> {
+    render_context
+        .tool_pairs
+        .results
+        .get(&(key.run(), call.id()))
+}
+
+/// Failures and questions for the user stay on screen while their group is closed.
+fn stays_visible_in_group(call: &hull_core::ToolCall, result: Option<&ToolResult>) -> bool {
+    is_failure_or_denied(result)
+        || decode_provider_tool_name(call.name()).as_deref() == Some("project.ask_user")
+}
+
+/// The one row standing for a group: what is running now, or a summary once it is done.
+fn render_tool_group_row(
+    start: usize,
+    open: bool,
+    render_context: &TranscriptRenderContext<'_>,
+) -> gpui::Div {
+    let cx = render_context.cx;
+    let groups = render_context.tool_groups;
+    let end = groups.ends.get(&start).copied().unwrap_or(start);
+    let calls = render_context
+        .rows
+        .get(start..=end)
+        .unwrap_or_default()
+        .iter()
+        .enumerate()
+        .filter(|(offset, _)| groups.start(start + offset) == Some(start))
+        .flat_map(|(_, row)| {
+            row.message()
+                .content()
+                .iter()
+                .filter_map(move |block| match block {
+                    ContentBlock::ToolCall(call) => Some((row.key(), call)),
+                    ContentBlock::Text { .. }
+                    | ContentBlock::Image { .. }
+                    | ContentBlock::File { .. }
+                    | ContentBlock::ToolResult(_) => None,
+                })
+        })
+        .map(|(key, call)| (call, tool_result(call, key, render_context)))
+        .collect::<Vec<_>>();
+    let Some(start_key) = render_context.rows.get(start).map(TranscriptRow::key) else {
+        return div();
+    };
+    let id = format!("transcript-tool-group-{}", start_key.suffix());
+    let running = calls.iter().rev().find(|(_, result)| result.is_none());
+    let row = if let Some((call, _)) = running {
+        let title = tool_call_title(call, None, render_context.live_shell.get(&call.id()));
+        let row = row::render_tool_call_row(&id, &title, None, None, open, cx);
+        (row, title)
+    } else if let Some((_, result)) = calls.iter().rev().find(|(_, result)| {
+        !matches!(
+            result.map(ToolResult::outcome),
+            Some(hull_core::ToolOutcome::Success { .. })
+        )
+    }) {
+        let title = tool_group_summary(&calls);
+        let row = row::render_tool_call_row(&id, &title, None, *result, open, cx);
+        (row, title)
+    } else {
+        let title = tool_group_summary(&calls);
+        let row = row::render_collapsed_success_tool_row(&id, &title, None, open, None, cx);
+        (row, title)
+    };
+    let (row, title) = row;
+    let action = if open { "Hide" } else { "Show" };
+    let weak = render_context.weak.clone();
+    tool_row_button(
+        id,
+        format!("{action} {} tool calls: {title}", calls.len()),
+        if open {
+            "Hide tool calls"
+        } else {
+            "Show tool calls"
+        },
+        row,
+        move |_, _, cx| {
+            // The view or window may already be closed.
+            let _released_view = weak.update(cx, |this, cx| {
+                if !this.expanded_tool_groups.remove(&start_key) {
+                    this.expanded_tool_groups.insert(start_key);
+                }
+                let Some(start) = this.rows.iter().position(|row| row.key() == start_key) else {
+                    return;
+                };
+                let end = this.rows[start..]
+                    .iter()
+                    .position(|row| row.run != start_key.run())
+                    .map_or(this.rows.len(), |offset| start + offset);
+                this.list.pause_following_tail();
+                // Only the group's own run changes height.
+                this.list.remeasure_items(start..end);
+                cx.notify();
+            });
+        },
+    )
+}
+
+/// "Ran 28 commands, read 3 files": what a finished group did, by kind of call.
+fn tool_group_summary(calls: &[(&hull_core::ToolCall, Option<&ToolResult>)]) -> String {
+    let (mut commands, mut read, mut edited, mut other) = (0, 0, 0, 0);
+    for (call, _) in calls {
+        match decode_provider_tool_name(call.name()).as_deref() {
+            Some("shell") => commands += 1,
+            Some("project.read_file") => read += 1,
+            Some("project.write_file" | "project.edit" | "project.apply_patch") => edited += 1,
+            _ => other += 1,
+        }
+    }
+    let plural = |count: usize, one: &str, many: &str| {
+        format!("{count} {}", if count == 1 { one } else { many })
+    };
+    let mut parts = Vec::new();
+    if commands > 0 {
+        parts.push(format!("ran {}", plural(commands, "command", "commands")));
+    }
+    if read > 0 {
+        parts.push(format!("read {}", plural(read, "file", "files")));
+    }
+    if edited > 0 {
+        parts.push(format!("edited {}", plural(edited, "file", "files")));
+    }
+    if other > 0 {
+        let other_tools = if parts.is_empty() {
+            plural(other, "tool", "tools")
+        } else {
+            plural(other, "other tool", "other tools")
+        };
+        parts.push(format!("used {other_tools}"));
+    }
+    let summary = parts.join(", ");
+    let mut letters = summary.chars();
+    letters.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(letters).collect()
+    })
+}
+
+/// A quiet, full-width transcript row control: one per tool call or group.
+fn tool_row_button(
+    id: String,
+    accessibility_label: String,
+    tooltip: &'static str,
+    row: gpui::Div,
+    on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+) -> gpui::Div {
+    let button =
+        crate::components::variant_button(id.clone(), crate::components::ActionVariant::Quiet)
+            .debug_selector(move || id.clone())
+            .accessibility_label(accessibility_label)
+            .tooltip(tooltip)
+            .child(row)
+            .on_click(on_click)
+            .w_full()
+            .min_w_0()
+            .h(px(crate::theme::LIST_ROW_HEIGHT))
+            .px(px(crate::theme::spacing::XS));
+    // Same inset as message text, so a row's edges line up with the text around it.
+    div()
+        .w_full()
+        .min_w_0()
+        .px(px(crate::theme::spacing::MD))
+        .py(px(crate::theme::spacing::XS))
+        .child(button)
+}
+
+/// A row's title: what the call did, or is doing.
+fn tool_call_title(
+    call: &hull_core::ToolCall,
+    result: Option<&ToolResult>,
+    live: Option<&hull_runtime::LiveShellOutput>,
+) -> String {
+    if let Some(details) = tool_file_card_details(call, result) {
+        return details.title;
+    }
+    if let Some(hull_core::ToolOutcome::Success { content }) = result.map(ToolResult::outcome)
+        && let Some(research) = research_result_from_content(content)
+    {
+        return research.summary;
+    }
+    if let Some(title) =
+        row::skill_call_title(call, result).or_else(|| shell_call_title(call, result, live))
+    {
+        return title;
+    }
+    let (tool_name, host_name) = tool_name_display(call.name());
+    let tool_name = if is_failure_or_denied(result) {
+        sentence_case_tool_name(&tool_name)
+    } else {
+        tool_name
+    };
+    match host_name {
+        Some(host) => format!("{host} · {tool_name}"),
+        None => tool_name,
+    }
+}
+
+/// "Running cargo test · 4m 12s": the first line of a shell command, without credentials, and how
+/// long it has run.
+fn shell_call_title(
+    call: &hull_core::ToolCall,
+    result: Option<&ToolResult>,
+    live: Option<&hull_runtime::LiveShellOutput>,
+) -> Option<String> {
+    let action = shell_command_action(call)?;
+    let mut lines = call
+        .arguments()
+        .get("command")?
+        .as_str()?
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty());
+    let mut summary = clean_tool_text(lines.next()?, MAX_SHELL_SUMMARY_CHARS);
+    if lines.next().is_some() && !summary.ends_with('…') {
+        summary.push_str(" …");
+    }
+    Some(match (result, live) {
+        (None, Some(live)) => format!("Running {summary} · {}", elapsed_label(live.elapsed)),
+        (None, None) => format!("Running {summary}"),
+        (Some(_), _) if action == "start" => format!("Started {summary}"),
+        (Some(_), _) => format!("Ran {summary}"),
+    })
+}
+
+/// `run` or `start` for a shell call that runs a command; read and cancel calls run none.
+fn shell_command_action(call: &hull_core::ToolCall) -> Option<&str> {
+    if decode_provider_tool_name(call.name()).as_deref() != Some("shell") {
+        return None;
+    }
+    let action = call
+        .arguments()
+        .get("action")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("run");
+    matches!(action, "run" | "start").then_some(action)
+}
+
+fn elapsed_label(elapsed: std::time::Duration) -> String {
+    let seconds = elapsed.as_secs();
+    match (seconds / 3600, seconds / 60 % 60, seconds % 60) {
+        (0, 0, seconds) => format!("{seconds}s"),
+        (0, minutes, seconds) => format!("{minutes}m {seconds:02}s"),
+        (hours, minutes, _) => format!("{hours}h {minutes:02}m"),
+    }
+}
+
+/// The latest output of a running shell command, or a note that it has printed nothing yet.
+fn live_shell_text(
+    call: &hull_core::ToolCall,
+    live: Option<&hull_runtime::LiveShellOutput>,
+) -> Option<String> {
+    shell_command_action(call)?;
+    let Some(output) = live
+        .map(|live| live.output.as_str())
+        .filter(|output| !output.trim().is_empty())
+    else {
+        return Some("No output yet".to_owned());
+    };
+    // Mask the full retained page before taking its tail: otherwise the tail can begin in the
+    // middle of a credential and defeat a token-based masker.
+    let output = sanitize_tool_output(output);
+    let skip = output
+        .chars()
+        .count()
+        .saturating_sub(MAX_HOOK_TOOL_RESULT_CHARS);
+    let text = output.chars().skip(skip).collect::<String>();
+    Some(if live.is_some_and(|live| live.truncated) || skip > 0 {
+        format!("Earlier output not shown.\n{text}")
+    } else {
+        text
+    })
+}
+
+impl TranscriptView {
+    /// Reads the latest output and elapsed time of the active run's running shell calls.
+    pub(in crate::transcript) async fn refresh_live_shell(
+        this: &gpui::WeakEntity<Self>,
+        cx: &mut gpui::AsyncApp,
+        target: SeatViewTarget,
+        run: RunId,
+    ) {
+        let Ok(Some((runtime, calls))) = this.update(cx, |this, _| {
+            (this.target == target && this.run == Some(run))
+                .then(|| (this.data.runtime.clone(), this.running_shell_calls(run)))
+        }) else {
+            return;
+        };
+        if calls.is_empty() {
+            return;
+        }
+        // Reading the retained output touches a file, so keep it off the UI thread.
+        let live = cx
+            .background_executor()
+            .spawn(async move {
+                calls
+                    .into_iter()
+                    .filter_map(|call| Some((call, runtime.live_shell_output(run, call)?)))
+                    .collect::<HashMap<_, _>>()
+            })
+            .await;
+        // The view may already be closed.
+        this.update(cx, |this, cx| {
+            if this.target != target || this.run != Some(run) {
+                return;
+            }
+            this.live_shell = std::rc::Rc::new(live);
+            // Only open running rows change height.
+            for (index, row) in this.rows.iter().enumerate() {
+                let open = row.message().content().iter().any(|block| {
+                    matches!(block, ContentBlock::ToolCall(call)
+                        if this.live_shell.contains_key(&call.id())
+                            && this.expanded_tool_calls.get(&(row.key(), call.id())) == Some(&true))
+                });
+                if open {
+                    this.list.remeasure_items(index..index + 1);
+                }
+            }
+            cx.notify();
+        })
+        .ok();
+    }
+
+    fn running_shell_calls(&self, run: RunId) -> Vec<ToolCallId> {
+        let mut calls = Vec::new();
+        let mut finished = HashSet::new();
+        for row in self.rows.iter().filter(|row| row.run == run) {
+            for block in row.message().content() {
+                match block {
+                    ContentBlock::ToolCall(call) if shell_command_action(call).is_some() => {
+                        calls.push(call.id());
+                    }
+                    ContentBlock::ToolResult(result) => {
+                        finished.insert(result.call_id());
+                    }
+                    ContentBlock::ToolCall(_)
+                    | ContentBlock::Text { .. }
+                    | ContentBlock::Image { .. }
+                    | ContentBlock::File { .. } => {}
+                }
+            }
+        }
+        calls.retain(|call| !finished.contains(call));
+        calls
+    }
 }
 
 fn render_tool_call_card(
@@ -60,11 +527,8 @@ fn render_tool_call_card(
     let call_key = (message_key, call.id());
     let disclosure = render_context.expanded_tool_calls.get(&call_key).copied();
     let expanded = disclosure == Some(true);
-    let result = render_context
-        .tool_pairs
-        .results
-        .get(&(message_key.run(), call.id()));
-    let (tool_name, host_name) = tool_name_display(call.name());
+    let result = tool_result(call, message_key, render_context);
+    let live = render_context.live_shell.get(&call.id());
     let file_details = tool_file_card_details(call, result);
     let status = tool_call_status(result, cx).0;
     let id = format!(
@@ -74,11 +538,6 @@ fn render_tool_call_card(
     );
     let weak = render_context.weak.clone();
     let failed_or_denied = is_failure_or_denied(result);
-    let display_tool_name = if failed_or_denied && file_details.is_none() {
-        sentence_case_tool_name(&tool_name)
-    } else {
-        tool_name
-    };
     let research = match result.map(ToolResult::outcome) {
         Some(hull_core::ToolOutcome::Success { content }) => research_result_from_content(content),
         _ => None,
@@ -86,17 +545,7 @@ fn render_tool_call_card(
     let unavailable = research
         .as_ref()
         .is_some_and(|research| research.summary.ends_with("unavailable"));
-    let name = if let Some(details) = &file_details {
-        details.title.clone()
-    } else if let Some(research) = &research {
-        research.summary.clone()
-    } else if let Some(summary) = row::skill_call_title(call, result) {
-        summary
-    } else if let Some(host) = host_name {
-        format!("{host} · {display_tool_name}")
-    } else {
-        display_tool_name
-    };
+    let name = tool_call_title(call, result, live);
     let collapsed_success = !expanded
         && !unavailable
         && matches!(
@@ -173,19 +622,18 @@ fn render_tool_call_card(
     } else {
         format!("{action} details for {accessible_title}, status {status}")
     };
-    let button =
-        crate::components::variant_button(id.clone(), crate::components::ActionVariant::Quiet)
-            .debug_selector(move || id.clone())
-            .accessibility_label(accessibility_label)
-            .tooltip(if expanded {
-                "Hide tool details"
-            } else {
-                "Show tool details"
-            })
-            .child(row)
-            .on_click(move |_, _, cx| {
-                // The view or window may already be closed.
-                let _released_view = weak.update(cx, |this, cx| {
+    let mut card = tool_row_button(
+        id,
+        accessibility_label,
+        if expanded {
+            "Hide tool details"
+        } else {
+            "Show tool details"
+        },
+        row,
+        move |_, _, cx| {
+            // The view or window may already be closed.
+            let _released_view = weak.update(cx, |this, cx| {
                     let Some(index) = this.rows.iter().position(|row| {
                         row.key() == message_key
                             && row.message().content().iter().any(|block| {
@@ -216,22 +664,17 @@ fn render_tool_call_card(
                     this.list.remeasure_items(index..index + 1);
                     cx.notify();
                 });
-            });
-    let button = button
-        .w_full()
-        .min_w_0()
-        .h(px(crate::theme::LIST_ROW_HEIGHT))
-        .px(px(crate::theme::spacing::XS));
-    // Same inset as message text, so a row's edges line up with the text around it.
-    let mut card = div()
-        .w_full()
-        .min_w_0()
-        .px(px(crate::theme::spacing::MD))
-        .py(px(crate::theme::spacing::XS))
-        .child(button);
+        },
+    );
     if disclosure.is_some() {
-        let mut details =
-            shell_result_text(call, result).unwrap_or_else(|| tool_result_details_text(result));
+        let shell_text = shell_result_text(call, result).or_else(|| {
+            result
+                .is_none()
+                .then(|| live_shell_text(call, live))
+                .flatten()
+        });
+        let prose = message_success || (failed_or_denied && shell_text.is_none());
+        let mut details = shell_text.unwrap_or_else(|| tool_result_details_text(result));
         if message_success
             && let Some(text) = call
                 .arguments()
@@ -244,7 +687,7 @@ fn render_tool_call_card(
             }
         }
         if !details.is_empty() {
-            let result_block = render_tool_result_block(&details, result, message_success, cx);
+            let result_block = render_tool_result_block(&details, prose, message_success, cx);
             let result_card = div()
                 .w_full()
                 .min_w_0()
@@ -312,13 +755,7 @@ fn sentence_case_tool_name(name: &str) -> String {
         .join(" ")
 }
 
-fn render_tool_result_block(
-    text: &str,
-    result: Option<&ToolResult>,
-    message: bool,
-    cx: &gpui::App,
-) -> gpui::Div {
-    let prose = message || is_failure_or_denied(result);
+fn render_tool_result_block(text: &str, prose: bool, message: bool, cx: &gpui::App) -> gpui::Div {
     let theme = cx.hull_theme();
     let mut content = div()
         .w_full()
@@ -395,31 +832,40 @@ pub(in crate::transcript) fn shell_result_text(
     call: &hull_core::ToolCall,
     result: Option<&ToolResult>,
 ) -> Option<String> {
-    let hull_core::ToolOutcome::Success { content } = result?.outcome() else {
+    let page = match result?.outcome() {
+        hull_core::ToolOutcome::Success { content } => {
+            let mut parts = Vec::new();
+            append_content(&mut parts, content);
+            parts.join("\n")
+        }
+        // A command that exits unsuccessfully keeps its output page after the error.
+        hull_core::ToolOutcome::Error { message, .. } => {
+            message.split_once("\nRetained output page: ")?.1.to_owned()
+        }
+        hull_core::ToolOutcome::Denied { .. } | hull_core::ToolOutcome::Cancelled => return None,
+    };
+    let serde_json::Value::Object(envelope) = serde_json::from_str(page.trim()).ok()? else {
         return None;
     };
-    let mut parts = Vec::new();
-    append_content(&mut parts, content);
-    let serde_json::Value::Object(envelope) = serde_json::from_str(parts.join("\n").trim()).ok()?
-    else {
-        return None;
-    };
-    if call.name() != "shell" {
+    if decode_provider_tool_name(call.name()).as_deref() != Some("shell") {
         return None;
     }
     let output = envelope.get("output")?.as_str()?;
     let status = envelope.get("status")?.as_str()?;
     let flag = |key| envelope.get(key).and_then(serde_json::Value::as_bool) == Some(true);
     let mut lines = Vec::new();
-    match envelope
+    let exit_code = envelope
         .get("exit_code")
-        .and_then(serde_json::Value::as_i64)
-    {
+        .and_then(serde_json::Value::as_i64);
+    match exit_code {
         Some(0) if status == "completed" => {}
         Some(code) => lines.push(format!("Exit code {code}")),
         None => lines.push(format!("Status {status}")),
     }
-    if let Some(detail) = envelope.get("detail").and_then(serde_json::Value::as_str) {
+    // An exit code already says why the command failed.
+    if let Some(detail) = envelope.get("detail").and_then(serde_json::Value::as_str)
+        && exit_code.is_none_or(|code| code == 0)
+    {
         lines.push(detail.to_owned());
     }
     lines.push(output.to_owned());
@@ -432,14 +878,17 @@ pub(in crate::transcript) fn shell_result_text(
 }
 
 fn clean_tool_output(text: &str) -> String {
+    bounded_text(&sanitize_tool_output(text), MAX_HOOK_TOOL_RESULT_CHARS)
+}
+
+fn sanitize_tool_output(text: &str) -> String {
     let clean = text
         .split('\n')
         .map(super::without_control_and_bidi)
         .collect::<Vec<_>>()
         .join("\n");
     let redacted = redact_embedded_urls(&clean);
-    let redacted = super::credential_redaction::redact_tool_text(&redacted);
-    bounded_text(&redacted, MAX_HOOK_TOOL_RESULT_CHARS)
+    super::credential_redaction::redact_tool_text(&redacted)
 }
 
 pub(in crate::transcript) fn decode_provider_tool_name(name: &str) -> Option<String> {
@@ -754,7 +1203,8 @@ pub(in crate::transcript) fn tool_name_display(name: &str) -> (String, Option<St
 
 #[cfg(test)]
 mod collapsed_success_display_tests {
-    use super::clean_tool_output;
+    use super::{MAX_HOOK_TOOL_RESULT_CHARS, clean_tool_output, live_shell_text};
+    use hull_core::ToolCall;
 
     #[test]
     fn expanded_message_masks_credentials_and_preserves_lines() {
@@ -765,5 +1215,30 @@ mod collapsed_success_display_tests {
         assert!(text.contains("Last line"));
         assert!(!text.contains("sk-proj-fixture-token"));
         assert!(!text.contains("fixture-key-material"));
+    }
+
+    #[test]
+    fn live_shell_tail_masks_a_credential_cut_by_the_tail_boundary() {
+        let call = ToolCall::new(
+            hull_core::ToolCallId::new(),
+            "shell",
+            serde_json::json!({"action":"run"}),
+        )
+        .unwrap();
+        let secret = "sk-fixture-live-shell-secret";
+        let output = format!(
+            "{} {secret} complete",
+            "x".repeat(MAX_HOOK_TOOL_RESULT_CHARS)
+        );
+        let live = hull_runtime::LiveShellOutput {
+            elapsed: std::time::Duration::ZERO,
+            output,
+            truncated: false,
+        };
+
+        let shown = live_shell_text(&call, Some(&live)).unwrap();
+
+        assert!(!shown.contains(secret));
+        assert!(shown.contains("[credential redacted]"));
     }
 }

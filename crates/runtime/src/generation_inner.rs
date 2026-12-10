@@ -127,7 +127,7 @@ impl Runtime {
             let mut context_window_retry_pending = false;
             let mut context_window_retry_original = None;
             let mut retry_call_kind = None;
-            let mut completed_work_landing = false;
+            let mut final_landing = false;
             let mut generation_activity_started = false;
             let mut stop_continuation_used = false;
             let mut awaiting_user_answer = false;
@@ -175,8 +175,8 @@ impl Runtime {
                         provider: &provider.name,
                         model: &route.model,
                     };
-                    let completed_work_landing_turn = std::mem::take(&mut completed_work_landing);
-                    let call_kind = if completed_work_landing_turn {
+                    let final_landing_turn = std::mem::take(&mut final_landing);
+                    let call_kind = if final_landing_turn {
                         turn_loop::CallKind::Landing
                     } else {
                         retry_call_kind
@@ -219,7 +219,7 @@ impl Runtime {
                     };
                     let mut compaction_applied = false;
                     'prepare_compaction: {
-                    if completed_work_landing_turn {
+                    if final_landing_turn {
                         break 'prepare_compaction;
                     }
                     let compaction_limits = context_compaction::CompactionLimits::for_model(
@@ -400,7 +400,7 @@ impl Runtime {
                             compaction_applied = true;
                     }
                     }
-                    if completed_work_landing_turn {
+                    if final_landing_turn {
                         context_window_retry_pending = false;
                     }
                     if context_window_retry_pending {
@@ -437,7 +437,7 @@ impl Runtime {
                             effort: effort.clone(),
                             cancellation: &cancellation,
                             call_kind,
-                            completed_landing: completed_work_landing_turn,
+                            completed_landing: final_landing_turn,
                             usage_source,
                         },
                         model_call::ProviderCallState {
@@ -480,7 +480,27 @@ impl Runtime {
                                 context_window_retry_pending = false;
                                 context_window_retry_original = None;
                                 retry_call_kind = Some(call_kind);
-                                completed_work_landing = completed_work_landing_turn;
+                                final_landing = final_landing_turn;
+                                continue 'generation_turns;
+                            }
+                            // Out of output tokens after tool work: one text-only turn over the
+                            // saved results. The cut-off tool call never completed, so it is dropped.
+                            if call_kind == turn_loop::CallKind::ToolEnabled
+                                && turn_loop.current_tool_round() > 1
+                                && !cancellation.is_cancelled()
+                                && matches!(&error, RuntimeError::Provider(ProviderError::MaxTokens { .. }))
+                            {
+                                let note = Message::new(
+                                    MessageId::new(),
+                                    Role::System,
+                                    vec![ContentBlock::Text {
+                                        text: "Your last response stopped at the output limit, and no tool call in it ran. Tools are now unavailable. Using the tool results above, reply briefly: give the answer if the evidence supports it, otherwise say what finished and what is still missing.".into(),
+                                    }],
+                                );
+                                transcript_sequence = transcript_sequence.saturating_add(1);
+                                self.persist_transcript(run, attempt, note.clone()).await?;
+                                conversation.push(note);
+                                final_landing = true;
                                 continue 'generation_turns;
                             }
                             provider_error = Some(error);
@@ -493,7 +513,7 @@ impl Runtime {
                             response::ProviderResponseInput {
                                 turn,
                                 call_kind,
-                                completed_work_landing_turn,
+                                final_landing_turn,
                                 attempt,
                                 context: &context,
                                 cancellation: &cancellation,
@@ -539,7 +559,7 @@ impl Runtime {
                             compaction_history: &mut compaction_history,
                             current_transcript_ids: &mut current_transcript_ids,
                             conversation: &mut conversation,
-                            completed_work_landing: &mut completed_work_landing,
+                            final_landing: &mut final_landing,
                             provider_error: &mut provider_error,
                             awaiting_user_answer: &mut awaiting_user_answer,
                             final_text: &mut final_text,

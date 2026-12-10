@@ -62,14 +62,14 @@ enum TurnNavigation {
     Reveal,
 }
 
-struct Turn {
+pub(super) struct Turn {
     key: TranscriptMessageKey,
     row: usize,
     prompt: String,
     reply: Option<String>,
 }
 
-fn turns(rows: &[TranscriptRow]) -> Vec<Turn> {
+pub(super) fn turns(rows: &[TranscriptRow]) -> Vec<Turn> {
     let mut turns: Vec<Turn> = Vec::new();
     for (index, row) in rows.iter().enumerate() {
         if !matches!(row.message().role(), Role::User | Role::Assistant)
@@ -152,8 +152,8 @@ impl TranscriptView {
 
     /// The turn the viewport is inside; scrolling compares it to the rail's cached value.
     pub(super) fn navigator_viewport(&self) -> Option<TranscriptMessageKey> {
-        let turns = turns(&self.rows);
-        self.turn_at_top(&turns)
+        let turns = &self.navigation_turns;
+        self.turn_at_top(turns)
             .and_then(|index| turns.get(index))
             .map(|turn| turn.key)
     }
@@ -197,7 +197,7 @@ impl TranscriptView {
     }
 
     fn navigate_turn(&mut self, navigation: TurnNavigation, cx: &mut Context<Self>) {
-        let turns = turns(&self.rows);
+        let turns = &self.navigation_turns;
         if turns.is_empty() {
             return;
         }
@@ -205,7 +205,7 @@ impl TranscriptView {
             .navigator
             .selection
             .and_then(|selected| turns.iter().position(|turn| turn.key == selected))
-            .unwrap_or_else(|| self.turn_at_top(&turns).unwrap_or(0));
+            .unwrap_or_else(|| self.turn_at_top(turns).unwrap_or(0));
         let next = match navigation {
             TurnNavigation::Previous => current.saturating_sub(1),
             TurnNavigation::Next => (current + 1).min(turns.len() - 1),
@@ -418,11 +418,11 @@ impl TranscriptView {
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) -> Option<gpui::AnyElement> {
-        let turns = turns(&self.rows);
+        let turns = &self.navigation_turns;
         if self.navigator.hidden || turns.is_empty() {
             return None;
         }
-        let current = self.turn_at_top(&turns).unwrap_or(0);
+        let current = self.turn_at_top(turns).unwrap_or(0);
         let selected = self
             .navigator
             .selection
@@ -480,7 +480,7 @@ impl TranscriptView {
             window,
             cx,
         );
-        let rail = self.turn_rail(&turns, label, (position, amount), cx);
+        let rail = self.turn_rail(turns, label, (position, amount), cx);
         let preview = previewed.map(|(_, turn)| self.turn_preview(position, turn, cx));
         Some(
             div()

@@ -2140,6 +2140,41 @@ async fn refresh_keeps_open_tool_card_scroll_position_and_live_reply(
     let before = card(window).expect("open tool card").top();
     let offset = window.update(|_, cx| view.read(cx).list.scroll_px_offset_for_scrollbar().y);
 
+    // Streaming a reply redraws against the same saved rows and tool pairing, never a copy.
+    let (rows, pairs) = window.update(|_, cx| {
+        let view = view.read(cx);
+        (view.rows.clone(), view.tool_pairs.clone())
+    });
+    for sequence in 1..=20 {
+        window.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                let chunk = hull_runtime::ProvisionalOutput {
+                    run,
+                    attempt: AttemptId::FIRST,
+                    sequence,
+                    text: format!("chunk {sequence} "),
+                    context_usage: None,
+                };
+                view.apply_provisional_event(target, run, true, None, &chunk, cx);
+            });
+            window.draw(cx).clear(cx);
+            let view = view.read(cx);
+            assert!(std::rc::Rc::ptr_eq(&view.rows, &rows));
+            assert!(std::rc::Rc::ptr_eq(&view.tool_pairs, &pairs));
+            // The drawn frame let go of its handle, so the next saved page edits in place.
+            assert_eq!(std::rc::Rc::strong_count(&view.rows), 2);
+        });
+    }
+    drop((rows, pairs));
+    assert_eq!(card(window).expect("tool card stays open").top(), before);
+    window.update(|_, cx| {
+        assert_eq!(
+            view.read(cx).list.scroll_px_offset_for_scrollbar().y,
+            offset
+        );
+        view.update(cx, |view, _| view.provisional_text.clear());
+    });
+
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
             view.provisional_text = "Live reply".into();
@@ -2216,15 +2251,264 @@ async fn find_loads_an_older_run_holding_a_phrase_missing_from_the_loaded_messag
     window.update(|_, cx| view.update(cx, |view, cx| view.move_find_match(false, cx)));
     window
         .condition(&view, |view, _| {
-            view.loaded_runs.len() == 4
+            view.find.as_ref().is_some_and(|find| {
+                find.results
+                    .matches
+                    .get(find.results.selected)
+                    .is_some_and(|item| {
+                        message_text(view.rows[item.row].message()).contains("zebra password")
+                    })
+            })
+        })
+        .await;
+}
+
+#[gpui::test]
+async fn find_pages_a_loaded_run_until_it_reaches_a_saved_match(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let run = RunId::new();
+    let (_executor, host) = send_host_history_with_provider(
+        root.path(),
+        &[(run, "page prompt")],
+        hull_runtime::testing::ScriptedProvider::new(paged_history_turns()),
+    );
+    let target = SeatViewTarget {
+        project: None,
+        seat: SeatId::HULL_LEAD,
+    };
+    let (view, window) = mount_host_history(test_cx, host, target);
+    window
+        .condition(&view, |view, _| {
+            view.loaded_runs.iter().any(|loaded| {
+                loaded.metadata.run == run
+                    && loaded.page_load_state == TranscriptPageLoadState::Loaded
+                    && loaded.next_cursor.is_some()
+            })
+        })
+        .await;
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.open_find(window, cx);
+            let input = view.find.as_ref().unwrap().input.clone();
+            input.update(cx, |input, cx| {
+                input.set_value("end of reply", window, cx);
+                cx.emit(gpui_component::input::InputEvent::Change);
+            });
+            assert!(view.find.as_ref().unwrap().results.matches.is_empty());
+        });
+    });
+    // The change subscription resets the saved-search cursor after this update.
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.move_find_match(false, cx);
+        });
+    });
+    window
+        .condition(&view, |view, _| {
+            view.find.as_ref().is_some_and(|find| {
+                find.jump.is_none()
+                    && find
+                        .results
+                        .matches
+                        .get(find.results.selected)
+                        .is_some_and(|item| {
+                            message_text(view.rows[item.row].message()).contains("end of reply")
+                        })
+            })
+        })
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let view = view.read(cx);
+        let find = view.find.as_ref().unwrap();
+        let row = find.results.matches[find.results.selected].row;
+        assert!(
+            view.list.bounds_for_item(row).is_some(),
+            "saved Find must reveal the loaded match in the visible viewport"
+        );
+    });
+}
+
+/// Twenty runs of thirteen rows each: a prompt, ten tool calls with their results and a reply.
+/// The oldest prompt holds the phrase Find looks for.
+fn long_history(
+    root: &std::path::Path,
+) -> (
+    tokio::runtime::Runtime,
+    crate::runtime_data::RuntimeHostData,
+    Vec<RunId>,
+) {
+    use hull_runtime::testing::{ScriptedProvider, text_turn, tool_calls_turn};
+    let runs: Vec<_> = (0..20).map(|_| RunId::new()).collect();
+    let prompts: Vec<_> = (0..runs.len())
+        .map(|index| {
+            if index == 0 {
+                "the zebra password is swordfish".to_owned()
+            } else {
+                format!("message {index}")
+            }
+        })
+        .collect();
+    let mut turns = Vec::new();
+    for index in 0..runs.len() {
+        let ids: Vec<_> = (0..10).map(|call| format!("read-{index}-{call}")).collect();
+        let calls: Vec<_> = ids
+            .iter()
+            .map(|id| (id.as_str(), "todo", serde_json::json!({"action": "read"})))
+            .collect();
+        turns.push(tool_calls_turn(&calls));
+        turns.push(text_turn(&format!("reply {index}")));
+    }
+    let history: Vec<_> = runs
+        .iter()
+        .zip(&prompts)
+        .map(|(run, prompt)| (*run, prompt.as_str()))
+        .collect();
+    let (executor, host) =
+        send_host_history_with_provider(root, &history, ScriptedProvider::new(turns));
+    (executor, host, runs)
+}
+
+fn settled(view: &TranscriptView) -> bool {
+    view.history_load_state == TranscriptHistoryLoadState::Loaded
+        && !view
+            .loaded_runs
+            .iter()
+            .any(|loaded| loaded.page_load_state.is_loading())
+}
+
+#[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Pages back, returns to the newest reply, then finds the first message."
+)]
+async fn browsing_and_finding_a_long_chat_keeps_a_bounded_set_of_rows(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use super::super::history::MAX_LOADED_ROWS;
+    test_cx.executor().allow_parking();
+    test_cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_reduce_motion(true);
+    });
+    let root = tempfile::tempdir().unwrap();
+    let (_executor, host, runs) = long_history(root.path());
+    let (oldest, newest) = (runs[0], runs[runs.len() - 1]);
+    let target = SeatViewTarget {
+        project: None,
+        seat: SeatId::HULL_LEAD,
+    };
+    let (view, window) = test_cx.add_window_view(move |window, cx| {
+        TranscriptView::new(host, target, "Hull".into(), None, window, cx)
+    });
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(480.)));
+    window
+        .condition(&view, |view, _| settled(view) && !view.rows.is_empty())
+        .await;
+    let total_rows = 13 * runs.len();
+    assert!(
+        total_rows > MAX_LOADED_ROWS,
+        "the chat is longer than the cap"
+    );
+
+    // Page back to the first message; rows past the cap far below are dropped as older ones load.
+    let mut most_rows = 0;
+    for _ in 0..runs.len() * 4 {
+        if view.read_with(window, |view, _| {
+            view.rows.iter().any(|row| row.run == oldest)
+        }) {
+            break;
+        }
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+        });
+        let position = window.update(|_, cx| view.read(cx).list.viewport_bounds().center());
+        window.simulate_event(gpui::ScrollEvent {
+            position,
+            delta: gpui::ScrollDelta::Lines(gpui::point(0.0, 10_000.0)),
+            ..Default::default()
+        });
+        window.condition(&view, |view, _| settled(view)).await;
+        most_rows = most_rows.max(view.read_with(window, |view, _| view.rows.len()));
+    }
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert!(
+            view.rows.iter().any(|row| row.run == oldest),
+            "paged back to the first message"
+        );
+        assert!(
+            view.rows.iter().any(|row| row.run == newest),
+            "the newest reply stays"
+        );
+        assert!(
+            !view.rows.iter().any(|row| row.run == runs[runs.len() - 2]),
+            "runs far from the reading position are dropped"
+        );
+    });
+    assert!(
+        most_rows <= MAX_LOADED_ROWS,
+        "held {most_rows} of {total_rows} rows"
+    );
+
+    // Returning to the newest reply drops the far pages and reloads the runs just above it.
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        view.update(cx, |view, cx| view.follow_latest(cx));
+    });
+    window
+        .condition(&view, |view, _| {
+            settled(view) && view.rows.iter().any(|row| row.run == runs[runs.len() - 2])
+        })
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let view = view.read(cx);
+        assert!(view.rows.len() <= MAX_LOADED_ROWS);
+        assert!(view.rows.last().is_some_and(|row| row.run == newest));
+        assert!(!view.rows.iter().any(|row| row.run == oldest));
+    });
+
+    // Find reaches the first message through the saved chat and loads only what is near it.
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.open_find(window, cx);
+            let input = view.find.as_ref().unwrap().input.clone();
+            input.update(cx, |input, cx| {
+                input.set_value("zebra password", window, cx);
+                cx.emit(gpui_component::input::InputEvent::Change);
+            });
+        });
+    });
+    window.update(|_, cx| view.update(cx, |view, cx| view.move_find_match(false, cx)));
+    window
+        .condition(&view, |view, _| {
+            settled(view)
                 && view.find.as_ref().is_some_and(|find| {
                     find.results
                         .matches
                         .get(find.results.selected)
-                        .is_some_and(|item| {
-                            message_text(view.rows[item.row].message()).contains("zebra password")
-                        })
+                        .is_some_and(|item| view.rows[item.row].run == oldest)
                 })
         })
         .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let view = view.read(cx);
+        assert!(view.rows.len() <= MAX_LOADED_ROWS);
+        let find = view.find.as_ref().unwrap();
+        let selected = &find.results.matches[find.results.selected];
+        assert!(message_text(view.rows[selected.row].message()).contains("zebra password"));
+        assert_eq!(
+            find.results.matches.len(),
+            1,
+            "only the first prompt holds the phrase"
+        );
+    });
 }

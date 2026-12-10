@@ -1249,6 +1249,283 @@ async fn a_lead_that_only_answers_in_text_still_reaches_hull() {
     });
 }
 
+/// A Garden whose lead can pass work to a "Counter" seat running `counter`'s script.
+async fn garden_with_counter(
+    root: &std::path::Path,
+    hull_provider: Arc<ScriptedProvider>,
+    lead_provider: Arc<ScriptedProvider>,
+    counter: Arc<ScriptedProvider>,
+) -> Garden {
+    let garden = garden_with_extra_route(
+        ProjectId::new(),
+        root,
+        hull_provider,
+        lead_provider,
+        Some(counter),
+    )
+    .await;
+    let counter = SeatId::new();
+    garden
+        .runtime
+        .create_seat(garden.project, counter, "Counter".into(), "worker".into())
+        .await
+        .unwrap();
+    garden
+        .runtime
+        .request_seat_model_change(
+            garden.project,
+            counter,
+            SeatModelRoute::new("extra-route").unwrap(),
+        )
+        .await
+        .unwrap();
+    garden
+}
+
+/// Waits until `seat` has started `count` runs.
+async fn wait_for_runs(
+    admitted: &mut hull_runtime::testing::RunStarts,
+    seat: SeatId,
+    count: usize,
+) {
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        let mut runs = 0;
+        while runs < count {
+            if admitted.recv().await.unwrap().owner == seat {
+                runs += 1;
+            }
+        }
+    })
+    .await
+    .expect("the seat must start its runs");
+}
+
+fn tell(id: &str, to: &str, text: &str) -> hull_runtime::testing::Turn {
+    tool_turn(
+        id,
+        "send_message",
+        serde_json::json!({"to": to, "text": text}),
+    )
+}
+
+#[tokio::test]
+async fn a_result_the_lead_passed_on_reaches_hull_once() {
+    let root = tempfile::tempdir().unwrap();
+    let hull_provider = Arc::new(ScriptedProvider::new(vec![
+        tell("delegate", "Garden lead", "Wait for a verified bed count"),
+        text_turn("Asked the Garden lead"),
+        text_turn("The Garden lead verified 2 beds"),
+    ]));
+    let lead_provider = Arc::new(ScriptedProvider::new(vec![
+        tell("delegate", "Counter", "Count the beds"),
+        text_turn("I've asked the Counter"),
+        text_turn("Count only raised beds"),
+        text_turn("Verified: 2 beds"),
+    ]));
+    // The Counter asks the lead a question first: the lead's answer goes back to the Counter.
+    let counter_provider = Arc::new(ScriptedProvider::new(vec![
+        tell("ask", "Lead", "Raised beds only?"),
+        text_turn("Waiting for the lead"),
+        text_turn("2 beds"),
+    ]));
+    let garden = garden_with_counter(
+        root.path(),
+        hull_provider.clone(),
+        lead_provider.clone(),
+        counter_provider.clone(),
+    )
+    .await;
+    let mut admitted = hull_runtime::testing::run_starts(&garden.runtime);
+    tell_hull(&garden.runtime, "How many beds? Wait until it is verified.").await;
+    wait_for_runs(&mut admitted, garden.runtime.hull_seat_id(), 2).await;
+    garden.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    assert_eq!(lead_provider.request_count(), 4);
+    assert_eq!(counter_provider.request_count(), 3);
+    counter_provider.requests(|requests| {
+        assert!(format!("{:?}", requests[2].messages).contains("Count only raised beds"));
+    });
+    hull_provider.requests(|requests| {
+        assert_eq!(requests.len(), 3, "one reply reaches Hull");
+        let reply = user_texts(std::slice::from_ref(requests[2].messages.last().unwrap()));
+        assert!(
+            reply[0].contains("Wait for a verified bed count")
+                && reply[0].contains("Verified: 2 beds"),
+            "{reply:?}"
+        );
+        let seen = format!("{:?}", requests[2].messages);
+        assert!(!seen.contains("I've asked the Counter") && !seen.contains("raised beds"));
+    });
+}
+
+#[tokio::test]
+async fn a_status_message_to_hull_does_not_swallow_the_answer() {
+    let root = tempfile::tempdir().unwrap();
+    let hull_provider = Arc::new(ScriptedProvider::new(vec![
+        tell("delegate", "Garden lead", "Count the beds"),
+        text_turn("Asked the Garden lead"),
+        text_turn("Noted"),
+        text_turn("Noted"),
+    ]));
+    let lead_provider = Arc::new(ScriptedProvider::new(vec![
+        tell("delegate", "Counter", "Count the beds"),
+        text_turn("I've asked the Counter"),
+        text_turn("Verified: 2 beds"),
+    ]));
+    let counter_provider = Arc::new(ScriptedProvider::new(vec![
+        tell("status", "hull", "Counting now"),
+        text_turn("2 beds"),
+    ]));
+    let garden = garden_with_counter(
+        root.path(),
+        hull_provider,
+        lead_provider.clone(),
+        counter_provider,
+    )
+    .await;
+    let mut admitted = hull_runtime::testing::run_starts(&garden.runtime);
+    tell_hull(&garden.runtime, "How many beds?").await;
+    wait_for_runs(&mut admitted, garden.lead, 2).await;
+    garden.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    lead_provider.requests(|requests| {
+        let reply = user_texts(std::slice::from_ref(requests[2].messages.last().unwrap()));
+        assert!(reply[0].contains("2 beds"), "{reply:?}");
+    });
+}
+
+#[tokio::test]
+async fn an_explicit_reply_settles_work_even_when_the_seat_delegates_too() {
+    let root = tempfile::tempdir().unwrap();
+    let hull_provider = Arc::new(ScriptedProvider::new(vec![
+        tell("delegate", "Garden lead", "Count the beds"),
+        text_turn("Asked the Garden lead"),
+        text_turn("Noted the Garden lead is checking"),
+    ]));
+    let lead_provider = Arc::new(ScriptedProvider::new(vec![
+        tell("reply", "hull", "I am checking"),
+        tell("delegate", "Counter", "Count the beds"),
+        text_turn("I delegated the count"),
+        text_turn("The Counter found 2 beds"),
+    ]));
+    let counter_provider = Arc::new(ScriptedProvider::new(vec![text_turn("2 beds")]));
+    let garden = garden_with_counter(
+        root.path(),
+        hull_provider.clone(),
+        lead_provider,
+        counter_provider,
+    )
+    .await;
+    let mut admitted = hull_runtime::testing::run_starts(&garden.runtime);
+    tell_hull(&garden.runtime, "How many beds?").await;
+    wait_for_runs(&mut admitted, garden.runtime.hull_seat_id(), 2).await;
+    garden.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    hull_provider.requests(|requests| {
+        assert_eq!(
+            requests.len(),
+            3,
+            "the explicit reply is the only Hull delivery"
+        );
+        let reply = user_texts(std::slice::from_ref(requests[2].messages.last().unwrap()));
+        assert!(reply[0].contains("I am checking"), "{reply:?}");
+    });
+}
+
+#[tokio::test]
+async fn a_run_that_replied_before_failing_sends_no_failure_notice() {
+    let root = tempfile::tempdir().unwrap();
+    let hull_provider = Arc::new(ScriptedProvider::new(vec![
+        tell("delegate", "Garden lead", "Count the beds"),
+        text_turn("Asked the Garden lead"),
+        text_turn("Noted"),
+    ]));
+    let lead_provider = Arc::new(ScriptedProvider::new(vec![
+        tell("delegate", "Counter", "Count the beds"),
+        text_turn("I've asked the Counter"),
+        text_turn("Thanks"),
+        text_turn("Verified: 2 beds"),
+    ]));
+    let counter_provider = Arc::new(ScriptedProvider::new(vec![
+        tell("reply", "Lead", "2 beds"),
+        vec![Err(hull_providers::ProviderError::InvalidRequest)],
+        text_turn("Done"),
+    ]));
+    let garden = garden_with_counter(
+        root.path(),
+        hull_provider,
+        lead_provider.clone(),
+        counter_provider,
+    )
+    .await;
+    let mut admitted = hull_runtime::testing::run_starts(&garden.runtime);
+    tell_hull(&garden.runtime, "How many beds?").await;
+    wait_for_runs(&mut admitted, garden.runtime.hull_seat_id(), 2).await;
+    garden.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    lead_provider.requests(|requests| {
+        let seen = requests
+            .iter()
+            .map(|request| user_texts(&request.messages).join("\n"))
+            .collect::<String>();
+        assert!(
+            !seen.contains("The work failed before it finished"),
+            "{seen}"
+        );
+    });
+}
+
+#[tokio::test]
+async fn a_failed_delegation_tells_the_requesting_seat_once() {
+    let root = tempfile::tempdir().unwrap();
+    let hull_provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "delegate",
+            "send_message",
+            serde_json::json!({"to": "Garden lead", "text": "Count the beds"}),
+        ),
+        text_turn("Asked the Garden lead"),
+        text_turn("The count failed"),
+    ]));
+    let lead_provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "delegate",
+            "send_message",
+            serde_json::json!({"to": "Counter", "text": "Count the beds"}),
+        ),
+        text_turn("I've asked the Counter"),
+        text_turn("The Counter could not count the beds"),
+    ]));
+    let garden = garden_with_counter(
+        root.path(),
+        hull_provider.clone(),
+        lead_provider.clone(),
+        Arc::new(ScriptedProvider::new(vec![vec![Err(
+            hull_providers::ProviderError::InvalidRequest,
+        )]])),
+    )
+    .await;
+    let mut admitted = hull_runtime::testing::run_starts(&garden.runtime);
+    tell_hull(&garden.runtime, "How many beds?").await;
+    wait_for_runs(&mut admitted, garden.runtime.hull_seat_id(), 2).await;
+    garden.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    hull_provider.requests(|requests| {
+        let reply = format!("{:?}", requests[2].messages.last().unwrap());
+        assert!(
+            reply.contains("The Counter could not count the beds"),
+            "{reply}"
+        );
+    });
+    lead_provider.requests(|requests| {
+        assert_eq!(requests.len(), 3);
+        let notice = user_texts(&requests[2].messages).join("\n");
+        assert_eq!(
+            notice.matches("The work failed before it finished").count(),
+            1
+        );
+        assert!(
+            notice.contains(&hull_providers::ProviderError::InvalidRequest.to_string()),
+            "{notice}"
+        );
+    });
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "Verify sender attribution, shared transcript paging, and scope isolation together."

@@ -392,6 +392,45 @@ async fn streams_a_tool_call_whose_arguments_arrive_in_fragments() {
     assert!(matches!(events.last(), Some(ProviderEvent::Completed)));
 }
 
+#[tokio::test]
+async fn a_truncated_tool_call_reports_the_stop_reason_without_completing_the_call() {
+    for reason in ["length", "content_filter"] {
+        let body = sse(&[
+            json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"read_file","arguments":"{"}}]}}]}),
+            json!({"choices":[{"delta":{},"finish_reason":reason}]}),
+        ]);
+        let (endpoint, _received, server) = fixture(body);
+        let tool = ToolSchema {
+            name: "read_file".to_owned(),
+            version: 1,
+            schema: json!({"type":"object"}),
+            schema_hash: ContentHash::sha256(b"read_file"),
+        };
+        let events = adapter(&endpoint, false)
+            .stream(
+                request(&endpoint, false, vec![tool]),
+                CancellationToken::new(),
+            )
+            .await
+            .expect("stream opens")
+            .collect::<Vec<_>>()
+            .await;
+        server.join().expect("fixture joins");
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, Ok(ProviderEvent::ToolCallComplete { .. })))
+        );
+        match reason {
+            "length" => assert!(matches!(
+                events.last(),
+                Some(Err(crate::ProviderError::MaxTokens { .. }))
+            )),
+            _ => assert!(matches!(events.last(), Some(Ok(ProviderEvent::Incomplete)))),
+        }
+    }
+}
+
 #[test]
 fn chat_completions_replay_keeps_the_wire_name_from_the_original_tool_catalog() {
     let (original_wire_name, call, result, tool) =

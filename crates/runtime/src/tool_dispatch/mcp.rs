@@ -65,6 +65,33 @@ pub(super) async fn invoke_registered_mcp(
     Ok(outcome)
 }
 
+/// Maps transport failures to safe explanations without rendering arbitrary server text.
+fn cause_summary(cause: Option<&str>) -> &'static str {
+    let Some(cause) = cause else {
+        return "the cause is unknown";
+    };
+    let cause = cause.to_ascii_lowercase();
+    if cause.contains("connection refused") {
+        "the server refused the connection"
+    } else if cause.contains("timed out") || cause.contains("timeout") {
+        "the server did not respond in time"
+    } else if cause.contains("dns error")
+        || cause.contains("failed to lookup address")
+        || cause.contains("name or service not known")
+    {
+        "the server address could not be resolved"
+    } else if cause.contains("unauthorized")
+        || cause.contains("authentication failed")
+        || cause.contains("authentication required")
+    {
+        "the server rejected authentication"
+    } else if cause.contains("connection reset") || cause.contains("broken pipe") {
+        "the connection closed unexpectedly"
+    } else {
+        "the cause is unknown"
+    }
+}
+
 pub(super) async fn invoke_mcp_tool(
     request: &McpCall,
     session: &McpSession,
@@ -79,6 +106,7 @@ pub(super) async fn invoke_mcp_tool(
         Err(error) => error,
     };
     // A transport failure arrives wrapped with its cause; the kind is the wrapped error.
+    let cause = error.cause_text();
     while let McpError::Caused { context, .. } = error {
         error = *context;
     }
@@ -88,7 +116,8 @@ pub(super) async fn invoke_mcp_tool(
         McpError::CallFailed(reason) => ToolOutcome::Error {
             code: "mcp_call_failed".into(),
             message: format!(
-                "MCP call failed after it was sent ({reason}). It may still have acted; check state before retrying. It is not replayed."
+                "MCP call failed after it was sent ({reason}; cause: {}). It may still have acted; check state before retrying. It is not replayed.",
+                cause_summary(cause.as_deref())
             ),
         },
         McpError::ScopeMismatch => return Err(RuntimeError::McpCallRejected),
@@ -98,8 +127,14 @@ pub(super) async fn invoke_mcp_tool(
         },
         _ => ToolOutcome::Error {
             code: "mcp_call_not_sent".into(),
-            message: "The MCP call was not sent: the server could not be reached or its tools changed. Nothing ran; check mcp_servers before retrying.".into(),
+            message: format!(
+                "The MCP call was not sent: the server could not be reached or its tools changed (cause: {}). Nothing ran; check mcp_servers before retrying.",
+                cause_summary(cause.as_deref())
+            ),
         },
     };
     Ok((outcome, Vec::new()))
 }
+
+#[cfg(test)]
+mod tests;

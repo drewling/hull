@@ -898,11 +898,40 @@ impl RuntimeTool for FileReadTool {
                     cancellation,
                 )
                 .await
-                .unwrap_or_else(|_| {
-                    tool_error("file_read_failed", "project file could not be read")
+                .unwrap_or_else(|error| {
+                    let path = call.arguments()["path"].as_str().unwrap_or_default();
+                    tool_error(
+                        "file_read_failed",
+                        format!(
+                            "project file {path:?} could not be read: {}. Paths are relative to the project folder; list the directory to find the right one.",
+                            file_read_reason(&error)
+                        ),
+                    )
                 }))
         })
     }
+}
+
+fn file_read_reason(error: &crate::RuntimeError) -> &'static str {
+    let mut source = std::error::Error::source(error);
+    while let Some(cause) = source {
+        if let Some(io) = cause.downcast_ref::<std::io::Error>() {
+            return match io.kind() {
+                std::io::ErrorKind::NotFound => "file not found",
+                std::io::ErrorKind::PermissionDenied => "permission denied",
+                std::io::ErrorKind::NotADirectory => "a parent of the path is not a directory",
+                _ => "the file could not be opened",
+            };
+        }
+        if cause.is::<std::string::FromUtf8Error>() {
+            return "the file is not valid UTF-8 text";
+        }
+        source = cause.source();
+    }
+    if matches!(error, crate::RuntimeError::ArtifactWrite) {
+        return "the path is not a regular file (it may be a directory)";
+    }
+    "the file could not be read"
 }
 
 struct FileEditTool {

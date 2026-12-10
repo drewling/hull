@@ -290,7 +290,8 @@ pub enum ProviderError {
     #[error("The provider request was canceled.")]
     Cancelled,
     #[error(
-        "The response reached its {max_output_tokens}-token limit. Increase the output limit or ask for a shorter response."
+        "The response reached its {limit}. Increase the output limit or ask for a shorter response.",
+        limit = if *max_output_tokens == 0 { "output limit".to_owned() } else { format!("{max_output_tokens}-token limit") }
     )]
     MaxTokens { max_output_tokens: u32 },
     #[error("The provider returned an unexpected response. Try again in a moment.")]
