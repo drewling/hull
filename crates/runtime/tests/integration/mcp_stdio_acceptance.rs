@@ -1,4 +1,5 @@
 mod diagnostics;
+mod host_code_mode;
 mod interrupted;
 mod live_management;
 mod startup_snapshot;

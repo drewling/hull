@@ -517,7 +517,11 @@ impl Runtime {
                             response::ProviderResponseAction::Stop => break,
                         }
                     }
-                    let refresh_tools = turn.tool_calls.iter().any(|call| call.name() == "code_mode");
+                    // Both can add, remove or toggle MCP servers, so the next request must list the new tools.
+                    let refresh_tools = turn
+                        .tool_calls
+                        .iter()
+                        .any(|call| matches!(call.name(), "code_mode" | "mcp_servers"));
                     let should_stop_generation = tool_turn::run(
                         self,
                         tool_turn::ToolTurnInput {
