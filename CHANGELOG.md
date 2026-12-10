@@ -15,7 +15,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 - When delegated work fails, the seat that asked is told why, so it can tell you what blocked it or carry on from what was done.
 - When a model reaches its output limit after doing the work, it gets one short turn without tools to give you the answer or say what is still missing, instead of the run ending with no reply.
 - Seats get clearer errors to fix their own mistakes: a seat created with a pod name instead of its ID is told which argument is wrong, an unreadable project file names the path and the reason, such as file not found, and a failed MCP tool call says why when the server gave a reason.
-- Long chats stay light. Streaming a reply no longer copies the whole conversation on every update, and scrolling far back or searching keeps only the nearby part of the chat in memory while Find still reaches the first message.
+- Streaming a reply no longer copies the loaded transcript on every update. When you browse a long chat, Hull can unload distant runs and reopen them from saved history. Find can still reach messages in those runs.
 
 ## v0.1.0-alpha.17 (2026-12-10)
 
