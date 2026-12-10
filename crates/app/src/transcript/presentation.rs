@@ -28,7 +28,9 @@ use research::{
 pub(super) use tool_calls::decode_provider_tool_name;
 use tool_calls::render_tool_call_row;
 #[cfg(test)]
-pub(super) use tool_calls::{tool_file_card_details, tool_name_display, tool_result_details_text};
+pub(super) use tool_calls::{
+    shell_result_text, tool_file_card_details, tool_name_display, tool_result_details_text,
+};
 
 pub(super) const MAX_HOOK_TOOL_RESULT_CHARS: usize = 1_200;
 pub(super) const MAX_FETCH_PREVIEW_CHARS: usize = 1_200;

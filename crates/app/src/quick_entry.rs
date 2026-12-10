@@ -22,7 +22,7 @@ use crate::{
     composer_pill::{Composer, ComposerEvent, ComposerStatus},
     dictation::Dictation,
     runtime_data::{PendingAttachment, RuntimeHostData},
-    seat_view::{SeatViewTarget, read_attachment},
+    seat_view::{SeatViewTarget, attachment_prompt_options, read_attachments},
     shell::RuntimeHostGlobal,
     theme::{ActiveHullTheme as _, COMPOSER_RADIUS, LABEL_SIZE, META_SIZE, spacing},
 };
@@ -323,7 +323,7 @@ impl QuickEntry {
     fn read_files(
         &mut self,
         paths: Vec<PathBuf>,
-        mut results: Vec<Result<PendingAttachment, crate::seat_view::AttachmentError>>,
+        results: Vec<Result<PendingAttachment, crate::seat_view::AttachmentError>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -333,15 +333,7 @@ impl QuickEntry {
         let background = cx.background_executor().clone();
         let window_handle = window.window_handle();
         self.reading = Some(cx.spawn(async move |entry, cx| {
-            let read = background
-                .spawn(async move {
-                    paths
-                        .iter()
-                        .map(|path| read_attachment(path))
-                        .collect::<Vec<_>>()
-                })
-                .await;
-            results.extend(read);
+            let results = read_attachments(background, paths, results).await;
             cx.update_window(window_handle, |_, _, cx| {
                 entry
                     .update(cx, |entry, cx| {
@@ -372,12 +364,7 @@ impl QuickEntry {
         match event {
             ComposerEvent::Send => self.send(cx),
             ComposerEvent::AttachFile if self.reading.is_none() => {
-                let paths = cx.prompt_for_paths(PathPromptOptions {
-                    files: true,
-                    directories: false,
-                    multiple: true,
-                    prompt: Some("Files up to 5 MiB.".into()),
-                });
+                let paths = cx.prompt_for_paths(attachment_prompt_options());
                 let window_handle = window.window_handle();
                 cx.spawn(async move |entry, cx| {
                     // A cancelled or failed picker leaves the draft as it was.

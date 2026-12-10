@@ -64,11 +64,11 @@ pub(super) enum FileContent {
 }
 
 pub(super) struct PdfPages {
-    bytes: Arc<[u8]>,
+    document: Arc<pdf::PdfDocument>,
     /// The 1-based page shown, or being rendered to replace `image`.
     page: usize,
-    count: usize,
-    image: Arc<RenderImage>,
+    /// The drawn page, or `None` when that page failed to render.
+    image: Option<Arc<RenderImage>>,
 }
 
 pub(super) struct FileViewer {
@@ -138,21 +138,21 @@ impl SeatView {
         self.focus_file_preview(window, cx);
         self.file_viewer_task = Some(cx.spawn_in(window, async move |this, cx| {
             let result = data.read_user_confirmed_file(path.clone()).await;
-            let pdf = match &result {
+            // A PDF is parsed once here; an unreadable one fails the whole file.
+            let (result, pdf) = match result {
                 Ok(bytes) if is_pdf(&path) => {
-                    let bytes: Arc<[u8]> = bytes.as_slice().into();
-                    let render = bytes.clone();
-                    let page = cx
-                        .background_spawn(async move { pdf::render_page(&render, 1) })
-                        .await;
-                    Some(page.map(|page| PdfPages {
-                        bytes,
-                        page: 1,
-                        count: page.count,
-                        image: page.image,
-                    }))
+                    let pages = cx.background_spawn(async move {
+                        let document = pdf::PdfDocument::open(&bytes)?;
+                        let image = document.render(1);
+                        Some(PdfPages {
+                            document: Arc::new(document),
+                            page: 1,
+                            image,
+                        })
+                    });
+                    (None, Some(pages.await))
                 }
-                _ => None,
+                result => (Some(result), None),
             };
             // The seat or window may close before the read finishes.
             this.update_in(cx, |this, window, cx| {
@@ -163,7 +163,7 @@ impl SeatView {
                 {
                     let content = match (result, pdf) {
                         (_, Some(Some(pages))) => FileContent::Pdf(pages),
-                        (Ok(bytes), None) => file_content(&path, bytes, window, cx),
+                        (Some(Ok(bytes)), _) => file_content(&path, bytes, window, cx),
                         _ => FileContent::Error(Arc::new(())),
                     };
                     if let Some(viewer) = &mut this.file_viewer {
@@ -221,6 +221,7 @@ impl SeatView {
     }
 
     /// Moves the open PDF `step` pages, keeping the current page drawn until the next one renders.
+    /// A `step` of 0 renders the current page again after it failed.
     fn turn_pdf_page(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(FileViewer {
             path,
@@ -232,33 +233,34 @@ impl SeatView {
         let Some(page) = pages
             .page
             .checked_add_signed(step)
-            .filter(|page| (1..=pages.count).contains(page))
+            .filter(|page| (1..=pages.document.page_count()).contains(page))
         else {
             return;
         };
         pages.page = page;
-        let (path, bytes) = (path.clone(), pages.bytes.clone());
+        let (path, document) = (path.clone(), pages.document.clone());
         let target = self.target;
         self.file_viewer_task = Some(cx.spawn_in(window, async move |this, cx| {
-            let render = bytes.clone();
-            let rendered = cx
-                .background_spawn(async move { pdf::render_page(&render, page) })
+            let render = document.clone();
+            let image = cx
+                .background_spawn(async move { render.render(page) })
                 .await;
-            // The seat or window may close before the page renders.
+            // The seat or window may close, or the viewer move on, before the page renders.
             this.update(cx, |this, cx| {
-                let Some(viewer) = this.file_viewer.as_mut().filter(|viewer| {
-                    this.target == target
-                        && viewer.path == path
-                        && matches!(&viewer.content, FileContent::Pdf(pages)
-                            if Arc::ptr_eq(&pages.bytes, &bytes) && pages.page == page)
-                }) else {
+                if this.target != target {
                     return;
-                };
-                match (&mut viewer.content, rendered) {
-                    (FileContent::Pdf(pages), Some(rendered)) => pages.image = rendered.image,
-                    (content, _) => *content = FileContent::Error(Arc::new(())),
                 }
-                cx.notify();
+                if let Some(FileViewer {
+                    path: live,
+                    content: FileContent::Pdf(pages),
+                }) = &mut this.file_viewer
+                    && *live == path
+                    && Arc::ptr_eq(&pages.document, &document)
+                    && pages.page == page
+                {
+                    pages.image = image;
+                    cx.notify();
+                }
             })
             .ok();
         }));
@@ -267,7 +269,7 @@ impl SeatView {
 
     fn render_pdf_pager(&self, pages: &PdfPages, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.hull_theme();
-        let position = format!("Page {} of {}", pages.page, pages.count);
+        let position = format!("Page {} of {}", pages.page, pages.document.page_count());
         let target = self.target;
         let path = self.file_viewer.as_ref().map(|viewer| viewer.path.clone());
         let page_button =
@@ -282,9 +284,7 @@ impl SeatView {
                 .tooltip(label)
                 .disabled(!enabled)
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    if this.active && this.target == target {
-                        this.turn_pdf_page(step, window, cx);
-                    }
+                    this.turn_pdf_page(step, window, cx);
                 }))
             };
         div()
@@ -323,7 +323,7 @@ impl SeatView {
                         "next-pdf-page",
                         "Next page",
                         IconName::ChevronRight,
-                        pages.page < pages.count,
+                        pages.page < pages.document.page_count(),
                         1,
                     )),
             )
@@ -648,6 +648,7 @@ impl SeatView {
                 .into_any_element(),
             FileContent::Error(failure) | FileContent::ResolutionError(failure) => {
                 file_viewer_error(
+                    "Couldn’t open this file.",
                     crate::components::action_button(
                         if matches!(viewer.content, FileContent::ResolutionError(_)) {
                             "retry-file-resolution"
@@ -820,8 +821,20 @@ impl SeatView {
                     )
                     .into_any_element()
             }
-            FileContent::Pdf(pages) => {
-                let size = pages.image.size(0);
+            FileContent::Pdf(PdfPages { image: None, .. }) => file_viewer_error(
+                "Couldn’t show this page.",
+                crate::components::action_button(
+                    "retry-pdf-page",
+                    crate::components::ActionVariant::Default,
+                    crate::components::ActionSize::Default,
+                )
+                .on_click(cx.listener(|this, _, window, cx| this.turn_pdf_page(0, window, cx))),
+                theme,
+            ),
+            FileContent::Pdf(PdfPages {
+                image: Some(image), ..
+            }) => {
+                let size = image.size(0);
                 // `img` takes its pixel height when only the width is relative, so the wrapper
                 // holds the page's shape and the image fills it.
                 #[expect(
@@ -836,7 +849,7 @@ impl SeatView {
                     .aspect_ratio(ratio)
                     .border_1()
                     .border_color(theme.border)
-                    .child(img(pages.image.clone()).size_full())
+                    .child(img(image.clone()).size_full())
                     .into_any_element()
             }
             FileContent::Source(editor) => Editor::new(editor)
@@ -893,8 +906,11 @@ impl SeatView {
     }
 }
 
-fn file_viewer_error(retry: Button, theme: crate::theme::Theme) -> gpui::AnyElement {
-    let message = "Couldn’t open this file.";
+fn file_viewer_error(
+    message: &'static str,
+    retry: Button,
+    theme: crate::theme::Theme,
+) -> gpui::AnyElement {
     div()
         .my_auto()
         .flex_shrink_0()

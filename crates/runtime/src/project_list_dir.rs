@@ -90,14 +90,21 @@ pub(crate) async fn targeted(
             );
         }
     };
-    let Ok(base) = context
-        .resolve_working_folder(target, roster.project.root)
-        .await
-    else {
-        return crate::tools::tool_error(
-            "project_unavailable",
-            "The target project is unavailable.",
-        );
+    let absolute = call
+        .arguments()
+        .get("path")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|path| std::path::Path::new(path).is_absolute());
+    let base = if absolute {
+        roster.project.root
+    } else {
+        match context
+            .resolve_working_folder(target, roster.project.root)
+            .await
+        {
+            Ok(base) => base,
+            Err(outcome) => return outcome,
+        }
     };
     list_dir(base, call, cancellation).await
 }

@@ -241,21 +241,32 @@ fn mcp_server_rows_keep_the_acronym_and_name_the_action() {
 
 #[test]
 fn shell_results_show_the_command_output_with_real_line_breaks() {
-    let show = |envelope: serde_json::Value| {
+    let show = |tool: &str, envelope: serde_json::Value| {
+        let call =
+            hull_core::ToolCall::new(ToolCallId::new(), tool, serde_json::json!({})).unwrap();
         let result = ToolResult::new(
-            ToolCallId::new(),
+            call.id(),
             ToolOutcome::Success {
                 content: vec![ContentBlock::Text {
                     text: envelope.to_string(),
                 }],
             },
         );
-        tool_result_details_text(Some(&result))
+        shell_result_text(&call, Some(&result))
     };
     let envelope = |code, output| serde_json::json!({"task_id": "t", "status": "completed", "exit_code": code, "output": output});
     assert_eq!(
-        show(envelope(0, "---\nname: demo\ndescription: \"quoted\"\n")),
-        "---\nname: demo\ndescription: \"quoted\"\n"
+        show("shell", envelope(0, "---\nname: demo\n")).as_deref(),
+        Some("---\nname: demo\n")
     );
-    assert_eq!(show(envelope(2, "boom\n")), "Exit code 2\nboom\n");
+    assert_eq!(
+        show("shell", envelope(2, "boom\n")).as_deref(),
+        Some("Exit code 2\nboom\n")
+    );
+    let cut = serde_json::json!({"task_id": "t", "status": "timed_out", "exit_code": null, "detail": "Timed out after 30s", "output": "partial", "has_more": true});
+    assert_eq!(
+        show("shell", cut.clone()).as_deref(),
+        Some("Status timed_out\nTimed out after 30s\npartial\nMore output not shown.")
+    );
+    assert_eq!(show("other_tool", cut), None);
 }

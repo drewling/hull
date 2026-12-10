@@ -1,4 +1,6 @@
-use crate::{OpenHostRuntimeError, RootHealth, Runtime, ShutdownMode};
+use crate::{
+    OpenHostRuntimeError, RootHealth, Runtime, RuntimeError, RuntimeStoreErrorKind, ShutdownMode,
+};
 use hull_core::ProjectId;
 use std::{
     collections::HashMap,
@@ -23,6 +25,8 @@ pub enum ProjectRootRecoveryOutcome {
     CouldNotFinishRecovery,
     /// The chosen folder cannot become this project's folder.
     FolderRejected,
+    /// Another project already uses the chosen folder.
+    FolderInUse,
 }
 
 impl ProjectRecoveryIssue {
@@ -236,7 +240,15 @@ impl ProjectRuntimeContexts {
             .await
         {
             tracing::warn!(%project, %error, "could not locate the project folder");
-            return ProjectRootRecoveryOutcome::FolderRejected;
+            return match error {
+                RuntimeError::InvalidProjectRoot => ProjectRootRecoveryOutcome::FolderRejected,
+                RuntimeError::Store(failure)
+                    if failure.direct_kind() == RuntimeStoreErrorKind::ProjectRootInUse =>
+                {
+                    ProjectRootRecoveryOutcome::FolderInUse
+                }
+                _ => ProjectRootRecoveryOutcome::CouldNotCheck,
+            };
         }
         self.retry_project_root_recovery(project).await
     }
@@ -380,7 +392,7 @@ mod tests {
             contexts
                 .locate_project_root(project, other_root.clone())
                 .await,
-            ProjectRootRecoveryOutcome::FolderRejected
+            ProjectRootRecoveryOutcome::FolderInUse
         ));
         assert!(matches!(
             contexts

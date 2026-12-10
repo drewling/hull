@@ -219,7 +219,7 @@ impl ToolExecutionContext {
         &self,
         project: ProjectId,
         root: PathBuf,
-    ) -> Result<PathBuf, ToolFailure> {
+    ) -> Result<PathBuf, ToolOutcome> {
         if self.run.project() != Some(project) {
             return Ok(root);
         }
@@ -227,13 +227,27 @@ impl ToolExecutionContext {
             .runtime
             .resolved_seat_working_directory(project, self.run.owner, Some(root.as_path()))
             .await
-            .map_err(|_| ToolFailure)?;
+            .map_err(|_| {
+                tool_error(
+                    "working_folder_unavailable",
+                    "Your working folder or the project folder is missing. Use absolute paths, or call project.set_working_directory with null to return to the project root.",
+                )
+            })?;
         Ok(folder.unwrap_or(root))
     }
 
-    async fn file_working_folder(&self, project: ProjectId) -> Result<PathBuf, ToolFailure> {
+    /// The base for a file tool call. Absolute paths need no working folder, so they keep working
+    /// when it is gone.
+    async fn file_working_folder(
+        &self,
+        project: ProjectId,
+        call: &ToolCall,
+    ) -> Result<Result<PathBuf, ToolOutcome>, ToolFailure> {
         let root = self.project_root.clone().ok_or(ToolFailure)?;
-        self.resolve_working_folder(project, root).await
+        if call_paths_are_absolute(call) {
+            return Ok(Ok(root));
+        }
+        Ok(self.resolve_working_folder(project, root).await)
     }
 
     pub(crate) fn decision_source(&self, call: hull_core::ToolCallId) -> hull_core::DecisionSource {
@@ -676,6 +690,21 @@ impl RuntimeTool for UpdateInstructionsTool {
     }
 }
 
+/// True when every path the call names is absolute, so no working folder is needed.
+fn call_paths_are_absolute(call: &ToolCall) -> bool {
+    let arguments = call.arguments();
+    if call.name() == "project.apply_patch" {
+        return arguments
+            .get("patch")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(crate::project_apply_patch::patch_targets_are_absolute);
+    }
+    arguments
+        .get("path")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|path| Path::new(path).is_absolute())
+}
+
 struct ShellTool {
     project: Option<ProjectId>,
     schema: ToolSchema,
@@ -718,7 +747,10 @@ impl RuntimeTool for ShellTool {
             let working_root = if matches!(action, None | Some("run" | "start")) {
                 match (self.project, root) {
                     (Some(project), Some(root)) => {
-                        Some(context.resolve_working_folder(project, root).await?)
+                        match context.resolve_working_folder(project, root).await {
+                            Ok(folder) => Some(folder),
+                            Err(outcome) => return Ok(outcome),
+                        }
                     }
                     (_, root) => root,
                 }
@@ -855,7 +887,10 @@ impl RuntimeTool for FileReadTool {
         cancellation: CancellationToken,
     ) -> ToolFuture<'_> {
         Box::pin(async move {
-            let root = context.file_working_folder(self.project).await?;
+            let root = match context.file_working_folder(self.project, &call).await? {
+                Ok(root) => root,
+                Err(outcome) => return Ok(outcome),
+            };
             Ok(context
                 .runtime
                 .project_file_read(
@@ -914,7 +949,10 @@ impl RuntimeTool for FileEditTool {
         cancellation: CancellationToken,
     ) -> ToolFuture<'_> {
         Box::pin(async move {
-            let root = context.file_working_folder(self.project).await?;
+            let root = match context.file_working_folder(self.project, &call).await? {
+                Ok(root) => root,
+                Err(outcome) => return Ok(outcome),
+            };
             Ok(crate::project_edit::edit(
                 &context.runtime,
                 (self.project, call.arguments().get("project_id").is_some()),
@@ -962,7 +1000,10 @@ impl RuntimeTool for FileClaimTool {
         cancellation: CancellationToken,
     ) -> ToolFuture<'_> {
         Box::pin(async move {
-            let root = context.file_working_folder(self.project).await?;
+            let root = match context.file_working_folder(self.project, &call).await? {
+                Ok(root) => root,
+                Err(outcome) => return Ok(outcome),
+            };
             let path = call.arguments()["path"]
                 .as_str()
                 .unwrap_or_default()
@@ -1041,7 +1082,10 @@ impl RuntimeTool for PatchTool {
         cancellation: CancellationToken,
     ) -> ToolFuture<'_> {
         Box::pin(async move {
-            let root = context.file_working_folder(self.project).await?;
+            let root = match context.file_working_folder(self.project, &call).await? {
+                Ok(root) => root,
+                Err(outcome) => return Ok(outcome),
+            };
             if !root.is_dir() {
                 return Ok(invalid_tool_arguments());
             }
@@ -1103,7 +1147,10 @@ impl RuntimeTool for FileWriteTool {
         cancellation: CancellationToken,
     ) -> ToolFuture<'_> {
         Box::pin(async move {
-            let root = context.file_working_folder(self.project).await?;
+            let root = match context.file_working_folder(self.project, &call).await? {
+                Ok(root) => root,
+                Err(outcome) => return Ok(outcome),
+            };
             Ok(context
                 .runtime
                 .project_file_write(self.project, root, &context.run, &call, cancellation)
@@ -1166,9 +1213,15 @@ impl RuntimeTool for SearchTool {
                 .bound_project_root(self.project)
                 .await
                 .map_err(|_| ToolFailure)?;
-            let root = context
-                .resolve_working_folder(self.project, root.path().to_path_buf())
-                .await?;
+            let root = root.path().to_path_buf();
+            let root = if call_paths_are_absolute(&call) {
+                root
+            } else {
+                match context.resolve_working_folder(self.project, root).await {
+                    Ok(root) => root,
+                    Err(outcome) => return Ok(outcome),
+                }
+            };
             let target = call
                 .arguments()
                 .get("project_id")

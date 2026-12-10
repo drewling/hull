@@ -826,11 +826,33 @@ fn key_bytes(keystroke: &Keystroke, mode: &TermMode) -> Option<Cow<'static, [u8]
             _ => None,
         };
     }
-    let text = keystroke.key_char.as_deref()?;
-    let mut bytes = Vec::new();
+    // Option is Meta: ESC plus the unmodified key, not the composed character (Option-B is `ESC b`, not `ESC ∫`).
     if modifiers.alt {
-        bytes.push(0x1b);
+        let key = match keystroke.key.as_str() {
+            "space" => " ",
+            key if key.chars().count() == 1 => key,
+            _ => return None,
+        };
+        return Some(Cow::Owned([b"\x1b", key.as_bytes()].concat()));
     }
-    bytes.extend_from_slice(text.as_bytes());
-    Some(Cow::Owned(bytes))
+    let text = keystroke.key_char.as_deref()?;
+    Some(Cow::Owned(text.as_bytes().to_vec()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn option_letter_sends_escape_and_the_plain_key() {
+        let option_b = Keystroke {
+            key: "b".into(),
+            key_char: Some("∫".into()),
+            modifiers: gpui::Modifiers::alt(),
+        };
+        assert_eq!(
+            key_bytes(&option_b, &TermMode::empty()).as_deref(),
+            Some(&b"\x1bb"[..])
+        );
+    }
 }

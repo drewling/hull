@@ -1,7 +1,7 @@
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use gpui::RenderImage;
-use objc2_core_foundation::{CFData, CGPoint, CGRect, CGSize};
+use objc2_core_foundation::{CFData, CFRetained, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{
     CGBitmapContextCreate, CGColorSpace, CGContext, CGDataProvider, CGImageAlphaInfo,
     CGImageByteOrderInfo, CGPDFBox, CGPDFDocument, CGPDFPage,
@@ -12,22 +12,44 @@ const RENDER_SCALE: f64 = 2.0;
 /// Longest rendered side in pixels, so a poster-sized page stays a few megabytes.
 const MAX_RENDER_SIDE: f64 = 4096.0;
 
-pub(super) struct RenderedPage {
-    pub(super) count: usize,
-    pub(super) image: Arc<RenderImage>,
+/// An unlocked PDF, parsed once when the viewer opens it.
+pub(super) struct PdfDocument {
+    document: Mutex<Document>,
+    count: usize,
 }
 
-/// Renders the 1-based `page` of `bytes` with CoreGraphics, or `None` when the bytes are not a
-/// readable PDF (damaged, locked or without that page).
-pub(super) fn render_page(bytes: &[u8], page: usize) -> Option<RenderedPage> {
-    let data = CFData::from_bytes(bytes);
-    let provider = CGDataProvider::with_cf_data(Some(&data))?;
-    let document = CGPDFDocument::with_provider(Some(&provider))?;
-    if !CGPDFDocument::is_unlocked(Some(&document)) {
-        return None;
+struct Document(CFRetained<CGPDFDocument>);
+
+// SAFETY: a CGPDFDocument is a reference-counted CoreFoundation object with no thread affinity,
+// and the Mutex lets only one thread parse or draw it at a time.
+unsafe impl Send for Document {}
+
+impl PdfDocument {
+    /// Parses `bytes`, or `None` when they are not a readable PDF (damaged, locked or empty).
+    pub(super) fn open(bytes: &[u8]) -> Option<Self> {
+        let data = CFData::from_bytes(bytes);
+        let provider = CGDataProvider::with_cf_data(Some(&data))?;
+        let document = CGPDFDocument::with_provider(Some(&provider))?;
+        let count = CGPDFDocument::number_of_pages(Some(&document));
+        (CGPDFDocument::is_unlocked(Some(&document)) && count > 0).then(|| Self {
+            document: Mutex::new(Document(document)),
+            count,
+        })
     }
-    let count = CGPDFDocument::number_of_pages(Some(&document));
-    let pdf_page = CGPDFDocument::page(Some(&document), page)?;
+
+    pub(super) fn page_count(&self) -> usize {
+        self.count
+    }
+
+    /// Renders the 1-based `page`, or `None` when CoreGraphics cannot draw it.
+    pub(super) fn render(&self, page: usize) -> Option<Arc<RenderImage>> {
+        let document = self.document.lock().ok()?;
+        render_page(&document.0, page)
+    }
+}
+
+fn render_page(document: &CGPDFDocument, page: usize) -> Option<Arc<RenderImage>> {
+    let pdf_page = CGPDFDocument::page(Some(document), page)?;
     let bounds = CGPDFPage::box_rect(Some(&pdf_page), CGPDFBox::CropBox);
     let (width, height) = if CGPDFPage::rotation_angle(Some(&pdf_page)) % 180 == 0 {
         (bounds.size.width, bounds.size.height)
@@ -86,8 +108,5 @@ pub(super) fn render_page(bytes: &[u8], page: usize) -> Option<RenderedPage> {
         u32::try_from(pixel_height).ok()?,
         pixels,
     )?;
-    Some(RenderedPage {
-        count,
-        image: Arc::new(RenderImage::new(vec![image::Frame::new(buffer)])),
-    })
+    Some(Arc::new(RenderImage::new(vec![image::Frame::new(buffer)])))
 }

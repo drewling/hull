@@ -29,6 +29,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 ### Fixed
 
 - Chats with Claude models no longer fail with HTTP 400 when a tool has no description.
+- A failed model request shows the provider's own error message. When you hit a rate limit, Hull says when you can try again instead of asking you to check your connection.
 - About Hull in the update notice opens the About window.
 
 ## v0.1.0-alpha.13 (2026-12-09)

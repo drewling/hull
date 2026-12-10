@@ -230,7 +230,8 @@ fn render_tool_call_card(
         .py(px(crate::theme::spacing::XS))
         .child(button);
     if disclosure.is_some() {
-        let mut details = tool_result_details_text(result);
+        let mut details =
+            shell_result_text(call, result).unwrap_or_else(|| tool_result_details_text(result));
         if message_success
             && let Some(text) = call
                 .arguments()
@@ -370,7 +371,7 @@ pub(in crate::transcript) fn tool_result_details_text(result: Option<&ToolResult
                     if parts.is_empty() {
                         "Completed without output".to_owned()
                     } else {
-                        shell_output_text(parts.join("\n"))
+                        parts.join("\n")
                     }
                 }
             }
@@ -389,26 +390,43 @@ pub(in crate::transcript) fn tool_result_details_text(result: Option<&ToolResult
 }
 
 /// A shell result reaches the model as a JSON envelope; show the command's own output, with the
-/// exit status first when it did not complete cleanly.
-fn shell_output_text(text: String) -> String {
-    let Ok(serde_json::Value::Object(envelope)) = serde_json::from_str(text.trim()) else {
-        return text;
+/// status line first when it did not finish cleanly and a note when output was cut.
+pub(in crate::transcript) fn shell_result_text(
+    call: &hull_core::ToolCall,
+    result: Option<&ToolResult>,
+) -> Option<String> {
+    let hull_core::ToolOutcome::Success { content } = result?.outcome() else {
+        return None;
     };
-    let (Some(output), Some(status), true) = (
-        envelope.get("output").and_then(serde_json::Value::as_str),
-        envelope.get("status").and_then(serde_json::Value::as_str),
-        envelope.contains_key("task_id"),
-    ) else {
-        return text;
+    let mut parts = Vec::new();
+    append_content(&mut parts, content);
+    let serde_json::Value::Object(envelope) = serde_json::from_str(parts.join("\n").trim()).ok()?
+    else {
+        return None;
     };
+    if call.name() != "shell" {
+        return None;
+    }
+    let output = envelope.get("output")?.as_str()?;
+    let status = envelope.get("status")?.as_str()?;
+    let flag = |key| envelope.get(key).and_then(serde_json::Value::as_bool) == Some(true);
+    let mut lines = Vec::new();
     match envelope
         .get("exit_code")
         .and_then(serde_json::Value::as_i64)
     {
-        Some(0) if status == "completed" => output.to_owned(),
-        Some(code) => format!("Exit code {code}\n{output}"),
-        None => format!("Status {status}\n{output}"),
+        Some(0) if status == "completed" => {}
+        Some(code) => lines.push(format!("Exit code {code}")),
+        None => lines.push(format!("Status {status}")),
     }
+    if let Some(detail) = envelope.get("detail").and_then(serde_json::Value::as_str) {
+        lines.push(detail.to_owned());
+    }
+    lines.push(output.to_owned());
+    if flag("has_more") || flag("gap") {
+        lines.push("More output not shown.".to_owned());
+    }
+    Some(clean_tool_output(&lines.join("\n")))
 }
 
 fn clean_tool_output(text: &str) -> String {

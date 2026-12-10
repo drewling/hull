@@ -86,3 +86,71 @@ async fn file_tools_and_shell_share_the_seat_working_folder() {
     assert!(!root.join("note.txt").exists());
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
+
+/// Absolute paths need no working folder, so they keep working after it is deleted.
+#[tokio::test]
+async fn absolute_paths_work_after_the_working_folder_is_deleted() {
+    let scratch = canonical_tempfile::tempdir().unwrap();
+    let root = scratch.path().join("project");
+    let user_data = scratch.path().join("user-data");
+    fs::create_dir_all(root.join("sub")).unwrap();
+    fs::create_dir(&user_data).unwrap();
+    let target = root.join("abs.txt");
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_calls_turn(&[(
+            "cd",
+            "project.set_working_directory",
+            serde_json::json!({"path":"sub"}),
+        )]),
+        tool_calls_turn(&[(
+            "shell",
+            "shell",
+            serde_json::json!({"command":"cd .. && rm -rf sub"}),
+        )]),
+        tool_calls_turn(&[(
+            "write",
+            "project.write_file",
+            serde_json::json!({"path":target,"content":"still here","expected_hash":null}),
+        )]),
+        text_turn("done"),
+    ]));
+    let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
+    let runtime = test_runtime_with_hooks_and_tools(
+        scratch.path(),
+        &root,
+        &user_data,
+        provider,
+        vec![
+            ToolRegistration::project_set_working_directory(project),
+            ToolRegistration::project_file_write(project, &root),
+            ToolRegistration::project_shell(project),
+        ],
+    )
+    .await;
+    runtime
+        .create_project(project, "fixture".into(), root.clone())
+        .await
+        .unwrap();
+    create_test_seat(&runtime, project, seat).await;
+    runtime
+        .create_task(project, task, "generate".into(), seat)
+        .await
+        .unwrap();
+    generate_command(
+        &runtime,
+        CommandId::new(),
+        RunId::new(),
+        task,
+        Scope::of_project(project),
+        seat,
+        MessageId::new(),
+        "write by absolute path",
+        Some(64),
+    )
+    .await
+    .unwrap();
+
+    assert!(!root.join("sub").exists());
+    assert_eq!(fs::read_to_string(target).unwrap(), "still here");
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}

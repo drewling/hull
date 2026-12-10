@@ -53,6 +53,7 @@ pub enum RuntimeStoreErrorKind {
     InvalidContinuationCursor,
     RevisionConflict,
     ProjectArchived,
+    ProjectRootInUse,
     InvalidTransition,
     LimitExceeded,
     WorkNotAuthorized,
@@ -105,6 +106,9 @@ impl RuntimeStoreFailure {
             }
             StoreError::Project(hull_store::ProjectErrorKind::Archived) => {
                 RuntimeStoreErrorKind::ProjectArchived
+            }
+            StoreError::Project(hull_store::ProjectErrorKind::RootInUse) => {
+                RuntimeStoreErrorKind::ProjectRootInUse
             }
             StoreError::Run(hull_store::RunErrorKind::InvalidTransition) => {
                 RuntimeStoreErrorKind::InvalidTransition

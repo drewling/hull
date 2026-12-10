@@ -102,19 +102,16 @@ fn request_input(
                         return Err(ProviderError::UnsupportedFile);
                     }
                     let bytes = request.file(artifact)?;
-                    let media_type = if bytes.starts_with(b"%PDF-") {
-                        "application/pdf"
+                    let part = if bytes.starts_with(b"%PDF-") {
+                        let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+                        json!({"type": "input_file", "filename": name, "file_data": format!("data:application/pdf;base64,{data}")})
+                    } else if let Some(text) = ProviderRequest::file_text(bytes, name) {
+                        json!({"type": "input_text", "text": text})
                     } else {
-                        artifact
-                            .media_type
-                            .as_deref()
-                            .unwrap_or("application/octet-stream")
+                        let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+                        json!({"type": "input_file", "filename": name, "file_data": format!("data:application/octet-stream;base64,{data}")})
                     };
-                    let data = base64::engine::general_purpose::STANDARD.encode(bytes);
-                    input.push(json!({
-                        "role": "user",
-                        "content": [{"type": "input_file", "filename": name, "file_data": format!("data:{media_type};base64,{data}")}],
-                    }));
+                    input.push(json!({"role": "user", "content": [part]}));
                 }
                 ContentBlock::ToolCall(call) => {
                     if message.role() != Role::Assistant {

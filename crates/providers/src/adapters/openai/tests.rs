@@ -388,19 +388,25 @@ fn user_file_keeps_name_and_bytes_in_responses_input() {
 }
 
 #[test]
-fn user_files_declare_their_real_media_type_in_responses_input() {
-    for (bytes, stored, sent) in [
-        (&b"plain notes"[..], "text/plain", "text/plain"),
+fn text_and_pdf_files_reach_responses_input_as_text_and_pdf() {
+    for (bytes, expected) in [
+        (
+            &b"plain notes"[..],
+            ("input_text", "text", "Attached file file:\nplain notes"),
+        ),
         (
             &b"%PDF-bytes"[..],
-            "application/octet-stream",
-            "application/pdf",
+            (
+                "input_file",
+                "file_data",
+                "data:application/pdf;base64,JVBERi1ieXRlcw==",
+            ),
         ),
     ] {
         let artifact = hull_core::ArtifactRef {
             path: hull_core::ProjectRelativePath::new("attachments/test").unwrap(),
             content_hash: ContentHash::sha256(bytes),
-            media_type: Some(stored.into()),
+            media_type: Some("application/octet-stream".into()),
         };
         let message = Message::new(
             MessageId::new(),
@@ -413,10 +419,9 @@ fn user_files_declare_their_real_media_type_in_responses_input() {
         let request = request("http://127.0.0.1:1".into(), "openai", vec![message])
             .with_images(vec![(artifact, bytes.to_vec())]);
         let body = super::request_body(&request, false).unwrap();
-        let data = body["input"][0]["content"][0]["file_data"]
-            .as_str()
-            .unwrap();
-        assert!(data.starts_with(&format!("data:{sent};base64,")));
+        let part = &body["input"][0]["content"][0];
+        assert_eq!(part["type"], expected.0);
+        assert_eq!(part[expected.1], expected.2);
     }
 }
 
