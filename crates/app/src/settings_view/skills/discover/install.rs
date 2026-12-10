@@ -580,7 +580,9 @@ fn install_state_message(state: &CandidateInstallState) -> String {
     }
 }
 
-fn install_issue_message(issue: GitHubSkillInstallIssue) -> &'static str {
+pub(in crate::settings_view::skills) fn install_issue_message(
+    issue: GitHubSkillInstallIssue,
+) -> &'static str {
     match issue {
         GitHubSkillInstallIssue::SourceNotAdded => {
             "This repository is no longer registered. Refresh Discover before adding."

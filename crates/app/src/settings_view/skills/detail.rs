@@ -2,13 +2,16 @@ use super::render::{render_skill_toggle, skill_enabled_unavailable};
 use super::*;
 use crate::components::{ActionSize, ActionVariant, action_button};
 use crate::theme::ActiveHullTheme as _;
-use crate::theme::{BODY_SIZE, META_SIZE, spacing};
+use crate::theme::{BODY_SIZE, DETAIL_LABEL_WIDTH, META_SIZE, spacing};
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
 use gpui_component::{Disableable, h_flex, tooltip::Tooltip};
 use gpui_kit::TestSupportExt as _;
+use hull_runtime::skills::discovery::{
+    GitHubSkillFileChange, GitHubSkillFileChangeKind, GitHubSkillInstallation,
+};
 
 impl SkillsView {
     pub(super) fn render_detail(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -29,6 +32,9 @@ impl SkillsView {
                         && detail.mode == mode
                 })
         };
+        let actions = self
+            .render_detail_actions(reveal_enabled, still_displayed.clone(), cx)
+            .into_any_element();
         div()
             .w_full()
             .flex()
@@ -40,8 +46,7 @@ impl SkillsView {
                     .text_size(px(BODY_SIZE))
                     .child(detail.description.clone()),
             )
-            .child(self.render_detail_metadata(detail, cx))
-            .child(self.render_detail_actions(reveal_enabled, still_displayed.clone(), cx))
+            .child(self.render_detail_metadata(detail, actions, cx))
             .when(detail.mode == SkillDetailMode::Expanded, |page| {
                 page.child(
                     crate::components::outlined_surface(div(), theme)
@@ -98,6 +103,7 @@ impl SkillsView {
     fn render_detail_metadata(
         &self,
         detail: &SkillDetail,
+        actions: impl IntoElement,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let theme = cx.hull_theme();
@@ -127,19 +133,301 @@ impl SkillsView {
                     }),
                 ),
             )
+            .child(detail_row(
+                "Status",
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(spacing::XXS))
+                    .child(
+                        div()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(skill_status_text(status)),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(META_SIZE))
+                            .text_color(theme.text_muted)
+                            .child(skill_status_explanation(status)),
+                    ),
+                theme,
+            ))
+            .child(detail_row(
+                "Source",
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(spacing::SM))
+                    .child(self.render_detail_source(detail))
+                    .child(actions),
+                theme,
+            ))
+            .children(
+                definition
+                    .and_then(|item| item.github.as_ref())
+                    .map(|github| self.render_detail_github(detail, github, cx)),
+            )
+    }
+
+    fn render_detail_github(
+        &self,
+        detail: &SkillDetail,
+        github: &GitHubSkillInstallation,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let theme = cx.hull_theme();
+        let installed = github
+            .installed_at
+            .to_zoned(jiff::tz::TimeZone::system())
+            .strftime("%-d %b")
+            .to_string();
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(spacing::SM))
+            .child(detail_row(
+                "GitHub",
+                div().min_w_0().truncate().child(format!(
+                    "{}/{} · {}",
+                    discover::safe_text(&github.repository.owner),
+                    discover::safe_text(&github.repository.repo),
+                    discover::safe_text(&github.skill_path),
+                )),
+                theme,
+            ))
+            .child(detail_row(
+                "Revision",
+                format!(
+                    "{} · installed {installed}",
+                    render::short_commit(&github.commit_sha)
+                ),
+                theme,
+            ))
+            .child(detail_row(
+                "Updates",
+                self.render_detail_updates(detail.identity.clone(), &github.commit_sha, cx),
+                theme,
+            ))
+    }
+
+    fn render_detail_updates(
+        &self,
+        identity: SkillDefinitionIdentity,
+        installed_commit: &str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = cx.hull_theme();
+        let installed = render::short_commit(installed_commit);
+        let state = self.updates.get(&identity).cloned();
+        let check = |label: &'static str, disabled: bool, cx: &mut Context<Self>| {
+            let identity = identity.clone();
+            action_button(
+                "check-skill-update",
+                ActionVariant::Default,
+                ActionSize::Default,
+            )
+            .label(label)
+            .disabled(disabled)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.check_for_update(identity.clone(), cx);
+            }))
+        };
+        let (title, message, actions) = match state {
+            None | Some(SkillUpdateState::Checking) => (
+                div().child("Checking for updates…"),
+                None,
+                check("Check for updates", true, cx).into_any_element(),
+            ),
+            Some(SkillUpdateState::UpToDate) => (
+                div().child("Up to date"),
+                Some(format!(
+                    "Checked just now. {installed} is the latest revision."
+                )),
+                check("Check for updates", false, cx).into_any_element(),
+            ),
+            Some(SkillUpdateState::Failed { title, reason }) => (
+                div().text_color(theme.status_error).child(title),
+                Some(format!(
+                    "{} Your installed copy is unchanged.",
+                    discover::safe_text(&reason)
+                )),
+                check("Try again", false, cx).into_any_element(),
+            ),
+            Some(SkillUpdateState::Updating(update)) => {
+                return self.render_update_available(
+                    &identity,
+                    &installed,
+                    &update,
+                    (false, true),
+                    cx,
+                );
+            }
+            Some(SkillUpdateState::Available {
+                update,
+                show_changes,
+            }) => {
+                return self.render_update_available(
+                    &identity,
+                    &installed,
+                    &update,
+                    (show_changes, false),
+                    cx,
+                );
+            }
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(spacing::XXS))
+            .child(title.font_weight(gpui::FontWeight::SEMIBOLD))
+            .children(message.map(|message| {
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(message)
+            }))
+            .child(div().pt(px(spacing::XS)).child(actions))
+            .into_any_element()
+    }
+
+    fn render_update_available(
+        &self,
+        identity: &SkillDefinitionIdentity,
+        installed: &str,
+        update: &GitHubSkillUpdate,
+        (show_changes, updating): (bool, bool),
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = cx.hull_theme();
+        let latest = render::short_commit(update.commit_sha());
+        let edited = !update.local_edits.is_empty();
+        let (title, message) = if edited {
+            (
+                "Local changes",
+                format!(
+                    "You’ve edited {} here, so Hull won’t update this skill. Your copy is unchanged. {latest} is available upstream.",
+                    edited_files(&update.local_edits)
+                ),
+            )
+        } else {
+            let count = update.changes.len();
+            (
+                "Update available",
+                format!(
+                    "{latest} is newer than {installed}. {count} {} changed.",
+                    if count == 1 { "file" } else { "files" }
+                ),
+            )
+        };
+        let toggle_identity = identity.clone();
+        let update_identity = identity.clone();
+        let compare_url = update.compare_url();
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(spacing::XXS))
             .child(
-                h_flex()
-                    .justify_between()
-                    .child("Status")
-                    .child(skill_status_text(status)),
+                div()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(title),
             )
             .child(
                 div()
                     .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
-                    .child(skill_status_explanation(status)),
+                    .child(message),
             )
-            .child(self.render_detail_source(detail))
+            .child(
+                h_flex()
+                    .pt(px(spacing::XS))
+                    .gap(px(spacing::XS))
+                    .child(
+                        action_button(
+                            "review-skill-update",
+                            ActionVariant::Default,
+                            ActionSize::Default,
+                        )
+                        .label(if show_changes {
+                            "Hide changes"
+                        } else {
+                            "Review changes"
+                        })
+                        .disabled(updating)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(SkillUpdateState::Available { show_changes, .. }) =
+                                this.updates.get_mut(&toggle_identity)
+                            {
+                                *show_changes = !*show_changes;
+                                cx.notify();
+                            }
+                        })),
+                    )
+                    .child(
+                        action_button(
+                            "update-skill",
+                            ActionVariant::Primary,
+                            ActionSize::Default,
+                        )
+                        .label(if updating { "Updating…" } else { "Update" })
+                        .disabled(edited || updating)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.update_skill(update_identity.clone(), cx);
+                        })),
+                    ),
+            )
+            .when(edited, |block| {
+                block.child(
+                    div()
+                        .pt(px(spacing::XS))
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child(
+                            "To take the update, delete this definition and add it again from Discover.",
+                        ),
+                )
+            })
+            .when(show_changes, |block| {
+                block
+                    .child(
+                        div()
+                            .pt(px(spacing::SM))
+                            .flex()
+                            .flex_col()
+                            .children(update.changes.iter().map(|change| {
+                                h_flex()
+                                    .justify_between()
+                                    .gap(px(spacing::SM))
+                                    .py(px(spacing::XS))
+                                    .border_b_1()
+                                    .border_color(theme.border)
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .truncate()
+                                            .child(discover::safe_text(&change.path)),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .text_size(px(META_SIZE))
+                                            .text_color(theme.text_muted)
+                                            .child(file_change_label(change)),
+                                    )
+                            })),
+                    )
+                    .child(
+                        div().pt(px(spacing::SM)).child(
+                            action_button(
+                                "open-skill-update-diff",
+                                ActionVariant::Default,
+                                ActionSize::Default,
+                            )
+                            .label("Open on GitHub")
+                            .on_click(move |_, _, cx| cx.open_url(&compare_url)),
+                        ),
+                    )
+            })
+            .into_any_element()
     }
 
     fn render_detail_source(&self, detail: &SkillDetail) -> impl IntoElement {
@@ -164,21 +452,15 @@ impl SkillsView {
         let (source, full_source) = detail_source_label(&detail.identity);
         let source_label = format!("{scope} · {full_source}");
         let tooltip = source_label.clone();
-        h_flex()
-            .justify_between()
-            .gap(px(spacing::SM))
-            .child("Source")
-            .child(
-                div()
-                    .id("skill-detail-source")
-                    .min_w_0()
-                    .truncate()
-                    .role(gpui::Role::Label)
-                    .aria_label(source_label)
-                    .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
-                    .child(format!("{scope} · {source}"))
-                    .test_support(),
-            )
+        div()
+            .id("skill-detail-source")
+            .min_w_0()
+            .truncate()
+            .role(gpui::Role::Label)
+            .aria_label(source_label)
+            .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+            .child(format!("{scope} · {source}"))
+            .test_support()
     }
 
     fn render_detail_actions(
@@ -226,6 +508,47 @@ impl SkillsView {
                     }
                 })),
             )
+    }
+}
+
+/// One label and value row of the detail sheet, with labels in a fixed column.
+fn detail_row(
+    label: &'static str,
+    value: impl IntoElement,
+    theme: crate::theme::Theme,
+) -> impl IntoElement {
+    h_flex()
+        .items_start()
+        .gap(px(spacing::SM))
+        .child(
+            div()
+                .w(px(DETAIL_LABEL_WIDTH))
+                .flex_shrink_0()
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_muted)
+                .child(label),
+        )
+        .child(div().flex_1().min_w_0().child(value))
+}
+
+fn edited_files(paths: &[String]) -> String {
+    let first = paths.first().map(|path| discover::safe_text(path));
+    match (first, paths.len()) {
+        (Some(first), 1) => first,
+        (Some(first), 2) => format!("{first} and 1 other file"),
+        (Some(first), count) => format!("{first} and {} other files", count - 1),
+        (None, _) => "files".to_owned(),
+    }
+}
+
+fn file_change_label(change: &GitHubSkillFileChange) -> String {
+    match (change.kind, change.lines) {
+        (GitHubSkillFileChangeKind::Added, _) => "Added".to_owned(),
+        (GitHubSkillFileChangeKind::Removed, _) => "Removed".to_owned(),
+        (GitHubSkillFileChangeKind::Modified, Some((added, removed))) => {
+            format!("Modified · +{added} −{removed}")
+        }
+        (GitHubSkillFileChangeKind::Modified, None) => "Modified".to_owned(),
     }
 }
 

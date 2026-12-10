@@ -2,6 +2,9 @@ use crate::runtime_data::RuntimeHostData;
 use gpui::{AppContext, Context, Entity, Window};
 use gpui_component::input::{InputEvent, InputState};
 use hull_core::ProjectId;
+use hull_runtime::skills::discovery::{
+    GitHubSkillInstallIssue, GitHubSkillUpdate, GitHubSkillUpdateCheck, GitHubSkillUpdateOutcome,
+};
 use hull_runtime::skills::{SkillDefinitionIdentity, SkillSourceId};
 use hull_runtime::{
     SkillDefinitionStatus, SkillManagementSnapshot, SkillSourceScope, SkillSourceView,
@@ -24,6 +27,22 @@ struct SkillDetail {
     body: String,
     can_delete: bool,
     mode: SkillDetailMode,
+}
+
+/// The latest GitHub update check or update for one installed skill.
+#[derive(Clone)]
+enum SkillUpdateState {
+    Checking,
+    UpToDate,
+    Available {
+        update: Rc<GitHubSkillUpdate>,
+        show_changes: bool,
+    },
+    Updating(Rc<GitHubSkillUpdate>),
+    Failed {
+        title: &'static str,
+        reason: String,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -61,6 +80,8 @@ pub(super) struct SkillsView {
     library_context: tokio_util::sync::CancellationToken,
     toggle_task: Option<gpui::Task<()>>,
     detail: Option<SkillDetail>,
+    updates: HashMap<SkillDefinitionIdentity, SkillUpdateState>,
+    update_tasks: HashMap<SkillDefinitionIdentity, gpui::Task<()>>,
     toggle_retry: Option<Rc<SkillToggleFailure>>,
     discover: Option<Entity<discover::DiscoverSkillsView>>,
     agent_install_enabled: Option<bool>,
@@ -113,6 +134,8 @@ impl SkillsView {
             library_context: tokio_util::sync::CancellationToken::new(),
             toggle_task: None,
             detail: None,
+            updates: HashMap::new(),
+            update_tasks: HashMap::new(),
             toggle_retry: None,
             discover: None,
             agent_install_enabled: None,
@@ -226,6 +249,8 @@ impl SkillsView {
         self.snapshot = None;
         self.error = None;
         self.detail = None;
+        self.updates.clear();
+        self.update_tasks.clear();
     }
 
     fn open_discover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -580,6 +605,119 @@ impl SkillsView {
         self.definition_task = Some(task);
     }
 
+    /// Checks GitHub once for a newer revision of an installed skill.
+    fn check_for_update(&mut self, identity: SkillDefinitionIdentity, cx: &mut Context<Self>) {
+        if self.update_tasks.contains_key(&identity) {
+            return;
+        }
+        let Some(data) = self.data.clone() else {
+            return;
+        };
+        self.updates
+            .insert(identity.clone(), SkillUpdateState::Checking);
+        let key = identity.clone();
+        let target = identity.clone();
+        let task = cx.spawn(async move |this, cx| {
+            let result = data
+                .submit_project_command(move |runtime| async move {
+                    runtime.check_github_skill_update(target).await
+                })
+                .await;
+            this.update(cx, |view, cx| {
+                view.update_tasks.remove(&identity);
+                let state = match result {
+                    Ok(GitHubSkillUpdateCheck::UpToDate) => SkillUpdateState::UpToDate,
+                    Ok(GitHubSkillUpdateCheck::Available(update)) => SkillUpdateState::Available {
+                        update: Rc::new(update),
+                        show_changes: false,
+                    },
+                    Ok(GitHubSkillUpdateCheck::Failed(issue)) => SkillUpdateState::Failed {
+                        title: "Couldn’t check for updates",
+                        reason: update_issue_message(issue).to_owned(),
+                    },
+                    Err(error) => SkillUpdateState::Failed {
+                        title: "Couldn’t check for updates",
+                        reason: error.to_string(),
+                    },
+                };
+                view.updates.insert(identity, state);
+                cx.notify();
+            })
+            .ok();
+        });
+        self.update_tasks.insert(key, task);
+        cx.notify();
+    }
+
+    /// Installs the checked revision; Runtime refuses when the installed files were edited.
+    fn update_skill(&mut self, identity: SkillDefinitionIdentity, cx: &mut Context<Self>) {
+        let Some(SkillUpdateState::Available { update, .. }) = self.updates.get(&identity) else {
+            return;
+        };
+        let update = update.clone();
+        if !update.local_edits.is_empty() || self.update_tasks.contains_key(&identity) {
+            return;
+        }
+        let Some(data) = self.data.clone() else {
+            return;
+        };
+        self.updates
+            .insert(identity.clone(), SkillUpdateState::Updating(update.clone()));
+        let key = identity.clone();
+        let target = identity.clone();
+        let request = (*update).clone();
+        let task = cx.spawn(async move |this, cx| {
+            let result = data
+                .submit_project_command(move |runtime| async move {
+                    runtime.update_github_skill(target, request).await
+                })
+                .await;
+            this.update(cx, |view, cx| {
+                view.update_tasks.remove(&identity);
+                let state = match result {
+                    Ok(GitHubSkillUpdateOutcome::Updated { revision }) => {
+                        if let Some(detail) = view
+                            .detail
+                            .clone()
+                            .filter(|detail| detail.identity == identity)
+                        {
+                            view.read_definition(
+                                SkillDetail {
+                                    revision: Some(revision),
+                                    ..detail
+                                },
+                                cx,
+                            );
+                        }
+                        view.refresh(cx);
+                        SkillUpdateState::UpToDate
+                    }
+                    Ok(GitHubSkillUpdateOutcome::LocalChanges(local_edits)) => {
+                        let mut update = (*update).clone();
+                        update.local_edits = local_edits;
+                        SkillUpdateState::Available {
+                            update: Rc::new(update),
+                            show_changes: false,
+                        }
+                    }
+                    Ok(GitHubSkillUpdateOutcome::Rejected(issue)) => SkillUpdateState::Failed {
+                        title: "Couldn’t update",
+                        reason: update_issue_message(issue).to_owned(),
+                    },
+                    Err(error) => SkillUpdateState::Failed {
+                        title: "Couldn’t update",
+                        reason: error.to_string(),
+                    },
+                };
+                view.updates.insert(identity, state);
+                cx.notify();
+            })
+            .ok();
+        });
+        self.update_tasks.insert(key, task);
+        cx.notify();
+    }
+
     fn reveal_definition(
         &mut self,
         identity: SkillDefinitionIdentity,
@@ -760,6 +898,16 @@ impl SkillsView {
             .ok();
         });
         self.unregister_task = Some(task);
+    }
+}
+
+fn update_issue_message(issue: GitHubSkillInstallIssue) -> &'static str {
+    match issue {
+        GitHubSkillInstallIssue::CandidateChanged => {
+            "The skill changed on GitHub while Hull was checking, or it was moved or removed."
+        }
+        GitHubSkillInstallIssue::RequestTimedOut => "GitHub didn’t respond.",
+        issue => discover::install_issue_message(issue),
     }
 }
 
