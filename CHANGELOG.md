@@ -19,7 +19,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 - Hull chat can run shell commands without a project.
 - Relative paths in file tools and the shell resolve from the seat's working folder in the same way.
 - Attached text files reach the model as text, and PDFs go to OpenAI models as PDFs.
-- MCP servers are set up the standard way: a command, or a URL with headers, with sign-in found automatically. The client ID and secret fields are gone, and the command or URL shows as plain text.
+- MCP servers are set up the standard way: a command line such as `npx -y <package>`, or a URL with headers, with sign-in found automatically. The client ID and secret fields are gone, and the command or URL shows as plain text.
 - Test on an MCP server that needs a sign-in shows Sign in.
 - MCP server rows in the transcript say what happened, and shell output shows real line breaks with the exit code when a command fails.
 - The Edit menu enables only the commands the focused field can perform.
@@ -35,7 +35,9 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 - A failed model request shows the provider's own error message. When you hit a rate limit, Hull says when you can try again instead of asking you to check your connection.
 - About Hull in the update notice opens the About window.
 - Take back works after you switch to another seat and back while the message is still queued.
-- The chat pane keeps a usable width when the window is narrow.
+- The chat pane keeps a usable width when the window is narrow. When the chat and an open file no longer both fit, the file takes the pane until you widen the window.
+- A `/skill-name` in the middle of a message loads that skill, as it already did at the start.
+- Long shell output always says when more output was not shown.
 
 ## v0.1.0-alpha.13 (2026-12-09)
 
