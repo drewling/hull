@@ -345,6 +345,11 @@ impl RuntimeHostData {
         self.runtime.hull_seat_id()
     }
 
+    /// The home folder from the login shell, where save and open panels start.
+    pub(crate) fn user_root(&self) -> Option<&std::path::Path> {
+        self.user_root.as_deref()
+    }
+
     pub(crate) fn data_dir(&self) -> Option<&std::path::Path> {
         self.project_contexts.data_dir()
     }

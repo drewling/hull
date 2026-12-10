@@ -29,6 +29,7 @@ mod route_fallback;
 mod routine_work_acceptance;
 mod seat_view_facade;
 mod send_message_self;
+mod setup_transfer;
 mod shared_todo;
 mod shell_output;
 mod skill_management;

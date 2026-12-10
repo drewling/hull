@@ -50,6 +50,7 @@ mod mcp;
 mod navigation;
 mod pages;
 mod providers;
+mod setup_transfer;
 mod shortcuts_input;
 mod shortcuts_render;
 mod skills;
@@ -120,6 +121,9 @@ pub(crate) struct SettingsView {
     selected_project_name: Option<String>,
     hooks: Option<Result<hull_runtime::ProjectHooks, String>>,
     hooks_task: Option<gpui::Task<()>>,
+    /// An export or import in progress; the sidebar's setup actions wait for it.
+    setup_task: Option<gpui::Task<()>>,
+    setup_review: Option<setup_transfer::SetupReview>,
     builtin_tools: Option<Vec<String>>,
     builtin_tools_failed: Option<std::rc::Rc<std::cell::Cell<bool>>>,
     builtin_tools_task: Option<gpui::Task<()>>,
@@ -213,6 +217,8 @@ impl SettingsView {
             selected_project_name: None,
             hooks: None,
             hooks_task: None,
+            setup_task: None,
+            setup_review: None,
             builtin_tools: None,
             builtin_tools_failed: None,
             builtin_tools_task: None,

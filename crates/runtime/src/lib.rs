@@ -85,7 +85,13 @@ mod seat_messages;
 pub mod seat_model;
 mod seat_view;
 mod seat_working_directory_tool;
+mod setup_transfer;
 mod shell;
+pub use setup_transfer::{
+    SetupChange, SetupExportSummary, SetupFolder, SetupFolderUse, SetupHook, SetupHookPreview,
+    SetupImportChoices, SetupImportPlan, SetupItem, SetupMcpNeed, SetupMcpPreview, SetupSignIn,
+    SetupValueKind,
+};
 mod shell_environment;
 mod skill_management;
 mod skill_preparation;
