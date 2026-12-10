@@ -116,7 +116,7 @@ pub(super) async fn invoke_mcp_tool(
         McpError::CallFailed(reason) => ToolOutcome::Error {
             code: "mcp_call_failed".into(),
             message: format!(
-                "MCP call failed after it was sent ({reason}; {}). It may still have acted; check state before retrying. It is not replayed.",
+                "MCP call failed after it was sent ({reason}; cause: {}). It may still have acted; check state before retrying. It is not replayed.",
                 cause_summary(cause.as_deref())
             ),
         },
@@ -128,7 +128,7 @@ pub(super) async fn invoke_mcp_tool(
         _ => ToolOutcome::Error {
             code: "mcp_call_not_sent".into(),
             message: format!(
-                "The MCP call was not sent: the server could not be reached or its tools changed ({}). Nothing ran; check mcp_servers before retrying.",
+                "The MCP call was not sent: the server could not be reached or its tools changed (cause: {}). Nothing ran; check mcp_servers before retrying.",
                 cause_summary(cause.as_deref())
             ),
         },
