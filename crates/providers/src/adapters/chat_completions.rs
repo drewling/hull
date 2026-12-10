@@ -446,7 +446,9 @@ impl StreamState {
             self.tool_call_delta(call)?;
         }
         if let Some(reason) = choice.get("finish_reason").and_then(Value::as_str) {
-            self.complete_tools()?;
+            if !matches!(reason, "length" | "content_filter") {
+                self.complete_tools()?;
+            }
             self.finish_reason = Some(reason.to_owned());
         }
         Ok(())
@@ -536,12 +538,12 @@ impl StreamState {
         self.done = true;
         let reason = self.finish_reason.take().ok_or(ProviderError::Protocol)?;
         self.pending.push_back(Ok(ProviderEvent::Usage(self.usage)));
-        self.pending.push_back(if reason == "length" {
-            Err(ProviderError::MaxTokens {
+        self.pending.push_back(match reason.as_str() {
+            "length" => Err(ProviderError::MaxTokens {
                 max_output_tokens: u32::try_from(self.usage.output).unwrap_or(u32::MAX),
-            })
-        } else {
-            Ok(ProviderEvent::Completed)
+            }),
+            "content_filter" => Ok(ProviderEvent::Incomplete),
+            _ => Ok(ProviderEvent::Completed),
         });
         Ok(())
     }

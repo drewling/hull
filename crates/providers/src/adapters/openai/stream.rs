@@ -184,6 +184,9 @@ impl OpenAiStreamState {
                 }
                 Some("response.output_item.done") => self.output_item_done(&event)?,
                 Some("response.completed" | "response.incomplete") => {
+                    if event_type == Some("response.incomplete") {
+                        self.tools.clear();
+                    }
                     if self.completed || !self.tools.is_empty() {
                         return Err(ProviderError::Protocol);
                     }
@@ -362,6 +365,10 @@ impl OpenAiStreamState {
             return Ok(());
         }
         if item.get("type").and_then(Value::as_str) != Some("function_call") {
+            return Ok(());
+        }
+        if item.get("status").and_then(Value::as_str) == Some("incomplete") {
+            // The terminal response supplies the stop reason. Keep this call unfinished.
             return Ok(());
         }
         let Some(tool) = self.tools.remove(&index) else {

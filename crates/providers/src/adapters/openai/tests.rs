@@ -590,13 +590,16 @@ async fn response_storage_is_disabled_by_default() {
 
 #[tokio::test]
 async fn output_limit_incomplete_response_is_a_max_tokens_error() {
-    let body = sse(&json!({
+    let body = [
+        json!({"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","call_id":"call-1","name":"lookup"}}),
+        json!({"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","call_id":"call-1","name":"lookup","arguments":"{","status":"incomplete"}}),
+        json!({
         "type":"response.incomplete",
         "response":{
             "usage":{"input_tokens":5,"output_tokens":3},
             "incomplete_details":{"reason":"max_output_tokens"}
         }
-    }));
+    })].iter().map(sse).collect::<String>();
     let (endpoint, _received, server) = fixture("200 OK", "", &body);
     let adapter = OpenAiAdapter::new(
         ProviderId::from("openai"),
@@ -605,7 +608,17 @@ async fn output_limit_incomplete_response_is_a_max_tokens_error() {
     );
     let events = adapter
         .stream(
-            request(endpoint, "openai", vec![text(Role::User, "hi")]),
+            ProviderRequest::new(
+                route(endpoint, "openai"),
+                vec![text(Role::User, "hi")],
+                vec![ToolSchema {
+                    name: "lookup".to_owned(),
+                    version: 1,
+                    schema: json!({"type":"object"}),
+                    schema_hash: ContentHash::sha256(b"lookup"),
+                }],
+                Some(128),
+            ),
             CancellationToken::new(),
         )
         .await
@@ -615,7 +628,7 @@ async fn output_limit_incomplete_response_is_a_max_tokens_error() {
     server.join().expect("fixture joins");
 
     assert!(
-        matches!(events.as_slice(), [Ok(ProviderEvent::Usage(usage)), Err(ProviderError::MaxTokens { max_output_tokens: 3 })] if usage.input == 5 && usage.output == 3)
+        matches!(events.as_slice(), [Ok(ProviderEvent::ToolCallStarted { .. }), Ok(ProviderEvent::Usage(usage)), Err(ProviderError::MaxTokens { max_output_tokens: 3 })] if usage.input == 5 && usage.output == 3)
     );
 }
 
