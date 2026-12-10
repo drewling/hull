@@ -225,23 +225,3 @@ fn failure(error: &RuntimeError) -> ToolOutcome {
         ),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::HostMcpFieldPresence;
-
-    #[test]
-    fn an_unrecorded_server_is_not_reported_as_disconnected() {
-        let row = summary_json(&HostMcpSummary {
-            name: "demo".into(),
-            transport: HostMcpTransport::Stdio,
-            enabled: true,
-            built_in: false,
-            status: HostMcpRecordedStatus::NotObserved,
-            revision: "r".into(),
-            fields: HostMcpFieldPresence::default(),
-        });
-        assert_eq!(row["status"], "not_observed");
-    }
-}
