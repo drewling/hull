@@ -532,3 +532,71 @@ async fn pdf_link_pages_beside_the_conversation(cx: &mut gpui::TestAppContext) {
         .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
         .unwrap();
 }
+
+#[gpui::test]
+async fn file_viewer_names_the_folder_within_the_project(cx: &mut gpui::TestAppContext) {
+    use crate::test_wait::RealCondition as _;
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let project = std::fs::canonicalize(root.path()).unwrap();
+    std::fs::create_dir_all(project.join("proofs/drafts")).unwrap();
+    for file in ["proofs/drafts/guide.md", "notes.md"] {
+        std::fs::write(project.join(file), "# Notes\n").unwrap();
+    }
+    let outside = tempfile::tempdir().unwrap();
+    let outside = std::fs::canonicalize(outside.path()).unwrap();
+    std::fs::write(outside.join("elsewhere.md"), "# Elsewhere\n").unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![]));
+    let (runtime, data, target, seat, _) = scripted_model_fixture(root.path(), &executor, provider);
+    let project_name = data.project_name().to_owned();
+    let (harness, window) = cx.add_window_view(|window, cx| SeatViewFocusHarness {
+        view: SeatView::new(
+            data.host_data(),
+            target,
+            Some((data.clone(), seat)),
+            window,
+            cx,
+        )
+        .unwrap(),
+    });
+    let view = window.update(|_, cx| harness.read(cx).view.clone());
+    window.simulate_resize(gpui::size(px(1280.), px(800.)));
+    let outside_link = outside.join("elsewhere.md");
+    for (link, subtitle) in [
+        ("proofs/drafts/guide.md", "proofs/drafts".to_owned()),
+        ("notes.md", project_name),
+        (
+            outside_link.to_str().unwrap(),
+            outside.to_string_lossy().into_owned(),
+        ),
+    ] {
+        window.update(|window, cx| {
+            let transcript = view.read(cx).transcript.downgrade();
+            crate::transcript::links::open_link(&transcript, link, None, window, cx);
+        });
+        let name = std::path::Path::new(link).file_name().unwrap().to_owned();
+        window
+            .real_condition_for(
+                &view,
+                std::time::Duration::from_secs(10),
+                "file opens",
+                |view, _| {
+                    view.file_viewer.as_ref().is_some_and(|viewer| {
+                        viewer.path.file_name() == Some(&name)
+                            && matches!(viewer.content, FileContent::Markdown(_))
+                    })
+                },
+            )
+            .await;
+        window.update(|_, cx| {
+            let view = view.read(cx);
+            let viewer = view.file_viewer.as_ref().unwrap();
+            assert_eq!(view.file_viewer_subtitle(viewer), subtitle, "{link}");
+        });
+    }
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}
