@@ -49,12 +49,11 @@ pub(crate) struct QuickEntryRequest {
     pub paths: Vec<PathBuf>,
 }
 
-/// The open panel, and a request that arrived before Hull's runtime started.
+/// The open Services panel.
 #[derive(Default)]
 struct QuickEntryState {
     window: Option<gpui::WindowHandle<gpui_kit::base::Root>>,
     entry: Option<Entity<QuickEntry>>,
-    pending: Option<QuickEntryRequest>,
 }
 
 impl gpui::Global for QuickEntryState {}
@@ -62,33 +61,28 @@ impl gpui::Global for QuickEntryState {}
 pub(crate) fn install(cx: &mut App) {
     cx.set_global(QuickEntryState::default());
     cx.bind_keys([KeyBinding::new("escape", Dismiss, Some("QuickEntry"))]);
-    cx.observe_global::<RuntimeHostGlobal>(|cx| {
-        if let Some(request) = cx.global_mut::<QuickEntryState>().pending.take() {
-            open(request, cx);
-        }
-    })
-    .detach();
-    let mut requests = service::register();
-    cx.spawn(async move |cx| {
-        while let Some(request) = requests.recv().await {
-            cx.update(|cx| open(request, cx));
-        }
+    // The Services channel holds requests during startup and while the preceding panel opens.
+    let mut requests = Some(service::register());
+    cx.observe_global::<RuntimeHostGlobal>(move |cx| {
+        let Some(mut requests) = requests.take() else {
+            return;
+        };
+        cx.spawn(async move |cx| {
+            while let Some(request) = requests.recv().await {
+                cx.update(|cx| open(request, cx)).await;
+            }
+        })
+        .detach();
     })
     .detach();
 }
 
-fn open(request: QuickEntryRequest, cx: &mut App) {
-    let Some(host) = cx
-        .try_global::<RuntimeHostGlobal>()
-        .map(|host| host.0.data())
-    else {
-        cx.global_mut::<QuickEntryState>().pending = Some(request);
-        return;
-    };
+fn open(request: QuickEntryRequest, cx: &mut App) -> Task<()> {
+    let host = cx.global::<RuntimeHostGlobal>().0.data();
     // A second request joins an open panel that holds a draft; otherwise it replaces the panel
     // rather than stacking another one.
     let request = match join_open_draft(request, cx) {
-        Ok(()) => return,
+        Ok(()) => return Task::ready(()),
         Err(request) => request,
     };
     dismiss(cx);
@@ -128,7 +122,6 @@ fn open(request: QuickEntryRequest, cx: &mut App) {
         }),
         Err(error) => tracing::error!(%error, "failed to open quick entry"),
     })
-    .detach();
 }
 
 #[derive(Clone, Debug, PartialEq)]
