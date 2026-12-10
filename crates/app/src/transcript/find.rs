@@ -314,6 +314,16 @@ impl TranscriptView {
     /// Loads the newest older run that holds a match, searching the saved chat first if none is
     /// known yet; Find shows its match once it arrives. Returns whether it took over the move.
     fn jump_to_older_match(&mut self, cx: &mut Context<Self>) -> bool {
+        let can_search_saved_match = self.run_descriptors.iter().any(|descriptor| {
+            self.loaded_runs
+                .iter()
+                .find(|loaded| loaded.metadata.run == descriptor.run)
+                .map_or(true, |loaded| {
+                    loaded.page_load_state.is_loading()
+                        || loaded.fragment_cursor.is_some()
+                        || loaded.next_cursor.is_some()
+                })
+        });
         let Some(find) = &mut self.find else {
             return false;
         };
@@ -321,8 +331,11 @@ impl TranscriptView {
             if find.older.searching {
                 return true;
             }
-            // A loaded run may still hold the saved match on a later transcript page.
-            let search = !find.older.exhausted && !find.older.query.trim().is_empty();
+            // A loaded run may still hold the saved match on a later transcript page, but do
+            // not intercept ordinary Find wrapping once every saved page is already visible.
+            let search = can_search_saved_match
+                && !find.older.exhausted
+                && !find.older.query.trim().is_empty();
             if search {
                 self.fetch_older_page(cx);
             }
