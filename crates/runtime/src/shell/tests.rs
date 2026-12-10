@@ -12,7 +12,13 @@ fn start_task(
     run: RunId,
 ) -> ShellTaskHandle {
     let handle = tasks
-        .start(project, owner, run, tempfile::tempfile().unwrap(), false)
+        .start(
+            project,
+            owner,
+            (run, hull_core::ToolCallId::new()),
+            tempfile::tempfile().unwrap(),
+            false,
+        )
         .expect("register background task");
     let permit = tasks
         .active_slots
@@ -36,7 +42,13 @@ async fn background_task_admission_waits_for_capacity_and_keeps_completed_reads(
         .collect::<Vec<_>>();
     assert_eq!(tasks.active_slots.available_permits(), 0);
     let queued = tasks
-        .start(project, owner, run, tempfile::tempfile().unwrap(), false)
+        .start(
+            project,
+            owner,
+            (run, hull_core::ToolCallId::new()),
+            tempfile::tempfile().unwrap(),
+            false,
+        )
         .expect("register task beyond active capacity");
     assert_eq!(
         tasks
@@ -94,7 +106,13 @@ async fn cancelled_queued_task_keeps_its_completion_record() {
         .map(|_| start_task(&tasks, project, owner, run))
         .collect::<Vec<_>>();
     let queued = tasks
-        .start(project, owner, run, tempfile::tempfile().unwrap(), false)
+        .start(
+            project,
+            owner,
+            (run, hull_core::ToolCallId::new()),
+            tempfile::tempfile().unwrap(),
+            false,
+        )
         .expect("register task beyond active capacity");
     let mut waiting = Box::pin(tasks.acquire_active_slot(&queued.cancellation));
     tokio::select! {
@@ -411,4 +429,43 @@ async fn finishing_a_run_cancels_and_removes_its_background_handles() {
         tasks.read(&handle.id, project, owner, run, 0, MAX_READ_BYTES),
         Err(ShellTaskAccessError::Missing)
     ));
+}
+
+#[test]
+fn live_output_shows_the_latest_output_of_the_running_call() {
+    let tasks = ShellTasks::default();
+    let (project, owner, run, call) = (None, owner(), RunId::new(), hull_core::ToolCallId::new());
+    let handle = tasks
+        .start(
+            project,
+            owner,
+            (run, call),
+            tempfile::tempfile().unwrap(),
+            false,
+        )
+        .expect("register task");
+    tasks.mark_running(&handle.id, None).expect("start task");
+    assert_eq!(
+        tasks.live_output(run, call).expect("running call").output,
+        "",
+        "a quiet command still reports that it is running"
+    );
+    handle
+        .output
+        .append("stdout", "é".repeat(MAX_READ_BYTES).as_bytes());
+    handle.output.append("stdout", b"\nlatest line\n");
+
+    let live = tasks.live_output(run, call).expect("running call");
+    assert!(live.output.ends_with("\nlatest line\n"));
+    assert!(live.output.len() <= MAX_READ_BYTES);
+    assert!(
+        !live.output.starts_with('\u{FFFD}'),
+        "a split character is dropped"
+    );
+    assert!(
+        tasks
+            .live_output(run, hull_core::ToolCallId::new())
+            .is_none()
+    );
+    assert!(tasks.live_output(RunId::new(), call).is_none());
 }

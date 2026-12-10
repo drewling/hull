@@ -1,4 +1,4 @@
-use hull_core::{ProjectId, RunId, SeatId};
+use hull_core::{ProjectId, RunId, SeatId, ToolCallId};
 use std::{
     collections::HashMap,
     os::unix::fs::FileExt,
@@ -46,6 +46,8 @@ struct ShellTask {
     project: Option<ProjectId>,
     owner: SeatId,
     run: RunId,
+    call: ToolCallId,
+    started: std::time::Instant,
     /// Outlives its run and wakes its seat once when it finishes.
     wake: bool,
     cancellation: CancellationToken,
@@ -71,6 +73,15 @@ pub(super) struct ShellTaskHandle {
     pub id: String,
     pub output: ShellTaskOutput,
     pub cancellation: CancellationToken,
+}
+
+/// What a `shell` call has printed so far, for showing it while the command runs.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LiveShellOutput {
+    /// Time since the call started the command.
+    pub elapsed: std::time::Duration,
+    /// The latest retained output, at most one read page long.
+    pub output: String,
 }
 
 pub(super) struct ShellTaskView {
@@ -106,7 +117,7 @@ impl ShellTasks {
         &self,
         project: Option<ProjectId>,
         owner: SeatId,
-        run: RunId,
+        (run, call): (RunId, ToolCallId),
         output: std::fs::File,
         wake: bool,
     ) -> Result<ShellTaskHandle, ()> {
@@ -116,6 +127,8 @@ impl ShellTasks {
             project,
             owner,
             run,
+            call,
+            started: std::time::Instant::now(),
             wake,
             cancellation: CancellationToken::new(),
             state: Mutex::new(ShellTaskState {
@@ -278,6 +291,34 @@ impl ShellTasks {
             next_offset: buffer_start.saturating_add(end_index as u64),
             has_more: buffer_start.saturating_add(end_index as u64) < state.next_offset,
             gap: false,
+        })
+    }
+
+    /// The tail of the output a run's `shell` call has retained so far. Reads the output file.
+    pub(super) fn live_output(&self, run: RunId, call: ToolCallId) -> Option<LiveShellOutput> {
+        let task = self
+            .tasks
+            .lock()
+            .ok()?
+            .values()
+            .find(|task| task.run == run && task.call == call)
+            .cloned()?;
+        let state = task.state.lock().ok()?;
+        if state.output_failed {
+            return None;
+        }
+        let start = state.next_offset.saturating_sub(MAX_READ_BYTES as u64);
+        let mut tail = vec![0; usize::try_from(state.next_offset - start).ok()?];
+        state.output.read_exact_at(&mut tail, start).ok()?;
+        drop(state);
+        // The page may begin inside a character; drop its continuation bytes.
+        let first = tail
+            .iter()
+            .position(|byte| byte & 0xC0 != 0x80)
+            .unwrap_or(tail.len());
+        Some(LiveShellOutput {
+            elapsed: task.started.elapsed(),
+            output: String::from_utf8_lossy(&tail[first..]).into_owned(),
         })
     }
 
