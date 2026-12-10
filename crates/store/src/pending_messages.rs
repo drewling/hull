@@ -272,7 +272,7 @@ impl Store {
         self.insert_pending_message_inner(message, work, None, Some(request))
     }
 
-    /// Records the sole automatic or explicit reply while its sender's run still owns its project.
+    /// Records the sole automatic reply while its sender's run still owns its project.
     /// Returns false when another completed branch already settled that request.
     pub fn insert_final_reply_message_for_run(
         &self,

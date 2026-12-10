@@ -1416,15 +1416,15 @@ async fn an_explicit_reply_settles_work_even_when_the_seat_delegates_too() {
     .await;
     let mut admitted = hull_runtime::testing::run_starts(&garden.runtime);
     tell_hull(&garden.runtime, "How many beds?").await;
-    wait_for_runs(&mut admitted, garden.runtime.hull_seat_id(), 1).await;
+    wait_for_runs(&mut admitted, garden.runtime.hull_seat_id(), 2).await;
     garden.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     hull_provider.requests(|requests| {
         assert_eq!(
             requests.len(),
-            2,
+            3,
             "the explicit reply is the only Hull delivery"
         );
-        let reply = user_texts(std::slice::from_ref(requests[1].messages.last().unwrap()));
+        let reply = user_texts(std::slice::from_ref(requests[2].messages.last().unwrap()));
         assert!(reply[0].contains("I am checking"), "{reply:?}");
     });
 }

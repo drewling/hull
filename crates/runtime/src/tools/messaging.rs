@@ -447,11 +447,6 @@ impl Runtime {
                     None => None,
                 };
                 let origin = request.as_ref().map(|request| request.0);
-                let settles_request = settles_request.or_else(|| {
-                    request
-                        .filter(|(_, requester, _)| *requester == seat)
-                        .map(|(task, _, _)| task)
-                });
                 let work = work.as_ref().map(|work| (work, origin));
                 if let (Some((run, expected_name)), Some(request)) = (&sender_run, settles_request)
                 {
