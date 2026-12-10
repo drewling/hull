@@ -246,11 +246,8 @@ impl Runtime {
             })
             .await?;
         let folders = match preference.checkout {
-            Some(worktree) => folders.with_root_at(
-                tokio::fs::canonicalize(worktree)
-                    .await
-                    .map_err(context_source_error)?,
-            ),
+            // Creation stores the canonical checkout. Validate the selected directory on use.
+            Some(worktree) => folders.with_root_at(worktree),
             None => folders,
         };
         Ok((folders, preference.path))

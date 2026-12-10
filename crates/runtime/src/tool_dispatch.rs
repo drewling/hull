@@ -460,7 +460,12 @@ impl Runtime {
                 tool_execution_context.project_root = project_root;
                 let resolved = match scope {
                     Some(project) if FOLDER_PATH_TOOLS.contains(&call.name()) => {
-                        resolve_folder_paths(&call, &self.project_folders(project).await?)
+                        let folders = if context.project() == Some(project) {
+                            self.seat_folders(project, context.owner).await?.0
+                        } else {
+                            self.project_folders(project).await?
+                        };
+                        resolve_folder_paths(&call, &folders)
                     }
                     _ => call.clone(),
                 };

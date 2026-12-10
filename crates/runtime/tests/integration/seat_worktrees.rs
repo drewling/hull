@@ -46,11 +46,15 @@ fn worker_turn(name: &str, step: usize) -> Turn {
         "cat notes.txt && git branch --show-current"
     };
     match step {
-        0 => tool_turn("read", "project.read_file", json!({"path": "notes.txt"})),
+        0 => tool_turn(
+            "read",
+            "project.read_file",
+            json!({"path": "repo/notes.txt"}),
+        ),
         1 => tool_turn(
             "edit",
             "project.edit",
-            json!({"path": "notes.txt", "old_string": "base", "new_string": name}),
+            json!({"path": "repo/notes.txt", "old_string": "base", "new_string": name}),
         ),
         2 => tool_turn("check", "shell", json!({"command": check})),
         3 => tool_turn(
@@ -174,7 +178,8 @@ async fn removal_keeps_switched_and_detached_worktrees() {
 async fn check_worktree_cleanup(change_branches: bool) {
     let data = tempfile::tempdir().unwrap();
     let checkout = tempfile::tempdir().unwrap();
-    let root = checkout.path().canonicalize().unwrap();
+    let root = checkout.path().canonicalize().unwrap().join("repo");
+    std::fs::create_dir(&root).unwrap();
     git(&root, &["init", "-q", "-b", "main"]);
     git(&root, &["config", "user.email", "test@example.invalid"]);
     git(&root, &["config", "user.name", "Test"]);
@@ -234,6 +239,9 @@ async fn check_worktree_cleanup(change_branches: bool) {
         .unwrap();
     runtime.pin_project_roots().await.unwrap();
 
+    let extra = checkout.path().join("docs");
+    std::fs::create_dir(&extra).unwrap();
+    runtime.add_project_folder(project, extra).await.unwrap();
     lead_request(&runtime, project, lead, "Set up the team").await;
     let roster = runtime.project_roster(project, 10).await.unwrap();
     let seat = |name: &str| {
