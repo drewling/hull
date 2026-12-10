@@ -94,14 +94,30 @@ impl AppShell {
                         return;
                     }
                 };
-                view.update(cx, |view, _| {
-                    view.set_refresh_project_home(Some(refresh_project_home))
+                view.update(cx, |view, cx| {
+                    view.set_refresh_project_home(Some(refresh_project_home));
+                    if let Some((session, _)) = self.seat_terminals.get(&target) {
+                        view.restore_terminal(session.clone(), window, cx);
+                    }
                 });
                 cx.subscribe_in(&view, window, |shell, view, event, window, cx| {
-                    if shell.seat_view.as_ref() != Some(view) {
-                        return;
-                    }
+                    let target = view.read(cx).target();
                     match event {
+                        crate::seat_view::SeatViewEvent::TerminalOpened(session) => {
+                            let exited = cx.subscribe(
+                                session,
+                                move |shell, _, _: &crate::seat_view::TerminalExited, _| {
+                                    shell.seat_terminals.remove(&target);
+                                },
+                            );
+                            shell
+                                .seat_terminals
+                                .insert(target, (session.clone(), exited));
+                        }
+                        crate::seat_view::SeatViewEvent::TerminalClosed => {
+                            shell.seat_terminals.remove(&target);
+                        }
+                        _ if shell.seat_view.as_ref() != Some(view) => {}
                         crate::seat_view::SeatViewEvent::FileBrowserVisibilityChanged => {
                             cx.notify();
                         }

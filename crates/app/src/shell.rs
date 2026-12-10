@@ -187,6 +187,15 @@ pub struct AppShell {
     portable_import_notice: Option<std::rc::Rc<PortableImportNotice>>,
     started_seat_to_select: Option<hull_core::SeatId>,
     seat_view: Option<gpui::Entity<SeatViewEntity>>,
+    /// Each seat's open Terminal, kept while Hull runs so switching seats leaves the shell running.
+    /// The subscription drops the session when its shell exits.
+    seat_terminals: std::collections::HashMap<
+        SeatViewTarget,
+        (
+            gpui::Entity<crate::seat_view::TerminalSession>,
+            Subscription,
+        ),
+    >,
     /// The previous seat's view, drawn over `seat_view` until its first history load settles so a
     /// switch changes the screen in one frame instead of showing a loading skeleton.
     outgoing_seat_view: Option<gpui::Entity<SeatViewEntity>>,
@@ -535,6 +544,7 @@ impl AppShell {
             portable_import_notice: None,
             started_seat_to_select: None,
             seat_view: None,
+            seat_terminals: std::collections::HashMap::new(),
             outgoing_seat_view: None,
             handoff_return: None,
             runtime_bootstrap_task: None,

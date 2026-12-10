@@ -639,6 +639,13 @@ impl AppShell {
         if let Some(home) = self.project_home.as_mut() {
             home.apply_seat_snapshot(snapshot);
         }
+        // A deleted seat's Terminal has nobody left to show it.
+        if snapshot.availability.is_ok() {
+            self.seat_terminals.retain(|target, _| {
+                target.project != Some(snapshot.project)
+                    || snapshot.seats.iter().any(|seat| seat.seat == target.seat)
+            });
+        }
     }
 }
 

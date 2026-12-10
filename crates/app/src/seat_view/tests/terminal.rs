@@ -42,10 +42,13 @@ fn move_seat(
     executor.block_on(result.wait_for_completion()).unwrap();
 }
 
-fn screen(view: &SeatView) -> Vec<String> {
+fn screen(view: &SeatView, cx: &gpui::App) -> Vec<String> {
     view.terminal
         .as_ref()
-        .map(|terminal| terminal.text().lines().map(str::to_owned).collect())
+        .map(|terminal| {
+            let text = terminal.session.read(cx).text();
+            text.lines().map(str::to_owned).collect()
+        })
         .unwrap_or_default()
 }
 
@@ -71,7 +74,7 @@ async fn shell_folder(
             view,
             SHELL_WAIT,
             "the shell prints its folder",
-            |view, _| screen(view).join("").contains(&expected),
+            |view, cx| screen(view, cx).join("").contains(&expected),
         )
         .await;
 }
@@ -179,14 +182,14 @@ async fn terminal_opens_a_shell_in_each_seats_folder(test_cx: &mut gpui::TestApp
     ));
     window.simulate_keystrokes("cmd-v enter");
     window
-        .real_condition_for(&view, SHELL_WAIT, "cat is reading keys", |view, _| {
-            screen(view).iter().any(|line| line == "ready")
+        .real_condition_for(&view, SHELL_WAIT, "cat is reading keys", |view, cx| {
+            screen(view, cx).iter().any(|line| line == "ready")
         })
         .await;
     window.simulate_keystrokes("tab escape enter");
     window
-        .real_condition_for(&view, SHELL_WAIT, "Tab and Escape reach cat", |view, _| {
-            screen(view).iter().any(|line| line == "^I^[")
+        .real_condition_for(&view, SHELL_WAIT, "Tab and Escape reach cat", |view, cx| {
+            screen(view, cx).iter().any(|line| line == "^I^[")
         })
         .await;
 

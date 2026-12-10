@@ -1,7 +1,9 @@
 //! Bottom terminal panel: a login shell in the seat's working folder.
 //!
 //! `alacritty_terminal` owns the PTY, the escape-sequence parser and the grid; this file turns
-//! its grid into GPUI text and key presses into bytes.
+//! its grid into GPUI text and key presses into bytes. The app shell keeps each seat's
+//! [`TerminalSession`] while Hull runs, so switching seats hides the panel and leaves the shell
+//! running.
 
 use std::{borrow::Cow, cell::Cell, path::PathBuf, rc::Rc, sync::Arc};
 
@@ -16,9 +18,9 @@ use alacritty_terminal::{
     vte::ansi::{Color, CursorShape, NamedColor},
 };
 use gpui::{
-    Context, FocusHandle, Focusable as _, Hsla, InteractiveElement, IntoElement, KeyBinding,
-    Keystroke, ParentElement, Pixels, Render, Rgba, SharedString, StatefulInteractiveElement,
-    Styled, StyledText, TextRun, Window, div, prelude::*, px,
+    App, Context, Entity, EventEmitter, FocusHandle, Focusable as _, Hsla, InteractiveElement,
+    IntoElement, KeyBinding, Keystroke, ParentElement, Pixels, Render, Rgba, SharedString,
+    StatefulInteractiveElement, Styled, StyledText, TextRun, Window, div, prelude::*, px,
 };
 use gpui_component::{ActiveTheme as _, Icon, input::Paste};
 use gpui_kit::assets::IconName;
@@ -66,7 +68,7 @@ struct Events(mpsc::UnboundedSender<Event>);
 
 impl EventListener for Events {
     fn send_event(&self, event: Event) {
-        // The receiver is gone only when the panel closed; there is nobody left to tell.
+        // The receiver is gone only when the session ended; there is nobody left to tell.
         self.0.send(event).ok();
     }
 }
@@ -90,32 +92,29 @@ impl Dimensions for Size {
     }
 }
 
-pub(super) struct TerminalPanel {
+/// One seat's shell. Dropping the last handle ends the loop thread, which hangs up the shell.
+pub(crate) struct TerminalSession {
     term: Arc<FairMutex<Term>>,
     input: EventLoopSender,
     folder: PathBuf,
-    focus: FocusHandle,
-    pub(super) resize_focus: FocusHandle,
-    height: f32,
     size: Cell<(usize, usize)>,
-    scroll_remainder: f32,
     _events: gpui::Task<()>,
 }
 
-impl Drop for TerminalPanel {
+/// The shell exited by itself.
+pub(crate) struct TerminalExited;
+
+impl EventEmitter<TerminalExited> for TerminalSession {}
+
+impl Drop for TerminalSession {
     fn drop(&mut self) {
-        // The loop thread ends, drops the PTY and hangs up the shell. A thread that is already
-        // gone has nothing left to stop.
+        // A thread that is already gone has nothing left to stop.
         self.input.send(Msg::Shutdown).ok();
     }
 }
 
-impl TerminalPanel {
-    fn spawn(
-        folder: PathBuf,
-        window: &mut Window,
-        cx: &mut Context<SeatView>,
-    ) -> std::io::Result<Self> {
+impl TerminalSession {
+    fn spawn(folder: PathBuf, cx: &mut App) -> std::io::Result<Entity<Self>> {
         let (events, mut received) = mpsc::unbounded_channel();
         let size = Size {
             columns: 80,
@@ -146,38 +145,36 @@ impl TerminalPanel {
         let event_loop = EventLoop::new(term.clone(), Events(events), pty, false, false)?;
         let input = event_loop.channel();
         event_loop.spawn();
-        let reply = input.clone();
-        let events = cx.spawn_in(window, async move |view, cx| {
-            while let Some(event) = received.recv().await {
-                match event {
-                    Event::Wakeup => view.update(cx, |_, cx| cx.notify()).ok(),
-                    Event::PtyWrite(text) => {
-                        reply.send(Msg::Input(Cow::Owned(text.into_bytes()))).ok();
-                        Some(())
-                    }
-                    Event::Exit | Event::ChildExit(_) => view
-                        .update_in(cx, |view, window, cx| view.close_terminal(window, cx))
-                        .ok(),
-                    _ => Some(()),
-                };
+        Ok(cx.new(|cx| {
+            let reply = input.clone();
+            let events = cx.spawn(async move |session, cx| {
+                while let Some(event) = received.recv().await {
+                    match event {
+                        Event::Wakeup => session.update(cx, |_, cx| cx.notify()).ok(),
+                        Event::PtyWrite(text) => {
+                            reply.send(Msg::Input(Cow::Owned(text.into_bytes()))).ok();
+                            Some(())
+                        }
+                        Event::Exit | Event::ChildExit(_) => {
+                            session.update(cx, |_, cx| cx.emit(TerminalExited)).ok()
+                        }
+                        _ => Some(()),
+                    };
+                }
+            });
+            Self {
+                term,
+                input,
+                folder,
+                size: Cell::new((80, 24)),
+                _events: events,
             }
-        });
-        Ok(Self {
-            term,
-            input,
-            folder,
-            focus: cx.focus_handle().tab_stop(true),
-            resize_focus: cx.focus_handle().tab_stop(true),
-            height: DEFAULT_HEIGHT,
-            size: Cell::new((80, 24)),
-            scroll_remainder: 0.,
-            _events: events,
-        })
+        }))
     }
 
     fn write(&self, bytes: impl Into<Cow<'static, [u8]>>) {
         self.term.lock().scroll_display(Scroll::Bottom);
-        // A closed channel means the shell already exited and the panel is closing.
+        // A closed channel means the shell already exited and the session is ending.
         self.input.send(Msg::Input(bytes.into())).ok();
     }
 
@@ -207,7 +204,7 @@ impl TerminalPanel {
     }
 
     /// The visible grid as plain text, one line per row, for VoiceOver.
-    pub(super) fn text(&self) -> String {
+    pub(crate) fn text(&self) -> String {
         let term = self.term.lock();
         let grid = term.grid();
         (0..grid.screen_lines())
@@ -221,6 +218,43 @@ impl TerminalPanel {
             })
             .collect::<Vec<_>>()
             .join("\n")
+    }
+}
+
+/// A seat view's panel over its seat's session.
+pub(super) struct TerminalPanel {
+    pub(super) session: Entity<TerminalSession>,
+    focus: FocusHandle,
+    pub(super) resize_focus: FocusHandle,
+    height: f32,
+    scroll_remainder: f32,
+    _subscriptions: [gpui::Subscription; 2],
+}
+
+impl TerminalPanel {
+    fn attach(
+        session: Entity<TerminalSession>,
+        window: &mut Window,
+        cx: &mut Context<SeatView>,
+    ) -> Self {
+        let subscriptions = [
+            cx.observe(&session, |_, _, cx| cx.notify()),
+            cx.subscribe_in(
+                &session,
+                window,
+                |view, _, _: &TerminalExited, window, cx| {
+                    view.close_terminal(window, cx);
+                },
+            ),
+        ];
+        Self {
+            session,
+            focus: cx.focus_handle().tab_stop(true),
+            resize_focus: cx.focus_handle().tab_stop(true),
+            height: DEFAULT_HEIGHT,
+            scroll_remainder: 0.,
+            _subscriptions: subscriptions,
+        }
     }
 }
 
@@ -242,12 +276,14 @@ impl SeatView {
                     return;
                 }
                 let spawned = folder.and_then(|folder| {
-                    TerminalPanel::spawn(folder, window, cx).map_err(|e| e.to_string())
+                    TerminalSession::spawn(folder, cx).map_err(|e| e.to_string())
                 });
                 match spawned {
-                    Ok(terminal) => {
+                    Ok(session) => {
+                        let terminal = TerminalPanel::attach(session.clone(), window, cx);
                         terminal.focus.focus(window, cx);
                         this.terminal = Some(terminal);
+                        cx.emit(super::SeatViewEvent::TerminalOpened(session));
                     }
                     Err(error) => {
                         this.composer_error =
@@ -260,8 +296,23 @@ impl SeatView {
         }));
     }
 
+    /// Shows the seat's running session when its view is rebuilt.
+    pub(crate) fn restore_terminal(
+        &mut self,
+        session: Entity<TerminalSession>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.terminal.is_none() {
+            self.terminal = Some(TerminalPanel::attach(session, window, cx));
+            cx.notify();
+        }
+    }
+
+    /// Ends the seat's session: the app shell drops its handle on `TerminalClosed`.
     pub(super) fn close_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.terminal.take().is_some() {
+            cx.emit(super::SeatViewEvent::TerminalClosed);
             self.editor.read(cx).focus_handle(cx).focus(window, cx);
             cx.notify();
         }
@@ -294,23 +345,25 @@ impl SeatView {
         let terminal = self.terminal.as_mut()?;
         terminal.height = terminal.height.min(Self::terminal_max_height(window));
         let focused = terminal.focus.contains_focused(window, cx);
-        let text = terminal.text();
-        let (rows, caret) = grid_rows(&terminal.term.lock(), &theme, &font, focused);
+        let session = terminal.session.read(cx);
+        let text = session.text();
+        let (rows, caret) = grid_rows(&session.term.lock(), &theme, &font, focused);
         let resize_panel = cx.entity();
         let home = std::env::home_dir();
         let folder = match home
             .as_deref()
-            .and_then(|home| terminal.folder.strip_prefix(home).ok())
+            .and_then(|home| session.folder.strip_prefix(home).ok())
         {
             Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
             Some(rest) => format!("~/{}", rest.display()),
-            None => terminal.folder.display().to_string(),
+            None => session.folder.display().to_string(),
         };
         let focus = terminal.focus.clone();
         let height = terminal.height;
         Some(
             div()
                 .id("terminal-panel")
+                .debug_selector(|| "terminal-panel".into())
                 .flex_none()
                 .relative()
                 .w_full()
@@ -351,10 +404,11 @@ impl SeatView {
                             let Some(terminal) = &this.terminal else {
                                 return;
                             };
+                            let session = terminal.session.read(cx);
                             // Copy the mode out: `write` takes the same lock, which is not reentrant.
-                            let mode = *terminal.term.lock().mode();
+                            let mode = *session.term.lock().mode();
                             if let Some(bytes) = key_bytes(&event.keystroke, &mode) {
-                                terminal.write(bytes);
+                                session.write(bytes);
                                 cx.stop_propagation();
                             }
                         }))
@@ -363,7 +417,7 @@ impl SeatView {
                                 && let Some(text) =
                                     cx.read_from_clipboard().and_then(|item| item.text())
                             {
-                                terminal.paste(&text);
+                                terminal.session.read(cx).paste(&text);
                             }
                         }))
                         .on_scroll(cx.listener(move |this, event: &gpui::ScrollEvent, _, cx| {
@@ -374,6 +428,8 @@ impl SeatView {
                                 let lines = total.trunc();
                                 terminal.scroll_remainder = total - lines;
                                 terminal
+                                    .session
+                                    .read(cx)
                                     .term
                                     .lock()
                                     .scroll_display(Scroll::Delta(lines as i32));
@@ -383,7 +439,7 @@ impl SeatView {
                         .child(
                             gpui::canvas(
                                 move |bounds, _, cx| {
-                                    resize_panel.update(cx, |view, _| {
+                                    resize_panel.update(cx, |view, cx| {
                                         if let Some(terminal) = &view.terminal {
                                             let inner = bounds.size.width - px(2. * spacing::MD);
                                             let columns =
@@ -394,7 +450,7 @@ impl SeatView {
                                             .floor()
                                             .max(1.)
                                                 as usize;
-                                            terminal.resize(columns, lines);
+                                            terminal.session.read(cx).resize(columns, lines);
                                         }
                                     });
                                 },
