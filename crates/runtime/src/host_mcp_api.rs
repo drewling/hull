@@ -33,7 +33,7 @@ pub enum HostMcpTransport {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum HostMcpRecordedStatus {
     NotObserved,
-    Registered,
+    ToolsListed,
     Skipped,
     NeedsSignIn,
 }

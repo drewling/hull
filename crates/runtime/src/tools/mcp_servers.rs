@@ -178,7 +178,7 @@ fn summary_json(server: &HostMcpSummary) -> serde_json::Value {
         "enabled": server.enabled,
         "status": match server.status {
             HostMcpRecordedStatus::NotObserved => "not_connected",
-            HostMcpRecordedStatus::Registered => "tools_listed",
+            HostMcpRecordedStatus::ToolsListed => "tools_listed",
             HostMcpRecordedStatus::Skipped => "failed",
             HostMcpRecordedStatus::NeedsSignIn => "needs_sign_in",
         },

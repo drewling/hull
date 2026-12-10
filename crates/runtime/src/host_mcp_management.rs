@@ -50,7 +50,7 @@ impl Runtime {
                         .iter()
                         .any(|session| session.key().server() == name)
                 {
-                    HostMcpRecordedStatus::Registered
+                    HostMcpRecordedStatus::ToolsListed
                 } else if let Some(failure) = failures
                     .get(&None)
                     .and_then(|entries| entries.iter().find(|entry| entry.server == name))

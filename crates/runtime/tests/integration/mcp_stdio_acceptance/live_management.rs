@@ -72,7 +72,7 @@ async fn saved_unreachable_server_can_be_repaired_without_reopening() {
     let [current] = rows.as_slice() else {
         panic!("expected repaired server")
     };
-    assert_eq!(current.status, HostMcpRecordedStatus::Registered);
+    assert_eq!(current.status, HostMcpRecordedStatus::ToolsListed);
     assert_eq!(call_log_lines(&start), 1);
     assert!(matches!(
         runtime
@@ -173,7 +173,7 @@ async fn dropping_save_observer_does_not_abandon_registered_child() {
     let [row] = rows.as_slice() else {
         panic!("expected committed save to survive observer")
     };
-    assert_eq!(row.status, HostMcpRecordedStatus::Registered);
+    assert_eq!(row.status, HostMcpRecordedStatus::ToolsListed);
     tokio::time::timeout(
         Duration::from_secs(10),
         runtime.shutdown(ShutdownMode::Drain),
