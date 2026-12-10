@@ -116,8 +116,14 @@ fn files_use_pdf_document_only_when_bytes_are_pdf() {
         body["messages"][0]["content"][0]["source"]["data"],
         "JVBERi1ieXRlcw=="
     );
+    let body = super::request_body(&make_request(b"plain notes")).unwrap();
+    assert_eq!(body["messages"][0]["content"][0]["type"], "text");
+    assert_eq!(
+        body["messages"][0]["content"][0]["text"],
+        "Attached file document.pdf:\nplain notes"
+    );
     assert!(matches!(
-        super::request_body(&make_request(b"not a PDF")),
+        super::request_body(&make_request(&[0xff, 0xfe])),
         Err(ProviderError::UnsupportedFile)
     ));
 }
