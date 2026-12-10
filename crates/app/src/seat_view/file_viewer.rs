@@ -240,6 +240,7 @@ impl SeatView {
         let Some(FileViewer {
             path,
             content: FileContent::Pdf(pages),
+            ..
         }) = &mut self.file_viewer
         else {
             return;
