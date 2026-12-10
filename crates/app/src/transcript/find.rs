@@ -257,7 +257,15 @@ impl TranscriptView {
             if find.older.searching {
                 return true;
             }
-            let search = !find.older.exhausted && !find.older.query.trim().is_empty();
+            // With every run loaded there is nothing older to search, so Find wraps instead.
+            let unloaded = self.run_descriptors.iter().any(|descriptor| {
+                !self
+                    .loaded_runs
+                    .iter()
+                    .any(|loaded| loaded.metadata.run == descriptor.run)
+            });
+            let search =
+                unloaded && !find.older.exhausted && !find.older.query.trim().is_empty();
             if search {
                 self.fetch_older_page(cx);
             }
