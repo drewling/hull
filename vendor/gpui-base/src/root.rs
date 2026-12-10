@@ -302,11 +302,7 @@ impl Render for Root {
             .key_context(CONTEXT)
             .on_action(cx.listener(Self::on_action_tab))
             .on_action(cx.listener(Self::on_action_tab_prev))
-            // Hull patch: listen only while text is selected, so menu validation
-            // disables Copy when nothing in the window can be copied.
-            .when(crate::TextSelection::has_selection(window, cx), |this| {
-                this.on_action(cx.listener(Self::on_action_copy))
-            })
+            .on_action(cx.listener(Self::on_action_copy))
             .relative()
             .size_full()
             .child(TextSelectionLayer)

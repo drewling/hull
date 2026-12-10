@@ -16,10 +16,6 @@ pub struct MotionTokens {
     pub easing_move: Easing,
     pub spring_control: Spring,
     pub spring_move: Spring,
-    /// Perceptual duration of the critically damped spring a dialog or sheet enters on.
-    pub surface_enter: Duration,
-    /// How long a dialog or sheet takes to leave, on `easing_exit`; shorter than the entrance.
-    pub surface_exit: Duration,
     pub distance_short: Rems,
     pub distance_medium: Rems,
 }
@@ -41,8 +37,6 @@ impl Default for MotionTokens {
             spring_move: Spring::new(Duration::from_millis(280))
                 .with_damping(0.85)
                 .with_epsilon(0.1),
-            surface_enter: Duration::from_millis(320),
-            surface_exit: Duration::from_millis(180),
             distance_short: rems(0.25),
             distance_medium: rems(0.5),
         }

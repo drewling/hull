@@ -12,42 +12,17 @@ use gpui::{
 use gpui_base::{ElementExt as _, LogicalStyledExt as _, TextSelectionScopeId, motion::Transition};
 use rust_i18n::t;
 
-/// Lets the host app lay one overlay over every dialog surface while it enters or exits.
-/// The function gets a key unique per stacked dialog and how far the surface is from its resting
-/// state, 1 at the start of the entrance and 0 once it has settled.
-#[derive(Clone, Copy)]
-pub struct DialogSurfaceOverlay(pub fn(String, f32) -> AnyElement);
-
-impl gpui::Global for DialogSurfaceOverlay {}
-
-/// Set by the app to make dialogs crossfade, instead of appearing at once, while Reduce Motion is on.
-/// The crossfade is opacity only, over `duration_fast`, with no travel and no blur.
-#[derive(Clone, Copy)]
-pub struct DialogCrossfade;
-
-impl gpui::Global for DialogCrossfade {}
-
 use crate::{
     ActiveTheme as _, IconName, Sizable as _, StyledExt, TITLE_BAR_HEIGHT, WindowExt as _,
+    animation::cubic_bezier,
     button::{Button, ButtonVariant, ButtonVariants as _},
     dialog::{DialogContent, DialogDispatchAnchor, DialogTitle},
     scroll::ScrollableElement as _,
     styled::FOCUS_RING_WIDTH,
-    theme::MotionTokens,
     v_flex,
 };
 
-/// How long a dialog's entrance spring takes to settle at the default motion tokens. Exits are
-/// shorter, so this bounds both.
-pub static ANIMATION_DURATION: LazyLock<Duration> =
-    LazyLock::new(|| enter_spring(MotionTokens::default().surface_enter).0);
-
-/// The entrance curve: a critically damped spring whose period is `perceptual`, like SwiftUI's
-/// `.spring(duration:)` with no bounce, sampled over its settling time.
-fn enter_spring(perceptual: Duration) -> (Duration, impl Fn(f32) -> f32) {
-    let omega = std::f32::consts::TAU / perceptual.as_secs_f32().max(f32::EPSILON);
-    gpui::sampled_easing(gpui::SpringConfig::new(omega * omega, 2. * omega, 1.), 0.002)
-}
+pub static ANIMATION_DURATION: LazyLock<Duration> = LazyLock::new(|| Duration::from_secs_f64(0.25));
 pub use gpui_base::actions::{Cancel, Confirm};
 
 type OkHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) -> bool + 'static>;
@@ -613,7 +588,7 @@ impl Dialog {
         self
     }
 
-    /// Sets how the dialog enters, defaulting to [`DialogEntrance::FadeSlide`].
+    /// Sets how the dialog enters, defaulting to [`DialogEntrance::SlideDown`].
     ///
     /// This controls the surface and backdrop together, and closing animates
     /// both back out. Reduced motion skips both and shows the final state
@@ -628,32 +603,26 @@ impl Dialog {
     /// Mirrors the entrance: [`DialogEntrance::None`], reduced motion, and a
     /// zero theme duration leave nothing to animate out.
     pub(crate) fn exit_duration(&self, cx: &App) -> Duration {
-        if self.props.entrance == DialogEntrance::None {
+        if cx.reduce_motion() {
             return Duration::ZERO;
         }
-        if cx.reduce_motion() {
-            return if cx.has_global::<DialogCrossfade>() {
-                cx.theme().motion_tokens().duration_fast
-            } else {
-                Duration::ZERO
-            };
+
+        match self.props.entrance {
+            DialogEntrance::None => Duration::ZERO,
+            DialogEntrance::SlideDown => *ANIMATION_DURATION,
+            _ => cx.theme().motion_tokens().duration_normal,
         }
-        cx.theme().motion_tokens().surface_exit
     }
 
-    /// Enter on a critically damped spring and leave faster on an ease-in curve. Each
-    /// direction continues from the position it was interrupted at.
-    pub(crate) fn motion_transition(&self, closing: bool, cx: &App) -> Transition {
-        let tokens = cx.theme().motion_tokens();
-        if closing {
-            let easing = tokens.easing_exit.clone();
-            Transition::new(self.exit_duration(cx))
-                .ease(move |delta| easing.sample(delta).clamp(0., 1.))
-        } else if cx.reduce_motion() || self.props.entrance == DialogEntrance::None {
-            Transition::new(Duration::ZERO)
+    pub(crate) fn motion_transition(&self, cx: &App) -> Transition {
+        let transition = Transition::new(self.exit_duration(cx));
+        // Use the same curve in both directions: changing the curve at the
+        // reversal would resample the entrance at a different position.
+        if self.props.entrance == DialogEntrance::SlideDown {
+            transition.ease(cubic_bezier(1. / 3., 0.72, 2. / 3., 1.))
         } else {
-            let (duration, easing) = enter_spring(tokens.surface_enter);
-            Transition::new(duration).ease(easing)
+            let easing = cx.theme().motion_tokens().easing_enter.clone();
+            transition.ease(move |delta| easing.sample(delta).clamp(0., 1.))
         }
     }
 
@@ -728,7 +697,6 @@ impl RenderOnce for Dialog {
         let layer_ix = self.layer_ix;
         let selection_scope = self.selection_scope;
         let on_close = self.button_props.close_handler();
-        let exit_duration = self.exit_duration(cx);
         let on_ok = self.button_props.ok_handler();
         let on_cancel = self.button_props.cancel_handler();
 
@@ -758,14 +726,12 @@ impl RenderOnce for Dialog {
         let visibility = self
             .motion
             .map_or(1.0, |motion| motion.visibility.clamp(0., 1.));
-        let fade_overlay = closing && self.props.overlay_visible;
-        let surface_overlay = cx.try_global::<DialogSurfaceOverlay>().copied().map(|overlay| {
-            (overlay.0)(
-                format!("dialog-surface-overlay-{}", self.stack_depth),
-                if cx.reduce_motion() { 0. } else { 1.0 - visibility },
-            )
-        });
-        let travel = motion.distance_medium.to_pixels(window.rem_size());
+        // The backdrop paints in the base's deferred pass, where this
+        // layer's opacity no longer applies, so the dim is painted here
+        // instead: it then fades with the surface on the entrance too,
+        // as it already did on the exit.
+        let paint_overlay = self.props.overlay_visible;
+        let travel = motion.distance_short.to_pixels(window.rem_size());
         let width = self
             .props
             .width
@@ -810,7 +776,7 @@ impl RenderOnce for Dialog {
                     .when(!closing, |this| this.occlude())
                     .w(view_size.width)
                     .h(view_size.height)
-                    .when(fade_overlay, |this| {
+                    .when(paint_overlay, |this| {
                         this.child(div().absolute().inset_0().bg(overlay_color(true, cx)))
                     })
                     .child(
@@ -836,29 +802,14 @@ impl RenderOnce for Dialog {
                                     div()
                                         .absolute()
                                         .size_full()
-                                        .window_control_area(WindowControlArea::Drag)
-                                        .when(self.props.overlay_visible, |overlay| {
-                                            overlay.bg(overlay_color(true, cx).opacity(visibility))
-                                        }),
+                                        .window_control_area(WindowControlArea::Drag),
                                 )
                             })
                             .on_ok(move |event, window, cx| !closing && on_ok(event, window, cx))
                             .on_cancel(move |event, window, cx| {
                                 !closing && on_cancel(event, window, cx)
                             })
-                            .on_close(move |event, window, cx| {
-                                // The builder runs every frame of the exit, and callers clear what it
-                                // reads here, so the callback waits for the exit to finish. The click
-                                // that closes a dialog always lands before `closing` is set.
-                                if closing {
-                                    return;
-                                }
-                                let (event, on_close) = (event.clone(), on_close.clone());
-                                let opened = WindowState::read(window, cx).next_dialog_id;
-                                crate::root::run_after_exit(exit_duration, opened, window, cx, move |window, cx| {
-                                    on_close(&event, window, cx)
-                                });
-                            })
+                            .on_close(move |event, window, cx| on_close(event, window, cx))
                             .request_close(move |deferred, window, cx| {
                                 // A dialog already leaving must not close
                                 // whatever sits below it.
@@ -960,7 +911,6 @@ impl RenderOnce for Dialog {
                                                     .child(footer),
                                             )
                                         })
-                                        .children(surface_overlay)
                                         .children(self.props.close_button.then(|| {
                                             let top = (paddings.top - px(10.)).max(px(8.));
                                             let right = (paddings.right - px(10.)).max(px(8.));
@@ -1152,7 +1102,9 @@ pub(crate) mod tests {
             window.open_alert_dialog(cx, |alert, _, _| {
                 alert
                     .title(String::from("Replace existing file?"))
-                    .description(SharedString::from("A file named report.csv already exists."))
+                    .description(SharedString::from(
+                        "A file named report.csv already exists.",
+                    ))
             })
         });
         cx.run_until_parked();
@@ -1179,7 +1131,10 @@ pub(crate) mod tests {
     fn only_plain_text_names_a_dialog() {
         assert_eq!(plain_text(&"Title").as_deref(), Some("Title"));
         assert_eq!(plain_text(&String::from("Title")).as_deref(), Some("Title"));
-        assert_eq!(plain_text(&SharedString::from("Title")).as_deref(), Some("Title"));
+        assert_eq!(
+            plain_text(&SharedString::from("Title")).as_deref(),
+            Some("Title")
+        );
         assert_eq!(plain_text(&div().child("Title")), None);
     }
 
@@ -1284,7 +1239,7 @@ pub(crate) mod tests {
     fn test_dialog_entrance_builder(cx: &mut TestAppContext) {
         cx.update(crate::init);
         cx.update(|cx| {
-            assert_eq!(Dialog::new(cx).props.entrance, DialogEntrance::FadeSlide);
+            assert_eq!(Dialog::new(cx).props.entrance, DialogEntrance::SlideDown);
             for entrance in [
                 DialogEntrance::SlideDown,
                 DialogEntrance::Fade,
@@ -1833,12 +1788,6 @@ pub(crate) mod tests {
         cx.background_executor
             .advance_clock(*ANIMATION_DURATION + Duration::from_millis(1));
         frame(cx);
-        assert!(
-            cx.debug_bounds("focus-ring").is_none(),
-            "a dialog opened without the keyboard shows no ring on its focused input"
-        );
-        cx.simulate_keystrokes("left");
-        frame(cx);
         let ring = cx
             .debug_bounds("focus-ring")
             .expect("the focused input draws its ring");
@@ -1887,6 +1836,35 @@ pub(crate) mod tests {
             assert!(cancel.is_focused(window));
             assert!(!ok.is_focused(window));
         });
+    }
+
+    /// The button a dialog focuses on opening draws no focus ring, because
+    /// the user did not move focus there; the ring shows once they press Tab.
+    #[gpui::test]
+    fn the_button_focused_on_opening_shows_its_ring_only_after_tab(cx: &mut TestAppContext) {
+        let cx = window(cx, size(px(1000.), px(800.)));
+        let (cancel, ok) = cx.update(|_, cx| (cx.focus_handle(), cx.focus_handle()));
+        let (first, second) = (cancel.clone(), ok.clone());
+        open(cx, move |dialog, _, _| {
+            dialog.title("Delete?").child("body").footer(
+                div()
+                    .child(Button::new("cancel").label("Cancel").track_focus(&first))
+                    .child(Button::new("ok").label("Delete").track_focus(&second)),
+            )
+        });
+        cx.update(|window, _| assert!(cancel.is_focused(window)));
+        assert!(
+            cx.debug_bounds("focus-ring").is_none(),
+            "the button focused on opening draws no ring"
+        );
+
+        cx.simulate_keystrokes("tab");
+        frame(cx);
+        cx.update(|window, _| assert!(ok.is_focused(window)));
+        assert!(
+            cx.debug_bounds("focus-ring").is_some(),
+            "the button reached with Tab draws its ring"
+        );
     }
 
     /// A control the application focuses while opening the dialog keeps
@@ -1961,6 +1939,220 @@ pub(crate) mod tests {
         cx.update(|window, _| assert!(background.is_focused(window)));
     }
 
+    /// When the focused control leaves the tree, as in a section switch,
+    /// focus returns to the dialog, so Escape still closes it.
+    #[gpui::test]
+    fn removing_the_focused_control_keeps_escape_working(cx: &mut TestAppContext) {
+        let cx = window(cx, size(px(1000.), px(800.)));
+        let button = cx.update(|_, cx| cx.focus_handle());
+        let show_button = Rc::new(Cell::new(true));
+        let (tracked, shown) = (button.clone(), show_button.clone());
+        open(cx, move |dialog, _, _| {
+            dialog
+                .title("Settings")
+                .child(div().when(shown.get(), |this| {
+                    this.child(Button::new("theme").label("Theme").track_focus(&tracked))
+                }))
+        });
+        cx.update(|window, _| assert!(button.is_focused(window)));
+
+        show_button.set(false);
+        frame(cx);
+        cx.update(|window, cx| {
+            let state = WindowState::read(window, cx);
+            assert!(state.active_dialogs[0].focus_handle().is_focused(window));
+        });
+
+        cx.simulate_keystrokes("escape");
+        cx.update(|window, cx| assert!(WindowState::read(window, cx).active_dialogs.is_empty()));
+    }
+
+    /// Focus lost inside a dialog goes to the closest focusable ancestor that
+    /// is still rendered, such as a panel the application tracks, before the
+    /// dialog itself.
+    #[gpui::test]
+    fn removing_the_focused_control_focuses_its_closest_remaining_ancestor(
+        cx: &mut TestAppContext,
+    ) {
+        let cx = window(cx, size(px(1000.), px(800.)));
+        let (panel, button) = cx.update(|_, cx| (cx.focus_handle(), cx.focus_handle()));
+        let show_button = Rc::new(Cell::new(true));
+        let (tracked_panel, tracked_button, shown) =
+            (panel.clone(), button.clone(), show_button.clone());
+        open(cx, move |dialog, window, _| {
+            let panel_focused = tracked_panel.is_focused(window);
+            dialog.title("Settings").child(
+                div()
+                    .track_focus(&tracked_panel)
+                    .when(panel_focused, |this| {
+                        this.child(div().size_1().debug_selector(|| "panel-focused".into()))
+                    })
+                    .when(shown.get(), |this| {
+                        this.child(
+                            Button::new("theme")
+                                .label("Theme")
+                                .track_focus(&tracked_button),
+                        )
+                    }),
+            )
+        });
+        cx.update(|window, _| assert!(button.is_focused(window)));
+
+        show_button.set(false);
+        frame(cx);
+        cx.update(|window, _| assert!(panel.is_focused(window)));
+        assert!(
+            cx.debug_bounds("panel-focused").is_some(),
+            "a frame is drawn with the recovered focus"
+        );
+    }
+
+    /// Confirming a dialog stacked on another gives the focus back to the
+    /// control that opened it once the exit transition ends, rather than to
+    /// the dialog below.
+    #[gpui::test]
+    fn a_deferred_close_above_a_dialog_returns_focus_to_its_trigger(cx: &mut TestAppContext) {
+        let cx = window(cx, size(px(1000.), px(800.)));
+        cx.update(|_, cx| cx.set_reduce_motion(false));
+        let trigger = cx.update(|_, cx| cx.focus_handle());
+        let tracked = trigger.clone();
+        open(cx, move |dialog, _, _| {
+            dialog
+                .title("Below")
+                .child(Button::new("trigger").label("Delete").track_focus(&tracked))
+        });
+        cx.background_executor.advance_clock(*ANIMATION_DURATION);
+        frame(cx);
+        cx.update(|window, cx| trigger.focus(window, cx));
+        frame(cx);
+
+        open(cx, |dialog, _, _| dialog.title("Confirm").child("body"));
+        cx.background_executor.advance_clock(*ANIMATION_DURATION);
+        frame(cx);
+        cx.update(|window, cx| Dialog::defer_close_dialog(window, cx));
+        frame(cx);
+        cx.background_executor
+            .advance_clock(*ANIMATION_DURATION + Duration::from_millis(1));
+        frame(cx);
+        cx.update(|window, _| assert!(trigger.is_focused(window)));
+    }
+
+    /// Confirming a dialog opened from a sheet gives the focus back to the
+    /// control in the sheet that opened it, rather than to the sheet.
+    #[gpui::test]
+    fn a_deferred_close_above_a_sheet_returns_focus_to_its_trigger(cx: &mut TestAppContext) {
+        let cx = window(cx, size(px(1000.), px(800.)));
+        cx.update(|_, cx| cx.set_reduce_motion(false));
+        let trigger = cx.update(|_, cx| cx.focus_handle());
+        let tracked = trigger.clone();
+        cx.update(|window, cx| {
+            window.open_sheet(cx, move |sheet, _, _| {
+                sheet
+                    .title("Variables")
+                    .child(Button::new("trigger").label("Delete").track_focus(&tracked))
+            })
+        });
+        frame(cx);
+        cx.update(|window, cx| trigger.focus(window, cx));
+        frame(cx);
+
+        open(cx, |dialog, _, _| dialog.title("Confirm").child("body"));
+        cx.background_executor.advance_clock(*ANIMATION_DURATION);
+        frame(cx);
+        cx.update(|window, cx| Dialog::defer_close_dialog(window, cx));
+        frame(cx);
+        cx.background_executor
+            .advance_clock(*ANIMATION_DURATION + Duration::from_millis(1));
+        frame(cx);
+        cx.update(|window, _| assert!(trigger.is_focused(window)));
+    }
+
+    /// When confirming removes the control that opened the dialog, as a
+    /// "Delete this row?" confirmation does, focus goes to the sheet below
+    /// once the exit transition ends, so Escape still closes it.
+    #[gpui::test]
+    fn a_deferred_close_that_removes_its_trigger_focuses_the_sheet(cx: &mut TestAppContext) {
+        let cx = window(cx, size(px(1000.), px(800.)));
+        cx.update(|_, cx| cx.set_reduce_motion(false));
+        let trigger = cx.update(|_, cx| cx.focus_handle());
+        let show_trigger = Rc::new(Cell::new(true));
+        let (tracked, shown) = (trigger.clone(), show_trigger.clone());
+        cx.update(|window, cx| {
+            window.open_sheet(cx, move |sheet, _, _| {
+                sheet
+                    .title("Variables")
+                    .child(div().when(shown.get(), |this| {
+                        this.child(Button::new("trigger").label("Delete").track_focus(&tracked))
+                    }))
+            })
+        });
+        frame(cx);
+        cx.update(|window, cx| trigger.focus(window, cx));
+        frame(cx);
+
+        open(cx, |dialog, _, _| {
+            dialog.title("Delete this row?").child("body")
+        });
+        cx.background_executor.advance_clock(*ANIMATION_DURATION);
+        frame(cx);
+        show_trigger.set(false);
+        cx.update(|window, cx| Dialog::defer_close_dialog(window, cx));
+        frame(cx);
+        cx.background_executor
+            .advance_clock(*ANIMATION_DURATION + Duration::from_millis(1));
+        frame(cx);
+        cx.update(|window, cx| {
+            let state = WindowState::read(window, cx);
+            let sheet = state
+                .active_sheet
+                .as_ref()
+                .expect("the sheet is still open");
+            assert!(sheet.focus_handle().is_focused(window));
+        });
+
+        cx.simulate_keystrokes("escape");
+        cx.update(|window, cx| assert!(WindowState::read(window, cx).active_sheet.is_none()));
+    }
+
+    /// A sheet keeps focus on itself when it opens. When a control the user
+    /// focused leaves the tree, as when a list rebuilds its rows, focus
+    /// returns to the sheet, so Escape still closes it.
+    #[gpui::test]
+    fn removing_the_focused_control_in_a_sheet_keeps_escape_working(cx: &mut TestAppContext) {
+        let cx = window(cx, size(px(1000.), px(800.)));
+        let button = cx.update(|_, cx| cx.focus_handle());
+        let show_button = Rc::new(Cell::new(true));
+        let (tracked, shown) = (button.clone(), show_button.clone());
+        cx.update(|window, cx| {
+            window.open_sheet(cx, move |sheet, _, _| {
+                sheet
+                    .title("Variables")
+                    .child(div().when(shown.get(), |this| {
+                        this.child(Button::new("row").label("Row").track_focus(&tracked))
+                    }))
+            })
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.update(|window, cx| button.focus(window, cx));
+        frame(cx);
+        cx.update(|window, _| assert!(button.is_focused(window)));
+
+        show_button.set(false);
+        frame(cx);
+        cx.update(|window, cx| {
+            let state = WindowState::read(window, cx);
+            let sheet = state
+                .active_sheet
+                .as_ref()
+                .expect("the sheet is still open");
+            assert!(sheet.focus_handle().is_focused(window));
+        });
+
+        cx.simulate_keystrokes("escape");
+        cx.update(|window, cx| assert!(WindowState::read(window, cx).active_sheet.is_none()));
+    }
+
     /// The most opaque background painted at the surface's current bounds.
     fn surface_alpha(cx: &mut VisualTestContext) -> f32 {
         let bounds = cx.debug_bounds("dialog-0").unwrap();
@@ -1980,6 +2172,63 @@ pub(crate) mod tests {
                         && (quad.bounds.size.height.0 - height).abs() < 1.0
                 })
                 .filter_map(|quad| quad.background.as_solid().map(|color| color.a))
+                .fold(0.0_f32, f32::max)
+        })
+    }
+
+    /// The dim behind a dialog fades with the surface on the way in, as it
+    /// already does on the way out. The backdrop paints in the base's deferred
+    /// pass, where the layer's own opacity no longer applies, so the entrance
+    /// must paint the dim itself instead of leaving it at full strength.
+    #[gpui::test]
+    fn the_backdrop_fades_in_with_the_surface(cx: &mut TestAppContext) {
+        for entrance in [
+            DialogEntrance::SlideDown,
+            DialogEntrance::Fade,
+            DialogEntrance::FadeSlide,
+        ] {
+            let cx = window(cx, size(px(1000.), px(800.)));
+            cx.update(|_, cx| cx.set_reduce_motion(false));
+            open(cx, move |dialog, _, _| {
+                dialog.title("Fading").child("body").entrance(entrance)
+            });
+            cx.background_executor
+                .advance_clock(Duration::from_millis(20));
+            frame(cx);
+
+            let surface = surface_alpha(cx);
+            let overlay = cx.update(|_, cx| cx.theme().overlay.a);
+            let backdrop = backdrop_alpha(cx);
+            assert!(
+                surface < 0.95,
+                "{entrance:?} should still be entering, surface alpha {surface}"
+            );
+            assert!(
+                (backdrop - overlay * surface).abs() < 0.002,
+                "{entrance:?}: the backdrop must fade with the surface, \
+                 backdrop {backdrop}, overlay {overlay}, surface {surface}"
+            );
+        }
+    }
+
+    /// The alpha of the dim painted behind the dialog, sampled in a corner the
+    /// surface and its shadow never reach.
+    fn backdrop_alpha(cx: &mut VisualTestContext) -> f32 {
+        let scale = cx.update(|window, _| window.scale_factor());
+        let at = point(px(5.), px(5.));
+        let (x, y) = (f32::from(at.x) * scale, f32::from(at.y) * scale);
+        cx.update(|window, _| {
+            window
+                .painted_quads()
+                .into_iter()
+                .filter(|quad| {
+                    x >= quad.bounds.origin.x.0
+                        && x <= quad.bounds.right().0
+                        && y >= quad.bounds.origin.y.0
+                        && y <= quad.bounds.bottom().0
+                })
+                .filter_map(|quad| quad.background.as_solid().map(|color| color.a))
+                .filter(|alpha| *alpha < 1.0)
                 .fold(0.0_f32, f32::max)
         })
     }
