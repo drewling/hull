@@ -33,24 +33,6 @@ pub(crate) fn command_footer_bindings() -> [gpui::KeyBinding; 2] {
     ]
 }
 
-/// The project's files for `@` mentions, as root-relative paths.
-#[derive(Clone, Default)]
-pub(super) struct MentionFiles {
-    /// Set when the seat works outside the project root, so mentions are absolute and resolve there.
-    absolute_root: Option<std::path::PathBuf>,
-    paths: std::rc::Rc<[String]>,
-}
-
-impl MentionFiles {
-    /// The text a mention inserts: the path the receiving seat resolves to this file.
-    fn mention(&self, path: &str) -> String {
-        self.absolute_root.as_ref().map_or_else(
-            || path.to_owned(),
-            |root| root.join(path).display().to_string(),
-        )
-    }
-}
-
 pub(super) struct CommandDiscoveryError {
     query: String,
     identity: std::rc::Rc<()>,
@@ -452,13 +434,7 @@ impl SeatView {
             return;
         }
         self.file_mention_task = Some(cx.spawn(async move |this, cx| {
-            let files = project
-                .project_files(seat)
-                .await
-                .map(|(absolute_root, paths)| MentionFiles {
-                    absolute_root,
-                    paths: paths.into(),
-                });
+            let files = project.project_files(seat).await.map(std::rc::Rc::new);
             // A released seat view no longer needs the file list.
             this.update(cx, |view, cx| {
                 view.file_mention_task = None;
@@ -493,7 +469,7 @@ impl SeatView {
         if indices.is_empty() {
             return Some(panel.child(Self::suggestion_status(
                 "file-mention-no-matches",
-                format!("No project files match “{query}”"),
+                if files.incomplete { format!("No matches for “{query}” in the files scanned. You can type the path directly.") } else { format!("No project files match “{query}”") },
                 cx,
             )));
         }
@@ -537,6 +513,13 @@ impl SeatView {
                 }
             }));
             panel = panel.child(self.suggestion_item(index, highlighted, row, cx));
+        }
+        if files.incomplete {
+            panel = panel.child(Self::suggestion_status(
+                "file-mention-incomplete",
+                "Some project files could not be scanned.".to_owned(),
+                cx,
+            ));
         }
         Some(panel)
     }

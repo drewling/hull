@@ -375,6 +375,7 @@ async fn file_mention_tells_same_named_files_apart_and_escape_keeps_the_draft(
         std::fs::write(path, "x").unwrap();
     }
     std::fs::write(root.path().join(".gitignore"), "build/\n").unwrap();
+    std::os::unix::fs::symlink(root.path(), root.path().join("parent")).unwrap();
     let executor = tokio::runtime::Runtime::new().unwrap();
     let provider = Arc::new(ScriptedProvider::new(vec![]));
     let (runtime, data, target, seat, _) =
@@ -385,6 +386,17 @@ async fn file_mention_tells_same_named_files_apart_and_escape_keeps_the_draft(
     window
         .condition(&view, |view, _| view.project_files.is_some())
         .await;
+    assert!(
+        window.update(|_, cx| view
+            .read(cx)
+            .project_files
+            .as_ref()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .incomplete),
+        "following a directory loop leaves the scan incomplete"
+    );
     let rows = |window: &mut gpui::VisualTestContext| {
         window.update(|window, cx| {
             window.draw(cx).clear(cx);

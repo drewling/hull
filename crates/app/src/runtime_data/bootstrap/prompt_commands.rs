@@ -75,7 +75,7 @@ impl RuntimeProjectData {
     pub(crate) async fn project_files(
         &self,
         seat: hull_core::SeatId,
-    ) -> Result<(Option<std::path::PathBuf>, Vec<String>), String> {
+    ) -> Result<hull_runtime::ProjectFileSuggestions, String> {
         let runtime = self.runtime.clone();
         let project = self.project;
         self.executor
