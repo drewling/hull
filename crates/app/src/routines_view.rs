@@ -52,6 +52,11 @@ pub(crate) fn editor_tab_bindings() -> [gpui::KeyBinding; 2] {
 
 pub(crate) enum RoutinesEvent {
     ShowProjectHome,
+    /// Opens the seat's chat at the prompt of a routine run's recorded task.
+    OpenConversation {
+        seat: SeatId,
+        task: TaskId,
+    },
 }
 
 impl gpui::EventEmitter<RoutinesEvent> for RoutinesView {}

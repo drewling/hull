@@ -515,11 +515,16 @@ impl AppShell {
             let view =
                 cx.new(|cx| RoutinesView::new(data, seat_names.unwrap_or_default(), window, cx));
             self.routines_subscription =
-                Some(cx.subscribe(&view, |shell, _, event, cx| match event {
-                    crate::routines_view::RoutinesEvent::ShowProjectHome => {
-                        shell.show_project_home(cx);
-                    }
-                }));
+                Some(
+                    cx.subscribe_in(&view, window, |shell, _, event, window, cx| match event {
+                        crate::routines_view::RoutinesEvent::ShowProjectHome => {
+                            shell.show_project_home(cx);
+                        }
+                        crate::routines_view::RoutinesEvent::OpenConversation { seat, task } => {
+                            shell.open_seat(*seat, Some(*task), window, cx);
+                        }
+                    }),
+                );
             self.routines_view = Some(view);
         }
         self.sync_routines_roster(cx);

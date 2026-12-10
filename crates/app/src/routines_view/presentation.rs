@@ -192,6 +192,16 @@ impl RoutinesView {
         let result_handler = Rc::new(cx.listener(move |this, _, _, cx| {
             this.toggle_declared_result(routine_id, last_run, cx);
         }));
+        let conversation_handler = Rc::new(cx.listener(move |this, _, _, cx| {
+            if let Some(run) = last_run
+                && this.selection.project() == run.project
+            {
+                cx.emit(RoutinesEvent::OpenConversation {
+                    seat: run.seat,
+                    task: run.task,
+                });
+            }
+        }));
         let pause_handler = Rc::new(cx.listener(move |this, _, _, cx| {
             if this.selection == delete_selection
                 && this.state.rows.iter().any(|routine| {
@@ -261,6 +271,12 @@ impl RoutinesView {
                                     let handler = Rc::clone(&result_handler);
                                     move |event, window, app| handler(event, window, app)
                                 }),
+                        )
+                        .item(
+                            PopupMenuItem::new("Open conversation").on_click({
+                                let handler = Rc::clone(&conversation_handler);
+                                move |event, window, app| handler(event, window, app)
+                            }),
                         )
                     } else {
                         menu
