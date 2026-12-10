@@ -17,6 +17,7 @@ Open [product.figcraft](product.figcraft) or [website.figcraft](website.figcraft
 | Sidebar footer > Briefing hidden | [Light mode](previews/sidebar-footer-no-briefing-light.png) · [Dark mode](previews/sidebar-footer-no-briefing-dark.png) |
 | About > Update downloading, size known | [Light mode](previews/about-downloading-light.png) · [Dark mode](previews/about-downloading-dark.png) |
 | About > Update downloading, size unknown | [Light mode](previews/about-downloading-unknown-light.png) · [Dark mode](previews/about-downloading-unknown-dark.png) |
+| About > Update downloading, scrolled to end | [Light mode](previews/about-scrolled-light.png) · [Dark mode](previews/about-scrolled-dark.png) |
 | Project menu > Delete project, active project | [Light mode](previews/project-menu-active-delete-light.png) · [Dark mode](previews/project-menu-active-delete-dark.png) |
 | Project menu > Delete project, archived project | [Light mode](previews/project-menu-archived-delete-light.png) · [Dark mode](previews/project-menu-archived-delete-dark.png) |
 | Project > Delete from Hull confirmation | [Light mode](previews/project-delete-confirm-light.png) · [Dark mode](previews/project-delete-confirm-dark.png) |
