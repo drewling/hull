@@ -29,6 +29,7 @@ Open [product.figcraft](product.figcraft) or [website.figcraft](website.figcraft
 | Settings > MCP > Add URL server | [Light mode](previews/mcp-add-server-url-light.png) · [Dark mode](previews/mcp-add-server-url-dark.png) |
 | Settings > MCP > Row actions (toggle, Test, trash, Sign in) | [Light mode](previews/mcp-row-actions-light.png) · [Dark mode](previews/mcp-row-actions-dark.png) |
 | Routines > Open conversation from a failed run | [With result, light](previews/routine-last-run-conversation-light.png) · [Dark](previews/routine-last-run-conversation-dark.png) · No result: [Light](previews/routine-last-run-no-result-light.png) · [Dark](previews/routine-last-run-no-result-dark.png) |
+| Composer > @ file mention | Suggestions: [Light](previews/file-mention-suggestions-light.png) · [Dark](previews/file-mention-suggestions-dark.png) · Sent: [Light](previews/file-mention-sent-light.png) · [Dark](previews/file-mention-sent-dark.png) |
 | Website | [Desktop](previews/website-desktop.png) · [Mobile](previews/website-mobile.png) · Changelog: [Desktop](previews/changelog-desktop.png) · [Mobile](previews/changelog-mobile.png) |
 
 ## Edit a branch copy
