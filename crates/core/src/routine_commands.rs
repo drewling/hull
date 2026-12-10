@@ -63,6 +63,8 @@ pub struct RoutineLastRun {
     /// The seat whose chat holds the run's conversation.
     pub seat: SeatId,
     pub task: TaskId,
+    /// Whether this run's task has a declared completion result.
+    pub has_declared_result: bool,
     pub state: RoutineLastRunState,
     pub at: Timestamp,
 }

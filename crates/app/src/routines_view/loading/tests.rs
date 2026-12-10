@@ -24,6 +24,7 @@ fn context() -> (
         occurrence: hull_core::OccurrenceId::new(),
         seat: hull_core::SeatId::new(),
         task,
+        has_declared_result: true,
         state: hull_core::RoutineLastRunState::Ok,
         at: hull_core::Timestamp::now(),
     };

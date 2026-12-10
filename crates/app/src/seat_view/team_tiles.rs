@@ -75,6 +75,8 @@ pub(crate) struct TeamTiles {
     selected: SeatId,
     /// Bring the selected tile into view once the grid has been measured.
     reveal_pending: bool,
+    /// Move keyboard focus after scrolling has mounted an offscreen tile.
+    focus_pending: Option<SeatId>,
     tile_width: f32,
     scroll: ScrollHandle,
     tiles: HashMap<SeatId, Tile>,
@@ -122,6 +124,7 @@ impl TeamTiles {
             seats: Vec::new(),
             selected,
             reveal_pending: true,
+            focus_pending: None,
             tile_width: DEFAULT_TILE_WIDTH,
             scroll: ScrollHandle::new(),
             tiles: HashMap::new(),
@@ -153,6 +156,7 @@ impl TeamTiles {
             .collect();
         let known = |seat: &SeatId| roster.iter().any(|item| item.seat == *seat);
         self.tiles.retain(|seat, _| known(seat));
+        self.focus_pending = self.focus_pending.filter(known);
         if self.selected != selected {
             self.selected = selected;
             self.reveal_pending = !self.reveal(selected);
@@ -236,6 +240,13 @@ impl TeamTiles {
                 },
             );
             self.follow_run(seat.seat, cx);
+        }
+        if let Some(seat) = self
+            .focus_pending
+            .filter(|seat| self.tiles.contains_key(seat))
+        {
+            self.focus_pending = None;
+            self.tiles[&seat].focus.focus(window, cx);
         }
         cx.notify();
     }
@@ -334,7 +345,10 @@ impl TeamTiles {
         };
         self.reveal(seat);
         if let Some(tile) = self.tiles.get(&seat) {
+            self.focus_pending = None;
             tile.focus.focus(window, cx);
+        } else {
+            self.focus_pending = Some(seat);
         }
         cx.notify();
     }

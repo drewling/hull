@@ -445,9 +445,13 @@ fn latest_terminal_run(
     project: ProjectId,
     routine: RoutineId,
 ) -> Result<Option<RoutineLastRun>, StoreError> {
-    let occurrence_json: Option<(String, String)> = transaction
+    let occurrence_json: Option<(String, String, bool)> = transaction
         .query_row(
-            "SELECT o.occurrence_json, r.seat_id FROM routine_occurrences o
+            "SELECT o.occurrence_json, r.seat_id,
+                    EXISTS(SELECT 1 FROM tasks t
+                           WHERE t.id=json_extract(o.occurrence_json,'$.task')
+                             AND t.outcome_source_task_id=t.id)
+             FROM routine_occurrences o
              JOIN runs r ON r.id=json_extract(o.occurrence_json,'$.run')
              WHERE o.project_id=?1 AND o.routine_id=?2
                AND o.disposition IN ('completed','cancelled','failed')
@@ -455,11 +459,11 @@ fn latest_terminal_run(
              ORDER BY json_extract(o.occurrence_json,'$.finished_at') DESC, o.occurrence_id DESC
              LIMIT 1",
             params![project.to_string(), routine.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()?;
     occurrence_json
-        .map(|(json, seat)| {
+        .map(|(json, seat, has_declared_result)| {
             let occurrence: Occurrence = serde_json::from_str(&json)?;
             let state = match occurrence.disposition {
                 OccurrenceDisposition::Completed => RoutineLastRunState::Ok,
@@ -483,6 +487,7 @@ fn latest_terminal_run(
                 task: occurrence.task.ok_or(StoreError::Persistence(
                     crate::PersistenceError::MalformedRecord,
                 ))?,
+                has_declared_result,
                 state,
                 at,
             })
