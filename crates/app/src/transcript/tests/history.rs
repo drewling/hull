@@ -2263,6 +2263,64 @@ async fn find_loads_an_older_run_holding_a_phrase_missing_from_the_loaded_messag
         .await;
 }
 
+#[gpui::test]
+async fn find_pages_a_loaded_run_until_it_reaches_a_saved_match(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let run = RunId::new();
+    let (_executor, host) = send_host_history_with_provider(
+        root.path(),
+        &[(run, "page prompt")],
+        hull_runtime::testing::ScriptedProvider::new(paged_history_turns()),
+    );
+    let target = SeatViewTarget {
+        project: None,
+        seat: SeatId::HULL_LEAD,
+    };
+    let (view, window) = mount_host_history(test_cx, host, target);
+    window
+        .condition(&view, |view, _| {
+            view.loaded_runs.iter().any(|loaded| {
+                loaded.metadata.run == run
+                    && loaded.page_load_state == TranscriptPageLoadState::Loaded
+                    && loaded.next_cursor.is_some()
+            })
+        })
+        .await;
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.open_find(window, cx);
+            let input = view.find.as_ref().unwrap().input.clone();
+            input.update(cx, |input, cx| {
+                input.set_value("end of reply", window, cx);
+                cx.emit(gpui_component::input::InputEvent::Change);
+            });
+            assert!(view.find.as_ref().unwrap().results.matches.is_empty());
+            // This is the saved-search result for the current run. Its first page is already
+            // visible, but the matching reply is on a later page.
+            view.find.as_mut().unwrap().older.runs.push_back(run);
+            view.move_find_match(false, cx);
+        });
+    });
+    window
+        .condition(&view, |view, _| {
+            view.find.as_ref().is_some_and(|find| {
+                find.jump.is_none()
+                    && find
+                        .results
+                        .matches
+                        .get(find.results.selected)
+                        .is_some_and(|item| {
+                            message_text(view.rows[item.row].message()).contains("end of reply")
+                        })
+            })
+        })
+        .await;
+}
+
 /// Twenty runs of thirteen rows each: a prompt, ten tool calls with their results and a reply.
 /// The oldest prompt holds the phrase Find looks for.
 fn long_history(

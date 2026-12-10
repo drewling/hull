@@ -31,7 +31,7 @@ pub(super) struct FindState {
     pub(super) jump: Option<RunId>,
 }
 
-/// One entry per saved-chat match in a run that is not loaded yet, newest first.
+/// One entry per saved-chat match that is not visible yet, newest first.
 #[derive(Default)]
 pub(super) struct OlderMatches {
     query: String,
@@ -221,7 +221,7 @@ impl TranscriptView {
         };
     }
 
-    /// Reads saved-chat pages until one holds a match in a run that is not loaded, then jumps to it.
+    /// Reads saved-chat pages until one holds a match that is not visible, then jumps to it.
     fn fetch_older_page(&mut self, cx: &mut Context<Self>) {
         let Some(find) = &mut self.find else { return };
         find.older.searching = true;
@@ -231,16 +231,32 @@ impl TranscriptView {
         find.older.task = Some(cx.spawn(async move |this, cx| {
             let result = data.search_seat_chat(target, query.clone(), cursor).await;
             this.update(cx, |this, cx| {
-                let Some(find) = this.find.as_mut().filter(|find| find.older.query == query) else {
+                if !this
+                    .find
+                    .as_ref()
+                    .is_some_and(|find| find.older.query == query)
+                {
+                    return;
+                }
+                let loaded_match_runs: HashSet<_> = this
+                    .find
+                    .as_ref()
+                    .into_iter()
+                    .flat_map(|find| find.results.matches.iter())
+                    .filter_map(|item| this.rows.get(item.row).map(|row| row.run))
+                    .collect();
+                let Some(find) = this.find.as_mut() else {
                     return;
                 };
                 find.older.task = None;
                 match result {
                     Ok(page) => {
-                        for item in page.matches {
-                            let run = item.run_id;
+                        let candidates: Vec<_> =
+                            page.matches.into_iter().map(|item| item.run_id).collect();
+                        for run in candidates {
                             if this.run_descriptors.iter().any(|d| d.run == run)
-                                && !this.loaded_runs.iter().any(|l| l.metadata.run == run)
+                                && !loaded_match_runs.contains(&run)
+                                && !find.older.runs.contains(&run)
                             {
                                 find.older.runs.push_back(run);
                             }
@@ -265,15 +281,34 @@ impl TranscriptView {
         }));
     }
 
-    /// Drops matches whose runs have since loaded.
+    /// Drops saved matches already visible, or exhausted runs whose page did not contain one.
     fn settle_older_matches(&mut self) {
-        let loaded: HashSet<_> = self
+        let loaded_matches: HashSet<_> = self
+            .find
+            .as_ref()
+            .into_iter()
+            .flat_map(|find| find.results.matches.iter())
+            .filter_map(|item| self.rows.get(item.row).map(|row| row.run))
+            .collect();
+        let pageable: HashSet<_> = self
+            .loaded_runs
+            .iter()
+            .filter(|loaded| {
+                loaded.page_load_state.is_loading()
+                    || loaded.fragment_cursor.is_some()
+                    || loaded.next_cursor.is_some()
+            })
+            .map(|loaded| loaded.metadata.run)
+            .collect();
+        let loaded_runs: HashSet<_> = self
             .loaded_runs
             .iter()
             .map(|loaded| loaded.metadata.run)
             .collect();
         let Some(find) = &mut self.find else { return };
-        find.older.runs.retain(|run| !loaded.contains(run));
+        find.older.runs.retain(|run| {
+            !loaded_matches.contains(run) && (pageable.contains(run) || !loaded_runs.contains(run))
+        });
     }
 
     /// Loads the newest older run that holds a match, searching the saved chat first if none is
@@ -286,14 +321,8 @@ impl TranscriptView {
             if find.older.searching {
                 return true;
             }
-            // With every run loaded there is nothing older to search, so Find wraps instead.
-            let unloaded = self.run_descriptors.iter().any(|descriptor| {
-                !self
-                    .loaded_runs
-                    .iter()
-                    .any(|loaded| loaded.metadata.run == descriptor.run)
-            });
-            let search = unloaded && !find.older.exhausted && !find.older.query.trim().is_empty();
+            // A loaded run may still hold the saved match on a later transcript page.
+            let search = !find.older.exhausted && !find.older.query.trim().is_empty();
             if search {
                 self.fetch_older_page(cx);
             }
@@ -312,21 +341,43 @@ impl TranscriptView {
         let loaded = self
             .loaded_runs
             .iter()
-            .find(|loaded| loaded.metadata.run == run);
-        if loaded.is_some_and(|loaded| loaded.page_load_state.first_page_loaded()) {
-            if let Some(find) = &mut self.find {
-                find.jump = None;
-                let last =
-                    find.results.matches.iter().rposition(|item| {
-                        self.rows.get(item.row).is_some_and(|row| row.run == run)
-                    });
-                if let Some(index) = last {
+            .find(|loaded| loaded.metadata.run == run)
+            .map(|loaded| {
+                (
+                    loaded.page_load_state,
+                    loaded.fragment_cursor.or(loaded.next_cursor),
+                )
+            });
+        if let Some((page_load_state, cursor)) =
+            loaded.filter(|(state, _)| state.first_page_loaded())
+        {
+            let last = self.find.as_ref().and_then(|find| {
+                find.results
+                    .matches
+                    .iter()
+                    .rposition(|item| self.rows.get(item.row).is_some_and(|row| row.run == run))
+            });
+            if let Some(index) = last {
+                if let Some(find) = &mut self.find {
+                    find.jump = None;
                     Rc::make_mut(&mut find.results).selected = index;
-                    self.apply_find_highlights(cx);
-                    self.reveal_find_match(cx);
+                }
+                self.apply_find_highlights(cx);
+                self.reveal_find_match(cx);
+                cx.notify();
+            } else if self.error.is_some() {
+                if let Some(find) = &mut self.find {
+                    find.jump = None;
+                }
+            } else if page_load_state == super::TranscriptPageLoadState::Loaded {
+                if let Some(cursor) = cursor {
+                    // The saved match is in this run but not this page. Keep the jump pending
+                    // until the matching page arrives or the run is exhausted.
+                    self.load_run_page(run, Some(cursor), cx);
+                } else if let Some(find) = &mut self.find {
+                    find.jump = None;
                 }
             }
-            cx.notify();
         } else if self.error.is_some()
             || !self
                 .run_descriptors
