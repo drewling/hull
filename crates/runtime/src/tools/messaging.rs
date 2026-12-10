@@ -44,6 +44,8 @@ pub(crate) struct SendSeatMessageInput<'a> {
     /// A task and the seat whose open request it names, so the answer this message brings back
     /// continues that request (see `Runtime::queue_seat_message`).
     pub origin: Option<(TaskId, SeatId)>,
+    /// The request this automatic reply settles. Only one reply may settle a request.
+    pub settles_request: Option<TaskId>,
 }
 
 pub(crate) fn tool_schema() -> ToolSchema {
@@ -157,6 +159,7 @@ pub(crate) async fn send_message(
             content: (arguments.text, None),
             run: Some(context.run.run),
             origin: context.run.task().map(|task| (task, context.run.owner)),
+            settles_request: None,
         })
         .await
     {
@@ -342,6 +345,7 @@ impl Runtime {
             content: (text, display_text),
             run,
             origin,
+            settles_request,
         } = input;
         // People already see the sender's label, so they read the message without its frame.
         let display_text = Some(display_text.unwrap_or_else(|| text.clone()));
@@ -386,6 +390,7 @@ impl Runtime {
                 (text, display_text),
                 sender_run,
                 origin,
+                settles_request,
             )
             .await?;
         Ok(Some((seat, work)))
@@ -405,6 +410,7 @@ impl Runtime {
         (text, display_text): (String, Option<String>),
         sender_run: Option<(RunId, Option<String>)>,
         origin: Option<(TaskId, SeatId)>,
+        settles_request: Option<TaskId>,
     ) -> Result<Option<(ProjectId, TaskId)>, SendMessageFailure> {
         let text = text + &self.worktree_note(from_seat).await?;
         let message = PendingMessage {
@@ -434,24 +440,46 @@ impl Runtime {
             None
         };
         let stored = message.clone();
-        self.store_change(project, None, move |store| {
-            let origin = match origin {
-                Some((task, owner)) => store.open_request(task, owner)?.map(|request| request.0),
-                None => None,
-            };
-            let work = work.as_ref().map(|work| (work, origin));
-            if let Some((run, expected_name)) = &sender_run {
-                store.insert_pending_message_for_run(
-                    &stored,
-                    work,
-                    (*run, expected_name.as_deref()),
-                )
-            } else {
-                store.insert_pending_message(&stored, work)
-            }
-        })
-        .await
-        .map_err(SendMessageFailure::from)?;
+        let inserted = self
+            .store_change(project, None, move |store| {
+                let request = match origin {
+                    Some((task, owner)) => store.open_request(task, owner)?,
+                    None => None,
+                };
+                let origin = request.as_ref().map(|request| request.0);
+                let settles_request = settles_request.or_else(|| {
+                    request
+                        .filter(|(_, requester, _)| *requester == seat)
+                        .map(|(task, _, _)| task)
+                });
+                let work = work.as_ref().map(|work| (work, origin));
+                if let (Some((run, expected_name)), Some(request)) = (&sender_run, settles_request)
+                {
+                    store.insert_final_reply_message_for_run(
+                        &stored,
+                        work,
+                        (*run, expected_name.as_deref()),
+                        request,
+                    )
+                } else if let Some((run, expected_name)) = &sender_run {
+                    store
+                        .insert_pending_message_for_run(
+                            &stored,
+                            work,
+                            (*run, expected_name.as_deref()),
+                        )
+                        .map(|_| true)
+                } else if let Some(request) = settles_request {
+                    store.insert_final_reply_message(&stored, work, request)
+                } else {
+                    store.insert_pending_message(&stored, work).map(|_| true)
+                }
+            })
+            .await
+            .map_err(SendMessageFailure::from)?;
+        if !inserted {
+            return Ok(None);
+        }
         let work = message.work;
         self.spawn_delivery(message);
         Ok(work)
@@ -639,6 +667,7 @@ impl Runtime {
                 content: (reply_text(task, &request, &answer), Some(answer)),
                 run: None,
                 origin: Some((task, to)),
+                settles_request: Some(task),
             })
             .await;
         if !matches!(sent, Ok(Some(_))) {

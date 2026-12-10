@@ -197,6 +197,8 @@ CREATE TABLE tasks(
     -- The request this task serves for its requester: an answer coming back to that request's
     -- owner continues it, so a delegated request stays open until its result returns.
     origin_task TEXT,
+    -- The one automatic reply that settled this request, if it has returned.
+    reply_message_id TEXT,
     state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','completed','cancelled')),
     blocked_reason TEXT,
     mission_id TEXT,

@@ -1393,6 +1393,43 @@ async fn a_status_message_to_hull_does_not_swallow_the_answer() {
 }
 
 #[tokio::test]
+async fn an_explicit_reply_settles_work_even_when_the_seat_delegates_too() {
+    let root = tempfile::tempdir().unwrap();
+    let hull_provider = Arc::new(ScriptedProvider::new(vec![
+        tell("delegate", "Garden lead", "Count the beds"),
+        text_turn("Asked the Garden lead"),
+        text_turn("Noted the Garden lead is checking"),
+    ]));
+    let lead_provider = Arc::new(ScriptedProvider::new(vec![
+        tell("reply", "hull", "I am checking"),
+        tell("delegate", "Counter", "Count the beds"),
+        text_turn("I delegated the count"),
+        text_turn("The Counter found 2 beds"),
+    ]));
+    let counter_provider = Arc::new(ScriptedProvider::new(vec![text_turn("2 beds")]));
+    let garden = garden_with_counter(
+        root.path(),
+        hull_provider.clone(),
+        lead_provider,
+        counter_provider,
+    )
+    .await;
+    let mut admitted = hull_runtime::testing::run_starts(&garden.runtime);
+    tell_hull(&garden.runtime, "How many beds?").await;
+    wait_for_runs(&mut admitted, garden.runtime.hull_seat_id(), 1).await;
+    garden.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    hull_provider.requests(|requests| {
+        assert_eq!(
+            requests.len(),
+            2,
+            "the explicit reply is the only Hull delivery"
+        );
+        let reply = user_texts(std::slice::from_ref(requests[1].messages.last().unwrap()));
+        assert!(reply[0].contains("I am checking"), "{reply:?}");
+    });
+}
+
+#[tokio::test]
 async fn a_run_that_replied_before_failing_sends_no_failure_notice() {
     let root = tempfile::tempdir().unwrap();
     let hull_provider = Arc::new(ScriptedProvider::new(vec![

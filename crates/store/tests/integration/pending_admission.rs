@@ -304,3 +304,73 @@ fn host_pending_message_is_consumed_only_by_its_host_run() {
         initial
     );
 }
+
+#[test]
+fn concurrent_final_replies_settle_a_request_once() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = ProjectId::new();
+    let requester = SeatId::new();
+    let owner = SeatId::new();
+    let request = TaskId::new();
+    store
+        .create_project(project, "Replies", directory.path())
+        .unwrap();
+    for (seat, name) in [(requester, "Requester"), (owner, "Owner")] {
+        store.create_seat(project, seat, name, "worker").unwrap();
+    }
+    let request_message = PendingMessage {
+        id: MessageId::new(),
+        seat: owner,
+        work: Some((project, request)),
+        from_seat: requester,
+        text: "finish this once".into(),
+        display_text: None,
+        created_at: Timestamp::now(),
+    };
+    let work = CreateWorkInput {
+        task: request,
+        scope: Scope::of_project(project),
+        title: "One reply".into(),
+        outcome: "finish this once".into(),
+        done_condition: "Done".into(),
+        owner,
+        input: vec![framed(&store, &request_message)],
+    };
+    store
+        .insert_pending_message(&request_message, Some((&work, None)))
+        .unwrap();
+    let replies = ["first", "second"].map(|text| PendingMessage {
+        id: MessageId::new(),
+        seat: SeatId::HULL_LEAD,
+        work: None,
+        from_seat: owner,
+        text: text.into(),
+        display_text: None,
+        created_at: Timestamp::now(),
+    });
+    let barrier = Arc::new(Barrier::new(3));
+    let results = std::thread::scope(|scope| {
+        let handles = replies
+            .iter()
+            .map(|reply| {
+                let store = store.clone();
+                let barrier = barrier.clone();
+                scope.spawn(move || {
+                    barrier.wait();
+                    store.insert_final_reply_message(reply, None, request)
+                })
+            })
+            .collect::<Vec<_>>();
+        barrier.wait();
+        handles
+            .into_iter()
+            .map(|handle| handle.join().unwrap().unwrap())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(results.iter().filter(|inserted| **inserted).count(), 1);
+    let pending = store.pending_messages(None).unwrap();
+    assert_eq!(pending.len(), 1);
+    assert!(replies.iter().any(|reply| reply.id == pending[0].id));
+    assert!(store.open_request(request, owner).unwrap().is_none());
+}

@@ -242,7 +242,8 @@ impl Store {
         message: &PendingMessage,
         work: Option<(&CreateWorkInput, Option<TaskId>)>,
     ) -> Result<(), StoreError> {
-        self.insert_pending_message_inner(message, work, None)
+        self.insert_pending_message_inner(message, work, None, None)
+            .map(|_| ())
     }
 
     /// Records a message only while its sender's run still owns its project.
@@ -256,7 +257,31 @@ impl Store {
         work: Option<(&CreateWorkInput, Option<TaskId>)>,
         authority: (RunId, Option<&str>),
     ) -> Result<(), StoreError> {
-        self.insert_pending_message_inner(message, work, Some(authority))
+        self.insert_pending_message_inner(message, work, Some(authority), None)
+            .map(|_| ())
+    }
+
+    /// Records the sole automatic reply which settles `request`, together with its delivery.
+    /// Returns false when another completed branch already settled that request.
+    pub fn insert_final_reply_message(
+        &self,
+        message: &PendingMessage,
+        work: Option<(&CreateWorkInput, Option<TaskId>)>,
+        request: TaskId,
+    ) -> Result<bool, StoreError> {
+        self.insert_pending_message_inner(message, work, None, Some(request))
+    }
+
+    /// Records the sole automatic or explicit reply while its sender's run still owns its project.
+    /// Returns false when another completed branch already settled that request.
+    pub fn insert_final_reply_message_for_run(
+        &self,
+        message: &PendingMessage,
+        work: Option<(&CreateWorkInput, Option<TaskId>)>,
+        authority: (RunId, Option<&str>),
+        request: TaskId,
+    ) -> Result<bool, StoreError> {
+        self.insert_pending_message_inner(message, work, Some(authority), Some(request))
     }
 
     fn insert_pending_message_inner(
@@ -264,7 +289,8 @@ impl Store {
         message: &PendingMessage,
         work: Option<(&CreateWorkInput, Option<TaskId>)>,
         authority: Option<(RunId, Option<&str>)>,
-    ) -> Result<(), StoreError> {
+        settles_request: Option<TaskId>,
+    ) -> Result<bool, StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -286,6 +312,16 @@ impl Store {
                         return Err(StoreError::Team(crate::TeamErrorKind::SeatNotFound));
                     }
                     crate::seat_view::validate_seat_scope(&transaction, None, message.seat)?;
+                }
+            }
+            if let Some(request) = settles_request {
+                let settled = transaction.execute(
+                    "UPDATE tasks SET reply_message_id=?2 WHERE id=?1 AND reply_message_id IS NULL",
+                    params![request.to_string(), message.id.to_string()],
+                )?;
+                if settled == 0 {
+                    transaction.commit()?;
+                    return Ok(false);
                 }
             }
             if let Some((work, origin)) = work {
@@ -320,7 +356,7 @@ impl Store {
             }
             insert_pending_in_transaction(&transaction, message)?;
             transaction.commit()?;
-            Ok(())
+            Ok(true)
         })
     }
 
@@ -419,6 +455,7 @@ impl Store {
                      JOIN tasks request ON request.id=CASE
                          WHEN origin.owner=?2 THEN origin.id WHEN task.owner=?2 THEN task.id END
                      WHERE task.id=?1 AND request.requester_seat IS NOT NULL
+                         AND request.reply_message_id IS NULL
                          AND request.outcome IS NOT NULL",
                     params![task.to_string(), owner.to_string()],
                     |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),

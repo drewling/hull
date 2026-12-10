@@ -356,6 +356,7 @@ impl Runtime {
                 (text, Some(format!("Shell command finished ({status})"))),
                 None,
                 None,
+                None,
             )
             .await
         {
