@@ -175,6 +175,8 @@ pub struct CreateSeatInput {
     pub role_prompt: Option<String>,
     pub actor: Actor,
     pub initial_model: Option<crate::SeatModelRoute>,
+    /// The seat's own Git worktree, when it works apart from the project's shared checkout.
+    pub checkout: Option<std::path::PathBuf>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

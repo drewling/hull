@@ -270,6 +270,7 @@ impl Runtime {
                 role_prompt: None,
                 actor: hull_core::Actor::User,
                 initial_model: None,
+                checkout: None,
             })
         })
         .await

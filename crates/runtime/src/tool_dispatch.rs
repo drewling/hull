@@ -10,12 +10,58 @@ use crate::{
     tool_schema,
     tools::{RuntimeTool, ToolBackend, invalid_tool_arguments},
 };
-use hull_core::{ProjectId, ToolCall, ToolOutcome};
+use hull_core::{ProjectFolders, ProjectId, ToolCall, ToolOutcome};
 use hull_mcp::{McpError, McpSession};
 use hull_providers::ProviderError;
 use std::{collections::BTreeMap, path::Path};
 use tokio_util::sync::CancellationToken;
 use validation::validate_tool_backend;
+
+/// File tools whose paths may start with a project folder's name.
+const FOLDER_PATH_TOOLS: [&str; 8] = [
+    "project.read_file",
+    "project.write_file",
+    "project.edit",
+    "project.claim_file",
+    "project.apply_patch",
+    "project.grep",
+    "project.glob",
+    "project.list_dir",
+];
+
+/// Makes a relative path that names a project folder absolute, so `api/README.md` reaches the
+/// `api` folder from any working folder. The transcript keeps the call as the model wrote it.
+fn resolve_folder_paths(call: &ToolCall, folders: &ProjectFolders) -> ToolCall {
+    if !folders.is_multiple() {
+        return call.clone();
+    }
+    let resolve = |path: &str| match folders.named(Path::new(path)) {
+        Some(_) => folders
+            .resolve(folders.root(), Path::new(path))
+            .display()
+            .to_string(),
+        None => path.to_owned(),
+    };
+    let mut arguments = call.arguments().clone();
+    if let Some(path) = arguments.get_mut("path")
+        && let Some(text) = path.as_str()
+    {
+        *path = resolve(text).into();
+    }
+    if call.name() == "project.apply_patch"
+        && let Some(patch) = arguments.get_mut("patch")
+        && let Some(text) = patch.as_str()
+    {
+        *patch = crate::project_apply_patch::map_patch_targets(text, resolve).into();
+    }
+    let Ok(mut resolved) = ToolCall::new(call.id(), call.name(), arguments) else {
+        return call.clone();
+    };
+    if let Some(id) = call.provider_call_id() {
+        resolved = resolved.with_provider_call_id(id.clone());
+    }
+    resolved
+}
 
 pub(super) async fn invoke_runtime_tool(
     tool: &dyn RuntimeTool,
@@ -412,10 +458,21 @@ impl Runtime {
             ToolBackend::Host(tool) | ToolBackend::BuiltinWeb(tool) => {
                 let mut tool_execution_context = execution_context.clone();
                 tool_execution_context.project_root = project_root;
+                let resolved = match scope {
+                    Some(project) if FOLDER_PATH_TOOLS.contains(&call.name()) => {
+                        let folders = if context.project() == Some(project) {
+                            self.seat_folders(project, context.owner).await?.0
+                        } else {
+                            self.project_folders(project).await?
+                        };
+                        resolve_folder_paths(&call, &folders)
+                    }
+                    _ => call.clone(),
+                };
                 invoke_runtime_tool(
                     tool.as_ref(),
                     tool_execution_context,
-                    call.clone(),
+                    resolved,
                     cancellation,
                     native_search,
                 )

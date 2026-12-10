@@ -25,7 +25,8 @@ impl ProjectFileSuggestions {
 
 impl Runtime {
     /// Resolves a link for user confirmation without opening or inspecting the target file.
-    /// Relative paths use the originating project's stored root; absolute paths are unchanged.
+    /// Relative paths use the originating project's stored root, or the project folder their
+    /// first component names; absolute paths are unchanged.
     ///
     /// # Errors
     /// Returns the project error, including when a relative path has no project.
@@ -45,11 +46,21 @@ impl Runtime {
                     "relative file links need an originating project",
                 ))
             })?;
-            let root = self
-                .store_call(move |store| store.project_root(project))
-                .await?;
-            Ok(root.join(path))
+            let folders = self.project_folders(project).await?;
+            Ok(folders.resolve(folders.root(), &path))
         }
+    }
+
+    /// Every folder of a project, its registered root first.
+    ///
+    /// # Errors
+    /// Returns the project error when it does not exist or the read fails.
+    pub async fn project_folders(
+        &self,
+        project: ProjectId,
+    ) -> Result<hull_core::ProjectFolders, RuntimeError> {
+        self.store_call(move |store| store.project_folders(project))
+            .await
     }
 
     /// The folder a project seat works in: its saved working directory, else the project root.
@@ -61,12 +72,9 @@ impl Runtime {
         project: ProjectId,
         seat: SeatId,
     ) -> Result<std::path::PathBuf, RuntimeError> {
-        let root = self
-            .store_call(move |store| store.project_root(project))
-            .await?;
-        self.resolved_seat_working_directory(project, seat, Some(root.as_path()))
+        self.resolved_seat_working_directory(project, seat)
             .await
-            .map(|directory| directory.unwrap_or(root))
+            .map(|(_, directory)| directory)
     }
 
     /// Lists the immediate entries of a user-selected directory without an entry limit.
@@ -99,7 +107,8 @@ impl Runtime {
 
     /// Lists a project's files as root-relative paths, so the composer can mention one with `@`.
     /// Also returns the project root when the seat works in another folder: its file tools resolve
-    /// relative paths there, so a mention must name the file absolutely.
+    /// relative paths there, so a mention must name the file absolutely. A project with several
+    /// folders lists each folder's files under its name, which resolves from any working folder.
     ///
     /// # Errors
     /// Returns the project or seat error, or a file error when a folder is missing.
@@ -108,25 +117,30 @@ impl Runtime {
         project: ProjectId,
         seat: SeatId,
     ) -> Result<ProjectFileSuggestions, RuntimeError> {
-        let working_directory = self.seat_working_directory(project, seat).await?;
-        let root = self
-            .store_call(move |store| store.project_root(project))
-            .await?;
+        let (folders, working_directory) =
+            self.resolved_seat_working_directory(project, seat).await?;
         self.blocking_call(move || {
-            let (root, paths, incomplete) =
-                crate::project_search::project_files(&root).map_err(|()| {
-                    RuntimeError::UserFileRead(std::io::Error::new(
-                        std::io::ErrorKind::NotFound,
-                        format!("the project folder {} is missing", root.display()),
-                    ))
-                })?;
-            let working_directory =
-                std::fs::canonicalize(working_directory).map_err(RuntimeError::UserFileRead)?;
-            Ok(ProjectFileSuggestions {
-                absolute_root: (working_directory != root).then_some(root),
-                paths,
-                incomplete,
-            })
+            let mut suggestions = ProjectFileSuggestions::default();
+            for folder in folders.folders() {
+                let (root, paths, incomplete) = crate::project_search::project_files(&folder.root)
+                    .map_err(|()| {
+                        RuntimeError::UserFileRead(std::io::Error::new(
+                            std::io::ErrorKind::NotFound,
+                            format!("the project folder {} is missing", folder.root.display()),
+                        ))
+                    })?;
+                suggestions.incomplete |= incomplete;
+                if folders.is_multiple() {
+                    let prefixed = paths
+                        .into_iter()
+                        .map(|path| format!("{}/{path}", folder.name));
+                    suggestions.paths.extend(prefixed);
+                } else {
+                    suggestions.absolute_root = (working_directory != root).then_some(root);
+                    suggestions.paths = paths;
+                }
+            }
+            Ok(suggestions)
         })
         .await
     }

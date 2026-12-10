@@ -361,7 +361,7 @@ async fn late_catalog_response_does_not_replace_the_new_seat(test_cx: &mut gpui:
         .unwrap();
 }
 
-pub(super) fn mount_catalog_view(
+pub(crate) fn mount_catalog_view(
     test_cx: &mut gpui::TestAppContext,
     data: RuntimeProjectData,
     target: SeatViewTarget,

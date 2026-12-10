@@ -301,7 +301,11 @@ impl AppShell {
                 self.close_palette(window, cx);
                 view.update(cx, |view, cx| match command {
                     PaletteCommandId::FindInChat => view.open_find(window, cx),
-                    PaletteCommandId::BrowseProjectFiles => view.open_project_files(window, cx),
+                    PaletteCommandId::BrowseProjectFiles => {
+                        view.file_preview.clone().update(cx, |preview, cx| {
+                            preview.open_project_files(window, cx);
+                        });
+                    }
                     PaletteCommandId::Dictate => view.toggle_dictation(window, cx),
                     _ => {}
                 });

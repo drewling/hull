@@ -124,7 +124,7 @@ impl McpSettingsView {
         self.error_id = Rc::new(());
     }
 
-    fn refresh(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn refresh(&mut self, cx: &mut Context<Self>) {
         let Some(data) = self.data.clone() else {
             return;
         };

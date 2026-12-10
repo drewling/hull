@@ -473,7 +473,13 @@ impl MetalRenderer {
         };
         // Native views sit beneath the layer, so it can only be opaque, and
         // eligible for direct-to-display presentation, while none are showing.
-        let shows_native_views = !scene.native_views.is_empty();
+        // Hull patch: a glass cutout clears the layer to show the native glass beneath, so it
+        // needs a translucent layer too; on an opaque one the cleared pixels show black.
+        let shows_native_views = !scene.native_views.is_empty()
+            || scene
+                .quads
+                .iter()
+                .any(|quad| quad.border_style == BorderStyle::Clear);
         if shows_native_views != self.shows_native_views {
             self.shows_native_views = shows_native_views;
             layer.setOpaque(self.opaque && !shows_native_views);

@@ -219,9 +219,9 @@ impl ToolExecutionContext {
         if self.run.project() != Some(project) {
             return Ok(root);
         }
-        let folder = self
+        let (_, folder) = self
             .runtime
-            .resolved_seat_working_directory(project, self.run.owner, Some(root.as_path()))
+            .resolved_seat_working_directory(project, self.run.owner)
             .await
             .map_err(|_| {
                 tool_error(
@@ -229,7 +229,7 @@ impl ToolExecutionContext {
                     "Your working folder or the project folder is missing. Use absolute paths, or call project.set_working_directory with null to return to the project root.",
                 )
             })?;
-        Ok(folder.unwrap_or(root))
+        Ok(folder)
     }
 
     /// The base for a file tool call. Absolute paths need no working folder, so they keep working
@@ -1262,10 +1262,8 @@ impl RuntimeTool for SetWorkingDirectoryTool {
         cancellation: CancellationToken,
     ) -> ToolFuture<'_> {
         Box::pin(async move {
-            let root = context.project_root.clone().ok_or(ToolFailure)?;
             Ok(crate::seat_working_directory_tool::set_working_directory(
                 &context.runtime,
-                root,
                 &context.run,
                 context.attempt,
                 &call,

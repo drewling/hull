@@ -313,6 +313,12 @@ pub(super) fn project_actions_menu(
         .item(item("Rename", |id, _, _, _| {
             SidebarEvent::RenameProject(id)
         }))
+        .item(
+            item("Add Folder…", |id, _, _, _| {
+                SidebarEvent::AddProjectFolder(id)
+            })
+            .disabled(busy || !active),
+        )
         .item(PopupMenuItem::separator())
         .item(item(
             if active { "Archive" } else { "Restore" },

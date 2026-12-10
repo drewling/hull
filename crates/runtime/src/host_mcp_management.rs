@@ -298,7 +298,7 @@ impl Runtime {
             .ok_or(RuntimeError::InvalidToolRegistration)
     }
 
-    async fn update_host_mcp(
+    pub(crate) async fn update_host_mcp(
         &self,
         edit: impl FnOnce(&Registry) -> Result<HostMcpChanges, RuntimeError> + Send + 'static,
     ) -> Result<(), RuntimeError> {

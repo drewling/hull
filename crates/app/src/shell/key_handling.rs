@@ -80,10 +80,6 @@ impl AppShell {
         if content_enter {
             return;
         }
-        let can_dismiss_import_notice = normalized_key == "escape"
-            && !event.is_held
-            && self.portable_import_notice.is_some()
-            && !self.ui.roster.sidebar_overlay;
         if self.destination == AppDestination::HullConversation
             && matches!(normalized_key.as_str(), "up" | "down")
             && !event.keystroke.modifiers.modified()
@@ -113,25 +109,10 @@ impl AppShell {
                 }
                 window.prevent_default();
             }
-            let inbox_handles_escape = self.destination.is_inbox()
-                && self
-                    .inbox
-                    .as_ref()
-                    .is_some_and(|inbox| inbox.read(cx).shell_should_defer_escape());
-            if can_dismiss_import_notice && !inbox_handles_escape {
-                self.portable_import_notice = None;
-                window.prevent_default();
-                cx.notify();
-            }
             return;
         }
         if !shell_should_defer_enter {
             self.handle_roster_key_down(event, window, cx);
-        }
-        if can_dismiss_import_notice {
-            self.portable_import_notice = None;
-            window.prevent_default();
-            cx.notify();
         }
     }
 

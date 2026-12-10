@@ -133,6 +133,15 @@ fn open_directory(parent: &File, name: &CString, create: bool) -> io::Result<Fil
     Ok(unsafe { File::from_raw_fd(fd) })
 }
 
+/// The canonical UTF-8 directory a user chose.
+fn chosen_folder(folder: PathBuf) -> Result<PathBuf, RuntimeError> {
+    let canonical = std::fs::canonicalize(folder).map_err(|_| RuntimeError::InvalidProjectRoot)?;
+    if !canonical.is_dir() || canonical.to_str().is_none() {
+        return Err(RuntimeError::InvalidProjectRoot);
+    }
+    Ok(canonical)
+}
+
 fn saved_root_paths(
     store: &hull_store::Store,
 ) -> Result<Vec<(ProjectId, PathBuf)>, hull_store::StoreError> {
@@ -185,15 +194,8 @@ impl Runtime {
         &self,
         folder: PathBuf,
     ) -> Result<Arc<BoundProjectRoot>, RuntimeError> {
-        self.blocking_call(move || {
-            let canonical =
-                std::fs::canonicalize(folder).map_err(|_| RuntimeError::InvalidProjectRoot)?;
-            if !canonical.is_dir() || canonical.to_str().is_none() {
-                return Err(RuntimeError::InvalidProjectRoot);
-            }
-            BoundProjectRoot::open(canonical).map(Arc::new)
-        })
-        .await
+        self.blocking_call(move || BoundProjectRoot::open(chosen_folder(folder)?).map(Arc::new))
+            .await
     }
 
     pub(crate) async fn bound_project_root(
@@ -251,6 +253,40 @@ impl Runtime {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .remove(&project);
             Ok(())
+        })
+        .await
+    }
+
+    /// Adds an existing folder to a project under its folder name. Seats reach it by that name.
+    ///
+    /// # Errors
+    /// Returns an error if the folder is not a directory, the project already has a folder with
+    /// that name, or the Store cannot save it.
+    pub async fn add_project_folder(
+        &self,
+        project: ProjectId,
+        folder: PathBuf,
+    ) -> Result<hull_core::ProjectFolder, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        let folder = self.blocking_call(move || chosen_folder(folder)).await?;
+        self.store_change(Some(project), None, move |store| {
+            store.add_project_folder(project, &folder)
+        })
+        .await
+    }
+
+    /// Removes an added folder from a project. Its files are untouched.
+    ///
+    /// # Errors
+    /// Returns an error if the project has no added folder with that name or the Store fails.
+    pub async fn remove_project_folder(
+        &self,
+        project: ProjectId,
+        name: String,
+    ) -> Result<(), RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        self.store_change(Some(project), None, move |store| {
+            store.remove_project_folder(project, &name)
         })
         .await
     }

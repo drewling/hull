@@ -191,6 +191,7 @@ impl RoutinesView {
         let routine_for_delete = routine.clone();
         let routine_for_edit = routine.clone();
         let routine_for_run = routine.clone();
+        let routine_for_skip = routine.clone();
         let routine_id = routine.id;
         let result_handler = Rc::new(cx.listener(move |this, _, _, cx| {
             this.toggle_declared_result(routine_id, last_run, cx);
@@ -216,6 +217,11 @@ impl RoutinesView {
                 this.pause_or_resume(&routine_for_pause, cx);
             }
         }));
+        let skip_handler = Rc::new(cx.listener(move |this, _, _, cx| {
+            if this.selection == delete_selection && this.state.rows.contains(&routine_for_skip) {
+                this.skip_next(&routine_for_skip, cx);
+            }
+        }));
         let edit_handler = Rc::new(cx.listener(move |this, _, window, cx| {
             this.open_editor(Some(&routine_for_edit), window, cx);
         }));
@@ -233,6 +239,9 @@ impl RoutinesView {
             }
         }));
         let enabled = routine.enabled;
+        let skippable = enabled
+            && routine.next_due.is_some()
+            && !matches!(routine.recurrence, hull_core::Recurrence::OneOff { .. });
         h_flex()
             .items_center()
             .justify_end()
@@ -286,11 +295,19 @@ impl RoutinesView {
                     } else {
                         menu
                     };
-                    menu.item(PopupMenuItem::new("Edit").on_click({
+                    let menu = menu.item(PopupMenuItem::new("Edit").on_click({
                         let handler = Rc::clone(&edit_handler);
                         move |event, window, app| handler(event, window, app)
-                    }))
-                    .item(
+                    }));
+                    let menu = if skippable {
+                        menu.item(PopupMenuItem::new("Skip next run").on_click({
+                            let handler = Rc::clone(&skip_handler);
+                            move |event, window, app| handler(event, window, app)
+                        }))
+                    } else {
+                        menu
+                    };
+                    menu.item(
                         PopupMenuItem::new(if enabled { "Pause" } else { "Resume" }).on_click({
                             let handler = Rc::clone(&pause_handler);
                             move |event, window, app| handler(event, window, app)
@@ -521,7 +538,8 @@ impl RoutinesView {
                             .label(self.data.project_name())
                             .w_auto()
                             .flex_shrink_0()
-                            .px_0()
+                            // The label shares the title's left edge; the quiet button's padding sits outside it.
+                            .ml(px(-spacing::SM))
                             .text_size(px(META_SIZE))
                             .text_color(theme.text_muted)
                             .on_click(

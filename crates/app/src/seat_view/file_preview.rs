@@ -1,8 +1,8 @@
 use std::{path::PathBuf, rc::Rc, sync::Arc};
 
 use gpui::{
-    Context, Entity, Image, ImageFormat, IntoElement, RenderImage, Styled, StyledImage, Window,
-    div, img, prelude::*, px,
+    Context, Entity, FocusHandle, Image, ImageFormat, IntoElement, RenderImage, Styled,
+    StyledImage, Task, Window, div, img, prelude::*, px,
 };
 use gpui_component::{
     Disableable as _, Icon, Selectable as _,
@@ -19,12 +19,17 @@ use gpui_kit::{
     },
 };
 
-use super::{SeatView, file_resize::FileDivider};
+use crate::runtime_data::RuntimeHostData;
 use crate::transcript::links::CitedLines;
+use resize::FileDivider;
+pub(crate) use resize::{ResizeLeft, ResizeRight, file_divider_bindings, resize_divider};
+pub(crate) use tree::file_tree_bindings;
 
 mod pdf;
+mod resize;
 #[cfg(test)]
 mod tests;
+mod tree;
 use crate::theme::{
     ActiveHullTheme as _, BODY_SIZE, CONTROL_HEIGHT, ICON_SIZE, INLINE_ICON_SIZE, META_SIZE,
     spacing,
@@ -75,6 +80,46 @@ pub(super) struct PdfPages {
     image: Option<Arc<RenderImage>>,
 }
 
+const FILE_VIEWER_WIDTH: f32 = 440.0;
+const FILE_TREE_WIDTH: f32 = 184.0;
+
+pub(crate) enum FilePreviewEvent {
+    BrowserVisibilityChanged,
+}
+
+impl gpui::EventEmitter<FilePreviewEvent> for FilePreview {}
+
+/// The read-only file panel a seat chat or the Inbox shows beside its own content.
+pub(crate) struct FilePreview {
+    data: RuntimeHostData,
+    origin: Option<(hull_core::ProjectId, hull_core::SeatId)>,
+    /// The project's name, shown for files at the project root.
+    project_name: Option<String>,
+    /// Whether the host is the visible destination; hidden hosts ignore stale clicks.
+    active: bool,
+    /// The host's main control, focused on close when the opener's focus is gone.
+    host_focus: FocusHandle,
+    /// The narrowest the host's own content may be beside the panel.
+    host_min_width: f32,
+    file_viewer: Option<FileViewer>,
+    /// The project folder the viewer names files from, once a link or the file tree resolved it.
+    project_folders: Option<hull_core::ProjectFolders>,
+    file_viewer_task: Option<Task<()>>,
+    file_tree: Option<tree::FileTree>,
+    file_tree_task: Option<Task<()>>,
+    project_folders_task: Option<Task<()>>,
+    file_request_task: Option<Task<()>>,
+    file_viewer_focus: Option<FocusHandle>,
+    file_panel_focus: FocusHandle,
+    file_viewer_resize_focus: FocusHandle,
+    file_tree_resize_focus: FocusHandle,
+    file_viewer_resize_owner: Rc<()>,
+    file_viewer_width: f32,
+    /// Width of the host pane plus the panel from the last paint.
+    pane_width: std::cell::Cell<f32>,
+    file_tree_width: f32,
+}
+
 pub(super) struct FileViewer {
     pub(super) path: PathBuf,
     /// The lines a link cited, kept so a retry reopens at them.
@@ -82,8 +127,76 @@ pub(super) struct FileViewer {
     pub(super) content: FileContent,
 }
 
-impl SeatView {
-    pub(super) fn request_file(
+impl FilePreview {
+    pub(crate) fn new(
+        data: RuntimeHostData,
+        origin: Option<(hull_core::ProjectId, hull_core::SeatId)>,
+        project_name: Option<String>,
+        host_focus: FocusHandle,
+        host_min_width: f32,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self {
+            data,
+            origin,
+            project_name,
+            active: true,
+            host_focus,
+            host_min_width,
+            file_viewer: None,
+            project_folders: None,
+            file_viewer_task: None,
+            file_tree: None,
+            file_tree_task: None,
+            project_folders_task: None,
+            file_request_task: None,
+            file_viewer_focus: None,
+            file_panel_focus: cx.focus_handle().tab_stop(true),
+            file_viewer_resize_focus: cx.focus_handle().tab_stop(true),
+            file_tree_resize_focus: cx.focus_handle().tab_stop(true),
+            file_viewer_resize_owner: Rc::new(()),
+            file_viewer_width: FILE_VIEWER_WIDTH,
+            pane_width: std::cell::Cell::default(),
+            file_tree_width: FILE_TREE_WIDTH,
+        }
+    }
+
+    pub(crate) fn origin(&self) -> Option<(hull_core::ProjectId, hull_core::SeatId)> {
+        self.origin
+    }
+
+    pub(crate) fn is_open(&self) -> bool {
+        self.file_viewer.is_some()
+    }
+
+    pub(crate) fn set_active(&mut self, active: bool) {
+        self.active = active;
+    }
+
+    /// Points the panel at another project or seat, closing whatever it showed.
+    pub(crate) fn retarget(
+        &mut self,
+        data: RuntimeHostData,
+        origin: Option<(hull_core::ProjectId, hull_core::SeatId)>,
+        project_name: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.data = data;
+        self.origin = origin;
+        self.project_name = project_name;
+        self.file_request_task = None;
+        self.file_viewer_task = None;
+        self.file_tree_task = None;
+        self.project_folders_task = None;
+        self.file_tree = None;
+        self.file_viewer = None;
+        self.project_folders = None;
+        self.file_viewer_resize_owner = Rc::new(());
+        self.file_viewer_focus = None;
+        cx.notify();
+    }
+
+    pub(crate) fn request_file(
         &mut self,
         path: PathBuf,
         lines: Option<CitedLines>,
@@ -91,24 +204,28 @@ impl SeatView {
         cx: &mut Context<Self>,
     ) {
         let data = self.data.clone();
-        let target = self.target;
+        let origin = self.origin;
         let focus = window.focused(cx);
         drop(self.file_request_task.take());
         self.file_request_task = Some(cx.spawn_in(window, async move |this, cx| {
-            let result = data
-                .resolve_user_file_path(target.project, path.clone())
-                .await;
-            // A file outside a project, as in Hull chat, keeps its full folder path.
-            let root = data
-                .resolve_user_file_path(target.project, PathBuf::new())
-                .await
-                .ok();
+            let (result, folders) = match origin {
+                Some(origin) => {
+                    let folders = data.seat_folders(origin).await;
+                    let result = if path.is_absolute() || path.starts_with("~") {
+                        data.resolve_user_file_path(None, path.clone()).await
+                    } else {
+                        folders
+                            .as_ref()
+                            .map(|folders| folders.resolve(folders.root(), &path))
+                            .map_err(Clone::clone)
+                    };
+                    (result, folders.ok())
+                }
+                None => (data.resolve_user_file_path(None, path.clone()).await, None),
+            };
             // The seat or window can close while the project root is loading.
             this.update_in(cx, |this, window, cx| {
-                if this.target != target {
-                    return;
-                }
-                this.project_root = root;
+                this.project_folders = folders;
                 if this.file_viewer.is_none() && this.file_viewer_focus.is_none() {
                     this.file_viewer_focus = focus;
                 }
@@ -143,7 +260,6 @@ impl SeatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let target = self.target;
         self.file_viewer = Some(FileViewer {
             path: path.clone(),
             lines: lines.clone(),
@@ -171,11 +287,9 @@ impl SeatView {
             };
             // The seat or window may close before the read finishes.
             this.update_in(cx, |this, window, cx| {
-                if this.target == target
-                    && this.file_viewer.as_ref().is_some_and(|viewer| {
-                        viewer.path == path && matches!(viewer.content, FileContent::Loading)
-                    })
-                {
+                if this.file_viewer.as_ref().is_some_and(|viewer| {
+                    viewer.path == path && matches!(viewer.content, FileContent::Loading)
+                }) {
                     let content = match (result, pdf) {
                         (_, Some(Some(pages))) => FileContent::Pdf(pages),
                         (Some(Ok(bytes)), _) => file_content(&path, bytes, lines, window, cx),
@@ -192,12 +306,12 @@ impl SeatView {
         cx.notify();
     }
 
-    pub(super) fn close_file_viewer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn close_file_viewer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         drop(self.file_viewer_task.take());
         drop(self.file_request_task.take());
         drop(self.file_tree_task.take());
         if self.file_browser_visible() {
-            cx.emit(super::SeatViewEvent::FileBrowserVisibilityChanged);
+            cx.emit(FilePreviewEvent::BrowserVisibilityChanged);
         }
         let closing_focus = window.focused(cx).filter(|_| {
             self.file_panel_focus.contains_focused(window, cx)
@@ -207,14 +321,10 @@ impl SeatView {
         self.file_viewer = None;
         self.file_viewer_resize_owner = std::rc::Rc::new(());
         if let Some(closing_focus) = closing_focus {
-            let target = self.target;
             cx.on_next_frame(window, move |_, window, cx| {
                 cx.on_next_frame(window, move |this, window, cx| {
                     // A reopen can win before narrow chat is mounted again.
-                    if this.target == target
-                        && this.file_viewer.is_none()
-                        && this.file_request_task.is_none()
-                    {
+                    if this.file_viewer.is_none() && this.file_request_task.is_none() {
                         let opener = this.file_viewer_focus.take();
                         if window
                             .focused(cx)
@@ -223,7 +333,7 @@ impl SeatView {
                             if let Some(opener) = opener {
                                 opener.focus(window, cx);
                             } else {
-                                this.focus_composer(window, cx);
+                                this.host_focus.focus(window, cx);
                             }
                         }
                     }
@@ -255,7 +365,6 @@ impl SeatView {
         };
         pages.page = page;
         let (path, document) = (path.clone(), pages.document.clone());
-        let target = self.target;
         self.file_viewer_task = Some(cx.spawn_in(window, async move |this, cx| {
             let render = document.clone();
             let image = cx
@@ -263,9 +372,6 @@ impl SeatView {
                 .await;
             // The seat or window may close, or the viewer move on, before the page renders.
             this.update(cx, |this, cx| {
-                if this.target != target {
-                    return;
-                }
                 if let Some(FileViewer {
                     path: live,
                     content: FileContent::Pdf(pages),
@@ -287,7 +393,6 @@ impl SeatView {
     fn render_pdf_pager(&self, pages: &PdfPages, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.hull_theme();
         let position = format!("Page {} of {}", pages.page, pages.document.page_count());
-        let target = self.target;
         let path = self.file_viewer.as_ref().map(|viewer| viewer.path.clone());
         let page_button =
             |id: &'static str, label: &'static str, icon, enabled: bool, step: isize| {
@@ -355,7 +460,6 @@ impl SeatView {
                 .on_click(cx.listener(move |this, _, window, cx| {
                     if let Some(path) = path.clone().filter(|path| {
                         this.active
-                            && this.target == target
                             && this
                                 .file_viewer
                                 .as_ref()
@@ -367,25 +471,26 @@ impl SeatView {
             )
     }
 
-    /// The muted line under the viewer title: the file's folder within the project, the project
-    /// name for a file at its root, or the full folder outside a project.
+    /// The muted line under the viewer title: the file's folder within the project, named by its
+    /// project folder when there are several, the project name for a file at a single root, or
+    /// the full folder outside a project.
     fn file_viewer_subtitle(&self, viewer: &FileViewer) -> String {
         if matches!(viewer.content, FileContent::Browse) {
             return "Project files".to_owned();
         }
         viewer.path.parent().map_or_else(String::new, |parent| {
             let folder = match self
-                .project_root
-                .as_deref()
-                .and_then(|root| parent.strip_prefix(root).ok())
+                .project_folders
+                .as_ref()
+                .and_then(|folders| folders.display(parent))
             {
                 Some(relative) if relative.as_os_str().is_empty() => {
-                    self.project_seat.as_ref().map_or_else(
+                    self.project_name.as_deref().map_or_else(
                         || parent.file_name().unwrap_or_default().to_string_lossy(),
-                        |(project, _)| project.project_name().into(),
+                        Into::into,
                     )
                 }
-                Some(relative) => relative.to_string_lossy(),
+                Some(relative) => relative.to_string_lossy().into_owned().into(),
                 None => parent.to_string_lossy(),
             };
             crate::transcript::without_control_and_bidi(&folder)
@@ -406,7 +511,6 @@ impl SeatView {
         let label = crate::transcript::without_control_and_bidi(&path.to_string_lossy());
         let tooltip = label.clone();
         let close_path = path.clone();
-        let close_target = self.target;
         let close_browse = matches!(viewer.content, FileContent::Browse);
         let tree_visible = self.file_browser_visible();
         let title = path.file_name().map_or_else(
@@ -499,10 +603,8 @@ impl SeatView {
                             ),
                     )
                     .when(
-                        !matches!(viewer.content, FileContent::Browse)
-                            && self.target.project.is_some(),
+                        !matches!(viewer.content, FileContent::Browse) && self.origin.is_some(),
                         |header| {
-                            let target = self.target;
                             let path = viewer.path.clone();
                             let tree = self.file_tree.as_ref();
                             let tree_identity = tree.map(|tree| tree.identity.clone());
@@ -514,7 +616,6 @@ impl SeatView {
                             };
                             let toggle = cx.listener(move |this, _, window, cx| {
                                 if !this.active
-                                    || this.target != target
                                     || !this.file_viewer.as_ref().is_some_and(|viewer| {
                                         viewer.path == path
                                             && !matches!(viewer.content, FileContent::Browse)
@@ -528,7 +629,7 @@ impl SeatView {
                                             && tree.visible == tree_visible =>
                                     {
                                         tree.visible = !tree_visible;
-                                        cx.emit(super::SeatViewEvent::FileBrowserVisibilityChanged);
+                                        cx.emit(FilePreviewEvent::BrowserVisibilityChanged);
                                         cx.notify();
                                     }
                                     (None, None) => this.open_project_files(window, cx),
@@ -563,7 +664,6 @@ impl SeatView {
                         .on_click(cx.listener(
                             move |this, _, window, cx| {
                                 if this.active
-                                    && this.target == close_target
                                     && this.file_viewer.as_ref().is_some_and(|viewer| {
                                         viewer.path == close_path
                                             && matches!(viewer.content, FileContent::Browse)
@@ -679,11 +779,10 @@ impl SeatView {
                     .on_click(cx.listener({
                         let path = viewer.path.clone();
                         let lines = viewer.lines.clone();
-                        let target = self.target;
                         let resolve = matches!(viewer.content, FileContent::ResolutionError(_));
                         let failure = failure.clone();
                         move |this, _, window, cx| {
-                            if !this.active || this.target != target {
+                            if !this.active {
                                 return;
                             }
                             match this
@@ -717,12 +816,11 @@ impl SeatView {
             }
             FileContent::Unsupported => {
                 let weak = cx.weak_entity();
-                let target = self.target;
                 let rendered_path = viewer.path.clone();
                 let current_path = move |cx: &gpui::App| {
                     let view = weak.upgrade()?;
                     let view = view.read(cx);
-                    if !view.active || view.target != target {
+                    if !view.active {
                         return None;
                     }
                     view.file_viewer
@@ -796,7 +894,6 @@ impl SeatView {
             FileContent::Image(image) => {
                 let image = image.clone();
                 let weak = cx.entity().downgrade();
-                let target = self.target;
                 let path = viewer.path.clone();
                 let lines = viewer.lines.clone();
                 div()
@@ -826,8 +923,7 @@ impl SeatView {
                                             // The seat may have closed before the click.
                                             weak.update(cx, |this, cx| {
                                                 if this.active
-                                                    && this.target == target
-                                                    && this.file_viewer.as_ref().is_some_and(|viewer| {
+                                                    &&  this.file_viewer.as_ref().is_some_and(|viewer| {
                                                         viewer.path == path
                                                             && matches!(&viewer.content, FileContent::Image(current) if Arc::ptr_eq(current, &image))
                                                     })
@@ -889,7 +985,7 @@ impl SeatView {
                 .size_full()
                 .into_any_element(),
             FileContent::Markdown(text) => {
-                let weak = self.transcript.downgrade();
+                let weak = cx.weak_entity();
                 let base = viewer.path.parent().map(std::path::Path::to_path_buf);
                 // Keep TextView's language-dependent top inset clear of its label.
                 let code_block = div()
@@ -920,7 +1016,18 @@ impl SeatView {
                     )
                     .image_source(crate::transcript::links::suppress_image)
                     .on_link_click(move |url, _, window, cx| {
-                        crate::transcript::links::open_link(&weak, url, base.as_deref(), window, cx)
+                        use crate::transcript::links::{OpenLink, open_browser, resolve_link};
+                        match resolve_link(url, base.as_deref()) {
+                            Some(OpenLink::File(path, lines)) => {
+                                // The panel may have closed before the click.
+                                weak.update(cx, |this, cx| {
+                                    this.request_file(path, lines, window, cx);
+                                })
+                                .ok();
+                            }
+                            Some(OpenLink::Web(url)) => open_browser(url, cx),
+                            None => {}
+                        }
                     })
                     .selectable(true)
                     .text_size(px(crate::theme::LARGE_BODY_SIZE))
@@ -981,7 +1088,7 @@ fn file_content(
     bytes: Vec<u8>,
     lines: Option<CitedLines>,
     window: &mut Window,
-    cx: &mut Context<SeatView>,
+    cx: &mut Context<FilePreview>,
 ) -> FileContent {
     let extension = path
         .extension()

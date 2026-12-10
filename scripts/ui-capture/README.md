@@ -50,12 +50,6 @@ The draft-save fixture corrupts `preferences.json` only in its fresh scratch dat
 `HULL_CAPTURE_PROJECT_HOME_STATE=loading` holds the real Project Home components in loading for the scratch capture, including during project change events; use `project-home-loading.scn`. `error` previews a failure once and leaves Retry on the normal Runtime path. For the compact-rail Work Plan, use `work-plan-narrow.scn` at 760x800 with `HULL_CAPTURE_WORK_PLAN=working`. For rename save failure, use `project-rename-save-error.scn` at 1280x1000 with `HULL_CAPTURE_PROJECT_HOME_FIXTURE=1` and `HULL_CAPTURE_RENAME_FAILURE=1`. The runner installs a trigger scoped to the seeded project's name in the fresh scratch database; it does not establish that Retry succeeds. For Work Plan Loading, use `HULL_CAPTURE_WORK_PLAN=loading` with `work-plan-loading.scn` at 760×800. The offscreen-only fixture holds the first plan read before the tracked operation, only for a marked scratch store; closing the view drops the task. Seed scratch data only through `dev.sh shot`, never the normal Hull data directory.
 For a simulated recording in the real New Work composer, use `dev.sh recording <out-dir> <scenario> [light|dark] [WxH]`. It creates and seeds its own scratch directory and opens New Work before playing the scenario. App arguments are rejected. Voice previews never open the microphone. Loading/error previews are initialized once on connected view state; Retry uses the normal Runtime path.
 
-The busy project-folder notice can be captured deterministically with the real shell notice component:
-
-```sh
-HULL_CAPTURE_PROJECT_OPEN_BUSY_NOTICE=1 scripts/ui-capture/dev.sh shot "$HOME/.jcode/scratch/frames/project-open-busy" scripts/ui-capture/project-open-busy-notice.scn dark
-```
-
 `dev.sh shot` invokes the offscreen renderer, which does not open or move a native window and does not need Accessibility permission. `capture.sh` is its internal worker; use `dev.sh shot` rather than launching the worker directly.
 
 When changing offscreen-capture Rust code or fixtures, compile with `cargo check -p hull-app --features offscreen-capture`; the default app check does not include that code.

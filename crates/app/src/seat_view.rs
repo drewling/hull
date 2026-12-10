@@ -6,15 +6,10 @@ pub(crate) use attachment::{
 };
 mod command_suggestions;
 mod effort;
-mod file_resize;
-pub(crate) use file_resize::file_divider_bindings;
-mod file_tree;
+pub(crate) mod file_preview;
 mod terminal;
-pub(crate) use file_tree::file_tree_bindings;
-pub(crate) use file_viewer::pdf_viewer_bindings;
-pub(crate) use terminal::{TerminalExited, TerminalSession, terminal_bindings};
-mod file_viewer;
 pub(crate) use command_suggestions::command_footer_bindings;
+pub(crate) use terminal::{TerminalExited, TerminalSession, terminal_bindings};
 mod header;
 mod instructions;
 mod presentation;
@@ -22,6 +17,7 @@ mod provider_recovery;
 mod queued;
 mod send;
 mod team_tiles;
+pub(crate) use send::ResultFollowUp;
 pub(crate) use team_tiles::{SelectSeat, TeamTiles, team_tile_bindings};
 pub(crate) mod welcome;
 
@@ -41,9 +37,6 @@ use crate::{
     dictation::Dictation,
     runtime_data::{PendingAttachment, RuntimeHostData, RuntimeProjectData},
 };
-
-const FILE_VIEWER_WIDTH: f32 = 440.0;
-const FILE_TREE_WIDTH: f32 = 184.0;
 
 gpui::actions!(hull_seat, [OpenSkillsSettings, OpenProviderSettings]);
 
@@ -178,24 +171,10 @@ pub(crate) struct SeatView {
     transcript: Entity<crate::transcript::TranscriptView>,
     /// The project's seat chats, shown in place of this seat's transcript while tiled.
     team_tiles: Option<Entity<TeamTiles>>,
-    file_viewer: Option<file_viewer::FileViewer>,
-    /// The project folder the viewer names files from, once a link or the file tree resolved it.
-    project_root: Option<std::path::PathBuf>,
-    file_viewer_task: Option<Task<()>>,
-    file_tree: Option<file_tree::FileTree>,
-    file_tree_task: Option<Task<()>>,
+    pub(crate) file_preview: Entity<file_preview::FilePreview>,
+    _file_preview_subscriptions: [Subscription; 2],
     terminal: Option<terminal::TerminalPanel>,
     terminal_task: Option<Task<()>>,
-    file_request_task: Option<Task<()>>,
-    file_viewer_focus: Option<FocusHandle>,
-    file_panel_focus: FocusHandle,
-    file_viewer_resize_focus: FocusHandle,
-    file_tree_resize_focus: FocusHandle,
-    file_viewer_resize_owner: std::rc::Rc<()>,
-    file_viewer_width: f32,
-    /// Width of the whole seat pane (chat plus viewer) from the last paint.
-    pane_width: std::rc::Rc<std::cell::Cell<f32>>,
-    file_tree_width: f32,
     _transcript_subscription: Subscription,
     context_usage: hull_runtime::ContextUsageState,
     todo_view: Option<Entity<crate::seat_todo_view::SeatTodoView>>,
@@ -214,6 +193,8 @@ pub(crate) struct SeatView {
     composer_sending: bool,
     project_lead: Option<bool>,
     schedule_selected: bool,
+    /// The delivered result the next message follows up on, until that message is sent.
+    follow_up: Option<send::ResultFollowUp>,
     latest_submitted_run: Option<RunId>,
     pending_sent_drafts: Vec<PendingSentDraft>,
     /// What Runtime holds for this seat while it is busy, shown under the transcript.
@@ -476,7 +457,9 @@ impl SeatView {
                     path,
                     lines,
                 } if view.target == *target => {
-                    view.request_file(path.clone(), lines.clone(), window, cx);
+                    view.file_preview.update(cx, |preview, cx| {
+                        preview.request_file(path.clone(), lines.clone(), window, cx);
+                    });
                 }
                 crate::transcript::TranscriptEvent::ContextUsageChanged { target, usage }
                     if view.target == *target && view.context_usage != *usage =>
@@ -522,6 +505,27 @@ impl SeatView {
             }
             editor
         });
+        let host_focus = editor.read(cx).focus_handle(cx);
+        let file_preview = cx.new(|cx| {
+            file_preview::FilePreview::new(
+                data.clone(),
+                target.project.map(|project| (project, target.seat)),
+                project_seat
+                    .as_ref()
+                    .map(|(project, _)| project.project_name().to_owned()),
+                host_focus,
+                crate::components::CHAT_PANE_MIN_WIDTH,
+                cx,
+            )
+        });
+        let file_preview_subscriptions = [
+            cx.observe(&file_preview, |_, _, cx| cx.notify()),
+            cx.subscribe(&file_preview, |_, _, event, cx| match event {
+                file_preview::FilePreviewEvent::BrowserVisibilityChanged => {
+                    cx.emit(SeatViewEvent::FileBrowserVisibilityChanged);
+                }
+            }),
+        ];
         let window_handle = window.window_handle();
         let editor_for_events = editor.clone();
         let editor_subscription = cx.subscribe(&editor, move |view, _, event, cx| match event {
@@ -633,22 +637,10 @@ impl SeatView {
             }),
             transcript,
             team_tiles: None,
-            file_viewer: None,
-            project_root: None,
-            file_viewer_task: None,
-            file_tree: None,
-            file_tree_task: None,
+            file_preview,
+            _file_preview_subscriptions: file_preview_subscriptions,
             terminal: None,
             terminal_task: None,
-            file_request_task: None,
-            file_viewer_focus: None,
-            file_panel_focus: cx.focus_handle().tab_stop(true),
-            file_viewer_resize_focus: cx.focus_handle().tab_stop(true),
-            file_tree_resize_focus: cx.focus_handle().tab_stop(true),
-            file_viewer_resize_owner: std::rc::Rc::new(()),
-            file_viewer_width: FILE_VIEWER_WIDTH,
-            pane_width: std::rc::Rc::default(),
-            file_tree_width: FILE_TREE_WIDTH,
             _transcript_subscription: transcript_subscription,
             context_usage: hull_runtime::ContextUsageState::Unknown,
             todo_view,
@@ -667,6 +659,7 @@ impl SeatView {
             composer_sending: false,
             project_lead: None,
             schedule_selected: initial_draft.schedule,
+            follow_up: None,
             latest_submitted_run: None,
             pending_sent_drafts: Vec::new(),
             queued_messages,
@@ -785,13 +778,16 @@ impl SeatView {
         let target_changed = self.target != target;
         if target_changed {
             use crate::toast_stack::ToastWindowExt as _;
-            self.file_request_task = None;
-            self.file_viewer_task = None;
-            self.file_tree_task = None;
-            self.file_tree = None;
-            self.file_viewer = None;
-            self.file_viewer_resize_owner = std::rc::Rc::new(());
-            self.file_viewer_focus = None;
+            self.file_preview.update(cx, |preview, cx| {
+                preview.retarget(
+                    data.clone(),
+                    target.project.map(|project| (project, target.seat)),
+                    project_seat
+                        .as_ref()
+                        .map(|(project, _)| project.project_name().to_owned()),
+                    cx,
+                );
+            });
             window.remove_toast1::<Self>(("attachment", cx.entity_id()), cx);
             if let Some(dictation) = self.dictation(cx) {
                 dictation.update(cx, |dictation, cx| dictation.cancel(cx));
@@ -963,7 +959,20 @@ impl SeatView {
             loop {
                 let change = match changes.recv().await {
                     Ok(RuntimeChange::Run(change)) => Some(change),
-                    Ok(RuntimeChange::Data { .. } | RuntimeChange::Todo { .. }) => continue,
+                    Ok(RuntimeChange::Data { project, .. }) => {
+                        // A folder added or removed elsewhere reaches an open file tree.
+                        let open = this.update(cx, |view, cx| {
+                            if project.is_some() && project == view.target.project {
+                                view.file_preview
+                                    .update(cx, |preview, cx| preview.refresh_project_folders(cx));
+                            }
+                        });
+                        if open.is_err() {
+                            break;
+                        }
+                        continue;
+                    }
+                    Ok(RuntimeChange::Todo { .. }) => continue,
                     Err(RecvError::Lagged(_)) => None,
                     Err(RecvError::Closed) => break,
                 };
@@ -1003,6 +1012,8 @@ impl SeatView {
         self.active = active;
         self.transcript
             .update(cx, |transcript, cx| transcript.set_active(active, cx));
+        self.file_preview
+            .update(cx, |preview, _| preview.set_active(active));
         if active {
             self.unread = false;
             self.restore_effort_retry_toast(cx);

@@ -320,6 +320,37 @@ fn valid_escapes(value: &str) -> bool {
     })
 }
 
+/// Where a clicked link leads: a local file, with any cited lines, or a web page.
+pub(crate) enum OpenLink {
+    File(PathBuf, Option<CitedLines>),
+    Web(String),
+}
+
+/// Resolves a clicked link, joining a relative path to `base`. Unsafe destinations resolve to
+/// nothing.
+pub(crate) fn resolve_link(value: &str, base: Option<&std::path::Path>) -> Option<OpenLink> {
+    match link_target(value)? {
+        LinkTarget::File(path) => {
+            let path = if path.is_relative() {
+                base.map_or(path.clone(), |base| base.join(path))
+            } else {
+                path
+            };
+            let label = path.to_str()?;
+            if without_control_and_bidi(label) != label {
+                return None;
+            }
+            let lines = if value.contains("://") {
+                None
+            } else {
+                split_location(value.trim()).1
+            };
+            Some(OpenLink::File(path, lines))
+        }
+        LinkTarget::Web(url) => Some(OpenLink::Web(url)),
+    }
+}
+
 pub(crate) fn open_link(
     weak: &WeakEntity<TranscriptView>,
     value: &str,
@@ -327,29 +358,12 @@ pub(crate) fn open_link(
     _window: &mut Window,
     cx: &mut App,
 ) {
-    let Some(target) = link_target(value) else {
-        return;
-    };
-    let url = match target {
-        LinkTarget::File(path) => {
-            let path = if path.is_relative() {
-                base.map_or(path.clone(), |base| base.join(path))
-            } else {
-                path
-            };
-            let Some(label) = path.to_str() else { return };
-            if without_control_and_bidi(label) != label {
-                return;
-            }
+    match resolve_link(value, base) {
+        Some(OpenLink::File(path, lines)) => {
             let Some(transcript) = weak.upgrade() else {
                 return;
             };
             let target = transcript.read(cx).target;
-            let lines = if value.contains("://") {
-                None
-            } else {
-                split_location(value.trim()).1
-            };
             transcript.update(cx, |_, cx| {
                 cx.emit(TranscriptEvent::OpenFileRequested {
                     target,
@@ -357,11 +371,10 @@ pub(crate) fn open_link(
                     lines,
                 });
             });
-            return;
         }
-        LinkTarget::Web(url) => url,
-    };
-    open_browser(url, cx);
+        Some(OpenLink::Web(url)) => open_browser(url, cx),
+        None => {}
+    }
 }
 
 pub(crate) fn review_web_destination(value: &str) -> Option<String> {

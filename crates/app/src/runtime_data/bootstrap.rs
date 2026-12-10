@@ -198,6 +198,36 @@ impl RuntimeHostData {
             .map_err(|error| error.to_string())
     }
 
+    pub(crate) async fn seat_folders(
+        &self,
+        (project, seat): (ProjectId, SeatId),
+    ) -> Result<hull_core::ProjectFolders, String> {
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move {
+                runtime
+                    .seat_folders(project, seat)
+                    .await
+                    .map(|(folders, _)| folders)
+            })
+            .await
+            .map_err(|error| error.to_string())?
+            .map_err(|error| error.to_string())
+    }
+
+    pub(crate) async fn remove_project_folder(
+        &self,
+        project: ProjectId,
+        name: String,
+    ) -> Result<(), String> {
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move { runtime.remove_project_folder(project, name).await })
+            .await
+            .map_err(|error| error.to_string())?
+            .map_err(|error| error.to_string())
+    }
+
     /// The login shell's variables, which a Terminal starts with like an agent's shell does.
     pub(crate) fn terminal_environment(
         &self,
@@ -318,6 +348,11 @@ impl RuntimeHostData {
 
     pub(crate) fn hull_seat_id(&self) -> SeatId {
         self.runtime.hull_seat_id()
+    }
+
+    /// The home folder from the login shell, where save and open panels start.
+    pub(crate) fn user_root(&self) -> Option<&std::path::Path> {
+        self.user_root.as_deref()
     }
 
     pub(crate) fn data_dir(&self) -> Option<&std::path::Path> {
@@ -445,6 +480,26 @@ impl RuntimeProjectData {
             .send_seat_message_with_instruction_inner(seat, text, message, run)
             .await?;
         Ok((lead, result))
+    }
+
+    /// Sends `text` to the seat that delivered `follow_up`, with that result as context.
+    pub(crate) async fn send_follow_up(
+        &self,
+        seat: RuntimeSeatView,
+        text: String,
+        follow_up: &crate::seat_view::ResultFollowUp,
+        run: RunId,
+        attachments: Vec<hull_core::ContentBlock>,
+    ) -> Result<SeatMessageResult, String> {
+        let display_text = format!("Follow-up on {}: {}", follow_up.title, text.trim());
+        let message = user_message(
+            Some(follow_up.instruction()),
+            text.trim().to_owned(),
+            Some(display_text),
+            attachments,
+        );
+        self.send_seat_message_with_instruction_inner(seat, text, message, run)
+            .await
     }
 
     /// The project's designated lead, and the requested seat's ID and name when one was asked for.

@@ -217,9 +217,7 @@ async fn execute(
                     crate::team_composition::create_seat(
                         runtime,
                         project,
-                        (context.run.project(), context.run.owner),
-                        context.run.run,
-                        context.run.owner,
+                        &context.run,
                         call,
                         cancellation,
                     )
@@ -229,8 +227,7 @@ async fn execute(
                     crate::team_composition::remove_seat(
                         runtime,
                         project,
-                        context.run.run,
-                        context.run.owner,
+                        &context.run,
                         call,
                         cancellation,
                     )

@@ -243,6 +243,11 @@ impl ProjectRuntimeContexts {
             return match error {
                 RuntimeError::InvalidProjectRoot => ProjectRootRecoveryOutcome::FolderRejected,
                 RuntimeError::Store(failure)
+                    if failure.direct_kind() == RuntimeStoreErrorKind::ProjectFolderNameTaken =>
+                {
+                    ProjectRootRecoveryOutcome::FolderRejected
+                }
+                RuntimeError::Store(failure)
                     if failure.direct_kind() == RuntimeStoreErrorKind::ProjectRootInUse =>
                 {
                     ProjectRootRecoveryOutcome::FolderInUse

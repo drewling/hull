@@ -68,6 +68,25 @@ impl AppShell {
         cx.notify();
     }
 
+    /// Opens the seat that delivered a result at that result, keeping it as context for the
+    /// next message.
+    pub(super) fn follow_up_result(
+        &mut self,
+        seat: hull_core::SeatId,
+        follow_up: crate::seat_view::ResultFollowUp,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_seat(seat, Some(follow_up.task), window, cx);
+        if let Some(view) = self
+            .active_seat_view(cx)
+            .filter(|view| view.read(cx).target().seat == seat)
+            .cloned()
+        {
+            view.update(cx, |view, cx| view.follow_up_on(follow_up, window, cx));
+        }
+    }
+
     /// A different seat gets a fresh view, so results still in flight for the old one are dropped
     /// with it. The same seat gets its latest data.
     pub(super) fn sync_seat_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {

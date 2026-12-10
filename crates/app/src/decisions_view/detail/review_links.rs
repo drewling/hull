@@ -5,6 +5,7 @@ use hull_core::workflows::decision::ReviewLink;
 
 pub(super) fn render(
     decision: DecisionId,
+    origin: Option<(ProjectId, SeatId)>,
     links: &[ReviewLink],
     cx: &mut Context<DecisionsView>,
 ) -> gpui::Div {
@@ -23,25 +24,45 @@ pub(super) fn render(
         )
         .children(links.iter().enumerate().map(|(index, link)| {
             let label = link.display_label();
-            if let ReviewLink::Url { target, .. } = link
-                && let Some(destination) = review_web_destination(target)
-            {
-                let displayed = link.clone();
-                return action_button(
-                    format!("inbox-review-link-{decision}-{index}"),
-                    ActionVariant::Quiet,
-                    ActionSize::Small,
-                )
-                .label(label)
-                .on_click(cx.listener(move |view, _, _, cx| {
-                    if view.state.selected().is_some_and(|snapshot| {
-                        snapshot.request.id == decision
-                            && snapshot.request.review_links.get(index) == Some(&displayed)
-                    }) {
-                        open_browser(destination.clone(), cx);
+            let button = action_button(
+                format!("inbox-review-link-{decision}-{index}"),
+                ActionVariant::Quiet,
+                ActionSize::Small,
+            )
+            .label(label.clone());
+            // A click from a frame drawn before the question changed does nothing.
+            let displayed = link.clone();
+            let still_shown = move |view: &DecisionsView| {
+                view.state.selected().is_some_and(|snapshot| {
+                    snapshot.request.id == decision
+                        && snapshot.request.review_links.get(index) == Some(&displayed)
+                })
+            };
+            match link {
+                ReviewLink::Url { target, .. } => {
+                    if let Some(destination) = review_web_destination(target) {
+                        return button
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                if still_shown(view) {
+                                    open_browser(destination.clone(), cx);
+                                }
+                            }))
+                            .into_any_element();
                     }
-                }))
-                .into_any_element();
+                }
+                ReviewLink::ProjectFile { target, .. } => {
+                    if let Some(origin) = origin {
+                        let path = target.clone();
+                        return button
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                if still_shown(view) {
+                                    view.open_project_file(origin, &path, window, cx);
+                                }
+                            }))
+                            .into_any_element();
+                    }
+                }
+                ReviewLink::Artifact { .. } => {}
             }
             div()
                 .text_color(theme.text_muted)

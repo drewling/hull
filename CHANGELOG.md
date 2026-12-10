@@ -2,6 +2,30 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-alpha.16 (2026-12-10)
+
+### New
+
+- Give a project several folders. Add an existing folder from the project's menu, and the file tree shows each one by name. Seats name the folder in a path, so `api/README.md` and `app/README.md` open the right file, and commands run in the folder they meant.
+- Seats that work in parallel on one Git repository can each get their own worktree and branch, so they can edit the same file and run tests without stepping on each other. Your own checkout and edits stay as they were, and the handoff names each seat's branch and folder.
+- Ask your Hull team for work from an editor or any local MCP client with `hull mcp`: list projects, submit work and fetch its status and answer. The work shows up in Hull too.
+- Export your setup to a file and import it on another Mac: provider and model choices, shortcuts, skill sources, hooks and MCP servers. Before anything changes you see what is added or replaced, which folders to choose and which services to sign in to again. Credentials and chat history stay behind, and imported hooks and MCP commands stay off until you turn them on.
+- Follow up on a delivered result from its card in Project Home. The seat that delivered it opens with the result attached to your next message, and the result keeps its acceptance state.
+- Open a project file linked in an Inbox question beside the question. Closing it keeps the question and your draft answer.
+- Skip next run in a recurring routine's menu skips one run and shows the following time straight away. The skip holds after Hull restarts.
+- Install Hull with Homebrew: `brew install --cask drewling/tap/hull`.
+
+### Improved
+
+- Tiled seat chats line up with the design: text sits at the tile's edge and dividers show an accent line and grip when you hover or drag them. Every resize divider in Hull now looks the same.
+- Project import results show in the usual toast instead of a separate notice.
+- The README shows Hull at work, explains why Hull and what leaves your Mac, and lists every supported provider.
+
+### Fixed
+
+- The message box no longer turns black in the Dev build or with Reduce Transparency on.
+- The project link in the Routines breadcrumb has room around its highlight.
+
 ## v0.1.0-alpha.15 (2026-12-10)
 
 ### New

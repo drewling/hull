@@ -51,6 +51,8 @@ pub(crate) enum SidebarEvent {
     },
     AddProject,
     RenameProject(ProjectId),
+    /// Asks for an existing folder to add to the project.
+    AddProjectFolder(ProjectId),
     ArchiveProject {
         id: ProjectId,
         archived: bool,

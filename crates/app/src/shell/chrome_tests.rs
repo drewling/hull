@@ -526,7 +526,7 @@ async fn project_archive_menu_focus_survives_row_reorder(cx: &mut gpui::TestAppC
             "project context menu open"
         );
     });
-    window.simulate_keystrokes("down down down enter");
+    window.simulate_keystrokes("down down down down enter");
     window
         .real_condition(&sidebar, "target archived", |sidebar, _| {
             sidebar
