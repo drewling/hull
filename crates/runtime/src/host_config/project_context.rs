@@ -147,7 +147,7 @@ impl Runtime {
             .map_err(|_| RuntimeError::StoreWorkerFailed)
     }
 
-    pub(super) async fn project_context_registration_gate(
+    pub(crate) async fn project_context_registration_gate(
         &self,
         project: ProjectId,
     ) -> Arc<Semaphore> {
