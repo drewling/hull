@@ -79,6 +79,25 @@ impl Runtime {
         .await
     }
 
+    /// Lists a project's files as root-relative paths, so the composer can mention one with `@`.
+    ///
+    /// # Errors
+    /// Returns the project error, or a file error when the project folder is missing.
+    pub async fn project_files(&self, project: ProjectId) -> Result<Vec<String>, RuntimeError> {
+        let root = self
+            .store_call(move |store| store.project_root(project))
+            .await?;
+        self.blocking_call(move || {
+            crate::project_search::project_files(&root).map_err(|()| {
+                RuntimeError::UserFileRead(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    format!("the project folder {} is missing", root.display()),
+                ))
+            })
+        })
+        .await
+    }
+
     /// Reads a local file after the user has confirmed the resolved path.
     ///
     /// # Errors
