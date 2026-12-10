@@ -194,6 +194,9 @@ CREATE TABLE tasks(
     owner TEXT,
     -- The seat whose message created this task; its final answer goes back to it.
     requester_seat TEXT,
+    -- The request this task serves for its requester: an answer coming back to that request's
+    -- owner continues it, so a delegated request stays open until its result returns.
+    origin_task TEXT,
     state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','completed','cancelled')),
     blocked_reason TEXT,
     mission_id TEXT,

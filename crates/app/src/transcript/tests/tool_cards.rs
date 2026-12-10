@@ -38,13 +38,15 @@ fn mount_tool_history<'a>(
             })
             .collect();
         view.prepare_code_scroll_controls(run, &blocks, cx);
-        view.rows = blocks
-            .into_iter()
-            .map(|block| TranscriptRow {
-                run,
-                kind: TranscriptRowKind::Block(block),
-            })
-            .collect();
+        view.edit_rows(|rows| {
+            *rows = blocks
+                .into_iter()
+                .map(|block| TranscriptRow {
+                    run,
+                    kind: TranscriptRowKind::Block(block),
+                })
+                .collect()
+        });
         view.list.reset(view.rows.len());
         view
     });
@@ -164,7 +166,7 @@ fn stale_tool_row_does_not_pause_new_transcript(test_cx: &mut gpui::TestAppConte
             view.set_target(host.clone(), target, "Seat".into(), Some(&seat), cx);
             view.load_task = None;
             view.history_lookup_allowed = false;
-            view.rows = rows;
+            view.edit_rows(|old| old.clone_from(&rows));
             view.list.reset(view.rows.len());
             view.run = Some(previous_run);
         });

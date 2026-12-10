@@ -126,7 +126,7 @@ fn stale_turn_mark_does_not_steal_newer_focus(test_cx: &mut gpui::TestAppContext
             cx,
         );
         view.update(cx, |view, cx| {
-            view.rows.retain(|row| row.key() != key);
+            view.edit_rows(|rows| rows.retain(|row| row.key() != key));
             view.list.reset(view.rows.len());
             view.toolbar_focus.focus(window, cx);
             cx.notify();

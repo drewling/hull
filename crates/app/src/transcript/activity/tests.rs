@@ -185,22 +185,24 @@ fn live_activity_is_inline_and_preserves_tail_follow(cx: &mut gpui::TestAppConte
             view.load_task = None;
             view.run = Some(run);
             view.history_load_state = TranscriptHistoryLoadState::Loaded;
-            view.rows = (0..30)
-                .map(|index| TranscriptRow {
-                    run,
-                    kind: TranscriptRowKind::Prompt {
-                        task: TaskId::new(),
-                        index,
-                        message: Message::new(
-                            MessageId::new(),
-                            Role::User,
-                            vec![ContentBlock::Text {
-                                text: format!("Work message {index}"),
-                            }],
-                        ),
-                    },
-                })
-                .collect();
+            view.edit_rows(|rows| {
+                *rows = (0..30)
+                    .map(|index| TranscriptRow {
+                        run,
+                        kind: TranscriptRowKind::Prompt {
+                            task: TaskId::new(),
+                            index,
+                            message: Message::new(
+                                MessageId::new(),
+                                Role::User,
+                                vec![ContentBlock::Text {
+                                    text: format!("Work message {index}"),
+                                }],
+                            ),
+                        },
+                    })
+                    .collect()
+            });
             view.list.reset(view.rows.len());
             view.follow_latest(cx);
             view.provisional_text = "Checking the project".into();
@@ -369,7 +371,7 @@ fn live_activity_is_inline_and_preserves_tail_follow(cx: &mut gpui::TestAppConte
         assert_eq!(view.read(cx).list.item_count(), 30);
         assert!(view.read(cx).list.is_following_tail());
         view.update(cx, |view, cx| {
-            view.rows.clear();
+            view.edit_rows(Vec::clear);
             view.list.reset(0);
             view.provisional_text.clear();
             view.apply_tool_activity_snapshot(

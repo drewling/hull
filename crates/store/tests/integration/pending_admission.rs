@@ -57,7 +57,9 @@ fn pending_message_is_consumed_with_run_admission_and_cannot_be_replayed_after_r
         // The task starts from the framed message the Store derives from the pending message.
         input: vec![framed(&store, &pending)],
     };
-    store.insert_pending_message(&pending, Some(&work)).unwrap();
+    store
+        .insert_pending_message(&pending, Some((&work, None)))
+        .unwrap();
     let initial = Message::new(
         pending.id,
         Role::User,
