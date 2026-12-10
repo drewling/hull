@@ -40,6 +40,24 @@ impl Runtime {
         Ok(())
     }
 
+    /// Blocks pending work with the reason its owner cannot continue, shown wherever the work is.
+    ///
+    /// # Errors
+    /// Returns an error if the Runtime is shutting down or the task is not the owner's pending work.
+    pub async fn block_work(
+        &self,
+        project: ProjectId,
+        task: TaskId,
+        owner: SeatId,
+        reason: String,
+    ) -> Result<(), RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        self.store_change(Some(project), None, move |store| {
+            store.set_task_blocked(task, owner, Some(reason))
+        })
+        .await
+    }
+
     /// Reads a bounded live page of project tasks and coherent total/pending counts.
     ///
     /// Pages are independent snapshots; concurrent writes may change later pages.

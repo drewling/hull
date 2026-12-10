@@ -111,7 +111,11 @@ pub(super) async fn work_create(
             tokio::spawn(async move {
                 let started = start_created_work(&runtime, created, message, route, use_seat_model);
                 if let Err(error) = Box::pin(started).await {
-                    tracing::warn!(%error, "detached work failed");
+                    // `work status` reports the work blocked with this error.
+                    let reason = format!("Could not run this work: {error}");
+                    if let Err(error) = runtime.block_work(project, task, seat, reason).await {
+                        tracing::warn!(%error, "could not record a detached work failure");
+                    }
                 }
             });
             Some((run, "starting", "queued"))

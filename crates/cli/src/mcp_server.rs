@@ -54,13 +54,17 @@ async fn answer(data_dir: &Path, line: &str) -> Option<Value> {
                 "protocolVersion": version,
                 "capabilities": { "tools": {} },
                 "serverInfo": { "name": "hull", "version": env!("CARGO_PKG_VERSION") },
-                "instructions": "Submit work to a Hull project, then poll work_status with the returned project and task until status is completed; result is the final answer. Hull must be open.",
+                "instructions": "Submit work to a Hull project, then poll work_status with the returned work_id until status is completed (result is the final answer) or blocked (blocked_reason says why). Hull must be open.",
             })
         }
         "ping" => json!({}),
         "tools/list" => json!({ "tools": tools() }),
         "tools/call" => match command(params) {
-            Ok(args) => tool_result(execute_in_app(data_dir, &args).await),
+            Ok(args) => {
+                let submitted = params["name"] == "submit_work";
+                let answer = execute_in_app(data_dir, &args).await;
+                tool_result(answer.map(|value| value.map(|value| with_work_id(value, submitted))))
+            }
             Err(message) => return Some(rpc_error(&id, -32602, &message)),
         },
         _ => return Some(rpc_error(&id, -32601, "method not found")),
@@ -78,7 +82,7 @@ fn tools() -> Value {
         },
         {
             "name": "submit_work",
-            "description": "Ask the Hull team to do work in a project. Returns once the work starts; the work also appears in Hull. Poll work_status with the returned project and task.",
+            "description": "Ask the Hull team to do work in a project. Returns a work_id once the work starts; the work also appears in Hull. Poll work_status with the work_id.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -90,14 +94,11 @@ fn tools() -> Value {
         },
         {
             "name": "work_status",
-            "description": "Read the status of submitted work. When status is completed, result holds the final answer.",
+            "description": "Read the status of submitted work. When status is completed, result holds the final answer; when blocked, blocked_reason says why.",
             "inputSchema": {
                 "type": "object",
-                "properties": {
-                    "project": string("Project ID returned by submit_work."),
-                    "task": string("Task ID returned by submit_work."),
-                },
-                "required": ["project", "task"],
+                "properties": { "work_id": string("work_id returned by submit_work.") },
+                "required": ["work_id"],
             },
         },
     ])
@@ -123,17 +124,33 @@ fn command(params: &Value) -> Result<Vec<String>, String> {
             "--".into(),
             text("prompt")?,
         ],
-        Some("work_status") => vec![
-            "work".into(),
-            "status".into(),
-            "--project".into(),
-            text("project")?,
-            "--".into(),
-            text("task")?,
-        ],
+        Some("work_status") => {
+            let work_id = text("work_id")?;
+            let (project, task) = work_id
+                .split_once('/')
+                .ok_or("work_id must be the one submit_work returned")?;
+            ["work", "status", "--project", project, "--", task]
+                .map(str::to_owned)
+                .into()
+        }
         _ => return Err("unknown tool".into()),
     };
     Ok(words)
+}
+
+// A work ID names the project and the task, which `work status` needs together.
+fn with_work_id(mut value: Value, submitted: bool) -> Value {
+    if submitted {
+        let work_id = format!(
+            "{}/{}",
+            value["project"].as_str().unwrap_or_default(),
+            value["task"].as_str().unwrap_or_default()
+        );
+        if let Some(fields) = value.as_object_mut() {
+            fields.insert("work_id".into(), work_id.into());
+        }
+    }
+    value
 }
 
 fn tool_result(result: Result<Option<Value>, CliError>) -> Value {

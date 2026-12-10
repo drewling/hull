@@ -70,6 +70,12 @@ async fn serve(listener: TcpListener, sender: mpsc::UnboundedSender<serde_json::
                 return;
             }
             sender.send(serde_json::from_slice(&body).unwrap()).unwrap();
+            if String::from_utf8_lossy(&body).contains("Fail this work") {
+                let refusal =
+                    "HTTP/1.1 400 Bad Request\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
+                socket.write_all(refusal.as_bytes()).await.unwrap();
+                return;
+            }
             let payload = concat!(
                 "data: {\"choices\":[{\"delta\":{\"content\":\"local reply\"},\"finish_reason\":null}]}\n\n",
                 "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
@@ -437,32 +443,14 @@ async fn mcp_client_submits_work_to_the_open_app_and_reads_the_answer() {
         .await,
     );
     let task = submitted["task"].as_str().unwrap().to_owned();
+    let work_id = submitted["work_id"].as_str().unwrap().to_owned();
     let request = tokio::time::timeout(Duration::from_secs(20), received.recv())
         .await
         .expect("the app started the work")
         .unwrap();
     assert!(request.to_string().contains("Summarize the project"));
 
-    let status = tokio::time::timeout(Duration::from_secs(20), async {
-        loop {
-            let status = text(
-                &io.call(
-                    "tools/call",
-                    tool(
-                        "work_status",
-                        serde_json::json!({"project": project.to_string(), "task": task}),
-                    ),
-                )
-                .await,
-            );
-            if status["status"] == "completed" {
-                return status;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    })
-    .await
-    .expect("the work completed");
+    let status = io.wait_for_status(&work_id, "completed").await;
     assert!(status["result"].as_str().unwrap().contains("local reply"));
     let task_id = hull_core::TaskId::from_uuid(uuid::Uuid::parse_str(&task).unwrap());
     assert_eq!(
@@ -472,6 +460,28 @@ async fn mcp_client_submits_work_to_the_open_app_and_reads_the_answer() {
             .unwrap()
             .state,
         hull_core::TaskState::Completed
+    );
+
+    // A run the provider refuses leaves the work blocked with the error.
+    let failing = text(
+        &io.call(
+            "tools/call",
+            tool(
+                "submit_work",
+                serde_json::json!({"project": project.to_string(), "prompt": "Fail this work"}),
+            ),
+        )
+        .await,
+    );
+    let blocked = io
+        .wait_for_status(failing["work_id"].as_str().unwrap(), "blocked")
+        .await;
+    assert!(
+        blocked["blocked_reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("Could not run this work: "),
+        "{blocked}"
     );
 
     drop(io);
@@ -503,5 +513,24 @@ impl McpClient {
         let answer: serde_json::Value = serde_json::from_str(&line).unwrap();
         assert_eq!(answer["id"], self.next_id);
         answer
+    }
+
+    async fn wait_for_status(&mut self, work_id: &str, wanted: &str) -> serde_json::Value {
+        let arguments =
+            serde_json::json!({"name": "work_status", "arguments": {"work_id": work_id}});
+        tokio::time::timeout(Duration::from_secs(30), async {
+            loop {
+                let answer = self.call("tools/call", arguments.clone()).await;
+                assert_eq!(answer["result"]["isError"], false, "{answer}");
+                let text = answer["result"]["content"][0]["text"].as_str().unwrap();
+                let status: serde_json::Value = serde_json::from_str(text).unwrap();
+                if status["status"] == wanted {
+                    return status;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("work did not become {wanted}"))
     }
 }
