@@ -71,6 +71,7 @@ pub(crate) struct ComposerPillFocusHandles {
     pub attach_file: FocusHandle,
     /// One per attached file, in tray order; grown as files are added.
     pub remove_attachments: Vec<FocusHandle>,
+    pub remove_context: FocusHandle,
     pub routine: FocusHandle,
     pub recovery_actions: Vec<FocusHandle>,
 }
@@ -116,6 +117,7 @@ pub(crate) enum ComposerEvent {
     /// Pasted image data or copied files, to attach instead of inserting as text.
     Paste(gpui::ClipboardItem),
     RemoveAttachment(std::sync::Arc<crate::runtime_data::PendingAttachment>),
+    RemoveContext,
     RoutineIntent(bool),
     Retry,
     ErrorAction(ComposerErrorAction),
@@ -163,6 +165,9 @@ pub(crate) struct ComposerStatus {
     /// Only the Hull chat composer has the gradient outline and glow; seat and lead composers keep a plain outline.
     pub glow: ComposerGlow,
     pub attachments: Vec<std::sync::Arc<crate::runtime_data::PendingAttachment>>,
+    /// What the next message carries besides the draft, such as a result being followed up,
+    /// shown as a removable chip ahead of the files.
+    pub context: Option<String>,
     pub attachment_busy: bool,
     pub routine_selected: bool,
     pub model: String,
@@ -260,6 +265,7 @@ impl Composer {
             send: cx.focus_handle(),
             attach_file: cx.focus_handle(),
             remove_attachments: Vec::new(),
+            remove_context: cx.focus_handle(),
             routine: cx.focus_handle(),
             recovery_actions: Vec::new(),
         };
@@ -302,6 +308,7 @@ impl Composer {
             &focus.voice,
             &focus.send,
             &focus.attach_file,
+            &focus.remove_context,
             &focus.routine,
         ]
         .into_iter()

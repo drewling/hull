@@ -447,6 +447,26 @@ impl RuntimeProjectData {
         Ok((lead, result))
     }
 
+    /// Sends `text` to the seat that delivered `follow_up`, with that result as context.
+    pub(crate) async fn send_follow_up(
+        &self,
+        seat: RuntimeSeatView,
+        text: String,
+        follow_up: &crate::seat_view::ResultFollowUp,
+        run: RunId,
+        attachments: Vec<hull_core::ContentBlock>,
+    ) -> Result<SeatMessageResult, String> {
+        let display_text = format!("Follow-up on {}: {}", follow_up.title, text.trim());
+        let message = user_message(
+            Some(follow_up.instruction()),
+            text.trim().to_owned(),
+            Some(display_text),
+            attachments,
+        );
+        self.send_seat_message_with_instruction_inner(seat, text, message, run)
+            .await
+    }
+
     /// The project's designated lead, and the requested seat's ID and name when one was asked for.
     async fn current_lead(
         &self,

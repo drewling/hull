@@ -1,6 +1,6 @@
 use super::{ProjectId, Store, StoreError, parse_id, parse_timestamp, validate_project_exists};
 use hull_core::{
-    PROJECT_COMPLETED_WORK_PAGE_SIZE, PROJECT_COMPLETED_WORK_PREVIEW_CHARACTER_LIMIT,
+    Actor, PROJECT_COMPLETED_WORK_PAGE_SIZE, PROJECT_COMPLETED_WORK_PREVIEW_CHARACTER_LIMIT,
     ProjectCompletedWorkItem, TaskId,
 };
 use rusqlite::{Transaction, TransactionBehavior, params};
@@ -13,6 +13,7 @@ type CompletedWorkRow = (
     Option<String>,
     Option<i64>,
     Option<i64>,
+    Option<String>,
     Option<String>,
 );
 
@@ -57,7 +58,7 @@ fn load_completed_work_page(
         let mut statement = transaction.prepare(
             "SELECT rowid,id,revision,octet_length(title),accepted_at,outcome_revision,
                     CASE WHEN outcome_revision IS NOT NULL THEN octet_length(outcome_result) END,
-                    outcome_source_task_id
+                    outcome_source_task_id,outcome_actor_json
              FROM tasks WHERE project_id=?1 AND state='completed' AND outcome_revision IS NOT NULL
              ORDER BY accepted_at IS NOT NULL,outcome_declared_at DESC,id DESC LIMIT ?2 OFFSET ?3",
         )?;
@@ -72,6 +73,7 @@ fn load_completed_work_page(
                     row.get(5)?,
                     row.get(6)?,
                     row.get(7)?,
+                    row.get(8)?,
                 ))
             })?
             .collect::<Result<Vec<CompletedWorkRow>, _>>()?
@@ -94,6 +96,7 @@ fn parse_completed_work_row(
         outcome_revision,
         result_bytes,
         source_task,
+        actor,
     ) = row;
     let task = parse_id::<TaskId>(&task)?;
     let task_revision = u64::try_from(task_revision)
@@ -134,12 +137,21 @@ fn parse_completed_work_row(
             )?;
             (Some(revision), Some(preview), has_more)
         }
-        None if source_task.is_none() && result_bytes.is_none() => (None, None, false),
+        None if source_task.is_none() && result_bytes.is_none() && actor.is_none() => {
+            (None, None, false)
+        }
         None => {
             return Err(StoreError::Persistence(
                 crate::PersistenceError::MalformedRecord,
             ));
         }
+    };
+    let delivered_by = match actor
+        .map(|actor| serde_json::from_str::<Actor>(&actor))
+        .transpose()?
+    {
+        Some(Actor::Seat(seat)) => Some(seat),
+        Some(Actor::User | Actor::System) | None => None,
     };
     Ok(ProjectCompletedWorkItem {
         task,
@@ -150,6 +162,7 @@ fn parse_completed_work_row(
         outcome_revision,
         result_preview,
         result_preview_has_more,
+        delivered_by,
     })
 }
 

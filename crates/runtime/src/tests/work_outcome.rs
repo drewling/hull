@@ -474,6 +474,8 @@ async fn accept_completed_task(
         completion.map(|item| item.revision)
     );
     assert_eq!(projected.result_preview, expected_preview);
+    // Follow up opens the seat that declared the result.
+    assert_eq!(projected.delivered_by, Some(seat));
     assert_eq!(
         projected.result_preview_has_more,
         completion.is_some_and(|item| {

@@ -192,6 +192,35 @@ impl AppShell {
         cx.notify();
     }
 
+    /// Shows `results` on Project Home; Follow up on one of them opens its seat.
+    pub(super) fn set_completed_results(
+        &mut self,
+        results: gpui::Entity<super::completed_results::CompletedResults>,
+        cx: &mut Context<Self>,
+    ) {
+        let window = self.window_handle;
+        self.completed_results_subscription = Some(cx.subscribe(
+            &results,
+            move |_, _, event: &super::completed_results::FollowUpResult, cx| {
+                let shell = cx.entity();
+                let seat = event.seat;
+                let follow_up = event.follow_up.clone();
+                // Opening a seat needs the window, which a plain subscription does not lend. The
+                // window may have closed by then.
+                cx.defer(move |cx| {
+                    window
+                        .update(cx, |_, window, cx| {
+                            shell.update(cx, |shell, cx| {
+                                shell.follow_up_result(seat, follow_up, window, cx);
+                            });
+                        })
+                        .ok();
+                });
+            },
+        ));
+        self.completed_results = Some(results);
+    }
+
     pub(super) fn request_project_home_load(&mut self, cx: &mut Context<Self>) {
         self.request_project_home_load_inner(false, cx);
     }
@@ -260,14 +289,15 @@ impl AppShell {
                 }
             });
         }
-        self.completed_results = Some(cx.new(|cx| {
+        let results = cx.new(|cx| {
             super::completed_results::CompletedResults::new(
                 data.clone(),
                 selection,
                 self.window_handle,
                 cx,
             )
-        }));
+        });
+        self.set_completed_results(results, cx);
         self.project_home = Some(home);
         self.refresh_selected_mission_usage(cx);
         let project_name = data.project_name().to_owned();

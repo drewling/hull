@@ -22,6 +22,7 @@ mod provider_recovery;
 mod queued;
 mod send;
 mod team_tiles;
+pub(crate) use send::ResultFollowUp;
 pub(crate) use team_tiles::{SelectSeat, TeamTiles, team_tile_bindings};
 pub(crate) mod welcome;
 
@@ -214,6 +215,8 @@ pub(crate) struct SeatView {
     composer_sending: bool,
     project_lead: Option<bool>,
     schedule_selected: bool,
+    /// The delivered result the next message follows up on, until that message is sent.
+    follow_up: Option<send::ResultFollowUp>,
     latest_submitted_run: Option<RunId>,
     pending_sent_drafts: Vec<PendingSentDraft>,
     /// What Runtime holds for this seat while it is busy, shown under the transcript.
@@ -667,6 +670,7 @@ impl SeatView {
             composer_sending: false,
             project_lead: None,
             schedule_selected: initial_draft.schedule,
+            follow_up: None,
             latest_submitted_run: None,
             pending_sent_drafts: Vec::new(),
             queued_messages,
