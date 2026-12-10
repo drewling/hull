@@ -1,7 +1,6 @@
 use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
-    time::Duration,
 };
 
 use hull_core::{
@@ -201,6 +200,7 @@ async fn seats_with_worktrees_edit_the_same_file_apart_and_keep_their_work() {
             ToolRegistration::project_file_read(project, &root),
             ToolRegistration::project_edit(project, &root),
             ToolRegistration::project_shell(project),
+            ToolRegistration::project_send_message(project),
         ],
         Some(
             hull_runtime::capture_login_shell_environment(
@@ -238,7 +238,6 @@ async fn seats_with_worktrees_edit_the_same_file_apart_and_keep_their_work() {
     let (alpha, beta) = (seat("Alpha"), seat("Beta"));
     *seats.lock().unwrap() = vec![alpha, beta];
 
-    let mut changes = runtime.subscribe_changes();
     run_worker(&runtime, project, alpha).await;
     run_worker(&runtime, project, beta).await;
 
@@ -256,7 +255,11 @@ async fn seats_with_worktrees_edit_the_same_file_apart_and_keep_their_work() {
         std::fs::read_to_string(root.join("notes.txt")).unwrap(),
         "user draft\n"
     );
-    assert_eq!(git(&root, &["status", "--porcelain"]), " M notes.txt\n");
+    // Hull's own team export (`.hull/team.toml`) is the only untracked file it writes there.
+    assert_eq!(
+        git(&root, &["status", "--porcelain", "--untracked-files=no"]),
+        " M notes.txt\n"
+    );
 
     // Each check ran in its own checkout and saw its own change on its own branch.
     let branch = |folder: &Path| git(folder, &["branch", "--show-current"]).trim().to_owned();
@@ -266,7 +269,8 @@ async fn seats_with_worktrees_edit_the_same_file_apart_and_keep_their_work() {
         for (name, branch) in [("alpha", &alpha_branch), ("beta", &beta_branch)] {
             let checked = requests.iter().any(|request| {
                 let seen = format!("{:?}", request.messages);
-                seen.contains(&format!("{name}\\n{branch}")) && seen.contains("base")
+                // The shell output is JSON inside the debug text, so its newline is escaped twice.
+                seen.contains(&format!("{name}\\\\n{branch}")) && seen.contains("base")
             });
             assert!(checked, "{name} did not see its own change");
         }
@@ -283,14 +287,26 @@ async fn seats_with_worktrees_edit_the_same_file_apart_and_keep_their_work() {
         seen.contains(&handoff(&alpha_branch, &alpha_folder))
             && seen.contains(&handoff(&beta_branch, &beta_folder))
     };
-    tokio::time::timeout(Duration::from_secs(20), async {
-        // Each delivery ends with a change event; recheck what the lead has seen after each.
-        while !provider.requests(handed_off) {
-            let _change = changes.recv().await;
-        }
-    })
-    .await
-    .expect("the lead received both handoffs");
+    for wake in runtime
+        .pending_wakes_due(project, Timestamp::now(), 10)
+        .await
+        .unwrap()
+    {
+        runtime
+            .dispatch_wake(WakeDispatchInput {
+                project: Some(project),
+                wake,
+                route: Some(RouteId::from("team")),
+                effort: None,
+                max_output_tokens: None,
+            })
+            .await
+            .unwrap();
+    }
+    assert!(
+        provider.requests(handed_off),
+        "the lead received both handoffs"
+    );
     let branches = git(&root, &["branch", "--list", "hull/*"]);
     assert!(branches.contains(&alpha_branch) && branches.contains(&beta_branch));
 

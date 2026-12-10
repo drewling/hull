@@ -352,6 +352,7 @@ impl Runtime {
         (text, display_text): (String, Option<String>),
         sender_run: Option<(RunId, Option<String>)>,
     ) -> Result<Option<(ProjectId, TaskId)>, SendMessageFailure> {
+        let text = text + &self.worktree_note(from_seat).await?;
         let message = PendingMessage {
             id: MessageId::new(),
             seat,
@@ -566,25 +567,29 @@ impl Runtime {
         }
     }
 
-    /// Who a message is from, in words the receiving seat can answer. A seat with its own Git
-    /// worktree is named with its branch and folder, so every handoff says where the work is.
+    /// Who a message is from, in words the receiving seat can answer.
     async fn sender_label(
         &self,
         recipient_project: Option<ProjectId>,
         from_seat: SeatId,
     ) -> Result<(String, String), RuntimeError> {
-        let ((sender, label), worktree) = self
+        self.store_call(move |store| store.message_sender_label(recipient_project, from_seat))
+            .await
+    }
+
+    /// Where a seat with its own Git worktree did its work, appended to everything it sends so
+    /// every handoff names the branch and folder.
+    async fn worktree_note(&self, from_seat: SeatId) -> Result<String, RuntimeError> {
+        let worktree = self
             .store_call(move |store| {
-                let label = store.message_sender_label(recipient_project, from_seat)?;
-                let worktree = match store.seat_project(from_seat)? {
+                Ok(match store.seat_project(from_seat)? {
                     Some(project) => store.seat_working_directory(project, from_seat)?.checkout,
                     None => None,
-                };
-                Ok((label, worktree))
+                })
             })
             .await?;
         let Some(worktree) = worktree else {
-            return Ok((sender, label));
+            return Ok(String::new());
         };
         let branch = crate::seat_checkout::current_branch(&worktree)
             .await
@@ -592,9 +597,9 @@ impl Runtime {
                 || "a detached HEAD".to_owned(),
                 |branch| format!("branch {branch}"),
             );
-        Ok((
-            format!("{sender}, working on {branch} in {}", worktree.display()),
-            label,
+        Ok(format!(
+            "\n\n(Sent from my own Git worktree: working on {branch} in {})",
+            worktree.display()
         ))
     }
 
