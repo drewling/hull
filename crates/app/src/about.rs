@@ -382,10 +382,12 @@ mod tests {
             let updater = cx.new(|_| Updater::new(release));
             cx.set_global(UpdaterGlobal(updater));
         });
-        let window = cx.update(|cx| {
-            cx.open_window(Default::default(), |_, cx| cx.new(AboutWindow::new))
-                .expect("About window opens")
-        });
+        let opening =
+            cx.update(|cx| cx.open_window(Default::default(), |_, cx| cx.new(AboutWindow::new)));
+        let window = cx
+            .foreground_executor()
+            .block_test(opening)
+            .expect("About window opens");
         let window = VisualTestContext::from_window(window.into(), cx);
         window.run_until_parked();
         window

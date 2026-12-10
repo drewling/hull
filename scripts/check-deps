@@ -13,7 +13,7 @@ cargo metadata --locked --format-version 1 --no-deps | jq -r '
     "hull-cli": ["hull-core", "hull-runtime", "hull-voice"],
     "hull-app": ["hull-cli", "hull-core", "hull-runtime", "hull-voice"]
   };
-  def surface_only: ["gpui-pre", "gpui-pre-platform", "gpui-component", "gpui-kit",
+  def surface_only: ["gpui", "gpui_platform", "gpui-component", "gpui-kit",
                      "tracing-subscriber", "dotenvy", "anyhow", "clap"];
   .packages[] | .name as $p | select(allowed | has($p))
   | .dependencies[] | select(.kind == null) | .name as $d
