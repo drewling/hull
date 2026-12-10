@@ -466,7 +466,7 @@ fn exported_hooks(data_dir: &Path, summary: &mut SetupExportSummary) -> Vec<Setu
             command: handler.command,
             timeout_seconds: handler.timeout.as_secs(),
         };
-        if looks_sensitive(&hook.command) {
+        if command_holds_credential(&hook.command) {
             summary.left_out_hooks.push(match &hook.matcher {
                 Some(matcher) => format!("{} {matcher}", hook.event),
                 None => hook.event,
@@ -496,7 +496,7 @@ fn exported_mcp_servers(
         if fields
             .get("command")
             .and_then(Value::as_str)
-            .is_some_and(looks_sensitive)
+            .is_some_and(command_holds_credential)
         {
             summary.left_out_mcp_servers.push(name);
             continue;
@@ -508,6 +508,20 @@ fn exported_mcp_servers(
 
 fn looks_sensitive(text: &str) -> bool {
     redact_sensitive_text(text) != text
+}
+
+/// Whether a shell command seems to carry a credential: a credential-like word with a value
+/// (`TOKEN=…`, `Authorization: …`), a credential-like flag followed by a value, or a bearer token.
+/// A credential-like name alone, such as `./scripts/check-secrets.sh`, does not count.
+fn command_holds_credential(command: &str) -> bool {
+    let words: Vec<&str> = command.split_whitespace().collect();
+    command.to_ascii_lowercase().contains("bearer ")
+        || words.iter().enumerate().any(|(index, word)| {
+            looks_sensitive(word)
+                && (word.contains('=')
+                    || word.contains(':')
+                    || (word.starts_with('-') && index + 1 < words.len()))
+        })
 }
 
 /// Empties every value that commonly holds a credential, keeping its name so the other Mac can
@@ -556,7 +570,7 @@ fn without_secret_values(fields: &Map<String, Value>) -> Value {
             } else if looks_sensitive(text) {
                 match text.split_once('=') {
                     Some((flag, _)) => *text = format!("{flag}="),
-                    None => clear_next = true,
+                    None => clear_next = text.starts_with('-'),
                 }
             }
         }

@@ -66,7 +66,7 @@ async fn first_mac(data_dir: &Path, folders: &Path) -> hull_runtime::Runtime {
     write_json(
         &data_dir.join("hooks.json"),
         &json!({ "hooks": {
-            "PreToolUse": [{ "matcher": "Bash", "hooks": [{ "type": "command", "command": "echo check" }] }],
+            "PreToolUse": [{ "matcher": "Bash", "hooks": [{ "type": "command", "command": "./scripts/check-secrets.sh" }] }],
             "Stop": [{ "hooks": [{ "type": "command", "command": "curl -H 'Authorization: Bearer SECRET-hook' x" }] }],
         }}),
     );
@@ -113,7 +113,7 @@ async fn setup_moves_to_another_mac_without_credentials_and_with_commands_off() 
         "a secret reached the file:\n{text}"
     );
     assert_eq!(summary.left_out_hooks, ["Stop"]);
-    assert!(text.contains("GITHUB_TOKEN") && text.contains("echo check"));
+    assert!(text.contains("GITHUB_TOKEN") && text.contains("./scripts/check-secrets.sh"));
 
     // The other Mac has none of the first Mac's folders.
     drop(folders);
@@ -140,7 +140,7 @@ async fn setup_moves_to_another_mac_without_credentials_and_with_commands_off() 
     assert_eq!(plan.folders.len(), 2);
     assert!(plan.folders.iter().all(|folder| !folder.exists));
     assert_eq!(plan.hooks.len(), 1);
-    assert_eq!(plan.hooks[0].hook.command, "echo check");
+    assert_eq!(plan.hooks[0].hook.command, "./scripts/check-secrets.sh");
     let local = &plan.mcp_servers[0];
     assert_eq!(local.command, "/usr/bin/true --api-key  --verbose");
     assert!(local.needs.contains(&SetupMcpNeed::Value {
@@ -176,7 +176,7 @@ async fn setup_moves_to_another_mac_without_credentials_and_with_commands_off() 
         "cmd-shift-p"
     );
     let hooks = fs::read_to_string(second.path().join("hooks.json")).unwrap();
-    assert!(hooks.contains("echo check"));
+    assert!(hooks.contains("./scripts/check-secrets.sh"));
     let servers = &read_json(&second.path().join("mcp.json"))["mcpServers"];
     assert_eq!(servers["local"]["enabled"], false);
     assert_eq!(servers["local"]["cwd"], chosen.to_str().unwrap());
