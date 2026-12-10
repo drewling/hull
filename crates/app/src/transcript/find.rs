@@ -692,26 +692,28 @@ mod tests {
                 view.load_task = None;
                 view.error = None;
                 view.run = Some(run);
-                view.rows = (0..30)
-                    .map(|sequence| TranscriptRow {
-                        run,
-                        kind: TranscriptRowKind::Block(TranscriptMessageBlock {
-                            sequence,
-                            message: Message::new(
-                                MessageId::new(),
-                                Role::Assistant,
-                                vec![ContentBlock::Text {
-                                    text: if sequence == 0 {
-                                        body.clone()
-                                    } else {
-                                        format!("Message {sequence}")
-                                    },
-                                }],
-                            ),
-                            committed_at: None,
-                        }),
-                    })
-                    .collect();
+                view.edit_rows(|rows| {
+                    *rows = (0..30)
+                        .map(|sequence| TranscriptRow {
+                            run,
+                            kind: TranscriptRowKind::Block(TranscriptMessageBlock {
+                                sequence,
+                                message: Message::new(
+                                    MessageId::new(),
+                                    Role::Assistant,
+                                    vec![ContentBlock::Text {
+                                        text: if sequence == 0 {
+                                            body.clone()
+                                        } else {
+                                            format!("Message {sequence}")
+                                        },
+                                    }],
+                                ),
+                                committed_at: None,
+                            }),
+                        })
+                        .collect()
+                });
                 view.list.reset(view.rows.len());
                 view
             });
@@ -806,22 +808,24 @@ mod tests {
             view.load_task = None;
             view.error = None;
             view.run = Some(run);
-            view.rows = vec![TranscriptRow {
-                run,
-                kind: TranscriptRowKind::Block(TranscriptMessageBlock {
-                    sequence: 1,
-                    message: Message::new(
-                        MessageId::new(),
-                        Role::Assistant,
-                        vec![ContentBlock::Text {
+            view.edit_rows(|rows| {
+                *rows = vec![TranscriptRow {
+                    run,
+                    kind: TranscriptRowKind::Block(TranscriptMessageBlock {
+                        sequence: 1,
+                        message: Message::new(
+                            MessageId::new(),
+                            Role::Assistant,
+                            vec![ContentBlock::Text {
                             text:
                                 "**Écho** [écho](https://example.com)\n```rust\nlet écho = 1;\n```"
                                     .into(),
                         }],
-                    ),
-                    committed_at: None,
-                }),
-            }];
+                        ),
+                        committed_at: None,
+                    }),
+                }]
+            });
             view.list.reset(view.rows.len());
             view
         });
@@ -908,23 +912,25 @@ mod tests {
             view.update(cx, |view, cx| {
                 assert_eq!(view.find.as_ref().unwrap().results.selected, 2);
                 let selected = view.find.as_ref().unwrap().results.matches[2].clone();
-                view.rows.insert(
-                    0,
-                    TranscriptRow {
-                        run,
-                        kind: TranscriptRowKind::Block(TranscriptMessageBlock {
-                            sequence: 0,
-                            message: Message::new(
-                                MessageId::new(),
-                                Role::User,
-                                vec![ContentBlock::Text {
-                                    text: "écho older".into(),
-                                }],
-                            ),
-                            committed_at: None,
-                        }),
-                    },
-                );
+                view.edit_rows(|rows| {
+                    rows.insert(
+                        0,
+                        TranscriptRow {
+                            run,
+                            kind: TranscriptRowKind::Block(TranscriptMessageBlock {
+                                sequence: 0,
+                                message: Message::new(
+                                    MessageId::new(),
+                                    Role::User,
+                                    vec![ContentBlock::Text {
+                                        text: "écho older".into(),
+                                    }],
+                                ),
+                                committed_at: None,
+                            }),
+                        },
+                    )
+                });
                 view.list.splice(0..0, 1);
                 view.rebuild_find(cx);
                 let results = &view.find.as_ref().unwrap().results;

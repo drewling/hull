@@ -247,7 +247,9 @@ impl TranscriptView {
         let insertion = self.row_insertion_for_run_index(index);
         let prompts = self.prompt_rows(run);
         let count = prompts.len();
-        self.rows.splice(insertion..insertion, prompts);
+        self.edit_rows(|rows| {
+            rows.splice(insertion..insertion, prompts);
+        });
         if count > 0 {
             self.list.splice(insertion..insertion, count);
         }
@@ -257,24 +259,25 @@ impl TranscriptView {
     }
 
     pub(super) fn reorder_run_rows(&mut self) {
-        let mut rows = Vec::with_capacity(self.rows.len());
-        for loaded in self.loaded_runs.iter().rev() {
-            rows.extend(
-                self.rows
-                    .iter()
-                    .filter(|row| row.run == loaded.metadata.run)
-                    .cloned(),
-            );
-        }
+        let order: HashMap<_, _> = self
+            .loaded_runs
+            .iter()
+            .rev()
+            .enumerate()
+            .map(|(position, loaded)| (loaded.metadata.run, position))
+            .collect();
         let old_count = self.rows.len();
-        let new_count = rows.len();
-        self.rows = rows;
+        let new_count = self.edit_rows(|rows| {
+            rows.retain(|row| order.contains_key(&row.run));
+            rows.sort_by_key(|row| order.get(&row.run).copied());
+            rows.len()
+        });
         self.list.splice(0..old_count, new_count);
     }
 
     fn row_run_order(&self) -> Vec<RunId> {
         let mut order = Vec::new();
-        for row in &self.rows {
+        for row in self.rows.iter() {
             if order.last() != Some(&row.run) {
                 order.push(row.run);
             }
@@ -361,8 +364,10 @@ impl TranscriptView {
             .collect::<Vec<_>>();
         replacement.extend(old_blocks);
         let new_count = replacement.len();
-        self.rows.retain(|row| row.run != run);
-        self.rows.splice(start..start, replacement);
+        self.edit_rows(|rows| {
+            rows.retain(|row| row.run != run);
+            rows.splice(start..start, replacement);
+        });
         self.list.splice(start..start + old_count, new_count);
         self.rebuild_find(cx);
         cx.notify();
@@ -393,12 +398,11 @@ impl TranscriptView {
         let start = self.rows.iter().position(|row| row.run == run);
         let old_count = self.rows.iter().filter(|row| row.run == run).count();
         if let Some(start) = start {
-            self.rows.retain(|row| row.run != run);
+            self.edit_rows(|rows| rows.retain(|row| row.run != run));
             self.list.splice(start..start + old_count, 0);
         }
         self.loaded_runs.retain(|loaded| loaded.metadata.run != run);
-        self.code_scroll_controls
-            .retain(|target, _| target.run() != run);
+        Rc::make_mut(&mut self.code_scroll_controls).retain(|target, _| target.run() != run);
         self.expanded_message_details.retain(|key| key.run() != run);
         self.expanded_tool_calls
             .retain(|(key, _), _| key.run() != run);
@@ -733,7 +737,9 @@ impl TranscriptView {
             })
             .count();
         let range = range.start + kept..range.end;
-        self.rows.splice(range.clone(), rows.into_iter().skip(kept));
+        self.edit_rows(|old| {
+            old.splice(range.clone(), rows.into_iter().skip(kept));
+        });
         self.list.splice(range, count - kept);
         self.drop_armed_provisional();
         if let Some(loaded) = self

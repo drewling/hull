@@ -2140,6 +2140,41 @@ async fn refresh_keeps_open_tool_card_scroll_position_and_live_reply(
     let before = card(window).expect("open tool card").top();
     let offset = window.update(|_, cx| view.read(cx).list.scroll_px_offset_for_scrollbar().y);
 
+    // Streaming a reply redraws against the same saved rows and tool pairing, never a copy.
+    let (rows, pairs) = window.update(|_, cx| {
+        let view = view.read(cx);
+        (view.rows.clone(), view.tool_pairs.clone())
+    });
+    for sequence in 1..=20 {
+        window.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                let chunk = hull_runtime::ProvisionalOutput {
+                    run,
+                    attempt: AttemptId::FIRST,
+                    sequence,
+                    text: format!("chunk {sequence} "),
+                    context_usage: None,
+                };
+                view.apply_provisional_event(target, run, true, None, &chunk, cx);
+            });
+            window.draw(cx).clear(cx);
+            let view = view.read(cx);
+            assert!(std::rc::Rc::ptr_eq(&view.rows, &rows));
+            assert!(std::rc::Rc::ptr_eq(&view.tool_pairs, &pairs));
+            // The drawn frame let go of its handle, so the next saved page edits in place.
+            assert_eq!(std::rc::Rc::strong_count(&view.rows), 2);
+        });
+    }
+    drop((rows, pairs));
+    assert_eq!(card(window).expect("tool card stays open").top(), before);
+    window.update(|_, cx| {
+        assert_eq!(
+            view.read(cx).list.scroll_px_offset_for_scrollbar().y,
+            offset
+        );
+        view.update(cx, |view, _| view.provisional_text.clear());
+    });
+
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
             view.provisional_text = "Live reply".into();

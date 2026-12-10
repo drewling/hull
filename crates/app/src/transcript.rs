@@ -28,6 +28,7 @@ use hull_runtime::{RuntimeError, SeatTranscriptRun};
 use std::{
     borrow::Cow,
     collections::{HashMap, HashSet},
+    rc::Rc,
     time::Duration,
 };
 
@@ -62,7 +63,10 @@ pub(crate) struct TranscriptView {
     run_descriptors: Vec<SeatTranscriptRun>,
     pub(crate) live_failure: Option<RunId>,
     loaded_runs: Vec<LoadedTranscriptRun>,
-    rows: Vec<TranscriptRow>,
+    /// Shared with the list renderer so a frame borrows rows instead of copying them; change it
+    /// only through `edit_rows`, which keeps `tool_pairs` in step.
+    rows: Rc<Vec<TranscriptRow>>,
+    tool_pairs: Rc<TranscriptToolPairs>,
     next_older_run_index: usize,
     history_load_state: TranscriptHistoryLoadState,
     // Reloads reuse history_load_state, but must not withdraw an already available composer.
@@ -87,7 +91,7 @@ pub(crate) struct TranscriptView {
     failed_page: Option<(RunId, Option<TranscriptCursor>)>,
     copied_target: Option<TranscriptCopyTarget>,
     copy_task: Option<Task<()>>,
-    code_scroll_controls: HashMap<TranscriptCopyTarget, TranscriptCodeScrollControl>,
+    code_scroll_controls: Rc<HashMap<TranscriptCopyTarget, TranscriptCodeScrollControl>>,
     expanded_message_details: HashSet<TranscriptMessageKey>,
     /// Open tool rows map to `true`; a row still animating closed maps to `false`.
     expanded_tool_calls: HashMap<(TranscriptMessageKey, ToolCallId), bool>,
@@ -524,7 +528,8 @@ impl TranscriptView {
             run_descriptors: Vec::new(),
             live_failure: None,
             loaded_runs: Vec::new(),
-            rows: Vec::new(),
+            rows: Rc::default(),
+            tool_pairs: Rc::default(),
             next_older_run_index: 0,
             history_load_state: TranscriptHistoryLoadState::NotLoaded,
             initial_history: InitialHistory::Pending,
@@ -548,7 +553,7 @@ impl TranscriptView {
             failed_page: None,
             copied_target: None,
             copy_task: None,
-            code_scroll_controls: HashMap::new(),
+            code_scroll_controls: Rc::default(),
             expanded_message_details: HashSet::new(),
             expanded_tool_calls: HashMap::new(),
             provisional_text: String::new(),
@@ -640,7 +645,7 @@ impl TranscriptView {
         self.load_task = None;
         self.copied_target = None;
         self.copy_task = None;
-        self.code_scroll_controls.clear();
+        self.code_scroll_controls = Rc::default();
         self.expanded_message_details.clear();
         self.expanded_tool_calls.clear();
         self.question_answers.clear();
@@ -648,7 +653,7 @@ impl TranscriptView {
         self.run_descriptors.clear();
         self.live_failure = None;
         self.loaded_runs.clear();
-        self.rows.clear();
+        self.edit_rows(Vec::clear);
         self.navigator.selection = None;
         self.navigator.selected_index = None;
         self.navigator.hover = None;
@@ -1048,6 +1053,13 @@ impl TranscriptView {
                 usage,
             });
         }
+    }
+
+    /// Copies the rows only if a frame still holds them, then re-pairs tool calls with results.
+    fn edit_rows<R>(&mut self, edit: impl FnOnce(&mut Vec<TranscriptRow>) -> R) -> R {
+        let edited = edit(Rc::make_mut(&mut self.rows));
+        self.tool_pairs = Rc::new(transcript_tool_pairs(&self.rows));
+        edited
     }
 
     fn remeasure_provisional_row(&self) {

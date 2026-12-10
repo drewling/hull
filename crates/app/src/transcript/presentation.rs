@@ -370,7 +370,7 @@ impl TranscriptView {
         let list_state = self.list.clone();
         let expanded_message_details = self.expanded_message_details.clone();
         let expanded_tool_calls = self.expanded_tool_calls.clone();
-        let tool_pairs = transcript_tool_pairs(&rows);
+        let tool_pairs = self.tool_pairs.clone();
         // A running tool row already shows a spinner; the status line repeats it only to say
         // what the tool is doing.
         let activity_visible = activity_visible
@@ -629,13 +629,14 @@ impl TranscriptView {
                         numbers.push_str(&number.to_string());
                     }
                 }
-                if let Some(control) = self.code_scroll_controls.get_mut(&target) {
+                let controls = Rc::make_mut(&mut self.code_scroll_controls);
+                if let Some(control) = controls.get_mut(&target) {
                     control.block = block;
                     control.syntax.take();
                     control.line_numbers = numbers.into();
                     control.large = large;
                 } else {
-                    self.code_scroll_controls.insert(
+                    controls.insert(
                         target,
                         TranscriptCodeScrollControl {
                             scroll: ScrollHandle::new(),
