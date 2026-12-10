@@ -1087,3 +1087,260 @@ async fn failed_deferred_lead_read_stops_without_an_automatic_retry(
         });
     });
 }
+
+#[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "One tiled-team journey: per-seat drafts, an offscreen recipient and lazy columns."
+)]
+async fn tiled_team_keeps_the_selected_recipient_offscreen_and_each_seat_draft(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use crate::view_model::SeatRoster;
+    use gpui::{Modifiers, ScrollDelta, ScrollEvent, point, px};
+    use hull_runtime::testing::{ScriptedProvider, text_turn};
+    use hull_runtime::{ProviderId, ProviderRegistration, Route, RouteId};
+
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let executor = event_executor();
+    // A configured, signed-in route, so the shared composer can send.
+    std::fs::write(
+        root.path().join("provider-routes.json"),
+        serde_json::json!({
+            "default_route": "team-route",
+            "routes": [{
+                "id": "team-route", "provider_id": "team-provider", "provider": "anthropic",
+                "endpoint": "https://api.anthropic.com", "api_key_env": "PATH",
+                "model": "claude-haiku-5-5"
+            }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let provider = ScriptedProvider::new(Vec::new()).with_responder(|_, _| text_turn("On it."));
+    let runtime = executor
+        .block_on(Runtime::open_with_providers(
+            root.path(),
+            vec![Route::new(
+                RouteId::from("team-route"),
+                ProviderId::from("team-provider"),
+                "https://api.anthropic.com",
+                "claude-haiku-5-5",
+                Some(hull_runtime::CredentialRef::from("team-credential")),
+            )],
+            vec![ProviderRegistration {
+                id: ProviderId::from("team-provider"),
+                name: "Anthropic".into(),
+                adapter: std::sync::Arc::new(provider),
+            }],
+        ))
+        .unwrap();
+    runtime
+        .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
+            default_route: Some(RouteId::from("team-route")),
+            configured_routes: vec![RouteId::from("team-route")],
+            route_summaries: vec![hull_runtime::ConfiguredRouteSummary {
+                id: RouteId::from("team-route"),
+                enabled: true,
+                provider_id: "team-provider".into(),
+                credential_route: None,
+                model: "claude-haiku-5-5".into(),
+                provider_name: "Anthropic",
+                oauth_provider: None,
+                supports_effort: true,
+                allows_keyless: false,
+                has_credential_metadata: true,
+            }],
+            ..Default::default()
+        })
+        .unwrap();
+    let project = open_test_project(&executor, &runtime, root.path(), "Team");
+    let lead = SeatId::new();
+    let seats: Vec<SeatId> = (0..10).map(|_| SeatId::new()).collect();
+    for (index, seat) in std::iter::once(lead)
+        .chain(seats.iter().copied())
+        .enumerate()
+    {
+        executor
+            .block_on(runtime.create_seat(project, seat, format!("Seat {index}"), "worker".into()))
+            .expect("seat is created");
+    }
+    let snapshot = executor
+        .block_on(runtime.seat_view_snapshot(project, 100))
+        .expect("roster loads");
+    let data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
+        runtime.clone(),
+        executor.handle().clone(),
+        project,
+        "Team",
+        root.path().to_owned(),
+    );
+    test_cx.update(crate::theme::init_test_app);
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let capture = slot.clone();
+    let (_, window) = test_cx.add_window_view(move |window, cx| {
+        let harness = cx.new(|cx| shell_harness_view(window, cx));
+        *capture.borrow_mut() = Some(harness.clone());
+        let shell = harness.read(cx).shell.clone();
+        gpui_kit::base::Root::new(shell, window, cx)
+    });
+    let harness = slot.borrow().clone().unwrap();
+    wait_for_shell_restore(&harness, window).await;
+    window.simulate_resize(gpui::size(px(1280.), px(800.)));
+    let shell = window.update(|_, cx| harness.read(cx).shell.clone());
+    let (first, second, last) = (seats[0], seats[1], seats[9]);
+    // Debug selectors are static; a test leaks its few tile names.
+    let tile = |seat: SeatId| -> &'static str { format!("team-tile-{seat}").leak() };
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.runtime_data = Some(data);
+            let mut home = crate::project_home::ProjectHomeModel::new(
+                ProjectSelection::new(project, CommandId::new()),
+                "Team",
+            );
+            home.lead_designation =
+                crate::project_home::ProjectHomeSection::Ready(hull_core::ProjectLeadDesignation {
+                    state: hull_core::ProjectLeadState::Designated,
+                    seat: Some(lead),
+                });
+            shell.project_home = Some(home);
+            shell.set_roster(SeatRoster::from_runtime("Team".into(), snapshot), cx);
+            shell.open_seat(first, None, window, cx);
+        });
+    });
+    let recipient = |window: &mut gpui::VisualTestContext| {
+        window.update(|_, cx| {
+            let shell = shell.read(cx);
+            shell
+                .active_seat_view(cx)
+                .map(|view| (view.read(cx).target().seat, view.clone()))
+        })
+    };
+    let draw = |window: &mut gpui::VisualTestContext| {
+        window.run_until_parked();
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+        });
+    };
+    let label_center = |window: &mut gpui::VisualTestContext, label: &str| {
+        window.update(|window, _| {
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .find(|item| item.label() == Some(label) && item.visible())
+                .map(|item| item.bounds().center())
+        })
+    };
+    let composer_value = |window: &mut gpui::VisualTestContext, value: &str| {
+        window.update(|window, _| {
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.value() == Some(value))
+        })
+    };
+    draw(window);
+    let (_, chat) = recipient(window).expect("the first seat opens");
+    window.update(|window, cx| chat.update(cx, |chat, cx| chat.focus_composer(window, cx)));
+    window.simulate_input("Draft for the first seat");
+    let toggle = label_center(window, "Show team chats").expect("the team toggle shows");
+    window.simulate_click(toggle, Modifiers::default());
+    draw(window);
+    draw(window);
+    assert!(
+        window.debug_bounds("team-tiles").is_some(),
+        "the team chats tile"
+    );
+    assert!(label_center(window, "Show one chat").is_some());
+    assert!(
+        window.debug_bounds(tile(last)).is_none(),
+        "a column far offscreen loads no chat"
+    );
+
+    let second_tile = window
+        .debug_bounds(tile(second))
+        .expect("the second seat's tile is in view");
+    window.simulate_click(second_tile.center(), Modifiers::default());
+    draw(window);
+    let (selected, chat) = recipient(window).unwrap();
+    assert_eq!(selected, second, "clicking a tile selects its seat");
+    assert!(window.debug_bounds("seat-replying-to").is_some());
+    window.update(|window, cx| chat.update(cx, |chat, cx| chat.focus_composer(window, cx)));
+    window.simulate_input("Message for the second seat");
+
+    let grid = window.debug_bounds("team-tiles").unwrap();
+    window.simulate_event(ScrollEvent {
+        position: point(grid.left() + px(40.), grid.top() + px(200.)),
+        delta: ScrollDelta::Pixels(point(px(-3000.), px(0.))),
+        ..Default::default()
+    });
+    draw(window);
+    draw(window);
+    assert!(
+        window
+            .debug_bounds(tile(second))
+            .is_none_or(|tile| tile.right() <= grid.left()),
+        "the selected tile scrolled offscreen"
+    );
+    assert!(
+        window.debug_bounds(tile(last)).is_some(),
+        "the last column loads once it scrolls into view"
+    );
+    assert_eq!(
+        recipient(window).unwrap().0,
+        second,
+        "scrolling keeps the recipient"
+    );
+    window.simulate_keystrokes("enter");
+    let delivered = |runtime: &Runtime| {
+        !executor
+            .block_on(runtime.seat_transcript_runs(Some(project), second))
+            .unwrap()
+            .is_empty()
+    };
+    window
+        .real_condition(
+            &chat,
+            "Send reaches the selected seat while offscreen",
+            |_, _| delivered(&runtime),
+        )
+        .await;
+    assert!(
+        executor
+            .block_on(runtime.seat_transcript_runs(Some(project), first))
+            .unwrap()
+            .is_empty(),
+        "the first seat received nothing"
+    );
+
+    window.simulate_event(ScrollEvent {
+        position: point(grid.left() + px(40.), grid.top() + px(200.)),
+        delta: ScrollDelta::Pixels(point(px(3000.), px(0.))),
+        ..Default::default()
+    });
+    draw(window);
+    draw(window);
+    let first_tile = window
+        .debug_bounds(tile(first))
+        .expect("scrolling back shows the first seat");
+    window.simulate_click(first_tile.center(), Modifiers::default());
+    draw(window);
+    assert_eq!(recipient(window).unwrap().0, first);
+    assert!(
+        composer_value(window, "Draft for the first seat"),
+        "selecting a seat restores its draft"
+    );
+    let toggle = label_center(window, "Show one chat").unwrap();
+    window.simulate_click(toggle, Modifiers::default());
+    draw(window);
+    assert!(window.debug_bounds("team-tiles").is_none());
+    assert_eq!(
+        recipient(window).unwrap().0,
+        first,
+        "one chat opens the selected seat"
+    );
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .expect("Runtime drains after the tiled team test");
+}
