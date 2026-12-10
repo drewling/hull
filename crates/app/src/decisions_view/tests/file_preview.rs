@@ -62,7 +62,7 @@ fn a_question_file_opens_beside_it_and_closing_keeps_the_answer(
             cx,
         )
     });
-    window.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(800.)));
+    window.simulate_resize(gpui::size(gpui::px(1150.), gpui::px(800.)));
     window.run_until_parked();
     let decision = window.update(|window, cx| {
         view.update(cx, |view, cx| {
@@ -109,6 +109,10 @@ fn a_question_file_opens_beside_it_and_closing_keeps_the_answer(
             .debug_bounds("inbox-detail-question")
             .expect("the question stays beside the file");
         assert!(detail.right() <= viewer.left(), "{detail:?} {viewer:?}");
+        assert!(
+            viewer.right() <= gpui::px(1150.),
+            "the file fits the window: {viewer:?}"
+        );
         window.update(|window, cx| {
             assert!(
                 !gpui_kit::base::test_support::snapshots(window)

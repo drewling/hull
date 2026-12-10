@@ -259,9 +259,13 @@ impl Render for DecisionsView {
         let narrow = window.bounds().size.width < px(INBOX_DETAIL_BREAKPOINT);
         let detail = self.render_detail(narrow, window, cx);
         // A question's project file opens beside it, or in its place when there is no room.
-        let detail = self.file_preview.update(cx, |preview, cx| {
-            preview.render_split(detail.into_any_element(), window, cx)
-        });
+        let detail = self
+            .file_preview
+            .update(cx, |preview, cx| {
+                preview.render_split(detail.into_any_element(), window, cx)
+            })
+            // Beside the list, the pair shares what the list leaves.
+            .min_w_0();
         let content = if narrow && self.detail_open {
             div()
                 .flex_1()
