@@ -315,6 +315,7 @@ impl Render for SeatView {
         let chat_visible = !narrow || !viewer_open;
         let chat = div()
             .key_context("SeatChat")
+            .debug_selector(|| "seat-chat-pane".into())
             .on_action(
                 cx.listener(|this, event: &gpui_component::input::Enter, window, cx| {
                     if !event.secondary
@@ -347,8 +348,17 @@ impl Render for SeatView {
                     .children(self.render_queued_messages(cx))
                     .child(self.render_composer_area(initial_history_pending, window, cx))
             });
+        let entity = cx.entity();
         let panes = self
             .track_file_resize(div().relative().w_full().flex_1().min_h_0().flex(), cx)
+            .on_prepaint(move |bounds, _, cx| {
+                let width = f32::from(bounds.size.width);
+                entity.update(cx, |view, cx| {
+                    if view.pane_width.replace(width) != width {
+                        cx.notify();
+                    }
+                });
+            })
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 if this.file_viewer.is_some()
                     && event.keystroke.key.eq_ignore_ascii_case("escape")
