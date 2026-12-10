@@ -398,7 +398,10 @@ impl AppShell {
             self.persist_current_destination();
         }
         if let Some(view) = &self.settings_view {
-            let selected_project = self.runtime_data.as_ref().map(|data| data.project());
+            let selected_project = self
+                .runtime_data
+                .as_ref()
+                .map(|data| (data.project(), data.project_name().to_owned()));
             view.update(cx, |view, cx| {
                 view.enter(cx);
                 view.set_project_context(selected_project, cx);
