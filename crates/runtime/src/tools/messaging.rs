@@ -6,8 +6,8 @@ use crate::{
 };
 use hull_core::CreateWorkInput;
 use hull_core::{
-    Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId, Timestamp, ToolCall,
-    ToolOutcome, ToolSchema,
+    Message, MessageId, ProjectId, Role, RunId, RunState, Scope, SeatId, TaskId, Timestamp,
+    ToolCall, ToolOutcome, ToolSchema,
 };
 use hull_store::{PendingMessage, StoreError};
 use serde::Deserialize;
@@ -229,6 +229,15 @@ fn reply_text(task: TaskId, request: &str, answer: &str) -> String {
 /// Names the sender so the receiver can act on the message and reply with `send_message`.
 fn framed_text(sender: &str, text: &str) -> String {
     format!("Message from {sender}:\n\n{text}")
+}
+
+/// Tells the requester that the work it asked for failed, so it can report the blocker or act on
+/// the saved progress.
+fn failure_text(error: Option<&str>) -> String {
+    let reason = error.unwrap_or("no reason was recorded");
+    format!(
+        "The work failed before it finished: {reason}. Its completed actions are kept and it will not retry by itself."
+    )
 }
 
 /// The run's final answer, or its completed work's result when it ended without one. None when
@@ -512,7 +521,7 @@ impl Runtime {
             message: initial_message,
             execution,
         };
-        self.wait_for_handoff(input, message).await?;
+        let finished = self.wait_for_handoff(input, message).await;
         if let Some((project, task)) = work {
             self.send_final_answer(FinalAnswer {
                 run,
@@ -522,12 +531,12 @@ impl Runtime {
             })
             .await;
         }
-        Ok(())
+        finished
     }
 
-    /// Sends a finished run's final answer to whoever sent the request it serves, so the sender
-    /// hears back even when the seat did not call `send_message`. A reply to work the seat passed
-    /// on answers the request the seat was asked, once.
+    /// Sends a finished run's final answer, or the reason it failed, to whoever sent the request
+    /// it serves, so the sender hears back even when the seat did not call `send_message`. A
+    /// reply to work the seat passed on answers the request the seat was asked, once.
     pub(crate) async fn send_final_answer(&self, answer: FinalAnswer) {
         let FinalAnswer {
             run,
@@ -537,16 +546,20 @@ impl Runtime {
         } = answer;
         let read = self
             .store_call(move |store| {
+                let Some(record) = store.run_record(Some(project), run)? else {
+                    return Ok(None);
+                };
                 let Some((request_task, to, request)) = store.open_request(task, seat)? else {
                     return Ok(None);
                 };
                 Ok(Some((
+                    record,
                     (request_task, to, request),
                     store.transcripts_for_run(run)?,
                 )))
             })
             .await;
-        let ((task, to, request), records) = match read {
+        let (record, (task, to, request), records) = match read {
             Ok(Some(read)) => read,
             Ok(None) => return,
             Err(error) => {
@@ -558,9 +571,13 @@ impl Runtime {
         if request.starts_with(REPLY) || to == seat {
             return;
         }
-        let Some(answer) = final_answer(&records) else {
-            return;
+        // Interrupted and cancelled runs stay stopped: the user or a restart ended them.
+        let answer = match record.state {
+            RunState::Completed => final_answer(&records),
+            RunState::Failed => Some(failure_text(record.error.as_deref())),
+            _ => None,
         };
+        let Some(answer) = answer else { return };
         let target = if to == self.hull_seat_id() {
             None
         } else {

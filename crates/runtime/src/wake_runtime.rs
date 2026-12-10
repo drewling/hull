@@ -461,10 +461,11 @@ impl Runtime {
     ) -> Result<WakeDispatchExecution, RuntimeError> {
         if wait_for_completion {
             let _operation = operation;
-            self.generate_operation(request).await?;
+            let result = self.generate_operation(request).await;
             if let Some(reply) = reply {
                 self.send_final_answer(reply).await;
             }
+            result?;
             return Ok(WakeDispatchExecution::Finished(
                 WakeDispatchOutcome::Dispatched { wake },
             ));
@@ -477,7 +478,7 @@ impl Runtime {
         drop(tokio::spawn(async move {
             let _operation = operation;
             let result = runtime.generate_operation(request).await;
-            if let (Ok(()), Some(reply)) = (&result, reply) {
+            if let Some(reply) = reply {
                 runtime.send_final_answer(reply).await;
             }
             drop(completion_sender.send(result));

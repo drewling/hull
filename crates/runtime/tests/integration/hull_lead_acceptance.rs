@@ -1359,6 +1359,61 @@ async fn a_result_the_lead_passed_on_reaches_hull_once() {
     });
 }
 
+#[tokio::test]
+async fn a_failed_delegation_tells_the_requesting_seat_once() {
+    let root = tempfile::tempdir().unwrap();
+    let hull_provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "delegate",
+            "send_message",
+            serde_json::json!({"to": "Garden lead", "text": "Count the beds"}),
+        ),
+        text_turn("Asked the Garden lead"),
+        text_turn("The count failed"),
+    ]));
+    let lead_provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "delegate",
+            "send_message",
+            serde_json::json!({"to": "Counter", "text": "Count the beds"}),
+        ),
+        text_turn("I've asked the Counter"),
+        text_turn("The Counter could not count the beds"),
+    ]));
+    let garden = garden_with_counter(
+        root.path(),
+        hull_provider.clone(),
+        lead_provider.clone(),
+        Arc::new(ScriptedProvider::new(vec![vec![Err(
+            hull_providers::ProviderError::InvalidRequest,
+        )]])),
+    )
+    .await;
+    let mut admitted = hull_runtime::testing::run_starts(&garden.runtime);
+    tell_hull(&garden.runtime, "How many beds?").await;
+    wait_for_runs(&mut admitted, garden.runtime.hull_seat_id(), 2).await;
+    garden.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    hull_provider.requests(|requests| {
+        let reply = format!("{:?}", requests[2].messages.last().unwrap());
+        assert!(
+            reply.contains("The Counter could not count the beds"),
+            "{reply}"
+        );
+    });
+    lead_provider.requests(|requests| {
+        assert_eq!(requests.len(), 3);
+        let notice = user_texts(&requests[2].messages).join("\n");
+        assert_eq!(
+            notice.matches("The work failed before it finished").count(),
+            1
+        );
+        assert!(
+            notice.contains(&hull_providers::ProviderError::InvalidRequest.to_string()),
+            "{notice}"
+        );
+    });
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "Verify sender attribution, shared transcript paging, and scope isolation together."
