@@ -105,8 +105,7 @@ impl TeamTiles {
                     }
                     Some(_) => {}
                     None => {
-                        let seats: Vec<_> = tiles.tiles.keys().copied().collect();
-                        for seat in seats {
+                        for seat in tiles.tiles.keys().copied().collect::<Vec<_>>() {
                             tiles.refresh_tile(seat, cx);
                         }
                     }
@@ -172,8 +171,9 @@ impl TeamTiles {
             (Some(_), column) => column - 1,
             (None, column) => column,
         };
-        let start = (column * 2).min(self.seats.len());
-        &self.seats[start..(start + 2).min(self.seats.len())]
+        let start = column * 2;
+        let end = (start + 2).min(self.seats.len());
+        self.seats.get(start..end).unwrap_or_default()
     }
 
     fn position(&self, seat: SeatId) -> Option<(usize, usize)> {
@@ -187,12 +187,9 @@ impl TeamTiles {
 
     /// Columns the viewport shows, from the last painted scroll position.
     fn visible_columns(&self, window: &Window) -> Range<usize> {
-        let width = self.scroll.bounds().size.width;
-        let width = if width > px(0.) {
-            width
-        } else {
-            window.viewport_size().width
-        };
+        let width = Some(self.scroll.bounds().size.width)
+            .filter(|width| *width > px(0.))
+            .unwrap_or(window.viewport_size().width);
         let left = f32::from(-self.scroll.offset().x).max(0.);
         let first = (left / self.tile_width).floor() as usize;
         let last = ((left + f32::from(width)) / self.tile_width).ceil() as usize;
@@ -509,12 +506,8 @@ impl Render for TeamTiles {
             .clone()
             .flat_map(|column| self.column(column).iter())
             .any(|seat| !self.tiles.contains_key(&seat.seat));
-        let surplus = self.tiles.len()
-            > rendered
-                .clone()
-                .map(|column| self.column(column).len())
-                .sum::<usize>();
-        if missing || surplus {
+        let wanted: usize = rendered.clone().map(|c| self.column(c).len()).sum();
+        if missing || self.tiles.len() > wanted {
             cx.defer_in(window, move |tiles, window, cx| {
                 tiles.mount(visible, window, cx)
             });
