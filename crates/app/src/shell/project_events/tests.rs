@@ -1537,12 +1537,16 @@ async fn follow_up_opens_the_delivering_seat_with_the_result_as_context(
 
     let item = page.items.iter().find(|item| item.task == task).unwrap();
     assert_eq!(item.delivered_by, Some(reviewer));
-    let results = window.update(|_, cx| shell.read(cx).completed_results.clone().unwrap());
-    window.update(|_, cx| results.update(cx, |results, cx| results.follow_up(item, cx)));
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let follow_up = window
+        .debug_bounds("project-home-follow-up")
+        .expect("the delivered result offers Follow up");
+    window.simulate_click(follow_up.center(), gpui::Modifiers::default());
     window.run_until_parked();
 
     let chat = window.update(|_, cx| shell.read(cx).active_seat_view(cx).cloned());
     let chat = chat.expect("Follow up opens a seat chat");
+    let context = "Follow-up context: Result: Release check";
     window.update(|window, cx| {
         assert_eq!(
             chat.read(cx).target().seat,
@@ -1556,6 +1560,12 @@ async fn follow_up_opens_the_delivering_seat_with_the_result_as_context(
                 .iter()
                 .any(|item| item.value() == Some("Which test") && item.focused() == Some(true)),
             "the draft stays and the composer is ready to type"
+        );
+        assert!(
+            snapshots
+                .iter()
+                .any(|item| item.label() == Some(context) && item.visible()),
+            "the result rides along as context"
         );
     });
 
@@ -1585,6 +1595,16 @@ async fn follow_up_opens_the_delivering_seat_with_the_result_as_context(
             instruction_sent()
         })
         .await;
+    window.run_until_parked();
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            !gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some(context)),
+            "a sent follow-up is spent"
+        );
+    });
     let after = executor
         .block_on(runtime.project_completed_work_page(project, 0))
         .unwrap();

@@ -253,6 +253,10 @@ impl SeatView {
             show_open_folder,
             glow: self.transcript.read(cx).composer_glow(),
             attachments,
+            context: self
+                .follow_up
+                .as_ref()
+                .map(|follow_up| format!("Result: {}", follow_up.title)),
             attachment_busy: self.attachment_task.is_some(),
             model: picker.map_or_else(Default::default, |picker| picker.label()),
             model_provider: picker.and_then(crate::model_picker::ModelPicker::configured_provider),
@@ -311,6 +315,11 @@ impl SeatView {
             ComposerEvent::Paste(item) => self.paste_attachments(item, window, cx),
             ComposerEvent::RemoveAttachment(attachment) => {
                 self.remove_attachment(attachment, window, cx);
+            }
+            ComposerEvent::RemoveContext => {
+                self.follow_up = None;
+                self.focus_composer(window, cx);
+                cx.notify();
             }
             ComposerEvent::RoutineIntent(selected)
                 if self.project_lead == Some(true)
