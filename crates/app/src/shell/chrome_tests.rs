@@ -377,6 +377,16 @@ async fn project_mission_and_slice_rows_open_with_keyboard(test_cx: &mut gpui::T
             cx.notify();
         });
     });
+    // Focus moves into the mission page, so Tab starts at Back.
+    window.simulate_keystrokes("tab");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Back to Project") && item.focused() == Some(true))
+        );
+    });
     assert!(focus_visible_label(window, "Open slice Triage, 1 waiting on you").await);
     window.simulate_keystrokes("enter");
     window.update(|_, cx| {

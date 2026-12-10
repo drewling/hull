@@ -135,7 +135,7 @@ pub(super) fn project_home_missions(
                                     .child(format!("{waiting} waiting on you")),
                             )
                         })
-                        .on_click(move |_, _, cx| {
+                        .on_click(move |_, window, cx| {
                             // The view or window may already be closed.
                             weak.update(cx, |shell, cx| {
                                 if shell.destination == AppDestination::ProjectHome
@@ -144,7 +144,7 @@ pub(super) fn project_home_missions(
                                         .as_ref()
                                         .is_some_and(|home| home.selection == selection)
                                 {
-                                    shell.open_project_scope(scope, cx);
+                                    shell.open_project_scope(scope, window, cx);
                                 }
                             })
                             .ok();
