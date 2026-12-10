@@ -69,10 +69,6 @@ async fn image_attachment_is_verified_before_provider_dispatch() {
     )
     .unwrap();
     assert!(runtime.load_image_attachments(&[message]).await.is_err());
-    assert_eq!(
-        artifact.media_type.as_deref(),
-        Some("application/octet-stream")
-    );
 
     let text = runtime
         .write_file_attachment(b"# notes\nhello".to_vec())
@@ -109,6 +105,10 @@ async fn file_attachment_preserves_and_verifies_original_bytes() {
     let runtime = crate::tests::test_runtime(directory.path());
     let bytes = b"document\0bytes".to_vec();
     let artifact = runtime.write_file_attachment(bytes.clone()).await.unwrap();
+    assert_eq!(
+        artifact.media_type.as_deref(),
+        Some("application/octet-stream")
+    );
     let message = Message::new(
         MessageId::new(),
         Role::User,
