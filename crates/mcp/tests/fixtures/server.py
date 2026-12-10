@@ -180,7 +180,7 @@ class Handler(BaseHTTPRequestHandler):
                 "response_types_supported": ["code"],
                 "grant_types_supported": ["authorization_code", "refresh_token"],
                 "code_challenge_methods_supported": ["S256"],
-                "token_endpoint_auth_methods_supported": ["client_secret_post", "none"],
+                "token_endpoint_auth_methods_supported": ["none"],
             }
             if os.environ.get("MCP_OAUTH_REGISTRATION"):
                 metadata["registration_endpoint"] = self.base() + "/register"
@@ -207,11 +207,6 @@ class Handler(BaseHTTPRequestHandler):
             self.oauth_log({"register": json.loads(body)["client_name"]})
             return self.json_reply({"client_id": "registered-client", "redirect_uris":
                                     json.loads(body)["redirect_uris"]}, 201)
-        form = dict(urllib.parse.parse_qsl(body.decode()))
-        auth = self.headers.get("Authorization", "")
-        self.oauth_log({"token": {"grant_type": form.get("grant_type"),
-                                  "client_id": form.get("client_id"),
-                                  "secret_sent": "client_secret" in form or auth.startswith("Basic ")}})
         return self.json_reply({"access_token": os.environ["MCP_EXPECT_BEARER"], "token_type": "Bearer",
                                 "expires_in": 3600, "refresh_token": "refresh-1"})
 
