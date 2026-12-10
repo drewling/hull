@@ -48,12 +48,8 @@ impl AppShell {
                     self.stop_team(window, cx);
                 }
             }
-            SidebarEvent::LocateProjectFolder(id) => {
-                // The menu only offers this for the open project; a stale menu does nothing.
-                if self.runtime_data.as_ref().map(|data| data.project()) == Some(*id) {
-                    self.locate_project_folder(cx);
-                }
-            }
+            // The menu only offers this for the open project, and the action checks it again.
+            SidebarEvent::LocateProjectFolder(_) => self.locate_project_folder(cx),
             SidebarEvent::OpenRoutines(id) => {
                 let current = self.runtime_data.as_ref().map(|data| data.project());
                 if current != Some(*id) {
