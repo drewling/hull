@@ -3,7 +3,6 @@ use glob_newest::glob_sync;
 
 use crate::{
     filesystem_scan::{ScanBudget, ScanStep, scan_budget_description},
-    project_root::BoundProjectRoot,
     tools::tool_error,
 };
 use globset::{GlobBuilder, GlobMatcher};
@@ -15,7 +14,6 @@ use std::{
     collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
-    sync::Arc,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -32,7 +30,8 @@ enum SearchAuthorization {
 /// Project identity, the Runtime-bound root, and how dispatch authorized this search.
 pub(super) struct ProjectSearchContext {
     project: ProjectId,
-    root: Arc<BoundProjectRoot>,
+    /// The folder relative paths resolve against.
+    root: PathBuf,
     authorization: SearchAuthorization,
 }
 
@@ -40,7 +39,7 @@ impl ProjectSearchContext {
     /// Call only after Store validates the explicit target, when one was supplied.
     pub(super) fn from_dispatch(
         project: ProjectId,
-        root: Arc<BoundProjectRoot>,
+        root: PathBuf,
         run_project: Option<ProjectId>,
         validated_target: Option<ProjectId>,
     ) -> Self {
@@ -74,7 +73,7 @@ pub(super) async fn grep(
     if !context.is_authorized() {
         return denied();
     }
-    let root = context.root.path().to_path_buf();
+    let root = context.root.clone();
     if cancellation.is_cancelled() {
         return ToolOutcome::Cancelled;
     }
@@ -136,7 +135,7 @@ pub(super) async fn glob(
     if !context.is_authorized() {
         return denied();
     }
-    let root = context.root.path().to_path_buf();
+    let root = context.root.clone();
     if cancellation.is_cancelled() {
         return ToolOutcome::Cancelled;
     }
