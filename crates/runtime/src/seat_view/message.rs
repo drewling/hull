@@ -132,29 +132,21 @@ impl Runtime {
             .get(&(None, "skill".to_owned()))
             .and_then(|tool| tool.skill_user_root.clone().flatten());
         let registry = self.host_command_registry(user_root.as_deref()).await?;
-        let instruction =
+        let id = input.message.id();
+        let expanded =
             tokio::task::spawn_blocking(move || match registry.expand_message(&original) {
-                Ok(expanded) => Ok(expanded.map(|command| command.instruction_layer)),
+                Ok(expanded) => Ok(expanded),
                 Err(
                     crate::commands::CommandError::NotFound
                     | crate::commands::CommandError::BuiltIn,
                 ) => Ok(None),
-                Err(_)
-                    if registry.matching_entry(&original).is_some_and(|entry| {
-                        entry.kind == crate::commands::CommandKind::BuiltIn
-                    }) =>
-                {
-                    Ok(None)
-                }
                 Err(error) => Err(error),
             })
             .await
             .map_err(RuntimeError::CommandDiscoveryWorkerFailedCause)?
             .map_err(RuntimeError::CommandExpansion)?;
-        if let Some(instruction) = instruction {
-            let mut content = vec![hull_core::ContentBlock::Text { text: instruction }];
-            content.extend_from_slice(input.message.content());
-            input.message = Message::new(input.message.id(), Role::User, content);
+        if let Some(expanded) = expanded {
+            input.message = expanded.into_message(id);
         }
         Ok(())
     }

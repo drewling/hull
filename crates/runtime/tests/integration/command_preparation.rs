@@ -127,7 +127,7 @@ async fn project_command_preparation_uses_project_precedence_and_keeps_invocatio
     );
     assert_eq!(
         registry.expand_message("/compact 'free form"),
-        Err(CommandError::InvalidArguments)
+        Err(CommandError::BuiltIn)
     );
     assert_eq!(
         registry.expand_message("/review 'unclosed"),
