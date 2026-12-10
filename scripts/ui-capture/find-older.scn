@@ -1,0 +1,9 @@
+# 1280x1000 with HULL_CAPTURE_OLDER_RUNS=1. Find reaches a phrase that only an earlier saved run holds.
+click:75,186
+wait-for-button Show work plan
+cmd+f
+text:saffron-lantern
+sleep:300
+enter
+sleep:1500
+shot find-older

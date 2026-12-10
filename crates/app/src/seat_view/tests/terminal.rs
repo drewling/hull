@@ -4,9 +4,8 @@ use hull_runtime::testing::tool_calls_turn;
 use hull_runtime::{DeliverSeatMessageInput, SeatMessageExecution, ToolRegistration};
 use std::time::Duration;
 
-/// `login` resets HOME, so the shell reads the machine user's real startup files. CI runners are
-/// throttled launch agents, where those files took over 20 seconds to load.
-const SHELL_WAIT: Duration = Duration::from_secs(60);
+/// `scripts/test` keeps the shell off the user's startup files, but CI runners are throttled.
+const SHELL_WAIT: Duration = Duration::from_secs(20);
 
 /// Each seat moves to its own folder with its tool, as an agent would.
 fn move_seat(

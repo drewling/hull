@@ -2232,3 +2232,67 @@ async fn refresh_keeps_open_tool_card_scroll_position_and_live_reply(
     });
     assert_eq!(card(window).expect("tool card").top(), before);
 }
+
+#[gpui::test]
+async fn find_loads_an_older_run_holding_a_phrase_missing_from_the_loaded_messages(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let (_executor, host) = send_host_history(
+        root.path(),
+        &[
+            (RunId::new(), "the zebra password is swordfish"),
+            (RunId::new(), "second"),
+            (RunId::new(), "third"),
+            (RunId::new(), "fourth"),
+        ],
+        "Acknowledged",
+    );
+    let target = SeatViewTarget {
+        project: None,
+        seat: SeatId::HULL_LEAD,
+    };
+    let (view, window) = mount_host_history(test_cx, host, target);
+    window
+        .condition(&view, |view, _| {
+            view.history_load_state == TranscriptHistoryLoadState::Loaded
+                && view.loaded_runs.len() == 1
+                && !view.rows.is_empty()
+        })
+        .await;
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.open_find(window, cx);
+            let input = view.find.as_ref().unwrap().input.clone();
+            input.update(cx, |input, cx| {
+                input.set_value("ZEBRA password", window, cx);
+                cx.emit(gpui_component::input::InputEvent::Change);
+            });
+            assert!(view.find.as_ref().unwrap().results.matches.is_empty());
+        });
+    });
+    // The saved-chat search reports the older match; Previous then loads back to it.
+    window
+        .condition(&view, |view, _| {
+            view.find
+                .as_ref()
+                .is_some_and(|find| !find.older.runs.is_empty())
+        })
+        .await;
+    window.update(|_, cx| view.update(cx, |view, cx| view.move_find_match(true, cx)));
+    window
+        .condition(&view, |view, _| {
+            view.loaded_runs.len() == 4
+                && view.find.as_ref().is_some_and(|find| {
+                    find.results
+                        .matches
+                        .get(find.results.selected)
+                        .is_some_and(|item| {
+                            message_text(view.rows[item.row].message()).contains("zebra password")
+                        })
+                })
+        })
+        .await;
+}
