@@ -98,6 +98,10 @@ pub(crate) struct TerminalSession {
     input: EventLoopSender,
     folder: PathBuf,
     size: Cell<(usize, usize)>,
+    /// The panel's height, kept so the seat's panel returns at the size it was left.
+    height: Cell<f32>,
+    /// Whether the terminal, not the composer, last had the seat's keyboard focus.
+    focused: Cell<bool>,
     _events: gpui::Task<()>,
 }
 
@@ -167,6 +171,8 @@ impl TerminalSession {
                 input,
                 folder,
                 size: Cell::new((80, 24)),
+                height: Cell::new(DEFAULT_HEIGHT),
+                focused: Cell::new(false),
                 _events: events,
             }
         }))
@@ -226,18 +232,29 @@ pub(super) struct TerminalPanel {
     pub(super) session: Entity<TerminalSession>,
     focus: FocusHandle,
     pub(super) resize_focus: FocusHandle,
-    height: f32,
+    /// Focus the terminal when the panel is next drawn; a rebuilt view may not be drawn yet.
+    refocus: bool,
     scroll_remainder: f32,
-    _subscriptions: [gpui::Subscription; 2],
+    _subscriptions: [gpui::Subscription; 4],
 }
 
 impl TerminalPanel {
+    /// Focuses the terminal on its first draw when it last had the seat's focus.
     fn attach(
         session: Entity<TerminalSession>,
+        composer: &FocusHandle,
         window: &mut Window,
         cx: &mut Context<SeatView>,
     ) -> Self {
+        let focus = cx.focus_handle().tab_stop(true);
+        let (terminal, typing) = (session.clone(), session.clone());
         let subscriptions = [
+            cx.on_focus(&focus, window, move |_, _, cx| {
+                terminal.read(cx).focused.set(true);
+            }),
+            cx.on_focus_in(composer, window, move |_, _, cx| {
+                typing.read(cx).focused.set(false);
+            }),
             cx.observe(&session, |_, _, cx| cx.notify()),
             cx.subscribe_in(
                 &session,
@@ -247,21 +264,31 @@ impl TerminalPanel {
                 },
             ),
         ];
+        let refocus = session.read(cx).focused.get();
         Self {
             session,
-            focus: cx.focus_handle().tab_stop(true),
+            focus,
             resize_focus: cx.focus_handle().tab_stop(true),
-            height: DEFAULT_HEIGHT,
+            refocus,
             scroll_remainder: 0.,
             _subscriptions: subscriptions,
         }
     }
 }
 
+impl TerminalPanel {
+    /// Focus listeners fire only for drawn elements, so a focus made before the first draw is
+    /// recorded here.
+    fn focus(&self, window: &mut Window, cx: &mut App) {
+        self.session.read(cx).focused.set(true);
+        self.focus.focus(window, cx);
+    }
+}
+
 impl SeatView {
     pub(crate) fn open_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(terminal) = &self.terminal {
-            terminal.focus.focus(window, cx);
+            terminal.focus(window, cx);
             return;
         }
         let (Some(project), seat) = (self.target.project, self.target.seat) else {
@@ -280,8 +307,10 @@ impl SeatView {
                 });
                 match spawned {
                     Ok(session) => {
-                        let terminal = TerminalPanel::attach(session.clone(), window, cx);
-                        terminal.focus.focus(window, cx);
+                        let composer = this.editor.read(cx).focus_handle(cx);
+                        let terminal =
+                            TerminalPanel::attach(session.clone(), &composer, window, cx);
+                        terminal.focus(window, cx);
                         this.terminal = Some(terminal);
                         cx.emit(super::SeatViewEvent::TerminalOpened(session));
                     }
@@ -296,7 +325,8 @@ impl SeatView {
         }));
     }
 
-    /// Shows the seat's running session when its view is rebuilt.
+    /// Shows the seat's running session at its last height when its view is rebuilt, with focus
+    /// back in the terminal if it had it.
     pub(crate) fn restore_terminal(
         &mut self,
         session: Entity<TerminalSession>,
@@ -304,18 +334,27 @@ impl SeatView {
         cx: &mut Context<Self>,
     ) {
         if self.terminal.is_none() {
-            self.terminal = Some(TerminalPanel::attach(session, window, cx));
+            let composer = self.editor.read(cx).focus_handle(cx);
+            self.terminal = Some(TerminalPanel::attach(session, &composer, window, cx));
             cx.notify();
         }
     }
 
     /// Ends the seat's session: the app shell drops its handle on `TerminalClosed`.
     pub(super) fn close_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(terminal) = self.terminal.take() {
-            cx.emit(super::SeatViewEvent::TerminalClosed(terminal.session));
+        if self.end_terminal(cx) {
             self.editor.read(cx).focus_handle(cx).focus(window, cx);
-            cx.notify();
         }
+    }
+
+    /// Ends the seat's session without moving focus, for a project that was archived or deleted.
+    pub(crate) fn end_terminal(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(terminal) = self.terminal.take() else {
+            return false;
+        };
+        cx.emit(super::SeatViewEvent::TerminalClosed(terminal.session));
+        cx.notify();
+        true
     }
 
     fn terminal_max_height(window: &Window) -> f32 {
@@ -323,9 +362,10 @@ impl SeatView {
     }
 
     fn resize_terminal_by(&mut self, delta: f32, window: &Window, cx: &mut Context<Self>) {
-        if let Some(terminal) = &mut self.terminal {
-            terminal.height =
-                (terminal.height + delta).clamp(MIN_HEIGHT, Self::terminal_max_height(window));
+        if let Some(terminal) = &self.terminal {
+            let max = Self::terminal_max_height(window);
+            let height = &terminal.session.read(cx).height;
+            height.set((height.get().min(max) + delta).clamp(MIN_HEIGHT, max));
             cx.notify();
         }
     }
@@ -342,8 +382,11 @@ impl SeatView {
             .text_system()
             .advance(font_id, px(BODY_SIZE), 'm')
             .map_or(px(8.), |size| size.width);
+        let max_height = Self::terminal_max_height(window);
         let terminal = self.terminal.as_mut()?;
-        terminal.height = terminal.height.min(Self::terminal_max_height(window));
+        if std::mem::take(&mut terminal.refocus) {
+            terminal.focus(window, cx);
+        }
         let focused = terminal.focus.contains_focused(window, cx);
         let session = terminal.session.read(cx);
         let text = session.text();
@@ -359,7 +402,7 @@ impl SeatView {
             None => session.folder.display().to_string(),
         };
         let focus = terminal.focus.clone();
-        let height = terminal.height;
+        let height = session.height.get().min(max_height);
         Some(
             div()
                 .id("terminal-panel")

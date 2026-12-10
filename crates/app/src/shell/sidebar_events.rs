@@ -255,6 +255,7 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.end_project_terminals(project, cx);
         if self.runtime_data.as_ref().map(|data| data.project()) == Some(project) {
             self.reset_project_event_consumer();
             self.runtime_data = None;
@@ -341,7 +342,12 @@ impl AppShell {
     ) {
         self.project_command_task = None;
         match outcome {
-            Some(hull_runtime::ArchiveProjectOutcome::Applied) => self.request_project_list(cx),
+            Some(hull_runtime::ArchiveProjectOutcome::Applied) => {
+                if archived {
+                    self.end_project_terminals(project, cx);
+                }
+                self.request_project_list(cx);
+            }
             Some(hull_runtime::ArchiveProjectOutcome::Stale) => {
                 self.project_notice = Some("Project changed. Review it and try again.".to_owned());
                 self.request_project_list(cx);
