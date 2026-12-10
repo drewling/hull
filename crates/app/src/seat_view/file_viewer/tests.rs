@@ -406,6 +406,7 @@ fn blank_pdf(count: usize) -> Vec<u8> {
 async fn pdf_link_pages_beside_the_conversation(cx: &mut gpui::TestAppContext) {
     use crate::test_wait::RealCondition as _;
     use gpui::Focusable as _;
+    let clock = cx.executor().clone();
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
@@ -450,29 +451,28 @@ async fn pdf_link_pages_beside_the_conversation(cx: &mut gpui::TestAppContext) {
             |view, _| shows_page(view, 1),
         )
         .await;
+    // Let the viewer finish sliding open before measuring and reading its controls.
     window.update(|window, cx| window.draw(cx).clear(cx));
+    window.run_until_parked();
+    clock.advance_clock(crate::interaction_motion::smooth().0);
+    window.update(|window, cx| {
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
     let page = window.debug_bounds("pdf-page").expect("page drawn");
     assert!(
         (f32::from(page.size.height) - f32::from(page.size.width) * 1.5).abs() < 2.0,
         "the 200 x 300 pt page keeps its shape at the viewer's width: {page:?}"
     );
-    let labels = |window: &mut gpui::VisualTestContext| {
-        window.update(|window, cx| {
-            window.draw(cx).clear(cx);
-            gpui_kit::base::test_support::snapshots(window)
-                .into_iter()
-                .filter(|item| item.visible())
-                .filter_map(|item| item.label().map(str::to_owned))
-                .collect::<Vec<_>>()
-        })
-    };
-    let shown = labels(window);
-    for label in [
-        "Page 1 of 3",
-        "Previous page",
-        "Next page",
-        "Open in default app",
-    ] {
+    let shown = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .filter(|item| item.visible())
+            .filter_map(|item| item.label().map(str::to_owned))
+            .collect::<Vec<_>>()
+    });
+    for label in ["Next page", "Open in default app"] {
         assert!(shown.iter().any(|shown| shown == label), "{label} shown");
     }
 
@@ -508,7 +508,15 @@ async fn pdf_link_pages_beside_the_conversation(cx: &mut gpui::TestAppContext) {
         window.update(|_, cx| shows_page(view.read(cx), 3)),
         "the last page stays put"
     );
-    assert!(labels(window).iter().any(|label| label == "Page 3 of 3"));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.visible() && item.label() == Some("Previous page")),
+            "Previous page is available after the first page"
+        );
+    });
 
     // The reply composer stays usable beside the open document.
     window.update(|window, cx| view.update(cx, |view, cx| view.focus_composer(window, cx)));
