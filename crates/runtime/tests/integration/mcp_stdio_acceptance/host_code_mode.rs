@@ -155,3 +155,20 @@ async fn code_mode_calls_a_server_the_agent_just_added_in_the_same_run() {
     );
     assert!(results.contains("via host"), "{results}");
 }
+
+#[tokio::test]
+async fn code_mode_tells_the_model_when_a_tool_name_does_not_exist() {
+    let root = tempfile::tempdir().unwrap();
+    let (endpoint, server) = provider(vec![
+        sse_tool_call(
+            "code_mode",
+            &serde_json::json!({"code": "return JSON.stringify(await tools.echo({text: 'bare'}));"}),
+        ),
+        "data: {\"choices\":[{\"delta\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n".into(),
+    ]);
+    write_route(root.path(), &endpoint);
+    let results = echo_results(&run_hull_chat(root.path()).await);
+    server.join().unwrap();
+    assert!(results.contains("No tool named echo"), "{results}");
+    assert!(!results.contains("called directly"), "{results}");
+}
