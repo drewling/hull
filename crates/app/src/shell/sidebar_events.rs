@@ -48,6 +48,12 @@ impl AppShell {
                     self.stop_team(window, cx);
                 }
             }
+            SidebarEvent::LocateProjectFolder(id) => {
+                // The menu only offers this for the open project; a stale menu does nothing.
+                if self.runtime_data.as_ref().map(|data| data.project()) == Some(*id) {
+                    self.locate_project_folder(cx);
+                }
+            }
             SidebarEvent::OpenRoutines(id) => {
                 let current = self.runtime_data.as_ref().map(|data| data.project());
                 if current != Some(*id) {
@@ -472,6 +478,7 @@ impl AppShell {
                         || !home.shows_unavailable_folder_recovery()
                 })
                 .and_then(root_issue_copy),
+            locate_folder: home.is_some_and(ProjectHomeModel::shows_missing_folder_recovery),
             needs_you: home.and_then(ProjectHomeModel::exact_visible_needs_you_count),
             inbox: self.workspace_inbox_count.read(cx).state,
             chat_unread: self
