@@ -207,3 +207,33 @@ async fn a_server_that_never_answers_does_not_block_saving_it() {
     assert_eq!(silent.status, HostMcpRecordedStatus::Skipped);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
+
+#[tokio::test]
+async fn startup_with_saved_servers_that_never_answer_waits_once_and_marks_them_failed() {
+    let root = tempfile::tempdir().unwrap();
+    fs::write(
+        root.path().join("mcp.json"),
+        serde_json::json!({"mcpServers": {"silent": {
+            "command": "sleep", "args": ["600"], "cwd": root.path(),
+        }, "also_silent": {
+            "command": "sleep", "args": ["600"], "cwd": root.path(),
+        }}})
+        .to_string(),
+    )
+    .unwrap();
+    let runtime = tokio::time::timeout(
+        Duration::from_secs(30),
+        open_project_free_host_runtime(root.path(), shell_environment(root.path()).await),
+    )
+    .await
+    .expect("startup waited for a silent MCP server")
+    .unwrap()
+    .runtime;
+    let rows = runtime.host_mcp_servers().await.unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(
+        rows.iter()
+            .all(|row| row.status == HostMcpRecordedStatus::Skipped)
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}

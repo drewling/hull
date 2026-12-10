@@ -149,23 +149,31 @@ pub(crate) async fn connect_mcp_servers(
     Vec<ConnectedMcpServer>,
     Vec<(Option<hull_core::ProjectId>, McpServerFailure)>,
 ) {
+    // Connect together so each silent server costs one timeout, not one after another.
     let mut seen = HashSet::new();
-    let mut connected = Vec::new();
-    let mut failures = Vec::new();
-    for registration in registrations {
+    let attempts = registrations.into_iter().map(|registration| {
         let server = registration.key.server().to_owned();
         let project = registration.key.project();
-        let result = if seen.insert(registration.key.clone()) {
-            connect_with_timeout(
-                registration,
-                shell_environment,
-                auth_directory,
-                cancellation.clone(),
-            )
-            .await
-        } else {
-            Err(HostMcpTestFailure::CouldNotConnect)
-        };
+        let fresh = seen.insert(registration.key.clone());
+        let cancellation = cancellation.clone();
+        async move {
+            let result = if fresh {
+                connect_with_timeout(
+                    registration,
+                    shell_environment,
+                    auth_directory,
+                    cancellation,
+                )
+                .await
+            } else {
+                Err(HostMcpTestFailure::CouldNotConnect)
+            };
+            (server, project, result)
+        }
+    });
+    let mut connected = Vec::new();
+    let mut failures = Vec::new();
+    for (server, project, result) in futures_util::future::join_all(attempts).await {
         match result {
             Ok(entry) => connected.push(entry),
             Err(reason) => failures.push((
