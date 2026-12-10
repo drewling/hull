@@ -446,10 +446,12 @@ impl SeatView {
             &transcript,
             window,
             |view, _, event, window, cx| match event {
-                crate::transcript::TranscriptEvent::OpenFileRequested { target, path }
-                    if view.target == *target =>
-                {
-                    view.request_file(path.clone(), window, cx);
+                crate::transcript::TranscriptEvent::OpenFileRequested {
+                    target,
+                    path,
+                    lines,
+                } if view.target == *target => {
+                    view.request_file(path.clone(), lines.clone(), window, cx);
                 }
                 crate::transcript::TranscriptEvent::ContextUsageChanged { target, usage }
                     if view.target == *target && view.context_usage != *usage =>
