@@ -173,6 +173,7 @@ impl SeatView {
             }
             self.file_viewer = Some(FileViewer {
                 path: PathBuf::new(),
+                lines: None,
                 content: FileContent::Browse,
             });
         }
@@ -489,7 +490,7 @@ impl SeatView {
                                 if is_directory {
                                     this.toggle_directory(clicked.clone(), window, cx);
                                 } else {
-                                    this.request_file(clicked.clone(), window, cx);
+                                    this.request_file(clicked.clone(), None, window, cx);
                                 }
                             }))
                     }),
@@ -635,6 +636,7 @@ mod tests {
                 view.file_tree = Some(tree);
                 view.file_viewer = Some(FileViewer {
                     path: root.clone(),
+                    lines: None,
                     content: FileContent::Browse,
                 });
                 cx.notify();

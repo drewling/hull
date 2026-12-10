@@ -34,7 +34,8 @@ async fn retained_image_retry_only_reopens_the_displayed_failed_image(
                 view.set_active(true, cx);
                 view.file_viewer = Some(FileViewer {
                     path: path.clone(),
-                    content: file_content(&path, b"not a PNG".to_vec(), window, cx),
+                    lines: None,
+                    content: file_content(&path, b"not a PNG".to_vec(), None, window, cx),
                 });
                 cx.notify();
             });
@@ -73,7 +74,8 @@ async fn retained_image_retry_only_reopens_the_displayed_failed_image(
                 if replace {
                     view.file_viewer = Some(FileViewer {
                         path: path.clone(),
-                        content: file_content(&path, b"also not a PNG".to_vec(), window, cx),
+                        lines: None,
+                        content: file_content(&path, b"also not a PNG".to_vec(), None, window, cx),
                     });
                     cx.notify();
                 }
@@ -140,6 +142,7 @@ fn unsupported_file_open_does_not_prompt(cx: &mut gpui::TestAppContext) {
             view.update(cx, |view, cx| {
                 view.file_viewer = Some(FileViewer {
                     path: path.clone(),
+                    lines: None,
                     content: FileContent::Unsupported,
                 });
                 cx.notify();
@@ -166,6 +169,7 @@ fn unsupported_file_open_does_not_prompt(cx: &mut gpui::TestAppContext) {
                 view.update(cx, |view, cx| {
                     view.file_viewer = Some(FileViewer {
                         path: replacement.clone(),
+                        lines: None,
                         content: FileContent::Unsupported,
                     });
                     cx.notify();
@@ -218,7 +222,7 @@ async fn invalid_image_shows_the_file_error_and_retry(cx: &mut gpui::TestAppCont
     window.simulate_resize(gpui::size(px(1280.), px(800.)));
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
-            view.request_file(root.path().join("broken.png"), window, cx);
+            view.request_file(root.path().join("broken.png"), None, window, cx);
         });
     });
     window
@@ -356,6 +360,62 @@ async fn file_viewer_retries_and_restores_the_draft_after_narrow_close(
             "closing a quickly reopened viewer restores composer focus"
         );
     });
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
+fn cited_lines_open_scrolled_to_the_line_and_marked(cx: &mut gpui::TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().canonicalize().unwrap().join("long.rs");
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![]));
+    let (runtime, data, target, seat, _) = scripted_model_fixture(root.path(), &executor, provider);
+    let (harness, window) = cx.add_window_view(|window, cx| SeatViewFocusHarness {
+        view: SeatView::new(
+            data.host_data(),
+            target,
+            Some((data.clone(), seat)),
+            window,
+            cx,
+        )
+        .unwrap(),
+    });
+    window.simulate_resize(gpui::size(px(900.), px(400.)));
+    let source = (1..=200)
+        .map(|n| format!("let line_{n} = {n};\n"))
+        .collect::<String>();
+    window.update(|window, cx| {
+        harness.read(cx).view.clone().update(cx, |view, cx| {
+            view.set_active(true, cx);
+            view.file_viewer = Some(FileViewer {
+                path: path.clone(),
+                lines: Some(120..=122),
+                content: file_content(&path, source.into_bytes(), Some(120..=122), window, cx),
+            });
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+        let view = harness.read(cx).view.clone();
+        let Some(FileContent::Source(editor)) =
+            view.read(cx).file_viewer.as_ref().map(|v| &v.content)
+        else {
+            panic!("a cited file opens as source");
+        };
+        let scrolled = -editor.read(cx).scroll_offset().y;
+        assert_eq!(
+            scrolled,
+            px((120 - 1 - CITED_LINES_ABOVE) as f32 * FILE_VIEWER_SOURCE_LINE_HEIGHT),
+            "the cited line is the visible top plus a few lines of context"
+        );
+    });
+    assert_eq!(super::line_bytes("a\nb\nc\n", &(2..=3)), Some(2..6));
+    assert_eq!(super::line_bytes("a\n\nc", &(2..=2)), Some(2..3));
+    assert_eq!(super::line_bytes("a\nb", &(5..=6)), None);
     executor
         .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
         .unwrap();
