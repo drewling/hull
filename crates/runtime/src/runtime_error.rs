@@ -293,6 +293,12 @@ pub enum RuntimeError {
     SkillDefinitionUnavailable,
     #[error("the exact skill file could not be changed")]
     SkillDefinitionIo(#[source] std::io::Error),
+    #[error("This isn’t a Hull setup file, or a newer Hull made it.")]
+    SetupFileInvalid,
+    #[error("Couldn’t read or write the setup file: {0}")]
+    SetupFileIo(#[source] std::io::Error),
+    #[error("{} isn’t valid. Fix it, then try again.", .0.display())]
+    SetupConfigurationInvalid(std::path::PathBuf),
 }
 
 impl RuntimeError {

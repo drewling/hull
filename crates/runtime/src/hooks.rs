@@ -34,7 +34,7 @@ impl HookEvent {
         }
     }
 
-    fn parse(value: &str) -> Option<Self> {
+    pub(crate) fn parse(value: &str) -> Option<Self> {
         match value {
             "SessionStart" => Some(Self::SessionStart),
             "UserPromptSubmit" => Some(Self::UserPromptSubmit),
@@ -205,7 +205,7 @@ pub(crate) fn project_hooks(paths: &HookConfigPaths) -> ProjectHooks {
     }
 }
 
-fn load_hook_files(files: Vec<(HookSource, PathBuf)>) -> HookConfig {
+pub(crate) fn load_hook_files(files: Vec<(HookSource, PathBuf)>) -> HookConfig {
     let mut config = HookConfig::default();
     let mut seen = HashMap::new();
     for (source, path) in files {
