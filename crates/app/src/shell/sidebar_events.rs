@@ -62,18 +62,7 @@ impl AppShell {
                 }
                 self.open_routines(window, cx);
             }
-            SidebarEvent::OpenSeat(id) => {
-                let Some(index) = self.snapshot.seats.iter().position(|seat| seat.seat == *id)
-                else {
-                    return;
-                };
-                self.selected_index = Some(index);
-                self.started_seat_to_select = None;
-                self.rail_index = index;
-                self.set_destination(AppDestination::Seats, cx);
-                self.sync_seat_view(window, cx);
-                cx.notify();
-            }
+            SidebarEvent::OpenSeat(id) => self.open_seat(*id, None, window, cx),
             SidebarEvent::OpenHullChat => self.open_hull_conversation(window, cx),
             SidebarEvent::OpenSettings => self.open_settings(window, cx),
             SidebarEvent::ShowAwayBriefing => self.open_away_briefing(window, cx),

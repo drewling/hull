@@ -60,6 +60,8 @@ pub struct RoutineLastRun {
     pub project: ProjectId,
     pub routine: RoutineId,
     pub occurrence: OccurrenceId,
+    /// The seat whose chat holds the run's conversation.
+    pub seat: SeatId,
     pub task: TaskId,
     pub state: RoutineLastRunState,
     pub at: Timestamp,

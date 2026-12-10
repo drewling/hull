@@ -36,6 +36,38 @@ impl AppShell {
         }
     }
 
+    /// Opens a seat of the current project, scrolled to `task`'s prompt when given.
+    pub(super) fn open_seat(
+        &mut self,
+        seat: hull_core::SeatId,
+        task: Option<hull_core::TaskId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(index) = self
+            .snapshot
+            .seats
+            .iter()
+            .position(|item| item.seat == seat)
+        else {
+            if task.is_some() {
+                Self::show_seat_notice("That seat is no longer available.", window, cx);
+            }
+            return;
+        };
+        self.selected_index = Some(index);
+        self.started_seat_to_select = None;
+        self.rail_index = index;
+        self.set_destination(AppDestination::Seats, cx);
+        self.sync_seat_view(window, cx);
+        if let Some(task) = task
+            && let Some(view) = self.active_seat_view(cx).cloned()
+        {
+            view.update(cx, |view, cx| view.reveal_prompt(task, cx));
+        }
+        cx.notify();
+    }
+
     /// A different seat gets a fresh view, so results still in flight for the old one are dropped
     /// with it. The same seat gets its latest data.
     pub(super) fn sync_seat_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {

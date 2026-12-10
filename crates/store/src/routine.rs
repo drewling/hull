@@ -445,21 +445,21 @@ fn latest_terminal_run(
     project: ProjectId,
     routine: RoutineId,
 ) -> Result<Option<RoutineLastRun>, StoreError> {
-    let occurrence_json: Option<String> = transaction
+    let occurrence_json: Option<(String, String)> = transaction
         .query_row(
-            "SELECT occurrence_json FROM routine_occurrences
-             WHERE project_id=?1 AND routine_id=?2
-               AND disposition IN ('completed','cancelled','failed')
-               AND json_extract(occurrence_json,'$.run') IS NOT NULL
-               AND json_extract(occurrence_json,'$.finished_at') IS NOT NULL
-             ORDER BY json_extract(occurrence_json,'$.finished_at') DESC, occurrence_id DESC
+            "SELECT o.occurrence_json, r.seat_id FROM routine_occurrences o
+             JOIN runs r ON r.id=json_extract(o.occurrence_json,'$.run')
+             WHERE o.project_id=?1 AND o.routine_id=?2
+               AND o.disposition IN ('completed','cancelled','failed')
+               AND json_extract(o.occurrence_json,'$.finished_at') IS NOT NULL
+             ORDER BY json_extract(o.occurrence_json,'$.finished_at') DESC, o.occurrence_id DESC
              LIMIT 1",
             params![project.to_string(), routine.to_string()],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
     occurrence_json
-        .map(|json| {
+        .map(|(json, seat)| {
             let occurrence: Occurrence = serde_json::from_str(&json)?;
             let state = match occurrence.disposition {
                 OccurrenceDisposition::Completed => RoutineLastRunState::Ok,
@@ -479,6 +479,7 @@ fn latest_terminal_run(
                 project,
                 routine,
                 occurrence: occurrence.id,
+                seat: parse_id(&seat)?,
                 task: occurrence.task.ok_or(StoreError::Persistence(
                     crate::PersistenceError::MalformedRecord,
                 ))?,
