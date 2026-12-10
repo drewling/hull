@@ -347,7 +347,8 @@ impl Render for SeatView {
                     .children(self.render_queued_messages(cx))
                     .child(self.render_composer_area(initial_history_pending, window, cx))
             });
-        self.track_file_resize(div().relative().size_full().flex(), cx)
+        let panes = self
+            .track_file_resize(div().relative().w_full().flex_1().min_h_0().flex(), cx)
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 if this.file_viewer.is_some()
                     && event.keystroke.key.eq_ignore_ascii_case("escape")
@@ -446,7 +447,13 @@ impl Render for SeatView {
                         )
                     })
                 })
-            })
+            });
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(panes)
+            .children(self.render_terminal(window, cx))
     }
 }
 
