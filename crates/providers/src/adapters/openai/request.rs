@@ -101,11 +101,19 @@ fn request_input(
                     if siwc || message.role() != Role::User {
                         return Err(ProviderError::UnsupportedFile);
                     }
-                    let data =
-                        base64::engine::general_purpose::STANDARD.encode(request.file(artifact)?);
+                    let bytes = request.file(artifact)?;
+                    let media_type = if bytes.starts_with(b"%PDF-") {
+                        "application/pdf"
+                    } else {
+                        artifact
+                            .media_type
+                            .as_deref()
+                            .unwrap_or("application/octet-stream")
+                    };
+                    let data = base64::engine::general_purpose::STANDARD.encode(bytes);
                     input.push(json!({
                         "role": "user",
-                        "content": [{"type": "input_file", "filename": name, "file_data": format!("data:application/octet-stream;base64,{data}")}],
+                        "content": [{"type": "input_file", "filename": name, "file_data": format!("data:{media_type};base64,{data}")}],
                     }));
                 }
                 ContentBlock::ToolCall(call) => {
