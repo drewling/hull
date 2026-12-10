@@ -21,7 +21,7 @@ Use this when the user asks why Hull behaved a certain way, or before you rely o
 - shell run and start use your working directory as cwd: project.set_working_directory picks an existing directory inside the project root (null returns to the root). A shell aimed at another project runs in that project's root.
 - AGENTS.md or CLAUDE.md files from the root down to your working directory are part of your prompt; AGENTS.md wins over CLAUDE.md in the same folder.
 - Hull does not create or manage git worktrees. A worktree is an ordinary folder: use absolute paths in file tools, and note set_working_directory accepts it only when it is inside the project root.
-- invalid_project_root means the registered folder moved or is unavailable. Tell the user instead of retrying.
+- invalid_project_root means the registered folder moved or is unavailable. Tell the user instead of retrying; they can pick the new folder with Locate Folder… in the project menu.
 
 ## File claims
 - project.claim_file marks a file as yours before you prepare a change. It is optional and held in memory by your run: it clears when your edit saves, when you release it, when your run ends or when Hull restarts.
