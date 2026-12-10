@@ -8,6 +8,7 @@ use gpui::{
 use gpui_kit::TestSupportExt;
 
 use super::SeatView;
+use crate::components::CHAT_PANE_MIN_WIDTH;
 use crate::theme::{FILE_DIVIDER_HIT_WIDTH, FILE_VIEWER_NARROW_WINDOW, spacing};
 
 const FILE_VIEWER_MIN_WIDTH: f32 = 240.0;
@@ -202,11 +203,12 @@ impl SeatView {
 
     fn clamp_file_panel_width(&self, divider: FileDivider, width: f32, window: &Window) -> f32 {
         let viewport = f32::from(window.viewport_size().width);
+        let pane = self.pane_width.get();
         let (minimum, maximum) = match divider {
             FileDivider::Viewer => (
                 FILE_VIEWER_MIN_WIDTH,
-                (viewport * 0.75)
-                    .min(viewport - crate::sidebar::SIDEBAR_MAX_WIDTH - FILE_DIVIDER_HIT_WIDTH),
+                // The chat pane never gives way to the viewer; the viewer stops at its minimum.
+                (pane * 0.75).min(pane - CHAT_PANE_MIN_WIDTH),
             ),
             FileDivider::Tree => {
                 let maximum = if viewport < FILE_VIEWER_NARROW_WINDOW {

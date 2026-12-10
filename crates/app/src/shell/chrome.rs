@@ -14,7 +14,7 @@ pub(super) fn clamped_sidebar_width(width: f32, window_width: f32) -> f32 {
     width.clamp(
         crate::sidebar::SIDEBAR_MIN_WIDTH,
         crate::sidebar::SIDEBAR_MAX_WIDTH.min(
-            (window_width - crate::shell::MAIN_MIN_WIDTH).max(crate::sidebar::SIDEBAR_MIN_WIDTH),
+            (window_width - crate::components::CHAT_PANE_MIN_WIDTH).max(crate::sidebar::SIDEBAR_MIN_WIDTH),
         ),
     )
 }

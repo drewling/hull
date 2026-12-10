@@ -184,6 +184,8 @@ pub(crate) struct SeatView {
     file_tree_resize_focus: FocusHandle,
     file_viewer_resize_owner: std::rc::Rc<()>,
     file_viewer_width: f32,
+    /// Width of the whole seat pane (chat plus viewer) from the last paint.
+    pane_width: std::rc::Rc<std::cell::Cell<f32>>,
     file_tree_width: f32,
     _transcript_subscription: Subscription,
     context_usage: hull_runtime::ContextUsageState,
@@ -627,6 +629,7 @@ impl SeatView {
             file_tree_resize_focus: cx.focus_handle().tab_stop(true),
             file_viewer_resize_owner: std::rc::Rc::new(()),
             file_viewer_width: FILE_VIEWER_WIDTH,
+            pane_width: std::rc::Rc::default(),
             file_tree_width: FILE_TREE_WIDTH,
             _transcript_subscription: transcript_subscription,
             context_usage: hull_runtime::ContextUsageState::Unknown,
