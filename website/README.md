@@ -15,3 +15,5 @@ Merges to main that touch `website/` deploy it to GitHub Pages (`.github/workflo
 ## Demo loop
 
 Play a scenario with `scripts/ui-capture/dev.sh shot` (scratch data only), for example clicking Inbox, choosing an answer, clicking Answer and turning on Away at `light 1280x800`. Flatten the transparent PNG edges onto white, concatenate the frames with ffmpeg (hard cuts, about 2.8 seconds each, scaled to 1600x1000) and encode H.264 and VP9 without audio. Keep each file under about 1.5 MB. The poster is the first frame as WebP. With reduced motion, CSS hides the video and shows the poster image.
+
+The README demo (`assets/readme/demo.webp`, 1200x750) is made the same way from two `dev.sh shot` runs at `light 1280x800`: the default seed for J, J, K, 2, Command-Return and turning on Away, and `HULL_AWAY_CAPTURE=rows` for clicking Briefing. Encode the frames with `img2webp -lossy -q 82` and check it at about 880 px wide.
