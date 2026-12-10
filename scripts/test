@@ -37,7 +37,9 @@ with (target / ".hull-test.lock").open("a") as lock, tempfile.TemporaryDirectory
     env.setdefault("RUSTUP_HOME", str(home / ".rustup"))
     for name in ("home", "tmp"):
         (scratch / name).mkdir()
-    env.update(HOME=str(scratch / "home"), TMPDIR=str(scratch / "tmp"))
+    # Terminal tests start a shell through `login`, which resets HOME to the real one. zsh keeps
+    # ZDOTDIR, so it reads the scratch home's (absent) startup files instead of the user's.
+    env.update(HOME=str(scratch / "home"), TMPDIR=str(scratch / "tmp"), ZDOTDIR=str(scratch / "home"))
     signer = Path("scripts/sign-dev-run").resolve()
     run(signer, target / "debug/hull", "--help", stdout=subprocess.DEVNULL)
     env["CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER"] = str(signer)
