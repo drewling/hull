@@ -270,6 +270,7 @@ impl SettingsView {
                     .pt(px(nav_top))
                     .children(items),
             )
+            .child(self.render_setup_actions(cx))
             .into_any_element()
     }
 

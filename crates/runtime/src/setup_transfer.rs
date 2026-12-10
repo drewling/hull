@@ -47,6 +47,7 @@ const ROUTE_FIELDS: [&str; 15] = [
 #[serde(deny_unknown_fields)]
 struct SetupFile {
     hull_setup: u32,
+    exported_at: hull_core::Timestamp,
     /// `provider-routes.json` with only the fields Hull reads.
     provider_routes: Option<Value>,
     /// `keymap.json`: action to chord, or `None` for an unbound action.
@@ -159,6 +160,13 @@ pub struct SetupImportPlan {
     pub sign_ins: Vec<SetupSignIn>,
 }
 
+impl SetupImportPlan {
+    #[must_use]
+    pub fn exported_at(&self) -> hull_core::Timestamp {
+        self.file.exported_at
+    }
+}
+
 /// The person's choices for one plan, index for index.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct SetupImportChoices {
@@ -209,6 +217,7 @@ impl Runtime {
             let mut summary = SetupExportSummary::default();
             let file = SetupFile {
                 hull_setup: FORMAT_VERSION,
+                exported_at: hull_core::Timestamp::now(),
                 provider_routes: exported_routes(&data_dir)?,
                 shortcuts: read_shortcuts(&data_dir)?,
                 skill_folders,
