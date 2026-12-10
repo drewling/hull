@@ -172,21 +172,32 @@ impl Provider for ChatCompletionsAdapter {
                 .post(url)
                 .header("content-type", "application/json")
                 .json(&body);
-            let keyless = credentials.is_none();
             builder = with_openrouter_attribution(builder, &base_url);
-            if let Some(credentials) = credentials {
-                let credential_ref = request
-                    .route()
-                    .credential
-                    .as_ref()
-                    .ok_or(ProviderError::Authentication)?;
-                let secret = credentials
-                    .resolve(credential_ref)
-                    .map_err(super::AuthError::into_provider_error)?;
+            let secret = match credentials {
+                Some(credentials) => {
+                    let credential_ref = request
+                        .route()
+                        .credential
+                        .as_ref()
+                        .ok_or(ProviderError::Authentication)?;
+                    Some(
+                        credentials
+                            .resolve(credential_ref)
+                            .map_err(super::AuthError::into_provider_error)?,
+                    )
+                }
+                None => None,
+            };
+            if let Some(secret) = &secret {
                 builder = builder.bearer_auth(secret.expose());
             }
             let response = send_cancellable(builder, &cancellation).await?;
-            let response = checked_response(response, &cancellation, keyless).await?;
+            let response = checked_response(
+                response,
+                &cancellation,
+                secret.as_ref().map(|secret| secret.expose()),
+            )
+            .await?;
             let state = StreamState {
                 events: SseResponseStream::new(response, cancellation.clone()),
                 cancellation,

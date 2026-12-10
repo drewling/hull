@@ -319,7 +319,9 @@ impl Provider for OpenAiAdapter {
             }
             let request = self.responses_request(&client, &secret, account, &body)?;
             let response = super::shared::send_cancellable(request, &cancellation).await?;
-            let response = super::shared::checked_response(response, &cancellation, false).await?;
+            let response =
+                super::shared::checked_response(response, &cancellation, Some(secret.expose()))
+                    .await?;
             let value = if siwc {
                 codex_search_response(response, cancellation).await?
             } else {
@@ -399,7 +401,9 @@ impl Provider for OpenAiAdapter {
                 .header("content-type", "application/json")
                 .json(&body);
             let response = super::shared::send_cancellable(request, &cancellation).await?;
-            let response = super::shared::checked_response(response, &cancellation, false).await?;
+            let response =
+                super::shared::checked_response(response, &cancellation, Some(secret.expose()))
+                    .await?;
             if response
                 .content_length()
                 .is_some_and(|length| length > 4096)
@@ -457,7 +461,9 @@ impl Provider for OpenAiAdapter {
             body["include"] = json!(["reasoning.encrypted_content"]);
             let request = self.responses_request(&client, &secret, account, &body)?;
             let response = super::shared::send_cancellable(request, &cancellation).await?;
-            let response = super::shared::checked_response(response, &cancellation, false).await?;
+            let response =
+                super::shared::checked_response(response, &cancellation, Some(secret.expose()))
+                    .await?;
             let rate_limits = if siwc {
                 crate::rate_limit::openai_windows(response.headers(), SystemTime::now())
             } else {

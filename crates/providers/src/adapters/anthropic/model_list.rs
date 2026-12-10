@@ -125,7 +125,8 @@ pub(super) async fn request_models_page(
     let source_host = response.url().host_str().map(str::to_owned);
     let http_status = Some(response.status().as_u16());
     let value = super::super::shared::response_json_with_budget(
-        super::super::shared::checked_response(response, cancellation, false).await?,
+        super::super::shared::checked_response(response, cancellation, Some(secret.expose()))
+            .await?,
         cancellation,
         body_budget,
         || ProviderError::ModelCatalogLimit,

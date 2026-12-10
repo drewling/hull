@@ -83,7 +83,7 @@ pub(super) async fn list_codex_models(
     let http_status = Some(response.status().as_u16());
     let mut budget = MAX_CATALOG_BYTES;
     let value = shared::response_json_with_budget(
-        shared::checked_response(response, cancellation, false).await?,
+        shared::checked_response(response, cancellation, Some(secret.expose())).await?,
         cancellation,
         &mut budget,
         || ProviderError::ModelCatalogLimit,
@@ -248,7 +248,8 @@ pub(super) async fn list_compatible_models(
         let source_host = response.url().host_str().map(str::to_owned);
         let http_status = Some(response.status().as_u16());
         let value = shared::response_json_with_budget(
-            shared::checked_response(response, cancellation, secret.is_none()).await?,
+            shared::checked_response(response, cancellation, secret.map(|secret| secret.expose()))
+                .await?,
             cancellation,
             &mut body_budget,
             || ProviderError::ModelCatalogLimit,
