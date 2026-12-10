@@ -41,6 +41,11 @@ const ROUTE_FIELDS: [&str; 15] = [
     "connect_timeout_seconds",
     "stream_idle_timeout_seconds",
 ];
+const MCP_FIELDS: [&str; 9] = [
+    "type", "command", "args", "env", "url", "headers", "cwd", "tools", "enabled",
+];
+const ROUTE_IDENTITY_FIELDS: [&str; 4] = ["provider_id", "provider", "endpoint", "auth"];
+const ROUTE_CREDENTIAL_FIELDS: [&str; 3] = ["credential_ref", "credential_route", "api_key_env"];
 
 /// The exported file. Each part keeps the shape of the file it came from.
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -354,7 +359,8 @@ impl Runtime {
     }
 
     /// Adds or replaces the exported routes by ID and makes the exported default the default.
-    /// Routes only on this Mac stay, since seats may still name them.
+    /// A newly added or identity-changing route stays disabled until its credentials are configured
+    /// on this Mac. Routes only on this Mac stay, since seats may still name them.
     fn import_provider_routes(&self, data_dir: &Path, routes: &Value) -> Result<(), RuntimeError> {
         let _writes = self
             .inner
@@ -367,8 +373,8 @@ impl Runtime {
         let current = editor.routes_mut().map_err(unavailable)?;
         for route in routes["routes"].as_array().into_iter().flatten() {
             match current.iter_mut().find(|entry| entry["id"] == route["id"]) {
-                Some(entry) => *entry = route.clone(),
-                None => current.push(route.clone()),
+                Some(entry) => merge_imported_route(entry, route),
+                None => current.push(imported_route_for_activation(route)),
             }
         }
         if let Some(default) = routes.get("default_route") {
@@ -440,20 +446,68 @@ fn exported_routes(data_dir: &Path) -> Result<Option<Value>, RuntimeError> {
         .as_array()
         .into_iter()
         .flatten()
-        .map(|route| {
-            let fields = route.as_object().into_iter().flatten();
-            Value::Object(
-                fields
-                    .filter(|(key, _)| ROUTE_FIELDS.contains(&key.as_str()))
-                    .map(|(key, value)| (key.clone(), value.clone()))
-                    .collect(),
-            )
-        })
+        .map(exported_route_fields)
         .collect();
     Ok(Some(serde_json::json!({
         "default_route": document["default_route"],
         "routes": Value::Array(routes),
     })))
+}
+
+/// Keeps fields known only on this Mac when a transferred route has the same ID.
+fn merge_imported_route(destination: &mut Value, imported: &Value) {
+    let imported = exported_route_fields(imported);
+    let (Some(destination), Some(imported)) = (destination.as_object_mut(), imported.as_object())
+    else {
+        *destination = imported;
+        return;
+    };
+    let identity_changed = ROUTE_IDENTITY_FIELDS
+        .iter()
+        .any(|field| destination.get(*field) != imported.get(*field));
+    for field in ROUTE_FIELDS {
+        if ROUTE_CREDENTIAL_FIELDS.contains(&field) || field == "enabled" {
+            continue;
+        }
+        match imported.get(field) {
+            Some(value) => {
+                destination.insert(field.to_owned(), value.clone());
+            }
+            None => {
+                destination.remove(field);
+            }
+        }
+    }
+    if identity_changed {
+        for field in ROUTE_CREDENTIAL_FIELDS {
+            destination.remove(field);
+        }
+        destination.insert("enabled".into(), Value::Bool(false));
+    }
+}
+
+/// Imported routes cannot inherit this Mac's fallback credentials before they are configured here.
+fn imported_route_for_activation(route: &Value) -> Value {
+    let mut route = exported_route_fields(route);
+    if let Some(fields) = route.as_object_mut() {
+        for field in ROUTE_CREDENTIAL_FIELDS {
+            fields.remove(field);
+        }
+        fields.insert("enabled".to_owned(), Value::Bool(false));
+    }
+    route
+}
+
+fn exported_route_fields(route: &Value) -> Value {
+    let fields = route.as_object().into_iter().flatten();
+    let mut route = fields
+        .filter(|(key, _)| ROUTE_FIELDS.contains(&key.as_str()))
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect::<Map<_, _>>();
+    if let Some(Value::String(endpoint)) = route.get_mut("endpoint") {
+        *endpoint = redact_url_values(endpoint);
+    }
+    Value::Object(route)
 }
 
 fn exported_hooks(data_dir: &Path, summary: &mut SetupExportSummary) -> Vec<SetupHook> {
@@ -466,7 +520,7 @@ fn exported_hooks(data_dir: &Path, summary: &mut SetupExportSummary) -> Vec<Setu
             command: handler.command,
             timeout_seconds: handler.timeout.as_secs(),
         };
-        if command_holds_credential(&hook.command) {
+        if command_holds_credential(&hook.command) || !is_simple_command(&hook.command) {
             summary.left_out_hooks.push(match &hook.matcher {
                 Some(matcher) => format!("{} {matcher}", hook.event),
                 None => hook.event,
@@ -476,6 +530,25 @@ fn exported_hooks(data_dir: &Path, summary: &mut SetupExportSummary) -> Vec<Setu
         }
     }
     hooks
+}
+
+/// Only copy commands whose arguments cannot carry values. Shell syntax and positional or inline
+/// arguments may embed credentials without a name that the import review can ask to re-enter.
+fn is_simple_command(command: &str) -> bool {
+    let mut words = command.split_whitespace();
+    let Some(program) = words.next() else {
+        return false;
+    };
+    program.bytes().all(|byte| {
+        byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.' | b'/' | b':')
+    }) && words.all(|argument| {
+        let flag = argument.strip_prefix('-').unwrap_or_default();
+        !flag.is_empty()
+            && !argument.contains('=')
+            && flag
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+    })
 }
 
 fn exported_mcp_servers(
@@ -497,6 +570,7 @@ fn exported_mcp_servers(
             .get("command")
             .and_then(Value::as_str)
             .is_some_and(command_holds_credential)
+            || has_unclassifiable_arguments(fields)
         {
             summary.left_out_mcp_servers.push(name);
             continue;
@@ -504,6 +578,21 @@ fn exported_mcp_servers(
         servers.insert(name, without_secret_values(fields));
     }
     Ok(servers)
+}
+
+/// Positional and inline argument values may be credentials but have no trustworthy name to
+/// present for re-entry, so omit that server rather than export a possibly sensitive value.
+fn has_unclassifiable_arguments(fields: &Map<String, Value>) -> bool {
+    fields
+        .get("args")
+        .and_then(Value::as_array)
+        .is_some_and(|args| {
+            args.iter().any(|argument| {
+                argument
+                    .as_str()
+                    .is_none_or(|argument| !argument.starts_with('-') || argument.contains('='))
+            })
+        })
 }
 
 fn looks_sensitive(text: &str) -> bool {
@@ -525,10 +614,13 @@ fn command_holds_credential(command: &str) -> bool {
 }
 
 /// Empties every value that commonly holds a credential, keeping its name so the other Mac can
-/// ask for it: environment and header values, URL user info and parameters, and the value after a
-/// credential-like argument.
+/// ask for it: environment and header values, plus URL user info and parameters.
 fn without_secret_values(fields: &Map<String, Value>) -> Value {
-    let mut server = fields.clone();
+    let mut server: Map<_, _> = fields
+        .iter()
+        .filter(|(key, _)| MCP_FIELDS.contains(&key.as_str()))
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
     server.remove("enabled");
     for key in ["env", "headers"] {
         if let Some(Value::Object(values)) = server.get_mut(key) {
@@ -537,45 +629,34 @@ fn without_secret_values(fields: &Map<String, Value>) -> Value {
             }
         }
     }
-    if let Some(Value::String(url)) = server.get_mut("url")
-        && let Ok(mut parsed) = url::Url::parse(url)
-    {
-        let names: Vec<String> = parsed
-            .query_pairs()
-            .map(|(name, _)| name.into_owned())
-            .collect();
-        // Only a URL that cannot carry user info refuses these; Hull runs only http(s) servers.
-        if parsed.set_username("").is_err() || parsed.set_password(None).is_err() {
-            url.clear();
-            return Value::Object(server);
-        }
-        parsed.set_fragment(None);
-        if names.is_empty() {
-            parsed.set_query(None);
-        } else {
-            parsed
-                .query_pairs_mut()
-                .clear()
-                .extend_pairs(names.iter().map(|name| (name, "")));
-        }
-        *url = parsed.into();
-    }
-    if let Some(Value::Array(args)) = server.get_mut("args") {
-        let mut clear_next = false;
-        for arg in args.iter_mut() {
-            let Value::String(text) = arg else { continue };
-            if clear_next {
-                text.clear();
-                clear_next = false;
-            } else if looks_sensitive(text) {
-                match text.split_once('=') {
-                    Some((flag, _)) => *text = format!("{flag}="),
-                    None => clear_next = text.starts_with('-'),
-                }
-            }
-        }
+    if let Some(Value::String(url)) = server.get_mut("url") {
+        *url = redact_url_values(url);
     }
     Value::Object(server)
+}
+
+/// Preserves a URL's host and query names while removing every value that can authenticate.
+fn redact_url_values(url: &str) -> String {
+    let Ok(mut parsed) = url::Url::parse(url) else {
+        return String::new();
+    };
+    let names: Vec<String> = parsed
+        .query_pairs()
+        .map(|(name, _)| name.into_owned())
+        .collect();
+    if parsed.set_username("").is_err() || parsed.set_password(None).is_err() {
+        return String::new();
+    }
+    parsed.set_fragment(None);
+    if names.is_empty() {
+        parsed.set_query(None);
+    } else {
+        parsed
+            .query_pairs_mut()
+            .clear()
+            .extend_pairs(names.iter().map(|name| (name, "")));
+    }
+    parsed.into()
 }
 
 fn plan(
@@ -875,4 +956,120 @@ fn import_hooks(data_dir: &Path, hooks: &[SetupHook]) -> Result<(), RuntimeError
     }
     let bytes = serde_json::to_vec_pretty(&document).map_err(|_| RuntimeError::SetupFileInvalid)?;
     write_atomically(&path, &bytes).map_err(RuntimeError::SetupFileIo)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn matching_route_keeps_local_fields_but_requires_sign_in_after_identity_changes() {
+        let mut destination = json!({
+            "id": "default",
+            "provider": "openai",
+            "endpoint": "https://api.openai.com/v1",
+            "credential_ref": "local-credential",
+            "api_key_env": "OPENAI_API_KEY",
+            "enabled": true,
+            "local_setting": "keep",
+            "effort": "high",
+        });
+        let imported = json!({
+            "id": "default",
+            "provider": "openai",
+            "endpoint": "https://other.example/v1",
+            "model": "gpt-5",
+            "enabled": true,
+        });
+
+        merge_imported_route(&mut destination, &imported);
+
+        assert_eq!(destination["local_setting"], "keep");
+        assert!(destination.get("effort").is_none());
+        assert!(destination.get("credential_ref").is_none());
+        assert!(destination.get("api_key_env").is_none());
+        assert_eq!(destination["enabled"], false);
+    }
+
+    #[test]
+    fn matching_route_keeps_local_credential_binding() {
+        let mut destination = json!({
+            "id": "default",
+            "provider": "openai",
+            "api_key_env": "OPENAI_API_KEY",
+            "enabled": true,
+        });
+        let imported = json!({
+            "id": "default",
+            "provider": "openai",
+            "api_key_env": "IMPORTED_OPENAI_API_KEY",
+            "enabled": true,
+        });
+
+        merge_imported_route(&mut destination, &imported);
+
+        assert_eq!(destination["api_key_env"], "OPENAI_API_KEY");
+        assert_eq!(destination["enabled"], true);
+    }
+
+    #[test]
+    fn a_new_route_is_disabled_without_imported_credential_binding() {
+        let route = imported_route_for_activation(&json!({
+            "id": "new-route",
+            "provider": "openai",
+            "endpoint": "https://example.com/v1",
+            "credential_ref": "source-key",
+            "api_key_env": "OPENAI_API_KEY",
+            "enabled": true,
+        }));
+
+        assert!(route.get("credential_ref").is_none());
+        assert!(route.get("api_key_env").is_none());
+        assert_eq!(route["enabled"], false);
+    }
+
+    #[test]
+    fn repeated_import_does_not_enable_a_disabled_route() {
+        let imported = json!({
+            "id": "new-route",
+            "provider": "openai",
+            "endpoint": "https://example.com/v1",
+            "enabled": true,
+        });
+        let mut destination = imported_route_for_activation(&imported);
+
+        merge_imported_route(&mut destination, &imported);
+
+        assert_eq!(destination["enabled"], false);
+    }
+
+    #[test]
+    fn transfer_redacts_urls_and_omits_unclassified_mcp_arguments() {
+        let route = exported_route_fields(&json!({
+            "endpoint": "https://user:password@example.com/v1?token=value",
+        }));
+        assert_eq!(route["endpoint"], "https://example.com/v1?token=");
+
+        let server = Map::from_iter([
+            ("command".into(), json!("server")),
+            ("args".into(), json!(["--verbose", "value"])),
+            ("unknown".into(), json!("leave-out")),
+        ]);
+        assert!(has_unclassifiable_arguments(&server));
+        let exported = without_secret_values(&server);
+        assert!(exported.get("unknown").is_none());
+    }
+
+    #[test]
+    fn hooks_only_export_simple_commands_with_flag_arguments() {
+        assert!(is_simple_command("./scripts/check-secrets.sh --verbose"));
+        assert!(!is_simple_command("./scripts/check-secrets.sh value"));
+        assert!(!is_simple_command(
+            "./scripts/check-secrets.sh --token=value"
+        ));
+        assert!(!is_simple_command(
+            "./scripts/check-secrets.sh | tee output"
+        ));
+    }
 }

@@ -76,12 +76,15 @@ async fn first_mac(data_dir: &Path, folders: &Path) -> hull_runtime::Runtime {
         &data_dir.join("mcp.json"),
         &json!({ "mcpServers": {
             "local": {
-                "command": "/usr/bin/true", "args": ["--api-key", "SECRET-arg", "--verbose"],
+                "command": "/usr/bin/true", "args": ["--verbose"],
                 "cwd": server_folder, "env": { "GITHUB_TOKEN": "SECRET-env" }, "enabled": false,
             },
             "remote": {
                 "type": "http", "url": "https://user:SECRET-pass@mcp.example.com/mcp?token=SECRET-query",
                 "headers": { "Authorization": "Bearer SECRET-header" }, "enabled": false,
+            },
+            "unclassified": {
+                "command": "/usr/bin/true", "args": ["--verbose", "value"], "enabled": false,
             },
         }}),
     );
@@ -113,6 +116,7 @@ async fn setup_moves_to_another_mac_without_credentials_and_with_commands_off() 
         "a secret reached the file:\n{text}"
     );
     assert_eq!(summary.left_out_hooks, ["Stop"]);
+    assert_eq!(summary.left_out_mcp_servers, ["unclassified"]);
     assert!(text.contains("GITHUB_TOKEN") && text.contains("./scripts/check-secrets.sh"));
 
     // The other Mac has none of the first Mac's folders.
@@ -142,14 +146,10 @@ async fn setup_moves_to_another_mac_without_credentials_and_with_commands_off() 
     assert_eq!(plan.hooks.len(), 1);
     assert_eq!(plan.hooks[0].hook.command, "./scripts/check-secrets.sh");
     let local = &plan.mcp_servers[0];
-    assert_eq!(local.command, "/usr/bin/true --api-key  --verbose");
+    assert_eq!(local.command, "/usr/bin/true --verbose");
     assert!(local.needs.contains(&SetupMcpNeed::Value {
         kind: SetupValueKind::Environment,
         name: "GITHUB_TOKEN".into()
-    }));
-    assert!(local.needs.contains(&SetupMcpNeed::Value {
-        kind: SetupValueKind::Argument,
-        name: "--api-key".into()
     }));
     let remote = &plan.mcp_servers[1];
     assert_eq!(remote.command, "https://mcp.example.com/mcp?token=");
@@ -171,6 +171,15 @@ async fn setup_moves_to_another_mac_without_credentials_and_with_commands_off() 
 
     let routes = read_json(&second.path().join("provider-routes.json"));
     assert_eq!(routes["default_route"], "work-key");
+    let imported_route = routes["routes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|route| route["id"] == "work-key")
+        .unwrap();
+    assert_eq!(imported_route["enabled"], false);
+    assert!(imported_route.get("credential_ref").is_none());
+    assert!(imported_route.get("api_key_env").is_none());
     assert_eq!(
         read_json(&second.path().join("keymap.json"))["open_palette"],
         "cmd-shift-p"
@@ -205,7 +214,12 @@ async fn setup_moves_to_another_mac_without_credentials_and_with_commands_off() 
         again
             .providers
             .iter()
-            .chain(&again.shortcuts)
+            .any(|item| item.name == "claude-sonnet-5-5" && item.change == SetupChange::Replace)
+    );
+    assert!(
+        again
+            .shortcuts
+            .iter()
             .chain(&again.skill_repositories)
             .all(|item| item.change == SetupChange::Same)
     );
