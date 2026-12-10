@@ -11,6 +11,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 - Press ⌘F in a seat's chat to search its whole history, including earlier messages not yet loaded.
 - If a project's folder moves, choose Locate Folder… from the project's menu to point Hull at its new place. The project, its seats and its history stay as they were.
 - Send selected text or files from Finder to Hull from the Services menu.
+- A file reference with a line number in an agent's message opens the file viewer at that line.
 
 ### Improved
 
@@ -25,12 +26,16 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 - The file viewer shows the file's folder within the project under its title.
 - The quick entry picker lines up with its field and names Hull chat apart from projects.
 - A skill you invoke shows only the message you typed.
+- The terminal starts with your login shell's environment, and Control-Tab moves focus from it back to the message box.
+- MCP tools are named after their server, so two servers, or a server and Hull, can offer tools with the same name.
 
 ### Fixed
 
 - Chats with Claude models no longer fail with HTTP 400 when a tool has no description.
 - A failed model request shows the provider's own error message. When you hit a rate limit, Hull says when you can try again instead of asking you to check your connection.
 - About Hull in the update notice opens the About window.
+- Take back works after you switch to another seat and back while the message is still queued.
+- The chat pane keeps a usable width when the window is narrow.
 
 ## v0.1.0-alpha.13 (2026-12-09)
 
