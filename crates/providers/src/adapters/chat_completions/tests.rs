@@ -54,7 +54,7 @@ fn user_image_is_sent_in_multimodal_content() {
 
 #[test]
 fn unsupported_file_is_rejected_before_request() {
-    let bytes = b"file bytes".to_vec();
+    let bytes = vec![0xff, 0xfe];
     let artifact = hull_core::ArtifactRef {
         path: hull_core::ProjectRelativePath::new("attachments/file").unwrap(),
         content_hash: ContentHash::sha256(&bytes),
@@ -82,6 +82,35 @@ fn unsupported_file_is_rejected_before_request() {
     assert_eq!(
         error.to_string(),
         "This provider can’t accept this file. Choose another provider or file."
+    );
+
+    let text = b"plain notes".to_vec();
+    let text_artifact = hull_core::ArtifactRef {
+        path: hull_core::ProjectRelativePath::new("attachments/text").unwrap(),
+        content_hash: ContentHash::sha256(&text),
+        media_type: Some("text/plain".into()),
+    };
+    let text_message = Message::new(
+        MessageId::new(),
+        Role::User,
+        vec![ContentBlock::File {
+            artifact: text_artifact.clone(),
+            name: "notes.txt".into(),
+        }],
+    );
+    let text_route = Route::new(
+        RouteId::from("test"),
+        ProviderId::from("compatible"),
+        "https://example.com",
+        "model",
+        None,
+    );
+    let text_request = ProviderRequest::new(text_route, vec![text_message], vec![], None)
+        .with_images(vec![(text_artifact, text)]);
+    let body = super::request_body(&text_request).unwrap();
+    assert_eq!(
+        body["messages"][0]["content"],
+        "Attached file notes.txt:\nplain notes"
     );
 
     let bytes = b"%PDF-bytes".to_vec();
