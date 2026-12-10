@@ -589,7 +589,7 @@ async fn response_storage_is_disabled_by_default() {
 }
 
 #[tokio::test]
-async fn incomplete_response_emits_typed_incomplete_event() {
+async fn output_limit_incomplete_response_is_a_max_tokens_error() {
     let body = sse(&json!({
         "type":"response.incomplete",
         "response":{
@@ -615,7 +615,7 @@ async fn incomplete_response_emits_typed_incomplete_event() {
     server.join().expect("fixture joins");
 
     assert!(
-        matches!(events.as_slice(), [Ok(ProviderEvent::Usage(usage)), Ok(ProviderEvent::Incomplete)] if usage.input == 5 && usage.output == 3)
+        matches!(events.as_slice(), [Ok(ProviderEvent::Usage(usage)), Err(ProviderError::MaxTokens { max_output_tokens: 3 })] if usage.input == 5 && usage.output == 3)
     );
 }
 

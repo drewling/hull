@@ -536,11 +536,13 @@ impl StreamState {
         self.done = true;
         let reason = self.finish_reason.take().ok_or(ProviderError::Protocol)?;
         self.pending.push_back(Ok(ProviderEvent::Usage(self.usage)));
-        self.pending.push_back(Ok(if reason == "length" {
-            ProviderEvent::Incomplete
+        self.pending.push_back(if reason == "length" {
+            Err(ProviderError::MaxTokens {
+                max_output_tokens: u32::try_from(self.usage.output).unwrap_or(u32::MAX),
+            })
         } else {
-            ProviderEvent::Completed
-        }));
+            Ok(ProviderEvent::Completed)
+        });
         Ok(())
     }
 }

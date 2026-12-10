@@ -224,7 +224,17 @@ impl OpenAiStreamState {
                     self.completed = true;
                     self.pending.push_back(Ok(ProviderEvent::Usage(self.usage)));
                     if event_type == Some("response.incomplete") {
-                        self.pending.push_back(Ok(ProviderEvent::Incomplete));
+                        let reason = event.pointer("/response/incomplete_details/reason");
+                        self.pending.push_back(
+                            if reason.and_then(Value::as_str) == Some("max_output_tokens") {
+                                Err(ProviderError::MaxTokens {
+                                    max_output_tokens: u32::try_from(self.usage.output)
+                                        .unwrap_or(u32::MAX),
+                                })
+                            } else {
+                                Ok(ProviderEvent::Incomplete)
+                            },
+                        );
                     } else {
                         self.pending.push_back(Ok(ProviderEvent::Completed));
                     }
