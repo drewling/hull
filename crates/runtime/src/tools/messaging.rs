@@ -352,6 +352,7 @@ impl Runtime {
         (text, display_text): (String, Option<String>),
         sender_run: Option<(RunId, Option<String>)>,
     ) -> Result<Option<(ProjectId, TaskId)>, SendMessageFailure> {
+        let text = text + &self.worktree_note(from_seat).await?;
         let message = PendingMessage {
             id: MessageId::new(),
             seat,
@@ -574,6 +575,32 @@ impl Runtime {
     ) -> Result<(String, String), RuntimeError> {
         self.store_call(move |store| store.message_sender_label(recipient_project, from_seat))
             .await
+    }
+
+    /// Where a seat with its own Git worktree did its work, appended to everything it sends so
+    /// every handoff names the branch and folder.
+    async fn worktree_note(&self, from_seat: SeatId) -> Result<String, RuntimeError> {
+        let worktree = self
+            .store_call(move |store| {
+                Ok(match store.seat_project(from_seat)? {
+                    Some(project) => store.seat_working_directory(project, from_seat)?.checkout,
+                    None => None,
+                })
+            })
+            .await?;
+        let Some(worktree) = worktree else {
+            return Ok(String::new());
+        };
+        let branch = crate::seat_checkout::current_branch(&worktree)
+            .await
+            .map_or_else(
+                || "a detached HEAD".to_owned(),
+                |branch| format!("branch {branch}"),
+            );
+        Ok(format!(
+            "\n\n(Sent from my own Git worktree: working on {branch} in {})",
+            worktree.display()
+        ))
     }
 
     /// Starts the seat's turn and waits until its request completes.

@@ -42,6 +42,14 @@ impl ProjectFolders {
         }
     }
 
+    /// The same folders with the root's files checked out elsewhere, such as a seat's own Git
+    /// worktree. The root keeps its name, so folder-prefixed paths still resolve.
+    #[must_use]
+    pub fn with_root_at(mut self, root: PathBuf) -> Self {
+        self.root.root = root;
+        self
+    }
+
     /// The registered root.
     #[must_use]
     pub fn root(&self) -> &Path {

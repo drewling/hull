@@ -81,6 +81,7 @@ pub use read_admission::{
     MAX_ACTIVE_READS, ReadAdmission, ReadExecutionError, ReadGuard, ReadTracker,
 };
 pub use runtime_read::ProjectFileSuggestions;
+mod seat_checkout;
 mod seat_messages;
 pub mod seat_model;
 mod seat_view;

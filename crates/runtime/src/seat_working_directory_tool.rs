@@ -59,8 +59,8 @@ pub(crate) async fn set_working_directory(
             "the working-directory update was cancelled before saving",
         );
     }
-    let folders = match runtime.project_folders(project).await {
-        Ok(folders) => folders,
+    let folders = match runtime.seat_folders(project, context.owner).await {
+        Ok((folders, _)) => folders,
         Err(error) => return store_error(&error),
     };
     if let Err(reason) = validate_directory(&folders, input.path.as_ref()).await {
@@ -81,7 +81,7 @@ pub(crate) async fn set_working_directory(
     {
         Ok(saved) => {
             let path = saved.path.as_ref().map_or_else(
-                || "project root".to_owned(),
+                || "your checkout's root".to_owned(),
                 std::string::ToString::to_string,
             );
             ToolOutcome::Success {

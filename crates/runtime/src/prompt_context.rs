@@ -134,7 +134,7 @@ impl Runtime {
             layer(PromptLayerKind::Base, None, base, false),
             instructions.layers,
             skill_index,
-            Some(environment_layer(&folders, &working_directory)),
+            Some(environment_layer(&folders, &working_directory, &root).await),
         );
         let combined_prompt = layers
             .iter()
@@ -196,7 +196,7 @@ impl Runtime {
             layer(PromptLayerKind::Base, None, String::new(), false),
             instructions.layers,
             skill_index,
-            Some(environment_layer(&folders, &working_directory)),
+            Some(environment_layer(&folders, &working_directory, &project_root).await),
         );
         Ok((
             system_messages(
@@ -225,6 +225,18 @@ impl Runtime {
         project: ProjectId,
         seat: SeatId,
     ) -> Result<(ProjectFolders, PathBuf), RuntimeError> {
+        let (folders, preference) = self.seat_folders(project, seat).await?;
+        let working_directory = resolve_working_directory(&folders, preference.as_ref()).await?;
+        Ok((folders, working_directory))
+    }
+
+    /// The folders a seat works in: the project's folders, with the root replaced by the seat's
+    /// own Git worktree when it has one. Also returns its saved working directory.
+    pub(crate) async fn seat_folders(
+        &self,
+        project: ProjectId,
+        seat: SeatId,
+    ) -> Result<(ProjectFolders, Option<ProjectRelativePath>), RuntimeError> {
         let (folders, preference) = self
             .store_call(move |store| {
                 Ok((
@@ -233,9 +245,15 @@ impl Runtime {
                 ))
             })
             .await?;
-        let working_directory =
-            resolve_working_directory(&folders, preference.path.as_ref()).await?;
-        Ok((folders, working_directory))
+        let folders = match preference.checkout {
+            Some(worktree) => folders.with_root_at(
+                tokio::fs::canonicalize(worktree)
+                    .await
+                    .map_err(context_source_error)?,
+            ),
+            None => folders,
+        };
+        Ok((folders, preference.path))
     }
 }
 
@@ -482,9 +500,25 @@ async fn load_project_instruction_source(
     read_instruction_file(canonical, Some(expected_hash), budget).await
 }
 
-fn environment_layer(folders: &ProjectFolders, working_directory: &Path) -> String {
+async fn environment_layer(
+    folders: &ProjectFolders,
+    working_directory: &Path,
+    project_root: &Path,
+) -> String {
+    let branch = if folders.root() == project_root {
+        "Branch: unavailable (branch discovery is not configured)".to_owned()
+    } else {
+        format!(
+            "Checkout: your own Git worktree at {} on branch {}. The project folder {} is the shared checkout; leave it alone.",
+            folders.root().display(),
+            crate::seat_checkout::current_branch(folders.root())
+                .await
+                .unwrap_or_else(|| "(detached)".to_owned()),
+            project_root.display()
+        )
+    };
     let mut text = format!(
-        "Date: {}\nOS: {}\nCWD: {}\nBranch: unavailable (branch discovery is not configured)",
+        "Date: {}\nOS: {}\nCWD: {}\n{branch}",
         hull_core::Timestamp::now()
             .as_utc()
             .to_zoned(jiff::tz::TimeZone::system())
