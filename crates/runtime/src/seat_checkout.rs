@@ -72,7 +72,6 @@ impl Git<'_> {
         checkout: &Path,
         cancellation: &CancellationToken,
     ) -> String {
-        let branch = current_branch(checkout).await;
         let worktree = match self
             .run(checkout, &["rev-parse", "--show-toplevel"], cancellation)
             .await
@@ -82,6 +81,20 @@ impl Git<'_> {
                 return format!("Its checkout at {} was kept: {error}", checkout.display());
             }
         };
+        // A switched branch belongs to its owner. A detached HEAD may be the only
+        // reference to the seat's commits. Leave both worktrees available for handoff.
+        let branch = current_branch(&worktree).await;
+        let expected = worktree.file_name().and_then(|name| name.to_str());
+        let Some(branch) = branch.filter(|branch| {
+            branch
+                .strip_prefix("hull/")
+                .is_some_and(|name| Some(name) == expected)
+        }) else {
+            return format!(
+                "Its worktree at {} was kept because its original branch is no longer checked out.",
+                worktree.display()
+            );
+        };
         let remove = [
             OsString::from("worktree"),
             "remove".into(),
@@ -90,9 +103,6 @@ impl Git<'_> {
         if let Err(error) = self.run(project_root, &remove, cancellation).await {
             return format!("Its worktree at {} was kept: {error}", worktree.display());
         }
-        let Some(branch) = branch else {
-            return format!("Its worktree at {} was removed.", worktree.display());
-        };
         match self
             .run(project_root, &["branch", "-d", &branch], cancellation)
             .await

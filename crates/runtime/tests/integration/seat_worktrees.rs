@@ -158,11 +158,20 @@ async fn run_worker(runtime: &Runtime, project: ProjectId, seat: SeatId) {
 }
 
 #[tokio::test]
+async fn seats_with_worktrees_edit_the_same_file_apart_and_keep_their_work() {
+    check_worktree_cleanup(false).await;
+}
+
+#[tokio::test]
+async fn removal_keeps_switched_and_detached_worktrees() {
+    check_worktree_cleanup(true).await;
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "One journey: create, edit in parallel, hand off and clean up two worktree seats."
 )]
-async fn seats_with_worktrees_edit_the_same_file_apart_and_keep_their_work() {
+async fn check_worktree_cleanup(change_branches: bool) {
     let data = tempfile::tempdir().unwrap();
     let checkout = tempfile::tempdir().unwrap();
     let root = checkout.path().canonicalize().unwrap();
@@ -310,13 +319,30 @@ async fn seats_with_worktrees_edit_the_same_file_apart_and_keep_their_work() {
     let branches = git(&root, &["branch", "--list", "hull/*"]);
     assert!(branches.contains(&alpha_branch) && branches.contains(&beta_branch));
 
+    if change_branches {
+        git(&alpha_folder, &["switch", "-qc", "owner-branch"]);
+        git(&alpha_folder, &["restore", "notes.txt"]);
+        git(&beta_folder, &["switch", "-q", "--detach"]);
+        git(
+            &beta_folder,
+            &["commit", "--allow-empty", "-qm", "detached work"],
+        );
+    }
     // Removing the seats keeps Alpha's uncommitted edit and Beta's unmerged commit.
     lead_request(&runtime, project, lead, "Remove the team").await;
-    assert_eq!(
-        std::fs::read_to_string(alpha_folder.join("notes.txt")).unwrap(),
-        "alpha\n"
-    );
-    assert!(!beta_folder.exists());
+    if change_branches {
+        assert_eq!(branch(&alpha_folder), "owner-branch");
+        assert_eq!(
+            git(&beta_folder, &["log", "-1", "--format=%s"]),
+            "detached work\n"
+        );
+    } else {
+        assert_eq!(
+            std::fs::read_to_string(alpha_folder.join("notes.txt")).unwrap(),
+            "alpha\n"
+        );
+        assert!(!beta_folder.exists());
+    }
     let branches = git(&root, &["branch", "--list", "hull/*"]);
     assert!(branches.contains(&alpha_branch) && branches.contains(&beta_branch));
     assert_eq!(
