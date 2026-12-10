@@ -329,6 +329,48 @@ impl AppShell {
         drop(self.project_home_task.take());
     }
 
+    /// Asks for an existing folder and adds it to the project; cancelling changes nothing.
+    pub(super) fn add_project_folder(&mut self, project: ProjectId, cx: &mut Context<Self>) {
+        if self.project_command_task.is_some() || self.project_picker_task.is_some() {
+            return;
+        }
+        let response = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Add Folder".into()),
+        });
+        self.project_picker_task = Some(cx.spawn(async move |this, cx| {
+            let folder = match response.await {
+                Ok(Ok(Some(paths))) => paths.into_iter().next(),
+                Ok(Ok(None)) | Err(_) => None,
+                Ok(Err(error)) => {
+                    tracing::warn!(%error, "folder picker failed");
+                    None
+                }
+            };
+            // The window may close while the picker is open.
+            this.update(cx, |shell, cx| {
+                shell.project_picker_task = None;
+                let Some(folder) = folder else {
+                    return;
+                };
+                shell.submit_project_command(
+                    move |runtime| async move {
+                        runtime
+                            .add_project_folder(project, folder)
+                            .await
+                            .map(|_| ProjectCommandOutcome::Saved)
+                    },
+                    None,
+                    None,
+                    cx,
+                );
+            })
+            .ok();
+        }));
+    }
+
     pub(super) fn rename_project(
         &mut self,
         project: ProjectId,

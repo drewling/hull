@@ -959,7 +959,20 @@ impl SeatView {
             loop {
                 let change = match changes.recv().await {
                     Ok(RuntimeChange::Run(change)) => Some(change),
-                    Ok(RuntimeChange::Data { .. } | RuntimeChange::Todo { .. }) => continue,
+                    Ok(RuntimeChange::Data { project, .. }) => {
+                        // A folder added or removed elsewhere reaches an open file tree.
+                        let open = this.update(cx, |view, cx| {
+                            if project.is_some() && project == view.target.project {
+                                view.file_preview
+                                    .update(cx, |preview, cx| preview.refresh_project_folders(cx));
+                            }
+                        });
+                        if open.is_err() {
+                            break;
+                        }
+                        continue;
+                    }
+                    Ok(RuntimeChange::Todo { .. }) => continue,
                     Err(RecvError::Lagged(_)) => None,
                     Err(RecvError::Closed) => break,
                 };

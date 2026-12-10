@@ -98,10 +98,10 @@ impl ProjectFolders {
     pub fn display(&self, path: &Path) -> Option<PathBuf> {
         let folder = self.containing(path)?;
         let rest = path.strip_prefix(&folder.root).ok()?;
-        Some(if self.is_multiple() {
-            Path::new(&folder.name).join(rest)
-        } else {
-            rest.to_path_buf()
+        Some(match (self.is_multiple(), rest.as_os_str().is_empty()) {
+            (true, true) => PathBuf::from(&folder.name),
+            (true, false) => Path::new(&folder.name).join(rest),
+            (false, _) => rest.to_path_buf(),
         })
     }
 }
@@ -140,6 +140,10 @@ mod tests {
         assert_eq!(
             folders.display(Path::new("/repos/api/README.md")),
             Some(PathBuf::from("api/README.md"))
+        );
+        assert_eq!(
+            folders.display(Path::new("/repos/api")),
+            Some(PathBuf::from("api"))
         );
     }
 
