@@ -264,8 +264,7 @@ impl TranscriptView {
                     .iter()
                     .any(|loaded| loaded.metadata.run == descriptor.run)
             });
-            let search =
-                unloaded && !find.older.exhausted && !find.older.query.trim().is_empty();
+            let search = unloaded && !find.older.exhausted && !find.older.query.trim().is_empty();
             if search {
                 self.fetch_older_page(cx);
             }
@@ -288,11 +287,10 @@ impl TranscriptView {
         if loaded.is_some_and(|loaded| loaded.page_load_state.first_page_loaded()) {
             if let Some(find) = &mut self.find {
                 find.jump = None;
-                let last = find
-                    .results
-                    .matches
-                    .iter()
-                    .rposition(|item| self.rows[item.row].run == run);
+                let last =
+                    find.results.matches.iter().rposition(|item| {
+                        self.rows.get(item.row).is_some_and(|row| row.run == run)
+                    });
                 if let Some(index) = last {
                     find.results.selected = index;
                     self.apply_find_highlights(cx);

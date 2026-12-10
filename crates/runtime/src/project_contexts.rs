@@ -363,8 +363,10 @@ mod tests {
     async fn locating_a_moved_folder_keeps_the_project_and_opens_files_there() {
         let temp = tempfile::tempdir().unwrap();
         let data_dir = temp.path().join("data");
-        let project_root = temp.path().join("project");
-        let other_root = temp.path().join("other");
+        // Canonical, so the saved roots compare equal on macOS where /var links to /private/var.
+        let base = std::fs::canonicalize(temp.path()).unwrap();
+        let project_root = base.join("project");
+        let other_root = base.join("other");
         std::fs::create_dir_all(&data_dir).unwrap();
         std::fs::create_dir_all(&project_root).unwrap();
         std::fs::create_dir_all(&other_root).unwrap();
@@ -383,7 +385,7 @@ mod tests {
             .await
             .unwrap();
         runtime.pin_project_roots().await.unwrap();
-        let moved_root = std::fs::canonicalize(temp.path()).unwrap().join("renamed");
+        let moved_root = base.join("renamed");
         std::fs::rename(&project_root, &moved_root).unwrap();
         std::fs::write(moved_root.join("notes.txt"), "found").unwrap();
         let contexts = ProjectRuntimeContexts::new(Some(data_dir), runtime.clone());
@@ -401,10 +403,7 @@ mod tests {
             ProjectRootRecoveryOutcome::FolderRejected
         ));
         let roster = runtime.project_roster(project, 1).await.unwrap();
-        assert_eq!(
-            roster.project.root,
-            std::fs::canonicalize(&project_root).unwrap_or(project_root.clone())
-        );
+        assert_eq!(roster.project.root, project_root);
 
         assert!(matches!(
             contexts
@@ -418,8 +417,7 @@ mod tests {
         assert!(contexts.is_open(project));
         let bound = runtime.bound_project_root(project).await.unwrap();
         let relative = hull_core::ProjectRelativePath::new("notes.txt".to_owned()).unwrap();
-        let (directory, name) = bound.open_parent(&relative, false).unwrap();
-        let _ = directory;
+        let (_, name) = bound.open_parent(&relative, false).unwrap();
         assert_eq!(name.to_str().unwrap(), "notes.txt");
         assert_eq!(bound.path(), moved_root);
         contexts.shutdown().await;
