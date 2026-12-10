@@ -196,6 +196,7 @@ async fn expanding_a_long_multibyte_title_shows_all_of_it(test_cx: &mut gpui::Te
         outcome_revision: None,
         result_preview: None,
         result_preview_has_more: false,
+        delivered_by: None,
     };
     let data = crate::runtime_data::RuntimeProjectData::for_test(
         runtime.clone(),

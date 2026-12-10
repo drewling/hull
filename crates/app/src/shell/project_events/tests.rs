@@ -1346,3 +1346,258 @@ async fn tiled_team_keeps_the_selected_recipient_offscreen_and_each_seat_draft(
         .block_on(runtime.shutdown(ShutdownMode::Drain))
         .expect("Runtime drains after the tiled team test");
 }
+
+#[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "One follow-up journey: draft, Follow up, focused composer, send with context."
+)]
+async fn follow_up_opens_the_delivering_seat_with_the_result_as_context(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use crate::view_model::SeatRoster;
+    use hull_runtime::testing::{ScriptedProvider, text_turn, tool_calls_turn};
+    use hull_runtime::{ProviderId, ProviderRegistration, Route, RouteId, ToolRegistration};
+
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let executor = event_executor();
+    // A configured, signed-in route, so the composer can send.
+    std::fs::write(
+        root.path().join("provider-routes.json"),
+        serde_json::json!({
+            "default_route": "team-route",
+            "routes": [{
+                "id": "team-route", "provider_id": "team-provider", "provider": "anthropic",
+                "endpoint": "https://api.anthropic.com", "api_key_env": "PATH",
+                "model": "claude-haiku-5-5"
+            }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let project = ProjectId::new();
+    let provider = std::sync::Arc::new(ScriptedProvider::new(Vec::new()).with_responder(
+        |turn, _| match turn {
+            0 => tool_calls_turn(&[(
+                "complete-0",
+                "project.complete_work",
+                serde_json::json!({"result": "Release check passed: 42 tests green."}),
+            )]),
+            1 => text_turn("Result recorded"),
+            _ => text_turn("The smoke test caught it."),
+        },
+    ));
+    let runtime = executor
+        .block_on(Runtime::open_with_tools(
+            root.path(),
+            vec![Route::new(
+                RouteId::from("team-route"),
+                ProviderId::from("team-provider"),
+                "https://api.anthropic.com",
+                "claude-haiku-5-5",
+                Some(hull_runtime::CredentialRef::from("team-credential")),
+            )],
+            vec![ProviderRegistration {
+                id: ProviderId::from("team-provider"),
+                name: "Anthropic".into(),
+                adapter: provider.clone(),
+            }],
+            vec![ToolRegistration::project_complete_work(project)],
+            None,
+        ))
+        .unwrap();
+    runtime
+        .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
+            default_route: Some(RouteId::from("team-route")),
+            configured_routes: vec![RouteId::from("team-route")],
+            route_summaries: vec![hull_runtime::ConfiguredRouteSummary {
+                id: RouteId::from("team-route"),
+                enabled: true,
+                provider_id: "team-provider".into(),
+                credential_route: None,
+                model: "claude-haiku-5-5".into(),
+                provider_name: "Anthropic",
+                oauth_provider: None,
+                supports_effort: true,
+                allows_keyless: false,
+                has_credential_metadata: true,
+            }],
+            ..Default::default()
+        })
+        .unwrap();
+    let project_root = root.path().join("project");
+    std::fs::create_dir_all(&project_root).unwrap();
+    executor
+        .block_on(runtime.create_project(project, "Release".into(), project_root))
+        .unwrap();
+    let (lead, reviewer) = (SeatId::new(), SeatId::new());
+    for (seat, name) in [(lead, "Lead"), (reviewer, "Reviewer")] {
+        executor
+            .block_on(runtime.create_seat(project, seat, name.into(), "worker".into()))
+            .expect("seat is created");
+    }
+    let task = hull_core::TaskId::new();
+    executor
+        .block_on(runtime.create_work(hull_core::CreateWorkInput {
+            task,
+            scope: Scope::of_project(project),
+            title: "Release check".to_owned(),
+            outcome: "A checked release".to_owned(),
+            done_condition: "The checks pass".to_owned(),
+            owner: reviewer,
+            input: vec![hull_core::Message::new(
+                hull_core::MessageId::new(),
+                hull_core::Role::User,
+                vec![hull_core::ContentBlock::Text {
+                    text: "Run the release check.".into(),
+                }],
+            )],
+        }))
+        .expect("work is created");
+    executor
+        .block_on(runtime.generate(
+            reviewer,
+            hull_runtime::SeatMessageExecution {
+                run: hull_core::RunId::new(),
+                work: Some((Scope::of_project(project), task)),
+                route: RouteId::from("team-route"),
+                max_output_tokens: None,
+            },
+            vec![hull_core::Message::new(
+                hull_core::MessageId::new(),
+                hull_core::Role::User,
+                vec![hull_core::ContentBlock::Text {
+                    text: "Run the release check.".into(),
+                }],
+            )],
+            None,
+        ))
+        .expect("the reviewer delivers its result");
+    let page = executor
+        .block_on(runtime.project_completed_work_page(project, 0))
+        .expect("completed result loads");
+    let snapshot = executor
+        .block_on(runtime.seat_view_snapshot(project, 100))
+        .expect("roster loads");
+    let data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
+        runtime.clone(),
+        executor.handle().clone(),
+        project,
+        "Release",
+        root.path().to_owned(),
+    );
+    test_cx.update(crate::theme::init_test_app);
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let capture = slot.clone();
+    let (_, window) = test_cx.add_window_view(move |window, cx| {
+        let harness = cx.new(|cx| shell_harness_view(window, cx));
+        *capture.borrow_mut() = Some(harness.clone());
+        let shell = harness.read(cx).shell.clone();
+        gpui_kit::base::Root::new(shell, window, cx)
+    });
+    let harness = slot.borrow().clone().unwrap();
+    wait_for_shell_restore(&harness, window).await;
+    window.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(900.)));
+    let shell = window.update(|_, cx| harness.read(cx).shell.clone());
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.runtime_data = Some(data.clone());
+            let mut home = crate::project_home::ProjectHomeModel::new(
+                ProjectSelection::new(project, CommandId::new()),
+                "Release",
+            );
+            home.lead_designation =
+                crate::project_home::ProjectHomeSection::Ready(hull_core::ProjectLeadDesignation {
+                    state: hull_core::ProjectLeadState::Designated,
+                    seat: Some(lead),
+                });
+            let selection = home.selection;
+            shell.project_home = Some(home);
+            shell.set_roster(SeatRoster::from_runtime("Release".into(), snapshot), cx);
+            // A draft started earlier in the reviewer's chat.
+            shell.open_seat(reviewer, None, window, cx);
+            let results = completed_results_fixture(
+                data.clone(),
+                selection,
+                CompletedResultsPage::Ready(page.clone()),
+                0,
+                shell.window_handle,
+                cx,
+            );
+            shell.set_completed_results(results, cx);
+        });
+    });
+    window.run_until_parked();
+    let chat = window.update(|_, cx| shell.read(cx).active_seat_view(cx).cloned().unwrap());
+    window.update(|window, cx| chat.update(cx, |chat, cx| chat.focus_composer(window, cx)));
+    window.simulate_input("Which test");
+    window.update(|_, cx| shell.update(cx, |shell, cx| shell.show_project_home(cx)));
+    window.run_until_parked();
+
+    let item = page.items.iter().find(|item| item.task == task).unwrap();
+    assert_eq!(item.delivered_by, Some(reviewer));
+    let results = window.update(|_, cx| shell.read(cx).completed_results.clone().unwrap());
+    window.update(|_, cx| results.update(cx, |results, cx| results.follow_up(item, cx)));
+    window.run_until_parked();
+
+    let chat = window.update(|_, cx| shell.read(cx).active_seat_view(cx).cloned());
+    let chat = chat.expect("Follow up opens a seat chat");
+    window.update(|window, cx| {
+        assert_eq!(
+            chat.read(cx).target().seat,
+            reviewer,
+            "the delivering seat opens"
+        );
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            snapshots
+                .iter()
+                .any(|item| item.value() == Some("Which test") && item.focused() == Some(true)),
+            "the draft stays and the composer is ready to type"
+        );
+    });
+
+    window.simulate_input(" caught that?");
+    window.simulate_keystrokes("enter");
+    let instruction_sent = || {
+        provider.requests(|requests| {
+            requests.iter().any(|request| {
+                request.messages.iter().any(|message| {
+                    let text = message
+                        .content()
+                        .iter()
+                        .filter_map(|block| match block {
+                            hull_core::ContentBlock::Text { text } => Some(text.as_str()),
+                            _ => None,
+                        })
+                        .collect::<String>();
+                    text.contains("Release check passed: 42 tests green.")
+                        && text.contains("Which test caught that?")
+                        && text.contains(&task.to_string())
+                })
+            })
+        })
+    };
+    window
+        .real_condition(&chat, "the follow-up reaches the reviewer", |_, _| {
+            instruction_sent()
+        })
+        .await;
+    let after = executor
+        .block_on(runtime.project_completed_work_page(project, 0))
+        .unwrap();
+    assert_eq!(
+        after
+            .items
+            .iter()
+            .find(|item| item.task == task)
+            .map(|item| item.accepted_at),
+        Some(None),
+        "following up leaves the result unaccepted"
+    );
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .expect("Runtime drains after the follow-up test");
+}

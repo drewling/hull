@@ -4,6 +4,14 @@ use std::collections::HashMap;
 mod continuations;
 pub(super) mod evidence;
 
+/// Asks the shell to open the delivering seat's chat with the result as context.
+pub(super) struct FollowUpResult {
+    pub(super) seat: hull_core::SeatId,
+    pub(super) follow_up: crate::seat_view::ResultFollowUp,
+}
+
+impl gpui::EventEmitter<FollowUpResult> for CompletedResults {}
+
 pub(super) enum CompletedResultsPage {
     Loading,
     Ready(hull_runtime::ProjectCompletedWorkPage),
@@ -231,6 +239,25 @@ impl CompletedResults {
                         }).ok();
                     })
             }), cx);
+    }
+
+    /// Opens the delivering seat at `item` without changing whether it is accepted.
+    pub(super) fn follow_up(
+        &mut self,
+        item: &hull_core::ProjectCompletedWorkItem,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(seat) = item.delivered_by else {
+            return;
+        };
+        cx.emit(FollowUpResult {
+            seat,
+            follow_up: crate::seat_view::ResultFollowUp {
+                task: item.task,
+                title: item.title.clone(),
+                preview: item.result_preview.clone().unwrap_or_default(),
+            },
+        });
     }
 
     pub(super) fn accept(
