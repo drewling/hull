@@ -439,6 +439,7 @@ impl Runtime {
         } else {
             None
         };
+        let hull = self.hull_seat_id();
         let stored = message.clone();
         let inserted = self
             .store_change(project, None, move |store| {
@@ -447,6 +448,12 @@ impl Runtime {
                     None => None,
                 };
                 let origin = request.as_ref().map(|request| request.0);
+                // A seat may question another seat, but a direct reply to Hull settles its work.
+                let settles_request = settles_request.or_else(|| {
+                    request
+                        .filter(|(_, requester, _)| seat == hull && *requester == hull)
+                        .map(|(task, _, _)| task)
+                });
                 let work = work.as_ref().map(|work| (work, origin));
                 if let (Some((run, expected_name)), Some(request)) = (&sender_run, settles_request)
                 {
