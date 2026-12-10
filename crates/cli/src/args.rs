@@ -88,6 +88,8 @@ enum Command {
         #[command(subcommand)]
         command: Option<InboxCommand>,
     },
+    /// Serve the Hull team to a local MCP client over stdio; needs Hull open.
+    Mcp,
     /// Sign in to or out of a provider.
     Auth {
         #[command(subcommand)]
@@ -147,6 +149,9 @@ enum WorkCommand {
         seat: Option<String>,
         #[arg(long)]
         project: Option<String>,
+        /// Return the work ID once the work starts instead of waiting for the result; needs Hull open.
+        #[arg(long)]
+        detach: bool,
         prompt: String,
     },
     /// List a bounded page of work.
@@ -288,6 +293,7 @@ fn command_request(command: Command) -> Result<CliCommand, ParseError> {
             option,
             response,
         },
+        Command::Mcp => CliCommand::Mcp,
         Command::Auth { command } => CliCommand::Auth(auth_request(command)?),
         Command::Voice {
             command: VoiceCommand::Install { .. },
@@ -335,6 +341,7 @@ fn work_request(command: WorkCommand) -> Result<CliCommand, ParseError> {
         WorkCommand::Create {
             seat,
             project,
+            detach,
             prompt,
         } => {
             if prompt.trim().is_empty() {
@@ -343,6 +350,7 @@ fn work_request(command: WorkCommand) -> Result<CliCommand, ParseError> {
             CliCommand::WorkCreate {
                 seat,
                 project,
+                detach,
                 prompt,
             }
         }
