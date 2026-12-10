@@ -286,7 +286,7 @@ impl SkillsView {
                     .text_color(theme.text_muted)
                     .child(message)
             }))
-            .child(div().pt(px(spacing::XS)).child(actions))
+            .child(h_flex().pt(px(spacing::XS)).child(actions))
             .into_any_element()
     }
 
@@ -416,7 +416,7 @@ impl SkillsView {
                             })),
                     )
                     .child(
-                        div().pt(px(spacing::SM)).child(
+                        h_flex().pt(px(spacing::SM)).child(
                             action_button(
                                 "open-skill-update-diff",
                                 ActionVariant::Default,

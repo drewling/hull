@@ -179,7 +179,7 @@ pub struct GitHubSkillInstallation {
 pub enum GitHubSkillUpdateCheck {
     /// The installed skill directory matches the default branch head.
     UpToDate,
-    Available(GitHubSkillUpdate),
+    Available(Box<GitHubSkillUpdate>),
     Failed(GitHubSkillInstallIssue),
 }
 

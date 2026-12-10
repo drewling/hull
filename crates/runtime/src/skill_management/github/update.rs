@@ -80,12 +80,14 @@ impl Runtime {
             .blocking_call(move || local_edits(&directory, &files))
             .await?;
         let changes = file_changes(&record.files, &latest.files, &latest.lines);
-        Ok(GitHubSkillUpdateCheck::Available(GitHubSkillUpdate {
-            installed_commit_sha: record.candidate.commit_sha,
-            candidate: latest.candidate,
-            changes,
-            local_edits,
-        }))
+        Ok(GitHubSkillUpdateCheck::Available(Box::new(
+            GitHubSkillUpdate {
+                installed_commit_sha: record.candidate.commit_sha,
+                candidate: latest.candidate,
+                changes,
+                local_edits,
+            },
+        )))
     }
 
     /// Replaces the installed copy with the checked revision unless the user edited it.

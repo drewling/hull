@@ -628,7 +628,7 @@ impl SkillsView {
                 let state = match result {
                     Ok(GitHubSkillUpdateCheck::UpToDate) => SkillUpdateState::UpToDate,
                     Ok(GitHubSkillUpdateCheck::Available(update)) => SkillUpdateState::Available {
-                        update: Rc::new(update),
+                        update: Rc::new(*update),
                         show_changes: false,
                     },
                     Ok(GitHubSkillUpdateCheck::Failed(issue)) => SkillUpdateState::Failed {
