@@ -2,6 +2,21 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-alpha.18 (2026-12-10)
+
+### New
+
+- A run's back-to-back tool calls now share one row in the chat. While the seat works it shows what is running; when it finishes it sums up, such as "Ran 6 commands". Click it to see each call in order and click a call for its output. Failed calls and questions for you stay visible when the row is closed, and a reopened chat groups the same way.
+- A running shell command shows a short summary of what it is running and how long it has taken. Open it while it runs to see its latest output. Credentials stay out of the summary.
+
+### Improved
+
+- When you ask Hull to wait for a result and the work passes through a lead to another seat, the answer comes back to your chat once, instead of a note that the work was handed on.
+- When delegated work fails, the seat that asked is told why, so it can tell you what blocked it or carry on from what was done.
+- When a model reaches its output limit after doing the work, it gets one short turn without tools to give you the answer or say what is still missing, instead of the run ending with no reply.
+- Seats get clearer errors to fix their own mistakes: a seat created with a pod name instead of its ID is told which argument is wrong, an unreadable project file names the path and the reason, such as file not found, and a failed MCP tool call says why when the server gave a reason.
+- Long chats stay light. Streaming a reply no longer copies the whole conversation on every update, and scrolling far back or searching keeps only the nearby part of the chat in memory while Find still reaches the first message.
+
 ## v0.1.0-alpha.17 (2026-12-10)
 
 ### Improved
