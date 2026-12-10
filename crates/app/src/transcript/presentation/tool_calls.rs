@@ -423,10 +423,12 @@ pub(in crate::transcript) fn shell_result_text(
         lines.push(detail.to_owned());
     }
     lines.push(output.to_owned());
-    if flag("has_more") || flag("gap") {
-        lines.push("More output not shown.".to_owned());
+    let mut text = clean_tool_output(&lines.join("\n"));
+    // After bounding, so long output cannot cut the note off.
+    if flag("has_more") || flag("gap") || text.ends_with('…') {
+        text.push_str("\nMore output not shown.");
     }
-    Some(clean_tool_output(&lines.join("\n")))
+    Some(text)
 }
 
 fn clean_tool_output(text: &str) -> String {

@@ -269,4 +269,7 @@ fn shell_results_show_the_command_output_with_real_line_breaks() {
         Some("Status timed_out\nTimed out after 30s\npartial\nMore output not shown.")
     );
     assert_eq!(show("other_tool", cut), None);
+    // Long cut output keeps the note after the row's own length limit.
+    let long = serde_json::json!({"task_id": "t", "status": "completed", "exit_code": 0, "output": "1\n".repeat(20_000), "has_more": true});
+    assert!(show("shell", long).is_some_and(|text| text.ends_with("…\nMore output not shown.")));
 }
