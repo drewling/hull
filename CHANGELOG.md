@@ -2,6 +2,35 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-alpha.14 (2026-12-10)
+
+### New
+
+- Open a terminal in the current seat's working folder. Each seat keeps its own shell running when you switch seats, at the height you left it, and archiving or deleting a project ends its seats' shells.
+- PDFs open in the file viewer beside the chat. Page through them with the buttons or the arrow keys, or open one in your default app.
+- Press ⌘F in a seat's chat to search its whole history, including earlier messages not yet loaded.
+- If a project's folder moves, choose Locate Folder… from the project's menu to point Hull at its new place. The project, its seats and its history stay as they were.
+- Send selected text or files from Finder to Hull from the Services menu.
+
+### Improved
+
+- Hull chat, leads and seats act on your request first instead of surveying Hull, and a failed MCP call no longer ends the whole run.
+- Hull chat can run shell commands without a project.
+- Relative paths in file tools and the shell resolve from the seat's working folder in the same way.
+- Attached text files reach the model as text, and PDFs go to OpenAI models as PDFs.
+- MCP servers are set up the standard way: a command, or a URL with headers, with sign-in found automatically. The client ID and secret fields are gone, and the command or URL shows as plain text.
+- Test on an MCP server that needs a sign-in shows Sign in.
+- MCP server rows in the transcript say what happened, and shell output shows real line breaks with the exit code when a command fails.
+- The Edit menu enables only the commands the focused field can perform.
+- The file viewer shows the file's folder within the project under its title.
+- The quick entry picker lines up with its field and names Hull chat apart from projects.
+- A skill you invoke shows only the message you typed.
+
+### Fixed
+
+- Chats with Claude models no longer fail with HTTP 400 when a tool has no description.
+- About Hull in the update notice opens the About window.
+
 ## v0.1.0-alpha.13 (2026-12-09)
 
 ### New
