@@ -200,6 +200,47 @@ impl Runtime {
         Err(RuntimeError::ProjectRootChanged)
     }
 
+    /// Points a project at a folder the user chose, keeping its identity and history.
+    /// Seat working directories are project-relative, so they follow the new root.
+    ///
+    /// # Errors
+    /// Returns an error if the folder is not a directory, another project uses it, or the
+    /// Store cannot save the change.
+    pub async fn relocate_project_root(
+        &self,
+        project: ProjectId,
+        folder: PathBuf,
+    ) -> Result<(), RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        let bound = self
+            .blocking_call(move || {
+                let canonical =
+                    std::fs::canonicalize(folder).map_err(|_| RuntimeError::InvalidProjectRoot)?;
+                if !canonical.is_dir() || canonical.to_str().is_none() {
+                    return Err(RuntimeError::InvalidProjectRoot);
+                }
+                BoundProjectRoot::open(canonical).map(Arc::new)
+            })
+            .await?;
+        let inner = self.inner.clone();
+        self.store_change(None, None, move |store| {
+            store.set_project_root(project, bound.path())?;
+            inner
+                .project_roots
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(project, Some(bound));
+            // Tools and hooks bound to the old folder are rebuilt on the new one.
+            inner
+                .project_host_contexts
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .remove(&project);
+            Ok(())
+        })
+        .await
+    }
+
     pub(crate) async fn restore_unpinned_project_root(
         &self,
         project: ProjectId,

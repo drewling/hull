@@ -28,6 +28,25 @@ impl RuntimeHostData {
             .map_err(ProjectLoadError::from)
     }
 
+    /// Search this seat's saved chat, newest first, for one page of matches.
+    pub(crate) async fn search_seat_chat(
+        &self,
+        target: SeatViewTarget,
+        query: String,
+        cursor: Option<String>,
+    ) -> Result<hull_runtime::ChatHistoryPage, ProjectLoadError> {
+        let runtime = self.runtime.clone();
+        self.tracker
+            .wait_and_drain(&self.executor, async move {
+                runtime
+                    .search_chat_history(target.project, Some(target.seat), query, cursor)
+                    .await
+            })
+            .await
+            .map_err(ProjectLoadError::from)?
+            .map_err(ProjectLoadError::from)
+    }
+
     /// Load one bounded page of transcript content; oversized-message fragments are unverified.
     pub(crate) async fn load_transcript_page(
         &self,

@@ -192,9 +192,9 @@ pub use hull_core::{DecisionInboxFilter, DecisionInboxPage};
 use hull_store::{Store, StoreError};
 pub use manual_compaction::CompactContextInput;
 pub use tools::{
-    McpServerFailure, McpServerRegistration, McpTransportConfig, NativeSearchContext,
-    ProcessLimits, RuntimeTool, ToolExecutionContext, ToolFailure, ToolFuture, ToolRegistration,
-    ToolRegistrationError,
+    ChatHistoryMatch, ChatHistoryPage, McpServerFailure, McpServerRegistration, McpTransportConfig,
+    NativeSearchContext, ProcessLimits, RuntimeTool, ToolExecutionContext, ToolFailure, ToolFuture,
+    ToolRegistration, ToolRegistrationError,
 };
 pub use wake_runtime::{
     WakeDispatchDelivery, WakeDispatchInput, WakeDispatchOutcome, WakeDispatchStart,

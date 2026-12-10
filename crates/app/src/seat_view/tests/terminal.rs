@@ -4,7 +4,7 @@ use hull_runtime::testing::tool_calls_turn;
 use hull_runtime::{DeliverSeatMessageInput, SeatMessageExecution, ToolRegistration};
 use std::time::Duration;
 
-/// A login shell can take a few seconds to read its startup files.
+/// `scripts/test` keeps the shell off the user's startup files, but CI runners are throttled.
 const SHELL_WAIT: Duration = Duration::from_secs(20);
 
 /// Each seat moves to its own folder with its tool, as an agent would.

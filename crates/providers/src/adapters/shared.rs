@@ -118,8 +118,12 @@ fn push_hex_byte(output: &mut String, byte: u8) {
 }
 
 /// The tool's own description, lifted out of its schema for the provider's description field.
-pub(super) fn tool_description(tool: &ToolSchema) -> Option<&str> {
-    tool.schema.get("description").and_then(Value::as_str)
+/// Providers require a string here, and an MCP tool may have no description.
+pub(super) fn tool_description(tool: &ToolSchema) -> &str {
+    tool.schema
+        .get("description")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
 }
 
 /// The input schema without the description that moved to the provider's description field.
