@@ -145,14 +145,14 @@ pub(super) fn create_seat_schema() -> hull_core::ToolSchema {
         "project.create_seat",
         serde_json::json!({
             "type": "object",
-            "description": "Add a seat to a project's team with a role, model and first instructions.",
+            "description": "Add a seat to a project's team with a role, model and first instructions. The instructions brief the seat; no reply comes back from them, so assign each task with send_message, whose reply arrives as your next message.",
             "properties": {
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
                 "name": {"type": "string"},
                 "icon": {"type": "string", "enum": hull_core::SEAT_ICON_NAMES.as_slice(), "description": "Choose a relevant icon for the seat's role."},
                 "role_prompt": {"type": "string", "description": "A persistent system prompt addendum for the seat's team role, separate from the initial instructions."},
-                "instructions": {"type": "string", "description": "Instructions sent as the new seat's first delegated message. They are not stored as a reusable prompt. Provide this or instructions_path, but not both."},
-                "instructions_path": {"type": "string", "description": "Project-relative file whose contents are sent as the new seat's first delegated message. Provide this or instructions, but not both."},
+                "instructions": {"type": "string", "description": "The new seat's brief (role, scope, how to work), sent as its first message. No reply comes back from it. They are not stored as a reusable prompt. Provide this or instructions_path, but not both."},
+                "instructions_path": {"type": "string", "description": "Project-relative file whose contents are sent as the new seat's brief. Provide this or instructions, but not both."},
                 "pod": {"type": ["string", "null"], "description": "Optional project pod for the new seat."},
                 "model": {"type": "string", "description": "Model for the new seat, from seat_models in project.list_seats. Choose deliberately: a strong model for writing, judgement or review roles, a cheaper one for mechanical work. Omit to use your own model."},
                 "source": {"type": "string", "description": "The matching source from seat_models when that model appears more than once. Omit when the model has one source."},
