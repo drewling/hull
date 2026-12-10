@@ -238,7 +238,7 @@ async fn adding_an_open_folder_selects_it_and_shows_a_notice(test_cx: &mut gpui:
     std::fs::create_dir(&folder).unwrap();
     let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
     let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);
-    let (shell, window) = test_cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
+    let (shell, window) = mount_shell_with_toasts(test_cx, launch);
     window
         .condition(&shell, |shell, cx| {
             shell.destination_restore_finished
@@ -276,12 +276,18 @@ async fn adding_an_open_folder_selects_it_and_shows_a_notice(test_cx: &mut gpui:
                     .runtime_data
                     .as_ref()
                     .is_some_and(|data| data.project() == existing_project)
-                && shell
-                    .portable_import_notice
-                    .as_ref()
-                    .is_some_and(|notice| notice.message == "This folder is already open.")
         })
         .await;
+    window.run_until_parked();
+    window.update(|window, cx| {
+        use crate::toast_stack::ToastWindowExt as _;
+        assert!(
+            window.has_toast1::<super::project_management::PortableImportToast>(
+                "This folder is already open.",
+                cx
+            )
+        );
+    });
 }
 
 pub(super) fn scratch_launch(root: &Path, shell: &Path) -> crate::launch::AppLaunch {

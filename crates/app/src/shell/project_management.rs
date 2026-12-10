@@ -6,6 +6,8 @@ use crate::toast_stack::ToastWindowExt as _;
 
 struct ProjectPickerToast;
 
+pub(super) struct PortableImportToast;
+
 impl AppShell {
     pub(super) fn owns_project_picker_failure(&self, failure: &Rc<()>) -> bool {
         self.project_picker_failure
@@ -132,25 +134,74 @@ impl AppShell {
         }));
     }
 
+    /// Shows the outcome of opening a folder as a project in the shared toast.
+    fn push_import_toast(
+        &self,
+        toast: crate::toast_stack::Notice,
+        message: impl Into<gpui::SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        let message = message.into();
+        let window = self.window_handle;
+        // Folder opening can start inside a callback that already borrows the window.
+        cx.defer(move |cx| {
+            // The window may have closed before this deferred update.
+            window
+                .update(cx, |_, window, cx| {
+                    window.push_toast(
+                        toast
+                            .id1::<PortableImportToast>(message.clone())
+                            .message(message)
+                            .with_dismiss("portable-import-dismiss"),
+                        cx,
+                    );
+                })
+                .ok();
+        });
+    }
+
+    fn choose_another_folder(&self, cx: &Context<Self>) -> crate::toast_stack::Notice {
+        let shell = cx.weak_entity();
+        crate::toast_stack::Notice::error().action(move |_, cx| {
+            let shell = shell.clone();
+            let notice = cx.weak_entity();
+            crate::components::action_button(
+                "portable-import-choose-folder",
+                crate::components::ActionVariant::Default,
+                crate::components::ActionSize::Default,
+            )
+            .label("Choose another folder")
+            .flex_shrink_0()
+            .on_click(move |_, window, cx| {
+                shell
+                    .update(cx, |shell, cx| shell.create_project_from_picker(cx))
+                    .ok();
+                notice
+                    .update(cx, |notice, cx| notice.dismiss(window, cx))
+                    .ok();
+            })
+        })
+    }
+
     pub(super) fn create_project_from_root(
         &mut self,
         root: std::path::PathBuf,
         cx: &mut Context<Self>,
     ) {
         if self.project_command_task.is_some() {
-            self.portable_import_notice = Some(std::rc::Rc::new(PortableImportNotice {
-                message: "A project change is still in progress. Try opening this folder again when it finishes.".to_owned(),
-                choose_folder: false,
-            }));
-            cx.notify();
+            self.push_import_toast(
+                crate::toast_stack::Notice::default(),
+                "A project change is still running. Try again shortly.",
+                cx,
+            );
             return;
         }
         let Some(data) = self.host_runtime_data() else {
-            self.portable_import_notice = Some(std::rc::Rc::new(PortableImportNotice {
-                message: "Hull is not connected".to_owned(),
-                choose_folder: false,
-            }));
-            cx.notify();
+            self.push_import_toast(
+                crate::toast_stack::Notice::error(),
+                "Hull is not connected",
+                cx,
+            );
             return;
         };
         let folder_name = root
@@ -164,7 +215,6 @@ impl AppShell {
             .map(|name| Self::compact_folder_name(&name))
             .filter(|name| !name.is_empty())
             .unwrap_or_else(|| "selected folder".to_owned());
-        self.portable_import_notice = None;
         self.project_notice = None;
         let preserve_hull = self.destination == AppDestination::HullConversation;
         let task = cx.spawn(async move |this, cx| {
@@ -187,48 +237,51 @@ impl AppShell {
                                     }
                                 })
                             },
-                            Some(selection), None, cx,
+                            Some(selection),
+                            None,
+                            cx,
                         );
                     }
                     PortableProjectFolderOutcome::Imported(import) => {
-                        shell.switch_project(import.project, import.name.clone(), preserve_hull, cx);
+                        shell.switch_project(
+                            import.project,
+                            import.name.clone(),
+                            preserve_hull,
+                            cx,
+                        );
                         shell.request_project_list(cx);
-                        shell.portable_import_notice = Some(std::rc::Rc::new(PortableImportNotice {
-                            message: if import.created {
-                                format!("{} and its team were imported.", import.name)
-                            } else {
-                                format!("{} is already up to date.", import.name)
-                            },
-                            choose_folder: false,
-                        }));
+                        let message = if import.created {
+                            format!("Imported {} and its team.", import.name)
+                        } else {
+                            format!("{} is already up to date.", import.name)
+                        };
+                        shell.push_import_toast(crate::toast_stack::Notice::default(), message, cx);
                     }
                     PortableProjectFolderOutcome::InvalidDefinition => {
-                        shell.portable_import_notice = Some(std::rc::Rc::new(PortableImportNotice {
-                            message: format!(
-                                "Could not import {folder_name}: its project definition or referenced files are invalid."
-                            ),
-                            choose_folder: true,
-                        }));
+                        shell.push_import_toast(
+                            shell.choose_another_folder(cx),
+                            format!("{folder_name} has an invalid project definition."),
+                            cx,
+                        );
                     }
                     PortableProjectFolderOutcome::Conflict => {
-                        shell.portable_import_notice = Some(std::rc::Rc::new(PortableImportNotice {
-                            message: format!(
-                                "Your local projects and seats are unchanged. {folder_name} conflicts with an existing project definition."
-                            ),
-                            choose_folder: true,
-                        }));
+                        shell.push_import_toast(
+                            shell.choose_another_folder(cx),
+                            format!("{folder_name} conflicts with an existing project."),
+                            cx,
+                        );
                     }
                     PortableProjectFolderOutcome::Unavailable => {
-                        shell.portable_import_notice = Some(std::rc::Rc::new(PortableImportNotice {
-                            message: format!(
-                                "Could not open {folder_name} right now. Your local projects and seats are unchanged."
-                            ),
-                            choose_folder: true,
-                        }));
+                        shell.push_import_toast(
+                            shell.choose_another_folder(cx),
+                            format!("Couldn’t open {folder_name}. Nothing changed."),
+                            cx,
+                        );
                     }
                 }
                 cx.notify();
-            }).ok();
+            })
+            .ok();
         });
         self.project_command_task = Some(task);
         cx.notify();
@@ -496,11 +549,11 @@ impl AppShell {
                             };
                             shell.switch_project(existing_project, name, preserve_hull, cx);
                             shell.request_project_list(cx);
-                            shell.portable_import_notice =
-                                Some(std::rc::Rc::new(PortableImportNotice {
-                                    message: "This folder is already open.".to_owned(),
-                                    choose_folder: false,
-                                }));
+                            shell.push_import_toast(
+                                crate::toast_stack::Notice::default(),
+                                "This folder is already open.",
+                                cx,
+                            );
                         } else {
                             shell.project_notice =
                                 Some("Could not save project changes. Try again.".to_owned());
