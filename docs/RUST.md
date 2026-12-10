@@ -16,7 +16,7 @@ Build the simplest thing through existing seams. Workspace deny lints fail CI; `
 - One Tokio host per surface binary; libraries receive a `Handle`, never construct runtimes. Store is synchronous, one `Mutex<Connection>`; Runtime uses `spawn_blocking`, with read-modify-write in one transaction. Never hold a lock or `RefCell` guard across `.await`, or block the UI thread with sync Store/file IO or `block_on`.
 - Cancel through a run's `CancellationToken`, shutdown `TaskTracker` or owning gpui `Task`. No generation counters, redundant admission semaphores or operation counters.
 - One coarse `RuntimeEvent` broadcast; re-read snapshots on lag. Per-run streams come from the start method, not polling an event table. Tests use deterministic waits, not sleeps; production waits use a computed deadline and a reasoned lint expectation.
-- Child shell, hook and MCP processes use `project_shell_environment`, captured from the login shell once. No `env_clear()` elsewhere or `std::env::set_var`.
+- Child shell, hook and MCP processes use `project_shell_environment`, captured once from an interactive login shell (`-l -i`, as VS Code does), so PATH matches the user's terminal. No `env_clear()` elsewhere or `std::env::set_var`.
 
 ## Layers and tests
 
