@@ -45,7 +45,7 @@ pub(super) struct McpSettingsView {
     /// The server being tested and its task; dropping the task discards a stale result.
     testing: Option<(String, Task<()>)>,
     /// Last test line per server name, and whether it is a failure.
-    test_results: HashMap<String, (String, bool)>,
+    test_results: HashMap<String, actions::TestOutcome>,
 }
 
 impl McpSettingsView {
@@ -276,22 +276,25 @@ impl McpSettingsView {
         };
         let status = match server.status {
             HostMcpRecordedStatus::NotObserved => "Not observed",
-            HostMcpRecordedStatus::Registered => "Registered",
+            HostMcpRecordedStatus::ToolsListed => "Registered",
             HostMcpRecordedStatus::Skipped => "Skipped",
             HostMcpRecordedStatus::NeedsSignIn => "Sign in needed",
         };
         let name = safe_server_name(Some(&server.name));
         let name_tooltip = name.clone();
-        let failed = self.test_results.get(&server.name).is_some_and(|r| r.1);
+        let failed = self
+            .test_results
+            .get(&server.name)
+            .is_some_and(|r| r.failed);
         // A disabled server is never connected, so only Test can find that it needs a sign-in.
         let needs_sign_in = server.status == HostMcpRecordedStatus::NeedsSignIn
-            || matches!(
-                self.test_results.get(&server.name),
-                Some((line, true)) if line == actions::SIGN_IN_NEEDED
-            );
+            || self
+                .test_results
+                .get(&server.name)
+                .is_some_and(|result| result.needs_sign_in);
         let status_label = self.test_results.get(&server.name).map_or_else(
             || format!("Last recorded: {status} · {transport}"),
-            |result| result.0.clone(),
+            |result| result.line.clone(),
         );
         let status_tooltip = status_label.clone();
         let remove = server.clone();

@@ -146,12 +146,10 @@ async fn testing_a_server_shows_an_actionable_result_in_its_row(cx: &mut gpui::T
         .await;
     let shown = view.read_with(window, |view, _| view.test_results["local"].clone());
     assert_eq!(
-        shown,
-        (
-            "Command not found: hull-no-such-program. Install it or fix the command.".to_owned(),
-            true
-        )
+        shown.line,
+        "Command not found: hull-no-such-program. Install it or fix the command."
     );
+    assert!(shown.failed && !shown.needs_sign_in);
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
 }
 
@@ -201,7 +199,8 @@ async fn testing_a_disabled_server_that_needs_sign_in_offers_sign_in(
         })
         .await;
     let shown = view.read_with(window, |view, _| view.test_results["remote"].clone());
-    assert_eq!(shown, ("Sign in needed. Use Sign in.".to_owned(), true));
+    assert_eq!(shown.line, "Sign in needed. Use Sign in.");
+    assert!(shown.failed && shown.needs_sign_in);
     let offered = window.update(|window, cx| {
         window.draw(cx).clear(cx);
         gpui_kit::base::test_support::snapshots(window)
