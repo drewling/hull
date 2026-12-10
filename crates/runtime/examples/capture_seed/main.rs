@@ -24,6 +24,7 @@ use std::{fs, path::PathBuf, process::ExitCode};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum CaptureFixture {
     Standard,
+    OlderRuns,
     EmptyHull,
     CodeBlock,
     LargeCodeBlock,
@@ -226,6 +227,7 @@ fn main() -> ExitCode {
 }
 
 const FIXTURE_FLAGS: &[(&str, CaptureFixture)] = &[
+    ("--older-runs-fixture", CaptureFixture::OlderRuns),
     ("--empty-hull-fixture", CaptureFixture::EmptyHull),
     ("--code-block-fixture", CaptureFixture::CodeBlock),
     ("--large-code-block-fixture", CaptureFixture::LargeCodeBlock),
@@ -287,7 +289,7 @@ fn parse_args(
 
 fn print_usage() {
     eprintln!(
-        "usage: capture_seed [--empty-hull-fixture|--code-block-fixture|--large-code-block-fixture|--markdown-quote-fixture|--tool-row-fixture|--skill-activity-fixture|--failed-image-edit-fixture|--queued-message-fixture|--inbox-handling-fixture|--inbox-answered-fixture|--unavailable-model-fixture|--project-home-fixture|--completed-results-fixture|--completed-result-markdown-fixture|--routine-page-failure-fixture|--routine-result-fixture|--skill-folders-fixture|--busy-seat-send-fixture|--delegation-fixture|--host-delegation-fixture|--sidebar-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture|--away-long-fixture|--away-empty-fixture] <empty-scratch-dir>"
+        "usage: capture_seed [--older-runs-fixture|--empty-hull-fixture|--code-block-fixture|--large-code-block-fixture|--markdown-quote-fixture|--tool-row-fixture|--skill-activity-fixture|--failed-image-edit-fixture|--queued-message-fixture|--inbox-handling-fixture|--inbox-answered-fixture|--unavailable-model-fixture|--project-home-fixture|--completed-results-fixture|--completed-result-markdown-fixture|--routine-page-failure-fixture|--routine-result-fixture|--skill-folders-fixture|--busy-seat-send-fixture|--delegation-fixture|--host-delegation-fixture|--sidebar-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture|--away-long-fixture|--away-empty-fixture] <empty-scratch-dir>"
     );
 }
 
@@ -848,6 +850,35 @@ fn seed_transcript(
 ) -> Result<(), Box<dyn std::error::Error>> {
     if fixture == CaptureFixture::HostDelegation {
         return seed_host_delegation(store);
+    }
+    if fixture == CaptureFixture::OlderRuns {
+        for text in [
+            "The vault passphrase is saffron-lantern-42.",
+            "Noted, nothing else is needed from that.",
+            "Thanks, moving on to the migration.",
+        ] {
+            let earlier = RunId::new();
+            store.begin_run(&hull_store::NewRun {
+                id: earlier,
+                target: hull_core::RunTarget::Project {
+                    project: Scope::new(project, None, None)?.project(),
+                    task,
+                },
+                seat,
+                route_id: "route".to_owned(),
+                model: "model".to_owned(),
+            })?;
+            store.append_transcript(
+                earlier,
+                AttemptId::FIRST,
+                &Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text { text: text.into() }],
+                ),
+            )?;
+            store.finish_run(earlier, RunState::Completed, seat, None)?;
+        }
     }
     let run = RunId::new();
     store.begin_run(&hull_store::NewRun {

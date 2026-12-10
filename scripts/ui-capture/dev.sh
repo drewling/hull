@@ -206,6 +206,7 @@ shot|recording)
       large) FIXTURES+=(--large-code-block-fixture) ;;
     esac
     [[ ${HULL_CAPTURE_MARKDOWN_QUOTE:-} == 1 ]] && FIXTURES+=(--markdown-quote-fixture)
+    [[ ${HULL_CAPTURE_OLDER_RUNS:-} == 1 ]] && FIXTURES+=(--older-runs-fixture)
     if [[ ${HULL_CAPTURE_FAILED_IMAGE_LONG_NAME:-} == 1 && ${HULL_CAPTURE_FAILED_IMAGE_EDIT_SEEDED:-} != 1 ]]; then
       echo 'long failed-image name requires the seeded Edit fixture' >&2
       exit 2

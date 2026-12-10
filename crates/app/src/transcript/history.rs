@@ -427,8 +427,9 @@ impl TranscriptView {
         }
         let metadata = self.run_descriptors[self.next_older_run_index].clone();
         let run = metadata.run;
-        self.insert_loaded_run(metadata, 0, cx);
+        // Set first: inserting rebuilds Find, which may request the next older run.
         self.older_run_load_state = OlderRunLoadState::Loading(run);
+        self.insert_loaded_run(metadata, 0, cx);
         self.load_run_page(run, None, cx);
     }
 
