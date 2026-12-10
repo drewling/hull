@@ -78,7 +78,6 @@ pub(super) async fn invoke_mcp_tool(
         Ok((result, images)) => return Ok((result.outcome().clone(), images)),
         Err(error) => error,
     };
-    let needs_sign_in = error.needs_sign_in();
     // A transport failure arrives wrapped with its cause; the kind is the wrapped error.
     while let McpError::Caused { context, .. } = error {
         error = *context;
@@ -93,7 +92,7 @@ pub(super) async fn invoke_mcp_tool(
             ),
         },
         McpError::ScopeMismatch => return Err(RuntimeError::McpCallRejected),
-        _ if needs_sign_in => ToolOutcome::Error {
+        McpError::SignInNeeded => ToolOutcome::Error {
             code: "mcp_needs_sign_in".into(),
             message: "This MCP server needs sign-in, so the call was not sent. The user signs in from Settings > MCP.".into(),
         },
