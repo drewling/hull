@@ -239,10 +239,6 @@ impl gpui::EventEmitter<InboxCountInvalidated> for DecisionsView {}
 impl gpui::EventEmitter<OpenRequestingSeat> for DecisionsView {}
 
 impl DecisionsView {
-    pub(crate) fn shell_should_defer_escape(&self) -> bool {
-        self.detail_open
-    }
-
     pub(crate) fn set_project_scope(
         &mut self,
         project_scope: Option<ProjectId>,

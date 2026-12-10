@@ -104,11 +104,6 @@ pub(crate) struct RuntimeHostGlobal(pub(crate) Arc<RuntimeHost>);
 
 impl gpui::Global for RuntimeHostGlobal {}
 
-struct PortableImportNotice {
-    message: String,
-    choose_folder: bool,
-}
-
 struct SettingsReturnState {
     destination: AppDestination,
     selected_index: Option<usize>,
@@ -182,7 +177,6 @@ pub struct AppShell {
     rename_input: Entity<InputState>,
     _rename_subscription: Subscription,
     project_notice: Option<String>,
-    portable_import_notice: Option<std::rc::Rc<PortableImportNotice>>,
     started_seat_to_select: Option<hull_core::SeatId>,
     seat_view: Option<gpui::Entity<SeatViewEntity>>,
     /// Each seat's open Terminal, kept while Hull runs so switching seats leaves the shell running.
@@ -544,7 +538,6 @@ impl AppShell {
             _rename_subscription: rename_subscription,
             project_notice: None,
             project_picker_failure: None,
-            portable_import_notice: None,
             started_seat_to_select: None,
             seat_view: None,
             seat_terminals: std::collections::HashMap::new(),
@@ -593,16 +586,6 @@ impl AppShell {
             palette: None,
             palette_return_focus: None,
         };
-        #[cfg(feature = "offscreen-capture")]
-        if cx
-            .try_global::<crate::offscreen_capture::CaptureScenario>()
-            .is_some_and(|scenario| scenario.project_open_busy)
-        {
-            shell.portable_import_notice = Some(std::rc::Rc::new(PortableImportNotice {
-                message: "A project change is still in progress. Try opening this folder again when it finishes.".to_owned(),
-                choose_folder: false,
-            }));
-        }
         #[cfg(feature = "offscreen-capture")]
         if cx
             .try_global::<crate::offscreen_capture::CaptureScenario>()
