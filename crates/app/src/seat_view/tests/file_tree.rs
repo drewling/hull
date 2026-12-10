@@ -142,6 +142,18 @@ async fn narrowing_the_window_keeps_the_chat_pane_at_its_minimum(cx: &mut gpui::
             "the viewer alone shows at {width}px"
         );
     }
+    // Widening back restores the split.
+    window.simulate_resize(size(px(1010.), px(800.)));
+    for _ in 0..3 {
+        window.update(|window, cx| window.draw(cx).clear(cx));
+    }
+    let chat = window
+        .debug_bounds("seat-chat-pane")
+        .map(|bounds| bounds.size.width);
+    assert!(
+        chat.is_some_and(|chat| chat >= px(crate::components::CHAT_PANE_MIN_WIDTH)),
+        "chat pane is {chat:?} after widening to 1010px"
+    );
     executor
         .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
         .unwrap();

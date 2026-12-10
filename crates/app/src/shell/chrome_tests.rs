@@ -1364,3 +1364,68 @@ async fn switching_seats_keeps_an_unsent_draft(test_cx: &mut gpui::TestAppContex
     });
     assert!(kept, "the composer keeps the unsent draft");
 }
+
+#[gpui::test]
+async fn widening_the_window_restores_the_chat_beside_the_file_viewer(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (shell, window, root) = mount_roster_shell(test_cx).await;
+    let host = window.update(|_, cx| shell.read(cx).host_runtime_data().unwrap());
+    let (project, seat_id) = (hull_core::ProjectId::new(), hull_core::SeatId::new());
+    executor
+        .block_on(
+            host.runtime
+                .create_project(project, "Project".into(), root.path().to_owned()),
+        )
+        .unwrap();
+    executor
+        .block_on(
+            host.runtime
+                .create_seat(project, seat_id, "Builder".into(), "worker".into()),
+        )
+        .unwrap();
+    let seats = executor
+        .block_on(host.runtime.seat_view_snapshot(project, 20))
+        .unwrap()
+        .seats;
+    let seat = seats[0].clone();
+    let data = host.for_project(project, "Project");
+    window.simulate_resize(size(px(1300.), px(800.)));
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            mount_seat_project(shell, data, seat, window, cx);
+            shell.snapshot.seats = seats;
+            shell.selected_index = Some(0);
+            shell.set_destination(AppDestination::Seats, cx);
+            shell.sync_seat_view(window, cx);
+        });
+        let view = shell.read(cx).seat_view.clone().unwrap();
+        view.update(cx, |view, cx| view.open_project_files(window, cx));
+    });
+    let draw = |window: &mut gpui::VisualTestContext, width: f32| {
+        window.simulate_resize(size(px(width), px(800.)));
+        for _ in 0..4 {
+            window.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        window.debug_bounds("seat-chat-pane").map(|b| b.size.width)
+    };
+    let chat = draw(window, 1300.);
+    assert!(
+        chat.is_some_and(|w| w >= px(crate::components::CHAT_PANE_MIN_WIDTH)),
+        "split at 1300: {chat:?}"
+    );
+    assert_eq!(draw(window, 1100.), None, "viewer alone at 1100");
+    for width in [1300., 1302., 1330.] {
+        let chat = draw(window, width);
+        assert!(
+            chat.is_some_and(|w| w >= px(crate::components::CHAT_PANE_MIN_WIDTH)),
+            "split again at {width}: {chat:?}"
+        );
+    }
+}
