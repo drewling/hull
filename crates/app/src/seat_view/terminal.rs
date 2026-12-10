@@ -349,10 +349,10 @@ impl SeatView {
 
     /// Ends the seat's session without moving focus, for a project that was archived or deleted.
     pub(crate) fn end_terminal(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(terminal) = self.terminal.take() else {
+        if self.terminal.take().is_none() {
             return false;
-        };
-        cx.emit(super::SeatViewEvent::TerminalClosed(terminal.session));
+        }
+        cx.emit(super::SeatViewEvent::TerminalClosed);
         cx.notify();
         true
     }
