@@ -47,6 +47,7 @@ mod mcp_servers_tool;
 mod messaging;
 mod portable_project_generation;
 mod project_file_tools;
+mod relative_paths;
 mod routine_cancellation;
 mod sender_frame_replay;
 mod skill_mentions;

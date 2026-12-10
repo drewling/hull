@@ -363,7 +363,7 @@ pub(crate) fn project_file_read_schema() -> hull_core::ToolSchema {
             "type": "object",
             "description": "Read UTF-8 project text. Path-only returns the full read for small files and the first bounded page for oversized files. Continue a page by passing its next_offset and version, with max_bytes<=65536. Offsets are bytes at UTF-8 boundaries; page ends round down to a boundary. Paged responses include exact coverage and a full observed-content hash, not an atomic snapshot. A page may authorize one exact edit wholly inside that page in a later tool round of the same run by passing its version and byte offset to project.edit; replace_all is not supported for page-based edits.",
             "properties": {
-                "path": {"type": "string", "description": "Path relative to the project root unless absolute. Parent components and symlinks are followed."},
+                "path": {"type": "string", "description": "Path relative to your working folder unless absolute. Parent components and symlinks are followed."},
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
                 "offset": {"type": "integer", "description": "Nonnegative byte offset at a UTF-8 boundary."},
                 "max_bytes": {"type": "integer", "description": "Page byte budget from 4 through 65536, inclusive."},
@@ -380,9 +380,9 @@ pub(crate) fn project_file_write_schema() -> hull_core::ToolSchema {
         "project.write_file",
         serde_json::json!({
             "type": "object",
-            "description": "Write a UTF-8 file atomically. Paths are relative to the project root unless absolute; parent components and symlinks are followed.",
+            "description": "Write a UTF-8 file atomically. Paths are relative to your working folder unless absolute; parent components and symlinks are followed.",
             "properties": {
-                "path": {"type": "string", "description": "File path relative to the project root unless absolute."},
+                "path": {"type": "string", "description": "File path relative to your working folder unless absolute."},
                 "content": {"type": "string"},
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
                 "expected_hash": {"type": ["string", "null"]}
@@ -398,9 +398,9 @@ pub(crate) fn project_edit_schema() -> hull_core::ToolSchema {
         "project.edit",
         serde_json::json!({
             "type": "object",
-            "description": "Edit a file read earlier in the same run. Paths are relative to the project root unless absolute; parent components and symlinks are followed. For a paged read, also pass that page's version and the absolute byte offset of old_string; the match must fit wholly within the page and replace_all must be false. Without offset and version, the read must be a complete file read.",
+            "description": "Edit a file read earlier in the same run. Paths are relative to your working folder unless absolute; parent components and symlinks are followed. For a paged read, also pass that page's version and the absolute byte offset of old_string; the match must fit wholly within the page and replace_all must be false. Without offset and version, the read must be a complete file read.",
             "properties": {
-                "path": {"type": "string", "description": "File path relative to the project root unless absolute."},
+                "path": {"type": "string", "description": "File path relative to your working folder unless absolute."},
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
                 "old_string": {"type": "string"},
                 "new_string": {"type": "string"},
@@ -419,7 +419,7 @@ pub(crate) fn project_claim_file_schema() -> hull_core::ToolSchema {
         "project.claim_file",
         serde_json::json!({
             "type": "object",
-            "description": "Mark a file as being edited by you before you prepare a change, so other seats see who is editing it and cannot edit it through project file tools. Other seats can still read it. The claim clears when your edit is saved, when you release it, or when your run ends. Paths are relative to the project root unless absolute.",
+            "description": "Mark a file as being edited by you before you prepare a change, so other seats see who is editing it and cannot edit it through project file tools. Other seats can still read it. The claim clears when your edit is saved, when you release it, or when your run ends. Paths are relative to your working folder unless absolute.",
             "properties": {
                 "path": {"type": "string"},
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
@@ -436,11 +436,11 @@ pub(crate) fn project_grep_schema() -> hull_core::ToolSchema {
         "project.grep",
         serde_json::json!({
             "type": "object",
-            "description": "Search files relative to the project root by default; absolute paths, parent components, and symlinks are followed. If a scan is incomplete, narrow the path or pattern and retry.",
+            "description": "Search files relative to your working folder by default; absolute paths, parent components, and symlinks are followed. If a scan is incomplete, narrow the path or pattern and retry.",
             "properties": {
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
                 "pattern": {"type": "string"},
-                "path": {"type": "string", "description": "Directory or file to search, relative to the project root unless absolute."},
+                "path": {"type": "string", "description": "Directory or file to search, relative to your working folder unless absolute."},
                 "glob": {"type": "string"},
                 "case_insensitive": {"type": "boolean"},
                 "context": {"type": "integer"},
@@ -458,11 +458,11 @@ pub(crate) fn project_glob_schema() -> hull_core::ToolSchema {
         "project.glob",
         serde_json::json!({
             "type": "object",
-            "description": "Match paths relative to the project root by default; absolute paths, parent components, and symlinks are followed. If a scan is incomplete, narrow the path or pattern and retry.",
+            "description": "Match paths relative to your working folder by default; absolute paths, parent components, and symlinks are followed. If a scan is incomplete, narrow the path or pattern and retry.",
             "properties": {
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
                 "pattern": {"type": "string"},
-                "path": {"type": "string", "description": "Directory or file to search, relative to the project root unless absolute."},
+                "path": {"type": "string", "description": "Directory or file to search, relative to your working folder unless absolute."},
                 "head_limit": {"type": "integer", "description": "Maximum results to return. Increase this value when the response reports omitted results."}
             },
             "required": ["pattern"],
@@ -476,7 +476,7 @@ pub(crate) fn project_apply_patch_schema() -> hull_core::ToolSchema {
         "project.apply_patch",
         serde_json::json!({
             "type": "object",
-            "description": "Apply a V4A file patch. Operation paths are relative to the project root unless absolute; parent components and symlinks are followed. Read existing targets before patching them.",
+            "description": "Apply a V4A file patch. Operation paths are relative to your working folder unless absolute; parent components and symlinks are followed. Read existing targets before patching them.",
             "properties": {"project_id": {"type": "string", "description": "Target project ID; omit to use the current project."}, "patch": {"type": "string"}},
             "required": ["patch"],
             "additionalProperties": false

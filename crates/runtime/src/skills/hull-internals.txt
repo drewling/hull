@@ -17,7 +17,7 @@ Use this when the user asks why Hull behaved a certain way, or before you rely o
 - search_chat_history matches past user and assistant text, including text cleared from your context, never tool calls or results. A project run searches its project's seats; Hull chat searches all. Each call scans 64 records and returns at most 50 matches: pass next_cursor as cursor to continue, even after an empty page.
 
 ## Folders and paths
-- The project root is the folder the project was opened from. File tools (project.read_file, write_file, edit, apply_patch, grep, glob) resolve relative paths against the root, never against your working directory; absolute paths work anywhere. project_id aims a project tool at another project.
+- The project root is the folder the project was opened from. File tools (project.read_file, write_file, edit, apply_patch, grep, glob) resolve relative paths against your working directory (the project root until you set one), the same folder shell runs in; absolute paths work anywhere. project_id aims a project tool at another project.
 - shell run and start use your working directory as cwd: project.set_working_directory picks an existing directory inside the project root (null returns to the root). A shell aimed at another project runs in that project's root. Hull chat's shell needs no project: without project_id it runs in the user's home folder.
 - AGENTS.md or CLAUDE.md files from the root down to your working directory are part of your prompt; AGENTS.md wins over CLAUDE.md in the same folder.
 - Hull does not create or manage git worktrees. A worktree is an ordinary folder: use absolute paths in file tools, and note set_working_directory accepts it only when it is inside the project root.
