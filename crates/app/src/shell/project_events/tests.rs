@@ -1331,6 +1331,8 @@ async fn tiled_team_keeps_the_selected_recipient_offscreen_and_each_seat_draft(
         composer_value(window, "Draft for the first seat"),
         "selecting a seat restores its draft"
     );
+    // The newly opened seat's header settles a frame later.
+    draw(window);
     let toggle = label_center(window, "Show one chat").unwrap();
     window.simulate_click(toggle, Modifiers::default());
     draw(window);
