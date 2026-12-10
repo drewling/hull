@@ -44,6 +44,7 @@ pub(crate) fn tab_bindings() -> [gpui::KeyBinding; 8] {
 pub(crate) const SHORTCUT_ROW_HEIGHT: f32 = 44.0;
 
 mod appearance;
+mod hooks;
 mod instructions;
 mod mcp;
 mod navigation;
@@ -116,6 +117,9 @@ pub(crate) struct SettingsView {
     skills: Option<gpui::Entity<skills::SkillsView>>,
     mcp: gpui::Entity<mcp::McpSettingsView>,
     selected_project: Option<hull_core::ProjectId>,
+    selected_project_name: Option<String>,
+    hooks: Option<Result<hull_runtime::ProjectHooks, String>>,
+    hooks_task: Option<gpui::Task<()>>,
     builtin_tools: Option<Vec<String>>,
     builtin_tools_failed: Option<std::rc::Rc<std::cell::Cell<bool>>>,
     builtin_tools_task: Option<gpui::Task<()>>,
@@ -206,6 +210,9 @@ impl SettingsView {
             })),
             mcp: cx.new(|cx| mcp::McpSettingsView::new(None, false, window, cx)),
             selected_project: None,
+            selected_project_name: None,
+            hooks: None,
+            hooks_task: None,
             builtin_tools: None,
             builtin_tools_failed: None,
             builtin_tools_task: None,
@@ -308,6 +315,7 @@ impl SettingsView {
             }
             (None, _) => self.learned = None,
         }
+        self.reload_hooks(cx);
         cx.notify();
     }
 
@@ -342,11 +350,14 @@ impl SettingsView {
 
     pub(crate) fn set_project_context(
         &mut self,
-        project: Option<hull_core::ProjectId>,
+        project: Option<(hull_core::ProjectId, String)>,
         cx: &mut Context<Self>,
     ) {
+        let (project, name) = project.unzip();
+        self.selected_project_name = name;
         if self.selected_project != project {
             self.selected_project = project;
+            self.hooks = None;
             if let Some(skills) = &self.skills {
                 skills.update(cx, |skills, cx| skills.set_project(project, cx));
             }
@@ -418,6 +429,7 @@ impl SettingsView {
                 |skills| skills.clone().into_any_element(),
             ),
             SettingsPage::Mcp => self.mcp.clone().into_any_element(),
+            SettingsPage::Hooks => self.render_hooks(cx),
             SettingsPage::Tools => self.render_tools(window, cx),
             SettingsPage::Shortcuts => self.render_shortcuts(window, cx),
             SettingsPage::Voice => div()
