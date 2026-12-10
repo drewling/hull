@@ -1409,10 +1409,10 @@ async fn widening_the_window_restores_the_chat_beside_the_file_viewer(
         view.update(cx, |view, cx| view.open_project_files(window, cx));
     });
     let draw = |window: &mut gpui::VisualTestContext, width: f32| {
+        // Resizing draws one frame, which measures the new pane. The layout must follow on the
+        // next scheduled frame, without another event.
         window.simulate_resize(size(px(width), px(800.)));
-        for _ in 0..4 {
-            window.update(|window, cx| window.draw(cx).clear(cx));
-        }
+        window.run_until_parked();
         window.debug_bounds("seat-chat-pane").map(|b| b.size.width)
     };
     let chat = draw(window, 1300.);

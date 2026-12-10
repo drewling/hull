@@ -363,7 +363,10 @@ impl Render for SeatView {
                             {
                                 view.file_panel_focus.focus(window, cx);
                             }
-                            cx.notify();
+                            // A notify during drawing schedules no frame, so lay out again on the
+                            // next one with the width just measured.
+                            let id = cx.entity_id();
+                            window.on_next_frame(move |_, cx| cx.notify(id));
                         }
                     });
                 })
