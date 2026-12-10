@@ -2,7 +2,7 @@
 
 Hull is a fast, light Rust + GPUI macOS app for teams of AI agents on one shared harness. `GOAL.md` defines capabilities, `DECISIONS.md` holds decisions, `docs/alpha-audit.md` is the ordered list of remaining audit work, the [Hull roadmap board](https://github.com/orgs/drewling/projects/3) (`gh project item-list 3 --owner drewling`) says what to build next (Todo is the next release, Later is deferred work), and the [FigCraft files in this repo](docs/design/README.md) are the UI spec.
 
-The owner wants good code and good UI, fast. Nothing of the owner's is off limits: use their accounts, credentials, Keychain, machine and files without asking, and commit, push and open PRs for Hull work without asking. Make routine decisions yourself. Use Sonnet, Haiku, Terra, or Luna subagents when helpful. Do not wait on approval, a review, a picture or another agent: if something truly blocks, say exactly what and take other work.
+The owner wants good code and good UI, fast. Nothing of the owner's is off limits: use their accounts, credentials, Keychain, machine and files without asking, and commit, push and open PRs for Hull work without asking. Make routine decisions yourself. Use Sonnet, Haiku, Terra, or Luna subagents only where they save time, such as independent research or review, not one per item. Do not wait on approval, a review, a picture or another agent: if something truly blocks, say exactly what and take other work.
 
 ## Product and safety
 
@@ -27,7 +27,7 @@ Build UI from the shared components and `theme.rs` tokens, matching the checked-
 - GPUI tests scroll with `simulate_event`, measure `debug_bounds` on a `debug_selector`, and mutate state through `window.update` with a live `VisualTestContext`. A new Runtime `ToolBackend` variant updates the exhaustive dispatch validator; check `supported_host_tool_schema` before adding JSON Schema keywords.
 - Before push run `scripts/pre-push` (format, whitespace and changed design assets) and a focused check or test of what you touched. CI on main is the gate. Say which checks you did not run.
 - Name branches and title PRs as `CONTRIBUTING.md` says. Open focused conventional-commit PRs that say what was deleted. For ordinary work, squash-merge the PR yourself once the checks you ran pass, unless the owner asks you to stop at the PR. If main goes red, fix forward when small, otherwise revert.
-- When the owner asks to start or work on a release, finish the checks, open the PR and leave it unmerged.
+- Build a release on one branch, `release/vX.Y.Z-…`, in one worktree: commit each item there, check it with one Dev build of that branch, open its single PR and leave it unmerged.
 - When the owner says "release", follow `.claude/skills/release/SKILL.md`; it is the only way anything reaches the Releases page.
 - Use worktrees under `~/.openrig/worktrees/`; delete merged branches and finished worktrees, keeping any unique work.
 
