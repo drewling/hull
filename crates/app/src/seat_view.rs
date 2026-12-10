@@ -10,7 +10,7 @@ mod file_tree;
 mod terminal;
 pub(crate) use file_tree::file_tree_bindings;
 pub(crate) use file_viewer::pdf_viewer_bindings;
-pub(crate) use terminal::terminal_bindings;
+pub(crate) use terminal::{TerminalExited, TerminalSession, terminal_bindings};
 mod file_viewer;
 pub(crate) use command_suggestions::command_footer_bindings;
 mod header;
@@ -123,6 +123,10 @@ pub(crate) enum SeatViewEvent {
     },
     /// Return to the chat whose handoff opened this one.
     Back,
+    /// The seat's Terminal opened; the app shell keeps the session while Hull runs.
+    TerminalOpened(gpui::Entity<TerminalSession>),
+    /// Close terminal ended this seat session.
+    TerminalClosed(gpui::Entity<TerminalSession>),
 }
 
 impl EventEmitter<SeatViewEvent> for SeatView {}
