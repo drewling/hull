@@ -12,6 +12,7 @@ use crate::components::{
     ActionSize, ActionVariant, action_button, loading_status, settings_section,
 };
 use crate::theme::{ActiveHullTheme as _, spacing};
+use crate::transcript::without_control_and_bidi;
 
 const DEFAULT_TIMEOUT_SECONDS: u64 = 60;
 
@@ -157,7 +158,7 @@ impl SettingsView {
             };
             let rows = chunk.iter().map(|(index, handler)| {
                 let mut meta = match &handler.matcher {
-                    Some(matcher) => format!("Matcher {matcher}"),
+                    Some(matcher) => format!("Matcher {}", without_control_and_bidi(matcher)),
                     None => "No matcher".to_owned(),
                 };
                 meta.push_str(" · ");
@@ -174,7 +175,7 @@ impl SettingsView {
                 });
                 with_open(
                     settings_row(
-                        handler.command.clone(),
+                        without_control_and_bidi(&handler.command),
                         div().child(div().child(meta)).children(skipped),
                         cx,
                     ),
