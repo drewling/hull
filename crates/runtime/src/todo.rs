@@ -103,11 +103,11 @@ struct TodoTool {
 pub(super) fn tool_registration() -> Result<ToolRegistration, RuntimeError> {
     let schema_value = json!({
         "type": "object",
-        "description": "Read or replace a seat's ordered work plan.",
+        "description": "Read or replace a seat's ordered work plan. replace needs expected_revision and the whole list of items, each with a UUID id.",
         "properties": {
             "action": {"type": "string", "enum": ["read", "replace"]},
             "seat_id": {"type": "string", "description": "Target seat UUID; omit to use your own plan."},
-            "expected_revision": {"type": ["integer", "null"]},
+            "expected_revision": {"type": ["integer", "null"], "description": "Required for replace: the revision from your last todo read or replace; 0 for a plan you have not saved yet."},
             "cursor": {
                 "type": ["object", "null"],
                 "properties": {
@@ -127,7 +127,7 @@ pub(super) fn tool_registration() -> Result<ToolRegistration, RuntimeError> {
                     "properties": {
                         "id": {
                             "type": "string",
-                            "description": "A UUID string. Preserve item IDs returned by todo read when replacing the plan."
+                            "description": "A UUID string: make a new one for a new item and keep the ID of an existing item."
                         },
                         "title": {"type": "string"},
                         "status": {
