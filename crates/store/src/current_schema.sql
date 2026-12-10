@@ -75,6 +75,7 @@ CREATE TABLE projects(
     archived_at TEXT,
     lead_state TEXT NOT NULL DEFAULT 'uninitialized' CHECK(lead_state IN ('uninitialized','designated')),
     lead_seat_id TEXT REFERENCES seats(id),
+    team_file_hash TEXT,
     CHECK((lead_state='designated' AND lead_seat_id IS NOT NULL) OR (lead_state='uninitialized' AND lead_seat_id IS NULL))
 );
 CREATE TABLE settings(
