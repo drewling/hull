@@ -269,6 +269,7 @@ impl SeatView {
                 if let Some(FileViewer {
                     path: live,
                     content: FileContent::Pdf(pages),
+                    ..
                 }) = &mut this.file_viewer
                     && *live == path
                     && Arc::ptr_eq(&pages.document, &document)

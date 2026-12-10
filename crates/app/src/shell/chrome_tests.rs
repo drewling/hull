@@ -1227,21 +1227,20 @@ async fn switching_seats_keeps_a_queued_message_that_can_be_taken_back(
         })
         .await;
     // A message sent while the first is still being handed over would be ignored.
-    window
-        .real_condition_for(
-            &shell,
-            SHELL_WAIT,
-            "the first message is handed over",
-            |_, _| {
-                window.update(|window, cx| {
-                    window.draw(cx).clear(cx);
-                    !gpui_kit::base::test_support::snapshots(window)
-                        .iter()
-                        .any(|item| item.value() == Some("first message"))
-                })
-            },
-        )
-        .await;
+    let deadline = std::time::Instant::now() + SHELL_WAIT;
+    while window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .any(|item| item.value() == Some("first message"))
+    }) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "timed out waiting for the first message to be handed over"
+        );
+        window.run_until_parked();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
     send("use the wrong database", window);
     window
         .real_condition_for(&shell, SHELL_WAIT, "the message waits", |_, _| {

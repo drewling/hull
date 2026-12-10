@@ -498,9 +498,11 @@ async fn pdf_link_pages_beside_the_conversation(cx: &mut gpui::TestAppContext) {
         view.file_viewer.as_ref().is_some_and(|viewer| {
             matches!(&viewer.content, FileContent::Pdf(pages)
                 if pages.page == page
-                    && pages.count == 3
-                    && pages.image.size(0).width.0 == 200 * (i32::try_from(page).unwrap() + 1)
-                    && pages.image.size(0).height.0 == 600)
+                    && pages.document.page_count() == 3
+                    && pages.image.as_ref().is_some_and(|image| {
+                        image.size(0).width.0 == 200 * (i32::try_from(page).unwrap() + 1)
+                            && image.size(0).height.0 == 600
+                    }))
         })
     };
     window
