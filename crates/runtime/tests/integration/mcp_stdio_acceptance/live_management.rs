@@ -237,3 +237,38 @@ async fn startup_with_saved_servers_that_never_answer_waits_once_and_marks_them_
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
+
+#[tokio::test]
+async fn a_passing_test_brings_a_failed_server_live() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let root = tempfile::tempdir().unwrap();
+    let script = root.path().join("server.sh");
+    fs::write(
+        root.path().join("mcp.json"),
+        serde_json::json!({"mcpServers": {"late": {
+            "command": script, "cwd": root.path(),
+            "env": {"MCP_CALL_LOG": root.path().join("calls")},
+        }}})
+        .to_string(),
+    )
+    .unwrap();
+    let runtime = open_project_free_host_runtime(root.path(), shell_environment(root.path()).await)
+        .await
+        .unwrap()
+        .runtime;
+    let rows = runtime.host_mcp_servers().await.unwrap();
+    assert_eq!(rows[0].status, HostMcpRecordedStatus::Skipped);
+    fs::write(
+        &script,
+        format!("#!/bin/sh\nexec python3 '{}' stdio\n", fixture().display()),
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(matches!(
+        runtime.test_host_mcp_server("late".into()).await.unwrap(),
+        hull_runtime::HostMcpTestResult::Connected(_)
+    ));
+    let rows = runtime.host_mcp_servers().await.unwrap();
+    assert_eq!(rows[0].status, HostMcpRecordedStatus::ToolsListed);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
