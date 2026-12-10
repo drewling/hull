@@ -2299,9 +2299,11 @@ async fn find_pages_a_loaded_run_until_it_reaches_a_saved_match(
                 cx.emit(gpui_component::input::InputEvent::Change);
             });
             assert!(view.find.as_ref().unwrap().results.matches.is_empty());
-            // This is the saved-search result for the current run. Its first page is already
-            // visible, but the matching reply is on a later page.
-            view.find.as_mut().unwrap().older.runs.push_back(run);
+        });
+    });
+    // The change subscription resets the saved-search cursor after this update.
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
             view.move_find_match(false, cx);
         });
     });
