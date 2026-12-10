@@ -191,7 +191,7 @@ impl AppShell {
         if self.project_command_task.is_some() {
             self.push_import_toast(
                 crate::toast_stack::Notice::default(),
-                "A project change is still in progress. Try opening this folder again when it finishes.",
+                "A project change is still running. Try again shortly.",
                 cx,
             );
             return;
@@ -237,14 +237,21 @@ impl AppShell {
                                     }
                                 })
                             },
-                            Some(selection), None, cx,
+                            Some(selection),
+                            None,
+                            cx,
                         );
                     }
                     PortableProjectFolderOutcome::Imported(import) => {
-                        shell.switch_project(import.project, import.name.clone(), preserve_hull, cx);
+                        shell.switch_project(
+                            import.project,
+                            import.name.clone(),
+                            preserve_hull,
+                            cx,
+                        );
                         shell.request_project_list(cx);
                         let message = if import.created {
-                            format!("{} and its team were imported.", import.name)
+                            format!("Imported {} and its team.", import.name)
                         } else {
                             format!("{} is already up to date.", import.name)
                         };
@@ -253,33 +260,28 @@ impl AppShell {
                     PortableProjectFolderOutcome::InvalidDefinition => {
                         shell.push_import_toast(
                             shell.choose_another_folder(cx),
-                            format!(
-                                "Could not import {folder_name}: its project definition or referenced files are invalid."
-                            ),
+                            format!("{folder_name} has an invalid project definition."),
                             cx,
                         );
                     }
                     PortableProjectFolderOutcome::Conflict => {
                         shell.push_import_toast(
                             shell.choose_another_folder(cx),
-                            format!(
-                                "Your local projects and seats are unchanged. {folder_name} conflicts with an existing project definition."
-                            ),
+                            format!("{folder_name} conflicts with an existing project."),
                             cx,
                         );
                     }
                     PortableProjectFolderOutcome::Unavailable => {
                         shell.push_import_toast(
                             shell.choose_another_folder(cx),
-                            format!(
-                                "Could not open {folder_name} right now. Your local projects and seats are unchanged."
-                            ),
+                            format!("Couldn’t open {folder_name}. Nothing changed."),
                             cx,
                         );
                     }
                 }
                 cx.notify();
-            }).ok();
+            })
+            .ok();
         });
         self.project_command_task = Some(task);
         cx.notify();
