@@ -70,7 +70,13 @@ fn cause_summary(cause: Option<&str>) -> String {
     let Some(cause) = cause else {
         return "the cause is unknown".into();
     };
-    let cause = crate::hooks::redact_sensitive_text(cause);
+    // URLs can carry credentials in userinfo or query values that the keyword pass misses.
+    let cause = cause
+        .split(' ')
+        .map(|word| if word.contains("://") { "[url]" } else { word })
+        .collect::<Vec<_>>()
+        .join(" ");
+    let cause = crate::hooks::redact_sensitive_text(&cause);
     let cause: String = cause
         .chars()
         .filter(|character| !character.is_control())
@@ -119,3 +125,6 @@ pub(super) async fn invoke_mcp_tool(
     };
     Ok((outcome, Vec::new()))
 }
+
+#[cfg(test)]
+mod tests;

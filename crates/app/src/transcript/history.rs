@@ -281,7 +281,7 @@ impl TranscriptView {
             }
             // The newer run's rows start where the older run's end.
             let boundary = self.row_end_for_run(older.metadata.run);
-            (boundary.abs_diff(top) <= NEARBY_ROWS).then(|| {
+            (boundary.abs_diff(top) < NEARBY_ROWS).then(|| {
                 if top < boundary {
                     older.descriptor_index - 1
                 } else {
