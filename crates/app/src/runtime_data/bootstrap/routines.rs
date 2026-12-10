@@ -118,6 +118,34 @@ impl RuntimeProjectData {
         }
     }
 
+    /// Skips the routine's next due time, requiring that it belongs to the selected project.
+    ///
+    /// # Errors
+    /// Returns an error if the selection is stale, the routine is outside the project, Runtime is
+    /// stopped, or the next due time has already changed.
+    pub async fn skip_next_routine_run(
+        &self,
+        selection: ProjectSelection,
+        expected_due: hull_core::NextDue,
+    ) -> Result<(), ProjectCommandError> {
+        if selection.project() == self.project {
+            let runtime = self.runtime.clone();
+            let project = self.project;
+            self.executor
+                .spawn(async move {
+                    runtime
+                        .skip_next_routine_run(project, expected_due)
+                        .await
+                        .map_err(ProjectCommandError::Runtime)
+                })
+                .await
+                .map_err(|_| ProjectCommandError::ExecutorStopped)
+                .and_then(|result| result)
+        } else {
+            Err(invalid_routine_project())
+        }
+    }
+
     /// Queues one explicit Run now command without changing the routine's recurring enabled state.
     ///
     /// # Errors

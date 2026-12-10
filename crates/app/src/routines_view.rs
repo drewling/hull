@@ -354,6 +354,7 @@ enum PendingCommand {
     Pause(SetRoutinePausedInput),
     Delete(DeleteRoutineInput),
     RunNow(Occurrence),
+    SkipNext(hull_core::NextDue),
     Create(CreateRoutineInput),
     Edit(EditRoutineInput),
 }

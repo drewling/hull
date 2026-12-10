@@ -966,3 +966,112 @@ fn declared_result_pages_require_matching_bindings_and_preserve_exact_text() {
         super::DeclaredResultValue::Text(long_text)
     );
 }
+
+#[gpui::test]
+async fn skip_next_run_shows_the_following_time(test_cx: &mut gpui::TestAppContext) {
+    use gpui::AppContext as _;
+    use hull_core::{
+        CreateRoutineInput, MissedRunPolicy, PinnedRoutineWork, ProjectId, RoutineDefinition,
+        RoutineId, RoutineRevision, Scope, SeatId, ValidatedZone,
+    };
+    use std::{cell::RefCell, collections::HashMap, rc::Rc};
+
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+    let root = tempfile::tempdir().expect("test directory");
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("executor");
+    let runtime = executor
+        .block_on(hull_runtime::Runtime::open_local(root.path()))
+        .expect("runtime");
+    executor
+        .block_on(runtime.create_project(project, "Scratch".into(), root.path().to_owned()))
+        .expect("project");
+    executor
+        .block_on(runtime.create_seat(project, seat, "Worker".into(), "worker".into()))
+        .expect("seat");
+    executor
+        .block_on(runtime.create_routine(CreateRoutineInput {
+            scheduled_at: Timestamp::now(),
+            definition: RoutineDefinition {
+                id: RoutineId::new(),
+                revision: RoutineRevision::FIRST,
+                scope: Scope::new(project, None, None).expect("scope"),
+                target: seat,
+                work: PinnedRoutineWork {
+                    outcome: "Daily report".into(),
+                    done_condition: "Done".into(),
+                    instruction: "Write the report".into(),
+                },
+                recurrence: Recurrence::Daily {
+                    at_local: jiff::civil::time(9, 0, 0, 0),
+                    zone: ValidatedZone::parse("Etc/UTC").expect("zone"),
+                },
+                enabled: true,
+                missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
+                paused_ranges: Vec::new(),
+                next_due: None,
+            },
+        }))
+        .expect("created");
+    let data = crate::runtime_data::RuntimeProjectData::for_test(
+        runtime,
+        executor.handle().clone(),
+        project,
+        "Scratch",
+    );
+    let slot = Rc::new(RefCell::new(None));
+    let capture = slot.clone();
+    let (_root, window) = test_cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| {
+            super::RoutinesView::new(
+                data,
+                HashMap::from([(seat, ("Worker".to_owned(), None))]),
+                window,
+                cx,
+            )
+        });
+        *capture.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    let view = slot.borrow().clone().expect("view");
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    wait_for_routine_rows(window, &view, 1, std::time::Duration::from_secs(5)).await;
+    let before = window.update(|_, cx| view.read(cx).state.rows[0].clone());
+    let skipped_at = before
+        .next_due
+        .as_ref()
+        .and_then(|due| due.resolved_at)
+        .expect("next time");
+
+    window.update(|_, cx| view.update(cx, |view, cx| view.skip_next(&before, cx)));
+    crate::notification_test_support::wait_for_view(
+        window,
+        &view,
+        std::time::Duration::from_secs(5),
+        move |view, _| {
+            !view.mutation_busy
+                && view.state.rows.first().is_some_and(|row| {
+                    row.next_due.as_ref().and_then(|due| due.resolved_at) != Some(skipped_at)
+                })
+        },
+    )
+    .await;
+    let after = window.update(|_, cx| view.read(cx).state.rows[0].clone());
+    assert_eq!(
+        after.next_due.and_then(|due| due.resolved_at),
+        Timestamp::from_utc(
+            skipped_at
+                .as_utc()
+                .checked_add(jiff::SignedDuration::from_hours(24))
+                .expect("next day")
+        ),
+        "the row shows the time after the skipped one"
+    );
+    assert!(window.update(|_, cx| view.read(cx).mutation_error.is_none()));
+}
