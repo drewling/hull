@@ -205,6 +205,7 @@ impl Provider for ChatCompletionsAdapter {
                 tool_names,
                 tools: BTreeMap::new(),
                 usage: TokenUsage::default(),
+                max_output_tokens: request.max_output_tokens(),
                 finish_reason: None,
                 done: false,
             };
@@ -377,6 +378,7 @@ struct StreamState {
     tool_names: WireToolNames,
     tools: BTreeMap<u32, ActiveTool>,
     usage: TokenUsage,
+    max_output_tokens: Option<u32>,
     finish_reason: Option<String>,
     done: bool,
 }
@@ -540,7 +542,7 @@ impl StreamState {
         self.pending.push_back(Ok(ProviderEvent::Usage(self.usage)));
         self.pending.push_back(match reason.as_str() {
             "length" => Err(ProviderError::MaxTokens {
-                max_output_tokens: u32::try_from(self.usage.output).unwrap_or(u32::MAX),
+                max_output_tokens: self.max_output_tokens.unwrap_or_default(),
             }),
             "content_filter" => Ok(ProviderEvent::Incomplete),
             _ => Ok(ProviderEvent::Completed),

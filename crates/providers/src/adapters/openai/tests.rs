@@ -628,7 +628,7 @@ async fn output_limit_incomplete_response_is_a_max_tokens_error() {
     server.join().expect("fixture joins");
 
     assert!(
-        matches!(events.as_slice(), [Ok(ProviderEvent::ToolCallStarted { .. }), Ok(ProviderEvent::Usage(usage)), Err(ProviderError::MaxTokens { max_output_tokens: 3 })] if usage.input == 5 && usage.output == 3)
+        matches!(events.as_slice(), [Ok(ProviderEvent::ToolCallStarted { .. }), Ok(ProviderEvent::Usage(usage)), Err(ProviderError::MaxTokens { max_output_tokens: 0 })] if usage.input == 5 && usage.output == 3)
     );
 }
 

@@ -231,8 +231,11 @@ impl OpenAiStreamState {
                         self.pending.push_back(
                             if reason.and_then(Value::as_str) == Some("max_output_tokens") {
                                 Err(ProviderError::MaxTokens {
-                                    max_output_tokens: u32::try_from(self.usage.output)
-                                        .unwrap_or(u32::MAX),
+                                    max_output_tokens: event
+                                        .pointer("/response/max_output_tokens")
+                                        .and_then(Value::as_u64)
+                                        .and_then(|limit| u32::try_from(limit).ok())
+                                        .unwrap_or_default(),
                                 })
                             } else {
                                 Ok(ProviderEvent::Incomplete)
