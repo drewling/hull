@@ -594,6 +594,9 @@ impl AppShell {
                 .selected_index
                 .and_then(|index| self.snapshot.seats.get(index))
                 .map(|seat| seat.seat);
+            if let Ok(snapshot) = &outcome.result {
+                self.drop_deleted_seat_terminals(snapshot);
+            }
             self.snapshot = if let Ok(snapshot) = outcome.result {
                 SeatRoster::from_runtime(
                     self.runtime_data

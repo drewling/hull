@@ -124,8 +124,8 @@ pub(crate) enum SeatViewEvent {
     Back,
     /// The seat's Terminal opened; the app shell keeps the session while Hull runs.
     TerminalOpened(gpui::Entity<TerminalSession>),
-    /// Close terminal ended the seat's session.
-    TerminalClosed,
+    /// Close terminal ended this seat session.
+    TerminalClosed(gpui::Entity<TerminalSession>),
 }
 
 impl EventEmitter<SeatViewEvent> for SeatView {}

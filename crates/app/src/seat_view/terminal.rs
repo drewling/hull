@@ -311,8 +311,8 @@ impl SeatView {
 
     /// Ends the seat's session: the app shell drops its handle on `TerminalClosed`.
     pub(super) fn close_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.terminal.take().is_some() {
-            cx.emit(super::SeatViewEvent::TerminalClosed);
+        if let Some(terminal) = self.terminal.take() {
+            cx.emit(super::SeatViewEvent::TerminalClosed(terminal.session));
             self.editor.read(cx).focus_handle(cx).focus(window, cx);
             cx.notify();
         }

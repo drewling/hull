@@ -328,6 +328,9 @@ impl AppShell {
                             .selected_index
                             .and_then(|index| shell.snapshot.seats.get(index))
                             .map(|seat| seat.seat);
+                        if let Some(snapshot) = &seat_snapshot {
+                            shell.drop_deleted_seat_terminals(snapshot);
+                        }
                         shell.snapshot = seat_snapshot.map_or_else(
                             || SeatRoster::load_error(project_name.clone()),
                             |snapshot| SeatRoster::from_runtime(project_name.clone(), snapshot),
@@ -639,7 +642,11 @@ impl AppShell {
         if let Some(home) = self.project_home.as_mut() {
             home.apply_seat_snapshot(snapshot);
         }
-        // A deleted seat's Terminal has nobody left to show it.
+        self.drop_deleted_seat_terminals(snapshot);
+    }
+
+    /// A deleted seat's Terminal has nobody left to show it.
+    pub(super) fn drop_deleted_seat_terminals(&mut self, snapshot: &hull_core::SeatViewSnapshot) {
         if snapshot.availability.is_ok() {
             self.seat_terminals.retain(|target, _| {
                 target.project != Some(snapshot.project)
