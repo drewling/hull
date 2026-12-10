@@ -69,6 +69,7 @@ pub(crate) struct TranscriptView {
     /// only through `edit_rows`, which keeps `tool_pairs` in step.
     rows: Rc<Vec<TranscriptRow>>,
     tool_pairs: Rc<TranscriptToolPairs>,
+    navigation_turns: Vec<navigator::Turn>,
     tool_groups: Rc<presentation::ToolGroups>,
     next_older_run_index: usize,
     history_load_state: TranscriptHistoryLoadState,
@@ -537,6 +538,7 @@ impl TranscriptView {
             loaded_runs: Vec::new(),
             rows: Rc::default(),
             tool_pairs: Rc::default(),
+            navigation_turns: Vec::new(),
             tool_groups: Rc::default(),
             next_older_run_index: 0,
             history_load_state: TranscriptHistoryLoadState::NotLoaded,
@@ -1080,6 +1082,7 @@ impl TranscriptView {
     /// Copies the rows only if a frame still holds them, then re-pairs tool calls with results.
     fn edit_rows<R>(&mut self, edit: impl FnOnce(&mut Vec<TranscriptRow>) -> R) -> R {
         let edited = edit(Rc::make_mut(&mut self.rows));
+        self.navigation_turns = navigator::turns(&self.rows);
         self.tool_pairs = Rc::new(transcript_tool_pairs(&self.rows));
         self.tool_groups = Rc::new(presentation::ToolGroups::new(&self.rows, &self.tool_pairs));
         edited
