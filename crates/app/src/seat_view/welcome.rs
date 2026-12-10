@@ -310,9 +310,6 @@ impl Render for SeatView {
         let welcome = transcript.is_empty_hull_chat() && !transcript.is_find_open();
         let initial_history_pending = transcript.is_initial_hull_history_pending();
         self.sync_composer(welcome, window, cx);
-        let viewer_open = self.file_viewer.is_some();
-        let narrow = self.viewer_replaces_chat();
-        let chat_visible = !narrow || !viewer_open;
         let chat = div()
             .key_context("SeatChat")
             .debug_selector(|| "seat-chat-pane".into())
@@ -351,124 +348,49 @@ impl Render for SeatView {
                     .children(self.render_queued_messages(cx))
                     .child(self.render_composer_area(initial_history_pending, window, cx))
             });
-        let entity = cx.entity();
-        let panes =
-            self.track_file_resize(div().relative().w_full().flex_1().min_h_0().flex(), cx)
-                .on_prepaint(move |bounds, window, cx| {
-                    let width = f32::from(bounds.size.width);
-                    entity.update(cx, |view, cx| {
-                        if view.pane_width.replace(width) != width {
-                            // The viewer now replaces the chat: keep focus out of the hidden pane.
-                            if view.file_viewer.is_some()
-                                && view.viewer_replaces_chat()
-                                && (view.file_viewer_resize_focus.is_focused(window)
-                                    || view.editor.read(cx).focus_handle(cx).is_focused(window))
-                            {
-                                view.file_panel_focus.focus(window, cx);
-                            }
-                            // A notify during drawing schedules no frame, so lay out again on the
-                            // next one with the width just measured.
-                            let id = cx.entity_id();
-                            window.on_next_frame(move |_, cx| cx.notify(id));
-                        }
-                    });
-                })
-                .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                    if this.file_viewer.is_some()
-                        && event.keystroke.key.eq_ignore_ascii_case("escape")
-                        && event.keystroke.modifiers == gpui::Modifiers::default()
-                    {
-                        this.close_file_viewer(window, cx);
-                        cx.stop_propagation();
-                        return;
-                    }
-                    if this.file_viewer.is_some() && this.viewer_replaces_chat() {
-                        return;
-                    }
-                    if cx
-                        .try_global::<crate::keymap::KeymapState>()
-                        .is_some_and(|state| {
-                            crate::keymap::matches_state(
-                                event,
-                                crate::keymap::ActionId::FindInChat,
-                                state,
-                            )
-                        })
-                    {
-                        window.dispatch_action(Box::new(crate::keymap::FindInChat), cx);
-                        cx.stop_propagation();
-                        return;
-                    }
-                    if event.keystroke.key.eq_ignore_ascii_case("escape")
-                        && event.keystroke.modifiers == gpui::Modifiers::default()
-                        && this
-                            .transcript
-                            .update(cx, |transcript, cx| transcript.close_find(window, cx))
-                    {
-                        cx.stop_propagation();
-                        return;
-                    }
-                    if event.keystroke.key.eq_ignore_ascii_case("escape")
-                        && !event.is_held
-                        && event.keystroke.modifiers == gpui::Modifiers::default()
-                        && let Some(run) = this.active_run()
-                    {
-                        let target = this.target;
-                        this.stop_run(target, run, cx);
-                        cx.stop_propagation();
-                    }
-                }))
-                .when(chat_visible, |view| view.child(chat))
-                .when(narrow && viewer_open, |view| {
-                    view.child(self.render_file_viewer(true, window, cx))
-                })
-                .when(!narrow, |view| {
-                    let progress = crate::interaction_motion::panel_progress(
-                        "file-viewer-split",
-                        viewer_open,
-                        window,
-                        cx,
-                    );
-                    let divider = super::file_resize::FileDivider::Viewer;
-                    let width = self.file_panel_width(divider, window);
-                    view.when(viewer_open || progress > 0., |view| {
-                        view.child(
-                            div()
-                                .w(px(width * progress))
-                                .min_w_0()
-                                .h_full()
-                                .flex_none()
-                                .flex()
-                                .justify_end()
-                                .overflow_hidden()
-                                .when(viewer_open, |clip| {
-                                    clip.child(self.render_file_viewer(false, window, cx))
-                                }),
+        let panes = self
+            .file_preview
+            .update(cx, |preview, cx| {
+                preview.render_split(chat.into_any_element(), window, cx)
+            })
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                let preview = this.file_preview.read(cx);
+                if preview.is_open() && preview.viewer_replaces_host() {
+                    return;
+                }
+                if cx
+                    .try_global::<crate::keymap::KeymapState>()
+                    .is_some_and(|state| {
+                        crate::keymap::matches_state(
+                            event,
+                            crate::keymap::ActionId::FindInChat,
+                            state,
                         )
-                        .when(viewer_open, |view| {
-                            view.child(
-                                div()
-                                    .absolute()
-                                    .right_0()
-                                    .top_0()
-                                    .w(px(width * progress
-                                        + crate::theme::FILE_DIVIDER_HIT_WIDTH / 2.))
-                                    .h_full()
-                                    .overflow_hidden()
-                                    .child(
-                                        div()
-                                            .absolute()
-                                            .right(px(
-                                                width - crate::theme::FILE_DIVIDER_HIT_WIDTH / 2.
-                                            ))
-                                            .top_0()
-                                            .h_full()
-                                            .child(self.file_resize_handle(divider, window, cx)),
-                                    ),
-                            )
-                        })
                     })
-                });
+                {
+                    window.dispatch_action(Box::new(crate::keymap::FindInChat), cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                if event.keystroke.key.eq_ignore_ascii_case("escape")
+                    && event.keystroke.modifiers == gpui::Modifiers::default()
+                    && this
+                        .transcript
+                        .update(cx, |transcript, cx| transcript.close_find(window, cx))
+                {
+                    cx.stop_propagation();
+                    return;
+                }
+                if event.keystroke.key.eq_ignore_ascii_case("escape")
+                    && !event.is_held
+                    && event.keystroke.modifiers == gpui::Modifiers::default()
+                    && let Some(run) = this.active_run()
+                {
+                    let target = this.target;
+                    this.stop_run(target, run, cx);
+                    cx.stop_propagation();
+                }
+            }));
         div()
             .size_full()
             .flex()

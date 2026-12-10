@@ -4,13 +4,12 @@ use gpui::{
     Context, FocusHandle, InteractiveElement, IntoElement, KeyBinding, Pixels, Render, Styled,
     Window, div, prelude::*, px,
 };
-use gpui_component::resizable::ResizeHandle;
+use gpui_component::{ElementExt as _, resizable::ResizeHandle};
 use gpui_kit::base::ResizeHandleState;
 
 use gpui_kit::TestSupportExt;
 
-use super::SeatView;
-use crate::components::CHAT_PANE_MIN_WIDTH;
+use super::FilePreview;
 use crate::theme::{FILE_DIVIDER_HIT_WIDTH, spacing};
 
 pub(super) const FILE_VIEWER_MIN_WIDTH: f32 = 240.0;
@@ -48,7 +47,7 @@ impl Render for FileResize {
 /// Terminal and the team tiles. It rests as a hairline; hovered it shows the accent line and
 /// grip, and held or dragged the tinted grab band as well. `handle` adds the caller's drag and
 /// pointer behavior.
-pub(super) fn resize_divider<T: Clone + Render + 'static, F>(
+pub(crate) fn resize_divider<T: Clone + Render + 'static, F>(
     id: &'static str,
     label: &'static str,
     axis: gpui::Axis,
@@ -154,7 +153,97 @@ where
         .child(line)
 }
 
-impl SeatView {
+impl FilePreview {
+    /// Lays out the host's content with the panel beside it. A pane too narrow for both shows
+    /// the open panel alone. Escape closes the panel before the host sees it.
+    pub(crate) fn render_split(
+        &self,
+        host: gpui::AnyElement,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let viewer_open = self.file_viewer.is_some();
+        let narrow = self.viewer_replaces_host();
+        let entity = cx.entity();
+        self.track_file_resize(div().relative().w_full().flex_1().min_h_0().flex(), cx)
+            .on_prepaint(move |bounds, window, cx| {
+                let width = f32::from(bounds.size.width);
+                entity.update(cx, |view, cx| {
+                    if view.pane_width.replace(width) != width {
+                        // The viewer now replaces the host: keep focus out of the hidden pane.
+                        if view.file_viewer.is_some()
+                            && view.viewer_replaces_host()
+                            && (view.file_viewer_resize_focus.is_focused(window)
+                                || view.host_focus.contains_focused(window, cx))
+                        {
+                            view.file_panel_focus.focus(window, cx);
+                        }
+                        // A notify during drawing schedules no frame, so lay out again on the
+                        // next one with the width just measured.
+                        let id = cx.entity_id();
+                        window.on_next_frame(move |_, cx| cx.notify(id));
+                    }
+                });
+            })
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                if this.file_viewer.is_some()
+                    && event.keystroke.key.eq_ignore_ascii_case("escape")
+                    && event.keystroke.modifiers == gpui::Modifiers::default()
+                {
+                    this.close_file_viewer(window, cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .when(!narrow || !viewer_open, |view| view.child(host))
+            .when(narrow && viewer_open, |view| {
+                view.child(self.render_file_viewer(true, window, cx))
+            })
+            .when(!narrow, |view| {
+                let progress = crate::interaction_motion::panel_progress(
+                    "file-viewer-split",
+                    viewer_open,
+                    window,
+                    cx,
+                );
+                let divider = FileDivider::Viewer;
+                let width = self.file_panel_width(divider, window);
+                view.when(viewer_open || progress > 0., |view| {
+                    view.child(
+                        div()
+                            .w(px(width * progress))
+                            .min_w_0()
+                            .h_full()
+                            .flex_none()
+                            .flex()
+                            .justify_end()
+                            .overflow_hidden()
+                            .when(viewer_open, |clip| {
+                                clip.child(self.render_file_viewer(false, window, cx))
+                            }),
+                    )
+                    .when(viewer_open, |view| {
+                        view.child(
+                            div()
+                                .absolute()
+                                .right_0()
+                                .top_0()
+                                .w(px(width * progress + FILE_DIVIDER_HIT_WIDTH / 2.))
+                                .h_full()
+                                .overflow_hidden()
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .right(px(width - FILE_DIVIDER_HIT_WIDTH / 2.))
+                                        .top_0()
+                                        .h_full()
+                                        .child(self.file_resize_handle(divider, window, cx)),
+                                ),
+                        )
+                    })
+                })
+            })
+    }
+
     pub(super) fn file_resize_handle(
         &self,
         divider: FileDivider,
@@ -229,7 +318,7 @@ impl SeatView {
         }))
     }
 
-    pub(super) fn track_file_resize(&self, panel: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
+    fn track_file_resize(&self, panel: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
         panel.on_drag_move(cx.listener(
             |view, event: &gpui::DragMoveEvent<FileResize>, window, cx| {
                 let drag = event.drag(cx);
@@ -249,7 +338,7 @@ impl SeatView {
         }
         owner.is_some_and(|owner| match divider {
             FileDivider::Viewer => {
-                !self.viewer_replaces_chat() && Rc::ptr_eq(owner, &self.file_viewer_resize_owner)
+                !self.viewer_replaces_host() && Rc::ptr_eq(owner, &self.file_viewer_resize_owner)
             }
             FileDivider::Tree => self
                 .file_tree
@@ -258,11 +347,11 @@ impl SeatView {
         })
     }
 
-    /// Whether the seat pane is too narrow for the chat and the viewer side by side.
+    /// Whether the pane is too narrow for the host's content and the viewer side by side.
     /// Unmeasured (first frame) counts as wide.
-    pub(super) fn viewer_replaces_chat(&self) -> bool {
+    pub(crate) fn viewer_replaces_host(&self) -> bool {
         let pane = self.pane_width.get();
-        pane > 0. && pane < CHAT_PANE_MIN_WIDTH + FILE_VIEWER_MIN_WIDTH
+        pane > 0. && pane < self.host_min_width + FILE_VIEWER_MIN_WIDTH
     }
 
     pub(super) fn file_panel_width(&self, divider: FileDivider, window: &Window) -> f32 {
@@ -278,11 +367,11 @@ impl SeatView {
         let (minimum, maximum) = match divider {
             FileDivider::Viewer => (
                 FILE_VIEWER_MIN_WIDTH,
-                // The chat pane never gives way to the viewer; narrower panes show the viewer alone.
-                (pane * 0.75).min(pane - CHAT_PANE_MIN_WIDTH),
+                // The host never gives way to the viewer; narrower panes show the viewer alone.
+                (pane * 0.75).min(pane - self.host_min_width),
             ),
             FileDivider::Tree => {
-                let maximum = if self.viewer_replaces_chat() {
+                let maximum = if self.viewer_replaces_host() {
                     // The narrow viewer replaces chat. Leave space for its reading pane.
                     (pane * 0.75).min(pane - FILE_VIEWER_MIN_WIDTH - FILE_DIVIDER_HIT_WIDTH)
                 } else {

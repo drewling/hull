@@ -27,7 +27,7 @@ use gpui_kit::{TestSupportExt as _, assets::IconName};
 use tokio::sync::mpsc;
 
 use super::SeatView;
-use super::file_resize::resize_divider;
+use super::file_preview::resize_divider;
 use crate::theme::{
     ActiveHullTheme as _, BODY_SIZE, FILE_DIVIDER_HIT_WIDTH, INLINE_ICON_SIZE, META_SIZE,
     TERMINAL_CARET_HEIGHT, TERMINAL_DIM_OPACITY, TERMINAL_HEADER_HEIGHT, TERMINAL_LINE_HEIGHT,
