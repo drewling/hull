@@ -176,7 +176,7 @@ fn controlled_shell() -> std::io::Result<(tempfile::TempDir, std::path::PathBuf)
     let shell = directory.path().join("login-shell");
     std::fs::write(
         &shell,
-        b"#!/bin/sh\n[ \"$1\" = -l ] && [ \"$2\" = -c ] || exit 9\nexec /bin/sh -c \"$3\"\n",
+        b"#!/bin/sh\n[ \"$1\" = -l ] && [ \"$2\" = -i ] && [ \"$3\" = -c ] || exit 9\nshift\nexec /bin/sh -c \"$3\"\n",
     )?;
     std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o700))?;
     Ok((directory, shell))
