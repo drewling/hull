@@ -11,10 +11,7 @@ use gpui::{
 use gpui_component::Icon;
 use gpui_kit::assets::IconName;
 
-use super::{
-    SeatView,
-    file_viewer::{FileContent, FileViewer},
-};
+use super::{FileContent, FilePreview, FilePreviewEvent, FileViewer};
 use crate::theme::{
     ActiveHullTheme as _, BODY_SIZE, ICON_SIZE, ICON_SIZE_SM, INLINE_ICON_SIZE, spacing,
 };
@@ -63,7 +60,7 @@ impl FileTree {
         &mut self,
         directory: PathBuf,
         mut entries: Vec<(PathBuf, bool)>,
-        cx: &mut Context<SeatView>,
+        cx: &mut Context<FilePreview>,
     ) {
         entries.sort_by(|a, b| {
             b.1.cmp(&a.1).then_with(|| {
@@ -136,7 +133,7 @@ fn append_rows(
     }
 }
 
-impl SeatView {
+impl FilePreview {
     pub(crate) fn file_browser_visible(&self) -> bool {
         self.file_tree.as_ref().is_some_and(|tree| tree.visible)
     }
@@ -153,16 +150,15 @@ impl SeatView {
     }
 
     pub(crate) fn open_project_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(project) = self.target.project else {
+        let Some(project) = self.project else {
             return;
         };
         let data = self.data.clone();
-        let target = self.target;
         if let Some(tree) = &mut self.file_tree {
             if !tree.visible {
                 tree.visible = true;
                 window.focus(&self.file_panel_focus, cx);
-                cx.emit(super::SeatViewEvent::FileBrowserVisibilityChanged);
+                cx.emit(FilePreviewEvent::BrowserVisibilityChanged);
                 cx.notify();
             }
             return;
@@ -188,7 +184,7 @@ impl SeatView {
             error: None,
             visible: true,
         });
-        cx.emit(super::SeatViewEvent::FileBrowserVisibilityChanged);
+        cx.emit(FilePreviewEvent::BrowserVisibilityChanged);
         window.focus(&self.file_panel_focus, cx);
         self.file_tree_task = Some(cx.spawn_in(window, async move |this, cx| {
             let result = async {
@@ -200,9 +196,6 @@ impl SeatView {
             }
             .await;
             this.update_in(cx, |this, _, cx| {
-                if this.target != target {
-                    return;
-                }
                 if let Some(tree) = &mut this.file_tree {
                     tree.loading = None;
                     match result {
@@ -247,13 +240,9 @@ impl SeatView {
         tree.loading = Some(path.clone());
         tree.error = None;
         let data = self.data.clone();
-        let target = self.target;
         self.file_tree_task = Some(cx.spawn_in(window, async move |this, cx| {
             let result = data.list_user_directory(None, path.clone()).await;
             this.update_in(cx, |this, _, cx| {
-                if this.target != target {
-                    return;
-                }
                 if let Some(tree) = &mut this.file_tree {
                     tree.loading = None;
                     match result {
@@ -336,7 +325,7 @@ impl SeatView {
         let theme = cx.hull_theme();
         let mut rows = Vec::new();
         append_rows(tree, &tree.root, 0, &mut rows);
-        let tree_width = self.file_panel_width(super::file_resize::FileDivider::Tree, window);
+        let tree_width = self.file_panel_width(super::FileDivider::Tree, window);
         let mut body = div()
             .id("project-file-tree")
             .w_full()
@@ -382,18 +371,14 @@ impl SeatView {
             .find(|focus| focus.is_focused(window))
             .or_else(|| reachable.next())
             .cloned();
-        let target = self.target;
         for (path, is_directory, depth) in rows {
             let label = if path == tree.root {
-                self.project_seat.as_ref().map_or_else(
-                    || {
-                        path.file_name()
-                            .unwrap_or_default()
-                            .to_string_lossy()
-                            .into_owned()
-                    },
-                    |(project, _)| project.project_name().to_owned(),
-                )
+                self.project_name.clone().unwrap_or_else(|| {
+                    path.file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned()
+                })
             } else {
                 path.file_name()
                     .unwrap_or_default()
@@ -477,9 +462,11 @@ impl SeatView {
                         let focus = focus.clone().tab_stop(tab_stop.as_ref() == Some(focus));
                         row.track_focus(&focus)
                             .on_click(cx.listener(move |this, _, window, cx| {
-                                let Some(tree) = this.file_tree.as_ref().filter(|tree| {
-                                    this.active && this.target == target && tree.visible
-                                }) else {
+                                let Some(tree) = this
+                                    .file_tree
+                                    .as_ref()
+                                    .filter(|tree| this.active && tree.visible)
+                                else {
                                     return;
                                 };
                                 if tree.row_focus.get(&clicked) != Some(&row_focus)
@@ -512,7 +499,6 @@ impl SeatView {
         }
         if let Some(error) = &tree.error {
             let retry = error.clone();
-            let target = self.target;
             let identity = tree.identity.clone();
             list = list.child(
                 div()
@@ -533,7 +519,7 @@ impl SeatView {
                         .label("Retry")
                         .on_click(cx.listener(
                             move |this, _, window, cx| {
-                                if !this.active || this.target != target {
+                                if !this.active {
                                     return;
                                 }
                                 let Some(tree) = this.file_tree.as_mut().filter(|tree| {
@@ -588,6 +574,7 @@ impl SeatView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::seat_view::SeatView;
     use gpui::InputEvent as _;
 
     #[gpui::test]
@@ -596,13 +583,14 @@ mod tests {
         cx.update(crate::theme::init_test_app);
         let scratch = tempfile::tempdir().unwrap();
         let executor = tokio::runtime::Runtime::new().unwrap();
-        let (runtime, data, target, seat, _) = super::super::tests::catalog::scripted_model_fixture(
-            scratch.path(),
-            &executor,
-            std::sync::Arc::new(hull_runtime::testing::ScriptedProvider::new(vec![])),
-        );
+        let (runtime, data, target, seat, _) =
+            crate::seat_view::tests::catalog::scripted_model_fixture(
+                scratch.path(),
+                &executor,
+                std::sync::Arc::new(hull_runtime::testing::ScriptedProvider::new(vec![])),
+            );
         let (harness, window) =
-            cx.add_window_view(|window, cx| super::super::tests::SeatViewFocusHarness {
+            cx.add_window_view(|window, cx| crate::seat_view::tests::SeatViewFocusHarness {
                 view: SeatView::new(
                     data.host_data(),
                     target,
@@ -612,7 +600,7 @@ mod tests {
                 )
                 .unwrap(),
             });
-        let view = window.update(|_, cx| harness.read(cx).view.clone());
+        let view = window.update(|_, cx| harness.read(cx).view.read(cx).file_preview.clone());
         window.simulate_resize(gpui::size(px(760.), px(480.)));
         let root = scratch.path().canonicalize().unwrap();
         let branch = root.join("branch");

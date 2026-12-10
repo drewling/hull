@@ -1,4 +1,6 @@
 use super::*;
+use crate::seat_view::tests::catalog;
+use tempfile::TempDir;
 
 #[gpui::test]
 fn retained_file_divider_drag_does_not_resize_a_reopened_panel(cx: &mut gpui::TestAppContext) {
@@ -17,7 +19,7 @@ fn retained_file_divider_drag_does_not_resize_a_reopened_panel(cx: &mut gpui::Te
     let (view, window) = catalog::mount_catalog_view(cx, data, target, seat);
     window.simulate_resize(size(px(1280.), px(800.)));
     window.update(|window, cx| {
-        view.update(cx, |view, cx| view.open_project_files(window, cx));
+        preview(&view, cx).update(cx, |view, cx| view.open_project_files(window, cx));
         window.draw(cx).clear(cx);
     });
     clock.advance_clock(crate::interaction_motion::smooth().0);
@@ -32,7 +34,7 @@ fn retained_file_divider_drag_does_not_resize_a_reopened_panel(cx: &mut gpui::Te
     window.simulate_mouse_move(point(edge.x - px(18.), edge.y), Some(button), modifiers);
     let before = window.update(|window, cx| {
         assert!(cx.has_active_drag(), "mounted divider drag is active");
-        view.update(cx, |view, cx| {
+        preview(&view, cx).update(cx, |view, cx| {
             view.close_file_viewer(window, cx);
             view.open_project_files(window, cx);
             view.file_viewer_width
@@ -44,7 +46,7 @@ fn retained_file_divider_drag_does_not_resize_a_reopened_panel(cx: &mut gpui::Te
     window.simulate_mouse_up(end, button, modifiers);
     window.update(|_, cx| {
         assert_eq!(
-            view.read(cx).file_viewer_width,
+            preview(&view, cx).read(cx).file_viewer_width,
             before,
             "old drag cannot resize the reopened panel"
         );
@@ -69,9 +71,13 @@ async fn narrowing_the_window_keeps_the_chat_pane_at_its_minimum(cx: &mut gpui::
     );
     let (view, window) = catalog::mount_catalog_view(cx, data, target, seat);
     window.simulate_resize(size(px(1280.), px(800.)));
-    window.update(|window, cx| view.update(cx, |view, cx| view.open_project_files(window, cx)));
+    window.update(|window, cx| {
+        preview(&view, cx).update(cx, |view, cx| view.open_project_files(window, cx));
+    });
     window
-        .condition(&view, |view, _| view.file_browser_visible())
+        .condition(&view, |view, cx| {
+            view.file_preview.read(cx).file_browser_visible()
+        })
         .await;
     for width in [1008., 1100., 1280.] {
         window.simulate_resize(size(px(width), px(800.)));
@@ -128,12 +134,16 @@ async fn file_dividers_receive_tab_focus_and_resize_with_arrow_keys(cx: &mut gpu
     );
     let (view, window) = catalog::mount_catalog_view(cx, data, target, seat);
     window.simulate_resize(size(px(1280.), px(800.)));
-    window.update(|window, cx| view.update(cx, |view, cx| view.open_project_files(window, cx)));
+    window.update(|window, cx| {
+        preview(&view, cx).update(cx, |view, cx| view.open_project_files(window, cx));
+    });
     window
-        .condition(&view, |view, _| view.file_browser_visible())
+        .condition(&view, |view, cx| {
+            view.file_preview.read(cx).file_browser_visible()
+        })
         .await;
     let (viewer_focus, tree_focus) = window.update(|_, cx| {
-        let view = view.read(cx);
+        let view = preview(&view, cx).read(cx);
         (
             view.file_viewer_resize_focus.clone(),
             view.file_tree_resize_focus.clone(),
@@ -206,10 +216,10 @@ async fn viewer_hands_off_focus_when_window_becomes_narrow(cx: &mut gpui::TestAp
         let opener = window.update(|window, cx| {
             view.update(cx, |view, cx| view.focus_composer(window, cx));
             let opener = window.focused(cx).expect("composer initially focused");
-            view.update(cx, |view, cx| view.open_project_files(window, cx));
+            preview(&view, cx).update(cx, |view, cx| view.open_project_files(window, cx));
             window.draw(cx).clear(cx);
             if focus_divider {
-                let divider = view.read(cx).file_viewer_resize_focus.clone();
+                let divider = preview(&view, cx).read(cx).file_viewer_resize_focus.clone();
                 divider.focus(window, cx);
             } else {
                 opener.focus(window, cx);
@@ -219,13 +229,18 @@ async fn viewer_hands_off_focus_when_window_becomes_narrow(cx: &mut gpui::TestAp
         window.simulate_resize(size(px(760.), px(800.)));
         window.update(|window, cx| {
             window.draw(cx).clear(cx);
-            assert!(view.read(cx).file_panel_focus.is_focused(window));
+            assert!(
+                preview(&view, cx)
+                    .read(cx)
+                    .file_panel_focus
+                    .is_focused(window)
+            );
         });
 
         window.simulate_keystrokes("escape");
         window.update(|window, cx| {
             assert!(
-                view.read(cx).file_viewer.is_none(),
+                preview(&view, cx).read(cx).file_viewer.is_none(),
                 "Escape still closes Viewer"
             );
             for _ in 0..2 {
@@ -284,7 +299,7 @@ async fn project_tree_keyboard_navigation_returns_focus_to_opener(cx: &mut gpui:
     let opener = window.update(|window, cx| {
         view.update(cx, |view, cx| view.focus_composer(window, cx));
         let opener = window.focused(cx).expect("composer opener has focus");
-        view.update(cx, |view, cx| view.open_project_files(window, cx));
+        preview(&view, cx).update(cx, |view, cx| view.open_project_files(window, cx));
         opener
     });
     let folder_label = folder.to_string_lossy().to_string();
@@ -339,8 +354,8 @@ async fn project_tree_keyboard_navigation_returns_focus_to_opener(cx: &mut gpui:
         window.simulate_keystrokes(key);
         assert_eq!(focused_label(window).as_deref(), Some(expected.as_str()));
         assert!(window.update(|_, cx| matches!(
-            view.read(cx).file_viewer.as_ref().unwrap().content,
-            super::super::file_viewer::FileContent::Browse
+            preview(&view, cx).read(cx).file_viewer.as_ref().unwrap().content,
+            FileContent::Browse
         )));
     }
     window.simulate_keystrokes("right");
@@ -406,7 +421,7 @@ async fn project_tree_keyboard_navigation_returns_focus_to_opener(cx: &mut gpui:
     window.simulate_keystrokes("right");
     assert_eq!(focused_label(window).as_deref(), Some(file_label.as_str()));
     window.simulate_keystrokes("enter");
-    window.condition(&view, |view, _| view.file_viewer.as_ref().is_some_and(|viewer| matches!(&viewer.content, super::super::file_viewer::FileContent::Markdown(text) if text == "# Tree file"))).await;
+    window.condition(&view, |view, cx| view.file_preview.read(cx).file_viewer.as_ref().is_some_and(|viewer| matches!(&viewer.content, FileContent::Markdown(text) if text == "# Tree file"))).await;
     window.simulate_keystrokes("escape");
     for _ in 0..3 {
         window.update(|window, cx| {
@@ -415,13 +430,13 @@ async fn project_tree_keyboard_navigation_returns_focus_to_opener(cx: &mut gpui:
         });
     }
     window.update(|window, cx| {
-        assert!(view.read(cx).file_viewer.is_none());
+        assert!(preview(&view, cx).read(cx).file_viewer.is_none());
         assert!(
             opener.is_focused(window),
             "Close returns focus to the opener"
         );
     });
     executor
-        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
         .unwrap();
 }

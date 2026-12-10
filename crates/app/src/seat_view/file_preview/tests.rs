@@ -1,8 +1,15 @@
 use super::*;
+use crate::seat_view::SeatView;
 use crate::seat_view::tests::{SeatViewFocusHarness, catalog::scripted_model_fixture};
 use gpui::Modifiers;
 use hull_runtime::testing::ScriptedProvider;
 use std::sync::Arc;
+
+mod tree;
+
+fn preview(view: &gpui::Entity<SeatView>, cx: &gpui::App) -> gpui::Entity<FilePreview> {
+    view.read(cx).file_preview.clone()
+}
 
 #[gpui::test]
 async fn retained_image_retry_only_reopens_the_displayed_failed_image(
@@ -30,8 +37,8 @@ async fn retained_image_retry_only_reopens_the_displayed_failed_image(
     window.simulate_resize(gpui::size(px(760.), px(480.)));
     for (active, replace) in [(true, true), (false, false), (true, false)] {
         window.update(|window, cx| {
-            harness.read(cx).view.clone().update(cx, |view, cx| {
-                view.set_active(true, cx);
+            preview(&harness.read(cx).view, cx).update(cx, |view, cx| {
+                view.set_active(true);
                 view.file_viewer = Some(FileViewer {
                     path: path.clone(),
                     lines: None,
@@ -68,9 +75,9 @@ async fn retained_image_retry_only_reopens_the_displayed_failed_image(
                 .to_platform_input(),
                 cx,
             );
-            let view = harness.read(cx).view.clone();
+            let view = preview(&harness.read(cx).view, cx);
             view.update(cx, |view, cx| {
-                view.set_active(active, cx);
+                view.set_active(active);
                 if replace {
                     view.file_viewer = Some(FileViewer {
                         path: path.clone(),
@@ -138,7 +145,7 @@ fn unsupported_file_open_does_not_prompt(cx: &mut gpui::TestAppContext) {
     window.simulate_resize(gpui::size(px(760.), px(480.)));
     for stale in [true, false] {
         window.update(|window, cx| {
-            let view = harness.read(cx).view.clone();
+            let view = preview(&harness.read(cx).view, cx);
             view.update(cx, |view, cx| {
                 view.file_viewer = Some(FileViewer {
                     path: path.clone(),
@@ -221,7 +228,7 @@ async fn invalid_image_shows_the_file_error_and_retry(cx: &mut gpui::TestAppCont
     let view = window.update(|_, cx| harness.read(cx).view.clone());
     window.simulate_resize(gpui::size(px(1280.), px(800.)));
     window.update(|window, cx| {
-        view.update(cx, |view, cx| {
+        preview(&view, cx).update(cx, |view, cx| {
             view.request_file(root.path().join("broken.png"), None, window, cx);
         });
     });
@@ -230,8 +237,10 @@ async fn invalid_image_shows_the_file_error_and_retry(cx: &mut gpui::TestAppCont
             &view,
             std::time::Duration::from_secs(10),
             "image read",
-            |view, _| {
-                view.file_viewer
+            |view, cx| {
+                view.file_preview
+                    .read(cx)
+                    .file_viewer
                     .as_ref()
                     .is_some_and(|viewer| matches!(viewer.content, FileContent::Image(_)))
             },
@@ -304,10 +313,14 @@ async fn file_viewer_retries_and_restores_the_draft_after_narrow_close(
             &view,
             std::time::Duration::from_secs(10),
             "missing file shown",
-            |view, _| {
-                view.file_viewer.as_ref().is_some_and(|viewer| {
-                    viewer.path == path && matches!(viewer.content, FileContent::Error(_))
-                })
+            |view, cx| {
+                view.file_preview
+                    .read(cx)
+                    .file_viewer
+                    .as_ref()
+                    .is_some_and(|viewer| {
+                        viewer.path == path && matches!(viewer.content, FileContent::Error(_))
+                    })
             },
         )
         .await;
@@ -328,24 +341,26 @@ async fn file_viewer_retries_and_restores_the_draft_after_narrow_close(
             .bounds()
     });
     window.simulate_click(retry.center(), Modifiers::default());
-    window.real_condition_for(&view, std::time::Duration::from_secs(10), "retry loads file", |view, _| {
-        view.file_viewer.as_ref().is_some_and(|viewer| {
+    window.real_condition_for(&view, std::time::Duration::from_secs(10), "retry loads file", |view, cx| {
+        view.file_preview.read(cx).file_viewer.as_ref().is_some_and(|viewer| {
             viewer.path == path
                 && matches!(&viewer.content, FileContent::Markdown(text) if text == "# Opened\nScratch content")
         })
     }).await;
     window.simulate_resize(gpui::size(px(760.), px(700.)));
     window.update(|window, cx| {
-        view.update(cx, |view, cx| {
+        preview(&view, cx).update(cx, |view, cx| {
             view.close_file_viewer(window, cx);
             view.open_project_files(window, cx);
         });
         window.draw(cx).clear(cx);
     });
-    assert!(window.update(|_, cx| view.read(cx).file_browser_visible()));
+    assert!(window.update(|_, cx| preview(&view, cx).read(cx).file_browser_visible()));
     window.simulate_keystrokes("escape");
     window
-        .condition(&view, |view, _| view.file_viewer.is_none())
+        .condition(&view, |view, cx| {
+            view.file_preview.read(cx).file_viewer.is_none()
+        })
         .await;
     window.run_until_parked();
     window.update(|window, cx| {
@@ -389,8 +404,8 @@ fn cited_lines_open_scrolled_to_the_line_and_marked(cx: &mut gpui::TestAppContex
         .map(|n| format!("let line_{n} = {n};\n"))
         .collect::<String>();
     window.update(|window, cx| {
-        harness.read(cx).view.clone().update(cx, |view, cx| {
-            view.set_active(true, cx);
+        preview(&harness.read(cx).view, cx).update(cx, |view, cx| {
+            view.set_active(true);
             view.file_viewer = Some(FileViewer {
                 path: path.clone(),
                 lines: Some(120..=122),
@@ -400,7 +415,7 @@ fn cited_lines_open_scrolled_to_the_line_and_marked(cx: &mut gpui::TestAppContex
         });
         window.draw(cx).clear(cx);
         window.draw(cx).clear(cx);
-        let view = harness.read(cx).view.clone();
+        let view = preview(&harness.read(cx).view, cx);
         let Some(FileContent::Source(editor)) =
             view.read(cx).file_viewer.as_ref().map(|v| &v.content)
         else {
@@ -494,23 +509,27 @@ async fn pdf_link_pages_beside_the_conversation(cx: &mut gpui::TestAppContext) {
         crate::transcript::links::open_link(&transcript, "proof.pdf", None, window, cx);
     });
     // Each page has its own width, so the drawn image says which page rendered, at Retina scale.
-    let shows_page = |view: &SeatView, page: usize| {
-        view.file_viewer.as_ref().is_some_and(|viewer| {
-            matches!(&viewer.content, FileContent::Pdf(pages)
-            if pages.page == page
-                && pages.document.page_count() == 3
-                && pages.image.as_ref().is_some_and(|image| {
-                    image.size(0).width.0 == 200 * (i32::try_from(page).unwrap() + 1)
-                        && image.size(0).height.0 == 600
-                }))
-        })
+    let shows_page = |view: &SeatView, page: usize, cx: &gpui::App| {
+        view.file_preview
+            .read(cx)
+            .file_viewer
+            .as_ref()
+            .is_some_and(|viewer| {
+                matches!(&viewer.content, FileContent::Pdf(pages)
+                if pages.page == page
+                    && pages.document.page_count() == 3
+                    && pages.image.as_ref().is_some_and(|image| {
+                        image.size(0).width.0 == 200 * (i32::try_from(page).unwrap() + 1)
+                            && image.size(0).height.0 == 600
+                    }))
+            })
     };
     window
         .real_condition_for(
             &view,
             std::time::Duration::from_secs(10),
             "PDF opens",
-            |view, _| shows_page(view, 1),
+            |view, cx| shows_page(view, 1, cx),
         )
         .await;
     // Let the viewer finish sliding open before measuring and reading its controls.
@@ -545,7 +564,7 @@ async fn pdf_link_pages_beside_the_conversation(cx: &mut gpui::TestAppContext) {
             &view,
             std::time::Duration::from_secs(10),
             "Right shows page 2",
-            |view, _| shows_page(view, 2),
+            |view, cx| shows_page(view, 2, cx),
         )
         .await;
     let next = window.update(|window, cx| {
@@ -562,12 +581,12 @@ async fn pdf_link_pages_beside_the_conversation(cx: &mut gpui::TestAppContext) {
             &view,
             std::time::Duration::from_secs(10),
             "Next page shows page 3",
-            |view, _| shows_page(view, 3),
+            |view, cx| shows_page(view, 3, cx),
         )
         .await;
     window.simulate_keystrokes("right");
     assert!(
-        window.update(|_, cx| shows_page(view.read(cx), 3)),
+        window.update(|_, cx| shows_page(view.read(cx), 3, cx)),
         "the last page stays put"
     );
     window.update(|window, cx| {
@@ -586,7 +605,7 @@ async fn pdf_link_pages_beside_the_conversation(cx: &mut gpui::TestAppContext) {
     window.simulate_keystrokes("left");
     window.update(|window, cx| {
         let view = view.read(cx);
-        assert!(shows_page(view, 3), "composer keys do not turn pages");
+        assert!(shows_page(view, 3, cx), "composer keys do not turn pages");
         assert!(view.editor.focus_handle(cx).is_focused(window));
         assert_eq!(view.editor.read(cx).value(), "Page two looks right");
     });

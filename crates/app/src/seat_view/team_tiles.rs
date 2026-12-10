@@ -13,7 +13,7 @@ use gpui::{
 use hull_core::{ProjectId, SeatId, SeatView as RuntimeSeatView};
 
 use super::SeatViewTarget;
-use super::file_resize::{ResizeLeft, ResizeRight, resize_divider};
+use super::file_preview::{ResizeLeft, ResizeRight, resize_divider};
 use crate::runtime_data::RuntimeHostData;
 use crate::theme::ActiveHullTheme as _;
 use crate::theme::{BODY_SIZE, FILE_DIVIDER_HIT_WIDTH, INLINE_ICON_SIZE, META_SIZE, spacing};
