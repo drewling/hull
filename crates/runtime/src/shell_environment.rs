@@ -134,7 +134,8 @@ async fn capture_login_output(
     }
     let mut command = TokioCommand::new(shell);
     command
-        .args(["-l", "-c", &script])
+        // Interactive too, so the PATH set in .zshrc or .bashrc (nvm, volta, mise) is included.
+        .args(["-l", "-i", "-c", &script])
         .current_dir("/")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
