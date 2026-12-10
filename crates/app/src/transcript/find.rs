@@ -24,22 +24,16 @@ pub(super) struct FindState {
     _text_subscriptions: Vec<Subscription>,
     previous_focus: Option<FocusHandle>,
     pub(super) results: FindResults,
-    older: OlderMatches,
+    pub(super) older: OlderMatches,
     /// The older run being loaded so its match can be shown.
     jump: Option<RunId>,
 }
 
-impl FindState {
-    pub(super) fn has_older_match(&self) -> bool {
-        !self.older.runs.is_empty()
-    }
-}
-
 /// One entry per saved-chat match in a run that is not loaded yet, newest first.
 #[derive(Default)]
-struct OlderMatches {
+pub(super) struct OlderMatches {
     query: String,
-    runs: VecDeque<RunId>,
+    pub(super) runs: VecDeque<RunId>,
     cursor: Option<String>,
     searching: bool,
     task: Option<Task<()>>,
@@ -213,21 +207,14 @@ impl TranscriptView {
                 find.older.task = None;
                 match result {
                     Ok(page) => {
-                        let known = this
-                            .run_descriptors
-                            .iter()
-                            .map(|descriptor| descriptor.run)
-                            .collect::<HashSet<_>>();
-                        let find = this.find.as_mut().expect("checked above");
                         for item in page.matches {
                             let run = item.run_id;
-                            if known.contains(&run)
+                            if this.run_descriptors.iter().any(|d| d.run == run)
                                 && !this.loaded_runs.iter().any(|l| l.metadata.run == run)
                             {
                                 find.older.runs.push_back(run);
                             }
                         }
-                        let find = this.find.as_mut().expect("checked above");
                         find.older.cursor = page.next_cursor;
                         find.older.searching = find.older.cursor.is_some();
                         if find.older.searching {

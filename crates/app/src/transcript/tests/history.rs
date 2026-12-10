@@ -2278,7 +2278,7 @@ async fn find_loads_an_older_run_holding_a_phrase_missing_from_the_loaded_messag
         .condition(&view, |view, _| {
             view.find
                 .as_ref()
-                .is_some_and(|find| find.has_older_match())
+                .is_some_and(|find| !find.older.runs.is_empty())
         })
         .await;
     window.update(|_, cx| view.update(cx, |view, cx| view.move_find_match(true, cx)));
