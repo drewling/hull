@@ -94,7 +94,7 @@ pub(super) fn remove_seat_schema() -> hull_core::ToolSchema {
         "project.remove_seat",
         serde_json::json!({
             "type": "object",
-            "description": "Remove an idle seat from the team. The project lead and your own seat cannot be removed. The seat's pending work is cancelled and its queued messages, open questions and routines are dropped; its past transcript stays in history.",
+            "description": "Remove an idle seat from the team. The project lead and your own seat cannot be removed. The seat's pending work is cancelled and its queued messages, open questions and routines are dropped; its past transcript stays in history. Its own Git worktree is removed only when it has no uncommitted files, and its branch only when merged; the result says what was kept.",
             "properties": {
                 "project_id": {"type": "string", "description": "Target project; omit to use the current project."},
                 "seat": {"type": "string", "description": "ID of the seat to remove."}
@@ -156,7 +156,8 @@ pub(super) fn create_seat_schema() -> hull_core::ToolSchema {
                 "pod": {"type": ["string", "null"], "description": "Optional project pod for the new seat."},
                 "model": {"type": "string", "description": "Model for the new seat, from seat_models in project.list_seats. Choose deliberately: a strong model for writing, judgement or review roles, a cheaper one for mechanical work. Omit to use your own model."},
                 "source": {"type": "string", "description": "The matching source from seat_models when that model appears more than once. Omit when the model has one source."},
-                "effort": {"type": "string", "description": "Reasoning effort for the new seat, one of the efforts listed for that model in seat_models of project.list_seats: higher for hard judgement, lower for routine work. Omit to use your own effort."}
+                "effort": {"type": "string", "description": "Reasoning effort for the new seat, one of the efforts listed for that model in seat_models of project.list_seats: higher for hard judgement, lower for routine work. Omit to use your own effort."},
+                "checkout": {"type": "string", "enum": ["shared", "worktree"], "description": "Where the seat works. shared (default): the project folder, with the user and other shared seats; mark files with project.claim_file before editing. worktree: its own Git worktree and branch from the project's current commit, so it can edit the same files and run tests apart from everyone else. Its messages name the branch and folder. Use worktree when seats change the same code in parallel. A project outside Git always uses shared."}
             },
             "required": ["name"],
             "additionalProperties": false
@@ -551,9 +552,9 @@ pub(crate) fn project_set_working_directory_schema() -> hull_core::ToolSchema {
         "project.set_working_directory",
         serde_json::json!({
             "type": "object",
-            "description": "Set the folder your shell and file tools start from, relative to the project root.",
+            "description": "Set the folder your shell and file tools start from, relative to your checkout: the project root, or your own Git worktree.",
             "properties": {
-                "path": {"type": ["string", "null"], "description": "Project-relative directory. Use null to return to the project root."}
+                "path": {"type": ["string", "null"], "description": "Directory relative to your checkout. Use null to return to the checkout's root."}
             },
             "required": ["path"],
             "additionalProperties": false

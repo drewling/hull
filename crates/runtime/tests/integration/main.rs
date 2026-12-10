@@ -28,6 +28,7 @@ mod project_roster_acceptance;
 mod route_fallback;
 mod routine_work_acceptance;
 mod seat_view_facade;
+mod seat_worktrees;
 mod send_message_self;
 mod setup_transfer;
 mod shared_todo;

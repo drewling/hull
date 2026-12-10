@@ -27,6 +27,7 @@ fn large_unrelated_task_does_not_truncate_later_briefing_activity() {
             role_prompt: None,
             actor: Actor::User,
             initial_model: None,
+            checkout: None,
         })
         .unwrap();
     let completed_task = create_work(&store, project, owner);

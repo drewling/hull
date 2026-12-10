@@ -170,6 +170,8 @@ CREATE TABLE seats(
     pod_id TEXT REFERENCES pods(id),
     model_route_current_json TEXT,
     working_directory_path TEXT,
+    -- GOAL 19: the seat's own Git worktree (absolute path); NULL works in the project root.
+    checkout_path TEXT,
     context_start_id INTEGER NOT NULL DEFAULT 0,
     max_rounds INTEGER CHECK(max_rounds IS NULL OR max_rounds >= 0),
     todo_revision INTEGER NOT NULL DEFAULT 0 CHECK(todo_revision >= 0),

@@ -566,14 +566,36 @@ impl Runtime {
         }
     }
 
-    /// Who a message is from, in words the receiving seat can answer.
+    /// Who a message is from, in words the receiving seat can answer. A seat with its own Git
+    /// worktree is named with its branch and folder, so every handoff says where the work is.
     async fn sender_label(
         &self,
         recipient_project: Option<ProjectId>,
         from_seat: SeatId,
     ) -> Result<(String, String), RuntimeError> {
-        self.store_call(move |store| store.message_sender_label(recipient_project, from_seat))
+        let ((sender, label), worktree) = self
+            .store_call(move |store| {
+                let label = store.message_sender_label(recipient_project, from_seat)?;
+                let worktree = match store.seat_project(from_seat)? {
+                    Some(project) => store.seat_working_directory(project, from_seat)?.checkout,
+                    None => None,
+                };
+                Ok((label, worktree))
+            })
+            .await?;
+        let Some(worktree) = worktree else {
+            return Ok((sender, label));
+        };
+        let branch = crate::seat_checkout::current_branch(&worktree)
             .await
+            .map_or_else(
+                || "a detached HEAD".to_owned(),
+                |branch| format!("branch {branch}"),
+            );
+        Ok((
+            format!("{sender}, working on {branch} in {}", worktree.display()),
+            label,
+        ))
     }
 
     /// Starts the seat's turn and waits until its request completes.

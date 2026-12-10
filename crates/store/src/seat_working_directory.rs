@@ -69,13 +69,15 @@ impl Store {
             if changed != 1 {
                 return Err(StoreError::Team(crate::TeamErrorKind::SeatNotFound));
             }
-            let working_directory = SeatWorkingDirectory {
+            let checkout =
+                load_working_directory(&transaction, input.project, input.owner)?.checkout;
+            transaction.commit()?;
+            Ok(SeatWorkingDirectory {
                 project: input.project,
                 seat: input.owner,
+                checkout,
                 path: input.path,
-            };
-            transaction.commit()?;
-            Ok(working_directory)
+            })
         })
     }
 }
@@ -85,14 +87,14 @@ fn load_working_directory(
     project: ProjectId,
     seat: SeatId,
 ) -> Result<SeatWorkingDirectory, StoreError> {
-    let row: Option<Option<String>> = connection
+    let row: Option<(Option<String>, Option<Vec<u8>>)> = connection
         .query_row(
-            "SELECT working_directory_path FROM seats WHERE project_id=?1 AND id=?2",
+            "SELECT working_directory_path, checkout_path FROM seats WHERE project_id=?1 AND id=?2",
             params![project.to_string(), seat.to_string()],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
-    let Some(path) = row else {
+    let Some((path, checkout)) = row else {
         return Err(StoreError::Team(crate::TeamErrorKind::SeatNotFound));
     };
     let path = path
@@ -102,6 +104,11 @@ fn load_working_directory(
     Ok(SeatWorkingDirectory {
         project,
         seat,
+        checkout: checkout.map(|bytes| {
+            std::path::PathBuf::from(
+                <std::ffi::OsString as std::os::unix::ffi::OsStringExt>::from_vec(bytes),
+            )
+        }),
         path,
     })
 }
