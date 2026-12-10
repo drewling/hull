@@ -180,6 +180,22 @@ impl Runtime {
         Ok(())
     }
 
+    /// Canonicalizes a folder the user chose and pins it for descriptor-relative operations.
+    pub(crate) async fn bind_project_root(
+        &self,
+        folder: PathBuf,
+    ) -> Result<Arc<BoundProjectRoot>, RuntimeError> {
+        self.blocking_call(move || {
+            let canonical =
+                std::fs::canonicalize(folder).map_err(|_| RuntimeError::InvalidProjectRoot)?;
+            if !canonical.is_dir() || canonical.to_str().is_none() {
+                return Err(RuntimeError::InvalidProjectRoot);
+            }
+            BoundProjectRoot::open(canonical).map(Arc::new)
+        })
+        .await
+    }
+
     pub(crate) async fn bound_project_root(
         &self,
         project: ProjectId,
@@ -212,33 +228,25 @@ impl Runtime {
         folder: PathBuf,
     ) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        let bound = self
-            .blocking_call(move || {
-                let canonical =
-                    std::fs::canonicalize(folder).map_err(|_| RuntimeError::InvalidProjectRoot)?;
-                if !canonical.is_dir() || canonical.to_str().is_none() {
-                    return Err(RuntimeError::InvalidProjectRoot);
-                }
-                BoundProjectRoot::open(canonical).map(Arc::new)
-            })
-            .await?;
-        let inner = self.inner.clone();
+        let bound = self.bind_project_root(folder).await?;
         self.store_change(None, None, move |store| {
             store.set_project_root(project, bound.path())?;
-            inner
+            Ok(bound)
+        })
+        .await
+        .map(|bound| {
+            self.inner
                 .project_roots
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .insert(project, Some(bound));
             // Tools and hooks bound to the old folder are rebuilt on the new one.
-            inner
+            self.inner
                 .project_host_contexts
                 .write()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .remove(&project);
-            Ok(())
         })
-        .await
     }
 
     pub(crate) async fn restore_unpinned_project_root(
