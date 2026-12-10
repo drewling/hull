@@ -44,7 +44,7 @@ pub(crate) struct SendSeatMessageInput<'a> {
     /// A task and the seat whose open request it names, so the answer this message brings back
     /// continues that request (see `Runtime::queue_seat_message`).
     pub origin: Option<(TaskId, SeatId)>,
-    /// The request this automatic reply settles. Only one reply may settle a request.
+    /// The request this reply settles. Only one reply may settle a request.
     pub settles_request: Option<TaskId>,
 }
 
