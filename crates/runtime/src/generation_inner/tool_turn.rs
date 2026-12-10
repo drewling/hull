@@ -21,7 +21,7 @@ pub(super) struct ToolTurnState<'a> {
     pub(super) compaction_history: &'a mut Vec<Message>,
     pub(super) current_transcript_ids: &'a mut HashSet<MessageId>,
     pub(super) conversation: &'a mut Vec<Message>,
-    pub(super) completed_work_landing: &'a mut bool,
+    pub(super) final_landing: &'a mut bool,
     pub(super) provider_error: &'a mut Option<RuntimeError>,
     pub(super) awaiting_user_answer: &'a mut bool,
     pub(super) final_text: &'a mut String,
@@ -53,7 +53,7 @@ pub(super) async fn run(
         compaction_history,
         current_transcript_ids,
         conversation,
-        completed_work_landing,
+        final_landing,
         provider_error,
         awaiting_user_answer,
         final_text,
@@ -94,7 +94,7 @@ pub(super) async fn run(
         } else {
             (None, None)
         };
-        let completion_landing_already_pending = *completed_work_landing;
+        let completion_landing_already_pending = *final_landing;
         let (effective_call, tool_result) = if completion_landing_already_pending {
             (
                 call,
@@ -209,7 +209,7 @@ pub(super) async fn run(
             break;
         }
         if completed_work_tool_succeeded {
-            *completed_work_landing = true;
+            *final_landing = true;
         }
         let (feedback, post_hooks_succeeded) = runtime
             .run_post_tool_use_hooks(

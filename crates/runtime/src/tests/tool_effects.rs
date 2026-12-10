@@ -218,3 +218,109 @@ async fn duplicate_provider_call_ids_reject_the_complete_proposal_set_before_dis
     assert_eq!(provider.request_count(), 1);
     assert_eq!(tool_calls.load(Ordering::SeqCst), 0);
 }
+
+/// Runs one echo round, then a reply cut off at the output limit mid tool call, then `recovery`.
+async fn run_output_limit_after_tool_work(
+    recovery: Turn,
+) -> (
+    tempfile::TempDir,
+    Result<(), RuntimeError>,
+    Arc<ScriptedProvider>,
+    Arc<AtomicUsize>,
+    Runtime,
+    RunId,
+) {
+    let root = tempfile::tempdir().unwrap();
+    let mut cut_off = tool_turn("echo-2", "echo", serde_json::json!({"text": "second"}));
+    cut_off.truncate(1);
+    cut_off.extend([
+        Ok(ProviderEvent::ToolCallArgumentsDelta {
+            index: 0,
+            fragment: "{\"te".into(),
+        }),
+        Err(ProviderError::MaxTokens {
+            max_output_tokens: 32,
+        }),
+    ]);
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn("echo-1", "echo", serde_json::json!({"text": "first"})),
+        cut_off,
+        recovery,
+    ]));
+    let tool_calls = Arc::new(AtomicUsize::new(0));
+    let schema_value = serde_json::json!({
+        "type": "object",
+        "properties": {"text": {"type": "string"}},
+        "required": ["text"],
+        "additionalProperties": false
+    });
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        provider.clone(),
+        vec![ToolRegistration::new(Arc::new(EchoTool {
+            schema: ToolSchema {
+                name: "echo".into(),
+                version: 1,
+                schema_hash: ContentHash::sha256(&serde_json::to_vec(&schema_value).unwrap()),
+                schema: schema_value,
+            },
+            calls: tool_calls.clone(),
+        }))],
+    );
+    let (project, seat, task, run) = (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
+    create_project_and_task(&runtime, project, seat, task).await;
+    let result = generate_command(
+        &runtime,
+        CommandId::new(),
+        run,
+        task,
+        Scope::new(project, None, None).unwrap(),
+        seat,
+        MessageId::new(),
+        "echo twice",
+        Some(32),
+    )
+    .await;
+    (root, result, provider, tool_calls, runtime, run)
+}
+
+#[tokio::test]
+async fn output_limit_after_tool_work_gets_one_text_only_reply() {
+    let (_root, result, provider, tool_calls, runtime, run) =
+        run_output_limit_after_tool_work(text_turn("First echo finished; the second never ran."))
+            .await;
+    result.unwrap();
+    assert_eq!(tool_calls.load(Ordering::SeqCst), 1);
+    provider.requests(|requests| {
+        assert_eq!(requests.len(), 3);
+        let recovery = &requests[2];
+        assert!(recovery.tools.is_empty());
+        assert_eq!(recovery.max_output_tokens, Some(32));
+        assert!(recovery.messages.iter().any(|message| {
+            message.role() == Role::System
+                && message.content().iter().any(|block| {
+                    matches!(block, ContentBlock::Text { text } if text.contains("stopped at the output limit"))
+                })
+        }));
+    });
+    let transcript = runtime.load_transcript_history(run).await.unwrap();
+    let last = transcript.last().unwrap();
+    assert_eq!(last.role(), Role::Assistant);
+    assert!(matches!(last.content(), [ContentBlock::Text { text }]
+        if text == "First echo finished; the second never ran."));
+}
+
+#[tokio::test]
+async fn output_limit_on_the_recovery_reply_surfaces_the_failure() {
+    let (_root, result, provider, tool_calls, _runtime, _run) =
+        run_output_limit_after_tool_work(vec![Err(ProviderError::MaxTokens {
+            max_output_tokens: 32,
+        })])
+        .await;
+    assert!(matches!(
+        result,
+        Err(RuntimeError::Provider(ProviderError::MaxTokens { .. }))
+    ));
+    assert_eq!(tool_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(provider.request_count(), 3);
+}
