@@ -69,12 +69,6 @@ async fn image_attachment_is_verified_before_provider_dispatch() {
     )
     .unwrap();
     assert!(runtime.load_image_attachments(&[message]).await.is_err());
-
-    let text = runtime
-        .write_file_attachment(b"# notes\nhello".to_vec())
-        .await
-        .unwrap();
-    assert_eq!(text.media_type.as_deref(), Some("text/plain"));
     let jpeg = vec![0xff, 0xd8, 0xff, 0];
     let artifact = runtime
         .write_image_attachment(jpeg.clone(), "image/jpeg".into())

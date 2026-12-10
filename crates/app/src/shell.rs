@@ -33,8 +33,6 @@ use crate::project_home::{
 
 const PROJECT_RENAME_SAVE_ERROR: &str = "Couldn’t rename project.";
 
-pub(crate) const MAIN_MIN_WIDTH: f32 = 480.0;
-
 mod away_events;
 mod chrome;
 #[cfg(test)]

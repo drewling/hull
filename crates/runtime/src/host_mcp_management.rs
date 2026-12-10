@@ -50,7 +50,7 @@ impl Runtime {
                         .iter()
                         .any(|session| session.key().server() == name)
                 {
-                    HostMcpRecordedStatus::Registered
+                    HostMcpRecordedStatus::ToolsListed
                 } else if let Some(failure) = failures
                     .get(&None)
                     .and_then(|entries| entries.iter().find(|entry| entry.server == name))
@@ -75,7 +75,8 @@ impl Runtime {
     }
 
     /// Connects to a saved or built-in host server once, even if disabled, and lists the tools
-    /// seats would get. The session is closed and no live state or recorded status changes.
+    /// seats would get. The test session is closed. An enabled server that was not live is then connected, so the
+    /// recorded status matches.
     ///
     /// # Errors
     /// Returns an error when the registry is unavailable or has no such server; a server that
@@ -93,6 +94,8 @@ impl Runtime {
             .map(crate::project_mcp_config::with_builtin_mcp_servers)?
             .remove(&name)
             .ok_or(RuntimeError::McpRegistryChanged)?;
+        let saved_enabled = server_enabled(&server);
+        let key = name.clone();
         if let Some(fields) = server.as_object_mut() {
             fields.insert("enabled".into(), Value::Bool(true));
         }
@@ -118,10 +121,43 @@ impl Runtime {
                     .map(|tool| tool.name)
                     .collect();
                 tools.sort();
+                // An enabled server that now answers but was not live, such as one that failed
+                // at startup, is connected through the same path a save uses.
+                self.connect_if_not_live(&key, saved_enabled).await?;
                 HostMcpTestResult::Connected(tools)
             }
             Err(failure) => HostMcpTestResult::Failed(failure),
         })
+    }
+
+    async fn connect_if_not_live(&self, name: &str, enabled: bool) -> Result<(), RuntimeError> {
+        let live = || -> Result<bool, RuntimeError> {
+            Ok(self
+                .inner
+                .host_mcp
+                .read()
+                .map_err(|_| RuntimeError::StoreWorkerFailed)?
+                .sessions
+                .iter()
+                .any(|session| session.key().server() == name))
+        };
+        if !enabled || live()? {
+            return Ok(());
+        }
+        let _permit = self
+            .inner
+            .host_mcp_mutation_gate
+            .acquire()
+            .await
+            .map_err(|_| RuntimeError::ShuttingDown)?;
+        self.ensure_host_mcp_refresh_available()?;
+        // Another change may have connected it while this waited for the gate.
+        if live()? {
+            return Ok(());
+        }
+        self.refresh_host_mcp()
+            .await
+            .map_err(|_| RuntimeError::McpSavedRefreshFailed)
     }
 
     /// Adds, edits or renames a host server using the displayed revision for an edit.

@@ -594,10 +594,7 @@ impl AppShell {
                 .selected_index
                 .and_then(|index| self.snapshot.seats.get(index))
                 .map(|seat| seat.seat);
-            if let Ok(snapshot) = &outcome.result {
-                self.drop_deleted_seat_terminals(snapshot);
-            }
-            self.snapshot = if let Ok(snapshot) = outcome.result {
+            let roster = if let Ok(snapshot) = outcome.result {
                 SeatRoster::from_runtime(
                     self.runtime_data
                         .as_ref()
@@ -611,6 +608,7 @@ impl AppShell {
                         .map_or_else(|| "Hull".to_owned(), |data| data.project_name().to_owned()),
                 )
             };
+            self.set_roster(roster, cx);
             self.sync_routines_roster(cx);
             self.selected_index = selected_seat_position(
                 &self.snapshot.seats,

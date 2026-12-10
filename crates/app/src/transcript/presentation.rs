@@ -28,7 +28,9 @@ use research::{
 pub(super) use tool_calls::decode_provider_tool_name;
 use tool_calls::render_tool_call_row;
 #[cfg(test)]
-pub(super) use tool_calls::{tool_file_card_details, tool_name_display, tool_result_details_text};
+pub(super) use tool_calls::{
+    shell_result_text, tool_file_card_details, tool_name_display, tool_result_details_text,
+};
 
 pub(super) const MAX_HOOK_TOOL_RESULT_CHARS: usize = 1_200;
 pub(super) const MAX_FETCH_PREVIEW_CHARS: usize = 1_200;
@@ -1174,20 +1176,7 @@ pub(super) fn transcript_truncation_notice(has_more: bool) -> Option<&'static st
 
 pub(super) fn message_text(message: &Message) -> String {
     let mut parts = Vec::new();
-    // A saved or custom-command message may carry its instruction layer ahead of what the user
-    // typed; the person sees only their own words.
-    let content = match message.content() {
-        [ContentBlock::Text { text }, rest @ ..]
-            if message.role() == Role::User
-                && !rest.is_empty()
-                && text.starts_with("<hull-command ")
-                && text.ends_with("</hull-command>") =>
-        {
-            rest
-        }
-        content => content,
-    };
-    append_content(&mut parts, content);
+    append_content(&mut parts, message.content());
     let text = if parts.is_empty() {
         "No text content".to_owned()
     } else {

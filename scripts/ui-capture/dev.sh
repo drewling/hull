@@ -474,7 +474,7 @@ with sqlite3.connect(sys.argv[1]) as db:
     db.execute("UPDATE seats SET todo_items_json = ? WHERE name = 'Builder'", (plan,))
 PYTHON
     fi
-    if [[ ${HULL_CAPTURE_VIEWER:-} == 1 || ${HULL_CAPTURE_VIEWER:-} == unsupported || ${HULL_CAPTURE_VIEWER:-} == read-error || ${HULL_CAPTURE_VIEWER:-} == loading || ${HULL_CAPTURE_VIEWER:-} == source || ${HULL_CAPTURE_VIEWER:-} == image || ${HULL_CAPTURE_VIEWER:-} == pdf ]]; then
+    if [[ ${HULL_CAPTURE_VIEWER:-} == 1 || ${HULL_CAPTURE_VIEWER:-} == unsupported || ${HULL_CAPTURE_VIEWER:-} == read-error || ${HULL_CAPTURE_VIEWER:-} == loading || ${HULL_CAPTURE_VIEWER:-} == source || ${HULL_CAPTURE_VIEWER:-} == cited || ${HULL_CAPTURE_VIEWER:-} == image || ${HULL_CAPTURE_VIEWER:-} == pdf ]]; then
       python3 - "$DATA" "$HULL_CAPTURE_VIEWER" "$ROOT" <<'PYTHON'
 import json, shutil, sqlite3, sys
 from pathlib import Path
@@ -506,7 +506,7 @@ elif sys.argv[2] == "pdf":
     pdf += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode() + b"".join(f"{offset:010} 00000 n \n".encode() for offset in offsets)
     pdf += f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
     (root / filename).write_bytes(pdf)
-elif sys.argv[2] == "source":
+elif sys.argv[2] in ("source", "cited"):
     filename = "viewer-source.rs"
     (root / filename).write_text("".join(
         f'const ROW_{row:03}: &str = "' + " ".join(f"row-{row:03}-col-{col:02}" for col in range(1, 18)) + '";\n'
@@ -521,7 +521,8 @@ with sqlite3.connect(root / "hull.sqlite") as db:
     for row_id, encoded in rows:
         message = json.loads(encoded)
         if message.get("role") == "assistant" and message.get("content", [{}])[0].get("type") == "text":
-            message["content"][0]["value"]["text"] = f"[Open project report]({filename})"
+            target = filename + ":12-14" if sys.argv[2] == "cited" else filename
+            message["content"][0]["value"]["text"] = f"[Open project report]({target})"
             db.execute("UPDATE transcripts SET message_json=? WHERE id=?", (json.dumps(message), row_id))
             break
     else:

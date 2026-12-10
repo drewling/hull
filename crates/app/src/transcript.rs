@@ -111,6 +111,7 @@ pub(crate) enum TranscriptEvent {
     OpenFileRequested {
         target: SeatViewTarget,
         path: std::path::PathBuf,
+        lines: Option<links::CitedLines>,
     },
     ContextUsageChanged {
         target: SeatViewTarget,

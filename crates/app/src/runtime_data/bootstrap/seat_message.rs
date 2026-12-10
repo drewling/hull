@@ -1,6 +1,6 @@
 use super::{
-    QueuedSeatMessage, RunProvisionalReceiver, RuntimeProjectData, SeatMessageResult, StartedRun,
-    message_blocks,
+    QueuedMessage, QueuedSeatMessage, RunProvisionalReceiver, RuntimeProjectData,
+    SeatMessageResult, StartedRun, TakenBackMessage, message_blocks,
 };
 use hull_core::{Message, MessageId, Role, RunId, ViewError};
 use hull_runtime::{DeliverSeatMessageInput, SeatMessageExecution};
@@ -195,11 +195,73 @@ impl super::RuntimeHostData {
         }
     }
 
-    /// Takes back a message still waiting for its busy seat; false once the seat has read it.
-    pub(crate) async fn take_back_seat_message(&self, run: RunId) -> Result<bool, String> {
+    /// The messages waiting for the busy seat, in the order it will read them.
+    pub(crate) fn queued_seat_messages(
+        &self,
+        target: crate::seat_view::SeatViewTarget,
+    ) -> Result<Vec<QueuedMessage>, String> {
+        Ok(self
+            .runtime
+            .queued_seat_messages(target.project, target.seat)
+            .map_err(|error| error.to_string())?
+            .into_iter()
+            .map(|queued| QueuedMessage {
+                run: queued.run,
+                text: user_text(&queued.message),
+            })
+            .collect())
+    }
+
+    /// Takes back a message still waiting for its busy seat and returns what the user wrote; None
+    /// once the seat has read it.
+    pub(crate) async fn take_back_seat_message(
+        &self,
+        run: RunId,
+    ) -> Result<Option<TakenBackMessage>, String> {
         let runtime = self.runtime.clone();
         self.executor
-            .spawn(async move { runtime.take_back_seat_message(run) })
+            .spawn(async move {
+                let Some(message) = runtime.take_back_seat_message(run)? else {
+                    return Ok(None);
+                };
+                let files = runtime
+                    .load_image_attachments(std::slice::from_ref(&message))
+                    .await?;
+                let attachments = message
+                    .content()
+                    .iter()
+                    .filter_map(|block| {
+                        let (artifact, name) = match block {
+                            hull_core::ContentBlock::Image { artifact } => (artifact, None),
+                            hull_core::ContentBlock::File { artifact, name } => {
+                                (artifact, Some(name))
+                            }
+                            _ => return None,
+                        };
+                        let bytes = files.iter().find(|(file, _)| file == artifact)?.1.clone();
+                        Some(std::sync::Arc::new(match name {
+                            Some(name) => super::PendingAttachment {
+                                display_name: name.clone(),
+                                contents: super::AttachmentContent::File(bytes),
+                            },
+                            None => super::PendingAttachment {
+                                display_name: "image".to_owned(),
+                                contents: super::AttachmentContent::Image {
+                                    media_type: artifact
+                                        .media_type
+                                        .clone()
+                                        .unwrap_or_else(|| "image/png".to_owned()),
+                                    bytes,
+                                },
+                            },
+                        }))
+                    })
+                    .collect();
+                Ok::<_, hull_runtime::RuntimeError>(Some(TakenBackMessage {
+                    text: user_text(&message),
+                    attachments,
+                }))
+            })
             .await
             .map_err(|_| "Hull stopped before the message could be taken back.".to_owned())?
             .map_err(|error| error.to_string())
@@ -399,6 +461,24 @@ async fn await_admission(
             })
         }
     }
+}
+
+/// What the user wrote: the text shown for the message, without any instruction layer ahead of it.
+fn user_text(message: &Message) -> String {
+    message
+        .display_text()
+        .map(str::to_owned)
+        .or_else(|| {
+            message
+                .content()
+                .iter()
+                .rev()
+                .find_map(|block| match block {
+                    hull_core::ContentBlock::Text { text } => Some(text.clone()),
+                    _ => None,
+                })
+        })
+        .unwrap_or_default()
 }
 
 #[cfg(test)]

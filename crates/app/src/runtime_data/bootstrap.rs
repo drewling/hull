@@ -112,6 +112,18 @@ pub(crate) struct QueuedSeatMessage {
         std::pin::Pin<Box<dyn std::future::Future<Output = Result<StartedRun, String>> + Send>>,
 }
 
+/// A message waiting for its busy seat, as the seat will read it.
+pub(crate) struct QueuedMessage {
+    pub run: RunId,
+    pub text: String,
+}
+
+/// A queued message returned to its sender, with the files it cited.
+pub(crate) struct TakenBackMessage {
+    pub text: String,
+    pub attachments: Vec<std::sync::Arc<PendingAttachment>>,
+}
+
 pub(crate) enum SeatMessageResult {
     Started(StartedRun),
     Queued(QueuedSeatMessage),
@@ -126,6 +138,7 @@ pub struct RuntimeHostData {
     executor: Handle,
     tracker: Arc<ReadTracker>,
     user_root: Option<PathBuf>,
+    shell_environment: Option<hull_runtime::ShellEnvironment>,
     route_settings: HostProviderRouteSettings,
     composer_attachments: ComposerAttachments,
 }
@@ -183,6 +196,21 @@ impl RuntimeHostData {
             .await
             .map_err(|error| error.to_string())?
             .map_err(|error| error.to_string())
+    }
+
+    /// The login shell's variables, which a Terminal starts with like an agent's shell does.
+    pub(crate) fn terminal_environment(
+        &self,
+    ) -> Result<std::collections::HashMap<String, String>, String> {
+        let environment = self
+            .shell_environment
+            .as_ref()
+            .ok_or("the login shell environment is unavailable")?;
+        Ok(environment
+            .values()
+            .iter()
+            .filter_map(|(key, value)| Some((key.to_str()?.to_owned(), value.to_str()?.to_owned())))
+            .collect())
     }
 
     pub(crate) async fn seat_working_directory(
@@ -326,38 +354,20 @@ impl RuntimeProjectData {
         run: RunId,
         attachments: Vec<hull_core::ContentBlock>,
     ) -> Result<SeatMessageResult, String> {
-        let instruction = if attachments.is_empty() && text.trim_start().starts_with('/') {
+        let expanded = if attachments.is_empty() && text.trim_start().starts_with('/') {
             let registry = self.discover_commands().await?;
             let original = text.clone();
-            let (result, invalid_invocation) = self
+            let result = self
                 .executor
-                .spawn_blocking(move || {
-                    let result = registry.expand_message(&original);
-                    let invalid_invocation = matches!(
-                        result,
-                        Err(hull_runtime::commands::CommandError::InvalidArguments)
-                    ) && matches!(
-                        registry.parse(&original),
-                        Err(hull_runtime::commands::CommandError::InvalidArguments)
-                    );
-                    let result = if invalid_invocation
-                        && registry.matching_entry(&original).is_some_and(|entry| {
-                            entry.kind == hull_runtime::commands::CommandKind::BuiltIn
-                        }) {
-                        Err(hull_runtime::commands::CommandError::BuiltIn)
-                    } else {
-                        result
-                    };
-                    (result, invalid_invocation)
-                })
+                .spawn_blocking(move || registry.expand_message(&original))
                 .await
                 .map_err(|_| {
                     "Commands could not be loaded. Reopen Hull and try again.".to_owned()
                 })?;
             match result {
-                Ok(command) => command.map(|command| command.instruction_layer),
+                Ok(command) => command,
                 Err(hull_runtime::commands::CommandError::NotFound | hull_runtime::commands::CommandError::BuiltIn) => None,
-                Err(hull_runtime::commands::CommandError::InvalidArguments) if invalid_invocation => {
+                Err(hull_runtime::commands::CommandError::InvalidArguments) => {
                     return Err("Command arguments could not be read. Check the quoting and required arguments.".to_owned());
                 }
                 Err(_) => return Err("The command could not be loaded. Check its file and any referenced project files, then try again.".to_owned()),
@@ -365,13 +375,17 @@ impl RuntimeProjectData {
         } else {
             None
         };
-        let mut blocks = if text.trim().is_empty() && !attachments.is_empty() {
-            Vec::new()
+        let message = if let Some(expanded) = expanded {
+            expanded.into_message(MessageId::new())
         } else {
-            message_blocks(instruction, text.trim().to_owned())
+            let mut blocks = if text.trim().is_empty() && !attachments.is_empty() {
+                Vec::new()
+            } else {
+                message_blocks(None, text.trim().to_owned())
+            };
+            blocks.extend(attachments);
+            Message::new(MessageId::new(), Role::User, blocks)
         };
-        blocks.extend(attachments);
-        let message = Message::new(MessageId::new(), Role::User, blocks);
         self.send_seat_message_with_instruction_inner(seat, text, message, run)
             .await
     }

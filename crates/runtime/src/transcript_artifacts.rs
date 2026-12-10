@@ -36,7 +36,7 @@ impl Runtime {
         Ok(artifact)
     }
 
-    /// Stores a user-selected file, as `text/plain` when it is UTF-8 text and opaque otherwise.
+    /// Stores a user-selected file as an opaque attachment.
     ///
     /// # Errors
     /// Returns an error if the file exceeds 5 MiB or cannot be stored.
@@ -47,22 +47,21 @@ impl Runtime {
         let path = ProjectRelativePath::new(format!("attachments/{}", uuid::Uuid::now_v7()))
             .map_err(artifact_write_cause)?;
         let content_hash = ContentHash::sha256(&bytes);
-        let media_type = if std::str::from_utf8(&bytes).is_ok_and(|text| !text.contains('\0')) {
-            "text/plain"
-        } else {
-            "application/octet-stream"
-        };
         let full_path = self.inner.artifact_root.join(path.as_str());
         self.blocking_call(move || write_artifact(&full_path, &bytes))
             .await?;
         Ok(ArtifactRef {
             path,
             content_hash,
-            media_type: Some(media_type.into()),
+            media_type: Some("application/octet-stream".into()),
         })
     }
 
-    pub(super) async fn load_image_attachments(
+    /// Reads back the files and images a user message cites.
+    ///
+    /// # Errors
+    /// Returns an error if an attachment is missing, changed or cannot be read.
+    pub async fn load_image_attachments(
         &self,
         messages: &[Message],
     ) -> Result<Vec<(ArtifactRef, Vec<u8>)>, RuntimeError> {
@@ -89,9 +88,7 @@ impl Runtime {
                 .map(|artifact| {
                     if !matches!(
                         artifact.media_type.as_deref(),
-                        Some(
-                            "image/png" | "image/jpeg" | "text/plain" | "application/octet-stream"
-                        )
+                        Some("image/png" | "image/jpeg" | "application/octet-stream")
                     ) {
                         return Err(RuntimeError::ArtifactWrite);
                     }

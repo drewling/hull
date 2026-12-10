@@ -294,6 +294,9 @@ fn project_root_recovery_result(
         ProjectRootRecoveryOutcome::FolderRejected => {
             "That folder can’t be used for this project. Choose another."
         }
+        ProjectRootRecoveryOutcome::FolderInUse => {
+            "Another project already uses that folder. Choose another."
+        }
         ProjectRootRecoveryOutcome::CouldNotFinishRecovery => {
             "Couldn't get this project ready. Try again."
         }

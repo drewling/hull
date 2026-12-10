@@ -1,0 +1,7 @@
+# Use HULL_CAPTURE_VIEWER=cited at 1280x1000. Opens a source file cited as viewer-source.rs:12-14.
+sleep:1200
+click:83,186
+sleep:700
+click:479,246
+sleep:800
+shot file-viewer-cited

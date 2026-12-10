@@ -1,6 +1,4 @@
 use super::*;
-use std::io::{Read, Write};
-use std::net::TcpListener;
 
 fn send_text(window: &mut gpui::VisualTestContext, view: &gpui::Entity<SeatView>, text: &str) {
     window.simulate_input(text);
@@ -25,49 +23,8 @@ async fn a_queued_message_can_be_taken_back_before_the_seat_reads_it(
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let routes = serde_json::json!({"default_route":"local", "routes":[{"id":"local", "provider_id":"local", "provider":"chat_completions", "endpoint":format!("http://{}/v1", listener.local_addr().unwrap()), "api_key_env":"PATH", "model":"fixture"}]});
-    std::fs::write(
-        root.path().join("provider-routes.json"),
-        serde_json::to_vec(&routes).unwrap(),
-    )
-    .unwrap();
-    let (release, wait) = std::sync::mpsc::channel();
-    // Only the first message ever reaches the provider; a second connection fails the test.
-    let server = std::thread::spawn(move || {
-        let (mut socket, _) = listener.accept().unwrap();
-        socket
-            .set_read_timeout(Some(std::time::Duration::from_secs(5)))
-            .unwrap();
-        let mut bytes = Vec::new();
-        let mut buffer = [0; 4096];
-        loop {
-            let count = socket.read(&mut buffer).unwrap();
-            assert_ne!(count, 0);
-            bytes.extend_from_slice(&buffer[..count]);
-            let request = String::from_utf8_lossy(&bytes);
-            if let Some((head, body)) = request.split_once("\r\n\r\n") {
-                let length = head
-                    .lines()
-                    .find_map(|line| {
-                        line.to_ascii_lowercase()
-                            .strip_prefix("content-length:")?
-                            .trim()
-                            .parse::<usize>()
-                            .ok()
-                    })
-                    .unwrap_or(0);
-                if body.len() >= length {
-                    break;
-                }
-            }
-        }
-        assert!(!String::from_utf8_lossy(&bytes).contains("wrong database"));
-        wait.recv_timeout(std::time::Duration::from_secs(5))
-            .unwrap();
-        let body = "data: {\"choices\":[{\"delta\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
-        write!(socket, "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
-    });
+    let (release, server) =
+        crate::runtime_data::test_support::gated_provider(root.path(), 1, Some("wrong database"));
     let mut host =
         crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
     let data = host.data();
@@ -94,7 +51,7 @@ async fn a_queued_message_can_be_taken_back_before_the_seat_reads_it(
     send_text(window, &view, "use the wrong database");
     window
         .condition(&view, |view, cx| {
-            view.queued_sends.len() == 1
+            view.queued_messages.len() == 1
                 && !view.composer_sending
                 && view.editor.read(cx).value().is_empty()
         })
@@ -107,11 +64,10 @@ async fn a_queued_message_can_be_taken_back_before_the_seat_reads_it(
         .center();
 
     // The seat reading the message first is reported, and the message stays queued.
-    let run = window.update(|_, cx| view.read(cx).queued_sends[0].pending.run);
+    let run = window.update(|_, cx| view.read(cx).queued_messages[0].run);
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
-            let target = view.target;
-            view.finish_take_back(target, run, Ok(false), window, cx);
+            view.finish_take_back(run, Ok(None), window, cx);
         });
     });
     super::settle_toasts(window);
@@ -124,29 +80,12 @@ async fn a_queued_message_can_be_taken_back_before_the_seat_reads_it(
                     .is_some_and(|label| label.contains("already picked this up"))),
             "the notice says the seat already has it"
         );
-        assert_eq!(view.read(cx).queued_sends.len(), 1);
+        assert_eq!(view.read(cx).queued_messages.len(), 1);
     });
-
-    // Leaving the chat parks the waiting message; returning brings Take back with it.
-    window.update(|window, cx| {
-        view.update(cx, |view, _| {
-            let other = SeatViewTarget {
-                project: Some(hull_core::ProjectId::new()),
-                seat: hull_core::SeatId::new(),
-            };
-            view.swap_queued_sends(other);
-            assert!(view.queued_sends.is_empty());
-            assert_eq!(view.parked_queued_sends[&target].len(), 1);
-            view.swap_queued_sends(target);
-            assert_eq!(view.queued_sends.len(), 1);
-        });
-        window.refresh();
-    });
-    window.update(|window, cx| window.draw(cx).clear(cx));
 
     window.simulate_click(take_back, Modifiers::default());
     window
-        .condition(&view, |view, _| view.queued_sends.is_empty())
+        .condition(&view, |view, _| view.queued_messages.is_empty())
         .await;
     window.update(|_, cx| {
         assert_eq!(

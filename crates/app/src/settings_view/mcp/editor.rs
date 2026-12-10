@@ -52,13 +52,19 @@ impl McpEditor {
         if name.is_empty() || address.is_empty() {
             return Err(());
         }
-        let (command, cwd, endpoint) = match self.transport {
-            HostMcpTransport::Stdio => (
-                McpFieldChange::Replace(address),
-                McpFieldChange::Replace(self.cwd.to_str().ok_or(())?.to_owned()),
-                McpFieldChange::Clear,
-            ),
+        let (command, args, cwd, endpoint) = match self.transport {
+            HostMcpTransport::Stdio => {
+                let mut words = shlex::split(&address).ok_or(())?.into_iter();
+                let command = words.next().ok_or(())?;
+                (
+                    McpFieldChange::Replace(command),
+                    McpFieldChange::Replace(words.collect()),
+                    McpFieldChange::Replace(self.cwd.to_str().ok_or(())?.to_owned()),
+                    McpFieldChange::Clear,
+                )
+            }
             HostMcpTransport::Http => (
+                McpFieldChange::Clear,
                 McpFieldChange::Clear,
                 McpFieldChange::Clear,
                 McpFieldChange::Replace(address),
@@ -72,7 +78,7 @@ impl McpEditor {
                 command,
                 cwd,
                 endpoint,
-                args: McpFieldChange::Clear,
+                args,
                 env: McpFieldChange::Clear,
                 headers: McpFieldChange::Clear,
                 enabled: self.enabled,

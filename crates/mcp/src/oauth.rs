@@ -97,9 +97,15 @@ impl CredentialStore for FileCredentialStore {
 
     async fn clear(&self) -> Result<(), AuthError> {
         let path = self.0.clone();
-        blocking(move || match std::fs::remove_file(path) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-            _ => Ok(()),
+        blocking(move || {
+            // Older versions kept a client secret beside the tokens; signing out removes it too.
+            for file in [path.with_extension("secret"), path] {
+                match std::fs::remove_file(file) {
+                    Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+                    _ => {}
+                }
+            }
+            Ok(())
         })
         .await
     }
@@ -243,8 +249,11 @@ mod tests {
         use std::os::unix::fs::PermissionsExt as _;
         assert_eq!(mode(&directory), 0o700);
         assert_eq!(mode(&store.0), 0o600);
+        let old_secret = store.0.with_extension("secret");
+        std::fs::write(&old_secret, "old").unwrap();
         store.clear().await.unwrap();
         assert!(store.load().await.unwrap().is_none());
+        assert!(!old_secret.exists());
     }
 
     #[test]

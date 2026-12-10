@@ -265,43 +265,25 @@ impl Runtime {
         let mut host_sessions = Vec::new();
         for entry in connected {
             let project = entry.session.key().project();
-            let collision = entry.catalog.tools.iter().any(|schema| {
-                super::tools::reserved_tool_name(&schema.name)
-                    || host_tools.contains_key(&schema.name)
-                    || tools.iter().any(|tool| {
-                        tool.schema().name == schema.name
-                            && (tool.project_scope().is_none()
-                                || project.is_none()
-                                || tool.project_scope() == project)
-                    })
-            });
-            if collision {
-                failures
-                    .entry(project)
-                    .or_default()
-                    .push(super::McpServerFailure {
-                        server: entry.session.key().server().to_owned(),
-                        reason: "tool name conflicts with another tool".into(),
-                    });
-                close_logged(std::slice::from_ref(&entry.session)).await;
-                continue;
-            }
-            for schema in entry.catalog.tools {
-                let registration = ToolRegistration::mcp(
-                    project,
-                    entry.session.clone(),
-                    entry.catalog.revision.clone(),
-                    schema,
-                );
-                if project.is_none() {
-                    host_tools.insert(registration.schema().name.clone(), registration);
-                } else {
+            if project.is_none() {
+                let session = entry.session.clone();
+                match crate::host_mcp_lifecycle::register_host_mcp_catalog(&mut host_tools, entry) {
+                    Ok(()) => host_sessions.push(session),
+                    Err(failure) => {
+                        close_logged(std::slice::from_ref(&session)).await;
+                        failures.entry(None).or_default().push(failure);
+                    }
+                }
+            } else {
+                for schema in entry.catalog.tools {
+                    let registration = ToolRegistration::mcp(
+                        project,
+                        entry.session.clone(),
+                        entry.catalog.revision.clone(),
+                        schema,
+                    );
                     tools.push(registration);
                 }
-            }
-            if project.is_none() {
-                host_sessions.push(entry.session);
-            } else {
                 sessions.push(entry.session);
             }
         }

@@ -94,6 +94,27 @@ pub struct ExpandedCommand {
     pub instruction_layer: String,
 }
 
+impl ExpandedCommand {
+    /// The finished user message: the instruction layer ahead of what the person typed, with the
+    /// typed text as its display text.
+    #[must_use]
+    pub fn into_message(self, id: hull_core::MessageId) -> hull_core::Message {
+        hull_core::Message::new(
+            id,
+            hull_core::Role::User,
+            vec![
+                hull_core::ContentBlock::Text {
+                    text: self.instruction_layer,
+                },
+                hull_core::ContentBlock::Text {
+                    text: self.original_message.clone(),
+                },
+            ],
+        )
+        .with_display_text(self.original_message)
+    }
+}
+
 /// A user-requested conversation compaction command.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CompactCommand {
@@ -324,8 +345,18 @@ impl CommandRegistry {
         &self,
         original_message: &str,
     ) -> Result<Option<ExpandedCommand>, CommandError> {
-        let Some(invocation) = self.parse(original_message)? else {
-            return Ok(None);
+        let invocation = match self.parse(original_message) {
+            Ok(Some(invocation)) => invocation,
+            Ok(None) => return Ok(None),
+            // A built-in with malformed arguments is still a built-in, not a bad custom prompt.
+            Err(CommandError::InvalidArguments)
+                if self
+                    .matching_entry(original_message)
+                    .is_some_and(|entry| entry.kind == CommandKind::BuiltIn) =>
+            {
+                return Err(CommandError::BuiltIn);
+            }
+            Err(error) => return Err(error),
         };
         match invocation.entry.kind {
             CommandKind::BuiltIn => Err(CommandError::BuiltIn),
@@ -351,34 +382,28 @@ impl CommandRegistry {
             .max_by_key(|(entry, _)| entry.name.len())
     }
 
-    /// Expand a command or skill shortcut into a labeled instruction layer.
-    ///
-    /// Built-ins are deliberately not expanded as prompt templates. Skills are not expanded
-    /// either: the model loads them through the skill tool.
+    /// Expand a custom command into a labeled instruction layer. Built-ins and skills never
+    /// reach here: [`Self::expand_message`] handles them.
     ///
     /// # Errors
     /// Returns a [`CommandError`] when command content changed, arguments are missing, or a
     /// referenced project file is unavailable or unsafe.
-    pub fn expand(
+    fn expand(
         &self,
         invocation: &CommandInvocation,
         project_root: Option<&Path>,
     ) -> Result<ExpandedCommand, CommandError> {
         let source = invocation.entry.source.as_deref();
-        let body = match invocation.entry.kind {
-            CommandKind::BuiltIn => return Err(CommandError::BuiltIn),
-            CommandKind::Skill => return Err(CommandError::NotFound),
-            CommandKind::Custom => {
-                let source = source.ok_or(CommandError::Changed)?;
-                let command_root = source.parent().ok_or(CommandError::Changed)?;
-                let canonical_root =
-                    fs::canonicalize(command_root).map_err(|_| CommandError::Changed)?;
-                let canonical_source = fs::canonicalize(source).map_err(|_| CommandError::Read)?;
-                if !canonical_source.starts_with(&canonical_root) || !canonical_source.is_file() {
-                    return Err(CommandError::Changed);
-                }
-                read_project_file(&canonical_source)?
+        let body = {
+            let source = source.ok_or(CommandError::Changed)?;
+            let command_root = source.parent().ok_or(CommandError::Changed)?;
+            let canonical_root =
+                fs::canonicalize(command_root).map_err(|_| CommandError::Changed)?;
+            let canonical_source = fs::canonicalize(source).map_err(|_| CommandError::Read)?;
+            if !canonical_source.starts_with(&canonical_root) || !canonical_source.is_file() {
+                return Err(CommandError::Changed);
             }
+            read_project_file(&canonical_source)?
         };
         let expanded = expand_arguments(&body, &invocation.arguments)?;
         let expanded = context_files::expand_context_files(&expanded, project_root)?;
@@ -457,9 +482,8 @@ fn expand_arguments(body: &str, arguments: &[String]) -> Result<String, CommandE
                 digits.push(digit);
                 chars.next();
             }
-            let index = digits
-                .parse::<usize>()
-                .map_err(|_| CommandError::InvalidArguments)?;
+            // An unreadable placeholder is a fault in the command file, not in what was typed.
+            let index = digits.parse::<usize>().map_err(|_| CommandError::Changed)?;
             if index == 0 {
                 expanded.push('$');
                 expanded.push_str(&digits);

@@ -35,7 +35,10 @@ pub(super) struct OlderMatches {
     query: String,
     pub(super) runs: VecDeque<RunId>,
     cursor: Option<String>,
+    exhausted: bool,
     searching: bool,
+    /// Why the last saved-chat search failed; shown in the find bar, and Enter retries.
+    error: Option<&'static str>,
     task: Option<Task<()>>,
 }
 
@@ -79,7 +82,7 @@ impl TranscriptView {
             let subscription = cx.subscribe(&input, |this, _, event, cx| match event {
                 InputEvent::Change => {
                     this.refresh_find_matches(true, false, None, cx);
-                    this.search_older_matches(cx);
+                    this.reset_older_matches(cx);
                 }
                 InputEvent::PressEnter { shift, .. } => this.move_find_match(*shift, cx),
                 _ => {}
@@ -178,25 +181,23 @@ impl TranscriptView {
         self.advance_jump(cx);
     }
 
-    /// Looks up the query in the saved chat, so Find can reach runs that are not loaded.
-    fn search_older_matches(&mut self, cx: &mut Context<Self>) {
+    /// Forgets saved-chat matches for the previous query; they are searched when Find moves past
+    /// the loaded ones.
+    fn reset_older_matches(&mut self, cx: &mut Context<Self>) {
         let Some(find) = &mut self.find else { return };
-        let query = find.input.read(cx).value().to_string();
         find.jump = None;
         find.older = OlderMatches {
-            searching: !query.trim().is_empty(),
-            query,
+            query: find.input.read(cx).value().to_string(),
             ..OlderMatches::default()
         };
-        self.fetch_older_page(cx);
     }
 
+    /// Reads saved-chat pages until one holds a match in a run that is not loaded, then jumps to it.
     fn fetch_older_page(&mut self, cx: &mut Context<Self>) {
         let Some(find) = &mut self.find else { return };
-        if !find.older.searching {
-            return;
-        }
-        let (query, cursor) = (find.older.query.clone(), find.older.cursor.take());
+        find.older.searching = true;
+        find.older.error = None;
+        let (query, cursor) = (find.older.query.clone(), find.older.cursor.clone());
         let (data, target) = (self.data.clone(), self.target);
         find.older.task = Some(cx.spawn(async move |this, cx| {
             let result = data.search_seat_chat(target, query.clone(), cursor).await;
@@ -215,17 +216,18 @@ impl TranscriptView {
                                 find.older.runs.push_back(run);
                             }
                         }
+                        find.older.exhausted = page.next_cursor.is_none();
                         find.older.cursor = page.next_cursor;
-                        find.older.searching = find.older.cursor.is_some();
-                        if find.older.searching {
+                        if find.older.runs.is_empty() && !find.older.exhausted {
                             this.fetch_older_page(cx);
+                        } else {
+                            find.older.searching = false;
+                            this.jump_to_older_match(cx);
                         }
                     }
                     Err(error) => {
                         find.older.searching = false;
-                        this.error = Some(transcript_error_copy(&error));
-                        this.error_owner = std::sync::Arc::new(());
-                        this.sync_error_toast(cx);
+                        find.older.error = Some(transcript_error_copy(&error));
                     }
                 }
                 cx.notify();
@@ -245,13 +247,28 @@ impl TranscriptView {
         find.older.runs.retain(|run| !loaded.contains(run));
     }
 
-    /// Loads the newest older run that holds a match; Find shows its match once it arrives.
+    /// Loads the newest older run that holds a match, searching the saved chat first if none is
+    /// known yet; Find shows its match once it arrives. Returns whether it took over the move.
     fn jump_to_older_match(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(find) = &mut self.find else {
             return false;
         };
         let Some(run) = find.older.runs.front().copied() else {
-            return false;
+            if find.older.searching {
+                return true;
+            }
+            // With every run loaded there is nothing older to search, so Find wraps instead.
+            let unloaded = self.run_descriptors.iter().any(|descriptor| {
+                !self
+                    .loaded_runs
+                    .iter()
+                    .any(|loaded| loaded.metadata.run == descriptor.run)
+            });
+            let search = unloaded && !find.older.exhausted && !find.older.query.trim().is_empty();
+            if search {
+                self.fetch_older_page(cx);
+            }
+            return search;
         };
         find.older.runs.retain(|older| *older != run);
         find.jump = Some(run);
@@ -270,11 +287,10 @@ impl TranscriptView {
         if loaded.is_some_and(|loaded| loaded.page_load_state.first_page_loaded()) {
             if let Some(find) = &mut self.find {
                 find.jump = None;
-                let last = find
-                    .results
-                    .matches
-                    .iter()
-                    .rposition(|item| self.rows[item.row].run == run);
+                let last =
+                    find.results.matches.iter().rposition(|item| {
+                        self.rows.get(item.row).is_some_and(|row| row.run == run)
+                    });
                 if let Some(index) = last {
                     find.results.selected = index;
                     self.apply_find_highlights(cx);
@@ -494,10 +510,12 @@ impl TranscriptView {
                 gpui::div()
                     .flex_shrink_0()
                     .text_color(cx.hull_theme().text_muted)
-                    .child(if find.older.searching {
-                        format!("{position} of {count} · Searching earlier messages…")
-                    } else {
-                        format!("{position} of {count}")
+                    .child(match (find.older.searching, find.older.error) {
+                        (true, _) => {
+                            format!("{position} of {count} · Searching earlier messages…")
+                        }
+                        (_, Some(error)) => format!("{position} of {count} · {error}"),
+                        _ => format!("{position} of {count}"),
                     }),
             )
             .child(

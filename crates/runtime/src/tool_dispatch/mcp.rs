@@ -23,9 +23,16 @@ pub(super) async fn invoke_registered_mcp(
         .ok()
         .and_then(Timestamp::from_utc)
         .ok_or(RuntimeError::McpCallRejected)?;
+    // The server knows the tool by its own name, without Hull's `mcp__<server>__` prefix.
+    let server_call = registration
+        .schema()
+        .name
+        .strip_prefix(&crate::tools::mcp_tool_name(session.key().server(), ""))
+        .and_then(|name| ToolCall::new(call.id(), name, call.arguments().clone()).ok())
+        .ok_or(RuntimeError::UnknownTool)?;
     let request = McpCall::new(
         execution.run.clone(),
-        call.clone(),
+        server_call,
         catalog_revision.clone(),
         registration.schema().schema_hash.clone(),
         deadline,
@@ -71,7 +78,6 @@ pub(super) async fn invoke_mcp_tool(
         Ok((result, images)) => return Ok((result.outcome().clone(), images)),
         Err(error) => error,
     };
-    let needs_sign_in = error.needs_sign_in();
     // A transport failure arrives wrapped with its cause; the kind is the wrapped error.
     while let McpError::Caused { context, .. } = error {
         error = *context;
@@ -86,7 +92,7 @@ pub(super) async fn invoke_mcp_tool(
             ),
         },
         McpError::ScopeMismatch => return Err(RuntimeError::McpCallRejected),
-        _ if needs_sign_in => ToolOutcome::Error {
+        McpError::SignInNeeded => ToolOutcome::Error {
             code: "mcp_needs_sign_in".into(),
             message: "This MCP server needs sign-in, so the call was not sent. The user signs in from Settings > MCP.".into(),
         },

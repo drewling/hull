@@ -53,6 +53,7 @@ pub enum RuntimeStoreErrorKind {
     InvalidContinuationCursor,
     RevisionConflict,
     ProjectArchived,
+    ProjectRootInUse,
     InvalidTransition,
     LimitExceeded,
     WorkNotAuthorized,
@@ -105,6 +106,9 @@ impl RuntimeStoreFailure {
             }
             StoreError::Project(hull_store::ProjectErrorKind::Archived) => {
                 RuntimeStoreErrorKind::ProjectArchived
+            }
+            StoreError::Project(hull_store::ProjectErrorKind::RootInUse) => {
+                RuntimeStoreErrorKind::ProjectRootInUse
             }
             StoreError::Run(hull_store::RunErrorKind::InvalidTransition) => {
                 RuntimeStoreErrorKind::InvalidTransition
@@ -261,6 +265,8 @@ pub enum RuntimeError {
     ProjectRootChanged,
     #[error("command is not a project-list mutation")]
     InvalidProjectCommand,
+    #[error("chat history query is invalid: {0}")]
+    InvalidChatHistoryQuery(String),
     #[error("task input is missing or does not match its message")]
     InvalidWorkExecutionInput,
     #[error("user-model rewrite has no eligible evidence or another rewrite is already active")]

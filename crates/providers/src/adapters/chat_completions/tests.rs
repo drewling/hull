@@ -88,7 +88,7 @@ fn unsupported_file_is_rejected_before_request() {
     let text_artifact = hull_core::ArtifactRef {
         path: hull_core::ProjectRelativePath::new("attachments/text").unwrap(),
         content_hash: ContentHash::sha256(&text),
-        media_type: Some("text/plain".into()),
+        media_type: Some("application/octet-stream".into()),
     };
     let text_message = Message::new(
         MessageId::new(),

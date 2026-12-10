@@ -82,7 +82,7 @@ fn saved_instruction_layer_is_hidden_and_the_typed_message_is_shown() {
             },
         ],
     );
-    assert_eq!(message_text(&message), "/aside check the site");
+    let message = message.with_display_text("/aside check the site".to_owned());
     assert_eq!(
         transcript_display_message(&message).map(|(_, text)| text),
         Some("/aside check the site".to_owned())

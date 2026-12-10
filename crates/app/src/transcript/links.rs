@@ -26,28 +26,51 @@ const FILE_EXTENSIONS: &[&str] = &[
     "zsh",
 ];
 
-/// Drops a trailing `:line`, `:line:column` or `#L12`/`#L12-L20` location from a path.
+/// Lines a link cites, 1-based and inclusive.
+pub(crate) type CitedLines = std::ops::RangeInclusive<usize>;
+
+fn line_number(value: &str) -> Option<usize> {
+    let value = value.strip_prefix('L').unwrap_or(value);
+    (!value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| value.parse().ok())
+        .flatten()
+        .filter(|line| *line > 0)
+}
+
+/// `12` or `12-20` (`L12-L20` in a `#L` suffix).
+fn cited_range(value: &str) -> Option<CitedLines> {
+    let (start, end) = value
+        .split_once('-')
+        .map_or((value, value), |(start, end)| (start, end));
+    let (start, end) = (line_number(start)?, line_number(end)?);
+    (start <= end).then_some(start..=end)
+}
+
+/// Splits a trailing `:line`, `:line:column`, `:12-20` or `#L12`/`#L12-L20` location off a path.
+fn split_location(value: &str) -> (&str, Option<CitedLines>) {
+    if let Some((head, lines)) = value.rsplit_once("#L")
+        && let Some(lines) = cited_range(lines)
+    {
+        return (head, Some(lines));
+    }
+    let Some((head, tail)) = value.rsplit_once(':') else {
+        return (value, None);
+    };
+    if tail.starts_with('L') {
+        return (value, None);
+    }
+    if line_number(tail).is_some()
+        && let Some((path, line)) = head.rsplit_once(':')
+        && let Some(line) = line_number(line)
+    {
+        // `path:line:column`: the column is dropped.
+        return (path, Some(line..=line));
+    }
+    cited_range(tail).map_or((value, None), |lines| (head, Some(lines)))
+}
+
 fn without_location(value: &str) -> &str {
-    let mut path = value;
-    for _ in 0..2 {
-        match path.rsplit_once(':') {
-            Some((head, line)) if !line.is_empty() && line.bytes().all(|b| b.is_ascii_digit()) => {
-                path = head;
-            }
-            _ => break,
-        }
-    }
-    match path.rsplit_once("#L") {
-        Some((head, lines))
-            if !lines.is_empty()
-                && lines
-                    .bytes()
-                    .all(|b| b.is_ascii_digit() || b == b'-' || b == b'L') =>
-        {
-            head
-        }
-        _ => path,
-    }
+    split_location(value).0
 }
 
 /// Whether a word reads as a local file path an agent mentioned, such as `src/main.rs:12`,
@@ -318,8 +341,17 @@ pub(crate) fn open_link(
                 return;
             };
             let target = transcript.read(cx).target;
+            let lines = if value.contains("://") {
+                None
+            } else {
+                split_location(value.trim()).1
+            };
             transcript.update(cx, |_, cx| {
-                cx.emit(TranscriptEvent::OpenFileRequested { target, path });
+                cx.emit(TranscriptEvent::OpenFileRequested {
+                    target,
+                    path,
+                    lines,
+                });
             });
             return;
         }
@@ -404,6 +436,23 @@ fn safe_external_file(path: &Path) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn locations_name_the_cited_lines() {
+        for (value, path, lines) in [
+            ("src/main.rs:184", "src/main.rs", Some(184..=184)),
+            ("src/main.rs:184:9", "src/main.rs", Some(184..=184)),
+            ("src/main.rs:8-10", "src/main.rs", Some(8..=10)),
+            ("README.md#L30", "README.md", Some(30..=30)),
+            ("README.md#L30-L36", "README.md", Some(30..=36)),
+            ("README.md#L30-36", "README.md", Some(30..=36)),
+            ("src/main.rs", "src/main.rs", None),
+            ("src/main.rs:0", "src/main.rs:0", None),
+            ("src/main.rs:10-8", "src/main.rs:10-8", None),
+        ] {
+            assert_eq!(super::split_location(value), (path, lines), "{value}");
+        }
+    }
+
     #[test]
     fn plain_messages_link_only_the_path() {
         let text = "Check (src/main.rs:12), `~/notes.md` and github.com/x/y.rs, not Node.js.\nAlso /tmp/out.log";

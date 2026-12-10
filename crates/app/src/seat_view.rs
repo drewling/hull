@@ -1,7 +1,9 @@
 //! Composed seat detail surface, independent of shell navigation.
 
 mod attachment;
-pub(crate) use attachment::{AttachmentError, pasted_attachments, read_attachment};
+pub(crate) use attachment::{
+    AttachmentError, attachment_prompt_options, pasted_attachments, read_attachments,
+};
 mod command_suggestions;
 mod effort;
 mod file_resize;
@@ -180,10 +182,11 @@ pub(crate) struct SeatView {
     file_viewer_focus: Option<FocusHandle>,
     file_panel_focus: FocusHandle,
     file_viewer_resize_focus: FocusHandle,
-    _file_viewer_bounds: Subscription,
     file_tree_resize_focus: FocusHandle,
     file_viewer_resize_owner: std::rc::Rc<()>,
     file_viewer_width: f32,
+    /// Width of the whole seat pane (chat plus viewer) from the last paint.
+    pane_width: std::rc::Rc<std::cell::Cell<f32>>,
     file_tree_width: f32,
     _transcript_subscription: Subscription,
     context_usage: hull_runtime::ContextUsageState,
@@ -205,9 +208,11 @@ pub(crate) struct SeatView {
     schedule_selected: bool,
     latest_submitted_run: Option<RunId>,
     pending_sent_drafts: Vec<PendingSentDraft>,
+    /// What Runtime holds for this seat while it is busy, shown under the transcript.
+    queued_messages: Vec<crate::runtime_data::QueuedMessage>,
+    /// Receipts for the queued messages this view sent.
     queued_sends: Vec<queued::QueuedSend>,
-    /// Waiting messages of chats that are not open, restored when their chat returns.
-    parked_queued_sends: std::collections::HashMap<SeatViewTarget, Vec<queued::QueuedSend>>,
+    taking_back: std::collections::HashSet<RunId>,
     failed_sent_drafts: Vec<(PendingSentDraft, String)>,
     stop_requested_for: Option<(SeatViewTarget, RunId)>,
     stop_error: Option<(SeatViewTarget, RunId, String)>,
@@ -427,6 +432,7 @@ impl SeatView {
                 false,
             );
         }
+        let queued_messages = data.queued_seat_messages(target).unwrap_or_default();
         let current_run = project_seat
             .as_ref()
             .map_or(Err(ViewError::Unknown), |(_, seat)| seat.current_run);
@@ -446,10 +452,12 @@ impl SeatView {
             &transcript,
             window,
             |view, _, event, window, cx| match event {
-                crate::transcript::TranscriptEvent::OpenFileRequested { target, path }
-                    if view.target == *target =>
-                {
-                    view.request_file(path.clone(), window, cx);
+                crate::transcript::TranscriptEvent::OpenFileRequested {
+                    target,
+                    path,
+                    lines,
+                } if view.target == *target => {
+                    view.request_file(path.clone(), lines.clone(), window, cx);
                 }
                 crate::transcript::TranscriptEvent::ContextUsageChanged { target, usage }
                     if view.target == *target && view.context_usage != *usage =>
@@ -614,19 +622,10 @@ impl SeatView {
             file_viewer_focus: None,
             file_panel_focus: cx.focus_handle().tab_stop(true),
             file_viewer_resize_focus: cx.focus_handle().tab_stop(true),
-            _file_viewer_bounds: cx.observe_window_bounds(window, |view, window, cx| {
-                if view.file_viewer.is_some()
-                    && window.viewport_size().width
-                        < gpui::px(crate::theme::FILE_VIEWER_NARROW_WINDOW)
-                    && (view.file_viewer_resize_focus.is_focused(window)
-                        || view.editor.read(cx).focus_handle(cx).is_focused(window))
-                {
-                    view.file_panel_focus.focus(window, cx);
-                }
-            }),
             file_tree_resize_focus: cx.focus_handle().tab_stop(true),
             file_viewer_resize_owner: std::rc::Rc::new(()),
             file_viewer_width: FILE_VIEWER_WIDTH,
+            pane_width: std::rc::Rc::default(),
             file_tree_width: FILE_TREE_WIDTH,
             _transcript_subscription: transcript_subscription,
             context_usage: hull_runtime::ContextUsageState::Unknown,
@@ -648,8 +647,9 @@ impl SeatView {
             schedule_selected: initial_draft.schedule,
             latest_submitted_run: None,
             pending_sent_drafts: Vec::new(),
+            queued_messages,
             queued_sends: Vec::new(),
-            parked_queued_sends: std::collections::HashMap::new(),
+            taking_back: std::collections::HashSet::new(),
             failed_sent_drafts: Vec::new(),
             stop_requested_for: None,
             stop_error: None,
@@ -767,8 +767,6 @@ impl SeatView {
             self.file_viewer_task = None;
             self.file_tree_task = None;
             self.file_tree = None;
-            self.terminal = None;
-            self.terminal_task = None;
             self.file_viewer = None;
             self.file_viewer_resize_owner = std::rc::Rc::new(());
             self.file_viewer_focus = None;
@@ -778,11 +776,13 @@ impl SeatView {
             }
             self.latest_submitted_run = None;
             self.pending_sent_drafts.clear();
-            self.swap_queued_sends(target);
+            self.queued_sends.clear();
+            self.taking_back.clear();
             self.failed_sent_drafts.clear();
             self.dismiss_provider_recovery_toast(cx);
             self.clear_effort_retry(window, cx);
             self.target = target;
+            self.refresh_queued_messages(cx);
             self.context_usage = hull_runtime::ContextUsageState::Unknown;
             self.message_task = None;
             self.attachment_task = None;
@@ -955,6 +955,7 @@ impl SeatView {
                         }
                         view.refresh_transcript_for(target, cx);
                         view.refresh_run_state(cx);
+                        view.refresh_queued_messages(cx);
                         if let Some(change) = change
                             && let Some(state) = change.state
                         {

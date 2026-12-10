@@ -210,12 +210,7 @@ pub(crate) async fn checked_response(
         .or_else(|| subscription_limit_reset(response.headers(), SystemTime::now()));
     let mut response = response;
     let body = consume_error_body_prefix(&mut response, cancellation).await?;
-    let mut message = provider_message(&body).filter(|message| {
-        secret.is_none_or(|secret| {
-            !message.contains(secret)
-                && !message.contains(&base64::engine::general_purpose::STANDARD.encode(secret))
-        })
-    });
+    let mut message = provider_message(&body, secret);
     let source = match status {
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => ProviderError::Authentication,
         StatusCode::TOO_MANY_REQUESTS => {
@@ -291,8 +286,8 @@ pub(super) fn unsafe_character(character: char) -> bool {
         || matches!(character, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
-/// A keyless provider's error message, cut to 300 characters and scrubbed of obvious secrets.
-pub(crate) fn provider_message(body: &[u8]) -> Option<String> {
+/// Scrub the provider's message before applying the display limit.
+fn provider_message(body: &[u8], secret: Option<&str>) -> Option<String> {
     let value: Value = serde_json::from_slice(body).ok()?;
     let message: String = value
         .pointer("/error/message")?
@@ -354,8 +349,16 @@ pub(crate) fn provider_message(body: &[u8]) -> Option<String> {
             word.to_owned()
         });
     }
-    let text: String = words.join(" ").chars().take(300).collect();
-    (!text.is_empty()).then_some(text)
+    let text = words.join(" ");
+    if text.is_empty()
+        || secret.is_some_and(|secret| {
+            text.contains(secret)
+                || text.contains(&base64::engine::general_purpose::STANDARD.encode(secret))
+        })
+    {
+        return None;
+    }
+    Some(text.chars().take(300).collect())
 }
 
 fn credential_assignment(word: &str) -> Option<(&str, &str)> {
@@ -684,7 +687,7 @@ mod tests {
         }})
         .to_string();
 
-        let message = provider_message(body.as_bytes()).expect("message");
+        let message = provider_message(body.as_bytes(), None).expect("message");
 
         assert!(!message.contains("secret-value"));
         assert!(!message.contains("another-secret"));
@@ -702,7 +705,7 @@ mod tests {
     #[test]
     fn provider_message_strips_controls_before_detecting_credentials() {
         let body = serde_json::json!({"error": {"message": "Credit\u{0} low\napi_\u{202e}key=synthetic-secret\u{7} See https://example.test/path?token=private#fragment"}}).to_string();
-        let message = provider_message(body.as_bytes()).unwrap();
+        let message = provider_message(body.as_bytes(), None).unwrap();
         assert!(message.contains("Credit low"));
         assert!(!message.contains("synthetic-secret"));
         assert!(!message.contains("private"));
@@ -716,7 +719,7 @@ mod tests {
         }})
         .to_string();
 
-        let message = provider_message(body.as_bytes()).expect("message");
+        let message = provider_message(body.as_bytes(), None).expect("message");
 
         assert_eq!(
             message,
@@ -724,9 +727,13 @@ mod tests {
         );
         let long = serde_json::json!({"error": {"message": "x".repeat(900)}}).to_string();
         assert_eq!(
-            provider_message(long.as_bytes()).map(|m| m.len()),
+            provider_message(long.as_bytes(), None).map(|m| m.len()),
             Some(300)
         );
-        assert_eq!(provider_message(b"not json"), None);
+        let boundary =
+            serde_json::json!({"error": {"message": format!("{} sample", "x".repeat(297))}})
+                .to_string();
+        assert_eq!(provider_message(boundary.as_bytes(), Some("sample")), None);
+        assert_eq!(provider_message(b"not json", None), None);
     }
 }

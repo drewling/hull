@@ -280,19 +280,7 @@ impl Runtime {
         }
         // A targeted call runs the target project's own registration.
         let scope = if targetable_tool {
-            match targeted_project.or_else(|| context.project()) {
-                Some(project) => Some(project),
-                None if call.name() == "shell" => None,
-                None => {
-                    return finish_tool_call(
-                        call,
-                        crate::tools::tool_error(
-                            "project_required",
-                            "Select a target project using project_id.",
-                        ),
-                    );
-                }
-            }
+            targeted_project.or_else(|| context.project())
         } else {
             context.project()
         };
@@ -304,7 +292,7 @@ impl Runtime {
                 call,
                 crate::tools::tool_error(
                     "project_required",
-                    "This tool requires an active project seat run.",
+                    "This tool needs a project. Select one with project_id, or run it from an active project seat run.",
                 ),
             );
         }

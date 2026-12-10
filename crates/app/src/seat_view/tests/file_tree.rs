@@ -55,6 +55,111 @@ fn retained_file_divider_drag_does_not_resize_a_reopened_panel(cx: &mut gpui::Te
 }
 
 #[gpui::test]
+fn dragging_the_file_divider_never_squeezes_the_chat_below_its_minimum(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::{Modifiers, MouseButton, point, px, size};
+
+    let clock = cx.executor().clone();
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let root = TempDir::new().unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let (runtime, data, target, seat, _) = catalog::scripted_model_fixture(
+        root.path(),
+        &executor,
+        Arc::new(ScriptedProvider::new(vec![])),
+    );
+    let (view, window) = catalog::mount_catalog_view(cx, data, target, seat);
+    window.simulate_resize(size(px(1280.), px(800.)));
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| view.open_project_files(window, cx));
+        window.draw(cx).clear(cx);
+    });
+    clock.advance_clock(crate::interaction_motion::smooth().0);
+    window.update(|window, cx| {
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    let edge = window.debug_bounds("resize-file-viewer").unwrap().center();
+    let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+    window.simulate_mouse_down(edge, button, modifiers);
+    window.simulate_mouse_move(point(edge.x - px(18.), edge.y), Some(button), modifiers);
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.simulate_mouse_move(point(px(0.), edge.y), Some(button), modifiers);
+    window.simulate_mouse_up(point(px(0.), edge.y), button, modifiers);
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let chat = window.debug_bounds("seat-chat-pane").unwrap().size.width;
+    assert_eq!(
+        chat,
+        px(crate::components::CHAT_PANE_MIN_WIDTH),
+        "the viewer gives way before the chat"
+    );
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
+async fn narrowing_the_window_keeps_the_chat_pane_at_its_minimum(cx: &mut gpui::TestAppContext) {
+    use gpui::{px, size};
+
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let root = TempDir::new().unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let (runtime, data, target, seat, _) = catalog::scripted_model_fixture(
+        root.path(),
+        &executor,
+        Arc::new(ScriptedProvider::new(vec![])),
+    );
+    let (view, window) = catalog::mount_catalog_view(cx, data, target, seat);
+    window.simulate_resize(size(px(1280.), px(800.)));
+    window.update(|window, cx| view.update(cx, |view, cx| view.open_project_files(window, cx)));
+    window
+        .condition(&view, |view, _| view.file_browser_visible())
+        .await;
+    for width in [1008., 1100., 1280.] {
+        window.simulate_resize(size(px(width), px(800.)));
+        for _ in 0..3 {
+            window.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        let chat = window.debug_bounds("seat-chat-pane").unwrap().size.width;
+        let viewer = window.debug_bounds("file-viewer").unwrap().size.width;
+        assert!(
+            chat >= px(crate::components::CHAT_PANE_MIN_WIDTH) && viewer >= px(240.),
+            "chat {chat:?} and viewer {viewer:?} at {width}px"
+        );
+    }
+    for width in [1007., 900., 760.] {
+        window.simulate_resize(size(px(width), px(800.)));
+        for _ in 0..3 {
+            window.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        assert!(
+            window.debug_bounds("seat-chat-pane").is_none()
+                && window.debug_bounds("file-viewer").is_some(),
+            "the viewer alone shows at {width}px"
+        );
+    }
+    // Widening back restores the split.
+    window.simulate_resize(size(px(1010.), px(800.)));
+    for _ in 0..3 {
+        window.update(|window, cx| window.draw(cx).clear(cx));
+    }
+    let chat = window
+        .debug_bounds("seat-chat-pane")
+        .map(|bounds| bounds.size.width);
+    assert!(
+        chat.is_some_and(|chat| chat >= px(crate::components::CHAT_PANE_MIN_WIDTH)),
+        "chat pane is {chat:?} after widening to 1010px"
+    );
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 async fn file_dividers_receive_tab_focus_and_resize_with_arrow_keys(cx: &mut gpui::TestAppContext) {
     use gpui::{px, size};
 

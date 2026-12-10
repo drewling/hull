@@ -147,6 +147,21 @@ impl Runtime {
                 // Later tool rows belong after this turn's input, not before it as prior history.
                 let mut current_transcript_ids = raw_projected_transcript.iter().map(hull_core::Message::id).collect();
                 let mut todo_nudge = None;
+                // A `/skill` word loads that skill once, as a tool call of its own, before the
+                // model's first call. The user's message stays exactly as typed.
+                let mut invoked_skill_turn = match messages
+                    .iter()
+                    .rev()
+                    .find(|message| message.role() == Role::User)
+                    .map(Message::content)
+                {
+                    Some([ContentBlock::Text { text }])
+                        if tool_schemas.iter().any(|tool| tool.name == "skill") =>
+                    {
+                        self.invoked_skill(project, text).await.and_then(skill_load_turn)
+                    }
+                    _ => None,
+                };
                 if let Some(reason) = &prompt_veto {
                     final_text = format!("Prompt blocked by configured hook: {reason}");
                     return Ok(());
@@ -403,7 +418,13 @@ impl Runtime {
                         .iter()
                         .map(|tool| tool.name.clone())
                         .collect::<Vec<_>>();
-                    let turn = match model_call::run(
+                    let invoked_skill_turn = invoked_skill_turn
+                        .take()
+                        .filter(|_| call_kind == turn_loop::CallKind::ToolEnabled);
+                    let turn = if let Some(turn) = invoked_skill_turn {
+                        generation_activity_started = true;
+                        turn
+                    } else { match model_call::run(
                         self,
                         model_call::ProviderCallInput {
                             context: &context,
@@ -465,7 +486,7 @@ impl Runtime {
                             provider_error = Some(error);
                             break;
                         }
-                    };
+                    } };
                     if call_kind == turn_loop::CallKind::Landing || turn.tool_calls.is_empty() {
                         match response::run(
                             self,
@@ -496,7 +517,11 @@ impl Runtime {
                             response::ProviderResponseAction::Stop => break,
                         }
                     }
-                    let refresh_tools = turn.tool_calls.iter().any(|call| call.name() == "code_mode");
+                    // Both can add, remove or toggle MCP servers, so the next request must list the new tools.
+                    let refresh_tools = turn
+                        .tool_calls
+                        .iter()
+                        .any(|call| matches!(call.name(), "code_mode" | "mcp_servers"));
                     let should_stop_generation = tool_turn::run(
                         self,
                         tool_turn::ToolTurnInput {
@@ -688,4 +713,20 @@ impl Runtime {
             Ok(())
         }
     }
+}
+
+fn skill_load_turn(name: String) -> Option<crate::provider_stream::ProviderTurn> {
+    let id = hull_core::ToolCallId::new();
+    let provider_id =
+        hull_core::ProviderCallId::new(format!("call_{}", id.as_uuid().simple())).ok()?;
+    let call = hull_core::ToolCall::new(id, "skill", serde_json::json!({ "name": name }))
+        .ok()?
+        .with_provider_call_id(provider_id);
+    Some(crate::provider_stream::ProviderTurn {
+        text: String::new(),
+        tokens: None,
+        tool_calls: vec![call],
+        unrequested_tool_calls: Vec::new(),
+        activity_started: true,
+    })
 }

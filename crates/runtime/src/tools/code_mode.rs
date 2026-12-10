@@ -21,6 +21,14 @@ const MEMORY_LIMIT: usize = 32 * 1024 * 1024;
 /// Longer than one MCP call (120 s), so a slow call reports its own result.
 const TIMEOUT: Duration = Duration::from_secs(180);
 
+/// Tools the model must call directly, never from code.
+const DIRECT_ONLY: [&str; 4] = [
+    "code_mode",
+    "project.ask_user",
+    "project.complete_work",
+    "answer_decision",
+];
+
 const DESCRIPTION: &str = "Run JavaScript (an async function body; await and return work) to call tools as tools[\"tool.name\"](arguments), which returns the tool result object. Chain calls and filter results in code, then return or text(value) only what you need: intermediate results never enter the conversation. Calls use the same authorization and hooks as direct calls. Ask, complete and answer decisions must be called directly.";
 
 /// The `code_mode` schema. Tools in `code_only` are not offered directly, so each gets a
@@ -307,12 +315,7 @@ fn run_worker(
     native_search: Option<NativeSearchContext>,
 ) -> (Result<String, String>, String, Option<ContentBlock>) {
     let (code, mut names) = input;
-    names.retain(|name| {
-        !matches!(
-            name.as_str(),
-            "code_mode" | "project.ask_user" | "project.complete_work" | "answer_decision"
-        )
-    });
+    names.retain(|name| !DIRECT_ONLY.contains(&name.as_str()));
     let available = names.clone();
     let handle = tokio::runtime::Handle::current();
     let count = AtomicUsize::new(0);
@@ -334,10 +337,19 @@ fn run_worker(
                 .map_err(|error| error.to_string());
             }
             if !available.contains(&name) {
-                return serde_json::to_string(&tool_error(
-                    "tool_unavailable",
-                    "This tool must be called directly, not from code mode.",
-                ))
+                return serde_json::to_string(&if DIRECT_ONLY.contains(&name.as_str()) {
+                    tool_error(
+                        "tool_unavailable",
+                        "This tool must be called directly, not from code mode.",
+                    )
+                } else {
+                    tool_error(
+                        "unknown_tool",
+                        format!(
+                            "No tool named {name}. Call one of the names code_mode lists, such as those in Object.keys(tools)."
+                        ),
+                    )
+                })
                 .map_err(|error| error.to_string());
             }
             let result = handle.block_on(invoke(

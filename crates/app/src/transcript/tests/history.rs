@@ -2273,15 +2273,13 @@ async fn find_loads_an_older_run_holding_a_phrase_missing_from_the_loaded_messag
             assert!(view.find.as_ref().unwrap().results.matches.is_empty());
         });
     });
-    // The saved-chat search reports the older match; Previous then loads back to it.
-    window
-        .condition(&view, |view, _| {
-            view.find
-                .as_ref()
-                .is_some_and(|find| !find.older.runs.is_empty())
+    // Typing does not search the saved chat; Enter past the loaded matches does, then jumps.
+    window.update(|_, cx| {
+        view.update(cx, |view, _| {
+            assert!(view.find.as_ref().unwrap().older.runs.is_empty());
         })
-        .await;
-    window.update(|_, cx| view.update(cx, |view, cx| view.move_find_match(true, cx)));
+    });
+    window.update(|_, cx| view.update(cx, |view, cx| view.move_find_match(false, cx)));
     window
         .condition(&view, |view, _| {
             view.loaded_runs.len() == 4

@@ -37,7 +37,9 @@ pub(super) async fn search(
         .await
     {
         Ok(page) => super::tool_success(json!(page).to_string()),
-        Err(RuntimeError::InvalidProjectCommand) => super::invalid_tool_arguments(),
+        Err(error @ RuntimeError::InvalidChatHistoryQuery(_)) => {
+            super::tool_error("invalid_tool_arguments", error.to_string())
+        }
         Err(error) => super::tool_error(
             "search_failed",
             format!("Chat history could not be read: {error}"),
@@ -63,7 +65,6 @@ pub struct ChatHistoryMatch {
 pub struct ChatHistoryPage {
     pub matches: Vec<ChatHistoryMatch>,
     pub next_cursor: Option<String>,
-    pub truncated: bool,
 }
 
 impl Runtime {
@@ -71,7 +72,7 @@ impl Runtime {
     /// narrow the chat; pass the returned cursor to continue.
     ///
     /// # Errors
-    /// Returns `InvalidProjectCommand` for an empty or oversized query or a bad cursor, and a
+    /// Returns `InvalidChatHistoryQuery` for an empty or oversized query or a bad cursor, and a
     /// Store error when saved history cannot be read.
     pub async fn search_chat_history(
         &self,
@@ -81,17 +82,21 @@ impl Runtime {
         cursor: Option<String>,
     ) -> Result<ChatHistoryPage, RuntimeError> {
         if query.is_empty() {
-            return Err(RuntimeError::InvalidProjectCommand);
+            return Err(RuntimeError::InvalidChatHistoryQuery(
+                "the query is empty".to_owned(),
+            ));
         }
         let cursor = cursor
             .as_deref()
             .map(serde_json::from_str::<Cursor>)
             .transpose()
-            .map_err(|_| RuntimeError::InvalidProjectCommand)?;
+            .map_err(|_| {
+                RuntimeError::InvalidChatHistoryQuery("the cursor is not valid".to_owned())
+            })?;
         let matcher = RegexBuilder::new(&regex::escape(&query))
             .case_insensitive(true)
             .build()
-            .map_err(|_| RuntimeError::InvalidProjectCommand)?;
+            .map_err(|error| RuntimeError::InvalidChatHistoryQuery(error.to_string()))?;
         crate::store_workers::call(
             &self.inner.store_workers,
             self.inner.store.clone(),
@@ -182,7 +187,6 @@ fn search_page(
     let next = next.map(|cursor| json!(cursor).to_string());
     Ok(ChatHistoryPage {
         matches,
-        truncated: next.is_some(),
         next_cursor: next,
     })
 }

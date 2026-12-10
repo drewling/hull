@@ -1,7 +1,7 @@
 use super::{AnswerDecisionInput, ProjectId, Runtime, RuntimeError, TaskId};
 use crate::runtime_error::RuntimeStoreFailure;
 use hull_core::{Message, SeatId};
-use std::{fs, path::PathBuf};
+use std::path::PathBuf;
 
 /// Result of applying a project lifecycle change to the displayed state.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -133,41 +133,30 @@ impl Runtime {
         root: PathBuf,
     ) -> Result<hull_core::ProjectCreationOutcome, RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        let root = self
-            .blocking_call(move || {
-                let canonical =
-                    fs::canonicalize(root).map_err(|_| RuntimeError::InvalidProjectRoot)?;
-                if !canonical.is_dir() || canonical.to_str().is_none() {
-                    return Err(RuntimeError::InvalidProjectRoot);
-                }
-                let bound =
-                    std::sync::Arc::new(crate::project_root::BoundProjectRoot::open(canonical)?);
-                Ok(bound)
+        let root = self.bind_project_root(root).await?;
+        let inner = self.inner.clone();
+        let (outcome, bound_root) = self
+            .store_call(move |store| {
+                let outcome = store.create_project(project, &name, root.path())?;
+                Ok((outcome, root))
             })
             .await?;
-        let inner = self.inner.clone();
-        self.store_call(move |store| {
-            let outcome = store.create_project(project, &name, root.path())?;
-            let bound_project = match outcome {
-                hull_core::ProjectCreationOutcome::Created(id)
-                | hull_core::ProjectCreationOutcome::AlreadyExists(id) => id,
-            };
-            inner
-                .project_roots
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .entry(bound_project)
-                .or_insert(Some(root));
-            if matches!(outcome, hull_core::ProjectCreationOutcome::Created(_)) {
-                drop(inner.changes.send(crate::RuntimeChange::Data {
-                    project: None,
-                    decision: None,
-                }));
-                inner.routine_scheduler_changed.notify_one();
-            }
-            Ok(outcome)
-        })
-        .await
+        let (hull_core::ProjectCreationOutcome::Created(id)
+        | hull_core::ProjectCreationOutcome::AlreadyExists(id)) = outcome;
+        inner
+            .project_roots
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entry(id)
+            .or_insert(Some(bound_root));
+        if matches!(outcome, hull_core::ProjectCreationOutcome::Created(_)) {
+            drop(inner.changes.send(crate::RuntimeChange::Data {
+                project: None,
+                decision: None,
+            }));
+            inner.routine_scheduler_changed.notify_one();
+        }
+        Ok(outcome)
     }
 
     /// Renames a project.

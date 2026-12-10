@@ -1,4 +1,4 @@
-use std::{path::PathBuf, sync::Arc};
+use std::{path::PathBuf, rc::Rc, sync::Arc};
 
 use gpui::{
     Context, Entity, Image, ImageFormat, IntoElement, RenderImage, Styled, StyledImage, Window,
@@ -7,7 +7,7 @@ use gpui::{
 use gpui_component::{
     Disableable as _, Icon, Selectable as _,
     button::Button,
-    input::{Editor, EditorState},
+    input::{Editor, EditorState, GutterDecoration, LineDecoration, LineDecorationProvider},
     tooltip::Tooltip,
 };
 use gpui_kit::{
@@ -20,6 +20,7 @@ use gpui_kit::{
 };
 
 use super::{SeatView, file_resize::FileDivider};
+use crate::transcript::links::CitedLines;
 
 mod pdf;
 #[cfg(test)]
@@ -36,6 +37,9 @@ const FILE_VIEWER_RETRY_WIDTH: f32 = 64.0;
 const FILE_VIEWER_SOURCE_LINE_HEIGHT: f32 = 20.0;
 const FILE_VIEWER_MARKDOWN_LINE_HEIGHT: f32 = 22.0;
 const FILE_VIEWER_MARKDOWN_MAX_WIDTH: f32 = 560.0;
+const CITED_BAND_ALPHA: f32 = 0.12;
+const CITED_MARKER_WIDTH: f32 = 2.0;
+const CITED_LINES_ABOVE: usize = 3;
 const FILE_VIEWER_STATUS_ICON_SIZE: f32 = 24.0;
 const FILE_VIEWER_STATUS_LINE_HEIGHT: f32 = 17.0;
 const PDF_PAGER_HEIGHT: f32 = 48.0;
@@ -64,15 +68,17 @@ pub(super) enum FileContent {
 }
 
 pub(super) struct PdfPages {
-    bytes: Arc<[u8]>,
+    document: Arc<pdf::PdfDocument>,
     /// The 1-based page shown, or being rendered to replace `image`.
     page: usize,
-    count: usize,
-    image: Arc<RenderImage>,
+    /// The drawn page, or `None` when that page failed to render.
+    image: Option<Arc<RenderImage>>,
 }
 
 pub(super) struct FileViewer {
     pub(super) path: PathBuf,
+    /// The lines a link cited, kept so a retry reopens at them.
+    pub(super) lines: Option<CitedLines>,
     pub(super) content: FileContent,
 }
 
@@ -80,6 +86,7 @@ impl SeatView {
     pub(super) fn request_file(
         &mut self,
         path: PathBuf,
+        lines: Option<CitedLines>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -111,12 +118,13 @@ impl SeatView {
                             crate::transcript::without_control_and_bidi(label) == label
                         }) =>
                     {
-                        this.open_confirmed_file(resolved, window, cx)
+                        this.open_confirmed_file(resolved, lines, window, cx)
                     }
                     _ => {
                         drop(this.file_viewer_task.take());
                         this.file_viewer = Some(FileViewer {
                             path,
+                            lines,
                             content: FileContent::ResolutionError(Arc::new(())),
                         });
                         this.focus_file_preview(window, cx);
@@ -128,31 +136,38 @@ impl SeatView {
         }));
     }
 
-    fn open_confirmed_file(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_confirmed_file(
+        &mut self,
+        path: PathBuf,
+        lines: Option<CitedLines>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let target = self.target;
         self.file_viewer = Some(FileViewer {
             path: path.clone(),
+            lines: lines.clone(),
             content: FileContent::Loading,
         });
         let data = self.data.clone();
         self.focus_file_preview(window, cx);
         self.file_viewer_task = Some(cx.spawn_in(window, async move |this, cx| {
             let result = data.read_user_confirmed_file(path.clone()).await;
-            let pdf = match &result {
+            // A PDF is parsed once here; an unreadable one fails the whole file.
+            let (result, pdf) = match result {
                 Ok(bytes) if is_pdf(&path) => {
-                    let bytes: Arc<[u8]> = bytes.as_slice().into();
-                    let render = bytes.clone();
-                    let page = cx
-                        .background_spawn(async move { pdf::render_page(&render, 1) })
-                        .await;
-                    Some(page.map(|page| PdfPages {
-                        bytes,
-                        page: 1,
-                        count: page.count,
-                        image: page.image,
-                    }))
+                    let pages = cx.background_spawn(async move {
+                        let document = pdf::PdfDocument::open(&bytes)?;
+                        let image = document.render(1);
+                        Some(PdfPages {
+                            document: Arc::new(document),
+                            page: 1,
+                            image,
+                        })
+                    });
+                    (None, Some(pages.await))
                 }
-                _ => None,
+                result => (Some(result), None),
             };
             // The seat or window may close before the read finishes.
             this.update_in(cx, |this, window, cx| {
@@ -163,7 +178,7 @@ impl SeatView {
                 {
                     let content = match (result, pdf) {
                         (_, Some(Some(pages))) => FileContent::Pdf(pages),
-                        (Ok(bytes), None) => file_content(&path, bytes, window, cx),
+                        (Some(Ok(bytes)), _) => file_content(&path, bytes, lines, window, cx),
                         _ => FileContent::Error(Arc::new(())),
                     };
                     if let Some(viewer) = &mut this.file_viewer {
@@ -221,10 +236,12 @@ impl SeatView {
     }
 
     /// Moves the open PDF `step` pages, keeping the current page drawn until the next one renders.
+    /// A `step` of 0 renders the current page again after it failed.
     fn turn_pdf_page(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(FileViewer {
             path,
             content: FileContent::Pdf(pages),
+            ..
         }) = &mut self.file_viewer
         else {
             return;
@@ -232,33 +249,35 @@ impl SeatView {
         let Some(page) = pages
             .page
             .checked_add_signed(step)
-            .filter(|page| (1..=pages.count).contains(page))
+            .filter(|page| (1..=pages.document.page_count()).contains(page))
         else {
             return;
         };
         pages.page = page;
-        let (path, bytes) = (path.clone(), pages.bytes.clone());
+        let (path, document) = (path.clone(), pages.document.clone());
         let target = self.target;
         self.file_viewer_task = Some(cx.spawn_in(window, async move |this, cx| {
-            let render = bytes.clone();
-            let rendered = cx
-                .background_spawn(async move { pdf::render_page(&render, page) })
+            let render = document.clone();
+            let image = cx
+                .background_spawn(async move { render.render(page) })
                 .await;
-            // The seat or window may close before the page renders.
+            // The seat or window may close, or the viewer move on, before the page renders.
             this.update(cx, |this, cx| {
-                let Some(viewer) = this.file_viewer.as_mut().filter(|viewer| {
-                    this.target == target
-                        && viewer.path == path
-                        && matches!(&viewer.content, FileContent::Pdf(pages)
-                            if Arc::ptr_eq(&pages.bytes, &bytes) && pages.page == page)
-                }) else {
+                if this.target != target {
                     return;
-                };
-                match (&mut viewer.content, rendered) {
-                    (FileContent::Pdf(pages), Some(rendered)) => pages.image = rendered.image,
-                    (content, _) => *content = FileContent::Error(Arc::new(())),
                 }
-                cx.notify();
+                if let Some(FileViewer {
+                    path: live,
+                    content: FileContent::Pdf(pages),
+                    ..
+                }) = &mut this.file_viewer
+                    && *live == path
+                    && Arc::ptr_eq(&pages.document, &document)
+                    && pages.page == page
+                {
+                    pages.image = image;
+                    cx.notify();
+                }
             })
             .ok();
         }));
@@ -267,7 +286,7 @@ impl SeatView {
 
     fn render_pdf_pager(&self, pages: &PdfPages, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.hull_theme();
-        let position = format!("Page {} of {}", pages.page, pages.count);
+        let position = format!("Page {} of {}", pages.page, pages.document.page_count());
         let target = self.target;
         let path = self.file_viewer.as_ref().map(|viewer| viewer.path.clone());
         let page_button =
@@ -282,9 +301,7 @@ impl SeatView {
                 .tooltip(label)
                 .disabled(!enabled)
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    if this.active && this.target == target {
-                        this.turn_pdf_page(step, window, cx);
-                    }
+                    this.turn_pdf_page(step, window, cx);
                 }))
             };
         div()
@@ -323,7 +340,7 @@ impl SeatView {
                         "next-pdf-page",
                         "Next page",
                         IconName::ChevronRight,
-                        pages.page < pages.count,
+                        pages.page < pages.document.page_count(),
                         1,
                     )),
             )
@@ -399,6 +416,7 @@ impl SeatView {
         let subtitle = self.file_viewer_subtitle(viewer);
         div()
             .id("file-viewer")
+            .debug_selector(|| "file-viewer".into())
             .track_focus(&self.file_panel_focus)
             .h_full()
             .min_h_0()
@@ -648,6 +666,7 @@ impl SeatView {
                 .into_any_element(),
             FileContent::Error(failure) | FileContent::ResolutionError(failure) => {
                 file_viewer_error(
+                    "Couldn’t open this file.",
                     crate::components::action_button(
                         if matches!(viewer.content, FileContent::ResolutionError(_)) {
                             "retry-file-resolution"
@@ -659,6 +678,7 @@ impl SeatView {
                     )
                     .on_click(cx.listener({
                         let path = viewer.path.clone();
+                        let lines = viewer.lines.clone();
                         let target = self.target;
                         let resolve = matches!(viewer.content, FileContent::ResolutionError(_));
                         let failure = failure.clone();
@@ -675,13 +695,18 @@ impl SeatView {
                                     content: FileContent::ResolutionError(live),
                                     ..
                                 }) if resolve && Arc::ptr_eq(live, &failure) => {
-                                    this.request_file(path.clone(), window, cx);
+                                    this.request_file(path.clone(), lines.clone(), window, cx);
                                 }
                                 Some(FileViewer {
                                     content: FileContent::Error(live),
                                     ..
                                 }) if !resolve && Arc::ptr_eq(live, &failure) => {
-                                    this.open_confirmed_file(path.clone(), window, cx);
+                                    this.open_confirmed_file(
+                                        path.clone(),
+                                        lines.clone(),
+                                        window,
+                                        cx,
+                                    );
                                 }
                                 _ => {}
                             }
@@ -773,6 +798,7 @@ impl SeatView {
                 let weak = cx.entity().downgrade();
                 let target = self.target;
                 let path = viewer.path.clone();
+                let lines = viewer.lines.clone();
                 div()
                     .my_auto()
                     .flex_shrink_0()
@@ -787,7 +813,9 @@ impl SeatView {
                                 let weak = weak.clone();
                                 let path = path.clone();
                                 let image = image.clone();
+                                let lines = lines.clone();
                                 file_viewer_error(
+                                    "Couldn’t open this file.",
                                     crate::components::action_button(
                                         ("retry-file-image", Arc::as_ptr(&image) as usize),
                                         crate::components::ActionVariant::Default,
@@ -806,6 +834,7 @@ impl SeatView {
                                                 {
                                                     this.open_confirmed_file(
                                                         path.clone(),
+                                                        lines.clone(),
                                                         window,
                                                         cx,
                                                     );
@@ -820,8 +849,20 @@ impl SeatView {
                     )
                     .into_any_element()
             }
-            FileContent::Pdf(pages) => {
-                let size = pages.image.size(0);
+            FileContent::Pdf(PdfPages { image: None, .. }) => file_viewer_error(
+                "Couldn’t show this page.",
+                crate::components::action_button(
+                    "retry-pdf-page",
+                    crate::components::ActionVariant::Default,
+                    crate::components::ActionSize::Default,
+                )
+                .on_click(cx.listener(|this, _, window, cx| this.turn_pdf_page(0, window, cx))),
+                theme,
+            ),
+            FileContent::Pdf(PdfPages {
+                image: Some(image), ..
+            }) => {
+                let size = image.size(0);
                 // `img` takes its pixel height when only the width is relative, so the wrapper
                 // holds the page's shape and the image fills it.
                 #[expect(
@@ -836,7 +877,7 @@ impl SeatView {
                     .aspect_ratio(ratio)
                     .border_1()
                     .border_color(theme.border)
-                    .child(img(pages.image.clone()).size_full())
+                    .child(img(image.clone()).size_full())
                     .into_any_element()
             }
             FileContent::Source(editor) => Editor::new(editor)
@@ -893,8 +934,11 @@ impl SeatView {
     }
 }
 
-fn file_viewer_error(retry: Button, theme: crate::theme::Theme) -> gpui::AnyElement {
-    let message = "Couldn’t open this file.";
+fn file_viewer_error(
+    message: &'static str,
+    retry: Button,
+    theme: crate::theme::Theme,
+) -> gpui::AnyElement {
     div()
         .my_auto()
         .flex_shrink_0()
@@ -935,6 +979,7 @@ fn is_pdf(path: &std::path::Path) -> bool {
 fn file_content(
     path: &std::path::Path,
     bytes: Vec<u8>,
+    lines: Option<CitedLines>,
     window: &mut Window,
     cx: &mut Context<SeatView>,
 ) -> FileContent {
@@ -963,7 +1008,8 @@ fn file_content(
     if text.contains('\0') {
         return FileContent::Unsupported;
     }
-    if matches!(extension.as_str(), "md" | "markdown" | "mdx") {
+    // The rendered preview has no source lines to cite, so a cited Markdown file opens as source.
+    if lines.is_none() && matches!(extension.as_str(), "md" | "markdown" | "mdx") {
         return FileContent::Markdown(text);
     }
     let language = (text.len() <= crate::components::MAX_CODE_BLOCK_HIGHLIGHT_BYTES)
@@ -995,7 +1041,8 @@ fn file_content(
                 .map(|config| config.name)
         })
         .flatten();
-    FileContent::Source(cx.new(|cx| {
+    let cited_bytes = lines.as_ref().and_then(|lines| line_bytes(&text, lines));
+    let editor = cx.new(|cx| {
         let editor = EditorState::new(window, cx)
             .soft_wrap(false)
             .folding(false)
@@ -1005,5 +1052,56 @@ fn file_content(
         } else {
             editor
         }
-    }))
+    });
+    if let (Some(lines), Some(bytes)) = (lines, cited_bytes) {
+        editor.update(cx, |state, cx| {
+            state.create_line_decorations_collection(Rc::new(CitedBand(lines.clone())), cx);
+            state.create_gutter_decorations_collection(
+                vec![GutterDecoration::new(bytes).with_color(cx.hull_theme().accent.into())],
+                cx,
+            );
+            state.set_gutter_decorations_width(px(CITED_MARKER_WIDTH), cx);
+            // Leave a few lines of context above the first cited line.
+            let top = lines.start().saturating_sub(1 + CITED_LINES_ABOVE);
+            state.set_scroll_offset(
+                gpui::point(px(0.), px(-(top as f32) * FILE_VIEWER_SOURCE_LINE_HEIGHT)),
+                cx,
+            );
+        });
+    }
+    FileContent::Source(editor)
+}
+
+/// The byte range of the cited lines, or `None` when the file ends before them.
+fn line_bytes(text: &str, lines: &CitedLines) -> Option<std::ops::Range<usize>> {
+    let mut start = None;
+    let mut offset = 0;
+    for (index, line) in text.split_inclusive('\n').enumerate() {
+        let number = index + 1;
+        if number == *lines.start() {
+            start = Some(offset);
+        }
+        offset += line.len();
+        if number == *lines.end() {
+            return start.map(|start| start..offset);
+        }
+    }
+    start.map(|start| start..offset)
+}
+
+/// Washes the cited lines, gutter included, with the accent.
+struct CitedBand(CitedLines);
+
+impl LineDecorationProvider for CitedBand {
+    fn line_decorations(
+        &self,
+        rows: std::ops::Range<usize>,
+        cx: &gpui::App,
+    ) -> Vec<LineDecoration> {
+        let band: gpui::Hsla = cx.hull_theme().accent.into();
+        // Rows are 0-based and the cited lines are 1-based.
+        (rows.start.max(self.0.start() - 1)..rows.end.min(*self.0.end()))
+            .map(|row| LineDecoration::new(row).with_background(band.opacity(CITED_BAND_ALPHA)))
+            .collect()
+    }
 }

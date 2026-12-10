@@ -180,6 +180,22 @@ impl Runtime {
         Ok(())
     }
 
+    /// Canonicalizes a folder the user chose and pins it for descriptor-relative operations.
+    pub(crate) async fn bind_project_root(
+        &self,
+        folder: PathBuf,
+    ) -> Result<Arc<BoundProjectRoot>, RuntimeError> {
+        self.blocking_call(move || {
+            let canonical =
+                std::fs::canonicalize(folder).map_err(|_| RuntimeError::InvalidProjectRoot)?;
+            if !canonical.is_dir() || canonical.to_str().is_none() {
+                return Err(RuntimeError::InvalidProjectRoot);
+            }
+            BoundProjectRoot::open(canonical).map(Arc::new)
+        })
+        .await
+    }
+
     pub(crate) async fn bound_project_root(
         &self,
         project: ProjectId,
@@ -212,25 +228,23 @@ impl Runtime {
         folder: PathBuf,
     ) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        let bound = self
-            .blocking_call(move || {
-                let canonical =
-                    std::fs::canonicalize(folder).map_err(|_| RuntimeError::InvalidProjectRoot)?;
-                if !canonical.is_dir() || canonical.to_str().is_none() {
-                    return Err(RuntimeError::InvalidProjectRoot);
-                }
-                BoundProjectRoot::open(canonical).map(Arc::new)
-            })
-            .await?;
+        let bound = self.bind_project_root(folder).await?;
+        let registration = self
+            .project_context_registration_gate(project)
+            .await
+            .acquire_owned()
+            .await
+            .map_err(|_| RuntimeError::ShuttingDown)?;
         let inner = self.inner.clone();
         self.store_change(None, None, move |store| {
+            // Finish rebinding before another registration or relocation, even if the caller leaves.
+            let _registration = registration;
             store.set_project_root(project, bound.path())?;
             inner
                 .project_roots
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .insert(project, Some(bound));
-            // Tools and hooks bound to the old folder are rebuilt on the new one.
             inner
                 .project_host_contexts
                 .write()
