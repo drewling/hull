@@ -1,7 +1,7 @@
 use crate::valid_team_text;
 use crate::{
-    MissionId, ProjectId, SeatId, SeatModelRoute, SliceId, Store, StoreError, Timestamp,
-    normalize_project_name, parse_id, timestamp_text,
+    ContentHash, MissionId, ProjectId, SeatId, SeatModelRoute, SliceId, Store, StoreError,
+    Timestamp, normalize_project_name, parse_id, timestamp_text,
 };
 use hull_core::PodId;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
@@ -54,6 +54,8 @@ pub struct ProjectTeamSlice {
 pub struct ProjectTeamDefinitionSnapshot {
     pub root: PathBuf,
     pub definition: ProjectTeamDefinition,
+    /// Hash of the `team.toml` Hull last wrote or read in sync with the store.
+    pub synced_file_hash: Option<ContentHash>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -72,6 +74,24 @@ impl Store {
         project: ProjectId,
     ) -> Result<ProjectTeamDefinitionSnapshot, StoreError> {
         self.with_connection(|connection| load_definition(connection, project))
+    }
+
+    /// Records the hash of the team file Hull last wrote or found in sync, or clears it.
+    ///
+    /// # Errors
+    /// Returns a Store error when persistence fails.
+    pub fn set_project_team_file_hash(
+        &self,
+        project: ProjectId,
+        hash: Option<&ContentHash>,
+    ) -> Result<(), StoreError> {
+        self.with_connection(|connection| {
+            connection.execute(
+                "UPDATE projects SET team_file_hash=?2 WHERE id=?1",
+                params![project.to_string(), hash.map(ContentHash::as_str)],
+            )?;
+            Ok(())
+        })
     }
 
     /// Applies a folder-authored project graph in one transaction, preserving runtime state.
@@ -352,14 +372,14 @@ fn load_definition(
     connection: &Connection,
     project: ProjectId,
 ) -> Result<ProjectTeamDefinitionSnapshot, StoreError> {
-    let project_row: Option<(String, String, String, Option<String>)> = connection
+    let project_row: Option<(String, String, Option<String>, Option<String>)> = connection
         .query_row(
-            "SELECT name,root,created_at,lead_seat_id FROM projects WHERE id=?1",
+            "SELECT name,root,lead_seat_id,team_file_hash FROM projects WHERE id=?1",
             [project.to_string()],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
         .optional()?;
-    let Some((name, root, _created, lead)) = project_row else {
+    let Some((name, root, lead, file_hash)) = project_row else {
         return Err(StoreError::Project(crate::ProjectErrorKind::NotFound));
     };
     let seats = load_seats(connection, project)?;
@@ -375,6 +395,15 @@ fn load_definition(
             pods,
             missions,
         },
+        synced_file_hash: file_hash
+            .map(ContentHash::new)
+            .transpose()
+            .map_err(|source| {
+                StoreError::caused(
+                    StoreError::Persistence(crate::PersistenceError::MalformedRecord),
+                    source,
+                )
+            })?,
     })
 }
 

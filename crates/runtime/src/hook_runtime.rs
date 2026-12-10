@@ -105,6 +105,22 @@ impl Runtime {
         }
     }
 
+    /// The hooks Hull would load before the project's next run, each file it reads them from and
+    /// the problems found, read from disk now.
+    ///
+    /// # Errors
+    /// Returns [`RuntimeError::ProjectRootChanged`] when the project is not open in this Runtime.
+    pub async fn project_hooks(
+        &self,
+        project: ProjectId,
+    ) -> Result<hooks::ProjectHooks, RuntimeError> {
+        let paths = self
+            .hook_paths_for_project(project)
+            .ok_or(RuntimeError::ProjectRootChanged)?;
+        self.blocking_call(move || Ok(hooks::project_hooks(&paths)))
+            .await
+    }
+
     async fn load_hook_config(
         &self,
         paths: &hooks::HookConfigPaths,
@@ -164,12 +180,13 @@ impl Runtime {
                     vec![ContentBlock::Text {
                         text: format!(
                             "Hook configuration diagnostic from {}: {}",
-                            diagnostic.source, diagnostic.message
+                            diagnostic.source,
+                            diagnostic.issue.message()
                         ),
                     }],
                 )
             } else {
-                hook_diagnostic_message(diagnostic.source, diagnostic.message)
+                hook_diagnostic_message(&diagnostic.source.to_string(), diagnostic.issue.message())
             };
             self.persist_transcript(context.run, attempt, message.clone())
                 .await?;
@@ -401,7 +418,7 @@ impl Runtime {
         );
         object.insert(
             "source".into(),
-            serde_json::Value::String(handler.source.to_owned()),
+            serde_json::Value::String(handler.source.to_string()),
         );
         object.insert("order".into(), serde_json::json!(handler.order));
         let stdin = serde_json::to_string(&event_input)

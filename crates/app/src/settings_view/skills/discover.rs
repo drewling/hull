@@ -49,6 +49,7 @@ mod render;
 mod scan_feedback;
 mod source;
 
+pub(super) use install::install_issue_message;
 use scan_feedback::scan_source;
 
 pub(super) struct DiscoverSkillsView {

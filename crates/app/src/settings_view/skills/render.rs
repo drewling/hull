@@ -335,13 +335,25 @@ fn render_skill_row(
     cx: &mut Context<SkillsView>,
 ) -> AnyElement {
     let theme = cx.hull_theme();
-    let scope = skill_source_scope(view, definition);
-    let status_label = skill_definition_status(view, definition);
+    let mut meta = format!(
+        "{} · {}",
+        skill_source_scope(view, definition),
+        skill_definition_status(view, definition)
+    );
+    if let Some(github) = &definition.github {
+        meta.push_str(" · GitHub ");
+        meta.push_str(&short_commit(&github.candidate.commit_sha));
+        if matches!(
+            view.updates.get(&definition.identity),
+            Some(SkillUpdateState::Available { .. })
+        ) {
+            meta.push_str(" · Update available");
+        }
+    }
     let weak = cx.weak_entity();
     let primary = render_skill_primary(
         definition,
-        &scope,
-        &status_label,
+        &meta,
         theme,
         (weak.clone(), view.library_context.clone()),
     );
@@ -388,8 +400,7 @@ pub(super) fn skill_icon(theme: crate::theme::Theme) -> impl IntoElement {
 
 fn render_skill_primary(
     definition: &SkillDefinitionView,
-    scope: &str,
-    status_label: &str,
+    meta: &str,
     theme: crate::theme::Theme,
     (weak, context): (WeakEntity<SkillsView>, tokio_util::sync::CancellationToken),
 ) -> impl IntoElement {
@@ -404,6 +415,7 @@ fn render_skill_primary(
         can_delete: definition.can_delete,
         mode: SkillDetailMode::Summary,
     };
+    let from_github = definition.github.is_some();
     div()
         .flex_1()
         .min_w_0()
@@ -439,6 +451,9 @@ fn render_skill_primary(
                         })
                     {
                         view.read_definition(request.clone(), cx);
+                        if from_github {
+                            view.check_for_update(request.identity.clone(), cx);
+                        }
                     }
                 })
                 .ok();
@@ -454,7 +469,7 @@ fn render_skill_primary(
             div()
                 .text_size(px(META_SIZE))
                 .text_color(theme.text_muted)
-                .child(format!("{scope} · {status_label}")),
+                .child(meta.to_owned()),
         )
 }
 
@@ -503,6 +518,11 @@ pub(super) fn render_skill_toggle(
             .ok();
         })
         .into_any_element()
+}
+
+/// The seven-character abbreviation GitHub shows for a commit.
+pub(super) fn short_commit(sha: &str) -> String {
+    discover::safe_text(&sha.chars().take(7).collect::<String>())
 }
 
 pub(super) fn skill_enabled_unavailable(

@@ -473,7 +473,7 @@ fn centered_shell_state() -> gpui::Div {
         .justify_center()
 }
 
-pub(super) fn empty_state(title: &'static str, body: &'static str, cx: &gpui::App) -> gpui::Div {
+pub(crate) fn empty_state(title: &'static str, body: &'static str, cx: &gpui::App) -> gpui::Div {
     let theme = cx.hull_theme();
     centered_shell_state()
         .gap(px(spacing::MD))

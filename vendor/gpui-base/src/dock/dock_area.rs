@@ -311,6 +311,7 @@ impl DockArea {
             return;
         }
         let open = pane.dock.is_open();
+        pane.dock.set_live_size(None);
         pane.dock.set_open(!open);
         // A closed dock takes its displayed panel off screen, which the
         // active-state contract counts as no panel being displayed — that is
@@ -354,8 +355,10 @@ impl DockArea {
     ) {
         if let Some(pane) = self.docks.get_mut(&placement) {
             let previous = pane.dock.size();
+            let had_live_size = pane.dock.live_size().is_some();
+            pane.dock.set_live_size(None);
             pane.dock.set_size(size);
-            if pane.dock.size() == previous {
+            if pane.dock.size() == previous && !had_live_size {
                 return;
             }
             cx.notify();
@@ -891,7 +894,10 @@ impl DockArea {
     /// measurement while its untouched siblings kept file-era numbers, so the
     /// written ratio would match neither the file nor the screen. Reading the
     /// measurement for every slot of a split writes one internally consistent
-    /// set, which is what the old `StackPanel::dump` did.
+    /// set, which is what the old `StackPanel::dump` did. While a panel of a
+    /// split is hidden, the measurement of its siblings is stretched over its
+    /// space, so the split reports their preferred sizes instead
+    /// ([`ResizableState::layout_sizes`]).
     pub fn dump(&self, cx: &App) -> DockAreaState {
         let source = LivePanels::new(&self.panels, cx);
 
@@ -929,7 +935,7 @@ impl DockArea {
         let measured = self
             .splits
             .get(&node.id())
-            .map(|cached| cached.entity.read(cx).sizes().clone())
+            .map(|cached| cached.entity.read(cx).layout_sizes())
             .unwrap_or_default();
 
         let NodeKind::Split {
@@ -1494,7 +1500,16 @@ impl DockArea {
             self.renderer.closed_dock_extent(placement)
         };
         if size <= px(0.) {
-            return Some(div().into_any_element());
+            if pane.dock.live_size().is_none() {
+                return Some(div().into_any_element());
+            }
+            // Keep the renderer's dock chrome mounted while a resize drag is in
+            // progress so window-level resize trackers still receive pointer
+            // moves back up and the releasing mouse-up.
+            let chrome = self
+                .renderer
+                .render_dock(&dock, Empty.into_any_element(), window, cx);
+            return Some(dock_frame(&dock, px(0.)).child(chrome).into_any_element());
         }
 
         let content = self.render_node(pane.tree.root(), window, cx);

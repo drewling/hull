@@ -304,6 +304,18 @@ impl RuntimeHostData {
             .map_err(|error| format!("Could not read built-in tools: {error}"))
     }
 
+    pub(crate) async fn project_hooks(
+        &self,
+        project: ProjectId,
+    ) -> Result<hull_runtime::ProjectHooks, String> {
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move { runtime.project_hooks(project).await })
+            .await
+            .map_err(|error| format!("Couldn’t read hooks: {error}"))?
+            .map_err(|error| format!("Couldn’t read hooks: {error}"))
+    }
+
     pub(crate) fn hull_seat_id(&self) -> SeatId {
         self.runtime.hull_seat_id()
     }

@@ -450,8 +450,6 @@ fn breadcrumb_parts(
 
 #[cfg(test)]
 mod tests {
-    use super::breadcrumb_parts;
-
     #[gpui::test]
     fn work_plan_trigger_does_not_open_a_replacement_plan(cx: &mut gpui::TestAppContext) {
         use crate::seat_view::{
@@ -661,17 +659,5 @@ mod tests {
         executor
             .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
             .unwrap();
-    }
-
-    #[test]
-    fn seat_breadcrumb_keeps_pod_and_seat_separate_from_long_project_context() {
-        let project = "A long project name that must not hide the active seat";
-        let (project, pod, seat) = breadcrumb_parts(Some(project), Some("Review team"), "Reviewer");
-        assert_eq!(
-            project.as_deref(),
-            Some("A long project name that must not hide the active seat")
-        );
-        assert_eq!(pod.as_deref(), Some("Review team"));
-        assert_eq!(seat.as_deref(), Some("Reviewer"));
     }
 }

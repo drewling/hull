@@ -79,6 +79,35 @@ impl Runtime {
         .await
     }
 
+    /// Lists a project's files as root-relative paths, so the composer can mention one with `@`.
+    /// Also returns the project root when the seat works in another folder: its file tools resolve
+    /// relative paths there, so a mention must name the file absolutely.
+    ///
+    /// # Errors
+    /// Returns the project or seat error, or a file error when a folder is missing.
+    pub async fn project_files(
+        &self,
+        project: ProjectId,
+        seat: SeatId,
+    ) -> Result<(Option<std::path::PathBuf>, Vec<String>), RuntimeError> {
+        let working_directory = self.seat_working_directory(project, seat).await?;
+        let root = self
+            .store_call(move |store| store.project_root(project))
+            .await?;
+        self.blocking_call(move || {
+            let (root, files) = crate::project_search::project_files(&root).map_err(|()| {
+                RuntimeError::UserFileRead(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    format!("the project folder {} is missing", root.display()),
+                ))
+            })?;
+            let working_directory =
+                std::fs::canonicalize(working_directory).map_err(RuntimeError::UserFileRead)?;
+            Ok(((working_directory != root).then_some(root), files))
+        })
+        .await
+    }
+
     /// Reads a local file after the user has confirmed the resolved path.
     ///
     /// # Errors

@@ -438,6 +438,9 @@ pub const CONTROL_HEIGHT_SM: f32 = 24.0;
 /// Single-line list rows (palette, menus, compact lists).
 pub const LIST_ROW_HEIGHT: f32 = 32.0;
 
+/// Label column of a detail sheet's label and value rows.
+pub(crate) const DETAIL_LABEL_WIDTH: f32 = 112.0;
+
 /// Menu drop shadow: black at 7.84%, 2 px down, 6 px blur.
 pub(crate) fn menu_shadow() -> gpui::BoxShadow {
     gpui::BoxShadow::new(px(0.0), px(2.0), rgba(0x0000_0014).into()).blur_radius(px(6.0))

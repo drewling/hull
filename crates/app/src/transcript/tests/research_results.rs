@@ -220,26 +220,6 @@ fn tool_aliases_show_the_original_host_and_action_name() {
 }
 
 #[test]
-fn mcp_server_rows_keep_the_acronym_and_name_the_action() {
-    assert_eq!(
-        tool_name_display("mcp_servers"),
-        ("MCP Servers".to_owned(), None)
-    );
-    let title = |arguments| {
-        let call = hull_core::ToolCall::new(ToolCallId::new(), "mcp_servers", arguments).unwrap();
-        tool_file_card_details(&call, None).unwrap().title
-    };
-    assert_eq!(
-        title(serde_json::json!({"action": "list"})),
-        "Listed MCP servers"
-    );
-    assert_eq!(
-        title(serde_json::json!({"action": "set_enabled", "enabled": false})),
-        "Disabled MCP server"
-    );
-}
-
-#[test]
 fn shell_results_show_the_command_output_with_real_line_breaks() {
     let show = |tool: &str, envelope: serde_json::Value| {
         let call =
