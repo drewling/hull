@@ -425,6 +425,12 @@ pub const WELCOME_CARD_PADDING: f32 = 14.0;
 pub const FILE_DIVIDER_HIT_WIDTH: f32 = 8.0;
 pub const FILE_VIEWER_NARROW_WINDOW: f32 = 840.0;
 
+/// The Terminal panel: header bar, one grid row, the caret inside it, and dim (faint) text.
+pub(crate) const TERMINAL_HEADER_HEIGHT: f32 = 36.0;
+pub(crate) const TERMINAL_LINE_HEIGHT: f32 = 20.0;
+pub(crate) const TERMINAL_CARET_HEIGHT: f32 = 15.0;
+pub(crate) const TERMINAL_DIM_OPACITY: f32 = 0.6;
+
 /// Standard button and input height.
 pub const CONTROL_HEIGHT: f32 = 28.0;
 /// Compact chips and pickers inside a toolbar or row.

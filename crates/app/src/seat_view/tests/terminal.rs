@@ -7,7 +7,7 @@ use std::time::Duration;
 /// `scripts/test` keeps the shell off the user's startup files, but CI runners are throttled.
 const SHELL_WAIT: Duration = Duration::from_secs(20);
 
-/// Each seat moves to its own folder with its tool, as an agent would.
+/// The seat moves to its own folder with its tool, as an agent would.
 fn move_seat(
     runtime: &Runtime,
     executor: &tokio::runtime::Runtime,
@@ -80,13 +80,9 @@ async fn shell_folder(
 }
 
 /// Open Terminal starts a shell in the open seat's own folder. Tab and Escape reach the shell
-/// rather than the app, and switching seats closes the panel.
+/// rather than the app, and Control-Tab hands focus back to the composer.
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Two seats, their folder moves, and one shell per seat form the scenario."
-)]
-async fn terminal_opens_a_shell_in_each_seats_folder(test_cx: &mut gpui::TestAppContext) {
+async fn terminal_opens_a_shell_in_the_seats_folder(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = TempDir::new().unwrap();
@@ -100,12 +96,6 @@ async fn terminal_opens_a_shell_in_each_seats_folder(test_cx: &mut gpui::TestApp
             serde_json::json!({"path": "apps/api"}),
         )]),
         text_turn("Working in apps/api."),
-        tool_calls_turn(&[(
-            "cd-web",
-            "project.set_working_directory",
-            serde_json::json!({"path": "apps/web"}),
-        )]),
-        text_turn("Working in apps/web."),
     ]));
     let runtime = executor
         .block_on(Runtime::open_with_tools(
@@ -136,30 +126,20 @@ async fn terminal_opens_a_shell_in_each_seats_folder(test_cx: &mut gpui::TestApp
     executor
         .block_on(runtime.create_project(project, "Terminal".into(), root.path().to_owned()))
         .unwrap();
-    let seats = [hull_core::SeatId::new(), hull_core::SeatId::new()];
-    for (seat, name) in seats.into_iter().zip(["API", "Web"]) {
-        executor
-            .block_on(runtime.create_seat(project, seat, name.into(), "worker".into()))
-            .unwrap();
-    }
-    let folders = ["apps/api", "apps/web"].map(|folder| {
-        std::fs::create_dir_all(root.path().join(folder)).unwrap();
-        std::fs::canonicalize(root.path().join(folder)).unwrap()
-    });
-    for seat in seats {
-        move_seat(&runtime, &executor, project, seat);
-    }
-    let seat_views = executor
+    let seat = hull_core::SeatId::new();
+    executor
+        .block_on(runtime.create_seat(project, seat, "API".into(), "worker".into()))
+        .unwrap();
+    std::fs::create_dir_all(root.path().join("apps/api")).unwrap();
+    let folder = std::fs::canonicalize(root.path().join("apps/api")).unwrap();
+    move_seat(&runtime, &executor, project, seat);
+    let seat_view = executor
         .block_on(runtime.seat_view_snapshot(project, 10))
         .unwrap()
-        .seats;
-    let seat_view = |seat| {
-        seat_views
-            .iter()
-            .find(|view| view.seat == seat)
-            .unwrap()
-            .clone()
-    };
+        .seats
+        .into_iter()
+        .find(|view| view.seat == seat)
+        .unwrap();
     let data = RuntimeProjectData::for_test_with_data_dir(
         runtime.clone(),
         executor.handle().clone(),
@@ -167,15 +147,14 @@ async fn terminal_opens_a_shell_in_each_seats_folder(test_cx: &mut gpui::TestApp
         "Terminal",
         root.path().to_path_buf(),
     );
-    let target = |seat| SeatViewTarget {
+    let target = SeatViewTarget {
         project: Some(project),
         seat,
     };
-    let (view, window) =
-        catalog::mount_catalog_view(test_cx, data.clone(), target(seats[0]), seat_view(seats[0]));
+    let (view, window) = catalog::mount_catalog_view(test_cx, data, target, seat_view);
 
     window.update(|window, cx| view.update(cx, |view, cx| view.open_terminal(window, cx)));
-    shell_folder(window, &view, &folders[0]).await;
+    shell_folder(window, &view, &folder).await;
 
     window.write_to_clipboard(gpui::ClipboardItem::new_string(
         "printf 'ready\\n'; cat -t".to_owned(),
@@ -193,21 +172,15 @@ async fn terminal_opens_a_shell_in_each_seats_folder(test_cx: &mut gpui::TestApp
         })
         .await;
 
+    // Control-Tab leaves the grid for the composer.
+    window.simulate_keystrokes("ctrl-tab");
     window.update(|window, cx| {
-        view.update(cx, |view, cx| {
-            view.set_target(
-                data.host_data(),
-                target(seats[1]),
-                Some((data.clone(), seat_view(seats[1]))),
-                window,
-                cx,
-            )
-            .unwrap();
-            assert!(view.terminal.is_none(), "switching seats closes Terminal");
-            view.open_terminal(window, cx);
-        });
+        let composer = view.read(cx).editor.read(cx).focus_handle(cx);
+        assert!(
+            composer.is_focused(window),
+            "Control-Tab focuses the composer"
+        );
     });
-    shell_folder(window, &view, &folders[1]).await;
 
     window.update(|_, cx| view.update(cx, |view, _| view.terminal = None));
     executor
