@@ -42,6 +42,7 @@ Build with `crates/app/src/components/` and `theme.rs` tokens. Use the gpui-comp
 | Settings | Providers, learned profile, shortcuts, voice | [settings-shortcuts](screens/settings-shortcuts.md) | edit in place | Gorgias overview |
 | Settings > Providers | Subscription sign-in and status, and the target list for adding providers | [settings-providers-current](screens/settings-providers-current.md) | connect, disconnect, add provider (target) | Gorgias overview |
 | Settings > MCP | Manage app-wide servers; status is last recorded, not live health | [settings-mcp](screens/settings-mcp.md) | add, edit, enable, remove | Gorgias overview |
+| Settings > Hooks | Which hooks are active in this project and where they come from | [settings-hooks](screens/settings-hooks.md) | open source file | Gorgias overview |
 | Palette | Find a command from the keyboard | [palette](screens/palette.md) | Cmd-K, arrows, Esc | Perplexity home |
 | No project | Open a folder | [no-project](screens/no-project.md) | Cmd-O | Gemini home |
 

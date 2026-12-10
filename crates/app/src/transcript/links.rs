@@ -106,8 +106,12 @@ fn looks_like_path(word: &str) -> bool {
         return false;
     }
     match extension {
-        // A dotted first segment is a schemeless URL such as github.com/org/repo.
-        Some(_) if path.contains('/') => !path.split('/').next().unwrap_or("").contains('.'),
+        // A dotted first segment is a schemeless URL such as github.com/org/repo; a leading dot
+        // is a hidden folder such as .claude.
+        Some(_) if path.contains('/') => {
+            let first = path.split('/').next().unwrap_or("");
+            first.starts_with('.') || !first.contains('.')
+        }
         // Product names such as Node.js read like files; real file names rarely start uppercase.
         Some((stem, extension)) => {
             FILE_EXTENSIONS.contains(&extension.as_str())
@@ -455,12 +459,20 @@ mod tests {
 
     #[test]
     fn plain_messages_link_only_the_path() {
-        let text = "Check (src/main.rs:12), `~/notes.md` and github.com/x/y.rs, not Node.js.\nAlso /tmp/out.log";
+        let text = "Check (src/main.rs:12), `~/notes.md` and github.com/x/y.rs, not Node.js.\nAlso /tmp/out.log from .claude/skills/release/SKILL.md";
         let paths: Vec<_> = super::path_ranges(text)
             .into_iter()
             .map(|range| &text[range])
             .collect();
-        assert_eq!(paths, ["src/main.rs:12", "~/notes.md", "/tmp/out.log"]);
+        assert_eq!(
+            paths,
+            [
+                "src/main.rs:12",
+                "~/notes.md",
+                "/tmp/out.log",
+                ".claude/skills/release/SKILL.md"
+            ]
+        );
     }
 
     use super::{LinkTarget, link_target, suppress_image};

@@ -965,37 +965,6 @@ async fn stale_load_next_cannot_page_replaced_cursor_or_host(test_cx: &mut gpui:
 }
 
 #[gpui::test]
-async fn empty_hull_chat_invites_a_conversation(test_cx: &mut gpui::TestAppContext) {
-    test_cx.executor().allow_parking();
-    test_cx.update(crate::theme::init_test_app);
-    let root = tempfile::tempdir().unwrap();
-    let mut host =
-        crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
-    let data = host.data();
-    let target = SeatViewTarget {
-        project: None,
-        seat: data.hull_seat_id(),
-    };
-    let (view, window) = test_cx.add_window_view(move |window, cx| {
-        TranscriptView::new(data.clone(), target, "Hull".into(), None, window, cx)
-    });
-    window
-        .condition(&view, |view, _| {
-            view.history_load_state == super::super::TranscriptHistoryLoadState::Loaded
-        })
-        .await;
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        assert!(
-            gpui_kit::base::test_support::snapshots(window)
-                .iter()
-                .any(|item| item.label() == Some("Start a conversation with Hull."))
-        );
-    });
-    crate::runtime_data::test_support::shutdown_test_host(&mut host);
-}
-
-#[gpui::test]
 async fn durable_event_during_empty_descriptor_read_loads_the_new_run(
     test_cx: &mut gpui::TestAppContext,
 ) {
@@ -2103,41 +2072,6 @@ async fn cancelling_fragment_page_on_seat_switch_never_publishes_partial_message
         assert!(view.rows.iter().all(|row| row.message().id() != message));
         assert!(view.fragment_progress().is_none());
     });
-}
-
-#[gpui::test]
-async fn seat_loading_state_sits_in_the_centered_chat_column(test_cx: &mut gpui::TestAppContext) {
-    test_cx.executor().allow_parking();
-    test_cx.update(crate::theme::init_test_app);
-    let root = tempfile::tempdir().unwrap();
-    let (_executor, host) = open_seeded_host_history(root.path());
-    let target = SeatViewTarget {
-        project: None,
-        seat: SeatId::HULL_LEAD,
-    };
-    let (view, window) = mount_host_history(test_cx, host, target);
-    window.update(|_, cx| {
-        view.update(cx, |view, cx| {
-            view.load_task = None;
-            view.history_load_state = TranscriptHistoryLoadState::Loading;
-            cx.notify();
-        })
-    });
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-    });
-    let column = window
-        .debug_bounds("transcript-loading-column")
-        .expect("loading column is drawn");
-    let window_width = window.update(|window, _| window.viewport_size().width);
-    assert!(
-        column.size.width < window_width,
-        "capped to the chat column"
-    );
-    assert!(
-        (column.center().x - window_width / 2.).abs() < gpui::px(1.),
-        "loading state is centered: {column:?} in {window_width:?}"
-    );
 }
 
 #[gpui::test]

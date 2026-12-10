@@ -80,6 +80,7 @@ mod runtime_read;
 pub use read_admission::{
     MAX_ACTIVE_READS, ReadAdmission, ReadExecutionError, ReadGuard, ReadTracker,
 };
+pub use runtime_read::ProjectFileSuggestions;
 mod seat_messages;
 pub mod seat_model;
 mod seat_view;
@@ -129,6 +130,9 @@ pub use hull_core::{
 pub use hull_providers::ModelListCompleteness;
 #[cfg(feature = "test-support")]
 pub mod testing;
+pub use hooks::{
+    HookDiagnostic, HookEvent, HookFile, HookHandler, HookIssue, HookSource, ProjectHooks,
+};
 pub use hull_providers::{
     CredentialRef, FailureKind, Provider, ProviderEffort, ProviderError, ProviderEvent,
     ProviderFuture, ProviderId, ProviderModel, ProviderModelPricing, ProviderRequest,

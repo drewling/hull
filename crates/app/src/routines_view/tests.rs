@@ -899,7 +899,9 @@ fn declared_result_pages_require_matching_bindings_and_preserve_exact_text() {
         project,
         routine,
         occurrence,
+        seat: hull_core::SeatId::new(),
         task,
+        has_declared_result: true,
         state: hull_core::RoutineLastRunState::Failed,
         at: Timestamp::now(),
     };

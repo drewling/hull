@@ -275,15 +275,18 @@ fn main() {
                 show = false;
             }
             eprintln!("hull: opening window");
-            let Some((window, _shell)) = open_main_window(launch.clone(), window_size, show, cx)
-            else {
-                return;
-            };
+            let opening = open_main_window(launch.clone(), window_size, show, cx);
             #[cfg(feature = "offscreen-capture")]
             if let Some(offscreen) = offscreen.take() {
-                offscreen.run(window, cx);
+                cx.spawn(async move |cx| {
+                    if let Some((window, _shell)) = opening.await {
+                        cx.update(|cx| offscreen.run(window, cx));
+                    }
+                })
+                .detach();
+                return;
             }
-            let _ = window;
+            opening.detach();
         });
 }
 
@@ -324,9 +327,9 @@ fn open_main_window(
     window_size: gpui::Size<gpui::Pixels>,
     show: bool,
     cx: &mut App,
-) -> Option<(gpui::AnyWindowHandle, gpui::Entity<AppShell>)> {
+) -> gpui::Task<Option<(gpui::AnyWindowHandle, gpui::Entity<AppShell>)>> {
     let bounds = Bounds::centered(None, window_size, cx);
-    match gpui_kit::open_window(
+    let opening = gpui_kit::open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {
@@ -347,12 +350,15 @@ fn open_main_window(
             install_quit_guard(window, cx);
             shell
         },
-    ) {
+    );
+    cx.spawn(async move |cx| match opening.await {
         Ok((window, shell)) => {
             // Wake the platform frame source while startup waits for the runtime.
-            if let Err(error) = window.update(cx, |_, window, cx| {
-                configure_sidebar_material(window, cx);
-                window.on_next_frame(|_, _| {});
+            if let Err(error) = cx.update(|cx| {
+                window.update(cx, |_, window, cx| {
+                    configure_sidebar_material(window, cx);
+                    window.on_next_frame(|_, _| {});
+                })
             }) {
                 tracing::debug!(%error, "initial Hull window closed before its first frame");
             }
@@ -360,10 +366,10 @@ fn open_main_window(
         }
         Err(error) => {
             tracing::error!(%error, "failed to open Hull window");
-            cx.quit();
+            cx.update(|cx| cx.quit());
             None
         }
-    }
+    })
 }
 
 fn install_quit_guard(window: &mut Window, cx: &mut App) {
@@ -384,6 +390,7 @@ fn install_app_commands(cx: &mut App, data_dir: Option<&std::path::Path>) {
     cx.set_global(keymap::KeymapState::load(data_dir));
     cx.bind_keys(seat_view::command_footer_bindings());
     cx.bind_keys(seat_view::file_divider_bindings());
+    cx.bind_keys(seat_view::team_tile_bindings());
     cx.bind_keys(seat_view::terminal_bindings());
     cx.bind_keys(seat_view::file_tree_bindings());
     cx.bind_keys(seat_view::pdf_viewer_bindings());
@@ -418,13 +425,13 @@ fn install_app_commands(cx: &mut App, data_dir: Option<&std::path::Path>) {
 const ABOUT_WINDOW_SIZE: (f32, f32) = (440.0, 520.0);
 
 fn show_about(_: &ShowAbout, cx: &mut App) {
-    open_about(cx);
+    open_about(cx).detach();
 }
 
-fn open_about(cx: &mut App) -> Option<gpui::WindowHandle<AboutWindow>> {
+fn open_about(cx: &mut App) -> gpui::Task<Option<gpui::WindowHandle<AboutWindow>>> {
     let about_size = size(px(ABOUT_WINDOW_SIZE.0), px(ABOUT_WINDOW_SIZE.1));
     let bounds = Bounds::centered(None, about_size, cx);
-    cx.open_window(
+    let opening = cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {
@@ -438,15 +445,23 @@ fn open_about(cx: &mut App) -> Option<gpui::WindowHandle<AboutWindow>> {
             install_quit_guard(window, cx);
             cx.new(AboutWindow::new)
         },
-    )
-    .inspect_err(|error| tracing::error!(%error, "failed to open About Hull window"))
-    .ok()
+    );
+    cx.spawn(async move |_| {
+        opening
+            .await
+            .inspect_err(|error| tracing::error!(%error, "failed to open About Hull window"))
+            .ok()
+    })
 }
 
 fn install_cli(_: &InstallCli, cx: &mut App) {
-    if let Some(about) = open_about(cx) {
-        about.update(cx, |about, _, cx| about.install_cli(cx)).ok();
-    }
+    let opening = open_about(cx);
+    cx.spawn(async move |cx| {
+        if let Some(about) = opening.await {
+            cx.update(|cx| about.update(cx, |about, _, cx| about.install_cli(cx)).ok());
+        }
+    })
+    .detach();
 }
 
 fn check_for_updates(_: &CheckForUpdates, cx: &mut App) {
@@ -557,13 +572,15 @@ mod tests {
     }
 
     fn open_guarded_window(cx: &mut TestAppContext) -> gpui::WindowHandle<TestRoot> {
-        cx.update(|cx| {
+        let opening = cx.update(|cx| {
             cx.open_window(WindowOptions::default(), |window, cx| {
                 install_quit_guard(window, cx);
                 cx.new(|_| TestRoot)
             })
+        });
+        cx.foreground_executor()
+            .block_test(opening)
             .expect("test window should open")
-        })
     }
 
     #[gpui::test]

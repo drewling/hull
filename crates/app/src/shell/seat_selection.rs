@@ -36,6 +36,38 @@ impl AppShell {
         }
     }
 
+    /// Opens a seat of the current project, scrolled to `task`'s prompt when given.
+    pub(super) fn open_seat(
+        &mut self,
+        seat: hull_core::SeatId,
+        task: Option<hull_core::TaskId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(index) = self
+            .snapshot
+            .seats
+            .iter()
+            .position(|item| item.seat == seat)
+        else {
+            if task.is_some() {
+                Self::show_seat_notice("That seat is no longer available.", window, cx);
+            }
+            return;
+        };
+        self.selected_index = Some(index);
+        self.started_seat_to_select = None;
+        self.rail_index = index;
+        self.set_destination(AppDestination::Seats, cx);
+        self.sync_seat_view(window, cx);
+        if let Some(task) = task
+            && let Some(view) = self.active_seat_view(cx).cloned()
+        {
+            view.update(cx, |view, cx| view.reveal_prompt(task, cx));
+        }
+        cx.notify();
+    }
+
     /// A different seat gets a fresh view, so results still in flight for the old one are dropped
     /// with it. The same seat gets its latest data.
     pub(super) fn sync_seat_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -52,17 +84,33 @@ impl AppShell {
             .project_home
             .as_ref()
             .map_or((None, None), |home| home.header_details_for_seat(&seat));
-        let is_project_lead = self
+        let lead = self
             .project_home
             .as_ref()
             .filter(|home| home.project == seat.project)
             .and_then(|home| match &home.lead_designation {
                 crate::project_home::ProjectHomeSection::Ready(designation) => Some(
-                    designation.state == hull_core::ProjectLeadState::Designated
-                        && designation.seat == Some(seat.seat),
+                    designation
+                        .seat
+                        .filter(|_| designation.state == hull_core::ProjectLeadState::Designated),
                 ),
                 _ => None,
             });
+        let is_project_lead = lead.map(|lead| lead == Some(seat.seat));
+        if let Some(tiles) = &self.team_tiles {
+            let roster: Vec<_> = self
+                .snapshot
+                .seats
+                .iter()
+                .filter(|item| item.project == seat.project)
+                .cloned()
+                .collect();
+            let selected = seat.seat;
+            let tile_host = host.clone();
+            tiles.update(cx, |tiles, cx| {
+                tiles.set_roster(tile_host, &roster, lead.flatten(), selected, cx);
+            });
+        }
         let target = SeatViewTarget {
             project: Some(seat.project),
             seat: seat.seat,
@@ -129,6 +177,9 @@ impl AppShell {
                         crate::seat_view::SeatViewEvent::Back => {
                             shell.return_from_handoff(window, cx);
                         }
+                        crate::seat_view::SeatViewEvent::ToggleTeamChats => {
+                            shell.toggle_team_chats(window, cx);
+                        }
                         crate::seat_view::SeatViewEvent::OpenFolder => {}
                     }
                 })
@@ -153,7 +204,10 @@ impl AppShell {
                 if let Some(previous) = self.seat_view.replace(view.clone()) {
                     previous.update(cx, |view, cx| view.set_active(false, cx));
                     // Keep the last fully drawn view; a half-loaded one is no better than the new one.
-                    if self.outgoing_seat_view.is_none() && previous.read(cx).is_history_settled(cx)
+                    // Tiled chats keep their transcripts, so the new recipient shows at once.
+                    if self.team_tiles.is_none()
+                        && self.outgoing_seat_view.is_none()
+                        && previous.read(cx).is_history_settled(cx)
                     {
                         self.outgoing_seat_view = Some(previous);
                     }
@@ -168,6 +222,7 @@ impl AppShell {
         let back_to = handoff.as_ref().map(|handoff| handoff.back_label.clone());
         let reveal = handoff.and_then(|handoff| handoff.task.take());
         view.update(cx, |view, cx| {
+            view.set_team_tiles(self.team_tiles.clone(), cx);
             view.set_header_details(pod_name, cx);
             view.set_project_lead(is_project_lead, cx);
             view.set_back_to(back_to, cx);
@@ -175,6 +230,32 @@ impl AppShell {
                 view.reveal_prompt(task, cx);
             }
         });
+    }
+
+    /// Switches the open seat's chat between itself and the project's tiled seat chats.
+    pub(super) fn toggle_team_chats(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(target) = self.active_seat_view(cx).map(|view| view.read(cx).target()) else {
+            return;
+        };
+        if self.team_tiles.take().is_none() {
+            let (Some(host), Some(project)) = (self.host_runtime_data(), target.project) else {
+                return;
+            };
+            let tiles =
+                cx.new(|cx| crate::seat_view::TeamTiles::new(host, project, target.seat, cx));
+            cx.subscribe_in(
+                &tiles,
+                window,
+                |shell, _, crate::seat_view::SelectSeat(seat), window, cx| {
+                    shell.open_seat(*seat, None, window, cx);
+                },
+            )
+            .detach();
+            self.team_tiles = Some(tiles);
+            self.outgoing_seat_view = None;
+        }
+        self.sync_seat_view(window, cx);
+        cx.notify();
     }
 
     /// Opens a handoff's recipient at the prompt it created, keeping the sender's chat so Back

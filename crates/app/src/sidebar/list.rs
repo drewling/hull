@@ -601,15 +601,13 @@ fn seat_row(
                 .items_center()
                 .gap(px(spacing::XS))
                 .child(seat_avatar(seat, SIDEBAR_SEAT_AVATAR_SIZE, cx))
-                .child({
-                    let name = seat.display_name.clone();
+                .child(
                     div()
-                        .debug_selector(move || format!("sidebar-seat-name-{name}"))
                         .min_w_0()
                         .truncate()
                         .font_weight(FontWeight::NORMAL)
-                        .child(seat.display_name.clone())
-                })
+                        .child(seat.display_name.clone()),
+                )
                 .when_some(task, |line, task| {
                     line.child(
                         div()
@@ -650,8 +648,7 @@ fn pod_labels_through(seats: &[SeatView], index: usize) -> usize {
 fn pod_label(name: &str, cx: &gpui::App) -> impl IntoElement {
     let selector = format!("sidebar-pod-{name}");
     div()
-        .id(gpui::SharedString::from(selector.clone()))
-        .debug_selector(move || selector)
+        .id(gpui::SharedString::from(selector))
         .role(gpui::Role::Heading)
         .aria_label(format!("Pod {name}"))
         .w_full()

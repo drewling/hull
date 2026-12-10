@@ -11,7 +11,7 @@ use crate::{
     },
     skills::{
         LoadedSkill, SkillDefinitionIdentity, SkillDiagnostic, SkillMetadata, SkillRegistry,
-        SkillScope, SkillSourceId,
+        SkillScope, SkillSourceId, discovery::GitHubSkillInstallation,
     },
 };
 use discovery::{discover_registry, snapshot};
@@ -88,6 +88,8 @@ pub struct SkillDefinitionView {
     pub would_be_active: bool,
     pub can_delete: bool,
     pub can_disable: bool,
+    /// Set when Hull installed this definition's directory from GitHub.
+    pub github: Option<GitHubSkillInstallation>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -104,6 +106,8 @@ struct SkillConfiguration {
     sources: Vec<RegisteredSource>,
     #[serde(default)]
     disabled: Vec<SkillDefinitionIdentity>,
+    #[serde(default)]
+    github_installs: Vec<GitHubSkillInstallation>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

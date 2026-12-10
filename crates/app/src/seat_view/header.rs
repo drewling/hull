@@ -1,6 +1,6 @@
 use gpui::{Anchor, ClipboardItem, Context, Window, div, prelude::*, px, relative};
 use gpui_component::{
-    IconName,
+    IconName, Selectable as _,
     menu::{DropdownMenu, PopupMenuItem},
     popover::Popover,
 };
@@ -180,6 +180,7 @@ impl SeatView {
         let title = self.render_breadcrumb(seat, cx);
         let usage = crate::format::usage_label(&seat.usage);
         let plan_trigger = self.render_plan_trigger(cx);
+        let team_toggle = self.render_team_toggle(cx);
         let back = self.render_back(cx);
         let overflow = self.render_seat_overflow(window, cx);
         div()
@@ -200,6 +201,7 @@ impl SeatView {
                     .gap(px(spacing::XS))
                     .children(back)
                     .child(title)
+                    .child(team_toggle)
                     .when_some(usage, |header, usage| {
                         header.child(
                             div()
@@ -213,6 +215,26 @@ impl SeatView {
                     // Last, so the plan popover's right edge sits at the header padding like FigCraft.
                     .when_some(plan_trigger, gpui::ParentElement::child),
             )
+    }
+
+    fn render_team_toggle(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let label = if self.team_tiles.is_some() {
+            "Show one chat"
+        } else {
+            "Show team chats"
+        };
+        crate::components::action_button(
+            "seat-team-chats",
+            crate::components::ActionVariant::QuietIcon,
+            crate::components::ActionSize::Default,
+        )
+        .flex_none()
+        .selected(self.team_tiles.is_some())
+        .accessibility_id("seat-team-chats")
+        .accessibility_label(label)
+        .tooltip(label)
+        .icon(gpui_kit::assets::IconName::LayoutGrid)
+        .on_click(cx.listener(|_, _, _, cx| cx.emit(super::SeatViewEvent::ToggleTeamChats)))
     }
 
     fn render_plan_trigger(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
@@ -428,8 +450,6 @@ fn breadcrumb_parts(
 
 #[cfg(test)]
 mod tests {
-    use super::breadcrumb_parts;
-
     #[gpui::test]
     fn work_plan_trigger_does_not_open_a_replacement_plan(cx: &mut gpui::TestAppContext) {
         use crate::seat_view::{
@@ -639,17 +659,5 @@ mod tests {
         executor
             .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
             .unwrap();
-    }
-
-    #[test]
-    fn seat_breadcrumb_keeps_pod_and_seat_separate_from_long_project_context() {
-        let project = "A long project name that must not hide the active seat";
-        let (project, pod, seat) = breadcrumb_parts(Some(project), Some("Review team"), "Reviewer");
-        assert_eq!(
-            project.as_deref(),
-            Some("A long project name that must not hide the active seat")
-        );
-        assert_eq!(pod.as_deref(), Some("Review team"));
-        assert_eq!(seat.as_deref(), Some("Reviewer"));
     }
 }

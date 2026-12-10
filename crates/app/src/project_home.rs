@@ -55,17 +55,10 @@ impl SeatRosterContext {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(crate) enum ProjectHomeRow {
+    Mission(hull_core::MissionId),
     Inbox,
-}
-
-impl ProjectHomeRow {
-    pub(crate) fn focus_key(self) -> String {
-        match self {
-            Self::Inbox => "project-home-inbox".to_owned(),
-        }
-    }
 }
 
 #[derive(Default)]
@@ -91,18 +84,6 @@ impl MissionUsageRefresh {
         self.in_flight = false;
         std::mem::take(&mut self.pending)
     }
-}
-
-pub(crate) fn mission_usage_line(usage: &UsageTotals) -> String {
-    let Some(cost) = crate::format::usage_label(usage) else {
-        return "No usage yet".to_owned();
-    };
-    let tokens = usage
-        .input_tokens
-        .saturating_add(usage.output_tokens)
-        .saturating_add(usage.cache_read_tokens)
-        .saturating_add(usage.cache_write_tokens);
-    format!("{cost} · {tokens} tokens")
 }
 
 /// Cost summed over every seat, or `None` while the seat snapshot is unavailable.
@@ -262,15 +243,23 @@ impl ProjectHomeModel {
         }
     }
 
+    /// J/K stops in page order: missions, then the Inbox link.
     pub(crate) fn selectable_rows(&self) -> Vec<ProjectHomeRow> {
+        let mut rows: Vec<_> = match &self.mission_tree {
+            ProjectHomeSection::Ready(tree) if !self.shows_unavailable_folder_recovery() => tree
+                .missions
+                .iter()
+                .map(|m| ProjectHomeRow::Mission(m.id))
+                .collect(),
+            _ => Vec::new(),
+        };
         if self
             .exact_visible_needs_you_count()
             .is_some_and(|count| count > 0)
         {
-            vec![ProjectHomeRow::Inbox]
-        } else {
-            Vec::new()
+            rows.push(ProjectHomeRow::Inbox);
         }
+        rows
     }
 
     pub(crate) fn move_selected_row(&mut self, delta: i8) -> Option<ProjectHomeRow> {

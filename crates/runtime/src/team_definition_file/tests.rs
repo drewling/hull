@@ -215,7 +215,16 @@ async fn failed_team_file_export_keeps_the_committed_change() {
     fs::set_permissions(parent, fs::Permissions::from_mode(0o755))
         .expect("restore team file directory permissions");
     result.expect("the store change commits even when the export fails");
+    runtime
+        .shutdown(ShutdownMode::Drain)
+        .await
+        .expect("shutdown Runtime");
 
+    let runtime = open_runtime(&directory);
+    runtime
+        .pin_project_roots()
+        .await
+        .expect("pin project roots");
     let (roster, issue) = runtime
         .project_roster_with_team_definition_issue(project, 10)
         .await

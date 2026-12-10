@@ -18,6 +18,7 @@ use std::{
 };
 
 mod install;
+mod update;
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 struct GitHubRepositoryConfiguration {

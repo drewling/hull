@@ -165,6 +165,7 @@ pub(super) fn definition_view(
         would_be_active,
         can_delete: metadata.scope != SkillScope::BuiltIn,
         can_disable: true,
+        github: None,
     }
 }
 
@@ -221,13 +222,21 @@ pub(super) fn snapshot(
         .definitions()
         .iter()
         .map(|metadata| {
-            definition_view(
+            let mut view = definition_view(
                 metadata,
                 &registry,
                 &configuration.disabled,
                 &roots,
                 discovery_complete,
-            )
+            );
+            if let SkillDefinitionIdentity::File { canonical_path, .. } = &view.identity {
+                view.github = configuration
+                    .github_installs
+                    .iter()
+                    .find(|install| Some(install.path.as_path()) == canonical_path.parent())
+                    .cloned();
+            }
+            view
         })
         .collect();
     SkillManagementSnapshot {

@@ -590,10 +590,22 @@ impl AppShell {
     }
 
     fn render_project_home_content(
-        &self,
+        &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
+        let rows = self
+            .project_home
+            .as_ref()
+            .map(crate::project_home::ProjectHomeModel::selectable_rows)
+            .unwrap_or_default();
+        self.project_home_row_focus
+            .retain(|row, _| rows.contains(row));
+        for row in rows {
+            self.project_home_row_focus
+                .entry(row)
+                .or_insert_with(|| cx.focus_handle().tab_stop(true));
+        }
         project_home_view(
             &ProjectHomeViewInput {
                 model: self.project_home.as_ref(),
@@ -606,6 +618,7 @@ impl AppShell {
                 lead_read_busy: self.lead_read_retry_task.is_some()
                     || self.project_home_task.is_some(),
                 scroll: &self.project_home_scroll,
+                row_focus: &self.project_home_row_focus,
                 stop_team: self.stop_team_state(),
                 project_id: self
                     .runtime_data

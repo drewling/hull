@@ -44,11 +44,19 @@ impl DirectoryIdentity {
     }
 }
 
+/// Whether an install creates the skill directory or swaps in a newer copy of an existing one.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum InstallTarget {
+    New,
+    Replace,
+}
+
 pub(crate) fn install_package(
     destination_root: &Path,
     candidate: &GitHubSkillCandidate,
     package: VerifiedSkillPackage,
     expected_root: DirectoryIdentity,
+    install_target: InstallTarget,
 ) -> Result<PathBuf, PackageInstallError> {
     let target_name = candidate
         .skill_path
@@ -76,15 +84,27 @@ pub(crate) fn install_package(
     }
     stage.sync_directories()?;
     revalidate_destination(destination_root, &stage.root, &root_metadata)?;
-    match rename_exclusive(&stage.root, &stage.stage_name, &target_name) {
+    match rename_stage(&stage.root, &stage.stage_name, &target_name, install_target) {
         Ok(()) => {}
-        Err(RenameFailure::Conflict) => return Err(PackageInstallError::Conflict),
+        Err(RenameFailure::Conflict) => {
+            return Err(match install_target {
+                InstallTarget::New => PackageInstallError::Conflict,
+                InstallTarget::Replace => PackageInstallError::DestinationChanged,
+            });
+        }
         Err(RenameFailure::Unsupported) => {
             return Err(PackageInstallError::AtomicNoReplaceUnsupported);
         }
         Err(RenameFailure::Io) => return Err(PackageInstallError::FilesystemFailure),
     }
     stage.commit();
+    if install_target == InstallTarget::Replace {
+        // The swap left the previous copy under the private staging name.
+        let previous = destination_root.join(stage.stage_name.to_string_lossy().as_ref());
+        if let Err(error) = fs::remove_dir_all(&previous) {
+            tracing::warn!(%error, path = %previous.display(), "updated skill but could not remove its previous copy");
+        }
+    }
     if let Err(error) = stage.root.sync_all() {
         tracing::warn!(%error, "installed skill directory but could not sync its parent");
     }
@@ -405,12 +425,18 @@ enum RenameFailure {
     Io,
 }
 
+/// Renames the stage onto a missing target, or atomically swaps it with an existing one.
 #[cfg(target_os = "macos")]
-fn rename_exclusive(
+fn rename_stage(
     root: &File,
     source: &std::ffi::CString,
     target: &std::ffi::CString,
+    install_target: InstallTarget,
 ) -> Result<(), RenameFailure> {
+    let flags = match install_target {
+        InstallTarget::New => libc::RENAME_EXCL,
+        InstallTarget::Replace => libc::RENAME_SWAP,
+    };
     // SAFETY: Both names are NUL-terminated and `root` is an owned directory descriptor.
     let result = unsafe {
         libc::renameatx_np(
@@ -418,14 +444,14 @@ fn rename_exclusive(
             source.as_ptr(),
             root.as_raw_fd(),
             target.as_ptr(),
-            libc::RENAME_EXCL,
+            flags,
         )
     };
     if result == 0 {
         return Ok(());
     }
     match io::Error::last_os_error().raw_os_error() {
-        Some(libc::EEXIST) => Err(RenameFailure::Conflict),
+        Some(libc::EEXIST | libc::ENOENT) => Err(RenameFailure::Conflict),
         Some(code)
             if [libc::EINVAL, libc::ENOTSUP, libc::EOPNOTSUPP, libc::ENOSYS].contains(&code) =>
         {
@@ -436,10 +462,11 @@ fn rename_exclusive(
 }
 
 #[cfg(not(target_os = "macos"))]
-fn rename_exclusive(
+fn rename_stage(
     _root: &File,
     _source: &std::ffi::CString,
     _target: &std::ffi::CString,
+    _install_target: InstallTarget,
 ) -> Result<(), RenameFailure> {
     Err(RenameFailure::Unsupported)
 }

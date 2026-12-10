@@ -525,7 +525,7 @@ async fn seed(
     if fixture == CaptureFixture::InboxHandling {
         seed_question(
             &store,
-            project,
+            Scope::new(project, None, None)?,
             seat,
             "Which audit item should the team handle next?",
             &["Review the current work", "Choose another item"],
@@ -564,6 +564,14 @@ async fn seed(
             )],
         })?;
         seed_failed_project_run(&store, designer, failed_task, scope)?;
+        // One question inside the mission so its row, page and slice show a waiting count.
+        seed_question(
+            &store,
+            scope,
+            designer,
+            "Should seats group by team or by role?",
+            &["By team", "By role"],
+        )?;
     }
     if let Some(interval) = away_interval {
         set_presence(&store, PresenceMode::Present, Some(interval))?;
@@ -1249,7 +1257,13 @@ fn seed_questions(
             || (*question).to_owned(),
             |batch| format!("{question} (batch {batch})"),
         );
-        let request = seed_question(store, project, seat, &question, options)?;
+        let request = seed_question(
+            store,
+            Scope::new(project, None, None)?,
+            seat,
+            &question,
+            options,
+        )?;
         requests.push((request, seat));
     }
     Ok(requests)
@@ -1258,7 +1272,7 @@ fn seed_questions(
 /// Opens one question at its asking seat; capture scenarios decide when to route it.
 fn seed_question(
     store: &Store,
-    project: ProjectId,
+    scope: Scope,
     seat: SeatId,
     question: &str,
     options: &[&str],
@@ -1267,7 +1281,7 @@ fn seed_question(
     let request = DecisionRequest {
         id: DecisionId::new(),
         revision: DecisionRevision::FIRST,
-        scope: hull_core::DecisionScope::Project(Scope::new(project, None, None)?),
+        scope: hull_core::DecisionScope::Project(scope),
         created_at,
         origin: DecisionOrigin {
             task: None,

@@ -236,7 +236,6 @@ impl Composer {
         };
         div()
             .id(format!("{}.surface", self.config.id_prefix))
-            .debug_selector(|| "composer-surface".into())
             .relative()
             .w_full()
             .max_w(px(self.config.max_width))

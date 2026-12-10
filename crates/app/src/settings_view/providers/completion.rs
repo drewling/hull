@@ -294,12 +294,13 @@ mod tests {
     }
 
     #[test]
-    fn denied_mismatched_invalid_and_refused_sign_ins_each_have_their_own_message() {
+    fn failed_sign_ins_each_have_their_own_message_and_offer_a_retry() {
         let cases = [
             (AuthError::SignInDenied, SIGN_IN_DENIED),
             (AuthError::SignInStateMismatch, SIGN_IN_STATE_MISMATCH),
             (AuthError::SignInCodeInvalid, SIGN_IN_CODE_INVALID),
             (AuthError::SignInExchangeRefused, SIGN_IN_EXCHANGE_REFUSED),
+            (AuthError::CallbackPortInUse, CALLBACK_PORT_IN_USE),
         ];
         let mut seen = std::collections::HashSet::new();
         for (error, expected) in cases {
@@ -311,12 +312,5 @@ mod tests {
             assert!(feedback.is_error && feedback.retry_sign_in);
             assert!(seen.insert(feedback.message));
         }
-    }
-    #[test]
-    fn busy_callback_port_has_its_own_message_and_offers_a_retry() {
-        let error = ProviderConnectionError::Authentication(AuthError::CallbackPortInUse);
-        let feedback = sign_in_error_completion(&error).feedback.unwrap();
-        assert_eq!(feedback.message, CALLBACK_PORT_IN_USE);
-        assert!(feedback.is_error && feedback.retry_sign_in);
     }
 }

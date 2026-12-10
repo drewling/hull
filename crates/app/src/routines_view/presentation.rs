@@ -68,6 +68,7 @@ impl RoutinesView {
             .into_any_element();
         let next = self.render_next_run_cell(routine, cx);
         let result_last_run = last_run;
+        let result_available = result_last_run.is_some_and(|run| run.has_declared_result);
         let queued = accepted_run_is_queued(
             self.accepted_runs.get(&routine.id).copied(),
             self.selection,
@@ -83,6 +84,7 @@ impl RoutinesView {
         let actions = Self::render_routine_actions(
             routine,
             result_last_run,
+            result_available,
             expanded,
             run_now_blocked_reason,
             (command_busy, self.selection),
@@ -179,6 +181,7 @@ impl RoutinesView {
     fn render_routine_actions(
         routine: &RoutineDefinition,
         last_run: Option<hull_core::RoutineLastRun>,
+        result_available: bool,
         expanded: bool,
         run_now_blocked_reason: Option<&'static str>,
         (command_busy, delete_selection): (bool, ProjectSelection),
@@ -191,6 +194,16 @@ impl RoutinesView {
         let routine_id = routine.id;
         let result_handler = Rc::new(cx.listener(move |this, _, _, cx| {
             this.toggle_declared_result(routine_id, last_run, cx);
+        }));
+        let conversation_handler = Rc::new(cx.listener(move |this, _, _, cx| {
+            if let Some(run) = last_run
+                && this.selection.project() == run.project
+            {
+                cx.emit(RoutinesEvent::OpenConversation {
+                    seat: run.seat,
+                    task: run.task,
+                });
+            }
         }));
         let pause_handler = Rc::new(cx.listener(move |this, _, _, cx| {
             if this.selection == delete_selection
@@ -254,7 +267,7 @@ impl RoutinesView {
                 .tooltip("Routine actions")
                 .accessibility_label("Routine actions")
                 .dropdown_menu(move |menu, _, _| {
-                    let menu = if last_run.is_some() {
+                    let menu = if result_available {
                         menu.item(
                             PopupMenuItem::new(if expanded { "Hide result" } else { "Result" })
                                 .on_click({
@@ -262,6 +275,14 @@ impl RoutinesView {
                                     move |event, window, app| handler(event, window, app)
                                 }),
                         )
+                    } else {
+                        menu
+                    };
+                    let menu = if last_run.is_some() {
+                        menu.item(PopupMenuItem::new("Open conversation").on_click({
+                            let handler = Rc::clone(&conversation_handler);
+                            move |event, window, app| handler(event, window, app)
+                        }))
                     } else {
                         menu
                     };

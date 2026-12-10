@@ -5,6 +5,24 @@ use super::{
     ProjectId, ProjectListPage, ProjectMissionSnapshot, ProjectRoster, RunId, Runtime,
     RuntimeError, SeatId, StoreError, TaskId,
 };
+/// Files found in a bounded project scan for the composer.
+#[derive(Default)]
+pub struct ProjectFileSuggestions {
+    absolute_root: Option<std::path::PathBuf>,
+    pub paths: Vec<String>,
+    pub incomplete: bool,
+}
+
+impl ProjectFileSuggestions {
+    /// Returns the path the receiving seat can resolve from its working directory.
+    pub fn mention(&self, path: &str) -> String {
+        self.absolute_root.as_ref().map_or_else(
+            || path.to_owned(),
+            |root| root.join(path).display().to_string(),
+        )
+    }
+}
+
 impl Runtime {
     /// Resolves a link for user confirmation without opening or inspecting the target file.
     /// Relative paths use the originating project's stored root; absolute paths are unchanged.
@@ -75,6 +93,40 @@ impl Runtime {
                     .collect()
             });
             entries.map_err(RuntimeError::UserFileRead)
+        })
+        .await
+    }
+
+    /// Lists a project's files as root-relative paths, so the composer can mention one with `@`.
+    /// Also returns the project root when the seat works in another folder: its file tools resolve
+    /// relative paths there, so a mention must name the file absolutely.
+    ///
+    /// # Errors
+    /// Returns the project or seat error, or a file error when a folder is missing.
+    pub async fn project_files(
+        &self,
+        project: ProjectId,
+        seat: SeatId,
+    ) -> Result<ProjectFileSuggestions, RuntimeError> {
+        let working_directory = self.seat_working_directory(project, seat).await?;
+        let root = self
+            .store_call(move |store| store.project_root(project))
+            .await?;
+        self.blocking_call(move || {
+            let (root, paths, incomplete) =
+                crate::project_search::project_files(&root).map_err(|()| {
+                    RuntimeError::UserFileRead(std::io::Error::new(
+                        std::io::ErrorKind::NotFound,
+                        format!("the project folder {} is missing", root.display()),
+                    ))
+                })?;
+            let working_directory =
+                std::fs::canonicalize(working_directory).map_err(RuntimeError::UserFileRead)?;
+            Ok(ProjectFileSuggestions {
+                absolute_root: (working_directory != root).then_some(root),
+                paths,
+                incomplete,
+            })
         })
         .await
     }

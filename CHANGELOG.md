@@ -2,6 +2,26 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-alpha.15 (2026-12-10)
+
+### New
+
+- Type `@` in a project chat to mention a file by name or path. Suggestions show each file's folder so two files with the same name read apart, and the seat gets the path to read. Escape closes the list and keeps what you typed.
+- Show the team's chats side by side: the lead fills the first column and the other seats sit two to a column, all in one sideways-scrolling grid. Drag a divider to resize every tile, and click a chat to reply to that seat from the one shared message box. Each seat keeps its own draft.
+- Settings > Hooks lists the hooks Hull loaded for the current project, grouped by event, with each hook's matcher, command and file. Open goes straight to the file, and an invalid file or a skipped duplicate is explained there.
+- A skill installed from GitHub shows its installed revision. Check for updates, review which files changed, and update. If you edited the installed files, Hull keeps your copy and says how to take the update.
+- Open conversation in a routine's menu opens the seat's chat at that run, even after the seat has moved on.
+
+### Improved
+
+- Project Home lists missions under one Missions heading. The mission name is the link, and a count shows when something is waiting on you. The mission page puts the way back, what's waiting and its slices first, and keeps usage to one line.
+- In text fields, Control-K deletes to the end of the line, as elsewhere on macOS.
+
+### Fixed
+
+- A team change is no longer lost when writing `.hull/team.toml` failed before Hull restarted. Hull rewrites the file the next time the project opens.
+- Paths that start with a hidden folder, such as `.claude/skills/…`, open from a message like any other path.
+
 ## v0.1.0-alpha.14 (2026-12-10)
 
 ### New

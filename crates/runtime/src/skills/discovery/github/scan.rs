@@ -96,12 +96,12 @@ pub(super) fn source_skill_entries(
     Ok(skill_entries)
 }
 
-struct CandidateScan<'a> {
-    client: &'a PinnedGitHubClient,
-    repository: &'a GitHubSkillRepositoryId,
-    commit_sha: &'a str,
-    tree_sha: &'a str,
-    entries: &'a [super::client::TreeEntry],
+pub(super) struct CandidateScan<'a> {
+    pub(super) client: &'a PinnedGitHubClient,
+    pub(super) repository: &'a GitHubSkillRepositoryId,
+    pub(super) commit_sha: &'a str,
+    pub(super) tree_sha: &'a str,
+    pub(super) entries: &'a [super::client::TreeEntry],
 }
 
 impl CandidateScan<'_> {
@@ -120,7 +120,7 @@ impl CandidateScan<'_> {
         Ok(candidates)
     }
 
-    async fn candidate(
+    pub(super) async fn candidate(
         &self,
         entry: &super::client::TreeEntry,
     ) -> Result<GitHubSkillCandidate, GitHubSkillScanIssue> {

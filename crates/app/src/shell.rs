@@ -64,7 +64,7 @@ use helpers::{
     sidebar_is_visible, step_roster_index, step_wide_focus_target, toggle_sidebar_state,
     watch_contrast_preference,
 };
-pub(crate) use widgets::{OpenFolder, open_folder_bindings, overlay_bindings};
+pub(crate) use widgets::{OpenFolder, empty_state, open_folder_bindings, overlay_bindings};
 mod completed_results;
 mod destination_navigation;
 mod destination_persistence;
@@ -197,6 +197,8 @@ pub struct AppShell {
     /// The previous seat's view, drawn over `seat_view` until its first history load settles so a
     /// switch changes the screen in one frame instead of showing a loading skeleton.
     outgoing_seat_view: Option<gpui::Entity<SeatViewEntity>>,
+    /// The project's seat chats tiled beside the lead, while the seat header's toggle is on.
+    team_tiles: Option<gpui::Entity<crate::seat_view::TeamTiles>>,
     /// The chat a handoff was opened from, kept alive so Back restores its scroll and draft.
     handoff_return: Option<HandoffReturn>,
     runtime_bootstrap_task: Option<Task<()>>,
@@ -229,6 +231,8 @@ pub struct AppShell {
     no_project_open_folder_focus: FocusHandle,
     no_project_open_folder_focus_pending: bool,
     project_home_title_focus: FocusHandle,
+    /// J/K stops on Project Home; key handlers focus them outside render.
+    project_home_row_focus: std::collections::HashMap<ProjectHomeRow, FocusHandle>,
     project_home_scroll: gpui::ScrollHandle,
     overlay_focus_handle: FocusHandle,
     rail_index: usize,
@@ -544,6 +548,7 @@ impl AppShell {
             seat_view: None,
             seat_terminals: std::collections::HashMap::new(),
             outgoing_seat_view: None,
+            team_tiles: None,
             handoff_return: None,
             runtime_bootstrap_task: None,
             selection_epochs: ProjectSelectionEpoch::default(),
@@ -578,6 +583,7 @@ impl AppShell {
             no_project_open_folder_focus,
             no_project_open_folder_focus_pending,
             project_home_title_focus,
+            project_home_row_focus: std::collections::HashMap::new(),
             project_home_scroll: gpui::ScrollHandle::new(),
             overlay_focus_handle,
             rail_index: 0,
