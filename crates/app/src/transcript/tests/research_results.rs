@@ -252,9 +252,7 @@ fn shell_results_show_the_command_output_with_real_line_breaks() {
         );
         tool_result_details_text(Some(&result))
     };
-    let envelope = |code, output| {
-        serde_json::json!({"task_id": "t", "status": "completed", "exit_code": code, "output": output})
-    };
+    let envelope = |code, output| serde_json::json!({"task_id": "t", "status": "completed", "exit_code": code, "output": output});
     assert_eq!(
         show(envelope(0, "---\nname: demo\ndescription: \"quoted\"\n")),
         "---\nname: demo\ndescription: \"quoted\"\n"

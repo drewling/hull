@@ -401,7 +401,10 @@ fn shell_output_text(text: String) -> String {
     ) else {
         return text;
     };
-    match envelope.get("exit_code").and_then(serde_json::Value::as_i64) {
+    match envelope
+        .get("exit_code")
+        .and_then(serde_json::Value::as_i64)
+    {
         Some(0) if status == "completed" => output.to_owned(),
         Some(code) => format!("Exit code {code}\n{output}"),
         None => format!("Status {status}\n{output}"),
