@@ -409,7 +409,10 @@ impl DecisionsView {
         if !request.review_links.is_empty() {
             content = content.child(review_links::render(
                 request.id,
-                request.scope.project(),
+                request
+                    .scope
+                    .project()
+                    .map(|project| (project, request.origin.requester)),
                 &request.review_links,
                 cx,
             ));

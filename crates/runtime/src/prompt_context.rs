@@ -232,7 +232,10 @@ impl Runtime {
 
     /// The folders a seat works in: the project's folders, with the root replaced by the seat's
     /// own Git worktree when it has one. Also returns its saved working directory.
-    pub(crate) async fn seat_folders(
+    ///
+    /// # Errors
+    /// Returns the store error when the project or seat cannot be read.
+    pub async fn seat_folders(
         &self,
         project: ProjectId,
         seat: SeatId,

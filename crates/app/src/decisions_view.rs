@@ -765,16 +765,16 @@ impl DecisionsView {
     /// Opens a project file the selected question links to beside it.
     fn open_project_file(
         &mut self,
-        project: ProjectId,
+        origin: (ProjectId, SeatId),
         path: &hull_core::ProjectRelativePath,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let name = self.state.project_names.get(&project).cloned();
+        let name = self.state.project_names.get(&origin.0).cloned();
         let data = self.data.clone();
         self.file_preview.update(cx, |preview, cx| {
-            if preview.project() != Some(project) {
-                preview.retarget(data, Some(project), name, cx);
+            if preview.origin() != Some(origin) {
+                preview.retarget(data, Some(origin), name, cx);
             }
             preview.request_file(std::path::PathBuf::from(path.as_str()), None, window, cx);
         });

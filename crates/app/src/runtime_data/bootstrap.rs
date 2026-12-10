@@ -198,13 +198,18 @@ impl RuntimeHostData {
             .map_err(|error| error.to_string())
     }
 
-    pub(crate) async fn project_folders(
+    pub(crate) async fn seat_folders(
         &self,
-        project: ProjectId,
+        (project, seat): (ProjectId, SeatId),
     ) -> Result<hull_core::ProjectFolders, String> {
         let runtime = self.runtime.clone();
         self.executor
-            .spawn(async move { runtime.project_folders(project).await })
+            .spawn(async move {
+                runtime
+                    .seat_folders(project, seat)
+                    .await
+                    .map(|(folders, _)| folders)
+            })
             .await
             .map_err(|error| error.to_string())?
             .map_err(|error| error.to_string())

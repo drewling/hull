@@ -172,7 +172,7 @@ impl FilePreview {
     }
 
     pub(crate) fn open_project_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.project.is_none() {
+        if self.origin.is_none() {
             return;
         }
         if let Some(tree) = &mut self.file_tree {
@@ -212,16 +212,16 @@ impl FilePreview {
 
     /// Reloads the open tree when a project folder was added or removed.
     pub(crate) fn refresh_project_folders(&mut self, cx: &mut Context<Self>) {
-        let (Some(project), Some(_)) = (self.project, &self.file_tree) else {
+        let (Some(project), Some(_)) = (self.origin, &self.file_tree) else {
             return;
         };
         let data = self.data.clone();
         self.project_folders_task = Some(cx.spawn(async move |this, cx| {
-            let Ok(folders) = data.project_folders(project).await else {
+            let Ok(folders) = data.seat_folders(project).await else {
                 return;
             };
             this.update(cx, |this, cx| {
-                if this.project == Some(project)
+                if this.origin == Some(project)
                     && this.file_tree.is_some()
                     && this.project_folders.as_ref() != Some(&folders)
                 {
@@ -234,7 +234,7 @@ impl FilePreview {
 
     /// Lists the project's root, or each of its folders by name when it has several.
     fn load_project_tree(&mut self, cx: &mut Context<Self>) {
-        let (Some(project), Some(tree)) = (self.project, &mut self.file_tree) else {
+        let (Some(project), Some(tree)) = (self.origin, &mut self.file_tree) else {
             return;
         };
         tree.root = PathBuf::new();
@@ -246,7 +246,7 @@ impl FilePreview {
         let data = self.data.clone();
         self.file_tree_task = Some(cx.spawn(async move |this, cx| {
             let result = async {
-                let folders = data.project_folders(project).await?;
+                let folders = data.seat_folders(project).await?;
                 let (root, entries) = if folders.is_multiple() {
                     let folder_rows = folders.folders().map(|folder| (folder.root.clone(), true));
                     (PathBuf::new(), folder_rows.collect())
@@ -324,14 +324,14 @@ impl FilePreview {
     }
 
     fn remove_project_folder(&mut self, name: String, cx: &mut Context<Self>) {
-        let Some(project) = self.project else {
+        let Some(project) = self.origin else {
             return;
         };
         let data = self.data.clone();
         self.project_folders_task = Some(cx.spawn(async move |this, cx| {
-            let removed = data.remove_project_folder(project, name).await;
+            let removed = data.remove_project_folder(project.0, name).await;
             this.update(cx, |this, cx| {
-                if this.project != Some(project) {
+                if this.origin != Some(project) {
                     return;
                 }
                 match removed {

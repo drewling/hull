@@ -120,22 +120,28 @@ async fn lead_request(runtime: &Runtime, project: ProjectId, lead: SeatId, text:
         .await
         .unwrap();
     runtime
-        .generate(
-            lead,
-            SeatMessageExecution {
-                run: RunId::new(),
-                work: Some((Scope::new(project, None, None).unwrap(), task)),
-                route: RouteId::from("team"),
-                max_output_tokens: Some(512),
+        .send_to_seat_with_cancellation(
+            hull_runtime::DeliverSeatMessageInput {
+                seat: lead,
+                execution: SeatMessageExecution {
+                    run: RunId::new(),
+                    work: Some((Scope::new(project, None, None).unwrap(), task)),
+                    route: RouteId::from("team"),
+                    max_output_tokens: Some(512),
+                },
+                message: Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text { text: text.into() }],
+                ),
             },
-            vec![Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text { text: text.into() }],
-            )],
-            None,
+            tokio_util::sync::CancellationToken::new(),
         )
         .await
+        .unwrap()
+        .completion
+        .await
+        .unwrap()
         .unwrap();
 }
 

@@ -92,7 +92,7 @@ impl gpui::EventEmitter<FilePreviewEvent> for FilePreview {}
 /// The read-only file panel a seat chat or the Inbox shows beside its own content.
 pub(crate) struct FilePreview {
     data: RuntimeHostData,
-    project: Option<hull_core::ProjectId>,
+    origin: Option<(hull_core::ProjectId, hull_core::SeatId)>,
     /// The project's name, shown for files at the project root.
     project_name: Option<String>,
     /// Whether the host is the visible destination; hidden hosts ignore stale clicks.
@@ -130,7 +130,7 @@ pub(super) struct FileViewer {
 impl FilePreview {
     pub(crate) fn new(
         data: RuntimeHostData,
-        project: Option<hull_core::ProjectId>,
+        origin: Option<(hull_core::ProjectId, hull_core::SeatId)>,
         project_name: Option<String>,
         host_focus: FocusHandle,
         host_min_width: f32,
@@ -138,7 +138,7 @@ impl FilePreview {
     ) -> Self {
         Self {
             data,
-            project,
+            origin,
             project_name,
             active: true,
             host_focus,
@@ -161,8 +161,8 @@ impl FilePreview {
         }
     }
 
-    pub(crate) fn project(&self) -> Option<hull_core::ProjectId> {
-        self.project
+    pub(crate) fn origin(&self) -> Option<(hull_core::ProjectId, hull_core::SeatId)> {
+        self.origin
     }
 
     pub(crate) fn is_open(&self) -> bool {
@@ -177,12 +177,12 @@ impl FilePreview {
     pub(crate) fn retarget(
         &mut self,
         data: RuntimeHostData,
-        project: Option<hull_core::ProjectId>,
+        origin: Option<(hull_core::ProjectId, hull_core::SeatId)>,
         project_name: Option<String>,
         cx: &mut Context<Self>,
     ) {
         self.data = data;
-        self.project = project;
+        self.origin = origin;
         self.project_name = project_name;
         self.file_request_task = None;
         self.file_viewer_task = None;
@@ -204,15 +204,24 @@ impl FilePreview {
         cx: &mut Context<Self>,
     ) {
         let data = self.data.clone();
-        let project = self.project;
+        let origin = self.origin;
         let focus = window.focused(cx);
         drop(self.file_request_task.take());
         self.file_request_task = Some(cx.spawn_in(window, async move |this, cx| {
-            let result = data.resolve_user_file_path(project, path.clone()).await;
-            // A file outside a project, as in Hull chat, keeps its full folder path.
-            let folders = match project {
-                Some(project) => data.project_folders(project).await.ok(),
-                None => None,
+            let (result, folders) = match origin {
+                Some(origin) => {
+                    let folders = data.seat_folders(origin).await;
+                    let result = if path.is_absolute() || path.starts_with("~") {
+                        data.resolve_user_file_path(None, path.clone()).await
+                    } else {
+                        folders
+                            .as_ref()
+                            .map(|folders| folders.resolve(folders.root(), &path))
+                            .map_err(Clone::clone)
+                    };
+                    (result, folders.ok())
+                }
+                None => (data.resolve_user_file_path(None, path.clone()).await, None),
             };
             // The seat or window can close while the project root is loading.
             this.update_in(cx, |this, window, cx| {
@@ -594,7 +603,7 @@ impl FilePreview {
                             ),
                     )
                     .when(
-                        !matches!(viewer.content, FileContent::Browse) && self.project.is_some(),
+                        !matches!(viewer.content, FileContent::Browse) && self.origin.is_some(),
                         |header| {
                             let path = viewer.path.clone();
                             let tree = self.file_tree.as_ref();

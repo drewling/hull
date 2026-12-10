@@ -509,7 +509,7 @@ impl SeatView {
         let file_preview = cx.new(|cx| {
             file_preview::FilePreview::new(
                 data.clone(),
-                target.project,
+                target.project.map(|project| (project, target.seat)),
                 project_seat
                     .as_ref()
                     .map(|(project, _)| project.project_name().to_owned()),
@@ -781,7 +781,7 @@ impl SeatView {
             self.file_preview.update(cx, |preview, cx| {
                 preview.retarget(
                     data.clone(),
-                    target.project,
+                    target.project.map(|project| (project, target.seat)),
                     project_seat
                         .as_ref()
                         .map(|(project, _)| project.project_name().to_owned()),

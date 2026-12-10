@@ -5,7 +5,7 @@ use hull_core::workflows::decision::ReviewLink;
 
 pub(super) fn render(
     decision: DecisionId,
-    project: Option<ProjectId>,
+    origin: Option<(ProjectId, SeatId)>,
     links: &[ReviewLink],
     cx: &mut Context<DecisionsView>,
 ) -> gpui::Div {
@@ -51,12 +51,12 @@ pub(super) fn render(
                     }
                 }
                 ReviewLink::ProjectFile { target, .. } => {
-                    if let Some(project) = project {
+                    if let Some(origin) = origin {
                         let path = target.clone();
                         return button
                             .on_click(cx.listener(move |view, _, window, cx| {
                                 if still_shown(view) {
-                                    view.open_project_file(project, &path, window, cx);
+                                    view.open_project_file(origin, &path, window, cx);
                                 }
                             }))
                             .into_any_element();
