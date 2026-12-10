@@ -41,9 +41,9 @@ pub(crate) struct SendSeatMessageInput<'a> {
     pub name_project: Option<ProjectId>,
     pub content: (String, Option<String>),
     pub run: Option<RunId>,
-    /// The task the sender works on, so the answer this message brings back continues the
-    /// request that task serves (see `Runtime::queue_seat_message`).
-    pub origin: Option<TaskId>,
+    /// A task and the seat whose open request it names, so the answer this message brings back
+    /// continues that request (see `Runtime::queue_seat_message`).
+    pub origin: Option<(TaskId, SeatId)>,
 }
 
 pub(crate) fn tool_schema() -> ToolSchema {
@@ -156,7 +156,7 @@ pub(crate) async fn send_message(
             name_project,
             content: (arguments.text, None),
             run: Some(context.run.run),
-            origin: context.run.task(),
+            origin: context.run.task().map(|task| (task, context.run.owner)),
         })
         .await
     {
@@ -240,9 +240,45 @@ fn failure_text(error: Option<&str>) -> String {
     )
 }
 
+/// Whether the run delivered a message to `requester`, and whether it passed work to a project
+/// seat, whose answer comes back and continues the request. A message to Hull chat does neither.
+fn deliveries(records: &[hull_core::TranscriptRecord], requester: SeatId) -> (bool, bool) {
+    let calls: std::collections::HashSet<_> = records
+        .iter()
+        .flat_map(|record| record.message.content())
+        .filter_map(|block| match block {
+            ContentBlock::ToolCall(call) if call.name() == "send_message" => Some(call.id()),
+            _ => None,
+        })
+        .collect();
+    let (mut replied, mut delegated) = (false, false);
+    for block in records.iter().flat_map(|record| record.message.content()) {
+        let ContentBlock::ToolResult(result) = block else {
+            continue;
+        };
+        let ToolOutcome::Success { content } = result.outcome() else {
+            continue;
+        };
+        if !calls.contains(&result.call_id()) {
+            continue;
+        }
+        for block in content {
+            let ContentBlock::Text { text } = block else {
+                continue;
+            };
+            let sent: serde_json::Value = serde_json::from_str(text).unwrap_or_default();
+            if sent["seat"].as_str() == Some(requester.to_string().as_str()) {
+                replied = true;
+            } else if !sent["task"].is_null() {
+                delegated = true;
+            }
+        }
+    }
+    (replied, delegated)
+}
+
 /// The run's final answer, or its completed work's result when it ended without one. None when
-/// the run is waiting for the user's answer or already messaged someone itself: it either
-/// replied, or passed the work on and its request stays open until that result comes back.
+/// the run is waiting for the user's answer.
 fn final_answer(records: &[hull_core::TranscriptRecord]) -> Option<String> {
     let mut calls = std::collections::HashMap::new();
     let mut completed = None;
@@ -255,9 +291,7 @@ fn final_answer(records: &[hull_core::TranscriptRecord]) -> Option<String> {
                 if matches!(result.outcome(), ToolOutcome::Success { .. }) =>
             {
                 match calls.get(&result.call_id()) {
-                    Some(call) if matches!(call.name(), "send_message" | "project.ask_user") => {
-                        return None;
-                    }
+                    Some(call) if call.name() == "project.ask_user" => return None,
                     Some(call) if call.name() == "project.complete_work" => {
                         completed = call.arguments()["result"].as_str();
                     }
@@ -360,16 +394,17 @@ impl Runtime {
     /// Saves a message for a seat, in a project or Hull chat, and starts its delivery. A
     /// `sender_run` makes the save fail unless that run still owns the sender's project.
     ///
-    /// The message's task serves the request of `origin`, the task the sender works on, so a
-    /// delegated request stays open until its result comes back. A message delivered to that
-    /// request's requester is a reply instead, and continues the requester's own open request.
+    /// The message's task serves the open request `origin` names: the sender's own for a
+    /// message it sends, so a delegated request stays open until its result comes back, and the
+    /// requester's for an automatic reply, so the result continues the request it answers. A
+    /// message a seat sends its requester itself, such as a question, stays its own request.
     pub(crate) async fn queue_seat_message(
         &self,
         (project, seat): (Option<ProjectId>, SeatId),
         from_seat: SeatId,
         (text, display_text): (String, Option<String>),
         sender_run: Option<(RunId, Option<String>)>,
-        origin: Option<TaskId>,
+        origin: Option<(TaskId, SeatId)>,
     ) -> Result<Option<(ProjectId, TaskId)>, SendMessageFailure> {
         let text = text + &self.worktree_note(from_seat).await?;
         let message = PendingMessage {
@@ -400,11 +435,8 @@ impl Runtime {
         };
         let stored = message.clone();
         self.store_change(project, None, move |store| {
-            let origin = match origin.map(|task| store.open_request(task, from_seat)) {
-                Some(Ok(Some((request, requester, _)))) if requester == seat => {
-                    store.open_request(request, seat)?.map(|request| request.0)
-                }
-                Some(request) => request?.map(|request| request.0),
+            let origin = match origin {
+                Some((task, owner)) => store.open_request(task, owner)?.map(|request| request.0),
                 None => None,
             };
             let work = work.as_ref().map(|work| (work, origin));
@@ -571,9 +603,13 @@ impl Runtime {
         if request.starts_with(REPLY) || to == seat {
             return;
         }
-        // Interrupted and cancelled runs stay stopped: the user or a restart ended them.
+        // A seat that answered its requester itself is done. One that passed the work on keeps
+        // the request open until that result comes back. Interrupted and cancelled runs stay
+        // stopped: the user or a restart ended them.
+        let (replied, delegated) = deliveries(&records, to);
         let answer = match record.state {
-            RunState::Completed => final_answer(&records),
+            _ if replied => None,
+            RunState::Completed if !delegated => final_answer(&records),
             RunState::Failed => Some(failure_text(record.error.as_deref())),
             _ => None,
         };
@@ -602,7 +638,7 @@ impl Runtime {
                 name_project: None,
                 content: (reply_text(task, &request, &answer), Some(answer)),
                 run: None,
-                origin: Some(task),
+                origin: Some((task, to)),
             })
             .await;
         if !matches!(sent, Ok(Some(_))) {
