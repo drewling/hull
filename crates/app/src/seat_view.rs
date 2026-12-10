@@ -21,6 +21,8 @@ mod presentation;
 mod provider_recovery;
 mod queued;
 mod send;
+mod team_tiles;
+pub(crate) use team_tiles::{SelectSeat, TeamTiles, team_tile_bindings};
 pub(crate) mod welcome;
 
 use std::{
@@ -129,6 +131,8 @@ pub(crate) enum SeatViewEvent {
     TerminalOpened(gpui::Entity<TerminalSession>),
     /// Close terminal ended the seat's session.
     TerminalClosed,
+    /// The header asked to switch between this chat and the tiled team chats.
+    ToggleTeamChats,
 }
 
 impl EventEmitter<SeatViewEvent> for SeatView {}
@@ -170,6 +174,8 @@ pub(crate) struct SeatView {
     welcome_scroll: gpui::ScrollHandle,
     welcome_example_focus: [(FocusHandle, std::rc::Rc<std::cell::Cell<bool>>); 3],
     transcript: Entity<crate::transcript::TranscriptView>,
+    /// The project's seat chats, shown in place of this seat's transcript while tiled.
+    team_tiles: Option<Entity<TeamTiles>>,
     file_viewer: Option<file_viewer::FileViewer>,
     /// The project folder the viewer names files from, once a link or the file tree resolved it.
     project_root: Option<std::path::PathBuf>,
@@ -263,6 +269,17 @@ impl SeatView {
     pub(crate) fn reveal_prompt(&mut self, task: hull_core::TaskId, cx: &mut Context<Self>) {
         self.transcript
             .update(cx, |transcript, cx| transcript.reveal_prompt(task, cx));
+    }
+
+    pub(crate) fn set_team_tiles(
+        &mut self,
+        tiles: Option<Entity<TeamTiles>>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.team_tiles != tiles {
+            self.team_tiles = tiles;
+            cx.notify();
+        }
     }
 
     pub(crate) fn seat(&self) -> Option<&RuntimeSeatView> {
@@ -611,6 +628,7 @@ impl SeatView {
                 (cx.focus_handle(), std::rc::Rc::default())
             }),
             transcript,
+            team_tiles: None,
             file_viewer: None,
             project_root: None,
             file_viewer_task: None,

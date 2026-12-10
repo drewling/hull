@@ -501,6 +501,7 @@ pub(crate) fn init_test_app(cx: &mut gpui::App) {
     cx.bind_keys(crate::settings_view::tab_bindings());
     cx.bind_keys(crate::seat_view::command_footer_bindings());
     cx.bind_keys(crate::seat_view::file_divider_bindings());
+    cx.bind_keys(crate::seat_view::team_tile_bindings());
     cx.bind_keys(crate::seat_view::terminal_bindings());
     cx.bind_keys(crate::seat_view::file_tree_bindings());
     cx.bind_keys(crate::seat_view::pdf_viewer_bindings());
