@@ -1,6 +1,6 @@
-# Hull patch to gpui-base 0.12.0
+# Hull patch to gpui-base 0.13.0
 
-Published `gpui-base` 0.12.0 plus edit command availability. `Cargo.lock` and `.cargo-ok` are dropped.
+`gpui-base` 0.13.0 from GPUI Kit at `87be3e5d4378743fe1880587c22800a93be1d9f6` (the pinned git revision, built on standalone `gpui` 0.3.0) plus edit command availability. The manifest is the normalized one `cargo vendor` writes.
 
 The native Edit menu validates each item with GPUI's `is_action_available`, which only asks whether a
 listener for the action sits on the focus path. The input listened for Cut, Copy, Undo and Redo

@@ -106,10 +106,11 @@ fn open(request: QuickEntryRequest, cx: &mut App) {
         window_background: WindowBackgroundAppearance::Transparent,
         ..Default::default()
     };
-    match gpui_kit::open_window(options, cx, |window, cx| {
+    let opening = gpui_kit::open_window(options, cx, |window, cx| {
         cx.new(|cx| QuickEntry::new(host, request, window, cx))
-    }) {
-        Ok((window, entry)) => {
+    });
+    cx.spawn(async move |cx| match opening.await {
+        Ok((window, entry)) => cx.update(|cx| {
             if let Err(error) = window.update(cx, |root, window, cx| {
                 if let Ok(root) = root.downcast::<gpui_kit::base::Root>() {
                     root.update(cx, |root, cx| {
@@ -124,9 +125,10 @@ fn open(request: QuickEntryRequest, cx: &mut App) {
             let state = cx.global_mut::<QuickEntryState>();
             state.window = window.downcast();
             state.entry = Some(entry);
-        }
+        }),
         Err(error) => tracing::error!(%error, "failed to open quick entry"),
-    }
+    })
+    .detach();
 }
 
 #[derive(Clone, Debug, PartialEq)]

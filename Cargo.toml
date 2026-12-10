@@ -75,9 +75,11 @@ uuid = { version = "=1.29.0", features = ["serde", "v5", "v7"] }
 
 [patch.crates-io]
 sherpa-onnx-sys = { path = "vendor/sherpa-onnx-sys" }
-# Published crates plus small Hull patches; see HULL-PATCH.md in each directory.
-gpui-pre = { path = "vendor/gpui-pre" }
-gpui-pre-apple = { path = "vendor/gpui-pre-apple" }
+# Pinned GPUI and GPUI Kit plus small Hull patches; see HULL-PATCH.md in each directory.
+gpui = { path = "vendor/gpui" }
+gpui_platform_apple = { path = "vendor/gpui_platform_apple" }
+
+[patch."https://github.com/longbridge/gpui-kit"]
 gpui-component = { path = "vendor/gpui-component" }
 gpui-base = { path = "vendor/gpui-base" }
 

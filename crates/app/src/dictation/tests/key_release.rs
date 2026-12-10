@@ -99,8 +99,8 @@ fn remapped_hold_ignores_unrelated_release_and_stops_on_original_key_after_remap
 ) {
     let root = tempfile::tempdir().unwrap();
     let clock = cx.executor();
-    let (harness, window) = mounted_composer(cx, root.path(), "ctrl-k");
-    key_down(window, "ctrl-k");
+    let (harness, window) = mounted_composer(cx, root.path(), "ctrl-j");
+    key_down(window, "ctrl-j");
     clock.advance_clock(std::time::Duration::from_millis(300));
     window.run_until_parked();
     assert!(
@@ -131,7 +131,7 @@ fn remapped_hold_ignores_unrelated_release_and_stops_on_original_key_after_remap
             .set(ActionId::Dictate, Some("ctrl-l".into()))
             .unwrap()
     });
-    key_up(window, "k");
+    key_up(window, "j");
     assert!(
         !is_capturing(&harness, window),
         "the original physical key must stop after a remap"
@@ -146,7 +146,7 @@ fn remapped_hold_ignores_unrelated_release_and_stops_on_original_key_after_remap
 fn pointer_hold_ignores_modifier_changes_and_stops_on_pointer_release(cx: &mut TestAppContext) {
     let root = tempfile::tempdir().unwrap();
     let clock = cx.executor();
-    let (harness, window) = mounted_composer(cx, root.path(), "ctrl-k");
+    let (harness, window) = mounted_composer(cx, root.path(), "ctrl-j");
     let position = window.update(|window, cx| {
         window.draw(cx).clear(cx);
         gpui_kit::base::test_support::snapshots(window)
@@ -199,14 +199,14 @@ fn pointer_hold_ignores_modifier_changes_and_stops_on_pointer_release(cx: &mut T
 fn escape_cancels_a_remapped_hold_without_later_release_restarting_it(cx: &mut TestAppContext) {
     let root = tempfile::tempdir().unwrap();
     let clock = cx.executor();
-    let (harness, window) = mounted_composer(cx, root.path(), "ctrl-k");
-    key_down(window, "ctrl-k");
+    let (harness, window) = mounted_composer(cx, root.path(), "ctrl-j");
+    key_down(window, "ctrl-j");
     clock.advance_clock(std::time::Duration::from_millis(300));
     window.run_until_parked();
     assert!(is_capturing(&harness, window));
     key_down(window, "escape");
     assert!(!is_capturing(&harness, window));
-    key_up(window, "k");
+    key_up(window, "j");
     assert!(
         !is_capturing(&harness, window),
         "release after cancel must not restart recording"
@@ -218,7 +218,7 @@ fn recording_shows_only_stop_and_escape_discards_audio_without_changing_draft(
     cx: &mut TestAppContext,
 ) {
     let root = tempfile::tempdir().unwrap();
-    let (harness, window) = mounted_composer(cx, root.path(), "ctrl-k");
+    let (harness, window) = mounted_composer(cx, root.path(), "ctrl-j");
     window.update(|window, cx| {
         let editor = harness.read(cx).editor.clone();
         editor.update(cx, |editor, cx| {
@@ -226,8 +226,8 @@ fn recording_shows_only_stop_and_escape_discards_audio_without_changing_draft(
             editor.set_selected_range(10..10, cx);
         });
     });
-    key_down(window, "ctrl-k");
-    key_up(window, "k");
+    key_down(window, "ctrl-j");
+    key_up(window, "j");
     assert!(is_capturing(&harness, window));
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
@@ -253,9 +253,9 @@ fn recording_shows_only_stop_and_escape_discards_audio_without_changing_draft(
 #[gpui::test]
 fn recording_stop_control_transcribes_audio(cx: &mut TestAppContext) {
     let root = tempfile::tempdir().unwrap();
-    let (harness, window) = mounted_composer(cx, root.path(), "ctrl-k");
-    key_down(window, "ctrl-k");
-    key_up(window, "k");
+    let (harness, window) = mounted_composer(cx, root.path(), "ctrl-j");
+    key_down(window, "ctrl-j");
+    key_up(window, "j");
     assert!(is_capturing(&harness, window));
     let stop = window.update(|window, cx| {
         window.draw(cx).clear(cx);

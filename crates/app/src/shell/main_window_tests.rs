@@ -26,10 +26,10 @@ async fn production_main_window_opens_skill_folders_dialog(cx: &mut TestAppConte
         super::startup_tests::controlled_shell(scratch.path(), "exec /bin/sh -c \"$3\"");
     let launch = super::startup_tests::scratch_launch(scratch.path(), &shell_path);
     cx.update(|cx| cx.set_global(QuitWarningState::default()));
-    let (window_handle, shell) = cx.update(|cx| {
-        crate::open_main_window(launch, size(px(1280.), px(800.)), true, cx)
-            .expect("main window should open")
-    });
+    let (window_handle, shell) = cx
+        .update(|cx| crate::open_main_window(launch, size(px(1280.), px(800.)), true, cx))
+        .await
+        .expect("main window should open");
     let mut window = VisualTestContext::from_window(window_handle, cx);
     let initial = wait_for_rendered_view(&mut window, Duration::from_secs(5), |items| {
         items

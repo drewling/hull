@@ -50,6 +50,7 @@ async fn discover_lists_registered_sources_and_removes_only_the_selected_registr
                 cx.new(|cx| DiscoverSkillsView::new(Some(view_data), None, parent, window, cx))
             })
         })
+        .await
         .expect("the mounted Discover window opens with a component Root");
     let mut window = gpui::VisualTestContext::from_window(window_handle, cx);
     eprintln!("Discover phase: initial repository load wait");
