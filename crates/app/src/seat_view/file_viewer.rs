@@ -789,6 +789,7 @@ impl SeatView {
                                 let path = path.clone();
                                 let image = image.clone();
                                 file_viewer_error(
+                                    "Couldn’t open this file.",
                                     crate::components::action_button(
                                         ("retry-file-image", Arc::as_ptr(&image) as usize),
                                         crate::components::ActionVariant::Default,

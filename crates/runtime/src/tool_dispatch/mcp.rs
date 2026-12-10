@@ -23,9 +23,16 @@ pub(super) async fn invoke_registered_mcp(
         .ok()
         .and_then(Timestamp::from_utc)
         .ok_or(RuntimeError::McpCallRejected)?;
+    // The server knows the tool by its own name, without Hull's `mcp__<server>__` prefix.
+    let server_call = registration
+        .schema()
+        .name
+        .strip_prefix(&crate::tools::mcp_tool_name(session.key().server(), ""))
+        .and_then(|name| ToolCall::new(call.id(), name, call.arguments().clone()).ok())
+        .ok_or(RuntimeError::UnknownTool)?;
     let request = McpCall::new(
         execution.run.clone(),
-        call.clone(),
+        server_call,
         catalog_revision.clone(),
         registration.schema().schema_hash.clone(),
         deadline,

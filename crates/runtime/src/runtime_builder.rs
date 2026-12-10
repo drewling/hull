@@ -253,39 +253,17 @@ impl Runtime {
             tokio_util::sync::CancellationToken::new(),
         )
         .await;
-        let mut failures: HashMap<Option<super::ProjectId>, Vec<super::McpServerFailure>> =
-            failures
-                .into_iter()
-                .fold(HashMap::new(), |mut failures, (project, failure)| {
-                    failures.entry(project).or_default().push(failure);
-                    failures
-                });
+        let failures: HashMap<Option<super::ProjectId>, Vec<super::McpServerFailure>> = failures
+            .into_iter()
+            .fold(HashMap::new(), |mut failures, (project, failure)| {
+                failures.entry(project).or_default().push(failure);
+                failures
+            });
         let mut sessions = Vec::with_capacity(connected.len());
         let mut host_tools = HashMap::new();
         let mut host_sessions = Vec::new();
         for entry in connected {
             let project = entry.session.key().project();
-            let collision = entry.catalog.tools.iter().any(|schema| {
-                super::tools::reserved_tool_name(&schema.name)
-                    || host_tools.contains_key(&schema.name)
-                    || tools.iter().any(|tool| {
-                        tool.schema().name == schema.name
-                            && (tool.project_scope().is_none()
-                                || project.is_none()
-                                || tool.project_scope() == project)
-                    })
-            });
-            if collision {
-                failures
-                    .entry(project)
-                    .or_default()
-                    .push(super::McpServerFailure {
-                        server: entry.session.key().server().to_owned(),
-                        reason: "tool name conflicts with another tool".into(),
-                    });
-                close_logged(std::slice::from_ref(&entry.session)).await;
-                continue;
-            }
             for schema in entry.catalog.tools {
                 let registration = ToolRegistration::mcp(
                     project,

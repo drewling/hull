@@ -129,13 +129,9 @@ pub(crate) fn project_run_tool_schemas() -> [ToolSchema; 9] {
 }
 
 /// Names an MCP server may not use because a Hull tool owns them in some scope.
-pub(crate) fn reserved_tool_name(name: &str) -> bool {
-    name.starts_with("project.")
-        || matches!(name, "github_skill_install" | "todo")
-        || host::tool_schemas()
-            .iter()
-            .chain(&targetable_tool_schemas())
-            .any(|schema| schema.name == name)
+/// The Hull name of a server's MCP tool.
+pub(crate) fn mcp_tool_name(server: &str, tool: &str) -> String {
+    format!("mcp__{server}__{tool}")
 }
 
 impl crate::Runtime {
@@ -1577,12 +1573,15 @@ impl ToolRegistration {
         }
     }
 
+    /// Registers an MCP tool as `mcp__<server>__<tool>`, so it never collides with a built-in
+    /// tool or another server's tool. Calls reach the server under the server's own name.
     pub(crate) fn mcp(
         project: Option<ProjectId>,
         session: Arc<McpSession>,
         catalog_revision: ContentHash,
-        schema: ToolSchema,
+        mut schema: ToolSchema,
     ) -> Self {
+        schema.name = mcp_tool_name(session.key().server(), &schema.name);
         Self {
             backend: ToolBackend::Mcp {
                 project,

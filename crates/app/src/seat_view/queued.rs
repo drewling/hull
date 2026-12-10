@@ -207,11 +207,26 @@ impl SeatView {
         let pending = queued.pending;
         self.pending_sent_drafts
             .retain(|other| other.run != pending.run);
+        // A chat that is not open keeps its own schedule choice in its saved draft. A read failure
+        // is reported by the draft update below.
+        let schedule = if target == self.target {
+            self.schedule_selected
+        } else {
+            crate::voice_preferences::load_seat_composer_draft(
+                &self.draft_preferences_path,
+                self.data.data_dir(),
+                target.project,
+                target.seat,
+            )
+            .ok()
+            .flatten()
+            .is_some_and(|draft| draft.schedule)
+        };
         self.data.composer_attachments().add(
             target.project,
             target.seat,
             pending.attachments,
-            self.schedule_selected,
+            schedule,
         );
         if target != self.target {
             if let Err(error) = self.prepend_to_saved_draft(target, pending.content.text()) {

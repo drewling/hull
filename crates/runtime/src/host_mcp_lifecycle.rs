@@ -1,6 +1,6 @@
 use std::{collections::HashMap, sync::Arc};
 
-use crate::{McpServerFailure, McpSession, Runtime, RuntimeError, ToolRegistration};
+use crate::{McpSession, Runtime, RuntimeError, ToolRegistration};
 
 /// Where OAuth tokens for HTTP servers live, next to `mcp.json`.
 pub(crate) fn auth_directory(data_dir: &std::path::Path) -> std::path::PathBuf {
@@ -86,8 +86,7 @@ impl Runtime {
         )
         .await;
         failures.extend(failed.into_iter().map(|(_, failure)| failure));
-        self.add_host_mcp_connections(connected, &mut tools, &mut sessions, &mut failures)
-            .await;
+        self.add_host_mcp_connections(connected, &mut tools, &mut sessions);
         {
             let mut context = self
                 .inner
@@ -146,40 +145,13 @@ impl Runtime {
         }
     }
 
-    async fn add_host_mcp_connections(
+    fn add_host_mcp_connections(
         &self,
         connected: Vec<crate::tools::ConnectedMcpServer>,
         tools: &mut HashMap<String, ToolRegistration>,
         sessions: &mut Vec<Arc<McpSession>>,
-        failures: &mut Vec<McpServerFailure>,
     ) {
         for entry in connected {
-            let collision = entry.catalog.tools.iter().any(|schema| {
-                crate::tools::reserved_tool_name(&schema.name)
-                    || tools.contains_key(&schema.name)
-                    || self
-                        .inner
-                        .tools
-                        .keys()
-                        .any(|(_, name)| name == &schema.name)
-                    || self
-                        .inner
-                        .project_host_contexts
-                        .read()
-                        .is_ok_and(|contexts| {
-                            contexts
-                                .values()
-                                .any(|context| context.tools.contains_key(&schema.name))
-                        })
-            });
-            if collision {
-                failures.push(McpServerFailure {
-                    server: entry.session.key().server().to_owned(),
-                    reason: "tool name conflicts with another tool".into(),
-                });
-                crate::tools::close_logged(std::slice::from_ref(&entry.session)).await;
-                continue;
-            }
             for schema in entry.catalog.tools {
                 let registration = ToolRegistration::mcp(
                     None,

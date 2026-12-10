@@ -5,10 +5,9 @@
 use std::{path::PathBuf, sync::Arc};
 
 use gpui::{
-    App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, KeyBinding,
-    PathPromptOptions, Pixels, Render, SharedString, Subscription, Task, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, actions, canvas, div,
-    prelude::*, px, size,
+    App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, KeyBinding, Pixels,
+    Render, SharedString, Subscription, Task, Window, WindowBackgroundAppearance, WindowBounds,
+    WindowKind, WindowOptions, actions, canvas, div, prelude::*, px, size,
 };
 use gpui_component::{
     ElementExt as _, IndexPath, Sizable as _,
@@ -54,6 +53,7 @@ pub(crate) struct QuickEntryRequest {
 #[derive(Default)]
 struct QuickEntryState {
     window: Option<gpui::WindowHandle<gpui_kit::base::Root>>,
+    entry: Option<Entity<QuickEntry>>,
     pending: Option<QuickEntryRequest>,
 }
 
@@ -85,7 +85,12 @@ fn open(request: QuickEntryRequest, cx: &mut App) {
         cx.global_mut::<QuickEntryState>().pending = Some(request);
         return;
     };
-    // A second request replaces the open panel rather than stacking another one.
+    // A second request joins an open panel that holds a draft; otherwise it replaces the panel
+    // rather than stacking another one.
+    let request = match join_open_draft(request, cx) {
+        Ok(()) => return,
+        Err(request) => request,
+    };
     dismiss(cx);
     let bounds = Bounds::centered(None, size(px(PANEL_WIDTH), px(INITIAL_HEIGHT)), cx);
     let options = WindowOptions {
@@ -104,7 +109,7 @@ fn open(request: QuickEntryRequest, cx: &mut App) {
     match gpui_kit::open_window(options, cx, |window, cx| {
         cx.new(|cx| QuickEntry::new(host, request, window, cx))
     }) {
-        Ok((window, _)) => {
+        Ok((window, entry)) => {
             if let Err(error) = window.update(cx, |root, window, cx| {
                 if let Ok(root) = root.downcast::<gpui_kit::base::Root>() {
                     root.update(cx, |root, cx| {
@@ -116,7 +121,9 @@ fn open(request: QuickEntryRequest, cx: &mut App) {
             }) {
                 tracing::warn!(%error, "quick entry closed before it was shown");
             }
-            cx.global_mut::<QuickEntryState>().window = window.downcast();
+            let state = cx.global_mut::<QuickEntryState>();
+            state.window = window.downcast();
+            state.entry = Some(entry);
         }
         Err(error) => tracing::error!(%error, "failed to open quick entry"),
     }
@@ -273,6 +280,20 @@ impl QuickEntry {
         entry
     }
 
+    /// A later request: its selection replaces the quote and its files join the attachments.
+    fn add_request(
+        &mut self,
+        request: QuickEntryRequest,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(text) = request.text.filter(|text| !text.trim().is_empty()) {
+            self.selection = Some(Selection::new(request.source_app.as_deref(), &text));
+        }
+        self.read_files(request.paths, Vec::new(), window, cx);
+        self.sync_composer(cx);
+    }
+
     fn destination(&self, cx: &App) -> Option<Destination> {
         self.destinations.read(cx).selected_value().cloned()
     }
@@ -345,7 +366,10 @@ impl QuickEntry {
                                 Err(error) => failure = failure.or(Some(error.message())),
                             }
                         }
-                        entry.error = failure.map(str::to_owned);
+                        // A failed project load keeps its message when every file read fine.
+                        if let Some(failure) = failure {
+                            entry.error = Some(failure.to_owned());
+                        }
                         entry.sync_composer(cx);
                     })
                     .ok();
@@ -469,8 +493,35 @@ impl QuickEntry {
     }
 }
 
+/// Hands the request to the open panel when it holds something typed or attached, so a second
+/// Services request cannot discard it. Returns the request when there is no draft to keep.
+fn join_open_draft(request: QuickEntryRequest, cx: &mut App) -> Result<(), QuickEntryRequest> {
+    let state = cx.global::<QuickEntryState>();
+    let (Some(window), Some(entry)) = (state.window, state.entry.clone()) else {
+        return Err(request);
+    };
+    let mut request = Some(request);
+    let joined = window.update(cx, |_, window, cx| {
+        entry.update(cx, |entry, cx| {
+            if entry.editor.read(cx).value().trim().is_empty() && entry.attachments.is_empty() {
+                return;
+            }
+            if let Some(request) = request.take() {
+                entry.add_request(request, window, cx);
+            }
+            window.activate_window();
+        })
+    });
+    match (joined, request) {
+        (Ok(()), None) => Ok(()),
+        (_, Some(request)) => Err(request),
+        (Err(_), None) => Ok(()),
+    }
+}
+
 /// Closes the panel.
 fn dismiss(cx: &mut App) {
+    cx.global_mut::<QuickEntryState>().entry = None;
     if let Some(window) = cx.global_mut::<QuickEntryState>().window.take() {
         window
             .update(cx, |_, window, _| window.remove_window())
