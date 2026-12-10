@@ -168,10 +168,7 @@ impl ProviderRequest {
     }
 
     pub(crate) fn file(&self, artifact: &hull_core::ArtifactRef) -> Result<&[u8], ProviderError> {
-        if !matches!(
-            artifact.media_type.as_deref(),
-            Some("text/plain" | "application/octet-stream")
-        ) {
+        if artifact.media_type.as_deref() != Some("application/octet-stream") {
             return Err(ProviderError::InvalidRequest);
         }
         self.images
