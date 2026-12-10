@@ -122,6 +122,8 @@ pub(super) struct NavigatorState {
     /// Whether a preview was open last frame; each opening starts its position spring afresh.
     preview_open: bool,
     preview_opening: u32,
+    /// A team tile is too narrow to give the rail its gutter, so it reads without one.
+    pub(super) hidden: bool,
 }
 
 impl NavigatorState {
@@ -136,6 +138,7 @@ impl NavigatorState {
             anchor: 0,
             preview_open: false,
             preview_opening: 0,
+            hidden: false,
         }
     }
 }
@@ -405,13 +408,18 @@ impl TranscriptView {
             .into_any_element()
     }
 
+    /// Reads without the turn rail and its gutter, keeping the tile's text inset.
+    pub(crate) fn hide_turn_navigator(&mut self) {
+        self.navigator.hidden = true;
+    }
+
     pub(super) fn turn_navigator(
         &mut self,
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) -> Option<gpui::AnyElement> {
         let turns = turns(&self.rows);
-        if turns.is_empty() {
+        if self.navigator.hidden || turns.is_empty() {
             return None;
         }
         let current = self.turn_at_top(&turns).unwrap_or(0);

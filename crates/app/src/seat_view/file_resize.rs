@@ -5,6 +5,7 @@ use gpui::{
     Window, div, prelude::*, px,
 };
 use gpui_component::resizable::ResizeHandle;
+use gpui_kit::base::ResizeHandleState;
 
 use gpui_kit::TestSupportExt;
 
@@ -43,8 +44,10 @@ impl Render for FileResize {
     }
 }
 
-/// A divider's focusable hit area around a resize handle, shared by the file panels and the
-/// Terminal. `handle` adds the caller's drag and pointer behavior.
+/// A divider's focusable hit area around a resize handle, shared by the file panels, the
+/// Terminal and the team tiles. It rests as a hairline; hovered it shows the accent line and
+/// grip, and held or dragged the tinted grab band as well. `handle` adds the caller's drag and
+/// pointer behavior.
 pub(super) fn resize_divider<T: Clone + Render + 'static, F>(
     id: &'static str,
     label: &'static str,
@@ -57,18 +60,70 @@ where
 {
     let hit = px(FILE_DIVIDER_HIT_WIDTH);
     let focused = focus.clone();
-    let base_appearance = gpui_component::resizable::resize_handle_appearance();
     let line = gpui_component::resizable::resize_handle::<T, T>(id, axis)
         .with_appearance(Rc::new(move |handle, window, cx| {
             let keyboard_focused = focused.is_focused(window) && window.last_input_was_keyboard();
-            let ring = crate::theme::ActiveHullTheme::hull_theme(cx).focus;
-            let line = base_appearance(handle, window, cx);
+            let theme = crate::theme::ActiveHullTheme::hull_theme(cx);
+            let ring = theme.focus;
+            // Offsets across the divider from its one-pixel resting line, and lengths along it.
+            let stripe = |offset: f32, thickness: f32, length: Option<f32>, color: gpui::Rgba| {
+                let stripe = div().absolute().bg(color);
+                match axis {
+                    gpui::Axis::Horizontal => stripe
+                        .left(px(offset))
+                        .w(px(thickness))
+                        .when_some(length, |stripe, length| {
+                            stripe
+                                .top(gpui::relative(0.5))
+                                .mt(px(-length / 2.))
+                                .h(px(length))
+                                .rounded(px(thickness / 2.))
+                        })
+                        .when(length.is_none(), |stripe| stripe.top_0().h_full()),
+                    _ => stripe
+                        .top(px(offset))
+                        .h(px(thickness))
+                        .when_some(length, |stripe, length| {
+                            stripe
+                                .left(gpui::relative(0.5))
+                                .ml(px(-length / 2.))
+                                .w(px(length))
+                                .rounded(px(thickness / 2.))
+                        })
+                        .when(length.is_none(), |stripe| stripe.left_0().w_full()),
+                }
+            };
+            let state = handle.state();
+            let engaged = state != ResizeHandleState::Idle;
             Some(
                 div()
                     .relative()
-                    .when(axis == gpui::Axis::Horizontal, |line| line.h_full())
-                    .when(axis == gpui::Axis::Vertical, |line| line.w_full())
-                    .children(line)
+                    .flex_none()
+                    .when(axis == gpui::Axis::Horizontal, |line| {
+                        line.h_full().w(px(1.))
+                    })
+                    .when(axis == gpui::Axis::Vertical, |line| line.w_full().h(px(1.)))
+                    .when(!engaged, |line| line.bg(theme.border))
+                    // Held or dragged, a tinted band marks the whole grab area.
+                    .when(state.is_active(), |line| {
+                        line.child(stripe(
+                            -3.,
+                            FILE_DIVIDER_HIT_WIDTH,
+                            None,
+                            gpui::Rgba {
+                                a: 0.12,
+                                ..theme.accent
+                            },
+                        ))
+                    })
+                    .when(engaged, |line| {
+                        line.child(stripe(0., 2., None, theme.accent)).child(stripe(
+                            -1.,
+                            4.,
+                            Some(28.),
+                            theme.accent,
+                        ))
+                    })
                     .when(keyboard_focused, |handle| {
                         handle.child(
                             crate::theme::focus_outline(3., -3., ring)
