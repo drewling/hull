@@ -159,6 +159,10 @@ impl FilePreview {
         }
     }
 
+    pub(crate) fn project(&self) -> Option<hull_core::ProjectId> {
+        self.project
+    }
+
     pub(crate) fn is_open(&self) -> bool {
         self.file_viewer.is_some()
     }

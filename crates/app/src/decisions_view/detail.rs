@@ -407,7 +407,12 @@ impl DecisionsView {
         }
         let mut content = self.render_answers(content, snapshot, window, cx);
         if !request.review_links.is_empty() {
-            content = content.child(review_links::render(request.id, &request.review_links, cx));
+            content = content.child(review_links::render(
+                request.id,
+                request.scope.project(),
+                &request.review_links,
+                cx,
+            ));
         }
         if !self.inline && answered && requester_available {
             content = content.child(

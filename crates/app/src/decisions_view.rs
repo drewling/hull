@@ -54,6 +54,7 @@ use crate::{
     hull_row::HullRow,
     notices::Notices,
     runtime_data::{AnswerSubmissionError, ProjectLoadError, ProjectSelection, RuntimeHostData},
+    seat_view::file_preview::FilePreview,
     theme::{
         BODY_SIZE, CONTROL_HEIGHT_SM, LIST_ROW_HEIGHT, META_SIZE, PAGE_TITLE_LINE, TITLE_SIZE,
         spacing,
@@ -90,6 +91,8 @@ const INBOX_FILTER_ORDER: [&str; 2] = ["Needs you", "Answered"];
 const INBOX_DETAIL_BREAKPOINT: f32 = 1100.0;
 const INBOX_LIST_WIDTH: f32 = 352.0;
 const INBOX_LIST_MIN_WIDTH: f32 = 280.0;
+/// The narrowest the question beside an open file may be before the file replaces it.
+const INBOX_DETAIL_MIN_WIDTH: f32 = 360.0;
 const INBOX_SKELETON_ROW_HEIGHT: f32 = 45.0;
 const INBOX_SKELETON_LINE_HEIGHT: f32 = 10.0;
 const INBOX_ANSWER_INPUT_HEIGHT: f32 = 58.0;
@@ -202,6 +205,9 @@ pub(crate) struct DecisionsView {
     scope_reload_after_answer_pending: bool,
     editor: Entity<TextareaState>,
     editor_decision: Option<DecisionId>,
+    /// A project file the selected question links to, open beside it.
+    file_preview: Entity<FilePreview>,
+    _file_preview_observer: Subscription,
     dictation: Entity<Dictation>,
     _editor_key_interceptor: Subscription,
     history: Vec<String>,
@@ -380,6 +386,17 @@ impl DecisionsView {
     ) -> Self {
         let editor = cx.new(|cx| TextareaState::new(window, cx).placeholder("Your answer…"));
         let editor_focus = editor.read(cx).focus_handle(cx);
+        let file_preview = cx.new(|cx| {
+            FilePreview::new(
+                data.clone(),
+                None,
+                None,
+                editor_focus.clone(),
+                INBOX_DETAIL_MIN_WIDTH,
+                cx,
+            )
+        });
+        let file_preview_observer = cx.observe(&file_preview, |_, _, cx| cx.notify());
         let weak_view = cx.entity().downgrade();
         // Textarea binds Tab before key-down listeners, so move focus and answer
         // from the app's pre-dispatch interceptor while its editor owns focus.
@@ -464,6 +481,8 @@ impl DecisionsView {
             scope_reload_after_answer_pending: false,
             editor,
             editor_decision: None,
+            file_preview,
+            _file_preview_observer: file_preview_observer,
             _editor_key_interceptor: editor_key_interceptor,
             history: Vec::new(),
             recorded_answer: None,
@@ -654,6 +673,7 @@ impl DecisionsView {
 
     fn sync_answer_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.cancel_answer_recording(cx);
+        self.close_file_preview(window, cx);
         self.editor_decision = self.state.selected;
         let draft = self.state.draft.clone();
         self.editor
@@ -681,6 +701,7 @@ impl DecisionsView {
             self.direct_decision_projects.clear();
             self.direct_decision_loading = None;
             self.cancel_answer_recording(cx);
+            self.close_file_preview(window, cx);
             self.state.select(Some(id));
             self.detail_open = true;
             self.editor_decision = Some(id);
@@ -698,6 +719,7 @@ impl DecisionsView {
             self.direct_decision_target = Some((project, id));
             self.direct_decision_projects.clear();
             self.cancel_answer_recording(cx);
+            self.close_file_preview(window, cx);
             self.detail_open = true;
             self.editor_decision = Some(id);
             self.sync_detail_visibility(window, cx);
@@ -739,8 +761,35 @@ impl DecisionsView {
 
     fn close_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.cancel_answer_recording(cx);
+        self.close_file_preview(window, cx);
         self.detail_open = false;
         self.sync_detail_visibility(window, cx);
+    }
+
+    /// Opens a project file the selected question links to beside it.
+    fn open_project_file(
+        &mut self,
+        project: ProjectId,
+        path: &hull_core::ProjectRelativePath,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let name = self.state.project_names.get(&project).cloned();
+        let data = self.data.clone();
+        self.file_preview.update(cx, |preview, cx| {
+            if preview.project() != Some(project) {
+                preview.retarget(data, Some(project), name, cx);
+            }
+            preview.request_file(std::path::PathBuf::from(path.as_str()), None, window, cx);
+        });
+    }
+
+    fn close_file_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.file_preview.update(cx, |preview, cx| {
+            if preview.is_open() {
+                preview.close_file_viewer(window, cx);
+            }
+        });
     }
 
     fn sync_detail_visibility(&mut self, window: &mut Window, cx: &mut Context<Self>) {

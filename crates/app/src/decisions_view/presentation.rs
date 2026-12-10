@@ -258,6 +258,10 @@ impl Render for DecisionsView {
             .child(self.render_list(window, cx).w_full().flex_1().min_h_0());
         let narrow = window.bounds().size.width < px(INBOX_DETAIL_BREAKPOINT);
         let detail = self.render_detail(narrow, window, cx);
+        // A question's project file opens beside it, or in its place when there is no room.
+        let detail = self.file_preview.update(cx, |preview, cx| {
+            preview.render_split(detail.into_any_element(), window, cx)
+        });
         let content = if narrow && self.detail_open {
             div()
                 .flex_1()
@@ -310,6 +314,12 @@ impl Render for DecisionsView {
         .on_action(cx.listener(|this, _: &CloseInboxDetail, window, cx| {
             // GPUI dispatches this action before raw handlers can change context during a held Escape.
             if this.escape_key_down || !this.detail_open || this.inline {
+                return;
+            }
+            // Escape closes an open file first and keeps the question.
+            if this.file_preview.read(cx).is_open() {
+                this.close_file_preview(window, cx);
+                window.prevent_default();
                 return;
             }
             this.close_detail(window, cx);
