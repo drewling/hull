@@ -25,6 +25,7 @@ Open [product.figcraft](product.figcraft) or [website.figcraft](website.figcraft
 | Seat chat > Message taken back, draft kept | [Light mode](previews/seat-take-back-draft-light.png) · [Dark mode](previews/seat-take-back-draft-dark.png) |
 | Seat chat > Queued message already picked up | [Light mode](previews/seat-queued-picked-up-light.png) · [Dark mode](previews/seat-queued-picked-up-dark.png) |
 | Seat chat > Terminal panel | [Light mode](previews/seat-terminal-panel-light.png) · [Dark mode](previews/seat-terminal-panel-dark.png) |
+| Seat chat > Tiled team chats | [Light mode](previews/seat-tiled-light.png) · [Dark mode](previews/seat-tiled-dark.png) · [Scrolled, lead offscreen](previews/seat-tiled-scrolled-lead-offscreen-light.png) · [Toggle in single view](previews/seat-tile-toggle-single-view-light.png) · [Shared divider](previews/seat-tile-divider-light.png) |
 | Command palette > Open Terminal in seat folder | [Light mode](previews/palette-open-terminal-light.png) · [Dark mode](previews/palette-open-terminal-dark.png) |
 | Settings > MCP > Add URL server | [Light mode](previews/mcp-add-server-url-light.png) · [Dark mode](previews/mcp-add-server-url-dark.png) |
 | Settings > MCP > Row actions (toggle, Test, trash, Sign in) | [Light mode](previews/mcp-row-actions-light.png) · [Dark mode](previews/mcp-row-actions-dark.png) |
