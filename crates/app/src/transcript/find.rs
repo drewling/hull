@@ -318,7 +318,7 @@ impl TranscriptView {
             self.loaded_runs
                 .iter()
                 .find(|loaded| loaded.metadata.run == descriptor.run)
-                .map_or(true, |loaded| {
+                .is_none_or(|loaded| {
                     loaded.page_load_state.is_loading()
                         || loaded.fragment_cursor.is_some()
                         || loaded.next_cursor.is_some()
