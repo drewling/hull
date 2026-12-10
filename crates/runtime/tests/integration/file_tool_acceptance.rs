@@ -216,6 +216,30 @@ async fn imported_project_pins_root_before_its_first_tool_call() {
 
 #[cfg(unix)]
 #[tokio::test]
+async fn missing_project_file_read_names_the_path_and_reason() {
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().join("project");
+    fs::create_dir(&root).unwrap();
+    let provider = Arc::new(file_read_provider());
+    let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
+    let route = RouteId::from("missing-read");
+    let runtime = file_read_runtime(scratch.path(), project, &root, provider.clone(), &route).await;
+    create_file_project_and_task(&runtime, project, task, seat, root.clone()).await;
+    generate_project_read(&runtime, project, seat, task, route)
+        .await
+        .unwrap();
+    provider.requests(|requests| {
+        let conversation = format!("{:?}", requests.last().unwrap().messages);
+        assert!(
+            conversation.contains("file.txt") && conversation.contains("file not found"),
+            "{conversation}"
+        );
+    });
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn project_read_rejects_same_path_directory_replacement_after_registration() {
     let scratch = tempfile::tempdir().unwrap();
     let root = scratch.path().join("project");
