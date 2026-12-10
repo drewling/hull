@@ -76,6 +76,12 @@ async fn adding_a_basic_server_preserves_existing_configuration(cx: &mut gpui::T
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let items = gpui_kit::base::test_support::snapshots(window);
+        // A command or URL is plain text, not a password.
+        let command = items
+            .iter()
+            .find(|item| item.visible() && item.label() == Some("Server command"))
+            .unwrap();
+        assert_eq!(command.value(), Some("/bin/echo"));
         assert!(!items.iter().any(|item| {
             item.visible()
                 && item.label().is_some_and(|label| {

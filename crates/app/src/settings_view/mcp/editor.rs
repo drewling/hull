@@ -22,7 +22,7 @@ impl McpEditor {
         context: tokio_util::sync::CancellationToken,
     ) -> Self {
         let name = cx.new(|cx| InputState::new(window, cx));
-        let address = cx.new(|cx| InputState::new(window, cx).masked(true));
+        let address = cx.new(|cx| InputState::new(window, cx));
         for input in [&name, &address] {
             let context = context.clone();
             cx.subscribe(input, move |view, _, event, cx| {
