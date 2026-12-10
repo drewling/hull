@@ -125,7 +125,11 @@ fn a_full_skill_index_keeps_every_name() {
         );
     }
     let index = SkillRegistry::discover(Some(&project), None).model_index();
-    assert!(index.len() <= MAX_INDEX_BYTES, "{} bytes: {index}", index.len());
+    assert!(
+        index.len() <= MAX_INDEX_BYTES,
+        "{} bytes: {index}",
+        index.len()
+    );
     assert!(index.contains("- skill-59\n"), "{index}");
     for number in 0..60 {
         assert!(

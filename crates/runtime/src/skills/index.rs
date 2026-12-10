@@ -10,6 +10,52 @@ impl SkillRegistry {
     #[must_use]
     pub fn list(&self) -> SkillListPage {
         let mut entries = Vec::new();
+        let mut omitted = 0;
+        for entry in self
+            .entries
+            .iter()
+            .filter(|entry| entry.scope == SkillScope::BuiltIn)
+            .chain(
+                self.entries
+                    .iter()
+                    .filter(|entry| entry.scope != SkillScope::BuiltIn),
+            )
+            .filter(|entry| !entry.disable_model_invocation)
+        {
+            if entries.len() == MAX_SKILL_LIST_ENTRIES {
+                omitted += 1;
+                continue;
+            }
+            let description = entry
+                .description
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            entries.push(SkillListEntry {
+                name: entry.name.clone(),
+                description,
+                scope: entry.scope,
+            });
+        }
+
+        let discovery_incomplete = self
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.kind == SkillDiagnosticKind::IncompleteDiscovery);
+
+        SkillListPage {
+            entries,
+            omitted,
+            discovery_incomplete,
+        }
+    }
+
+    /// Returns the bounded metadata-only index supplied to the model.
+    #[must_use]
+    pub fn model_index(&self) -> String {
+        let mut index = String::from(
+            "Available skills. When the user names one, as `/name` or just its name in a sentence (\"through aside\"), load it with the skill tool first and follow it. Use skill without a name to list metadata:\n",
+        );
         let entries: Vec<_> = self
             .entries
             .iter()
@@ -21,9 +67,8 @@ impl SkillRegistry {
             )
             .filter(|entry| !entry.disable_model_invocation)
             .collect();
-        // Every name is worth more than any description: a skill the user names must be
-        // matchable, so descriptions are written only while the remaining names still fit.
-        // ponytail: 64 bytes is room for the omitted-count line below.
+        // A skill the user names must be matchable, so descriptions are written only while the
+        // remaining names still fit. ponytail: 64 bytes is room for the omitted-count line.
         let budget = MAX_INDEX_BYTES - 64;
         let mut names_left: usize = entries.iter().map(|entry| entry.name.len() + 3).sum();
         let mut omitted = 0;

@@ -326,7 +326,10 @@ async fn hull_chat_acts_on_a_named_skill_with_described_tools() {
             .iter()
             .filter(|tool| tool.name.starts_with("project."))
             .count();
-        assert_eq!(project_tools, 0, "no project tools before the user has a project");
+        assert_eq!(
+            project_tools, 0,
+            "no project tools before the user has a project"
+        );
         let loaded = skill_result(&requests[1]).expect("skill result");
         assert!(loaded.contains("aside exec"), "{loaded}");
     });
