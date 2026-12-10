@@ -306,6 +306,18 @@ impl AppShell {
                     _ => {}
                 });
             }
+            PaletteResultId::Command(PaletteCommandId::OpenTerminal) => {
+                let Some(view) = self.active_seat_view(cx).cloned() else {
+                    if let Some(palette) = &self.palette {
+                        palette.update(cx, |palette, cx| {
+                            palette.set_notice("Open a seat first".to_owned(), cx);
+                        });
+                    }
+                    return;
+                };
+                self.close_palette(window, cx);
+                view.update(cx, |view, cx| view.open_terminal(window, cx));
+            }
             PaletteResultId::Command(PaletteCommandId::NewWork) => {
                 self.close_palette(window, cx);
                 self.open_lead_chat(window, cx);

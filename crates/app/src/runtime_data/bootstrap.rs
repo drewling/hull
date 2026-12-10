@@ -185,6 +185,19 @@ impl RuntimeHostData {
             .map_err(|error| error.to_string())
     }
 
+    pub(crate) async fn seat_working_directory(
+        &self,
+        project: ProjectId,
+        seat: SeatId,
+    ) -> Result<PathBuf, String> {
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move { runtime.seat_working_directory(project, seat).await })
+            .await
+            .map_err(|error| error.to_string())?
+            .map_err(|error| error.to_string())
+    }
+
     pub(crate) async fn list_user_directory(
         &self,
         project: Option<ProjectId>,

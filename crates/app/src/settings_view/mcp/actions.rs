@@ -54,6 +54,8 @@ fn registry_changed(result: &Result<(), crate::runtime_data::ProjectCommandError
     )
 }
 
+pub(super) const SIGN_IN_NEEDED: &str = "Sign in needed. Use Sign in.";
+
 fn test_line(
     result: &Result<HostMcpTestResult, crate::runtime_data::ProjectCommandError>,
 ) -> (String, bool) {
@@ -71,7 +73,7 @@ fn test_line(
             let noun = if count == 1 { "tool" } else { "tools" };
             return (format!("Connected · {count} {noun}: {names}"), false);
         }
-        Ok(HostMcpTestResult::Failed(NeedsSignIn)) => "Sign-in expired. Use Sign in.".to_owned(),
+        Ok(HostMcpTestResult::Failed(NeedsSignIn)) => SIGN_IN_NEEDED.to_owned(),
         Ok(HostMcpTestResult::Failed(CommandNotFound(command))) => format!(
             "Command not found: {}. Install it or fix the command.",
             super::safe_server_name(Some(command))

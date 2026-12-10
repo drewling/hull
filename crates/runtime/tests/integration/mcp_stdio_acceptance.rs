@@ -718,3 +718,55 @@ async fn seat_code_mode_runs_project_mcp_and_file_tools() {
     assert_eq!(call_log_lines(&calls), 1);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
+
+/// #6742: a server that lists its tools but refuses the call (Google Drive without sign-in) used
+/// to fail the whole run. The model now gets the failure as the call's result and keeps going.
+#[tokio::test]
+async fn a_failed_mcp_call_is_returned_to_the_model_and_the_run_continues() {
+    let root = tempfile::tempdir().unwrap();
+    let http_log = root.path().join("http-calls.jsonl");
+    let (mut http_child, endpoint) =
+        start_http_fixture(&http_log, None, &[("MCP_EXPIRE_ON_CALL", Path::new("1"))]).await;
+    let project = ProjectId::new();
+    let registration = McpServerRegistration::streamable_http(
+        project,
+        "fixture",
+        auth_hash(b"qa credential revision http"),
+        endpoint,
+        hull_mcp::HttpHeaders::default(),
+    );
+    let provider = mcp_provider(TOOL_TEXT);
+    let (route, provider_registration, _) = route_and_provider(provider.clone());
+    let runtime = Runtime::open_with_mcp_servers(
+        root.path(),
+        vec![route],
+        vec![provider_registration],
+        vec![],
+        vec![registration],
+        Some(shell_environment(root.path()).await),
+    )
+    .await
+    .unwrap();
+    let (task, owner) =
+        create_project_and_task_at_root(&runtime, project, root.path().join("project")).await;
+
+    generate_command(&runtime, project, task, owner)
+        .await
+        .unwrap();
+
+    provider.requests(|requests| {
+        assert_eq!(requests.len(), 2, "the run continues after the failed call");
+        let failed = requests[1]
+            .messages
+            .iter()
+            .flat_map(Message::content)
+            .any(|block| {
+                matches!(block, ContentBlock::ToolResult(result)
+                    if matches!(result.outcome(), ToolOutcome::Error { code, .. } if code == "mcp_call_failed"))
+            });
+        assert!(failed, "the model sees why the call failed");
+    });
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    http_child.kill().await.unwrap();
+    let _test_result = http_child.wait().await;
+}

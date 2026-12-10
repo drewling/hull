@@ -283,6 +283,12 @@ impl McpSettingsView {
         let name = safe_server_name(Some(&server.name));
         let name_tooltip = name.clone();
         let failed = self.test_results.get(&server.name).is_some_and(|r| r.1);
+        // A disabled server is never connected, so only Test can find that it needs a sign-in.
+        let needs_sign_in = server.status == HostMcpRecordedStatus::NeedsSignIn
+            || matches!(
+                self.test_results.get(&server.name),
+                Some((line, true)) if line == actions::SIGN_IN_NEEDED
+            );
         let status_label = self.test_results.get(&server.name).map_or_else(
             || format!("Last recorded: {status} · {transport}"),
             |result| result.0.clone(),
@@ -354,7 +360,7 @@ impl McpSettingsView {
                             .child(status_label),
                     ),
             )
-            .when(server.status == HostMcpRecordedStatus::NeedsSignIn, |row| {
+            .when(needs_sign_in, |row| {
                 row.child(
                     action_button(
                         format!("mcp-sign-in-{index}"),

@@ -435,7 +435,7 @@ async fn project_id_alone_delegates_to_the_designated_lead_even_with_duplicate_n
     garden.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     host.requests(|requests| {
         assert!(requests.iter().any(|request| {
-            format!("{:?}", request.messages).contains("project operator and staffing agent")
+            format!("{:?}", request.messages).contains("You lead this project's team of AI agents")
         }))
     });
 }

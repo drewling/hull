@@ -7,7 +7,10 @@ mod effort;
 mod file_resize;
 pub(crate) use file_resize::file_divider_bindings;
 mod file_tree;
+mod terminal;
 pub(crate) use file_tree::file_tree_bindings;
+pub(crate) use file_viewer::pdf_viewer_bindings;
+pub(crate) use terminal::{TerminalExited, TerminalSession, terminal_bindings};
 mod file_viewer;
 pub(crate) use command_suggestions::command_footer_bindings;
 mod header;
@@ -120,6 +123,10 @@ pub(crate) enum SeatViewEvent {
     },
     /// Return to the chat whose handoff opened this one.
     Back,
+    /// The seat's Terminal opened; the app shell keeps the session while Hull runs.
+    TerminalOpened(gpui::Entity<TerminalSession>),
+    /// Close terminal ended this seat session.
+    TerminalClosed(gpui::Entity<TerminalSession>),
 }
 
 impl EventEmitter<SeatViewEvent> for SeatView {}
@@ -162,9 +169,13 @@ pub(crate) struct SeatView {
     welcome_example_focus: [(FocusHandle, std::rc::Rc<std::cell::Cell<bool>>); 3],
     transcript: Entity<crate::transcript::TranscriptView>,
     file_viewer: Option<file_viewer::FileViewer>,
+    /// The project folder the viewer names files from, once a link or the file tree resolved it.
+    project_root: Option<std::path::PathBuf>,
     file_viewer_task: Option<Task<()>>,
     file_tree: Option<file_tree::FileTree>,
     file_tree_task: Option<Task<()>>,
+    terminal: Option<terminal::TerminalPanel>,
+    terminal_task: Option<Task<()>>,
     file_request_task: Option<Task<()>>,
     file_viewer_focus: Option<FocusHandle>,
     file_panel_focus: FocusHandle,
@@ -593,9 +604,12 @@ impl SeatView {
             }),
             transcript,
             file_viewer: None,
+            project_root: None,
             file_viewer_task: None,
             file_tree: None,
             file_tree_task: None,
+            terminal: None,
+            terminal_task: None,
             file_request_task: None,
             file_viewer_focus: None,
             file_panel_focus: cx.focus_handle().tab_stop(true),
@@ -753,6 +767,8 @@ impl SeatView {
             self.file_viewer_task = None;
             self.file_tree_task = None;
             self.file_tree = None;
+            self.terminal = None;
+            self.terminal_task = None;
             self.file_viewer = None;
             self.file_viewer_resize_owner = std::rc::Rc::new(());
             self.file_viewer_focus = None;

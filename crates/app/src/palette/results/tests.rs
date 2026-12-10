@@ -21,6 +21,11 @@ fn empty_palette_surfaces_running_seats_and_selected_seat_actions() {
         .expect("Open selected seat stays discoverable");
     assert_eq!(open.availability, Availability::Available);
     assert_eq!(open.detail, snapshot.seats[0].display_name);
+    assert_eq!(
+        visible_results(&selected, "", &[])[0].id,
+        PaletteResultId::Command(PaletteCommandId::OpenTerminal),
+        "an open seat's palette leads with its Terminal"
+    );
 }
 
 #[test]

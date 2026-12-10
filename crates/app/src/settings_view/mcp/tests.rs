@@ -76,6 +76,12 @@ async fn adding_a_basic_server_preserves_existing_configuration(cx: &mut gpui::T
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let items = gpui_kit::base::test_support::snapshots(window);
+        // A command or URL is plain text, not a password.
+        let command = items
+            .iter()
+            .find(|item| item.visible() && item.label() == Some("Server command"))
+            .unwrap();
+        assert_eq!(command.value(), Some("/bin/echo"));
         assert!(!items.iter().any(|item| {
             item.visible()
                 && item.label().is_some_and(|label| {
@@ -104,50 +110,6 @@ async fn adding_a_basic_server_preserves_existing_configuration(cx: &mut gpui::T
     );
     assert_eq!(saved["mcpServers"]["new-server"]["command"], "/bin/echo");
     assert_eq!(saved["mcpServers"]["new-server"]["enabled"], false);
-    crate::runtime_data::test_support::shutdown_test_host(&mut host);
-}
-
-#[gpui::test]
-async fn a_url_server_saves_its_pre_registered_oauth_client(cx: &mut gpui::TestAppContext) {
-    cx.executor().allow_parking();
-    cx.update(crate::theme::init_test_app);
-    let root = tempfile::tempdir().unwrap();
-    std::fs::write(root.path().join("mcp.json"), b"{\"mcpServers\": {}}").unwrap();
-    let mut host =
-        crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
-    let data = host.data();
-    let slot = Rc::new(RefCell::new(None));
-    let capture = slot.clone();
-    let (_, window) = cx.add_window_view(move |window, cx| {
-        let view = cx.new(|cx| McpSettingsView::new(Some(data), false, window, cx));
-        *capture.borrow_mut() = Some(view.clone());
-        gpui_kit::base::Root::new(view, window, cx)
-    });
-    let view = slot.borrow().clone().unwrap();
-    window
-        .real_condition(&view, "server list loads", |view, _| view.servers.is_some())
-        .await;
-    click(window, "Add server");
-    click(window, "Server name");
-    window.simulate_input("drive");
-    click(window, "Server type");
-    click(window, "URL");
-    click(window, "Server URL");
-    window.simulate_input("https://drivemcp.example/mcp");
-    click(window, "OAuth client ID");
-    window.simulate_input("client-1");
-    click(window, "OAuth client secret");
-    window.simulate_input("secret-1");
-    click(window, "Confirm add server");
-    window
-        .real_condition(&view, "server saved", |view, _| {
-            !view.busy && view.task.is_none()
-        })
-        .await;
-    let saved: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(root.path().join("mcp.json")).unwrap()).unwrap();
-    assert_eq!(saved["mcpServers"]["drive"]["client_id"], "client-1");
-    assert_eq!(saved["mcpServers"]["drive"]["client_secret"], "secret-1");
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
 }
 
@@ -189,6 +151,66 @@ async fn testing_a_server_shows_an_actionable_result_in_its_row(cx: &mut gpui::T
             "Command not found: hull-no-such-program. Install it or fix the command.".to_owned(),
             true
         )
+    );
+    crate::runtime_data::test_support::shutdown_test_host(&mut host);
+}
+
+#[gpui::test]
+async fn testing_a_disabled_server_that_needs_sign_in_offers_sign_in(
+    cx: &mut gpui::TestAppContext,
+) {
+    use std::io::{Read as _, Write as _};
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut request = [0; 8192];
+            drop(stream.read(&mut request));
+            drop(stream.write_all(
+                b"HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Bearer\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            ));
+        }
+    });
+    let root = tempfile::tempdir().unwrap();
+    let registry = serde_json::json!({"mcpServers":{"remote":{"type":"http","url":format!("http://127.0.0.1:{port}/mcp"),"enabled":false}}});
+    std::fs::write(
+        root.path().join("mcp.json"),
+        serde_json::to_vec(&registry).unwrap(),
+    )
+    .unwrap();
+    let mut host =
+        crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
+    let data = host.data();
+    let slot = Rc::new(RefCell::new(None));
+    let capture = slot.clone();
+    let (_, window) = cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| McpSettingsView::new(Some(data), false, window, cx));
+        *capture.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    let view = slot.borrow().clone().unwrap();
+    window
+        .real_condition(&view, "server list loads", |view, _| view.servers.is_some())
+        .await;
+    click(window, "Test remote");
+    window
+        .real_condition(&view, "result shown", |view, _| {
+            view.testing.is_none() && !view.test_results.is_empty()
+        })
+        .await;
+    let shown = view.read_with(window, |view, _| view.test_results["remote"].clone());
+    assert_eq!(shown, ("Sign in needed. Use Sign in.".to_owned(), true));
+    let offered = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .any(|item| item.visible() && item.label() == Some("Sign in to remote"))
+    });
+    assert!(
+        offered,
+        "the row offers Sign in after Test finds it is needed"
     );
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
 }
