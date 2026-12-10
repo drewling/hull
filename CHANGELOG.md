@@ -28,6 +28,9 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 - A skill you invoke shows only the message you typed.
 - The terminal starts with your login shell's environment, and Control-Tab moves focus from it back to the message box.
 - MCP tools are named after their server, so two servers, or a server and Hull, can offer tools with the same name.
+- Agents can add an MCP server and use its tools in the same request, and a passing Test brings a failed server back.
+- Shells and MCP servers get the same PATH as your terminal, including tools set up in `.zshrc` such as nvm.
+- MCP servers start together, so a slow server no longer holds up the others.
 
 ### Fixed
 
