@@ -42,8 +42,8 @@ impl ShellEnvironment {
 /// Captures a login shell's filtered environment once before opening the runtime.
 ///
 /// The inherited startup environment is filtered before starting the shell. Output before the
-/// post-startup marker is ignored. If capture takes more than four seconds, the inherited
-/// environment is used instead. No captured values are logged or included in errors.
+/// post-startup marker is ignored. Capture that takes more than ten seconds fails. No captured
+/// values are logged or included in errors.
 ///
 /// # Errors
 /// Returns an error if the shell is invalid, fails, exceeds the documented limits or is cancelled.
@@ -52,20 +52,12 @@ pub async fn capture_login_shell_environment(
     inherited: Vec<(OsString, OsString)>,
     cancellation: CancellationToken,
 ) -> Result<ShellEnvironment, RuntimeError> {
-    let inherited = crate::project_shell_environment(inherited);
-    let result =
-        capture_login_shell_environment_inner(shell, inherited.clone(), cancellation.clone()).await;
-    match result {
-        Ok(environment) => Ok(environment),
-        Err(RuntimeError::LoginShellEnvironment("timed out after 3 seconds")) => {
-            if cancellation.is_cancelled() {
-                return Err(RuntimeError::LoginShellEnvironment("cancelled"));
-            }
-            tracing::warn!("login shell environment timed out; using inherited environment");
-            shell_environment(inherited)
-        }
-        Err(error) => Err(error),
-    }
+    capture_login_shell_environment_inner(
+        shell,
+        crate::project_shell_environment(inherited),
+        cancellation,
+    )
+    .await
 }
 
 async fn capture_login_shell_environment_inner(
@@ -155,7 +147,7 @@ async fn capture_login_output(
         reader: reader.abort_handle(),
         armed: true,
     };
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
     let status = tokio::select! {
         biased;
         () = cancellation.cancelled() => {
@@ -172,7 +164,7 @@ async fn capture_login_output(
             if cancellation.is_cancelled() {
                 return Err(RuntimeError::LoginShellEnvironment("cancelled"));
             }
-            return Err(RuntimeError::LoginShellEnvironment("timed out after 3 seconds"));
+            return Err(RuntimeError::LoginShellEnvironment("timed out after 10 seconds"));
         }
     };
     if process_group_exists(group) {
@@ -182,7 +174,7 @@ async fn capture_login_output(
         output = &mut reader => output.map_err(|_| RuntimeError::LoginShellEnvironment("output unavailable"))?
             .map_err(|_| RuntimeError::LoginShellEnvironment("output unavailable"))?,
         () = cancellation.cancelled() => return Err(RuntimeError::LoginShellEnvironment("cancelled")),
-        () = tokio::time::sleep_until(deadline) => return Err(RuntimeError::LoginShellEnvironment("timed out after 3 seconds")),
+        () = tokio::time::sleep_until(deadline) => return Err(RuntimeError::LoginShellEnvironment("timed out after 10 seconds")),
     };
     guard.armed = false;
     if !status.success() {
