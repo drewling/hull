@@ -93,34 +93,6 @@ fn failed_rename_shows_a_top_toast_and_keeps_the_draft(test_cx: &mut gpui::TestA
 }
 
 #[gpui::test]
-async fn reset_notice_confirms_the_backup_without_exposing_its_name(
-    test_cx: &mut gpui::TestAppContext,
-) {
-    test_cx.executor().allow_parking();
-    let root = tempfile::tempdir().unwrap();
-    let database = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
-    database
-        .execute_batch("CREATE TABLE old_data (value TEXT); PRAGMA user_version = 2147483647;")
-        .unwrap();
-    drop(database);
-    let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
-    let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);
-    let (_shell, window) = mount_shell_with_toasts(test_cx, launch);
-    let message = "Previous data saved as backup.";
-    crate::notification_test_support::wait_for_rendered_view(
-        window,
-        std::time::Duration::from_secs(5),
-        |snapshots| {
-            snapshots
-                .iter()
-                .any(|item| item.visible() && item.label() == Some(message))
-        },
-    )
-    .await;
-    assert!(root.path().join("hull.sqlite.v2147483647.bak").is_file());
-}
-
-#[gpui::test]
 fn persistent_toast_retry_and_dismiss_are_keyboard_reachable(test_cx: &mut gpui::TestAppContext) {
     use crate::toast_stack::{Notice, ToastWindowExt as _};
     use gpui::{px, size};

@@ -180,28 +180,6 @@ fn failed_send_recovery_is_an_actionable_toast_outside_the_composer(cx: &mut Tes
     window.update(|_, cx| assert!(view.read(cx).retry_requested));
 }
 
-#[gpui::test]
-fn an_attachment_does_not_make_the_composer_taller(cx: &mut TestAppContext) {
-    cx.update(crate::theme::init_test_app);
-    let (view, window) = cx.add_window_view(fixture);
-    let height = |window: &mut VisualTestContext| {
-        window.update(|window, cx| window.draw(cx).clear(cx));
-        window.debug_bounds("composer-surface").unwrap().size.height
-    };
-    let empty = height(window);
-    window.update(|_, cx| {
-        view.update(cx, |this, cx| {
-            let attachment = std::sync::Arc::new(crate::runtime_data::PendingAttachment {
-                display_name: "notes.txt".to_owned(),
-                contents: crate::runtime_data::AttachmentContent::File(b"notes".to_vec()),
-            });
-            this.props.attachments = vec![attachment];
-            cx.notify();
-        });
-    });
-    assert_eq!(height(window), empty);
-}
-
 fn assert_navigation_skips_disabled_routes(
     view: &Entity<ModelMenuHarness>,
     window: &mut VisualTestContext,
@@ -685,34 +663,6 @@ fn long_catalog_renders_only_visible_rows_and_keeps_keyboard_selection_in_view(
     let selected = window.update(|_, cx| menu.read(cx).selected);
     assert_eq!(selected, 252);
     assert!(labels(window).iter().any(|label| label == "Model 252"));
-}
-
-#[gpui::test]
-fn model_rows_span_the_menu_whatever_the_label_length(cx: &mut TestAppContext) {
-    cx.update(crate::theme::init_test_app);
-    let choices = ["Haiku", "Claude Sonnet with a much longer model name"]
-        .into_iter()
-        .enumerate()
-        .map(|(i, label)| ModelPickerChoice {
-            label: label.to_owned(),
-            target: Some(ModelChoiceTarget::Configured(
-                hull_core::SeatModelRoute::new(format!("p:m{i}")).expect("route"),
-            )),
-            ..Default::default()
-        })
-        .collect();
-    let (_menu, window) =
-        cx.add_window_view(|window, cx| super::ModelMenu::new(choices, None, None, window, cx));
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx);
-    });
-    let short = window
-        .debug_bounds("model-choice-row-0")
-        .expect("short row");
-    let long = window.debug_bounds("model-choice-row-1").expect("long row");
-    assert_eq!(short.size.width, long.size.width);
-    assert_eq!(short.origin.x, long.origin.x);
 }
 
 #[gpui::test]

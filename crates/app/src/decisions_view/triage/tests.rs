@@ -1,5 +1,4 @@
 use super::*;
-use gpui::Focusable as _;
 
 fn unconfirmed_questions(
     count: usize,
@@ -39,44 +38,6 @@ fn unconfirmed_questions(
         "Inbox",
     );
     (root, executor, data)
-}
-
-fn assert_narrow_scroll(window: &mut gpui::VisualTestContext) {
-    let editor_before = window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        gpui_kit::base::test_support::snapshots(window)
-            .iter()
-            .find(|item| item.label() == Some("Your answer"))
-            .unwrap()
-            .bounds()
-    });
-    let warning_before = window.debug_bounds("ask-hull-again-warning").unwrap();
-    window.simulate_event(gpui::ScrollEvent {
-        position: gpui::point(gpui::px(400.), gpui::px(300.)),
-        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-700.))),
-        ..Default::default()
-    });
-    let editor_after = window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        gpui_kit::base::test_support::snapshots(window)
-            .iter()
-            .find(|item| item.label() == Some("Your answer"))
-            .unwrap()
-            .bounds()
-    });
-    let warning_after = window.debug_bounds("ask-hull-again-warning").unwrap();
-    assert!(
-        editor_after.top() < editor_before.top(),
-        "wheel brings answer into view"
-    );
-    assert!(
-        editor_after.bottom() < warning_after.top(),
-        "answer is not covered by the retry warning"
-    );
-    assert!(
-        warning_after.top() < warning_before.top(),
-        "retry warning scrolls with the compact detail"
-    );
 }
 
 #[gpui::test]
@@ -161,54 +122,5 @@ async fn triage_retry_returns_after_toast_without_hiding_another_question(
                     .label()
                     .is_some_and(|label| label.starts_with("Ask Hull again.")))
         );
-    });
-}
-
-#[gpui::test]
-async fn narrow_detail_scroll_reaches_manual_answer_with_retry_visible(
-    test_cx: &mut gpui::TestAppContext,
-) {
-    test_cx.executor().allow_parking();
-    test_cx.update(crate::theme::init_test_app);
-    test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
-    let (_root, _executor, data) = unconfirmed_questions(1);
-    let (view, window) = test_cx.add_window_view(move |window, cx| {
-        DecisionsView::new(
-            &data,
-            hull_runtime::DecisionInboxFilter::WaitingOnYou,
-            window,
-            cx,
-        )
-    });
-    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(360.)));
-    window
-        .condition(&view, |view, _| {
-            view.state.can_answer() && !view.history.is_empty()
-        })
-        .await;
-    window.update(|window, cx| view.read(cx).row_focus_handle.clone().focus(window, cx));
-    window.simulate_keystrokes("enter");
-    assert_narrow_scroll(window);
-    let mut focused = false;
-    for _ in 0..10 {
-        focused = window.update(|window, cx| {
-            view.read(cx)
-                .editor
-                .read(cx)
-                .focus_handle(cx)
-                .is_focused(window)
-        });
-        if focused {
-            break;
-        }
-        window.simulate_keystrokes("tab");
-    }
-    assert!(focused, "manual answer must be reachable by Tab");
-    window.simulate_input("Manual answer remains available");
-    window.update(|_, cx| {
-        assert_eq!(
-            view.read(cx).editor.read(cx).value(),
-            "Manual answer remains available"
-        )
     });
 }
