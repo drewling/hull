@@ -340,7 +340,7 @@ fn run_worker(
                 return serde_json::to_string(&if DIRECT_ONLY.contains(&name.as_str()) {
                     tool_error(
                         "tool_unavailable",
-                        "Code mode has no tool by this name. Use a name from its list; ask, complete and answer decisions must be called directly.",
+                        "This tool must be called directly, not from code mode.",
                     )
                 } else {
                     tool_error(
