@@ -28,7 +28,7 @@ impl gpui::Render for CompletedResults {
         match &self.items {
             CompletedResultsPage::Loading => render_loading(self, window, cx),
             CompletedResultsPage::Failed(_) => {
-                project_home_section("Completed results", div(), cx).into_any_element()
+                project_home_section("Delivered", div(), cx).into_any_element()
             }
             CompletedResultsPage::Ready(page) => render_ready(self, page, window, cx),
         }
@@ -46,7 +46,7 @@ fn render_loading(
         .unwrap_or_else(|| "Loading results…".to_owned());
     div()
         .child(super::widgets::loading_section_placeholder(
-            "Completed results",
+            "Delivered",
             3,
             cx,
         ))
@@ -72,9 +72,11 @@ fn render_ready(
         .flex()
         .flex_col()
         .gap(px(spacing::XS))
-        .child(section_heading("Completed results", None, cx))
+        .child(section_heading("Delivered", None, cx))
         .child(rows)
-        .child(render_paging_controls(model, page.next_offset, &shell))
+        .when(model.offset > 0 || page.next_offset.is_some(), |content| {
+            content.child(render_paging_controls(model, page.next_offset, &shell))
+        })
         .child(completed_work_status(status, &model.focus, window, cx))
         .into_any_element()
 }
@@ -183,7 +185,6 @@ fn continuation_button(
     task: hull_core::TaskId,
     label: &'static str,
     model: &CompletedResults,
-    loading: bool,
 ) -> gpui_component::button::Button {
     action_button(
         format!("{selector}-{task}"),
@@ -192,8 +193,7 @@ fn continuation_button(
     )
     .debug_selector(move || selector.to_owned())
     .label(label)
-    .when(loading, |action| action.role(gpui::Role::Status))
-    .disabled(model.task.is_some() || model.accepting.is_some() || loading)
+    .disabled(model.task.is_some() || model.accepting.is_some())
 }
 
 fn render_title_action(
@@ -210,19 +210,15 @@ fn render_title_action(
     let action_context = model.action_context.clone();
     let failure = detail.and_then(|detail| detail.error.clone());
     let weak = shell.clone();
-    let loading = detail.is_some_and(|detail| detail.loading);
     continuation_button(
         "completed-result-title-more",
         item.task,
         label,
         model,
-        loading,
     )
     .on_click(move |_, window, cx| {
         weak.update(cx, |results, cx| {
-            if action_context.is_cancelled()
-                || loading
-                || !results.can_continue_item(selection, &task_item)
+            if action_context.is_cancelled() || !results.can_continue_item(selection, &task_item)
             {
                 return;
             }
@@ -254,13 +250,9 @@ fn same_continuation_failure(
 }
 
 fn title_action_label(detail: Option<&TitleContinuation>) -> Option<&'static str> {
-    match detail {
-        None => Some("Load full title"),
-        Some(detail) if detail.loading => Some("Loading title…"),
-        Some(detail) if detail.error.is_some() => Some("Retry loading title"),
-        Some(detail) if detail.loaded => None,
-        Some(_) => Some("Load full title"),
-    }
+    detail
+        .filter(|detail| detail.error.is_some() && !detail.loading)
+        .map(|_| "Retry loading title")
 }
 
 fn render_result(
@@ -322,19 +314,7 @@ fn render_result(
         .flex()
         .flex_col()
         .gap(px(spacing::XXXS))
-        .child(summary)
-        .when(incomplete, |content| {
-            content.child(
-                div()
-                    .id(format!("completed-result-link-guidance-{}", item.task))
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
-                    .role(gpui::Role::Label)
-                    .aria_label("Links open after the full outcome loads.")
-                    .child("Links open after the full outcome loads.")
-                    .test_support(),
-            )
-        });
+        .child(summary);
     if detail.is_some_and(|detail| detail.content == OutcomeContentState::Missing) {
         content = content.child(
             div()
@@ -367,20 +347,16 @@ fn render_outcome_action(
     let selection = model.selection;
     let action_context = model.action_context.clone();
     let weak = shell.clone();
-    let loading = action == OutcomeAction::Loading;
     let failure = detail.and_then(|detail| detail.error.clone());
     continuation_button(
         "completed-result-outcome-more",
         item.task,
         action.label(),
         model,
-        loading,
     )
     .on_click(move |_, window, cx| {
         weak.update(cx, |results, cx| {
-            if action_context.is_cancelled()
-                || loading
-                || !results.can_continue_item(selection, &task_item)
+            if action_context.is_cancelled() || !results.can_continue_item(selection, &task_item)
             {
                 return;
             }
@@ -410,9 +386,6 @@ fn render_outcome_action(
 
 #[derive(PartialEq, Eq)]
 enum OutcomeAction {
-    Load,
-    Loading,
-    Next(hull_core::WorkOutcomeCursor),
     Retry(Option<hull_core::WorkOutcomeCursor>),
     Refresh,
 }
@@ -420,28 +393,18 @@ enum OutcomeAction {
 impl OutcomeAction {
     fn label(&self) -> &'static str {
         match self {
-            Self::Load => "Load full outcome",
-            Self::Loading => "Loading outcome…",
-            Self::Next(_) => "Load next outcome page",
             Self::Retry(_) => "Retry outcome page",
-            Self::Refresh => "Refresh completed results",
+            Self::Refresh => "Refresh results",
         }
     }
 }
 
+/// The outcome loads on its own; a button appears only when that failed.
 fn outcome_action(detail: Option<&OutcomeContinuation>) -> Option<OutcomeAction> {
-    let Some(detail) = detail else {
-        return Some(OutcomeAction::Load);
-    };
-    if detail.loading {
-        return Some(OutcomeAction::Loading);
-    }
-    match detail.error.as_deref() {
-        Some(ContinuationError::Changed) => Some(OutcomeAction::Refresh),
-        Some(ContinuationError::Request) => Some(OutcomeAction::Retry(detail.next.clone())),
-        None => detail.next.clone().map(OutcomeAction::Next).or_else(|| {
-            (detail.content == OutcomeContentState::NotLoaded).then_some(OutcomeAction::Load)
-        }),
+    let detail = detail.filter(|detail| !detail.loading)?;
+    match detail.error.as_deref()? {
+        ContinuationError::Changed => Some(OutcomeAction::Refresh),
+        ContinuationError::Request => Some(OutcomeAction::Retry(detail.next.clone())),
     }
 }
 

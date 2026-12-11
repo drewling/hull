@@ -316,6 +316,7 @@ impl AppShell {
                 };
                 self.open_project_scope(scope, window, cx);
             }
+            ProjectHomeRow::Question(id) => self.open_notified_decision(project, id, window, cx),
             ProjectHomeRow::Inbox => self.enter_project_inbox(project, window, cx),
         }
         window.prevent_default();

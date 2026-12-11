@@ -21,7 +21,7 @@ pub(crate) struct ProjectHomeLoadOutcome {
     pub active_work: Result<ProjectActiveWorkSnapshot, ProjectLoadError>,
     pub completed_work: Result<ProjectCompletedWorkPage, ProjectLoadError>,
     pub lead_designation: Result<ProjectLeadDesignation, ProjectLoadError>,
-    pub needs_you: Result<usize, ProjectLoadError>,
+    pub needs_you: Result<Vec<hull_core::DecisionSnapshot>, ProjectLoadError>,
     pub archived: Option<bool>,
     pub folder_issue: Option<ProjectRecoveryIssue>,
     /// False when the Store root or filesystem health could not be conclusively observed.

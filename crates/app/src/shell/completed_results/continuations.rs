@@ -124,7 +124,14 @@ impl CompletedResults {
                     Ok(None) => clear_outcome_state(state, ContinuationError::Changed),
                     Err(error) => apply_outcome_error(state, &error),
                 }
+                let more = state.next.is_some() && state.error.is_none();
                 cx.notify();
+                if more
+                    && let super::CompletedResultsPage::Ready(page) = &view.items
+                    && let Some(item) = page.items.iter().find(|item| item.task == task).cloned()
+                {
+                    view.load_full_outcome(&item, cx);
+                }
             })
             .ok();
         }));

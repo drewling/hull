@@ -142,8 +142,8 @@ impl CompletedResults {
                     "Loading results…".to_owned()
                 } else if items.is_empty() {
                     "No more results".to_owned()
-                } else if items.len() == 1 {
-                    format!("Showing result {}", self.offset.saturating_add(1))
+                } else if self.offset == 0 && items.len() == 1 {
+                    String::new()
                 } else {
                     format!(
                         "Showing results {}–{}",
@@ -169,8 +169,21 @@ impl CompletedResults {
                 Err(_) => CompletedResultsPage::Failed(Rc::new(())),
             };
             self.loading_offset = None;
+            self.load_visible_results(cx);
             self.sync_load_toast(cx);
             cx.notify();
+        }
+    }
+
+    /// Fetches each shown result's full title, text and files so they can be read and opened
+    /// without another step.
+    pub(super) fn load_visible_results(&mut self, cx: &mut Context<Self>) {
+        let CompletedResultsPage::Ready(page) = &self.items else {
+            return;
+        };
+        for item in page.items.clone() {
+            self.load_full_title(&item, cx);
+            self.load_full_outcome(&item, cx);
         }
     }
 
@@ -282,11 +295,6 @@ impl CompletedResults {
             return;
         };
         let task = item.task;
-        let notice = if item.title_truncated {
-            "Accepted result.".to_owned()
-        } else {
-            format!("Accepted: {}", item.title)
-        };
         self.focus.focus(window, cx);
         self.evidence_artifact = None;
         self.loading_offset = None;
@@ -307,7 +315,6 @@ impl CompletedResults {
                         view.refresh(cx);
                     }
                 } else {
-                    view.notice = Some(notice);
                     view.load_page(view.offset, cx);
                 }
                 cx.notify();
@@ -368,6 +375,7 @@ impl CompletedResults {
                     Err(_) => view.items = CompletedResultsPage::Failed(Rc::new(())),
                 }
                 drop(view.task.take());
+                view.load_visible_results(cx);
                 view.sync_load_toast(cx);
                 if std::mem::take(&mut view.refresh_pending) {
                     view.refresh(cx);

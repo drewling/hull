@@ -225,10 +225,7 @@ async fn expanding_a_long_multibyte_title_shows_all_of_it(test_cx: &mut gpui::Te
     let results = slot.borrow().clone().unwrap();
     window.simulate_resize(gpui::size(gpui::px(848.), gpui::px(1000.)));
     window.update(|window, cx| window.draw(cx).clear(cx));
-    let button = window
-        .debug_bounds("completed-result-title-more")
-        .expect("the preview offers the full title");
-    window.simulate_click(button.center(), gpui::Modifiers::default());
+    window.update(|_, cx| results.update(cx, |results, cx| results.load_visible_results(cx)));
     window
         .condition(&results, |results, _| {
             results

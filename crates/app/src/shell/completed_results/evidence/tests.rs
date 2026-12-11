@@ -170,11 +170,6 @@ async fn completed_result_links_open_safely_and_evidence_retries_reject_stale_ou
                 "Result preview: **Done** with [review](https://example.invalid/review)",
             )
         })));
-        assert!(
-            labels
-                .iter()
-                .any(|item| { item.label() == Some("Links open after the full outcome loads.") })
-        );
     });
     window.update(|window, cx| {
         results.update(cx, |results, cx| {
@@ -187,10 +182,7 @@ async fn completed_result_links_open_safely_and_evidence_retries_reject_stale_ou
         });
         window.draw(cx).clear(cx);
     });
-    let outcome = window
-        .debug_bounds("completed-result-outcome-more")
-        .unwrap();
-    window.simulate_click(outcome.center(), gpui::Modifiers::default());
+    window.update(|_, cx| results.update(cx, |results, cx| results.load_visible_results(cx)));
     window
         .condition(&results, |results, _| {
             results
@@ -319,11 +311,6 @@ async fn completed_result_links_open_safely_and_evidence_retries_reject_stale_ou
         assert!(labels.iter().any(|item| item.label().is_some_and(|label| {
             label.starts_with("**Done** with [review](https://example.invalid/review)")
         })));
-        assert!(
-            labels
-                .iter()
-                .all(|item| { item.label() != Some("Links open after the full outcome loads.") })
-        );
         assert!(
             labels
                 .iter()

@@ -43,7 +43,7 @@ pub(super) fn project_home_active_work(
             );
             (!has_missions).then(|| {
                 project_home_section(
-                    "Active work",
+                    "Underway",
                     empty_state_note("Nothing running here yet", cx),
                     cx,
                 )
@@ -52,13 +52,165 @@ pub(super) fn project_home_active_work(
         }
         ProjectHomeSection::Ready(snapshot) => Some(
             project_home_section(
-                "Active work",
+                "Underway",
                 project_home_active_work_rows(snapshot, model, shell, cx),
                 cx,
             )
             .into_any_element(),
         ),
     }
+}
+
+/// Questions waiting on the user, first on the page. A row opens that question in the Inbox.
+pub(super) fn project_home_needs_you(
+    model: &ProjectHomeModel,
+    shell: &gpui::WeakEntity<AppShell>,
+    scroll: &gpui::ScrollHandle,
+    row_focus: &std::collections::HashMap<ProjectHomeRow, gpui::FocusHandle>,
+    window: &mut gpui::Window,
+    cx: &mut gpui::App,
+) -> Option<gpui::AnyElement> {
+    let theme = cx.hull_theme();
+    let questions = model.listed_questions();
+    if questions.is_empty() {
+        return None;
+    }
+    let mut list = div().w_full().flex().flex_col();
+    let mut rows: Vec<(ProjectHomeRow, gpui::ElementId, String, Option<String>)> = questions
+        .iter()
+        .map(|question| {
+            let requester = match &model.seats {
+                ProjectHomeSection::Ready(seats) => seats
+                    .iter()
+                    .find(|seat| seat.view.seat == question.request.origin.requester)
+                    .map(|seat| seat.view.display_name.clone()),
+                ProjectHomeSection::Loading | ProjectHomeSection::Failed(_) => None,
+            };
+            (
+                ProjectHomeRow::Question(question.request.id),
+                format!("project-home-question-{}", question.request.id).into(),
+                question.request.question.clone(),
+                requester,
+            )
+        })
+        .collect();
+    if let Some(total) = model
+        .exact_visible_needs_you_count()
+        .filter(|total| *total > questions.len())
+    {
+        rows.push((
+            ProjectHomeRow::Inbox,
+            "project-home-inbox".into(),
+            format!("{} more in Inbox", total - questions.len()),
+            None,
+        ));
+    }
+    let selection = model.selection;
+    let project = model.project;
+    for (index, (row, id, title, owner)) in rows.into_iter().enumerate() {
+        let Some(focus) = row_focus.get(&row).cloned() else {
+            continue;
+        };
+        let was_focused = window
+            .use_keyed_state(format!("project-home-reveal-{id}"), cx, |_, _| {
+                std::rc::Rc::<std::cell::Cell<bool>>::default()
+            })
+            .read(cx)
+            .clone();
+        let weak = shell.clone();
+        let is_question = matches!(row, ProjectHomeRow::Question(_));
+        let label = match &owner {
+            Some(owner) => format!("{title}, {owner}"),
+            None => title.clone(),
+        };
+        list = list.child(
+            div()
+                .w_full()
+                .when(index > 0, |row| row.border_t_1().border_color(theme.border))
+                .on_prepaint(crate::components::reveal_focused(
+                    scroll.clone(),
+                    focus.clone(),
+                    was_focused,
+                ))
+                .child(
+                    HullRow::new(id)
+                        .track_focus(&focus)
+                        .accessibility_label(label)
+                        .hover_background(theme.hover)
+                        .w_full()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(spacing::SM))
+                        .px(px(spacing::MD))
+                        .py(px(spacing::SM))
+                        .cursor_pointer()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap(px(spacing::XXXS))
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .text_size(px(BODY_SIZE))
+                                        .child(title),
+                                )
+                                .when_some(owner, |details, owner| {
+                                    details.child(
+                                        div()
+                                            .truncate()
+                                            .text_size(px(META_SIZE))
+                                            .text_color(theme.text_muted)
+                                            .child(owner),
+                                    )
+                                }),
+                        )
+                        .child(
+                            h_flex()
+                                .flex_none()
+                                .items_center()
+                                .gap(px(spacing::XS))
+                                .when(is_question, |end| {
+                                    end.child(
+                                        div()
+                                            .text_size(px(BODY_SIZE))
+                                            .text_color(theme.accent)
+                                            .child("Answer"),
+                                    )
+                                })
+                                .child(
+                                    gpui_component::Icon::new(gpui_component::IconName::ChevronRight)
+                                        .size(px(crate::theme::ICON_SIZE)),
+                                ),
+                        )
+                        .on_click(move |_, window, cx| {
+                            // The view or window may already be closed.
+                            weak.update(cx, |shell, cx| {
+                                if shell.destination == AppDestination::ProjectHome
+                                    && shell
+                                        .project_home
+                                        .as_ref()
+                                        .is_some_and(|home| home.selection == selection)
+                                {
+                                    match row {
+                                        ProjectHomeRow::Question(id) => {
+                                            shell.open_notified_decision(project, id, window, cx);
+                                        }
+                                        _ => shell.enter_project_inbox(project, window, cx),
+                                    }
+                                }
+                            })
+                            .ok();
+                        }),
+                ),
+        );
+    }
+    Some(
+        project_home_section("Needs you", project_home_raised_group(list, cx), cx)
+            .into_any_element(),
+    )
 }
 
 /// One row per mission; the name is the link and the whole row opens the mission's scope view.
@@ -171,7 +323,7 @@ fn project_home_active_work_rows(
         snapshot.items.len().min(8)
     };
     for (index, item) in snapshot.items.iter().take(visible_count).enumerate() {
-        list = list.child(project_home_active_work_row(index, item, model, cx));
+        list = list.child(project_home_active_work_row(index, item, model, shell, cx));
     }
     let mut content = div()
         .w_full()
@@ -219,41 +371,25 @@ pub(super) fn project_home_active_work_row(
     index: usize,
     item: &hull_runtime::ProjectActiveWorkItem,
     model: &ProjectHomeModel,
+    shell: &gpui::WeakEntity<AppShell>,
     cx: &gpui::App,
 ) -> impl IntoElement + use<> {
     let theme = cx.hull_theme();
-    let scope = active_work_scope_label(item, model);
-    let pending = pending_obligations_label(&item.pending_obligations);
     let status_unconfirmed = model.folder_issue.is_some() || model.recovery_issue.is_some();
-    let running = running_seats_label(item, |seat_id| match &model.seats {
+    let seat_name = |seat_id| match &model.seats {
         ProjectHomeSection::Ready(seats) => seats
             .iter()
             .find(|seat| seat.view.seat == seat_id)
-            .map(|seat| match crate::format::usage_label(&seat.view.usage) {
-                Some(usage) => format!("{} ({usage})", seat.view.display_name),
-                None => seat.view.display_name.clone(),
-            }),
+            .map(|seat| seat.view.display_name.clone()),
         ProjectHomeSection::Loading | ProjectHomeSection::Failed(_) => None,
-    });
-    let meta = active_work_meta(&scope, &pending, &running);
+    };
+    let owner = running_seats_label(item, seat_name);
     let recovery_issue = project_recovery_issue_for_item(item, model.recovery_issue);
     let last_seen_age = recorded_running_last_seen_age(item, model);
     let seat_statuses = match &model.seats {
         ProjectHomeSection::Ready(seats) => seats
             .iter()
-            .filter(|seat| {
-                item.observed_active_seat_ids
-                    .as_ref()
-                    .is_ok_and(|ids| ids.contains(&seat.view.seat))
-                    || item
-                        .recorded_running_seat_ids
-                        .as_ref()
-                        .is_ok_and(|ids| ids.contains(&seat.view.seat))
-                    || item
-                        .pending_obligations
-                        .as_ref()
-                        .is_ok_and(|pending| pending.owner_seat_ids.contains(&seat.view.seat))
-            })
+            .filter(|seat| assigned_seat_ids(item).contains(&seat.view.seat))
             .map(|seat| model.seat_status(seat))
             .collect::<Vec<_>>(),
         ProjectHomeSection::Loading | ProjectHomeSection::Failed(_) => Vec::new(),
@@ -262,13 +398,13 @@ pub(super) fn project_home_active_work_row(
     let observed_running = matches!((&model.seats, &item.observed_active_seat_ids),
         (ProjectHomeSection::Ready(seats), Ok(ids)) if seats.iter().any(|seat|
             ids.contains(&seat.view.seat) && model.seat_status(seat) == ProjectSeatStatus::Running));
-    let waiting_to_start = matches!(&item.pending_obligations, Ok(pending) if pending.count > 0);
+    let queued = matches!(&item.pending_obligations, Ok(pending) if pending.count > 0);
     let status = if observed_running {
         "Running".to_owned()
     } else if recovery_issue.is_some() {
         "Paused".to_owned()
-    } else if waiting_to_start {
-        "Waiting to start".to_owned()
+    } else if queued {
+        "Queued".to_owned()
     } else if status_unconfirmed {
         "Status unknown".to_owned()
     } else if seat_statuses.contains(&ProjectSeatStatus::Waiting) {
@@ -286,14 +422,49 @@ pub(super) fn project_home_active_work_row(
     let cancellation_declaration = cancellation_declaration_label(item.cancellation.as_ref());
     let status_color = match status.as_str() {
         "Running" => theme.status_running,
-        "Waiting on you" | "Waiting to start" | "Paused" => theme.status_waiting,
-        "Unknown" | "Status unknown" => theme.text_muted,
-        _ => active_work_status_color(item, recovery_issue, status_unconfirmed, cx),
+        "Waiting on you" | "Queued" | "Paused" => theme.status_waiting,
+        _ => theme.text_muted,
     };
     let title = item.title.clone();
     let title_tooltip = title.clone();
+    let open_seat = assigned_seat_ids(item)
+        .into_iter()
+        .find(|seat| seat_name(*seat).is_some());
+    let (task, selection) = (item.task, model.selection);
+    let weak = shell.clone();
+    let mut label = format!("{title}, {status}");
+    if !owner.is_empty() {
+        label = format!("{title}, {owner}, {status}");
+    }
 
-    let row = super::widgets::project_active_work_row_frame(index, status_color, cx);
+    let mut row = HullRow::new(("active-work-row", index))
+        .accessibility_label(label)
+        .w_full()
+        .items_center()
+        .justify_between()
+        .gap(px(spacing::SM))
+        .px(px(spacing::MD))
+        .py(px(spacing::SM))
+        .when(index > 0, |row| row.border_t_1().border_color(theme.border));
+    if open_seat.is_some() {
+        row = row.hover_background(theme.hover).cursor_pointer();
+    }
+    if let Some(seat) = open_seat {
+        row = row.on_click(move |_, window, cx| {
+            // The view or window may already be closed.
+            weak.update(cx, |shell, cx| {
+                if shell.destination == AppDestination::ProjectHome
+                    && shell
+                        .project_home
+                        .as_ref()
+                        .is_some_and(|home| home.selection == selection)
+                {
+                    shell.open_seat(seat, Some(task), window, cx);
+                }
+            })
+            .ok();
+        });
+    }
     row.child(
         div()
             .flex_1()
@@ -302,43 +473,21 @@ pub(super) fn project_home_active_work_row(
             .flex_col()
             .gap(px(spacing::XXXS))
             .child(
-                h_flex()
-                    .w_full()
+                div()
+                    .id(("active-work-title", index))
                     .min_w_0()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(spacing::SM))
-                    .child(
-                        div()
-                            .id(("active-work-title", index))
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(BODY_SIZE))
-                            .tooltip(move |window, cx| {
-                                Tooltip::new(title_tooltip.clone()).build(window, cx)
-                            })
-                            .child(title),
-                    )
-                    .child(
-                        div()
-                            .id(("active-work-status", index))
-                            .debug_selector({
-                                let status = status.clone();
-                                move || format!("active-work-status-{status}")
-                            })
-                            .role(gpui::Role::Label)
-                            .aria_label(status.clone())
-                            .text_size(px(META_SIZE))
-                            .text_color(theme.text_muted)
-                            .child(status),
-                    ),
+                    .truncate()
+                    .text_size(px(BODY_SIZE))
+                    .tooltip(move |window, cx| Tooltip::new(title_tooltip.clone()).build(window, cx))
+                    .child(title),
             )
-            .when(!meta.is_empty(), |details| {
+            .when(!owner.is_empty(), |details| {
                 details.child(
                     div()
+                        .truncate()
                         .text_size(px(META_SIZE))
                         .text_color(theme.text_muted)
-                        .child(meta),
+                        .child(owner),
                 )
             })
             .when_some(cancellation_declaration, |details, declaration| {
@@ -352,17 +501,20 @@ pub(super) fn project_home_active_work_row(
                 )
             }),
     )
-}
-
-/// Line 2 of an Active work row. Segments with nothing to say are dropped, so unknown scope or
-/// missing assigned-seat names never show as filler text.
-fn active_work_meta(scope: &str, pending: &str, running: &str) -> String {
-    const EMPTY: [&str; 3] = ["Scope unknown", "Scope unavailable", "Nothing waiting"];
-    [scope, pending, running]
-        .into_iter()
-        .filter(|segment| !segment.is_empty() && !EMPTY.contains(segment))
-        .collect::<Vec<_>>()
-        .join(" · ")
+    .child(
+        div()
+            .id(("active-work-status", index))
+            .flex_none()
+            .debug_selector({
+                let status = status.clone();
+                move || format!("active-work-status-{status}")
+            })
+            .role(gpui::Role::Label)
+            .aria_label(status.clone())
+            .text_size(px(META_SIZE))
+            .text_color(status_color)
+            .child(status),
+    )
 }
 
 fn cancellation_declaration_label(
@@ -392,46 +544,6 @@ fn project_recovery_issue_for_item(
     (pending && no_running_seats)
         .then_some(recovery_issue)
         .flatten()
-}
-
-fn active_work_scope_label(
-    item: &hull_runtime::ProjectActiveWorkItem,
-    model: &ProjectHomeModel,
-) -> String {
-    let scope = match &item.scope {
-        Some(scope) => scope,
-        None => return "Scope unavailable".to_owned(),
-    };
-    if scope.project() != model.project {
-        return "Scope unknown".to_owned();
-    }
-    let ProjectHomeSection::Ready(missions) = &model.mission_tree else {
-        return scope_kind_label(scope);
-    };
-    if missions.project != model.project {
-        return scope_kind_label(scope);
-    }
-    match (scope.mission(), scope.slice()) {
-        (Some(mission_id), Some(slice_id)) => missions
-            .missions
-            .iter()
-            .find(|mission| mission.id == mission_id)
-            .and_then(|mission| {
-                mission
-                    .slices
-                    .iter()
-                    .find(|slice| slice.id == slice_id)
-                    .map(|slice| format!("{} · {}", mission.name, slice.name))
-            })
-            .unwrap_or_else(|| "Slice".to_owned()),
-        (Some(mission_id), None) => missions
-            .missions
-            .iter()
-            .find(|mission| mission.id == mission_id)
-            .map_or_else(|| "Mission".to_owned(), |mission| mission.name.clone()),
-        (None, None) => "Project".to_owned(),
-        (None, Some(_)) => "Scope unknown".to_owned(),
-    }
 }
 
 fn active_work_status_label(
@@ -475,51 +587,9 @@ fn active_work_status_label(
         &item.pending_obligations,
         Ok(pending) if pending.count > 0
     ) {
-        return "Waiting to start".to_owned();
+        return "Queued".to_owned();
     }
     "Status unknown".to_owned()
-}
-
-fn active_work_status_color(
-    item: &hull_runtime::ProjectActiveWorkItem,
-    recovery_issue: Option<crate::runtime_data::ProjectRecoveryIssue>,
-    status_unconfirmed: bool,
-    cx: &gpui::App,
-) -> gpui::Rgba {
-    let theme = cx.hull_theme();
-    if matches!(
-        &item.observed_active_seat_ids,
-        Ok(seats) if !seats.is_empty()
-    ) {
-        return theme.status_running;
-    }
-    if matches!(
-        &item.recorded_running_seat_ids,
-        Ok(seats) if !seats.is_empty()
-    ) {
-        return theme.text_muted;
-    }
-    if recovery_issue.is_some() {
-        return theme.status_waiting;
-    }
-    if status_unconfirmed
-        || matches!(
-            item.observed_active_seat_ids,
-            Err(hull_core::ViewError::Unknown)
-                | Err(hull_core::ViewError::Unavailable)
-                | Err(hull_core::ViewError::Unsupported)
-        )
-        || item.observed_active_seat_ids_coverage != Ok(())
-    {
-        return theme.text_muted;
-    }
-    if matches!(
-        &item.pending_obligations,
-        Ok(pending) if pending.count > 0
-    ) {
-        return theme.status_waiting;
-    }
-    theme.text_muted
 }
 
 fn recorded_running_last_seen_age(
@@ -549,31 +619,8 @@ fn recorded_running_last_seen_age(
     Some(crate::format::relative_age_since(latest_activity))
 }
 
-fn scope_kind_label(scope: &hull_core::Scope) -> String {
-    match (scope.mission(), scope.slice()) {
-        (Some(_), Some(_)) => "Slice".to_owned(),
-        (Some(_), None) => "Mission".to_owned(),
-        (None, None) => "Project".to_owned(),
-        (None, Some(_)) => "Scope unknown".to_owned(),
-    }
-}
-
-fn pending_obligations_label(
-    availability: &Result<hull_core::PendingWorkObligations, hull_core::ViewError>,
-) -> String {
-    match availability {
-        Ok(pending) if pending.count == 0 => "Nothing waiting".to_owned(),
-        Ok(pending) => format!("{} waiting to start", pending.count),
-        Err(hull_core::ViewError::Unknown) => "Waiting work unknown".to_owned(),
-        Err(hull_core::ViewError::Unavailable) => "Waiting work unavailable".to_owned(),
-        Err(hull_core::ViewError::Unsupported) => "Waiting work not supported".to_owned(),
-    }
-}
-
-fn running_seats_label(
-    item: &hull_runtime::ProjectActiveWorkItem,
-    mut seat_name: impl FnMut(hull_core::SeatId) -> Option<String>,
-) -> String {
+/// Seats responsible for the task: running ones, else recorded ones, plus owners of queued work.
+fn assigned_seat_ids(item: &hull_runtime::ProjectActiveWorkItem) -> Vec<hull_core::SeatId> {
     let mut assigned_seats = match &item.observed_active_seat_ids {
         Ok(seats) if !seats.is_empty() => seats.clone(),
         _ => match &item.recorded_running_seat_ids {
@@ -588,6 +635,14 @@ fn running_seats_label(
             }
         }
     }
+    assigned_seats
+}
+
+fn running_seats_label(
+    item: &hull_runtime::ProjectActiveWorkItem,
+    mut seat_name: impl FnMut(hull_core::SeatId) -> Option<String>,
+) -> String {
+    let assigned_seats = assigned_seat_ids(item);
     if assigned_seats.is_empty() {
         return String::new();
     }
