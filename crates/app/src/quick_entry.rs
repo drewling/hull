@@ -37,7 +37,9 @@ mod tests;
 mod windows;
 
 #[cfg(target_os = "macos")]
-pub(crate) use hotkey::{HotkeyStatus, suspend as suspend_hotkey, sync as sync_hotkey};
+pub(crate) use hotkey::{
+    HotkeyStatus, register as register_hotkey, suspend as suspend_hotkey, sync as sync_hotkey,
+};
 #[cfg(windows)]
 pub(crate) use windows::{HotkeyStatus, suspend_hotkey, sync_hotkey};
 

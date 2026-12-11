@@ -243,3 +243,23 @@ fn the_global_quick_entry_shortcut_conflicts_with_a_saved_in_app_chord_on_actual
         Err("Quick Entry from any app".to_owned())
     );
 }
+
+#[test]
+fn a_recorded_chord_unparses_to_the_same_keystroke_in_the_keymap() {
+    for chord in [
+        "cmd-k",
+        "fn-f5",
+        "ctrl-alt-shift-cmd-h",
+        "fn-ctrl-alt-cmd-left",
+        "alt-space",
+    ] {
+        let stroke = parse_chord(chord).unwrap();
+        let saved = stroke.unparse(gpui::OperatingSystem::Mac);
+        let reparsed = parse_chord(&saved).unwrap();
+        assert_eq!(
+            (reparsed.modifiers, reparsed.key),
+            (stroke.modifiers, stroke.key)
+        );
+    }
+    assert!(parse_chord("fn-f5").unwrap().modifiers.function);
+}

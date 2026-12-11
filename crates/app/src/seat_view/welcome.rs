@@ -1,7 +1,7 @@
 //! Empty Hull chat and its draft-only example prompts.
 
-use super::SeatView;
 use super::command_suggestions::CommandSuggestionKeyAction;
+use super::{SeatView, glide};
 use crate::components::CHAT_COLUMN_MAX_WIDTH;
 use crate::theme::{ActiveHullTheme as _, META_SIZE, spacing};
 use gpui::{Context, Focusable, Render, Window, div, prelude::*, px, svg};
@@ -157,6 +157,7 @@ impl SeatView {
         // Hidden, not removed, while typing, so the composer does not move.
         let typing = !self.editor.read(cx).value().is_empty();
         let compact_height = crate::toast_stack::compact_shelf_viewport_height(window, cx);
+        let top = self.welcome_composer_top.clone();
         let content = welcome_column(first_run, compact_height.is_some(), cx)
             .child(Self::with_command_suggestion_actions(
                 div()
@@ -164,7 +165,20 @@ impl SeatView {
                     .flex()
                     .flex_col()
                     .gap(px(spacing::XS))
-                    .child(self.composer_with_suggestions(true, window, cx))
+                    .child(
+                        div()
+                            .relative()
+                            .w_full()
+                            .child(self.composer_with_suggestions(true, window, cx))
+                            .child(
+                                gpui::canvas(
+                                    move |bounds, _, _| top.set(Some(bounds.top())),
+                                    |_, _, _, _| {},
+                                )
+                                .absolute()
+                                .size_full(),
+                            ),
+                    )
                     .children(self.render_model_save_recovery(window, cx)),
                 cx,
             ))
@@ -310,6 +324,16 @@ impl Render for SeatView {
         let welcome = transcript.is_empty_hull_chat() && !transcript.is_find_open();
         let initial_history_pending = transcript.is_initial_hull_history_pending();
         self.sync_composer(welcome, window, cx);
+        if welcome {
+            self.composer_glide = None;
+        } else if self.was_welcome
+            && !cx.reduce_motion()
+            && let Some(from) = self.welcome_composer_top.get()
+        {
+            self.glides += 1;
+            self.composer_glide = Some((self.glides, from));
+        }
+        self.was_welcome = welcome;
         let chat = div()
             .key_context("SeatChat")
             .debug_selector(|| "seat-chat-pane".into())
@@ -566,6 +590,26 @@ impl SeatView {
             .when_some(suggestions, |popup, panel| popup.content(panel))
     }
 
+    /// The first send from the welcome screen glides the composer from where it sat to its docked
+    /// place on a short ease-out; every other time it is just there.
+    fn glide_composer(&self, composer: gpui::Div, cx: &gpui::App) -> gpui::AnyElement {
+        use gpui::AnimationExt as _;
+        use gpui_component::ActiveTheme as _;
+
+        let Some((generation, from)) = self.composer_glide else {
+            return composer.into_any_element();
+        };
+        let motion = cx.theme().motion_tokens();
+        let easing = motion.easing_move.clone();
+        glide::Glide::new(composer, from)
+            .with_animation(
+                gpui::ElementId::Name(format!("composer-glide-{generation}").into()),
+                gpui::Animation::new(motion.duration_slow).with_easing(move |t| easing.sample(t)),
+                |glide, delta| glide.progress(delta),
+            )
+            .into_any_element()
+    }
+
     /// The composer with its command suggestions above it, shared by every non-welcome layout.
     fn render_composer_area(
         &self,
@@ -670,16 +714,19 @@ impl SeatView {
                 })
                 .children(self.render_replying_to(cx))
                 .child(
-                    div()
-                        .w_full()
-                        .max_w(px(CHAT_COLUMN_MAX_WIDTH))
-                        .when(menu_open, |composer| composer.min_h_0().flex_shrink_1())
-                        .when(!menu_open, |composer| composer.flex_shrink_0())
-                        .child(self.composer_with_suggestions(
-                            !initial_history_pending,
-                            window,
-                            cx,
-                        )),
+                    self.glide_composer(
+                        div()
+                            .w_full()
+                            .max_w(px(CHAT_COLUMN_MAX_WIDTH))
+                            .when(menu_open, |composer| composer.min_h_0().flex_shrink_1())
+                            .when(!menu_open, |composer| composer.flex_shrink_0())
+                            .child(self.composer_with_suggestions(
+                                !initial_history_pending,
+                                window,
+                                cx,
+                            )),
+                        cx,
+                    ),
                 )
                 .children(
                     (!initial_history_pending)

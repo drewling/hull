@@ -12,14 +12,15 @@ use sha2::{Digest, Sha256};
 #[cfg(target_os = "macos")]
 use std::ffi::CString;
 use std::{
-    cmp::Ordering,
     io::Write,
     path::{Path, PathBuf},
     time::Duration,
 };
 use tokio::sync::watch;
 
-const RELEASES_URL: &str = "https://api.github.com/repos/drewling/hull/releases?per_page=10";
+const RELEASES_URL: &str = "https://api.github.com/repos/drewling/hull/releases";
+const RELEASES_PER_PAGE: usize = 30;
+const RELEASES_MAX_PAGES: usize = 10;
 const DOWNLOAD_PREFIX: &str = "https://github.com/drewling/hull/releases/download/";
 
 /// The only alternate release origin is compiled into local test-support builds.
@@ -133,9 +134,9 @@ fn io_error(action: &'static str, path: &Path) -> impl FnOnce(std::io::Error) ->
 pub struct AvailableUpdate {
     /// Release tag such as `v0.1.0-alpha.6`.
     pub version: String,
-    /// Release notes in Markdown.
-    pub notes: String,
-    /// The release warns that Hull starts with a fresh database.
+    /// Notes of every release this update installs, newest first.
+    pub notes: Vec<VersionNotes>,
+    /// Any of those releases warns that Hull starts with a fresh database.
     pub resets_data: bool,
     platform: UpdatePlatform,
     release_page: String,
@@ -230,6 +231,13 @@ fn synthetic_windows_update(tag: &str, notes: &str) -> AvailableUpdate {
     .unwrap()
 }
 
+/// One release's notes in Markdown.
+#[derive(Clone, Debug)]
+pub struct VersionNotes {
+    pub version: String,
+    pub notes: String,
+}
+
 #[derive(Deserialize)]
 struct Release {
     tag_name: String,
@@ -245,96 +253,37 @@ struct ReleaseAsset {
     browser_download_url: String,
 }
 
-#[derive(Debug, Eq, Ord, PartialEq, PartialOrd)]
-enum Identifier {
-    Number(u64),
-    Text(String),
-}
-
-/// `X.Y.Z` with an optional `-prerelease` of dot-separated identifiers, ordered like semver.
-#[derive(Debug, Eq, PartialEq)]
-struct Version {
-    core: [u64; 3],
-    prerelease: Vec<Identifier>,
-}
-
-impl Version {
-    fn parse(tag: &str) -> Option<Self> {
-        let text = tag.strip_prefix('v').unwrap_or(tag);
-        if !text
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-'))
-        {
-            return None;
-        }
-        let (core, prerelease) = match text.split_once('-') {
-            Some((core, pre)) => (core, Some(pre)),
-            None => (text, None),
-        };
-        let mut numbers = core.split('.').map(|part| part.parse::<u64>().ok());
-        let version = [numbers.next()??, numbers.next()??, numbers.next()??];
-        if numbers.next().is_some() {
-            return None;
-        }
-        let prerelease = match prerelease {
-            None => Vec::new(),
-            Some(pre) => pre
-                .split('.')
-                .map(|part| match part.parse::<u64>() {
-                    _ if part.is_empty() => None,
-                    Ok(number) => Some(Identifier::Number(number)),
-                    Err(_) => Some(Identifier::Text(part.to_owned())),
-                })
-                .collect::<Option<_>>()?,
-        };
-        Some(Self {
-            core: version,
-            prerelease,
-        })
+fn parse_version(tag: &str) -> Option<semver::Version> {
+    if !tag
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-'))
+    {
+        return None;
     }
-
-    fn is_prerelease(&self) -> bool {
-        !self.prerelease.is_empty()
-    }
+    semver::Version::parse(tag.strip_prefix('v').unwrap_or(tag)).ok()
 }
 
-impl PartialOrd for Version {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl Ord for Version {
-    fn cmp(&self, other: &Self) -> Ordering {
-        // A release outranks its own prereleases; otherwise identifiers compare left to right.
-        self.core
-            .cmp(&other.core)
-            .then_with(|| other.is_prerelease().cmp(&self.is_prerelease()))
-            .then_with(|| self.prerelease.cmp(&other.prerelease))
-    }
-}
-
-/// Picks the highest non-draft release newer than `current`. Stable builds ignore prereleases.
+/// The newest non-draft release newer than `current` that has a downloadable archive, with the
+/// notes of every newer release up to it. Stable builds ignore prereleases.
 fn select_update(
     current: &str,
     releases: Vec<Release>,
     platform: UpdatePlatform,
 ) -> Result<Option<AvailableUpdate>, UpdateError> {
-    let current = Version::parse(current).ok_or_else(|| UpdateError::InvalidVersion {
+    let current = parse_version(current).ok_or_else(|| UpdateError::InvalidVersion {
         version: current.to_owned(),
     })?;
-    let mut best: Option<(Version, AvailableUpdate)> = None;
-    for release in releases {
-        let Some(version) = Version::parse(&release.tag_name) else {
-            continue;
-        };
-        if release.draft
-            || version <= current
-            || ((release.prerelease || version.is_prerelease()) && !current.is_prerelease())
-            || best.as_ref().is_some_and(|(top, _)| *top >= version)
-        {
-            continue;
-        }
+    let mut newer: Vec<(semver::Version, Release)> = releases
+        .into_iter()
+        .filter_map(|release| Some((parse_version(&release.tag_name)?, release)))
+        .filter(|(version, release)| {
+            !release.draft
+                && *version > current
+                && (!current.pre.is_empty() || !(release.prerelease || !version.pre.is_empty()))
+        })
+        .collect();
+    newer.sort_by(|a, b| b.0.cmp(&a.0));
+    let archive_of = |release: &Release| {
         let archive_name = platform.archive_name(&release.tag_name);
         let url_of = |name: &str| {
             let expected = format!("{}{}/{name}", download_prefix(), release.tag_name);
@@ -343,30 +292,43 @@ fn select_update(
             (asset.browser_download_url == expected && matching.next().is_none())
                 .then_some(expected)
         };
-        let (Some(archive_url), Some(checksums_url)) =
-            (url_of(&archive_name), url_of("SHA256SUMS.txt"))
-        else {
-            continue;
-        };
         if platform == UpdatePlatform::WindowsX64
             && (url_of(WINDOWS_MANIFEST).is_none() || url_of(WINDOWS_SIGNATURE).is_none())
         {
-            continue;
+            return None;
         }
-        let notes = release.body.unwrap_or_default();
-        let update = AvailableUpdate {
-            release_page: format!("{TAG_PREFIX}{}", release.tag_name),
+        Some((
+            archive_name.clone(),
+            url_of(&archive_name)?,
+            url_of("SHA256SUMS.txt")?,
+        ))
+    };
+    let Some((target, (archive_name, archive_url, checksums_url))) = newer
+        .iter()
+        .enumerate()
+        .find_map(|(index, (_, release))| Some((index, archive_of(release)?)))
+    else {
+        return Ok(None);
+    };
+    let version = newer[target].1.tag_name.clone();
+    let notes: Vec<VersionNotes> = newer
+        .into_iter()
+        .skip(target)
+        .map(|(_, release)| VersionNotes {
             version: release.tag_name,
-            resets_data: notes_reset_data(&notes),
-            notes,
-            platform,
-            archive_name,
-            archive_url,
-            checksums_url,
-        };
-        best = Some((version, update));
-    }
-    Ok(best.map(|(_, update)| update))
+            notes: release.body.unwrap_or_default(),
+        })
+        .collect();
+    Ok(Some(AvailableUpdate {
+        release_page: format!("{TAG_PREFIX}{version}"),
+        version,
+        resets_data: notes.iter().any(|entry| notes_reset_data(&entry.notes)),
+        notes,
+        platform,
+        archive_name,
+        archive_url,
+        checksums_url,
+    }))
 }
 
 /// The release workflow adds a `> [!IMPORTANT]` block about data when the store schema changed.
@@ -442,19 +404,39 @@ async fn get_bounded(
 }
 
 /// Checks GitHub Releases for a version newer than `current` (a tag such as `v0.1.0-alpha.5`).
+/// Pages through the release list until it reaches the installed version, so the notes cover
+/// every release in between however many there are.
 ///
 /// # Errors
 /// Returns an error if GitHub is unreachable, answers unexpectedly, or `current` is not a version.
 pub async fn check_for_update(current: &str) -> Result<Option<AvailableUpdate>, UpdateError> {
     let platform = UpdatePlatform::current()?;
+    let installed = parse_version(current).ok_or_else(|| UpdateError::InvalidVersion {
+        version: current.to_owned(),
+    })?;
     let client = client()?;
     #[cfg(feature = "test-support")]
-    let releases_url = loopback_release_origin()
-        .map(|origin| format!("{origin}/releases.json"))
-        .unwrap_or_else(|| RELEASES_URL.to_owned());
-    #[cfg(not(feature = "test-support"))]
-    let releases_url = RELEASES_URL.to_owned();
-    let update = check_release_list(&client, &releases_url, current, platform).await?;
+    let fixture_origin = loopback_release_origin();
+    let mut releases = Vec::new();
+    for page in 1..=RELEASES_MAX_PAGES {
+        #[cfg(feature = "test-support")]
+        let url = fixture_origin.as_ref().map_or_else(
+            || format!("{RELEASES_URL}?per_page={RELEASES_PER_PAGE}&page={page}"),
+            |origin| format!("{origin}/releases.json"),
+        );
+        #[cfg(not(feature = "test-support"))]
+        let url = format!("{RELEASES_URL}?per_page={RELEASES_PER_PAGE}&page={page}");
+        let batch = fetch_release_list(&client, &url).await?;
+        let last_page = batch.len() < RELEASES_PER_PAGE
+            || batch
+                .iter()
+                .any(|release| parse_version(&release.tag_name).is_some_and(|v| v <= installed));
+        releases.extend(batch);
+        if last_page {
+            break;
+        }
+    }
+    let update = select_update(current, releases, platform)?;
     #[cfg(windows)]
     if let (Some(windows), Some(pin)) = (&update, option_env!("HULL_WINDOWS_UPDATE_PUBLIC_KEY")) {
         let base = format!("{}{}/", download_prefix(), windows.version);
@@ -475,15 +457,22 @@ async fn check_release_list(
     current: &str,
     platform: UpdatePlatform,
 ) -> Result<Option<AvailableUpdate>, UpdateError> {
+    let releases = fetch_release_list(client, releases_url).await?;
+    select_update(current, releases, platform)
+}
+
+async fn fetch_release_list(
+    client: &reqwest::Client,
+    releases_url: &str,
+) -> Result<Vec<Release>, UpdateError> {
     let body = tokio::time::timeout(
         REQUEST_TIMEOUT,
         get_bounded(client, releases_url, RELEASE_LIST_BYTE_LIMIT),
     )
     .await
     .map_err(|_| UpdateError::Response("the request timed out"))??;
-    let releases = serde_json::from_slice(&body)
-        .map_err(|_| UpdateError::Response("the release list is not valid"))?;
-    select_update(current, releases, platform)
+    serde_json::from_slice(&body)
+        .map_err(|_| UpdateError::Response("the release list is not valid"))
 }
 
 #[cfg(windows)]

@@ -14,8 +14,16 @@ type Callback =
 unsafe extern "C" {
     fn hull_quick_entry_register(context: *mut c_void, callback: Callback);
     fn hull_quick_entry_return();
+    fn hull_quick_entry_key_code(key: *const c_char, command: bool) -> i32;
     fn hull_quick_entry_hotkey(key_code: u32, modifiers: u32) -> i32;
     fn hull_quick_entry_hotkey_clear();
+}
+
+/// The virtual key code macOS gives a recorded key on the current keyboard layout, if it has one.
+pub(super) fn key_code(key: &str, command: bool) -> Option<u32> {
+    let key = std::ffi::CString::new(key).ok()?;
+    // SAFETY: `key` is NUL-terminated and outlives the call, which only reads it.
+    u32::try_from(unsafe { hull_quick_entry_key_code(key.as_ptr(), command) }).ok()
 }
 
 /// Registers the global shortcut with macOS, replacing any earlier one. The error is the OSStatus.
