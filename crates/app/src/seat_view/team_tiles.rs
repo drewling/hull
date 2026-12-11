@@ -564,7 +564,8 @@ impl TeamTiles {
             let fewest = (view / crate::components::CHAT_COLUMN_MAX_WIDTH)
                 .ceil()
                 .clamp(1., most);
-            view / (view / width).round().clamp(fewest, most)
+            (view / (view / width).round().clamp(fewest, most))
+                .clamp(MIN_TILE_WIDTH, crate::components::CHAT_COLUMN_MAX_WIDTH)
         } else {
             width.clamp(MIN_TILE_WIDTH, crate::components::CHAT_COLUMN_MAX_WIDTH)
         };
