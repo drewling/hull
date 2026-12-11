@@ -2249,6 +2249,23 @@ async fn refresh_reloads_only_the_last_page_and_keeps_the_reading_position(
         let view = view.read(cx);
         (view.rows.len(), view.list.logical_scroll_top())
     });
+    // Model a page loaded before later records were committed to this run.
+    window.update(|_, cx| {
+        view.update(cx, |view, _| {
+            let loaded = view
+                .loaded_runs
+                .iter_mut()
+                .find(|loaded| loaded.metadata.run == run)
+                .unwrap();
+            let cursor = loaded.pages.last_mut().unwrap().as_mut().unwrap();
+            *cursor = TranscriptCursor::new(
+                cursor.project(),
+                cursor.run(),
+                cursor.after_sequence(),
+                cursor.after_sequence().unwrap() + 1,
+            );
+        })
+    });
     window.update(|_, cx| view.update(cx, |view, cx| view.refresh_run_content(run, cx)));
     window
         .condition(&view, |view, _| !view.current_page_state().is_loading())
@@ -2256,7 +2273,11 @@ async fn refresh_reloads_only_the_last_page_and_keeps_the_reading_position(
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let view = view.read(cx);
-        assert_eq!(view.rows.len(), rows, "the refresh keeps both pages");
+        assert_eq!(
+            view.rows.len(),
+            rows,
+            "the refresh keeps both pages and later records"
+        );
         let top = view.list.logical_scroll_top();
         assert_eq!(top.item_ix, reading.item_ix);
         assert_eq!(top.offset_in_item, reading.offset_in_item);

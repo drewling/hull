@@ -749,6 +749,8 @@ impl TranscriptView {
         {
             return;
         }
+        let refreshing = matches!(loaded.page_load_state, TranscriptPageLoadState::NotLoaded)
+            && loaded.reloads_last_page(cursor.and_then(TranscriptCursor::after_sequence));
         loaded.page_load_state = loaded.page_load_state.begin_loading();
         let target = self.target;
         let data = self.data.clone();
@@ -756,7 +758,31 @@ impl TranscriptView {
         self.failed_page = None;
         self.sync_error_toast(cx);
         self.load_task = Some(cx.spawn(async move |this, cx| {
-            let result = data.load_transcript_page(target, run, cursor).await;
+            let result = async {
+                let cursor = if let Some(cursor) = cursor.filter(|_| refreshing) {
+                    let first = data.load_transcript_page(target, run, None).await?;
+                    let high_water = first
+                        .high_water_sequence
+                        .unwrap_or(cursor.high_water_sequence());
+                    let updated = TranscriptCursor::new(
+                        cursor.project(),
+                        cursor.run(),
+                        cursor.after_sequence(),
+                        high_water,
+                    );
+                    Some(if let Some(fragment) = cursor.fragment() {
+                        updated.with_fragment(fragment)
+                    } else {
+                        updated
+                    })
+                } else {
+                    cursor
+                };
+                data.load_transcript_page(target, run, cursor)
+                    .await
+                    .map(|page| (cursor, page))
+            }
+            .await;
             // The view or window may already be closed.
             this.update(cx, |this, cx| {
                 if this.target != target {
@@ -764,8 +790,10 @@ impl TranscriptView {
                 }
                 this.load_task = None;
                 match result {
-                    Ok(page) => {
-                        if let Err(error) = this.accept_content_page(run, cursor, page, cx) {
+                    Ok((requested_cursor, page)) => {
+                        if let Err(error) =
+                            this.accept_content_page(run, requested_cursor, page, cx)
+                        {
                             this.fail_page_load(run, cursor, error);
                         }
                         if this.is_loading_older_run(run) {
