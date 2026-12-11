@@ -451,7 +451,7 @@ fn cited_lines_open_scrolled_to_the_line_and_marked(cx: &mut gpui::TestAppContex
 }
 
 /// A valid PDF with `count` blank pages, 300 pt tall; page `n` is `100 * (n + 1)` pt wide.
-fn blank_pdf(count: usize) -> Vec<u8> {
+pub(super) fn blank_pdf(count: usize) -> Vec<u8> {
     let kids = (0..count)
         .map(|index| format!("{} 0 R", index + 3))
         .collect::<Vec<_>>()
