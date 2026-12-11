@@ -2196,7 +2196,7 @@ fn composer_send_top(window: &mut gpui::VisualTestContext) -> f32 {
         .into()
 }
 
-async fn first_send_composer_tops(test_cx: &mut gpui::TestAppContext) -> (f32, f32, f32) {
+async fn first_send_composer_tops(test_cx: &mut gpui::TestAppContext) -> ComposerTops {
     let fixture = HullChatResponseFixture::new();
     let (_, view, window) = fixture.mount(test_cx);
     window.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(900.)));
@@ -2221,17 +2221,48 @@ async fn first_send_composer_tops(test_cx: &mut gpui::TestAppContext) -> (f32, f
         .executor()
         .advance_clock(std::time::Duration::from_secs(1));
     let docked = composer_send_top(window);
+    window.update(|_, cx| view.update(cx, |view, cx| view.clear_chat(cx)));
+    window
+        .condition(&view, |view, cx| {
+            view.transcript.read(cx).is_empty_hull_chat()
+        })
+        .await;
+    let cleared_first_frame = composer_send_top(window);
+    window
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    let cleared = composer_send_top(window);
     fixture
         .executor
         .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
         .unwrap();
-    (welcome, first_frame, docked)
+    ComposerTops {
+        welcome,
+        first_frame,
+        docked,
+        cleared_first_frame,
+        cleared,
+    }
+}
+
+/// The composer's Send top through a first send and then clearing the chat.
+struct ComposerTops {
+    welcome: f32,
+    first_frame: f32,
+    docked: f32,
+    cleared_first_frame: f32,
+    cleared: f32,
 }
 
 #[gpui::test]
 async fn first_send_from_the_welcome_glides_the_composer_down(test_cx: &mut gpui::TestAppContext) {
     crate::theme::prepare_test_app_context(test_cx);
-    let (welcome, first_frame, docked) = first_send_composer_tops(test_cx).await;
+    let ComposerTops {
+        welcome,
+        first_frame,
+        docked,
+        ..
+    } = first_send_composer_tops(test_cx).await;
     assert!(
         first_frame < docked - 1.,
         "it is still on its way down in the first frames: {first_frame} of {docked}"
@@ -2248,7 +2279,32 @@ async fn first_send_docks_the_composer_at_once_with_reduce_motion(
 ) {
     crate::theme::prepare_test_app_context(test_cx);
     test_cx.update(|cx| cx.set_reduce_motion(true));
-    let (welcome, first_frame, docked) = first_send_composer_tops(test_cx).await;
-    assert!(welcome + 100. < first_frame, "docked in the first frame");
-    assert!((first_frame - docked).abs() < 1.);
+    let tops = first_send_composer_tops(test_cx).await;
+    assert!(
+        tops.welcome + 100. < tops.first_frame,
+        "docked in the first frame"
+    );
+    assert!((tops.first_frame - tops.docked).abs() < 1.);
+    assert!(
+        (tops.cleared_first_frame - tops.cleared).abs() < 1.,
+        "back at the welcome in the first frame"
+    );
+}
+
+#[gpui::test]
+async fn clearing_the_chat_glides_the_composer_back_up(test_cx: &mut gpui::TestAppContext) {
+    crate::theme::prepare_test_app_context(test_cx);
+    let tops = first_send_composer_tops(test_cx).await;
+    assert!(
+        tops.cleared_first_frame > tops.cleared + 1.,
+        "it is still on its way up in the first frames: {} of {}",
+        tops.cleared_first_frame,
+        tops.cleared
+    );
+    assert!(
+        tops.cleared + 100. < tops.docked,
+        "it settles in the welcome position: {} then {}",
+        tops.docked,
+        tops.cleared
+    );
 }
