@@ -1621,3 +1621,292 @@ async fn follow_up_opens_the_delivering_seat_with_the_result_as_context(
         .block_on(runtime.shutdown(ShutdownMode::Drain))
         .expect("Runtime drains after the follow-up test");
 }
+
+/// A lead and three more seats tiled in a window whose chat area (right of the sidebar) is
+/// `grid_width` wide: the lead fills column one, two seats share column two, one is in column three.
+struct FourSeatTiles<'a> {
+    window: &'a mut gpui::VisualTestContext,
+    shell: gpui::Entity<super::super::AppShell>,
+    executor: tokio::runtime::Runtime,
+    runtime: Runtime,
+    /// The lead, then the other seats in roster order.
+    seats: [SeatId; 4],
+    _root: tempfile::TempDir,
+}
+
+impl FourSeatTiles<'_> {
+    fn draw(&mut self) {
+        self.window.run_until_parked();
+        self.window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+        });
+    }
+
+    fn tile(&mut self, index: usize) -> Option<gpui::Bounds<gpui::Pixels>> {
+        // Debug selectors are static; a test leaks its few tile names.
+        let selector: &'static str = format!("team-tile-{}", self.seats[index]).leak();
+        self.window.debug_bounds(selector)
+    }
+
+    fn grid(&mut self) -> gpui::Bounds<gpui::Pixels> {
+        self.window
+            .debug_bounds("team-tiles")
+            .expect("the grid shows")
+    }
+
+    fn scroll(&mut self, delta: f32) {
+        let grid = self.grid();
+        self.window.simulate_event(gpui::ScrollEvent {
+            position: gpui::point(grid.left() + gpui::px(40.), grid.top() + gpui::px(200.)),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(delta), gpui::px(0.))),
+            ..Default::default()
+        });
+        self.draw();
+        self.draw();
+    }
+
+    fn recipient(&mut self) -> SeatId {
+        self.window.update(|_, cx| {
+            self.shell
+                .read(cx)
+                .active_seat_view(cx)
+                .map(|view| view.read(cx).target().seat)
+                .expect("a seat is open")
+        })
+    }
+}
+
+async fn open_four_seat_tiles(
+    test_cx: &mut gpui::TestAppContext,
+    grid_width: f32,
+    open_seat: usize,
+) -> FourSeatTiles<'_> {
+    use crate::view_model::SeatRoster;
+    use gpui::{px, size};
+
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let executor = event_executor();
+    let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
+    let project = open_test_project(&executor, &runtime, root.path(), "Team");
+    let mut seats = [SeatId::new(), SeatId::new(), SeatId::new(), SeatId::new()];
+    for (index, seat) in seats.iter().enumerate() {
+        executor
+            .block_on(runtime.create_seat(project, *seat, format!("Seat {index}"), "worker".into()))
+            .expect("seat is created");
+    }
+    let snapshot = executor
+        .block_on(runtime.seat_view_snapshot(project, 100))
+        .expect("roster loads");
+    // The lead first, then the other seats as the roster lists them.
+    let lead = seats[0];
+    let others = snapshot
+        .seats
+        .iter()
+        .map(|seat| seat.seat)
+        .filter(|seat| *seat != lead);
+    for (slot, seat) in seats[1..].iter_mut().zip(others) {
+        *slot = seat;
+    }
+    let data = runtime_data(runtime.clone(), &executor, project, "Team");
+    test_cx.update(crate::theme::init_test_app);
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let capture = slot.clone();
+    let (_, window) = test_cx.add_window_view(move |window, cx| {
+        let harness = cx.new(|cx| shell_harness_view(window, cx));
+        *capture.borrow_mut() = Some(harness.clone());
+        let shell = harness.read(cx).shell.clone();
+        gpui_kit::base::Root::new(shell, window, cx)
+    });
+    let harness = slot.borrow().clone().unwrap();
+    wait_for_shell_restore(&harness, window).await;
+    let shell = window.update(|_, cx| harness.read(cx).shell.clone());
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.runtime_data = Some(data);
+            let mut home = crate::project_home::ProjectHomeModel::new(
+                ProjectSelection::new(project, CommandId::new()),
+                "Team",
+            );
+            home.lead_designation =
+                crate::project_home::ProjectHomeSection::Ready(hull_core::ProjectLeadDesignation {
+                    state: hull_core::ProjectLeadState::Designated,
+                    seat: Some(lead),
+                });
+            shell.project_home = Some(home);
+            shell.set_roster(SeatRoster::from_runtime("Team".into(), snapshot), cx);
+            shell.open_seat(seats[0], None, window, cx);
+            shell.toggle_team_chats(window, cx);
+        });
+    });
+    let mut tiles = FourSeatTiles {
+        window,
+        shell,
+        executor,
+        runtime,
+        seats,
+        _root: root,
+    };
+    // The sidebar takes the rest of the window.
+    tiles.window.simulate_resize(size(px(2000.), px(800.)));
+    tiles.draw();
+    tiles.draw();
+    let sidebar = 2000. - f32::from(tiles.grid().size.width);
+    tiles
+        .window
+        .simulate_resize(size(px(sidebar + grid_width), px(800.)));
+    tiles.draw();
+    tiles.draw();
+    if open_seat != 0 {
+        // Open from another seat once the chat area has its final width, as a user would.
+        let (shell, seat) = (tiles.shell.clone(), tiles.seats[open_seat]);
+        tiles.window.update(|window, cx| {
+            shell.update(cx, |shell, cx| shell.open_seat(seat, None, window, cx));
+        });
+        tiles.draw();
+        tiles.draw();
+    }
+    tiles
+}
+
+impl FourSeatTiles<'_> {
+    fn finish(self) {
+        self.executor
+            .block_on(self.runtime.shutdown(ShutdownMode::Drain))
+            .expect("Runtime drains after the tiled layout test");
+    }
+}
+
+#[gpui::test]
+async fn four_tiled_seats_share_a_wide_chat_area_equally(test_cx: &mut gpui::TestAppContext) {
+    let mut tiles = open_four_seat_tiles(test_cx, 1200., 0).await;
+    let grid = tiles.grid();
+    assert_eq!(
+        f32::from(grid.size.width),
+        1200.,
+        "the chat area is 1,200 px"
+    );
+    let (lead, first, second, third) = (
+        tiles.tile(0).unwrap(),
+        tiles.tile(1).unwrap(),
+        tiles.tile(2).unwrap(),
+        tiles.tile(3).unwrap(),
+    );
+    for column in [lead, first, third] {
+        assert_eq!(f32::from(column.size.width), 400., "three 400 px columns");
+    }
+    assert_eq!(lead.left(), grid.left(), "the lead opens column one");
+    assert_eq!(
+        first.left(),
+        lead.right(),
+        "column two follows edge to edge"
+    );
+    assert_eq!(second.left(), first.left(), "two seats share column two");
+    assert!(
+        (f32::from(second.top()) - f32::from(first.bottom())).abs() <= 1.,
+        "stacked tiles meet at the divider"
+    );
+    assert_eq!(
+        third.left(),
+        first.right(),
+        "the last seat opens column three"
+    );
+    assert_eq!(third.right(), grid.right(), "the columns fill the area");
+    assert_eq!(
+        lead.size.height, grid.size.height,
+        "the lead fills its column"
+    );
+    tiles.finish();
+}
+
+#[gpui::test]
+async fn four_tiled_seats_scroll_sideways_in_a_narrow_chat_area(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    let mut tiles = open_four_seat_tiles(test_cx, 900., 0).await;
+    let grid = tiles.grid();
+    assert_eq!(f32::from(grid.size.width), 900., "the chat area is 900 px");
+    let (lead, first, third) = (
+        tiles.tile(0).unwrap(),
+        tiles.tile(1).unwrap(),
+        tiles.tile(3).unwrap(),
+    );
+    assert_eq!(f32::from(lead.size.width), 360., "columns stop at 360 px");
+    assert_eq!(
+        lead.left(),
+        grid.left(),
+        "opened from the lead, the grid sits at its left edge"
+    );
+    assert_eq!(first.right(), grid.left() + gpui::px(720.));
+    assert_eq!(
+        third.left(),
+        grid.left() + gpui::px(720.),
+        "the first two columns and half of the third show"
+    );
+    assert_eq!(third.right() - grid.right(), gpui::px(180.));
+
+    tiles.scroll(-3000.);
+    let third = tiles.tile(3).unwrap();
+    assert_eq!(
+        third.right(),
+        grid.right(),
+        "scrolling reaches the last column"
+    );
+    assert_eq!(
+        tiles.tile(0).unwrap().left(),
+        grid.left() - gpui::px(180.),
+        "the lead scrolls with the other columns"
+    );
+    tiles.finish();
+}
+
+#[gpui::test]
+async fn opening_from_another_seat_keeps_that_seat_visible(test_cx: &mut gpui::TestAppContext) {
+    let mut tiles = open_four_seat_tiles(test_cx, 900., 3).await;
+    let grid = tiles.grid();
+    let third = tiles.tile(3).unwrap();
+    assert!(
+        third.left() >= grid.left() && third.right() <= grid.right(),
+        "the selected seat's column is fully in view"
+    );
+    tiles.finish();
+}
+
+#[gpui::test]
+async fn clicking_a_partly_visible_tile_selects_it_without_moving_the_grid(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    let mut tiles = open_four_seat_tiles(test_cx, 900., 0).await;
+    let before = tiles.tile(3).unwrap();
+    let lead_before = tiles.tile(0).unwrap();
+    assert!(
+        before.right() > tiles.grid().right(),
+        "the tile is partly visible"
+    );
+    let visible = gpui::point(before.left() + gpui::px(40.), before.top() + gpui::px(120.));
+    tiles
+        .window
+        .simulate_click(visible, gpui::Modifiers::default());
+    tiles.draw();
+    tiles.draw();
+    assert_eq!(
+        tiles.recipient(),
+        tiles.seats[3],
+        "the click selects the seat"
+    );
+    // Only the horizontal place is the grid's; the header above can differ per seat.
+    let after = tiles.tile(3).unwrap();
+    assert_eq!(
+        (after.left(), after.size.width),
+        (before.left(), before.size.width),
+        "the clicked tile stays under the pointer"
+    );
+    assert_eq!(
+        tiles.tile(0).unwrap().left(),
+        lead_before.left(),
+        "the grid does not pan"
+    );
+    tiles.finish();
+}
