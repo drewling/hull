@@ -15,7 +15,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 ### Improved
 
 - The Briefing row eases into the sidebar, and the composer in a new Hull chat glides down when you send your first message. Both follow Reduce Motion.
-- Tiled chats share the window width equally, never narrower than 360 px, and scroll sideways when the window is narrower. Clicking a tile no longer shifts the grid.
+- Tiled chats share the window width equally, never narrower than 360 px, and scroll sideways when the window is narrower.
 
 ### Fixed
 
