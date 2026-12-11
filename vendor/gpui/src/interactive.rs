@@ -836,7 +836,12 @@ impl PlatformInput {
             PlatformInput::MousePressure(event) => event.position = event.position * inverse,
             PlatformInput::MouseMove(event) => event.position = event.position * inverse,
             PlatformInput::MouseExited(event) => event.position = event.position * inverse,
-            PlatformInput::Scroll(event) => event.position = event.position * inverse,
+            PlatformInput::Scroll(event) => {
+                event.position = event.position * inverse;
+                if let ScrollDelta::Pixels(delta) = &mut event.delta {
+                    *delta = *delta * inverse;
+                }
+            }
             PlatformInput::Pinch(event) => event.position = event.position * inverse,
             PlatformInput::FileDrop(
                 FileDropEvent::Entered { position, .. }

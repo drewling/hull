@@ -96,9 +96,19 @@ fn native_view(window: &Window) -> Option<NonNull<c_void>> {
     }
 }
 
+/// The bounds in the points AppKit sees: GPUI lays out in pixels that the window zoom enlarges.
+fn native(bounds: gpui::Bounds<gpui::Pixels>, window: &gpui::Window) -> gpui::Bounds<gpui::Pixels> {
+    let zoom = window.zoom();
+    gpui::Bounds {
+        origin: bounds.origin * zoom,
+        size: gpui::size(bounds.size.width * zoom, bounds.size.height * zoom),
+    }
+}
+
 pub(crate) fn backdrop(color: gpui::Rgba) -> impl IntoElement {
     canvas(
         move |bounds, window, cx| {
+            let bounds = native(bounds, window);
             let Some(view) = native_view(window) else {
                 return;
             };
@@ -141,6 +151,7 @@ pub(crate) fn glow(
     let rgb = colors.map(|color| [color.r, color.g, color.b]).concat();
     canvas(
         move |bounds, window, cx| {
+            let (bounds, zoom) = (native(bounds, window), window.zoom());
             let Some(view) = native_view(window) else {
                 return;
             };
@@ -160,7 +171,7 @@ pub(crate) fn glow(
                         bounds.origin.y.into(),
                         bounds.size.width.into(),
                         bounds.size.height.into(),
-                        radius,
+                        radius * zoom,
                         opacity,
                         rgb.as_ptr(),
                         middle,
@@ -207,20 +218,22 @@ pub(crate) fn underlay(
         move |bounds, window, cx| {
             let diameter: f32 = bounds.size.width.min(bounds.size.height).into();
             let radius = radius.min(diameter / 2.);
+            let zoom = window.zoom();
             let Some(view) = native_view(window) else {
                 return (false, radius);
             };
             let glass = window.use_keyed_state(id, cx, |_, _| {
                 // SAFETY: The NSView handle is live; the shim returns an owned reference.
                 Glass(NonNull::new(unsafe {
-                    hull_control_glass_create(view.as_ptr(), radius)
+                    hull_control_glass_create(view.as_ptr(), radius * zoom)
                 }))
             });
             if let Some(glass) = glass.read(cx).0 {
                 // The glass rim draws a couple of points outside the control, so the
                 // overlay mask is outset or it cuts the circle's left and right edges.
                 let dark = crate::theme::ActiveHullTheme::hull_theme(&*cx).dark;
-                let mask = window.content_mask().bounds;
+                let mask = native(window.content_mask().bounds, window);
+                let bounds = native(bounds, window);
                 let clip = bounds.intersect(&mask);
                 let visible = opacity > 0.
                     && clip.size.width > gpui::px(0.)
@@ -249,7 +262,7 @@ pub(crate) fn underlay(
                         clip.size.height.into(),
                         visible,
                         opacity,
-                        radius,
+                        radius * zoom,
                     );
                 }
                 (visible, radius)
@@ -290,9 +303,10 @@ pub(crate) fn entrance_blur(id: String, amount: f32) -> impl IntoElement {
             if let Some(blur) = blur.read(cx).0 {
                 // The blur spreads past the surface, so its frame extends by the radius on
                 // every side; otherwise it stops at a hard edge.
+                let zoom = window.zoom();
                 let outset = gpui::px(ENTRANCE_BLUR_RADIUS);
-                let bounds = bounds.dilate(outset);
-                let corner = gpui_component::ActiveTheme::theme(&*cx).radius_lg + outset;
+                let bounds = native(bounds.dilate(outset), window);
+                let corner = (gpui_component::ActiveTheme::theme(&*cx).radius_lg + outset) * zoom;
                 // SAFETY: Both pointers refer to live AppKit views on the UI thread.
                 unsafe {
                     hull_blur_frame(
@@ -302,7 +316,7 @@ pub(crate) fn entrance_blur(id: String, amount: f32) -> impl IntoElement {
                         bounds.origin.y.into(),
                         bounds.size.width.into(),
                         bounds.size.height.into(),
-                        ENTRANCE_BLUR_RADIUS * amount.clamp(0., 1.),
+                        ENTRANCE_BLUR_RADIUS * zoom * amount.clamp(0., 1.),
                         corner.into(),
                     );
                 }
