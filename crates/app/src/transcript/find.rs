@@ -293,11 +293,7 @@ impl TranscriptView {
         let pageable: HashSet<_> = self
             .loaded_runs
             .iter()
-            .filter(|loaded| {
-                loaded.page_load_state.is_loading()
-                    || loaded.fragment_cursor.is_some()
-                    || loaded.next_cursor.is_some()
-            })
+            .filter(|loaded| loaded.page_load_state.is_loading() || loaded.has_unloaded_pages())
             .map(|loaded| loaded.metadata.run)
             .collect();
         let loaded_runs: HashSet<_> = self
@@ -319,9 +315,7 @@ impl TranscriptView {
                 .iter()
                 .find(|loaded| loaded.metadata.run == descriptor.run)
                 .is_none_or(|loaded| {
-                    loaded.page_load_state.is_loading()
-                        || loaded.fragment_cursor.is_some()
-                        || loaded.next_cursor.is_some()
+                    loaded.page_load_state.is_loading() || loaded.has_unloaded_pages()
                 })
         });
         let Some(find) = &mut self.find else {
@@ -358,11 +352,12 @@ impl TranscriptView {
             .map(|loaded| {
                 (
                     loaded.page_load_state,
-                    loaded.fragment_cursor.or(loaded.next_cursor),
+                    loaded.earlier_page(),
+                    loaded.next_page(),
                 )
             });
-        if let Some((page_load_state, cursor)) =
-            loaded.filter(|(state, _)| state.first_page_loaded())
+        if let Some((page_load_state, earlier, cursor)) =
+            loaded.filter(|(state, ..)| state.first_page_loaded())
         {
             let last = self.find.as_ref().and_then(|find| {
                 find.results
@@ -383,7 +378,10 @@ impl TranscriptView {
                     find.jump = None;
                 }
             } else if page_load_state == super::TranscriptPageLoadState::Loaded {
-                if let Some(cursor) = cursor {
+                if let Some(cursor) = earlier {
+                    // The saved match is on a page dropped before the pages in memory.
+                    self.load_run_page(run, cursor, cx);
+                } else if let Some(cursor) = cursor {
                     // The saved match is in this run but not this page. Keep the jump pending
                     // until the matching page arrives or the run is exhausted.
                     self.load_run_page(run, Some(cursor), cx);

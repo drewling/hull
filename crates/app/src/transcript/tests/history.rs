@@ -141,19 +141,17 @@ async fn internal_system_messages_in_history_are_not_displayed(test_cx: &mut gpu
     });
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
-            view.loaded_runs.push(super::super::LoadedTranscriptRun {
-                metadata: hull_runtime::SeatTranscriptRun {
+            let mut loaded = super::super::LoadedTranscriptRun::new(
+                hull_runtime::SeatTranscriptRun {
                     run,
                     state: None,
                     task: None,
                     user_messages: vec![],
                 },
-                descriptor_index: 0,
-                next_cursor: None,
-                fragment_cursor: None,
-                fragment_assembly: None,
-                page_load_state: TranscriptPageLoadState::LoadingFirstPage,
-            });
+                0,
+            );
+            loaded.page_load_state = TranscriptPageLoadState::LoadingFirstPage;
+            view.loaded_runs.push(loaded);
             view.accept_content_page(
                 run,
                 None,
@@ -2510,5 +2508,161 @@ async fn browsing_and_finding_a_long_chat_keeps_a_bounded_set_of_rows(
             1,
             "only the first prompt holds the phrase"
         );
+    });
+}
+
+fn scroll_lines(
+    window: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<TranscriptView>,
+    delta: f32,
+) {
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+    });
+    let position = window.update(|_, cx| view.read(cx).list.viewport_bounds().center());
+    window.simulate_event(gpui::ScrollEvent {
+        position,
+        delta: gpui::ScrollDelta::Lines(gpui::point(0.0, delta)),
+        ..Default::default()
+    });
+}
+
+/// One run of about 330 saved rows: a prompt, thirty rounds of ten tool calls and a final reply.
+fn long_run(
+    root: &std::path::Path,
+) -> (
+    tokio::runtime::Runtime,
+    crate::runtime_data::RuntimeHostData,
+    RunId,
+) {
+    use hull_runtime::testing::{ScriptedProvider, text_turn, tool_calls_turn};
+    let run = RunId::new();
+    let mut turns = Vec::new();
+    for round in 0..30 {
+        let ids: Vec<_> = (0..10).map(|call| format!("read-{round}-{call}")).collect();
+        let calls: Vec<_> = ids
+            .iter()
+            .map(|id| (id.as_str(), "todo", serde_json::json!({"action": "read"})))
+            .collect();
+        turns.push(tool_calls_turn(&calls));
+    }
+    turns.push(text_turn("the marmalade verdict is final"));
+    let (executor, host) = send_host_history_with_provider(
+        root,
+        &[(run, "start the long job")],
+        ScriptedProvider::new(turns),
+    );
+    (executor, host, run)
+}
+
+#[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Reads a long run to its end, returns to its start, then finds the last reply."
+)]
+async fn reading_one_long_run_keeps_a_bounded_set_of_rows(test_cx: &mut gpui::TestAppContext) {
+    use super::super::history::MAX_LOADED_ROWS;
+    test_cx.executor().allow_parking();
+    test_cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_reduce_motion(true);
+    });
+    let root = tempfile::tempdir().unwrap();
+    let (_executor, host, run) = long_run(root.path());
+    let target = SeatViewTarget {
+        project: None,
+        seat: SeatId::HULL_LEAD,
+    };
+    let (view, window) = test_cx.add_window_view(move |window, cx| {
+        TranscriptView::new(host, target, "Hull".into(), None, window, cx)
+    });
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(480.)));
+    window
+        .condition(&view, |view, _| settled(view) && !view.rows.is_empty())
+        .await;
+    // Read to the end of the run, one saved page at a time.
+    let mut most_rows = 0;
+    for _ in 0..40 {
+        let more = window.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                let more = view.loaded_runs.iter().any(|loaded| {
+                    loaded.resident.end == loaded.pages.len() && loaded.next_page().is_some()
+                });
+                if more {
+                    view.load_next_page(cx);
+                }
+                more
+            })
+        });
+        if !more {
+            break;
+        }
+        window.condition(&view, |view, _| settled(view)).await;
+        scroll_lines(window, &view, -10_000.0);
+        window.condition(&view, |view, _| settled(view)).await;
+        most_rows = most_rows.max(view.read_with(window, |view, _| view.rows.len()));
+    }
+    let (pages, resident) = view.read_with(window, |view, _| {
+        let loaded = &view.loaded_runs[0];
+        (loaded.pages.len(), loaded.resident.clone())
+    });
+    assert!(pages * 50 > MAX_LOADED_ROWS, "the run spans many pages");
+    assert!(resident.len() < pages, "pages far from the end are dropped");
+    assert!(
+        most_rows <= MAX_LOADED_ROWS,
+        "held {most_rows} rows of one run"
+    );
+
+    // Scrolling back to the start reloads the dropped first page.
+    for _ in 0..pages * 2 {
+        if view.read_with(window, |view, _| view.loaded_runs[0].resident.start == 0) {
+            break;
+        }
+        scroll_lines(window, &view, 10_000.0);
+        window.condition(&view, |view, _| settled(view)).await;
+        most_rows = most_rows.max(view.read_with(window, |view, _| view.rows.len()));
+    }
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert_eq!(view.loaded_runs[0].resident.start, 0);
+        assert!(view.rows.len() <= MAX_LOADED_ROWS);
+    });
+    assert!(most_rows <= MAX_LOADED_ROWS, "held {most_rows} rows");
+
+    // Find reaches the last reply, which is on a page that is no longer in memory.
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.open_find(window, cx);
+            let input = view.find.as_ref().unwrap().input.clone();
+            input.update(cx, |input, cx| {
+                input.set_value("marmalade verdict", window, cx);
+                cx.emit(gpui_component::input::InputEvent::Change);
+            });
+        });
+    });
+    window.update(|_, cx| view.update(cx, |view, cx| view.move_find_match(false, cx)));
+    window
+        .condition(&view, |view, _| {
+            settled(view)
+                && view.find.as_ref().is_some_and(|find| {
+                    find.jump.is_none()
+                        && find
+                            .results
+                            .matches
+                            .get(find.results.selected)
+                            .is_some_and(|item| {
+                                message_text(view.rows[item.row].message())
+                                    .contains("marmalade verdict")
+                            })
+                })
+        })
+        .await;
+    window
+        .condition(&view, |view, _| {
+            settled(view) && view.rows.len() <= MAX_LOADED_ROWS
+        })
+        .await;
+    window.update(|_, cx| {
+        assert_eq!(view.read(cx).loaded_runs[0].metadata.run, run);
     });
 }
