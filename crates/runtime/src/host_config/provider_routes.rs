@@ -557,6 +557,13 @@ pub(crate) fn set_default_route(
     editor.save()
 }
 
+/// The saved `seat_preference` name, if the file holds one.
+pub(crate) fn seat_preference_name(data_dir: &Path) -> Option<String> {
+    let bytes = fs::read(host_provider_routes_path(data_dir)).ok()?;
+    let document: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    document.get("seat_preference")?.as_str().map(str::to_owned)
+}
+
 /// Replaces `path` with `bytes` through a temporary file in the same directory, so a reader sees
 /// the old file or the new one and never a partial write.
 pub(crate) fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {

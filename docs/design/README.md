@@ -42,6 +42,10 @@ Open [product.figcraft](product.figcraft) or [website.figcraft](website.figcraft
 | Transcript > Quiet shell command running | [Light mode](previews/shell-running-quiet-light.png) · [Dark mode](previews/shell-running-quiet-dark.png) |
 | Settings > Shortcuts > Global Quick Entry shortcut (on, recording, off, registration failed) | [Light mode](previews/shortcuts-global-quick-entry-light.png) · [Dark mode](previews/shortcuts-global-quick-entry-dark.png) |
 | Quick Entry > Nothing selected | [Light mode](previews/quick-entry-nothing-selected-light.png) |
+| Seat header > Usage, then circular button group | With work plan: [Light](previews/seat-header-usage-actions-plan-light.png) · [Dark](previews/seat-header-usage-actions-plan-dark.png) · No work plan: [Light](previews/seat-header-usage-actions-no-plan-light.png) · [Dark](previews/seat-header-usage-actions-no-plan-dark.png) |
+| File viewer > Circular header controls, Project files selected | [Light mode](previews/file-viewer-circular-controls-light.png) · [Dark mode](previews/file-viewer-circular-controls-dark.png) · Top bar, viewer closed (folder button shown): [Light](previews/file-viewer-top-bar-folder-shown-light.png) · [Dark](previews/file-viewer-top-bar-folder-shown-dark.png) · Viewer open (folder button hidden): [Light](previews/file-viewer-top-bar-folder-hidden-light.png) · [Dark](previews/file-viewer-top-bar-folder-hidden-dark.png) |
+| Quick Entry > Dictation error with draft kept | [Light mode](previews/quick-entry-dictation-error-light.png) · [Dark mode](previews/quick-entry-dictation-error-dark.png) |
+| Settings > Providers > New seats default (Prefer speed, Balanced, Prefer deeper reasoning) | [Light mode](previews/settings-providers-new-seats-light.png) · [Dark mode](previews/settings-providers-new-seats-dark.png) |
 | Website | [Desktop](previews/website-desktop.png) · [Mobile](previews/website-mobile.png) · Changelog: [Desktop](previews/changelog-desktop.png) · [Mobile](previews/changelog-mobile.png) |
 
 ## Edit a branch copy

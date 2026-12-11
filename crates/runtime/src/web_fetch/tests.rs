@@ -70,7 +70,7 @@ async fn fetch_returns_readable_content_without_exposing_query_secrets() {
         address.port()
     ))
     .unwrap();
-    let output = fetch(&url, &resolver_for(address), &CancellationToken::new())
+    let output = fetch(&url, 0, &resolver_for(address), &CancellationToken::new())
         .await
         .unwrap();
     server.await.unwrap();
@@ -81,23 +81,93 @@ async fn fetch_returns_readable_content_without_exposing_query_secrets() {
 }
 
 async fn fetch_html(html: &'static str) -> String {
+    fetch_text("text/html; charset=utf-8", html, 0)
+        .await
+        .markdown
+}
+
+async fn fetch_text(content_type: &str, body: &str, offset: usize) -> super::FetchOutput {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let address = listener.local_addr().unwrap();
+    let response = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
     let server = tokio::spawn(async move {
         let (mut stream, _) = listener.accept().await.unwrap();
         read_request(&mut stream).await;
-        let response = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{html}",
-            html.len()
-        );
         stream.write_all(response.as_bytes()).await.unwrap();
     });
     let url = Url::parse(&format!("http://127.0.0.1:{}/docs/page", address.port())).unwrap();
-    let output = fetch(&url, &resolver_for(address), &CancellationToken::new())
-        .await
-        .unwrap();
+    let output = fetch(
+        &url,
+        offset,
+        &resolver_for(address),
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
     server.await.unwrap();
-    output.markdown
+    output
+}
+
+#[tokio::test]
+async fn long_pages_are_read_a_section_at_a_time_without_repeating_text() {
+    let line = "0123456789abcdefghij\n";
+    let body = line.repeat(3000);
+    let first = fetch_text("text/plain", &body, 0).await;
+    let next = first.next_offset.expect("a long page has a next section");
+    assert!(first.truncated && first.markdown.len() < body.len());
+    let second = fetch_text("text/plain", &body, next).await;
+    let first_text = first.markdown.strip_prefix(super::SAFETY_NOTE).unwrap();
+    let second_text = second.markdown.strip_prefix(super::SAFETY_NOTE).unwrap();
+    assert_eq!(first_text.len(), next);
+    assert_eq!(
+        format!("{first_text}{second_text}"),
+        body[..first_text.len() + second_text.len()]
+    );
+    let tail = fetch_text("text/plain", &body, body.len() - 5).await;
+    assert_eq!(tail.next_offset, None);
+    assert!(tail.markdown.ends_with("hij\n"));
+    let short = fetch_text("text/plain", "short", 0).await;
+    assert_eq!((short.next_offset, short.truncated), (None, false));
+}
+
+#[tokio::test]
+async fn feeds_list_entries_in_publisher_order() {
+    let rss = r"<?xml version='1.0'?><rss version='2.0'><channel><title>World</title>
+<item><title>First</title><link>https://example.com/1</link><pubDate>Mon, 01 Jan 2026 10:00:00 GMT</pubDate></item>
+<item><title>Second</title><link>https://example.com/2</link></item></channel></rss>";
+    let atom = r"<feed xmlns='http://www.w3.org/2005/Atom'><title>Blog</title>
+<entry><title>Post</title><link rel='alternate' href='https://example.com/p'/><updated>2026-01-02T00:00:00Z</updated></entry></feed>";
+    for (content_type, body, expected) in [
+        (
+            "text/xml",
+            rss,
+            "- First (https://example.com/1), Mon, 01 Jan 2026 10:00:00 GMT\n- Second (https://example.com/2)\n",
+        ),
+        (
+            "application/atom+xml",
+            atom,
+            "- Post (https://example.com/p), 2026-01-02T00:00:00Z\n",
+        ),
+    ] {
+        let output = fetch_text(content_type, body, 0).await;
+        assert!(output.markdown.contains(expected), "{}", output.markdown);
+        assert!(!output.markdown.contains("<item>"));
+    }
+    let many = format!(
+        "<rss><channel>{}</channel></rss>",
+        "<item><title>T</title></item>".repeat(40)
+    );
+    let output = fetch_text("application/rss+xml", &many, 0).await;
+    assert!(
+        output
+            .markdown
+            .contains("Showing the first 25 of 40 entries.")
+    );
+    let other = fetch_text("application/xml", "<note>plain</note>", 0).await;
+    assert!(other.markdown.contains("<note>plain</note>"));
 }
 
 const FILLER: &str = "Hull teams share one harness, so every agent reads the same transcript and tools, which keeps handoffs short and reviews honest across a long project.";
@@ -174,6 +244,7 @@ async fn fetch_pins_connections_to_the_validated_dns_addresses() {
     let url = Url::parse(&format!("http://localhost:{}/start", address.port())).unwrap();
     let result = super::fetch_with_deadline(
         &url,
+        0,
         &resolver,
         &CancellationToken::new(),
         Duration::from_millis(100),
@@ -205,7 +276,7 @@ async fn fetch_applies_fixture_content_type_and_http_error_outcomes() {
     });
     let resolver = resolver_for(address);
     let url = local_test_url(address);
-    let error = fetch(&url, &resolver, &CancellationToken::new())
+    let error = fetch(&url, 0, &resolver, &CancellationToken::new())
         .await
         .unwrap_err();
     server.await.unwrap();
@@ -225,6 +296,7 @@ async fn fetch_applies_fixture_content_type_and_http_error_outcomes() {
     });
     let error = fetch(
         &local_test_url(address),
+        0,
         &resolver_for(address),
         &CancellationToken::new(),
     )
@@ -232,6 +304,10 @@ async fn fetch_applies_fixture_content_type_and_http_error_outcomes() {
     .unwrap_err();
     server.await.unwrap();
     assert_eq!(error.code, "http_error");
+    assert_eq!(
+        error.message,
+        "The page returned HTTP 503 Service Unavailable."
+    );
 }
 
 #[tokio::test]
@@ -286,7 +362,7 @@ async fn fetch_stops_a_public_to_loopback_redirect_before_the_second_request() {
                 }
             })
         };
-    let error = super::fetch_with_sender(&url, &resolver, &CancellationToken::new(), send)
+    let error = super::fetch_with_sender(&url, 0, &resolver, &CancellationToken::new(), send)
         .await
         .unwrap_err();
     server.await.unwrap();

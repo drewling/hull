@@ -2,6 +2,25 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-alpha.22 (2026-12-11)
+
+### New
+
+- Settings > Providers has a "New seats" slider: Prefer speed, Balanced or Prefer deeper reasoning. It sets the reasoning effort Hull gives a new seat when its creator names none. Your own choice always wins, and existing seats keep theirs.
+- Web Fetch lists the entries of an RSS or Atom feed (title, link and date, in the publisher's order) instead of raw XML, and returns long pages a section at a time so a seat can read on to the end.
+
+### Improved
+
+- Seats that work in their own worktree no longer get a branch made for them. The team decides when to branch, and removing a seat keeps its worktree if it has uncommitted work or commits the project lacks.
+- The seat header shows the usage text first, then Show team chats, Seat actions and Show work plan together at the right.
+- The file viewer uses the same round buttons as the seat header. While a file is open, the top-bar folder button stays hidden and the viewer's own button shows or hides the project files.
+- A failed dictation in Quick Entry now appears below the composer, in full, with a Dismiss button, so your draft stays readable.
+
+### Fixed
+
+- When a page can't be fetched, the error includes the HTTP status, such as 403 or 503.
+- When Claude or OpenAI fails partway through a reply, Hull shows the provider's own message, with credentials removed.
+
 ## v0.1.0-alpha.21 (2026-12-11)
 
 ### New
