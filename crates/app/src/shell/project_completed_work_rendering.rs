@@ -210,36 +210,32 @@ fn render_title_action(
     let action_context = model.action_context.clone();
     let failure = detail.and_then(|detail| detail.error.clone());
     let weak = shell.clone();
-    continuation_button(
-        "completed-result-title-more",
-        item.task,
-        label,
-        model,
-    )
-    .on_click(move |_, window, cx| {
-        weak.update(cx, |results, cx| {
-            if action_context.is_cancelled() || !results.can_continue_item(selection, &task_item)
-            {
-                return;
-            }
-            let current = results
-                .details
-                .get(&task_item.task)
-                .and_then(|detail| detail.title.as_ref());
-            if title_action_label(current) != Some(label)
-                || !same_continuation_failure(
-                    current.and_then(|detail| detail.error.as_ref()),
-                    failure.as_ref(),
-                )
-            {
-                return;
-            }
-            results.focus.focus(window, cx);
-            results.load_full_title(&task_item, cx);
+    continuation_button("completed-result-title-more", item.task, label, model)
+        .on_click(move |_, window, cx| {
+            weak.update(cx, |results, cx| {
+                if action_context.is_cancelled()
+                    || !results.can_continue_item(selection, &task_item)
+                {
+                    return;
+                }
+                let current = results
+                    .details
+                    .get(&task_item.task)
+                    .and_then(|detail| detail.title.as_ref());
+                if title_action_label(current) != Some(label)
+                    || !same_continuation_failure(
+                        current.and_then(|detail| detail.error.as_ref()),
+                        failure.as_ref(),
+                    )
+                {
+                    return;
+                }
+                results.focus.focus(window, cx);
+                results.load_full_title(&task_item, cx);
+            })
+            .ok();
         })
-        .ok();
-    })
-    .into_any_element()
+        .into_any_element()
 }
 
 fn same_continuation_failure(
@@ -356,8 +352,7 @@ fn render_outcome_action(
     )
     .on_click(move |_, window, cx| {
         weak.update(cx, |results, cx| {
-            if action_context.is_cancelled() || !results.can_continue_item(selection, &task_item)
-            {
+            if action_context.is_cancelled() || !results.can_continue_item(selection, &task_item) {
                 return;
             }
             let current = results

@@ -741,14 +741,16 @@ fn project_home_sections(
         None
     } else {
         sections = sections
-            .children(super::project_active_work_rendering::project_home_needs_you(
-                model,
-                shell,
-                input.scroll,
-                input.row_focus,
-                window,
-                cx,
-            ))
+            .children(
+                super::project_active_work_rendering::project_home_needs_you(
+                    model,
+                    shell,
+                    input.scroll,
+                    input.row_focus,
+                    window,
+                    cx,
+                ),
+            )
             .children(
                 super::project_active_work_rendering::project_home_active_work(model, shell, cx),
             );

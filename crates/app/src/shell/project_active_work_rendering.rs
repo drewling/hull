@@ -151,12 +151,7 @@ pub(super) fn project_home_needs_you(
                                 .flex()
                                 .flex_col()
                                 .gap(px(spacing::XXXS))
-                                .child(
-                                    div()
-                                        .truncate()
-                                        .text_size(px(BODY_SIZE))
-                                        .child(title),
-                                )
+                                .child(div().truncate().text_size(px(BODY_SIZE)).child(title))
                                 .when_some(owner, |details, owner| {
                                     details.child(
                                         div()
@@ -181,8 +176,10 @@ pub(super) fn project_home_needs_you(
                                     )
                                 })
                                 .child(
-                                    gpui_component::Icon::new(gpui_component::IconName::ChevronRight)
-                                        .size(px(crate::theme::ICON_SIZE)),
+                                    gpui_component::Icon::new(
+                                        gpui_component::IconName::ChevronRight,
+                                    )
+                                    .size(px(crate::theme::ICON_SIZE)),
                                 ),
                         )
                         .on_click(move |_, window, cx| {
@@ -478,7 +475,9 @@ pub(super) fn project_home_active_work_row(
                     .min_w_0()
                     .truncate()
                     .text_size(px(BODY_SIZE))
-                    .tooltip(move |window, cx| Tooltip::new(title_tooltip.clone()).build(window, cx))
+                    .tooltip(move |window, cx| {
+                        Tooltip::new(title_tooltip.clone()).build(window, cx)
+                    })
                     .child(title),
             )
             .when(!owner.is_empty(), |details| {
