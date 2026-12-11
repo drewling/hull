@@ -1,4 +1,5 @@
 #import <AppKit/AppKit.h>
+#import <Carbon/Carbon.h>
 
 // The "Send to Hull" item in the Services menu (NSServices in Info.plist) calls this provider with
 // the selected text or Finder files. It hands them to Rust on the main thread and returns at once.
@@ -65,4 +66,38 @@ void hull_quick_entry_return(void) {
     NSRunningApplication *source = hull_quick_entry_service.source;
     hull_quick_entry_service.source = nil;
     if (source && !source.terminated && NSApp.active) [source activateWithOptions:0];
+}
+
+// The global shortcut. Carbon's hot key registration needs no Accessibility permission and fires in
+// any app. A press opens the composer with nothing selected, remembering the frontmost app so
+// closing the panel hands focus back to it.
+static EventHotKeyRef hull_hot_key;
+static EventHandlerRef hull_hot_key_handler;
+
+static OSStatus hull_hot_key_pressed(EventHandlerCallRef next, EventRef event, void *data) {
+    HullQuickEntryService *service = hull_quick_entry_service;
+    NSRunningApplication *front = NSWorkspace.sharedWorkspace.frontmostApplication;
+    service.source = [front isEqual:NSRunningApplication.currentApplication] ? nil : front;
+    service.callback(service.context, NULL, NULL, NULL, 0);
+    return noErr;
+}
+
+void hull_quick_entry_hotkey_clear(void) {
+    if (hull_hot_key) UnregisterEventHotKey(hull_hot_key);
+    hull_hot_key = NULL;
+}
+
+// Replaces the registered shortcut. `modifiers` are Carbon flags. Returns an OSStatus, 0 on success.
+int32_t hull_quick_entry_hotkey(uint32_t key_code, uint32_t modifiers) {
+    hull_quick_entry_hotkey_clear();
+    if (!hull_quick_entry_service) return paramErr;
+    if (!hull_hot_key_handler) {
+        EventTypeSpec pressed = {kEventClassKeyboard, kEventHotKeyPressed};
+        OSStatus status = InstallApplicationEventHandler(&hull_hot_key_pressed, 1, &pressed, NULL,
+                                                         &hull_hot_key_handler);
+        if (status != noErr) return status;
+    }
+    EventHotKeyID identifier = {'Hull', 1};
+    return RegisterEventHotKey(key_code, modifiers, identifier, GetApplicationEventTarget(), 0,
+                               &hull_hot_key);
 }

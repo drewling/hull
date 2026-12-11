@@ -146,3 +146,34 @@ fn parsed_aliases_are_conflicts_when_recording_and_listing_bindings() {
             .contains(&(ActionId::OpenCommandPalette, ActionId::OpenSettings))
     );
 }
+
+#[test]
+fn four_modifiers_show_as_the_hyper_symbol_and_other_chords_are_unchanged() {
+    assert_eq!(format_chord("secondary-ctrl-alt-shift-h").as_deref(), Some("✦H"));
+    assert_eq!(format_chord("shift-ctrl-alt-secondary-k").as_deref(), Some("✦K"));
+    assert_eq!(format_chord("secondary-shift-k").as_deref(), Some("⇧⌘K"));
+    assert_eq!(format_chord("ctrl-alt-shift-h").as_deref(), Some("⌃⌥⇧H"));
+}
+
+#[test]
+fn screen_readers_get_every_modifier_name_for_hyper() {
+    let stroke = parse_chord("secondary-ctrl-alt-shift-h").unwrap();
+    assert_eq!(spoken_chord(&stroke), "Control Option Shift Command H");
+}
+
+#[test]
+fn the_global_quick_entry_shortcut_conflicts_with_a_saved_in_app_chord_on_actual_keys() {
+    let directory = tempfile::tempdir().expect("temporary keymap directory");
+    let mut state = KeymapState::with_path(directory.path().join("keymap.json"));
+    assert_eq!(
+        state.chord(ActionId::QuickEntry),
+        Some("secondary-ctrl-alt-shift-h")
+    );
+    assert_eq!(
+        state.set(
+            ActionId::OpenSettings,
+            Some("shift-ctrl-alt-cmd-h".to_owned())
+        ),
+        Err("Quick Entry from any app".to_owned())
+    );
+}

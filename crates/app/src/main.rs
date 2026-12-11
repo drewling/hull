@@ -242,6 +242,7 @@ fn main() {
             ));
             #[cfg(target_os = "macos")]
             keep_awake::start(cx);
+            quick_entry::sync_hotkey(cx);
             cx.set_global(appearance_overrides);
             #[cfg(feature = "offscreen-capture")]
             if let Some(capture) = &offscreen {

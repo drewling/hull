@@ -10,6 +10,8 @@ pub(crate) struct VoicePreferences {
     pub appearance: Option<gpui::WindowAppearance>,
     /// Hold a plugged-in Mac awake while seats work. Off until the user opts in.
     pub keep_awake: bool,
+    /// The global shortcut that opens Quick Entry from any app. On until the user turns it off.
+    pub quick_entry_shortcut: bool,
     path: PathBuf,
 }
 
@@ -27,8 +29,21 @@ impl VoicePreferences {
                 .ok()
                 .and_then(|preferences| preferences.get("keep_awake")?.as_bool())
                 .unwrap_or(false),
+            quick_entry_shortcut: read_preferences(&path)
+                .ok()
+                .and_then(|preferences| preferences.get("quick_entry_shortcut")?.as_bool())
+                .unwrap_or(true),
             path,
         }
+    }
+
+    pub(crate) fn set_quick_entry_shortcut(&mut self, enabled: bool) -> Result<(), String> {
+        update_preferences(&self.path, |preferences| {
+            preferences.insert("quick_entry_shortcut".to_owned(), enabled.into());
+            Ok(())
+        })?;
+        self.quick_entry_shortcut = enabled;
+        Ok(())
     }
 
     pub(crate) fn set_keep_awake(&mut self, enabled: bool) -> Result<(), String> {
@@ -338,6 +353,17 @@ mod tests {
         }
         let saved: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
         assert_eq!(saved["unrelated"], "keep");
+    }
+
+    #[test]
+    fn the_quick_entry_shortcut_is_on_until_turned_off_and_reopens_as_saved() {
+        let root = tempfile::tempdir().unwrap();
+        let mut preferences = VoicePreferences::load(Some(root.path()));
+        assert!(preferences.quick_entry_shortcut);
+        preferences.set_quick_entry_shortcut(false).unwrap();
+        assert!(!VoicePreferences::load(Some(root.path())).quick_entry_shortcut);
+        preferences.set_quick_entry_shortcut(true).unwrap();
+        assert!(VoicePreferences::load(Some(root.path())).quick_entry_shortcut);
     }
 
     #[test]
