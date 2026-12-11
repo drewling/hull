@@ -5,7 +5,6 @@ use crate::components::{
 };
 use crate::hull_row::HullRow;
 use crate::theme::ActiveHullTheme as _;
-use gpui_component::ElementExt as _;
 use gpui_kit::TestSupportExt as _;
 
 pub(super) struct ProjectHomeViewInput<'a> {
@@ -268,7 +267,7 @@ pub(super) fn project_scope_view(
                                 .flex_col()
                                 .children(items.iter().enumerate().map(|(index, item)| {
                                 super::project_active_work_rendering::project_home_active_work_row(
-                                    index, item, model, cx,
+                                    index, item, model, shell, cx,
                                 )
                             }));
                         content = content.child(project_home_section(
@@ -738,79 +737,35 @@ fn project_home_sections(
         .flex_col()
         .w_full()
         .gap(px(PROJECT_HOME_SECTION_GAP));
-    if !model.shows_unavailable_folder_recovery() {
+    let missions = if model.shows_unavailable_folder_recovery() {
+        None
+    } else {
         sections = sections
-            .children(super::project_active_work_rendering::project_home_missions(
-                model,
-                shell,
-                input.scroll,
-                input.row_focus,
-                window,
-                cx,
-            ))
+            .children(
+                super::project_active_work_rendering::project_home_needs_you(
+                    model,
+                    shell,
+                    input.scroll,
+                    input.row_focus,
+                    window,
+                    cx,
+                ),
+            )
             .children(
                 super::project_active_work_rendering::project_home_active_work(model, shell, cx),
             );
-    }
-    if let Some(count) = model
-        .exact_visible_needs_you_count()
-        .filter(|count| *count > 0)
-        && let Some(focus) = input.row_focus.get(&ProjectHomeRow::Inbox).cloned()
-    {
-        let project = model.project;
-        let selection = model.selection;
-        let weak = shell.clone();
-        let label = format!("{count} waiting in Inbox");
-        let was_focused = window
-            .use_keyed_state("project-home-inbox-reveal", cx, |_, _| {
-                std::rc::Rc::<std::cell::Cell<bool>>::default()
-            })
-            .read(cx)
-            .clone();
-        sections = sections.child(
-            div()
-                .w_full()
-                .debug_selector(|| "project-home-inbox".to_owned())
-                .on_prepaint(crate::components::reveal_focused(
-                    input.scroll.clone(),
-                    focus.clone(),
-                    was_focused,
-                ))
-                .child(
-                    HullRow::new(format!("project-home-inbox-{project}"))
-                        .track_focus(&focus)
-                        .accessibility_label(label.clone())
-                        .w_full()
-                        .h(px(crate::theme::CONTROL_HEIGHT))
-                        .items_center()
-                        .px(px(spacing::MD))
-                        .child(
-                            h_flex()
-                                .w_full()
-                                .items_center()
-                                .justify_between()
-                                .child(label)
-                                .child(Icon::new(IconName::ChevronRight).size(px(ICON_SIZE))),
-                        )
-                        .on_click(move |_, window, cx| {
-                            // The view or window may already be closed.
-                            weak.update(cx, |shell, cx| {
-                                if shell.destination == AppDestination::ProjectHome
-                                    && shell
-                                        .project_home
-                                        .as_ref()
-                                        .is_some_and(|home| home.selection == selection)
-                                {
-                                    shell.enter_project_inbox(project, window, cx);
-                                }
-                            })
-                            .ok();
-                        }),
-                ),
-        );
-    }
-
-    sections.children(input.completed_results.cloned())
+        super::project_active_work_rendering::project_home_missions(
+            model,
+            shell,
+            input.scroll,
+            input.row_focus,
+            window,
+            cx,
+        )
+    };
+    sections
+        .children(input.completed_results.cloned())
+        .children(missions)
 }
 
 pub(super) fn project_home_section(

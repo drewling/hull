@@ -7,6 +7,7 @@ pub(crate) use attachment::{
 mod command_suggestions;
 mod effort;
 pub(crate) mod file_preview;
+mod glide;
 mod terminal;
 pub(crate) use command_suggestions::command_footer_bindings;
 pub(crate) use terminal::{TerminalExited, TerminalSession, terminal_bindings};
@@ -167,6 +168,12 @@ pub(crate) struct SeatView {
     command_footer_focus: FocusHandle,
     command_footer_was_focused: std::rc::Rc<std::cell::Cell<bool>>,
     welcome_scroll: gpui::ScrollHandle,
+    /// Where the composer sat on the welcome screen, so the first send can glide it down.
+    welcome_composer_top: std::rc::Rc<std::cell::Cell<Option<gpui::Pixels>>>,
+    was_welcome: bool,
+    /// The running glide: which one it is (a new one replays) and where it starts.
+    composer_glide: Option<(usize, gpui::Pixels)>,
+    glides: usize,
     welcome_example_focus: [(FocusHandle, std::rc::Rc<std::cell::Cell<bool>>); 3],
     transcript: Entity<crate::transcript::TranscriptView>,
     /// The project's seat chats, shown in place of this seat's transcript while tiled.
@@ -647,6 +654,10 @@ impl SeatView {
             command_footer_focus: cx.focus_handle(),
             command_footer_was_focused: Default::default(),
             welcome_scroll: gpui::ScrollHandle::new(),
+            welcome_composer_top: std::rc::Rc::default(),
+            was_welcome: false,
+            composer_glide: None,
+            glides: 0,
             welcome_example_focus: std::array::from_fn(|_| {
                 (cx.focus_handle(), std::rc::Rc::default())
             }),
@@ -1032,6 +1043,8 @@ impl SeatView {
             return;
         }
         self.active = active;
+        // A welcome left behind while hidden is not a first send.
+        self.was_welcome &= active;
         self.transcript
             .update(cx, |transcript, cx| transcript.set_active(active, cx));
         self.file_preview

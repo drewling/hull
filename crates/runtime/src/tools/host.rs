@@ -1,7 +1,10 @@
-//! Cross-project listing, messaging and Away-decision tools.
+//! Cross-project listing, project adding, messaging and Away-decision tools.
 
 use super::{invalid_tool_arguments, schema, tool_error};
-use crate::{NativeSearchContext, PreToolUseSpec, Runtime, RuntimeError, ToolExecutionContext};
+use crate::{
+    NativeSearchContext, PreToolUseSpec, ProjectFolderAdded, ProjectFolderImportError, Runtime,
+    RuntimeError, ToolExecutionContext,
+};
 use hull_core::{ProjectId, RunId, SeatId, ToolCall, ToolOutcome, ToolSchema};
 use serde::Serialize;
 use tokio_util::sync::CancellationToken;
@@ -28,6 +31,18 @@ pub(crate) fn tool_schemas() -> Vec<ToolSchema> {
                 "type": "object",
                 "description": "List the user's projects with their IDs, names, folders and lead seat names and IDs.",
                 "properties": {},
+                "additionalProperties": false
+            }),
+        ),
+        schema(
+            "add_project",
+            serde_json::json!({
+                "type": "object",
+                "description": "Add a folder as a Hull project and return the project with its lead seat. Imports the folder's Hull team definition when it has one. Adding a folder that is already a project returns that project. Does not switch the user's chat.",
+                "properties": {
+                    "path": {"type": "string", "minLength": 1, "description": "Absolute path of the folder."}
+                },
+                "required": ["path"],
                 "additionalProperties": false
             }),
         ),
@@ -174,6 +189,7 @@ async fn execute(
     match call.name() {
         "code_mode" => super::code_mode::execute(context, call, cancellation, native_search).await,
         "list_projects" => list_projects(runtime, (context.run.run, context.run.owner)).await,
+        "add_project" => add_project(runtime, call).await,
         "search_chat_history" => {
             super::chat_history::search(runtime, context.run.project(), call).await
         }
@@ -320,6 +336,66 @@ async fn list_projects(runtime: &Runtime, caller: (RunId, SeatId)) -> ToolOutcom
             Err(_) => tool_error("list_failed", "The project list could not be encoded."),
         },
         Err(_) => tool_error("list_failed", "The project list could not be read."),
+    }
+}
+
+/// Adds the folder the call names as a project, as Open folder does. The path comes from the
+/// model, so it must be absolute and free of control and bidirectional characters.
+async fn add_project(runtime: &Runtime, call: &ToolCall) -> ToolOutcome {
+    let Some(root) = call
+        .arguments()
+        .get("path")
+        .and_then(serde_json::Value::as_str)
+        .filter(|path| {
+            !path.chars().any(|c| c.is_control() || matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+        })
+        .map(std::path::PathBuf::from)
+        .filter(|root| root.is_absolute())
+    else {
+        return tool_error(
+            "invalid_path",
+            "Give the absolute path of a folder, without control characters.",
+        );
+    };
+    let (project, created) = match runtime.add_folder_as_project(root).await {
+        Ok(ProjectFolderAdded::Imported(import)) => (import.project, import.created),
+        Ok(ProjectFolderAdded::Created { project, .. }) => (project, true),
+        Ok(ProjectFolderAdded::AlreadyExists(project)) => (project, false),
+        Err(error) if error.is_conflict() => {
+            return tool_error(
+                "project_conflict",
+                "The folder's project definition conflicts with an existing project.",
+            );
+        }
+        Err(ProjectFolderImportError::Definition(_)) => {
+            return tool_error(
+                "invalid_project_definition",
+                "The folder has an invalid project definition.",
+            );
+        }
+        Err(ProjectFolderImportError::Runtime(_)) => {
+            return tool_error(
+                "add_project_failed",
+                "The folder could not be added as a project.",
+            );
+        }
+    };
+    let entry = match runtime.project_entries(None).await {
+        Ok(entries) => entries.into_iter().find(|entry| entry.id == project),
+        Err(_) => None,
+    };
+    let Some(entry) = entry else {
+        return tool_error(
+            "project_unavailable",
+            "The folder's project is archived or could not be read.",
+        );
+    };
+    match serde_json::to_value(entry) {
+        Ok(serde_json::Value::Object(mut fields)) => {
+            fields.insert("created".into(), created.into());
+            crate::tools::tool_success(serde_json::Value::Object(fields).to_string())
+        }
+        _ => tool_error("add_project_failed", "The project could not be encoded."),
     }
 }
 

@@ -189,6 +189,11 @@ const TOOL_GROUPS: [(&str, &[ToolEntry]); 5] = [
                 "See your projects and their leads.",
             ),
             (
+                "add_project",
+                "Add project",
+                "Add a folder as a project with its lead.",
+            ),
+            (
                 "project.list_seats",
                 "List seats",
                 "See the seats in a project.",

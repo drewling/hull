@@ -1,17 +1,16 @@
 use super::RuntimeHostData;
-use hull_runtime::{ProjectFolderImport, ProjectFolderImportError};
+use hull_runtime::{ProjectFolderAdded, ProjectFolderImportError};
 use std::path::PathBuf;
 
 pub(crate) enum PortableProjectFolderOutcome {
-    NotDefined,
-    Imported(ProjectFolderImport),
+    Added(ProjectFolderAdded),
     InvalidDefinition,
     Conflict,
     Unavailable,
 }
 
 impl RuntimeHostData {
-    pub(crate) async fn import_project_folder(
+    pub(crate) async fn add_folder_as_project(
         &self,
         root: PathBuf,
     ) -> PortableProjectFolderOutcome {
@@ -20,9 +19,8 @@ impl RuntimeHostData {
         let runtime = self.runtime.clone();
         self.tracker
             .wait_and_drain(&self.executor, async move {
-                match runtime.import_project_folder(root).await {
-                    Ok(Some(import)) => PortableProjectFolderOutcome::Imported(import),
-                    Ok(None) => PortableProjectFolderOutcome::NotDefined,
+                match runtime.add_folder_as_project(root).await {
+                    Ok(added) => PortableProjectFolderOutcome::Added(added),
                     Err(error) => map_import_error(&error),
                 }
             })

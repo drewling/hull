@@ -40,12 +40,12 @@ pub(in crate::shell) fn render_outcome_status(
             div()
                 .id(format!("completed-result-evidence-heading-{}", item.task))
                 .role(Role::Heading)
-                .aria_label("Evidence")
+                .aria_label("Files")
                 .mt(px(spacing::MD - spacing::XXXS))
                 .text_size(px(BODY_SIZE))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme.text)
-                .child("Evidence"),
+                .child("Files"),
         );
     }
     for (index, artifact) in detail.evidence.iter().enumerate() {

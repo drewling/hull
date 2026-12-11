@@ -7,6 +7,8 @@ use std::time::Duration;
 use gpui::{
     App, AppContext as _, AsyncApp, Context, Entity, EventEmitter, Global, Task, WeakEntity,
 };
+#[cfg(all(windows, feature = "offscreen-capture"))]
+use hull_runtime::update::VersionNotes;
 use hull_runtime::{
     ShutdownMode,
     update::{self, AvailableUpdate, DownloadProgress},
@@ -345,17 +347,20 @@ impl Updater {
             return self;
         };
         let mut release = update::windows_update_fixture();
-        release.notes = concat!(
-            "- Faster project switching\n",
-            "- Fixes seat restore after a restart\n",
-            "- Open Reviewer from a handoff message\n",
-            "- Test MCP servers from Settings\n",
-            "- Edit instructions for every seat\n",
-            "- Clearer errors when a provider is offline\n",
-            "- Updates check once a day\n",
-            "- Fixes a crash when a folder is removed",
-        )
-        .into();
+        release.notes = vec![VersionNotes {
+            version: release.version.clone(),
+            notes: concat!(
+                "- Faster project switching\n",
+                "- Fixes seat restore after a restart\n",
+                "- Open Reviewer from a handoff message\n",
+                "- Test MCP servers from Settings\n",
+                "- Edit instructions for every seat\n",
+                "- Clearer errors when a provider is offline\n",
+                "- Updates check once a day\n",
+                "- Fixes a crash when a folder is removed",
+            )
+            .into(),
+        }];
         release.resets_data = true;
         self.current = Some("v0.1.0-alpha.5");
         self.phase = phase;

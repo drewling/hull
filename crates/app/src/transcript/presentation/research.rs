@@ -189,6 +189,7 @@ fn research_search_attempt_details(attempts: &[serde_json::Value]) -> Vec<String
                 }
                 "no_key" => format!("{provider} was skipped because no key is saved."),
                 "provider_unavailable" => format!("{provider} is unavailable."),
+                "request_rejected" => format!("{provider} rejected the search request."),
                 "rate_limited" => format!("{provider} temporarily rate limited the search."),
                 "rate_limited_cooldown" => {
                     format!("{provider} was skipped after a recent rate limit.")

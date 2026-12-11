@@ -2,6 +2,26 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-alpha.21 (2026-12-11)
+
+### New
+
+- Project Home shows what needs you first, then what is underway and what was delivered. Open a question to answer it in the Inbox, or a queued task to see its seat's conversation.
+- Select text in any app and press the Quick Entry shortcut: Quick Entry opens with that text quoted. It never touches your clipboard.
+- Ask Hull chat or any seat to add a folder as a project. Adding a folder you already have opens the existing project.
+- Check for updates in About now lists the notes for every release the update installs, newest first, and warns about the data reset if any of them has one.
+- Clear a Briefing from the × on its sidebar row. It stays cleared after you relaunch, and the next Away session gets its own.
+
+### Improved
+
+- The Briefing row eases into the sidebar, and the composer in a new Hull chat glides down when you send your first message. Both follow Reduce Motion.
+- Tiled chats share the window width equally, never narrower than 360 px, and scroll sideways when the window is narrower. Clicking a tile no longer shifts the grid.
+
+### Fixed
+
+- The Quick Entry shortcut you record in Settings is the one Hull registers, on any keyboard layout. If macOS refuses a new shortcut, the old one stays and Settings says so.
+- Web search with Claude models that reject a forced search now works. When no search can run, Hull names each provider and why it failed.
+
 ## v0.1.0-alpha.20 (2026-12-11)
 
 ### New

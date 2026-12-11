@@ -260,3 +260,25 @@ fn queued_work_is_waiting_not_idle_and_unknown_pages_do_not_claim_idle() {
     }
     assert_eq!(home.seat_status(&seat), ProjectSeatStatus::Idle);
 }
+
+#[test]
+fn waiting_questions_come_first_and_extra_ones_are_left_to_the_inbox() {
+    let project = ProjectId::new();
+    let selection = ProjectSelection::new(project, hull_core::CommandId::new());
+    let mut home = ProjectHomeModel::new(selection, "Project");
+    let questions: Vec<_> = (0..PROJECT_HOME_QUESTION_LIMIT + 2)
+        .map(|_| crate::decisions::test_support::fixture().0)
+        .collect();
+    let listed: Vec<_> = questions[..PROJECT_HOME_QUESTION_LIMIT]
+        .iter()
+        .map(|question| ProjectHomeRow::Question(question.request.id))
+        .collect();
+    home.apply_needs_you(Ok(questions[..1].to_vec()));
+    assert_eq!(home.selectable_rows(), listed[..1]);
+
+    home.apply_needs_you(Ok(questions));
+    let mut expected = listed;
+    expected.push(ProjectHomeRow::Inbox);
+    assert_eq!(home.selectable_rows(), expected);
+    assert_eq!(home.exact_visible_needs_you_count(), Some(7));
+}
