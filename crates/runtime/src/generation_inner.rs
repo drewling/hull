@@ -87,7 +87,7 @@ impl Runtime {
                     Ok(prepared) => prepared,
                     Err(error) => {
                         pre_dispatch_error.get_or_insert(error);
-                        (Vec::new(), Vec::new())
+                        (std::sync::Arc::default(), Vec::new())
                     }
                 };
             let context::RouteContext {
@@ -147,6 +147,9 @@ impl Runtime {
                 );
                 // Later tool rows belong after this turn's input, not before it as prior history.
                 let mut current_transcript_ids = raw_projected_transcript.iter().map(hull_core::Message::id).collect();
+                // `compaction_history` and `conversation` carry the history from here; each of these
+                // is another full copy of it that every concurrent seat would otherwise keep.
+                drop((transcript_history, raw_projected_transcript, projected_transcript, prior_chat_history));
                 let mut todo_nudge = None;
                 // A `/skill` word loads that skill once, as a tool call of its own, before the
                 // model's first call. The user's message stays exactly as typed.
@@ -205,7 +208,7 @@ impl Runtime {
                         }
                     }
                     let call_tools = if call_kind == turn_loop::CallKind::Landing {
-                        Vec::new()
+                        std::sync::Arc::default()
                     } else {
                         tool_schemas.clone()
                     };
@@ -239,7 +242,7 @@ impl Runtime {
                         &current_transcript_ids,
                         todo_nudge.as_ref().map(|(nudge, anchor)| (nudge, *anchor)),
                     );
-                    conversation.clone_from(&full_projection);
+                    conversation = full_projection;
                     images = self.load_image_attachments(&conversation, &[]).await?;
                     let has_existing_summary = prompt_history
                         .iter()
@@ -281,7 +284,7 @@ impl Runtime {
                                     },
                                     protected_context: protected_context.clone(),
                                     history: compaction_history.clone(),
-                                    prompt_history: prompt_history.clone(),
+                                    prompt_history: prompt_history.to_vec(),
                                     recent_token_target: compaction_limits.recent_target,
                                 },
                                 cancellation.clone(),

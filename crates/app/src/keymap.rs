@@ -22,7 +22,10 @@ gpui::actions!(
         SwitchProject,
         NewWork,
         StopTeam,
-        ToggleTeamChats
+        ToggleTeamChats,
+        ZoomIn,
+        ZoomOut,
+        ResetZoom
     ]
 );
 
@@ -32,6 +35,9 @@ pub(crate) enum ActionId {
     ToggleSidebar,
     OpenSettings,
     OpenProjectFolder,
+    ZoomIn,
+    ZoomOut,
+    ResetZoom,
     QuickEntry,
     SwitchProject,
     NewWork,
@@ -58,6 +64,9 @@ impl ActionId {
             Self::ToggleSidebar => "toggle_sidebar",
             Self::OpenSettings => "open_settings",
             Self::OpenProjectFolder => "open_project_folder",
+            Self::ZoomIn => "zoom_in",
+            Self::ZoomOut => "zoom_out",
+            Self::ResetZoom => "reset_zoom",
             Self::QuickEntry => "quick_entry",
             Self::SwitchProject => "switch_project",
             Self::NewWork => "new_work",
@@ -118,6 +127,27 @@ pub(crate) const ACTION_BINDINGS: &[ActionBinding] = &[
         label: "Open project folder",
         section: "General",
         chord: "secondary-o",
+        context: "Anywhere",
+    },
+    ActionBinding {
+        id: ActionId::ZoomIn,
+        label: "Zoom in",
+        section: "General",
+        chord: "secondary-+",
+        context: "Anywhere",
+    },
+    ActionBinding {
+        id: ActionId::ZoomOut,
+        label: "Zoom out",
+        section: "General",
+        chord: "secondary--",
+        context: "Anywhere",
+    },
+    ActionBinding {
+        id: ActionId::ResetZoom,
+        label: "Actual size",
+        section: "General",
+        chord: "secondary-0",
         context: "Anywhere",
     },
     ActionBinding {

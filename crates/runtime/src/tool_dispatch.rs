@@ -405,7 +405,29 @@ impl Runtime {
         } else {
             context.project()
         };
-        let Some(registration) = self.scope_tool(scope, call.name())? else {
+        // Project-seat lookup falls through to host MCP tools. Take the reaper gate for every
+        // lookup so a host registration cannot retire between selection and its call starting.
+        let mut registration = {
+            let _permit = self
+                .inner
+                .host_mcp_mutation_gate
+                .acquire()
+                .await
+                .map_err(|_| RuntimeError::ShuttingDown)?;
+            let registration = self.scope_tool(scope, call.name())?;
+            if matches!(
+                registration.as_ref().map(|tool| &tool.backend),
+                Some(ToolBackend::Mcp { project: None, .. })
+            ) {
+                self.touch_host_mcp();
+            }
+            registration
+        };
+        // An idle host server was stopped; a run that prepared its tools earlier starts it again.
+        if registration.is_none() && self.start_host_mcp().await.is_ok() {
+            registration = self.scope_tool(scope, call.name())?;
+        }
+        let Some(mut registration) = registration else {
             return self.unavailable_tool(scope, call);
         };
         if matches!(registration.backend, ToolBackend::ProjectRequired) {
@@ -471,6 +493,62 @@ impl Runtime {
             match hook_result {
                 Ok(transformed) => call = transformed,
                 Err(outcome) => return finish_tool_call(call, outcome),
+            }
+        }
+        if matches!(
+            &registration.backend,
+            ToolBackend::Mcp { project: None, .. }
+        ) {
+            let (approved_session, approved_catalog, approved_schema) = match &registration.backend
+            {
+                ToolBackend::Mcp {
+                    project: None,
+                    session,
+                    catalog_revision,
+                } => (
+                    session.key().clone(),
+                    catalog_revision.clone(),
+                    registration.schema().schema_hash.clone(),
+                ),
+                _ => return self.unavailable_tool(scope, call),
+            };
+            let latest = {
+                let _permit = self
+                    .inner
+                    .host_mcp_mutation_gate
+                    .acquire()
+                    .await
+                    .map_err(|_| RuntimeError::ShuttingDown)?;
+                let latest = self.scope_tool(scope, call.name())?;
+                if matches!(
+                    latest.as_ref().map(|tool| &tool.backend),
+                    Some(ToolBackend::Mcp { project: None, .. })
+                ) {
+                    self.touch_host_mcp();
+                }
+                latest
+            };
+            registration = if let Some(latest) = latest {
+                latest
+            } else {
+                self.start_host_mcp().await?;
+                self.scope_tool(scope, call.name())?
+                    .ok_or(RuntimeError::UnknownTool)?
+            };
+            if !matches!(
+                &registration.backend,
+                ToolBackend::Mcp { project: None, session, catalog_revision }
+                    if session.key() == &approved_session
+                        && catalog_revision == &approved_catalog
+                        && registration.schema().schema_hash == approved_schema
+            ) {
+                return finish_tool_call(
+                    call,
+                    crate::tools::tool_error(
+                        "tool_changed",
+                        "The tool changed while its approval was being checked; no tool was run.",
+                    ),
+                );
             }
         }
         if let ToolBackend::Mcp {

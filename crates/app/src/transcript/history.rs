@@ -749,6 +749,8 @@ impl TranscriptView {
         {
             return;
         }
+        let refreshing = matches!(loaded.page_load_state, TranscriptPageLoadState::NotLoaded)
+            && loaded.reloads_last_page(cursor.and_then(TranscriptCursor::after_sequence));
         loaded.page_load_state = loaded.page_load_state.begin_loading();
         let target = self.target;
         let data = self.data.clone();
@@ -756,7 +758,31 @@ impl TranscriptView {
         self.failed_page = None;
         self.sync_error_toast(cx);
         self.load_task = Some(cx.spawn(async move |this, cx| {
-            let result = data.load_transcript_page(target, run, cursor).await;
+            let result = async {
+                let cursor = if let Some(cursor) = cursor.filter(|_| refreshing) {
+                    let first = data.load_transcript_page(target, run, None).await?;
+                    let high_water = first
+                        .high_water_sequence
+                        .unwrap_or(cursor.high_water_sequence());
+                    let updated = TranscriptCursor::new(
+                        cursor.project(),
+                        cursor.run(),
+                        cursor.after_sequence(),
+                        high_water,
+                    );
+                    Some(if let Some(fragment) = cursor.fragment() {
+                        updated.with_fragment(fragment)
+                    } else {
+                        updated
+                    })
+                } else {
+                    cursor
+                };
+                data.load_transcript_page(target, run, cursor)
+                    .await
+                    .map(|page| (cursor, page))
+            }
+            .await;
             // The view or window may already be closed.
             this.update(cx, |this, cx| {
                 if this.target != target {
@@ -764,8 +790,10 @@ impl TranscriptView {
                 }
                 this.load_task = None;
                 match result {
-                    Ok(page) => {
-                        if let Err(error) = this.accept_content_page(run, cursor, page, cx) {
+                    Ok((requested_cursor, page)) => {
+                        if let Err(error) =
+                            this.accept_content_page(run, requested_cursor, page, cx)
+                        {
                             this.fail_page_load(run, cursor, error);
                         }
                         if this.is_loading_older_run(run) {
@@ -841,11 +869,8 @@ impl TranscriptView {
             .iter_mut()
             .find(|loaded| loaded.metadata.run == run)
         {
-            loaded.next_cursor = None;
             loaded.fragment_cursor = None;
             loaded.fragment_assembly = None;
-            loaded.pages.clear();
-            loaded.resident = 0..0;
             loaded.page_load_state = TranscriptPageLoadState::NotLoaded;
         } else if let Some(metadata) = self
             .run_descriptors
@@ -864,7 +889,14 @@ impl TranscriptView {
             // No saved copy will load for this run, so nothing replaces the live reply.
             self.drop_armed_provisional();
         }
-        self.load_run_page(run, None, cx);
+        // New saved messages land in the last page in memory, so only that page loads again.
+        let last_page = self
+            .loaded_runs
+            .iter()
+            .find(|loaded| loaded.metadata.run == run)
+            .and_then(LoadedTranscriptRun::last_page_start)
+            .flatten();
+        self.load_run_page(run, last_page, cx);
     }
 
     fn drop_armed_provisional(&mut self) {
@@ -936,7 +968,7 @@ impl TranscriptView {
         &mut self,
         requested_run: RunId,
         page: TranscriptPage,
-        replace: bool,
+        after: Option<u64>,
         cx: &mut Context<Self>,
     ) -> bool {
         if page.project != self.target.project || page.run != requested_run {
@@ -952,7 +984,11 @@ impl TranscriptView {
         };
         let next_cursor = page.next_cursor;
         let earlier = loaded.is_earlier_page(next_cursor);
-        let replace = replace && !earlier;
+        // A page that starts where the last page in memory starts is that page again, saved with more.
+        let reload = loaded.reloads_last_page(after);
+        let reloaded_rows = reload
+            .then(|| self.page_rows(loaded, loaded.resident.end - 1))
+            .flatten();
         let blocks: Vec<_> = page
             .blocks
             .into_iter()
@@ -974,15 +1010,8 @@ impl TranscriptView {
             .rows
             .iter()
             .position(|row| row.run == run && matches!(row.kind, TranscriptRowKind::Block(_)));
-        let range = if replace {
-            let end = self
-                .rows
-                .iter()
-                .rposition(|row| row.run == run && matches!(row.kind, TranscriptRowKind::Block(_)));
-            match (first_block, end) {
-                (Some(start), Some(end)) => start..end + 1,
-                _ => self.row_end_for_run(run)..self.row_end_for_run(run),
-            }
+        let range = if let Some(rows) = reloaded_rows {
+            rows
         } else if earlier {
             let start = first_block.unwrap_or_else(|| self.row_end_for_run(run));
             start..start
@@ -998,7 +1027,11 @@ impl TranscriptView {
         {
             if earlier {
                 loaded.resident.start -= 1;
-            } else if replace {
+            } else if reload {
+                if loaded.resident.end == loaded.pages.len() {
+                    loaded.next_cursor = next_cursor;
+                }
+            } else if loaded.pages.is_empty() {
                 loaded.pages = vec![None];
                 loaded.resident = 0..1;
                 loaded.next_cursor = next_cursor;

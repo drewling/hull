@@ -11,7 +11,7 @@ use crate::away::footer::{AwayBriefingState, AwayFooterState, AwayFooterStatus};
 use crate::decisions::InboxCountState;
 use crate::theme::{ActiveHullTheme as _, CONTROL_HEIGHT_SM, META_SIZE, spacing};
 use gpui_component::ActiveTheme as _;
-use gpui_kit::base::motion::Transition;
+use gpui_kit::base::motion::{ReducedMotion, Transition};
 
 /// Slot heights of each entry in the rail and when expanded; see `NavItem`.
 const CHAT_SLOTS: (f32, f32) = (32.0, 28.0);
@@ -219,8 +219,8 @@ pub(super) fn away_row(
 
 /// The reopen-briefing entry under the Away row. It eases in and out of the footer: the row grows
 /// from nothing while sliding up a few points and fading, so the Away line moves up and Settings
-/// stays put, and a toggle mid-way turns the motion around from where it is. Reduce Motion shows or
-/// hides it at once.
+/// stays put, and a toggle mid-way turns the motion around from where it is. Reduce Motion drops the
+/// movement: the row keeps its height and only fades.
 pub(super) fn briefing_row(
     state: AwayBriefingState,
     morph: Morph,
@@ -231,7 +231,10 @@ pub(super) fn briefing_row(
 ) -> Option<Div> {
     let shown = state != AwayBriefingState::Hidden;
     let tokens = cx.theme().motion_tokens().clone();
-    let transition = if shown {
+    let reduced = cx.reduce_motion();
+    let transition = if reduced {
+        Transition::new(tokens.duration_fast).reduced_motion(ReducedMotion::Continue)
+    } else if shown {
         let (duration, easing) = crate::interaction_motion::smooth();
         Transition::new(duration).ease(move |progress| easing(progress))
     } else {
@@ -247,7 +250,7 @@ pub(super) fn briefing_row(
         cx,
     )
     .clamp(0., 1.);
-    if presence <= 0. {
+    if presence <= 0. && !shown {
         return None;
     }
     let (label, accessibility_label, tooltip) = crate::away::footer::briefing_copy();
@@ -283,7 +286,14 @@ pub(super) fn briefing_row(
                 spacing::XXS,
             );
     }
-    let travel = tokens.distance_medium.to_pixels(window.rem_size());
+    let (travel, grown) = if reduced {
+        (gpui::px(0.), 1.)
+    } else {
+        (
+            tokens.distance_medium.to_pixels(window.rem_size()),
+            presence,
+        )
+    };
     let height = nav::lerp(FOOTER_SLOTS.0, FOOTER_SLOTS.1, morph.progress);
     Some(
         div()
@@ -291,9 +301,9 @@ pub(super) fn briefing_row(
             .w_full()
             .flex_none()
             .overflow_hidden()
-            .h(px(height * presence))
+            .h(px(height * grown))
             // The footer's gap grows in with the row.
-            .mt(px(-spacing::XXS * (1. - presence)))
+            .mt(px(-spacing::XXS * (1. - grown)))
             .opacity(presence)
             .child(
                 div()

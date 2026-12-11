@@ -254,6 +254,7 @@ impl AppShell {
     ) -> bool {
         self.handle_project_home_shortcut(event, window, cx)
             || self.handle_open_project_folder_shortcut(event, window, cx)
+            || self.handle_zoom_shortcut(event, window, cx)
             || self.handle_inbox_shortcut(event, window, cx)
             || self.handle_away_shortcut(event, window, cx)
     }

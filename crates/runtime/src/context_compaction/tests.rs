@@ -81,8 +81,8 @@ fn covered_summary_replaces_only_a_prefix_with_a_known_boundary() {
     let covered_through = text_message("covered through");
     let summary = text_message("summary").with_covered_up_to(covered_through.id());
     let recent = text_message("recent");
-    let projected =
-        covered_summary_projection(&[first, covered_through, summary.clone(), recent.clone()]);
+    let history = [first, covered_through, summary.clone(), recent.clone()];
+    let projected = covered_summary_projection(&history);
     assert_eq!(
         projected.iter().map(Message::id).collect::<Vec<_>>(),
         vec![summary.id(), recent.id()]
@@ -105,7 +105,7 @@ async fn split_uses_provider_count_and_keeps_recent_history_under_target() {
                 adapter: Arc::new(CountingProvider { started: None }),
                 route,
                 messages: Vec::new(),
-                tools: Vec::new(),
+                tools: Arc::default(),
                 max_output_tokens: None,
                 effort: None,
                 images: Vec::new(),
@@ -136,7 +136,7 @@ async fn cancellation_interrupts_provider_preflight_promptly() {
             }),
             route: count_route(),
             messages: vec![text_message("history")],
-            tools: Vec::new(),
+            tools: Arc::default(),
             max_output_tokens: None,
             effort: None,
             images: Vec::new(),

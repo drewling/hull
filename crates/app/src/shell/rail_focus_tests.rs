@@ -561,7 +561,7 @@ async fn briefing_row_eases_in_and_out_and_reverses_from_where_it_is(
 }
 
 #[gpui::test]
-async fn briefing_row_appears_and_disappears_at_once_with_reduce_motion(
+async fn briefing_row_keeps_its_height_and_only_fades_with_reduce_motion(
     cx: &mut gpui::TestAppContext,
 ) {
     cx.update(|cx| {
@@ -573,7 +573,22 @@ async fn briefing_row_appears_and_disappears_at_once_with_reduce_motion(
     window.simulate_resize(size(px(1280.), px(800.)));
     prepare_sidebar(&shell, window, false, 0, None);
     show_briefing(&shell, window, AwayBriefingState::Available);
-    assert_eq!(briefing_height(window), Some(36.));
+    assert_eq!(
+        briefing_height(window),
+        Some(36.),
+        "it takes its height at once and fades in"
+    );
+    window
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(1));
     show_briefing(&shell, window, AwayBriefingState::Hidden);
+    assert_eq!(
+        briefing_height(window),
+        Some(36.),
+        "it fades out in place instead of shrinking"
+    );
+    window
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(1));
     assert_eq!(briefing_height(window), None);
 }

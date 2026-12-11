@@ -102,7 +102,8 @@ pub struct ProviderSearchResult {
 pub struct ProviderRequest {
     route: Route,
     messages: Vec<Message>,
-    tools: Vec<ToolSchema>,
+    /// Shared so a request, its token count and each retry do not copy every tool schema.
+    tools: Arc<[ToolSchema]>,
     max_output_tokens: Option<u32>,
     effort: Option<ProviderEffort>,
     images: Vec<(hull_core::ArtifactRef, Arc<[u8]>)>,
@@ -114,14 +115,14 @@ impl ProviderRequest {
     pub fn new(
         route: Route,
         mut messages: Vec<Message>,
-        tools: Vec<ToolSchema>,
+        tools: impl Into<Arc<[ToolSchema]>>,
         max_output_tokens: Option<u32>,
     ) -> Self {
         messages.retain(|message| message.role() != Role::HookNote);
         Self {
             route,
             messages,
-            tools,
+            tools: tools.into(),
             max_output_tokens,
             effort: None,
             images: Vec::new(),

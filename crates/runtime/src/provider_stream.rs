@@ -66,7 +66,7 @@ impl Runtime {
         route: Route,
         adapter: Arc<dyn Provider>,
         messages: Vec<hull_core::Message>,
-        tools: Vec<hull_core::ToolSchema>,
+        tools: Arc<[hull_core::ToolSchema]>,
         max_output_tokens: Option<u32>,
         effort: Option<ProviderEffort>,
         cancellation: CancellationToken,

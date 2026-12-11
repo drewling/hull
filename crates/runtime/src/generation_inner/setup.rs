@@ -62,7 +62,7 @@ pub(super) async fn prepare(
 pub(super) async fn prepare_tool_schemas(
     runtime: &Runtime,
     project: Option<ProjectId>,
-) -> Result<(Vec<ToolSchema>, Vec<String>), RuntimeError> {
+) -> Result<(std::sync::Arc<[ToolSchema]>, Vec<String>), RuntimeError> {
     let github_skill_install_enabled = match runtime.github_skill_agent_install_enabled().await {
         Ok(enabled) => enabled,
         Err(error) => {
@@ -109,7 +109,7 @@ pub(super) async fn prepare_tool_schemas(
         *code_mode = crate::tools::code_mode::schema(&code_only, &instructions);
     }
     Ok((
-        direct,
+        direct.into(),
         code_only.into_iter().map(|schema| schema.name).collect(),
     ))
 }

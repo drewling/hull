@@ -414,14 +414,18 @@ struct ProjectHostContext {
     hooks: hooks::HookConfigPaths,
 }
 
-#[derive(Default)]
 struct HostMcpContext {
     tools: HashMap<String, ToolRegistration>,
     sessions: Vec<Arc<McpSession>>,
+    /// Local host sessions that can be stopped after inactivity. HTTP sessions stay connected.
+    idle_sessions: Vec<Arc<McpSession>>,
     retired: Vec<Arc<McpSession>>,
     refresh_failed: bool,
     /// Local servers left unstarted at open; the first run that lists tools starts them.
     start_pending: bool,
+    /// When a run or call last needed the host servers; they stop after a few idle minutes.
+    last_used: tokio::time::Instant,
+    reaper_running: bool,
 }
 
 struct PreToolUseSpec<'a> {

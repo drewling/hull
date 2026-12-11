@@ -2,6 +2,23 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-alpha.29 (2026-12-11)
+
+### New
+
+- Zoom the interface with View > Zoom In, Zoom Out and Actual Size (⌘+, ⌘-, ⌘0). Hull remembers the level. The Hull menu also offers Install Command Line Tool.
+
+### Improved
+
+- Local MCP tool servers shut down after five idle minutes and start again when a seat next needs them.
+- Long team sessions use less memory and CPU.
+- The website has larger headlines, full-height linework and numbered details.
+- With Reduce Motion on, the Briefing row fades in place instead of appearing at once.
+
+### Fixed
+
+- Scrolling back through a long chat no longer jumps when a finished run refreshes.
+
 ## v0.1.0-alpha.28 (2026-12-11)
 
 ### New

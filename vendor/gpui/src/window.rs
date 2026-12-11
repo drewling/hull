@@ -1565,7 +1565,10 @@ pub struct Window {
     mouse_hit_test: HitTest,
     modifiers: Modifiers,
     capslock: Capslock,
+    /// Platform scale factor times `zoom`.
     scale_factor: f32,
+    /// Page zoom: logical pixels are drawn this many times larger, so the layout is `1 / zoom` of the window.
+    zoom: f32,
     pub(crate) bounds_observers: SingleSubscriberSet<AnyObserver>,
     appearance: WindowAppearance,
     pub(crate) appearance_observers: SingleSubscriberSet<AnyObserver>,
@@ -2583,7 +2586,10 @@ impl Window {
             let mut cx = cx.to_async();
             Box::new(move |event| {
                 handle
-                    .update(&mut cx, |_, window, cx| window.dispatch_event(event, cx))
+                    .update(&mut cx, |_, window, cx| {
+                        let event = event.zoomed_out(window.zoom);
+                        window.dispatch_event(event, cx)
+                    })
                     .with_context(|| {
                         format!("dispatching input for window {:?}", handle.window_id())
                     })
@@ -2620,7 +2626,7 @@ impl Window {
                 // updated, in which case the event stays with GPUI.
                 handle
                     .update(&mut cx, |_, window, _| {
-                        window.hit_test_native_view(position)
+                        window.hit_test_native_view(position * (1. / window.zoom))
                     })
                     .ok()
                     .flatten()
@@ -2770,6 +2776,7 @@ impl Window {
             modifiers,
             capslock,
             scale_factor,
+            zoom: 1.0,
             bounds_observers: SingleSubscriberSet::new(),
             appearance,
             appearance_observers: SingleSubscriberSet::new(),
@@ -2902,7 +2909,7 @@ impl Window {
             "viewport_size": self.viewport_size,
             "scale_factor": {
                 "cached": self.scale_factor,
-                "platform": platform_window.scale_factor(),
+                "platform": platform_window.scale_factor() * self.zoom,
             },
             "display_id": {
                 "cached": self.display_id.map(u64::from),
@@ -3453,22 +3460,46 @@ impl Window {
     /// the platform window, then notifies observers. Normally called automatically
     /// by the platform's resize callback, but exposed publicly for test infrastructure.
     pub fn bounds_changed(&mut self, cx: &mut App) {
-        let scale_factor = self.platform_window.scale_factor();
-        if self.scale_factor != scale_factor {
-            self.scale_factor = scale_factor;
-            if let Some(layout_engine) = self.layout_engine.as_mut() {
-                layout_engine.clear_layout_cache();
-            }
-        }
-        self.viewport_size = self.platform_window.content_size();
+        self.sync_platform_metrics();
         cx.sync_window_update_display(self);
-        self.mouse_position = self.platform_window.mouse_position();
+        self.mouse_position = self.platform_window.mouse_position() * (1. / self.zoom);
 
         self.refresh();
 
         self.bounds_observers
             .clone()
             .retain(|callback| callback(self, cx));
+    }
+
+    fn sync_platform_metrics(&mut self) {
+        let scale_factor = self.platform_window.scale_factor() * self.zoom;
+        if self.scale_factor != scale_factor {
+            self.scale_factor = scale_factor;
+            if let Some(layout_engine) = self.layout_engine.as_mut() {
+                layout_engine.clear_layout_cache();
+            }
+        }
+        let content_size = self.platform_window.content_size();
+        self.viewport_size = Size {
+            width: content_size.width * (1. / self.zoom),
+            height: content_size.height * (1. / self.zoom),
+        };
+    }
+
+    /// The page zoom, 1 unless [`Window::set_zoom`] changed it.
+    pub fn zoom(&self) -> f32 {
+        self.zoom
+    }
+
+    /// Draws everything `zoom` times larger, like zooming a web page: the layout gets `1 / zoom` of
+    /// the window, pointer positions are translated, and text and vectors are rasterized at the
+    /// larger size rather than stretched.
+    pub fn set_zoom(&mut self, zoom: f32) {
+        if self.zoom != zoom {
+            self.zoom = zoom;
+            self.sync_platform_metrics();
+            self.refresh();
+        }
     }
 
     fn display_changed(handle: AnyWindowHandle, cx: &mut App) {
@@ -7705,7 +7736,13 @@ impl Window {
         self.on_next_frame(|window, cx| {
             if let Some(mut input_handler) = window.platform_window.take_input_handler() {
                 if let Some(bounds) = input_handler.selected_bounds(window, cx) {
-                    window.platform_window.update_ime_position(bounds);
+                    window.platform_window.update_ime_position(Bounds {
+                        origin: bounds.origin * window.zoom,
+                        size: Size {
+                            width: bounds.size.width * window.zoom,
+                            height: bounds.size.height * window.zoom,
+                        },
+                    });
                 }
                 window.platform_window.set_input_handler(input_handler);
             }

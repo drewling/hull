@@ -4,7 +4,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct VoicePreferences {
     pub hold_to_talk: bool,
     pub appearance: Option<gpui::WindowAppearance>,
@@ -17,6 +17,8 @@ pub(crate) struct VoicePreferences {
     pub hull_mcp_server: bool,
     /// The Away interval whose briefing the user cleared; the next interval shows its own.
     pub dismissed_away_briefing: Option<String>,
+    /// The page zoom of the main window, 1 for normal size.
+    pub ui_zoom: f32,
     path: PathBuf,
 }
 
@@ -51,6 +53,10 @@ impl VoicePreferences {
                 .get("dismissed_away_briefing")
                 .and_then(|value| value.as_str())
                 .map(str::to_owned),
+            ui_zoom: preferences
+                .get("ui_zoom")
+                .and_then(serde_json::Value::as_f64)
+                .map_or(1., |zoom| zoom as f32),
             path,
         }
     }
@@ -62,6 +68,15 @@ impl VoicePreferences {
             preferences.insert("dismissed_away_briefing".to_owned(), interval.into());
             Ok(())
         })
+    }
+
+    pub(crate) fn set_ui_zoom(&mut self, zoom: f32) -> Result<(), String> {
+        update_preferences(&self.path, |preferences| {
+            preferences.insert("ui_zoom".to_owned(), zoom.into());
+            Ok(())
+        })?;
+        self.ui_zoom = zoom;
+        Ok(())
     }
 
     pub(crate) fn set_quick_entry_shortcut(&mut self, enabled: bool) -> Result<(), String> {

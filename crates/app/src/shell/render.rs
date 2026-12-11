@@ -179,6 +179,17 @@ impl Render for AppShell {
                 }
             }),
         )
+        .on_action(cx.listener(|this, _: &crate::keymap::ZoomIn, window, cx| {
+            this.zoom(super::zoom::ZoomStep::In, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &crate::keymap::ZoomOut, window, cx| {
+            this.zoom(super::zoom::ZoomStep::Out, window, cx);
+        }))
+        .on_action(
+            cx.listener(|this, _: &crate::keymap::ResetZoom, window, cx| {
+                this.zoom(super::zoom::ZoomStep::Reset, window, cx);
+            }),
+        )
         .on_action(cx.listener(|this, _: &super::OpenFolder, _, cx| {
             this.create_project_from_picker(cx);
         }))

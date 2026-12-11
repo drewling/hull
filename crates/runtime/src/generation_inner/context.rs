@@ -31,7 +31,7 @@ pub(super) fn prepare_route_context(
             .collect(),
     );
     let projected_transcript =
-        context_compaction::covered_summary_projection(&raw_projected_transcript);
+        context_compaction::covered_summary_projection(&raw_projected_transcript).into_owned();
     conversation.extend(projected_transcript.iter().cloned());
 
     RouteContext {

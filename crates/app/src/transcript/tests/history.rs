@@ -2205,6 +2205,86 @@ async fn refresh_keeps_open_tool_card_scroll_position_and_live_reply(
 }
 
 #[gpui::test]
+async fn refresh_reloads_only_the_last_page_and_keeps_the_reading_position(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let run = RunId::new();
+    let (_executor, host) = send_host_history_with_provider(
+        root.path(),
+        &[(run, "page prompt")],
+        hull_runtime::testing::ScriptedProvider::new(paged_history_turns()),
+    );
+    let target = SeatViewTarget {
+        project: None,
+        seat: SeatId::HULL_LEAD,
+    };
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        TranscriptView::new(host, target, "Hull".into(), None, window, cx)
+    });
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(480.)));
+    window
+        .condition(&view, |view, _| {
+            view.current_cursor().is_some() && !view.current_page_state().is_loading()
+        })
+        .await;
+    window.update(|_, cx| view.update(cx, |view, cx| view.load_next_page(cx)));
+    window
+        .condition(&view, |view, _| {
+            view.current_cursor().is_none() && !view.current_page_state().is_loading()
+        })
+        .await;
+    // The reply sits on the second page; read there.
+    let (rows, reading) = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let list = &view.read(cx).list;
+        list.set_follow_mode(gpui::FollowMode::Normal);
+        list.scroll_to(gpui::ListOffset {
+            item_ix: view.read(cx).rows.len() - 1,
+            offset_in_item: gpui::px(0.),
+        });
+        window.draw(cx).clear(cx);
+        let view = view.read(cx);
+        (view.rows.len(), view.list.logical_scroll_top())
+    });
+    // Model a page loaded before later records were committed to this run.
+    window.update(|_, cx| {
+        view.update(cx, |view, _| {
+            let loaded = view
+                .loaded_runs
+                .iter_mut()
+                .find(|loaded| loaded.metadata.run == run)
+                .unwrap();
+            let cursor = loaded.pages.last_mut().unwrap().as_mut().unwrap();
+            *cursor = TranscriptCursor::new(
+                cursor.project(),
+                cursor.run(),
+                cursor.after_sequence(),
+                cursor.after_sequence().unwrap() + 1,
+            );
+        })
+    });
+    window.update(|_, cx| view.update(cx, |view, cx| view.refresh_run_content(run, cx)));
+    window
+        .condition(&view, |view, _| !view.current_page_state().is_loading())
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let view = view.read(cx);
+        assert_eq!(
+            view.rows.len(),
+            rows,
+            "the refresh keeps both pages and later records"
+        );
+        let top = view.list.logical_scroll_top();
+        assert_eq!(top.item_ix, reading.item_ix);
+        assert_eq!(top.offset_in_item, reading.offset_in_item);
+    });
+}
+
+#[gpui::test]
 async fn find_loads_an_older_run_holding_a_phrase_missing_from_the_loaded_messages(
     test_cx: &mut gpui::TestAppContext,
 ) {

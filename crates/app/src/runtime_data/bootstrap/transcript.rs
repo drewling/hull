@@ -99,8 +99,9 @@ pub(crate) struct TranscriptFragmentAssembly {
 }
 
 impl TranscriptFragmentAssembly {
-    pub(crate) fn starts_at_beginning(&self) -> bool {
-        self.after_sequence.is_none()
+    /// The sequence the assembled page started after; None for a run's first page.
+    pub(crate) fn after_sequence(&self) -> Option<u64> {
+        self.after_sequence
     }
 
     pub(crate) fn new(

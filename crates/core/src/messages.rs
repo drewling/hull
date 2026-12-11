@@ -182,20 +182,71 @@ impl ToolResult {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(from = "MessageRepr", into = "MessageRepr")]
 pub struct Message {
     id: MessageId,
     role: Role,
     /// Shared so cloning a message for history, counting or dispatch does not copy its content.
     content: Arc<[ContentBlock]>,
+    /// Boxed because most messages have none, and a long history holds many messages.
+    notes: Option<Box<MessageNotes>>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+struct MessageNotes {
+    sender_label: Option<String>,
+    display_text: Option<String>,
+    /// The readable reasoning summary the model shared before this message; never sent back.
+    reasoning_summary: Option<String>,
+    covered_up_to: Option<MessageId>,
+}
+
+/// The stored shape of a [`Message`].
+#[derive(Serialize, Deserialize)]
+struct MessageRepr {
+    id: MessageId,
+    role: Role,
+    content: Arc<[ContentBlock]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sender_label: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     display_text: Option<String>,
-    /// The readable reasoning summary the model shared before this message; never sent back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     reasoning_summary: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     covered_up_to: Option<MessageId>,
+}
+
+impl From<MessageRepr> for Message {
+    fn from(repr: MessageRepr) -> Self {
+        let notes = MessageNotes {
+            sender_label: repr.sender_label,
+            display_text: repr.display_text,
+            reasoning_summary: repr.reasoning_summary,
+            covered_up_to: repr.covered_up_to,
+        };
+        Self {
+            id: repr.id,
+            role: repr.role,
+            content: repr.content,
+            notes: (notes != MessageNotes::default()).then(|| Box::new(notes)),
+        }
+    }
+}
+
+impl From<Message> for MessageRepr {
+    fn from(message: Message) -> Self {
+        let notes = message.notes.map(|notes| *notes).unwrap_or_default();
+        Self {
+            id: message.id,
+            role: message.role,
+            content: message.content,
+            sender_label: notes.sender_label,
+            display_text: notes.display_text,
+            reasoning_summary: notes.reasoning_summary,
+            covered_up_to: notes.covered_up_to,
+        }
+    }
 }
 
 impl Message {
@@ -205,53 +256,56 @@ impl Message {
             id,
             role,
             content: content.into(),
-            sender_label: None,
-            display_text: None,
-            reasoning_summary: None,
-            covered_up_to: None,
+            notes: None,
         }
+    }
+
+    fn notes_mut(&mut self) -> &mut MessageNotes {
+        self.notes.get_or_insert_default()
     }
 
     /// Attaches the reasoning summary shown with this message; blank summaries are dropped.
     #[must_use]
     pub fn with_reasoning_summary(mut self, summary: &str) -> Self {
         let summary = summary.trim();
-        self.reasoning_summary = (!summary.is_empty()).then(|| summary.to_owned());
+        if !summary.is_empty() || self.notes.is_some() {
+            self.notes_mut().reasoning_summary = (!summary.is_empty()).then(|| summary.to_owned());
+        }
         self
     }
 
     #[must_use]
     pub fn reasoning_summary(&self) -> Option<&str> {
-        self.reasoning_summary.as_deref()
+        self.notes.as_ref()?.reasoning_summary.as_deref()
     }
 
     #[must_use]
     pub fn with_sender_label(mut self, label: String) -> Self {
-        self.sender_label = Some(label);
+        self.notes_mut().sender_label = Some(label);
         self
     }
 
     #[must_use]
     pub fn sender_label(&self) -> Option<&str> {
-        self.sender_label.as_deref()
+        self.notes.as_ref()?.sender_label.as_deref()
     }
 
     /// Sets a user-facing summary without changing the content sent to the model.
     #[must_use]
     pub fn with_display_text(mut self, text: String) -> Self {
-        self.display_text = Some(text);
+        self.notes_mut().display_text = Some(text);
         self
     }
 
     /// Returns the user-facing summary, when the original content is internal context.
     #[must_use]
     pub fn display_text(&self) -> Option<&str> {
-        self.display_text.as_deref()
+        self.notes.as_ref()?.display_text.as_deref()
     }
 
     #[must_use]
     pub fn with_covered_up_to(mut self, message: MessageId) -> Self {
-        self.covered_up_to = Some(message);
+        self.notes_mut().covered_up_to = Some(message);
         self
     }
 
@@ -266,8 +320,8 @@ impl Message {
     }
 
     #[must_use]
-    pub const fn covered_up_to(&self) -> Option<MessageId> {
-        self.covered_up_to
+    pub fn covered_up_to(&self) -> Option<MessageId> {
+        self.notes.as_ref()?.covered_up_to
     }
 
     #[must_use]

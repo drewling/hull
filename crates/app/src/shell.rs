@@ -52,6 +52,7 @@ use seat_selection::HandoffReturn;
 mod sidebar_events;
 mod startup_error;
 mod stop_team;
+mod zoom;
 pub(crate) use stop_team::STOP_TEAM_TOOLTIP;
 #[cfg(test)]
 mod startup_tests;
@@ -427,6 +428,7 @@ impl AppShell {
             shell.close_sidebar_overlay_after_resize(window, cx);
         });
         Self::install_decision_notification_response(window, cx);
+        zoom::restore_zoom(window, cx);
         let increase_contrast = current_increase_contrast(cx);
         let appearance_override = cx
             .try_global::<crate::voice_preferences::VoicePreferences>()
