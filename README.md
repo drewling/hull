@@ -20,7 +20,7 @@
   <a href="#why-hull">Why Hull</a> ·
   <a href="#privacy">Privacy</a> ·
   <a href="#where-it-is-today">Status</a> ·
-  <a href="docs/usage.md">Using Hull</a> ·
+  <a href="https://drewling.github.io/hull/docs/">User guide</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#contributing">Contributing</a>
 </p>
@@ -60,11 +60,11 @@ Turn on Away so Hull can handle ordinary decisions. When you return, a briefing 
 
 ### Keyboard first
 
-Press ⌘K to find seats and app actions. In a project, it also finds prompt commands and skills. Choose an action to run it, or choose a command or skill to start work. See [Using Hull](docs/usage.md) for command and skill locations, hooks, MCP and the CLI.
+Press ⌘K to find seats and app actions. In a project, it also finds prompt commands and skills. Choose an action to run it, or choose a command or skill to start work. See [user guide](https://drewling.github.io/hull/docs/skills-and-commands/) for command and skill locations, hooks, MCP and the CLI.
 
 <img src="assets/readme/palette.webp" width="100%" alt="The dark command palette over the project home, showing Settings and shortcuts for the search “settings”.">
 
-The `hull` CLI shares the app's data. `hull -p` runs one prompt through a CLI seat and saves the run and transcript. See the [CLI guide](docs/usage.md#the-hull-cli) for setup and commands.
+The `hull` CLI shares the app's data. `hull -p` runs one prompt through a CLI seat and saves the run and transcript. See the [CLI guide](https://drewling.github.io/hull/docs/cli/) for setup and commands.
 
 ## Why Hull
 
@@ -102,7 +102,7 @@ Install with [Homebrew](https://brew.sh):
 brew install --cask drewling/tap/hull
 ```
 
-Or download the latest `Hull-*-macos-arm64.zip` from [Releases](https://github.com/drewling/hull/releases), unzip it and open Hull. You need Apple silicon and macOS 26 or later. Releases are signed but not yet notarized, so read [Download and start](docs/usage.md#download-and-start) before the first launch. Hull keeps itself up to date.
+Or download the latest `Hull-*-macos-arm64.zip` from [Releases](https://github.com/drewling/hull/releases), unzip it and open Hull. You need Apple silicon and macOS 26 or later. Releases are signed but not yet notarized, so read [Download and start](https://drewling.github.io/hull/docs/#download-and-start) before the first launch. Hull keeps itself up to date.
 
 ### Build from source
 
@@ -135,7 +135,7 @@ cargo build --release -p hull-cli
 ./target/release/hull -p "hi"
 ```
 
-`hull -p` runs one prompt through the CLI seat and saves its run and transcript in Hull's data. See [Using Hull](docs/usage.md#the-hull-cli) for the other commands and their effects.
+`hull -p` runs one prompt through the CLI seat and saves its run and transcript in Hull's data. See [CLI guide](https://drewling.github.io/hull/docs/cli/) for the other commands and their effects.
 
 On first launch, Hull has no project open. Choose a project folder, then press ⌘N, describe a first job, and send it. The project lead can add a seat when the work needs one.
 
@@ -190,7 +190,7 @@ Pick an open GitHub issue and use `cargo check -p <crate>` while working. [CONTR
 
 ## Docs
 
-- [Using Hull](docs/usage.md): tasks for work, Inbox, routines, commands and skills, hooks, MCP and the CLI
+- [User guide](https://drewling.github.io/hull/docs/): tasks for work, Inbox, routines, commands and skills, hooks, MCP and the CLI
 - [Changelog](CHANGELOG.md), [Decisions](DECISIONS.md) and [Architecture](docs/architecture.md)
 
 ## Credits

@@ -9,6 +9,7 @@ on:
     paths-ignore:
       - "**/*.md"
       - "docs/**"
+      - "guide/**"
       - ".config/**"
       - ".github/**"
       - "scripts/check.baseline"

@@ -1,0 +1,20 @@
+---
+title: Commands and skills
+description: Where Hull finds slash commands and skills, and which wins when names collide.
+---
+
+Commands and skills appear in ⌘K and as `/name` in the composer.
+
+## Commands
+
+Commands are Markdown files in a project's or your user `.agents/commands/` or `.claude/commands/` folder. The filename is the slash name. Optional frontmatter provides `description`, and the body accepts `$ARGUMENTS` or `$1`, `$2`.
+
+## Skills
+
+Skills live at `skills/<name>/SKILL.md` under `.agents/` or `.claude/`, with `name` and `description` frontmatter.
+
+## Precedence
+
+Project skills beat user skills, which beat Hull's built-ins. Built-in commands (`/clear`, `/compact`, `/help`, `/init`, `/model`) beat commands, then skills. Hull shows collisions.
+
+The built-in skills `hull-team`, `hull-work`, `hull-questions`, `hull-app` and `hull-internals` use `hull:skill/`. To change one, edit `crates/runtime/src/skills/hull-*.txt` and rebuild.

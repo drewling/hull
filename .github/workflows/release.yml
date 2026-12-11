@@ -101,7 +101,7 @@ jobs:
           current_schema=$(schema "$TAG")
           [ -n "$current_schema" ] || { echo "Could not read CURRENT_SCHEMA_VERSION." >&2; exit 1; }
           {
-            printf 'Apple Silicon, macOS 26 or later. Signed with an Apple Development identity and not notarized: read [Using Hull](https://github.com/%s/blob/%s/docs/usage.md#download-and-start) before opening it.\n\n' "$GITHUB_REPOSITORY" "$TAG"
+            printf 'Apple Silicon, macOS 26 or later. Signed with an Apple Development identity and not notarized: read [Download and start](https://drewling.github.io/hull/docs/#download-and-start) before opening it.\n\n'
             # Alpha has no migrations: a changed schema moves the old database aside on first launch.
             if [ -n "$previous" ] && [ "$(schema "$previous")" != "$current_schema" ]; then
               printf '> [!IMPORTANT]\n> This release changes how Hull stores data. On first launch Hull saves your existing data as a backup and starts with a fresh database.\n\n'
