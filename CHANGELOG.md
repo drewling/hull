@@ -2,6 +2,13 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-alpha.26 (2026-12-11)
+
+### Fixed
+
+- The selected chat tile now has its highlight on all four sides. The resize handle no longer covers the right and bottom edges.
+- Dragging a tile divider now snaps the column width so a whole number of tiles fits the window, instead of leaving a tile cut off at the edge.
+
 ## v0.1.0-alpha.25 (2026-12-11)
 
 ### Improved
