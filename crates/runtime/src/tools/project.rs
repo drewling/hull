@@ -16,7 +16,7 @@ pub(super) fn seat_listing_schema() -> hull_core::ToolSchema {
         "project.list_seats",
         serde_json::json!({
             "type": "object",
-            "description": "List a project's seats (ID, name, role, pod) and the seat_models available for new seats.",
+            "description": "List a project's seats (ID, name, role, pod), the seat_models available for new seats, and the user's seat_preference (speed, balanced, or deeper_reasoning).",
             "properties": {
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
                 "cursor": {
@@ -154,9 +154,9 @@ pub(super) fn create_seat_schema() -> hull_core::ToolSchema {
                 "instructions": {"type": "string", "description": "The new seat's brief (role, scope, how to work), sent as its first message. No reply comes back from it. They are not stored as a reusable prompt. Provide this or instructions_path, but not both."},
                 "instructions_path": {"type": "string", "description": "File, resolved from the working folder, whose contents are sent as the new seat's brief. Provide this or instructions, but not both."},
                 "pod": {"type": ["string", "null"], "description": "Optional pod ID, as returned by project.create_pod or listed in the project roster (not the pod name)."},
-                "model": {"type": "string", "description": "Model for the new seat, from seat_models in project.list_seats. Choose deliberately: a strong model for writing, judgement or review roles, a cheaper one for mechanical work. Omit to use your own model."},
+                "model": {"type": "string", "description": "Model for the new seat, from seat_models in project.list_seats. Choose from the available models using seat_preference: prefer lighter models for speed, stronger models for deeper reasoning, and balance the role's needs for balanced. Omit to use your own model."},
                 "source": {"type": "string", "description": "The matching source from seat_models when that model appears more than once. Omit when the model has one source."},
-                "effort": {"type": "string", "description": "Reasoning effort for the new seat, one of the efforts listed for that model in seat_models of project.list_seats: higher for hard judgement, lower for routine work. Omit to use the user's new-seat preference from Settings."},
+                "effort": {"type": "string", "description": "Reasoning effort for the new seat, one of the efforts listed for that model in seat_models of project.list_seats. Use seat_preference and the role's needs to choose; explicit user choices win. Omit to let Hull apply the saved preference."},
                 "checkout": {"type": "string", "enum": ["shared", "worktree"], "description": "Where the seat works. shared (default): the project folder, with the user and other shared seats; mark files with project.claim_file before editing. worktree: its own Git worktree on a detached HEAD at the project's current commit, so it can edit the same files and run tests apart from everyone else. No branch is created: decide with the team when a seat needs one. Its messages name the folder and any branch. Use worktree when seats change the same code in parallel. A project outside Git always uses shared."}
             },
             "required": ["name"],
