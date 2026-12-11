@@ -824,6 +824,30 @@ pub enum PlatformInput {
 }
 
 impl PlatformInput {
+    /// The event with pointer positions divided by the window's page zoom, in the layout's pixels.
+    pub(crate) fn zoomed_out(mut self, zoom: f32) -> Self {
+        if zoom == 1. {
+            return self;
+        }
+        let inverse = 1. / zoom;
+        match &mut self {
+            PlatformInput::MouseDown(event) => event.position = event.position * inverse,
+            PlatformInput::MouseUp(event) => event.position = event.position * inverse,
+            PlatformInput::MousePressure(event) => event.position = event.position * inverse,
+            PlatformInput::MouseMove(event) => event.position = event.position * inverse,
+            PlatformInput::MouseExited(event) => event.position = event.position * inverse,
+            PlatformInput::Scroll(event) => event.position = event.position * inverse,
+            PlatformInput::Pinch(event) => event.position = event.position * inverse,
+            PlatformInput::FileDrop(
+                FileDropEvent::Entered { position, .. }
+                | FileDropEvent::Pending { position }
+                | FileDropEvent::Submit { position },
+            ) => *position = *position * inverse,
+            _ => {}
+        }
+        self
+    }
+
     pub(crate) fn mouse_event(&self) -> Option<&dyn Any> {
         match self {
             PlatformInput::KeyDown { .. } => None,

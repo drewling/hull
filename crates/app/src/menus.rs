@@ -4,8 +4,8 @@
 
 use crate::keymap::{self, ActionId, KeymapState};
 use crate::{
-    CheckForUpdates, HideApp, HideOtherApps, MinimizeWindow, Quit, ShowAbout, ShowAllApps,
-    ToggleFullScreen, ZoomWindow, decisions_view::ShowInbox, shell::OpenFolder,
+    CheckForUpdates, HideApp, HideOtherApps, InstallCli, MinimizeWindow, Quit, ShowAbout,
+    ShowAllApps, ToggleFullScreen, ZoomWindow, decisions_view::ShowInbox, shell::OpenFolder,
 };
 use gpui::{
     Action, App, KeyBinding, KeyBindingContextPredicate, KeyBindingMetaIndex, Menu, MenuItem,
@@ -22,6 +22,9 @@ pub(crate) fn install(cx: &mut App) {
     let shortcuts = [
         (ActionId::OpenSettings, keymap::OpenSettings.boxed_clone()),
         (ActionId::OpenProjectFolder, OpenFolder.boxed_clone()),
+        (ActionId::ZoomIn, keymap::ZoomIn.boxed_clone()),
+        (ActionId::ZoomOut, keymap::ZoomOut.boxed_clone()),
+        (ActionId::ResetZoom, keymap::ResetZoom.boxed_clone()),
         (
             ActionId::OpenCommandPalette,
             keymap::OpenCommandPalette.boxed_clone(),
@@ -77,6 +80,7 @@ fn menus() -> Vec<Menu> {
             items: vec![
                 MenuItem::action("About Hull", ShowAbout),
                 MenuItem::action("Check for Updates…", CheckForUpdates),
+                MenuItem::action("Install Command Line Tool…", InstallCli),
                 MenuItem::separator(),
                 MenuItem::action("Settings…", keymap::OpenSettings),
                 MenuItem::separator(),
@@ -124,6 +128,10 @@ fn menus() -> Vec<Menu> {
                 MenuItem::action("Inbox", ShowInbox),
                 MenuItem::action("Toggle Sidebar", keymap::ToggleSidebar),
                 MenuItem::action("Toggle Tiled Chats", keymap::ToggleTeamChats),
+                MenuItem::separator(),
+                MenuItem::action("Actual Size", keymap::ResetZoom),
+                MenuItem::action("Zoom In", keymap::ZoomIn),
+                MenuItem::action("Zoom Out", keymap::ZoomOut),
                 MenuItem::separator(),
                 MenuItem::action("Enter Full Screen", ToggleFullScreen),
             ],
