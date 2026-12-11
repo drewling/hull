@@ -64,6 +64,10 @@ const CONTROL: u32 = 0x1000;
 fn carbon_hotkey(chord: &str) -> Option<(u32, u32)> {
     let stroke: Keystroke = keymap::parse_chord(chord).ok()?;
     let held = stroke.modifiers;
+    // Without ⌘, ⌃ or ⌥ the key would stop typing in every app.
+    if !(held.platform || held.control || held.alt) {
+        return None;
+    }
     let modifiers = [
         (held.platform, COMMAND),
         (held.shift, SHIFT),
@@ -165,5 +169,12 @@ mod tests {
     #[test]
     fn a_key_the_system_cannot_hold_is_refused() {
         assert_eq!(carbon_hotkey("secondary-pageup"), None);
+    }
+
+    #[test]
+    fn a_key_that_types_a_character_is_refused_without_a_command_control_or_option() {
+        assert_eq!(carbon_hotkey("space"), None);
+        assert_eq!(carbon_hotkey("shift-h"), None);
+        assert!(carbon_hotkey("alt-h").is_some());
     }
 }
