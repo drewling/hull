@@ -9,6 +9,7 @@ mod navigator;
 mod presentation;
 pub(crate) use presentation::without_control_and_bidi;
 mod questions;
+mod rewind;
 mod scroll_motion;
 #[cfg(test)]
 mod scroll_tests;
@@ -121,6 +122,8 @@ pub(crate) struct TranscriptView {
     find: Option<find::FindState>,
     /// The handoff prompt to scroll to once its page loads.
     pending_reveal: Option<TaskId>,
+    rewind: Option<rewind::PendingRewind>,
+    rewind_focus: FocusHandle,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -139,6 +142,11 @@ pub(crate) enum TranscriptEvent {
         project: Option<hull_core::ProjectId>,
         seat: hull_core::SeatId,
         task: Option<TaskId>,
+    },
+    /// The chat was rewound; a rewound user message goes back to the composer.
+    Rewound {
+        target: SeatViewTarget,
+        restored: Option<crate::runtime_data::TakenBackMessage>,
     },
 }
 
@@ -655,6 +663,8 @@ impl TranscriptView {
             skill_install_presentation_task: None,
             find: None,
             pending_reveal: None,
+            rewind: None,
+            rewind_focus: cx.focus_handle(),
         };
         cx.observe_window_activation(window, |view, window, _| {
             view.sync_skill_install_presenter(window);
@@ -732,6 +742,7 @@ impl TranscriptView {
     fn reset_history(&mut self, cx: &mut Context<Self>) {
         self.scroll_motion.cancel();
         self.pending_reveal = None;
+        self.rewind = None;
         self.load_task = None;
         self.copied_target = None;
         self.copy_task = None;

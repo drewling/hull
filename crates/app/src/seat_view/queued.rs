@@ -153,7 +153,7 @@ impl SeatView {
 
     /// Returns the text and files to the composer: alone when it is empty, otherwise ahead of what
     /// was typed since, a blank line apart.
-    fn restore_message(
+    pub(super) fn restore_message(
         &mut self,
         text: String,
         attachments: Vec<std::sync::Arc<crate::runtime_data::PendingAttachment>>,

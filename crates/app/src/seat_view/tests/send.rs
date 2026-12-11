@@ -1999,6 +1999,88 @@ async fn hull_chat_continues_without_a_project_after_scripted_replies(
         .unwrap();
 }
 
+#[gpui::test]
+async fn rewinding_the_hull_chat_returns_a_message_to_the_composer(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    crate::theme::prepare_test_app_context(test_cx);
+    let fixture = HullChatResponseFixture::new();
+    let (_, view, window) = fixture.mount(test_cx);
+    window
+        .condition(&view, |view, _| matches!(view.current_run, Ok(None)))
+        .await;
+    send_hull_message(window, &view, "Hello Hull").await;
+    send_hull_message(window, &view, "Continue without a project").await;
+
+    // An agent reply stays, and cancelling changes nothing.
+    click_rewind(window, "Rewind to this reply", 0);
+    assert_labelled(window, "Rewind to this reply?");
+    assert_labelled(window, "Conversation will end here");
+    click_debug_bounds(window, "transcript-rewind-cancel");
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        window
+            .debug_bounds("transcript-rewind-confirmation")
+            .is_none()
+    );
+    window.update(|_, cx| assert!(view.read(cx).editor.read(cx).value().is_empty()));
+
+    // A message goes back to the composer, and what followed it leaves the conversation.
+    click_rewind(window, "Rewind to this message", 1);
+    assert_labelled(window, "Rewind to before this message?");
+    click_debug_bounds(window, "transcript-rewind-confirm");
+    window
+        .condition(&view, |view, cx| {
+            view.editor.read(cx).value() == "Continue without a project"
+        })
+        .await;
+    let kept = fixture
+        .executor
+        .block_on(
+            fixture
+                .runtime
+                .seat_transcript_runs(None, view.read_with(window, |view, _| view.target.seat)),
+        )
+        .unwrap();
+    assert_eq!(kept.len(), 1, "the second exchange left the conversation");
+    fixture
+        .executor
+        .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
+/// Clicks the `nth` control (top to bottom) with the accessibility `label`.
+fn click_rewind(window: &mut gpui::VisualTestContext, label: &str, nth: usize) {
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let mut bounds: Vec<_> = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .filter(|snapshot| snapshot.label() == Some(label))
+            .map(|snapshot| snapshot.bounds())
+            .collect()
+    });
+    bounds.sort_by(|left, right| left.top().partial_cmp(&right.top()).unwrap());
+    window.simulate_click(bounds[nth].center(), Modifiers::default());
+}
+
+fn click_debug_bounds(window: &mut gpui::VisualTestContext, id: &'static str) {
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let bounds = window.debug_bounds(id).expect("the control is shown");
+    window.simulate_click(bounds.center(), Modifiers::default());
+}
+
+fn assert_labelled(window: &mut gpui::VisualTestContext, label: &str) {
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|snapshot| snapshot.label() == Some(label)),
+            "{label} is shown"
+        );
+    });
+}
+
 async fn send_hull_message(
     window: &mut gpui::VisualTestContext,
     view: &Entity<SeatView>,

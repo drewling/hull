@@ -92,8 +92,7 @@ async fn rewinding_the_hull_chat_corrects_the_next_turn_also_after_restart() {
         .await
         .unwrap()
         .into_iter()
-        .rev()
-        .next()
+        .next_back()
         .unwrap();
     let reply = runtime
         .transcript_page(None, kept.run, None, 100, 65536)

@@ -118,7 +118,8 @@ pub(crate) struct QueuedMessage {
     pub text: String,
 }
 
-/// A queued message returned to its sender, with the files it cited.
+/// A message returned to its sender's composer, with the files it cited.
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct TakenBackMessage {
     pub text: String,
     pub attachments: Vec<std::sync::Arc<PendingAttachment>>,

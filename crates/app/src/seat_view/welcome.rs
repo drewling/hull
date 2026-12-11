@@ -408,6 +408,15 @@ impl Render for SeatView {
                     && event.keystroke.modifiers == gpui::Modifiers::default()
                     && this
                         .transcript
+                        .update(cx, |transcript, cx| transcript.cancel_rewind(cx))
+                {
+                    cx.stop_propagation();
+                    return;
+                }
+                if event.keystroke.key.eq_ignore_ascii_case("escape")
+                    && event.keystroke.modifiers == gpui::Modifiers::default()
+                    && this
+                        .transcript
                         .update(cx, |transcript, cx| transcript.close_find(window, cx))
                 {
                     cx.stop_propagation();
