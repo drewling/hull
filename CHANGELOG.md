@@ -2,6 +2,18 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-alpha.24 (2026-12-11)
+
+### New
+
+- Rewind a chat to an earlier message. Hover a message in Hull chat or a seat chat and choose Rewind to here. On your message, its text returns to the composer so you can edit and resend. On a reply, the reply stays and you type the next message. Hull shows where the conversation will end first, and file edits and other actions already taken stay in effect.
+- Settings, MCP servers has a Hull MCP server switch. Turn it on to let other apps on your Mac list projects and send work to your running Hull team, and copy the configuration to paste into that app. Turn it off and the next call from the app says access is disabled.
+
+### Improved
+
+- The docs and website headers show the Hull wordmark beside the logo.
+- The website has numbered labels on each feature and faint edge lines under the hero.
+
 ## v0.1.0-alpha.23 (2026-12-11)
 
 ### New
