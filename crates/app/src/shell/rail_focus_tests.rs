@@ -478,3 +478,102 @@ async fn a_seat_added_while_open_grows_in_but_a_switched_project_lists_at_once(
     relist_seats(&shell, window, seats, project);
     assert_eq!(seat_row_height(window, last + 1), settled);
 }
+
+fn show_briefing(
+    shell: &gpui::Entity<AppShell>,
+    window: &mut gpui::VisualTestContext,
+    briefing: AwayBriefingState,
+) {
+    window.update(|window, cx| {
+        let interval =
+            (briefing == AwayBriefingState::Available).then(|| hull_core::AwayInterval {
+                id: hull_core::AwayIntervalId::new(),
+                policy_revision: hull_core::AwayPolicyRevision::FIRST,
+                started_at: hull_core::Timestamp::now(),
+                ended: None,
+            });
+        shell.read(cx).away.clone().update(cx, |away, cx| {
+            away.interval = interval;
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+    });
+}
+
+fn briefing_height(window: &mut gpui::VisualTestContext) -> Option<f32> {
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window
+        .debug_bounds("away-briefing-row")
+        .map(|bounds| bounds.size.height.into())
+}
+
+#[gpui::test]
+async fn briefing_row_eases_in_and_out_and_reverses_from_where_it_is(
+    cx: &mut gpui::TestAppContext,
+) {
+    cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_global(KeymapState::default());
+    });
+    let (shell, window, _shell_root) = mount_roster_shell(cx).await;
+    window.simulate_resize(size(px(1280.), px(800.)));
+    prepare_sidebar(&shell, window, false, 0, None);
+    assert_eq!(briefing_height(window), None);
+    let step = |window: &mut gpui::VisualTestContext| {
+        window
+            .executor()
+            .advance_clock(std::time::Duration::from_millis(16));
+        briefing_height(window)
+    };
+
+    show_briefing(&shell, window, AwayBriefingState::Available);
+    let mut grown = 0.;
+    for _ in 0..4 {
+        grown = step(window).expect("the row is growing in");
+    }
+    assert!(grown > 0. && grown < 36., "eases in, not at once: {grown}");
+
+    // Hiding it now turns the motion around from where it is instead of jumping.
+    show_briefing(&shell, window, AwayBriefingState::Hidden);
+    let turned = briefing_height(window).expect("still leaving");
+    assert!((turned - grown).abs() < 6., "{grown} then {turned}");
+    let mut last = turned;
+    // A reversal from a third of the way out is short, so only the first steps are still visible.
+    for _ in 0..2 {
+        let height = step(window).expect("still leaving");
+        assert!(
+            height <= last,
+            "shrinks while leaving: {last} then {height}"
+        );
+        last = height;
+    }
+
+    show_briefing(&shell, window, AwayBriefingState::Available);
+    window
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    assert_eq!(briefing_height(window), Some(36.));
+    show_briefing(&shell, window, AwayBriefingState::Hidden);
+    window
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    assert_eq!(briefing_height(window), None, "gone once it has left");
+}
+
+#[gpui::test]
+async fn briefing_row_appears_and_disappears_at_once_with_reduce_motion(
+    cx: &mut gpui::TestAppContext,
+) {
+    cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_global(KeymapState::default());
+        cx.set_reduce_motion(true);
+    });
+    let (shell, window, _shell_root) = mount_roster_shell(cx).await;
+    window.simulate_resize(size(px(1280.), px(800.)));
+    prepare_sidebar(&shell, window, false, 0, None);
+    show_briefing(&shell, window, AwayBriefingState::Available);
+    assert_eq!(briefing_height(window), Some(36.));
+    show_briefing(&shell, window, AwayBriefingState::Hidden);
+    assert_eq!(briefing_height(window), None);
+}

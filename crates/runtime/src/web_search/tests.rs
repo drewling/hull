@@ -227,3 +227,29 @@ async fn failed_native_search_advances_to_the_next_route_and_reports_skips() {
         assert!(tried.contains(&("exa", "no_key")));
     }
 }
+
+#[tokio::test]
+async fn rejected_native_request_is_named_for_the_seat() {
+    let scratch = tempfile::tempdir().unwrap();
+    let provider = Arc::new(
+        crate::testing::ScriptedProvider::new(Vec::new())
+            .with_native_search_error(ProviderError::InvalidRequest),
+    );
+    let native = crate::NativeSearchContext::new(provider, unlisted_model_route()).unwrap();
+    let output = offline_tool(scratch.path())
+        .search_routes("query", 8, &CancellationToken::new(), Some(&native))
+        .await
+        .ok()
+        .unwrap();
+    assert_eq!(
+        attempts(&output)[0],
+        ("scripted-native", "request_rejected")
+    );
+    assert!(
+        output
+            .message
+            .as_deref()
+            .unwrap()
+            .starts_with("scripted-native rejected the search request.")
+    );
+}

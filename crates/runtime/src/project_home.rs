@@ -16,7 +16,7 @@ pub struct ProjectHomeSnapshot {
     pub active_work: Result<ProjectActiveWorkSnapshot, RuntimeError>,
     pub completed_work: Result<ProjectCompletedWorkPage, RuntimeError>,
     pub lead_designation: Result<ProjectLeadDesignation, RuntimeError>,
-    pub needs_you: Result<usize, RuntimeError>,
+    pub needs_you: Result<Vec<hull_core::DecisionSnapshot>, RuntimeError>,
     pub archived: Result<bool, RuntimeError>,
     pub folder_health: Result<(), RootHealth>,
     pub suppress_folder_issues: bool,
@@ -40,7 +40,7 @@ impl Runtime {
         let mission_tree = self.project_mission_snapshot(project);
         let needs_you = async {
             let context = DecisionReadContext::for_local_user(vec![project])?;
-            self.decision_inbox_count(&context).await
+            self.decision_inbox_waiting(&context).await
         };
         let active_work = async {
             match &seat_view {

@@ -310,6 +310,12 @@ impl AwayView {
         cx: &mut Context<Self>,
     ) -> Option<Stage> {
         self.returned = Returned::Checked;
+        let dismissed = cx
+            .try_global::<crate::voice_preferences::VoicePreferences>()
+            .and_then(|preferences| preferences.dismissed_away_briefing.clone());
+        // A cleared briefing loads as no briefing.
+        let latest = latest
+            .map(|latest| latest.filter(|interval| dismissed != Some(interval.id.to_string())));
         match latest {
             Ok(Some(interval)) => {
                 if !self.matches_return(&interval) {

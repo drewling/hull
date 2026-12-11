@@ -12,6 +12,8 @@ pub(crate) struct VoicePreferences {
     pub keep_awake: bool,
     /// The global shortcut that opens Quick Entry from any app. On until the user turns it off.
     pub quick_entry_shortcut: bool,
+    /// The Away interval whose briefing the user cleared; the next interval shows its own.
+    pub dismissed_away_briefing: Option<String>,
     path: PathBuf,
 }
 
@@ -20,21 +22,42 @@ impl gpui::Global for VoicePreferences {}
 impl VoicePreferences {
     pub(crate) fn load(data_dir: Option<&Path>) -> Self {
         let path = preferences_path(data_dir);
-        let hold_to_talk = load_hold_to_talk(&path);
-        let appearance = load_appearance(&path);
+        // An unreadable or malformed file gives every setting its default.
+        let preferences = read_preferences(&path).unwrap_or_default();
+        let flag = |key: &str, default: bool| {
+            preferences
+                .get(key)
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(default)
+        };
+        let appearance = match preferences
+            .get("appearance")
+            .and_then(|value| value.as_str())
+        {
+            Some("light") => Some(gpui::WindowAppearance::Light),
+            Some("dark") => Some(gpui::WindowAppearance::Dark),
+            _ => None,
+        };
         Self {
-            hold_to_talk,
+            hold_to_talk: flag("hold_to_talk", true),
             appearance,
-            keep_awake: read_preferences(&path)
-                .ok()
-                .and_then(|preferences| preferences.get("keep_awake")?.as_bool())
-                .unwrap_or(false),
-            quick_entry_shortcut: read_preferences(&path)
-                .ok()
-                .and_then(|preferences| preferences.get("quick_entry_shortcut")?.as_bool())
-                .unwrap_or(true),
+            keep_awake: flag("keep_awake", false),
+            quick_entry_shortcut: flag("quick_entry_shortcut", true),
+            dismissed_away_briefing: preferences
+                .get("dismissed_away_briefing")
+                .and_then(|value| value.as_str())
+                .map(str::to_owned),
             path,
         }
+    }
+
+    /// Hides the briefing for this session even when saving it fails.
+    pub(crate) fn dismiss_away_briefing(&mut self, interval: String) -> Result<(), String> {
+        self.dismissed_away_briefing = Some(interval.clone());
+        update_preferences(&self.path, |preferences| {
+            preferences.insert("dismissed_away_briefing".to_owned(), interval.into());
+            Ok(())
+        })
     }
 
     pub(crate) fn set_quick_entry_shortcut(&mut self, enabled: bool) -> Result<(), String> {
@@ -102,26 +125,6 @@ pub(crate) fn preferences_path(data_dir: Option<&Path>) -> PathBuf {
         || PathBuf::from("preferences.json"),
         |home| PathBuf::from(home).join(".config/hull/preferences.json"),
     )
-}
-
-fn load_appearance(path: &Path) -> Option<gpui::WindowAppearance> {
-    match read_preferences(path).ok()?.get("appearance")?.as_str()? {
-        "light" => Some(gpui::WindowAppearance::Light),
-        "dark" => Some(gpui::WindowAppearance::Dark),
-        _ => None,
-    }
-}
-
-fn load_hold_to_talk(path: &Path) -> bool {
-    fs::read_to_string(path)
-        .ok()
-        .and_then(|content| serde_json::from_str::<serde_json::Value>(&content).ok())
-        .and_then(|value| {
-            value
-                .get("hold_to_talk")
-                .and_then(serde_json::Value::as_bool)
-        })
-        .unwrap_or(true)
 }
 
 fn save_hold_to_talk(path: &Path, enabled: bool) -> Result<(), String> {
@@ -364,6 +367,25 @@ mod tests {
         assert!(!VoicePreferences::load(Some(root.path())).quick_entry_shortcut);
         preferences.set_quick_entry_shortcut(true).unwrap();
         assert!(VoicePreferences::load(Some(root.path())).quick_entry_shortcut);
+    }
+
+    #[test]
+    fn one_malformed_value_keeps_its_default_and_leaves_the_others() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("preferences.json");
+        fs::write(
+            &path,
+            br#"{"hold_to_talk":"yes","appearance":"dark","keep_awake":true}"#,
+        )
+        .unwrap();
+        let preferences = VoicePreferences::load(Some(root.path()));
+        assert!(preferences.hold_to_talk);
+        assert_eq!(preferences.appearance, Some(gpui::WindowAppearance::Dark));
+        assert!(preferences.keep_awake);
+        assert!(preferences.quick_entry_shortcut);
+        fs::write(&path, b"{not json").unwrap();
+        let preferences = VoicePreferences::load(Some(root.path()));
+        assert!(preferences.hold_to_talk && !preferences.keep_awake);
     }
 
     #[test]

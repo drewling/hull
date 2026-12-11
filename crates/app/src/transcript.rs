@@ -558,6 +558,11 @@ impl TranscriptView {
         !self.history_lookup_allowed || self.initial_history != InitialHistory::Pending
     }
 
+    /// The reader scrolled away from the latest message.
+    pub(crate) fn is_reading_history(&self) -> bool {
+        !self.rows.is_empty() && !self.list.is_following_tail()
+    }
+
     pub(crate) fn is_find_open(&self) -> bool {
         self.find.is_some()
     }

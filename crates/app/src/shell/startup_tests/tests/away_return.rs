@@ -190,3 +190,94 @@ async fn wait_for_briefing(window: &mut gpui::VisualTestContext, shell: &gpui::E
     .await;
     assert!(snapshots.iter().any(|item| item.label() == Some("Done")));
 }
+
+#[gpui::test]
+async fn clearing_the_briefing_hides_it_for_good_and_keeps_the_away_switch(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::away::footer::AwayBriefingState;
+
+    cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    cx.update(|cx| {
+        cx.set_global(crate::voice_preferences::VoicePreferences::load(Some(
+            root.path(),
+        )));
+    });
+    let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
+    let launch = initialized_scratch_launch(cx, root.path(), &shell_path);
+    let (shell, window) = cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
+    window
+        .condition(&shell, |shell, _| {
+            shell.destination_restore_finished && shell.hull_conversation.is_some()
+        })
+        .await;
+    let away = window.update(|_, cx| shell.read(cx).away.clone());
+    for mode in [true, false] {
+        window
+            .condition(&away, |away, _| !away.footer_state().busy)
+            .await;
+        window.update(|_, cx| away.update(cx, |away, cx| away.request_mode(mode, cx)));
+    }
+    window
+        .condition(&away, |away, _| {
+            away.footer_state().briefing == AwayBriefingState::Available
+        })
+        .await;
+    window.update(|_, cx| {
+        let sidebar = shell.read(cx).sidebar.clone();
+        sidebar.update(cx, |_, cx| {
+            cx.emit(crate::sidebar::SidebarEvent::ShowAwayBriefing)
+        });
+    });
+    wait_for_briefing(window, &shell).await;
+
+    // Clearing it from the open briefing closes the briefing too.
+    window.update(|window, cx| {
+        let sidebar = shell.read(cx).sidebar.clone();
+        sidebar.update(cx, |_, cx| {
+            cx.emit(crate::sidebar::SidebarEvent::ClearAwayBriefing)
+        });
+        window.draw(cx).clear(cx);
+    });
+    window.update(|_, cx| {
+        assert_ne!(
+            shell.read(cx).destination,
+            crate::shell::AppDestination::AwayBriefing
+        );
+        assert_eq!(
+            away.read(cx).footer_state().briefing,
+            AwayBriefingState::Hidden
+        );
+        assert_eq!(
+            away.read(cx).footer_state().status,
+            AwayFooterStatus::Present
+        );
+    });
+
+    // A relaunch reads the same Away interval and still has no briefing.
+    let (preferences, data) = window.update(|_, cx| {
+        (
+            crate::voice_preferences::VoicePreferences::load(Some(root.path())),
+            shell.read(cx).host_runtime_data().unwrap(),
+        )
+    });
+    assert!(preferences.dismissed_away_briefing.is_some());
+    window.update(|_, cx| {
+        cx.set_global(preferences);
+        away.update(cx, |away, cx| away.connect(data, false, cx));
+    });
+    window
+        .condition(&away, |away, _| {
+            away.footer_state().status == AwayFooterStatus::Present
+                && !away.footer_state().busy
+                && away.returned == crate::away::Returned::Checked
+        })
+        .await;
+    window.update(|_, cx| {
+        assert_eq!(
+            away.read(cx).footer_state().briefing,
+            AwayBriefingState::Hidden
+        );
+    });
+}
