@@ -1,6 +1,7 @@
 #![cfg(test)]
 #![deny(clippy::disallowed_methods)]
 
+mod add_project;
 mod automatic_answer_continuation;
 mod away_bridge;
 mod cancel_partial;

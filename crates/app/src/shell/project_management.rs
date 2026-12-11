@@ -3,6 +3,7 @@ use crate::dialogs::WindowDialogExt as _;
 use gpui::Focusable as _;
 
 use crate::toast_stack::ToastWindowExt as _;
+use hull_runtime::ProjectFolderAdded;
 
 struct ProjectPickerToast;
 
@@ -218,31 +219,12 @@ impl AppShell {
         self.project_notice = None;
         let preserve_hull = self.destination == AppDestination::HullConversation;
         let task = cx.spawn(async move |this, cx| {
-            let outcome = data.import_project_folder(root.clone()).await;
+            let outcome = data.add_folder_as_project(root).await;
             // The view or window may already be closed.
             this.update(cx, |shell, cx| {
                 shell.project_command_task = None;
                 match outcome {
-                    PortableProjectFolderOutcome::NotDefined => {
-                        let (project, name) = project_creation_from_root(&root);
-                        let selection = (name.clone(), preserve_hull);
-                        shell.submit_project_command(
-                            move |runtime| async move {
-                                Ok(match runtime.create_project(project, name, root).await? {
-                                    hull_core::ProjectCreationOutcome::Created(project) => {
-                                        ProjectCommandOutcome::Created(project)
-                                    }
-                                    hull_core::ProjectCreationOutcome::AlreadyExists(project) => {
-                                        ProjectCommandOutcome::AlreadyExists(project)
-                                    }
-                                })
-                            },
-                            Some(selection),
-                            None,
-                            cx,
-                        );
-                    }
-                    PortableProjectFolderOutcome::Imported(import) => {
+                    PortableProjectFolderOutcome::Added(ProjectFolderAdded::Imported(import)) => {
                         shell.switch_project(
                             import.project,
                             import.name.clone(),
@@ -257,6 +239,23 @@ impl AppShell {
                         };
                         shell.push_import_toast(crate::toast_stack::Notice::default(), message, cx);
                     }
+                    PortableProjectFolderOutcome::Added(ProjectFolderAdded::Created {
+                        project,
+                        name,
+                    }) => shell.submit_project_command(
+                        move |_| async move { Ok(ProjectCommandOutcome::Created(project)) },
+                        Some((name, preserve_hull)),
+                        None,
+                        cx,
+                    ),
+                    PortableProjectFolderOutcome::Added(ProjectFolderAdded::AlreadyExists(
+                        project,
+                    )) => shell.submit_project_command(
+                        move |_| async move { Ok(ProjectCommandOutcome::AlreadyExists(project)) },
+                        Some((folder_name, preserve_hull)),
+                        None,
+                        cx,
+                    ),
                     PortableProjectFolderOutcome::InvalidDefinition => {
                         shell.push_import_toast(
                             shell.choose_another_folder(cx),
