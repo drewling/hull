@@ -412,3 +412,34 @@ async fn saved_message_is_delivered_after_restart_without_opening_the_project() 
     let store = Store::open(root.path().join("store.sqlite")).unwrap();
     assert!(store.pending_messages(Some(project)).unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn a_new_project_lists_its_lead_in_the_first_listing() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = tempfile::tempdir().unwrap();
+    let runtime = Runtime::open_local(root.path()).await.unwrap();
+    let project = ProjectId::new();
+    runtime
+        .create_project(project, "Garden".into(), project_root.path().into())
+        .await
+        .unwrap();
+
+    let page = runtime
+        .store_call(|store| store.list_project_entries(0, 10))
+        .await
+        .unwrap();
+    let entry = page
+        .entries
+        .iter()
+        .find(|entry| entry.project.id == project)
+        .unwrap();
+    let lead = entry
+        .lead_seat
+        .expect("the first listing includes the lead");
+    let designation = runtime.project_lead_designation(project).await.unwrap();
+    assert_eq!(designation.seat, Some(lead));
+    let roster = runtime.project_roster(project, 10).await.unwrap();
+    assert_eq!(roster.seats.len(), 1);
+    assert_eq!(roster.seats[0].id, lead);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
