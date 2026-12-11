@@ -1,4 +1,8 @@
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+    time::Duration,
+};
 
 use crate::{McpServerFailure, McpSession, Runtime, RuntimeError, ToolRegistration};
 
@@ -16,6 +20,17 @@ impl Runtime {
     pub(crate) fn touch_host_mcp(&self) {
         if let Ok(mut context) = self.inner.host_mcp.write() {
             context.last_used = tokio::time::Instant::now();
+        }
+    }
+
+    /// Starts the one idle reaper after at least one local host session connected.
+    pub(crate) fn start_idle_host_mcp_reaper(&self) {
+        if let Ok(mut context) = self.inner.host_mcp.write()
+            && !context.idle_sessions.is_empty()
+            && !context.reaper_running
+        {
+            context.reaper_running = true;
+            tokio::spawn(stop_idle_host_mcp(Arc::downgrade(&self.inner)));
         }
     }
 
@@ -83,6 +98,13 @@ impl Runtime {
                     .map_err(|_| RuntimeError::StoreWorkerFailed)
             })
             .await?;
+        let idle_server_keys: HashSet<_> = registrations
+            .iter()
+            .filter(|registration| {
+                matches!(&registration.transport, crate::McpTransportConfig::Stdio(_))
+            })
+            .map(|registration| registration.key.clone())
+            .collect();
         let (old_tools, old_sessions) = {
             let context = self
                 .inner
@@ -141,13 +163,15 @@ impl Runtime {
                 .map_err(|_| RuntimeError::StoreWorkerFailed)?;
             context.tools = tools;
             context.sessions = sessions;
+            context.idle_sessions = context
+                .sessions
+                .iter()
+                .filter(|session| idle_server_keys.contains(session.key()))
+                .cloned()
+                .collect();
             context.start_pending = false;
-            if !context.sessions.is_empty() && !context.reaper_running {
-                context.reaper_running = true;
-                let runtime = Arc::downgrade(&self.inner);
-                tokio::spawn(stop_idle_host_mcp(runtime));
-            }
         }
+        self.start_idle_host_mcp_reaper();
         self.inner
             .mcp_failures
             .write()
@@ -176,6 +200,9 @@ impl Runtime {
             });
             context
                 .sessions
+                .retain(|session| !removed.iter().any(|old| Arc::ptr_eq(old, session)));
+            context
+                .idle_sessions
                 .retain(|session| !removed.iter().any(|old| Arc::ptr_eq(old, session)));
         }
         let mut failed = Vec::new();
@@ -223,7 +250,7 @@ async fn stop_idle_host_mcp(weak: std::sync::Weak<crate::RuntimeInner>) {
             .inner
             .host_mcp
             .read()
-            .map(|context| context.sessions.clone())
+            .map(|context| context.idle_sessions.clone())
             .unwrap_or_default();
         // Pending first, so a run starting meanwhile waits for the gate and then reconnects.
         if let Ok(mut context) = runtime.inner.host_mcp.write() {

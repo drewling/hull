@@ -405,8 +405,21 @@ impl Runtime {
         } else {
             context.project()
         };
+        // An idle reaper can retire host registrations. Take its gate while looking one up so a
+        // registration cannot be retired between this lookup and the MCP call starting.
+        let mut registration = if scope.is_none() {
+            let _permit = self
+                .inner
+                .host_mcp_mutation_gate
+                .acquire()
+                .await
+                .map_err(|_| RuntimeError::ShuttingDown)?;
+            self.touch_host_mcp();
+            self.scope_tool(scope, call.name())?
+        } else {
+            self.scope_tool(scope, call.name())?
+        };
         // An idle host server was stopped; a run that prepared its tools earlier starts it again.
-        let mut registration = self.scope_tool(scope, call.name())?;
         if registration.is_none() && self.start_host_mcp().await.is_ok() {
             registration = self.scope_tool(scope, call.name())?;
         }

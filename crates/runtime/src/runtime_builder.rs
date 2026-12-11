@@ -8,7 +8,7 @@ use super::{
 };
 use hull_providers::ProviderRateLimitWindow;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::PathBuf,
     sync::{Arc, Mutex, RwLock},
 };
@@ -246,6 +246,14 @@ impl Runtime {
         // tested; `start_host_mcp` connects the registry then.
         // `start_host_mcp` rereads the host registry, so only a Runtime with a data folder defers.
         let defer_local = data_dir.is_some() && hook_config_paths.is_some();
+        let idle_host_keys: HashSet<_> = servers
+            .iter()
+            .filter(|server| {
+                server.key.project().is_none()
+                    && matches!(&server.transport, crate::McpTransportConfig::Stdio(_))
+            })
+            .map(|server| server.key.clone())
+            .collect();
         let (local, servers): (Vec<_>, Vec<_>) = servers.into_iter().partition(|server| {
             defer_local
                 && server.key.project().is_none()
@@ -316,8 +324,15 @@ impl Runtime {
                         .map_err(|_| RuntimeError::StoreWorkerFailed)?;
                     context.tools = host_tools;
                     context.sessions = host_sessions;
+                    context.idle_sessions = context
+                        .sessions
+                        .iter()
+                        .filter(|session| idle_host_keys.contains(session.key()))
+                        .cloned()
+                        .collect();
                     context.start_pending = start_pending;
                 }
+                runtime.start_idle_host_mcp_reaper();
                 if let Err(error) = runtime.pin_project_roots().await {
                     if let Err(shutdown_error) = runtime.shutdown(crate::ShutdownMode::Drain).await
                     {
@@ -437,6 +452,7 @@ impl Runtime {
                 host_mcp: RwLock::new(crate::HostMcpContext {
                     tools: HashMap::new(),
                     sessions: Vec::new(),
+                    idle_sessions: Vec::new(),
                     retired: Vec::new(),
                     refresh_failed: false,
                     start_pending: false,
