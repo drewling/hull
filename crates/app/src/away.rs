@@ -218,6 +218,23 @@ impl AwayView {
         cx.emit(AwayEvent::BriefingFailed(failure));
     }
 
+    /// Clears the briefing on screen so it stays gone after a relaunch. Pending decisions and the
+    /// Away switch are untouched.
+    pub(crate) fn dismiss_briefing(&mut self, cx: &mut Context<Self>) {
+        if let Some(interval) = &self.interval
+            && cx.has_global::<crate::voice_preferences::VoicePreferences>()
+            && let Err(error) = cx
+                .global_mut::<crate::voice_preferences::VoicePreferences>()
+                .dismiss_away_briefing(interval.id.to_string())
+        {
+            tracing::warn!(%error, "could not save the cleared Away briefing");
+        }
+        self.leave_briefing();
+        self.clear_loaded();
+        self.briefing_failure = None;
+        cx.notify();
+    }
+
     fn clear_loaded(&mut self) {
         self.interval = None;
         self.briefing_loaded = false;

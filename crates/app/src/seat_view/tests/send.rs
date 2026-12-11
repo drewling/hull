@@ -2184,3 +2184,71 @@ async fn stop_button_cancels_an_externally_started_run_in_an_open_seat(
         .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
         .unwrap();
 }
+
+/// Where the Hull composer's Send control sits, to follow the composer down the window.
+fn composer_send_top(window: &mut gpui::VisualTestContext) -> f32 {
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window
+        .debug_bounds("seat-chat.send")
+        .expect("the Hull composer renders Send")
+        .origin
+        .y
+        .into()
+}
+
+async fn first_send_composer_tops(test_cx: &mut gpui::TestAppContext) -> (f32, f32, f32) {
+    let fixture = HullChatResponseFixture::new();
+    let (_, view, window) = fixture.mount(test_cx);
+    window.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(900.)));
+    window
+        .condition(&view, |view, cx| {
+            matches!(view.current_run, Ok(None))
+                && view.transcript.read(cx).is_empty_hull_chat()
+                && !view.composer_sending
+        })
+        .await;
+    window.update(|window, cx| view.update(cx, |view, cx| view.focus_composer(window, cx)));
+    window.simulate_input("Hello Hull");
+    let welcome = composer_send_top(window);
+    window.simulate_keystrokes("enter");
+    window
+        .condition(&view, |view, cx| {
+            !view.transcript.read(cx).is_empty_hull_chat()
+        })
+        .await;
+    let first_frame = composer_send_top(window);
+    window
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    let docked = composer_send_top(window);
+    fixture
+        .executor
+        .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+    (welcome, first_frame, docked)
+}
+
+#[gpui::test]
+async fn first_send_from_the_welcome_glides_the_composer_down(test_cx: &mut gpui::TestAppContext) {
+    crate::theme::prepare_test_app_context(test_cx);
+    let (welcome, first_frame, docked) = first_send_composer_tops(test_cx).await;
+    assert!(
+        first_frame < docked - 1.,
+        "it is still on its way down in the first frames: {first_frame} of {docked}"
+    );
+    assert!(
+        docked > welcome + 100.,
+        "it settles at the bottom of the chat: {welcome} then {docked}"
+    );
+}
+
+#[gpui::test]
+async fn first_send_docks_the_composer_at_once_with_reduce_motion(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    crate::theme::prepare_test_app_context(test_cx);
+    test_cx.update(|cx| cx.set_reduce_motion(true));
+    let (welcome, first_frame, docked) = first_send_composer_tops(test_cx).await;
+    assert!(welcome + 100. < first_frame, "docked in the first frame");
+    assert!((first_frame - docked).abs() < 1.);
+}

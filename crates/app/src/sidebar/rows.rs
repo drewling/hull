@@ -5,11 +5,13 @@ use gpui::{
 };
 use gpui_component::{Icon, IconName};
 
-use super::nav::{Morph, NavItem};
+use super::nav::{self, Morph, NavItem};
 use super::{Sidebar, SidebarEvent, SidebarProps};
 use crate::away::footer::{AwayBriefingState, AwayFooterState, AwayFooterStatus};
 use crate::decisions::InboxCountState;
 use crate::theme::{ActiveHullTheme as _, CONTROL_HEIGHT_SM, META_SIZE, spacing};
+use gpui_component::ActiveTheme as _;
+use gpui_kit::base::motion::Transition;
 
 /// Slot heights of each entry in the rail and when expanded; see `NavItem`.
 const CHAT_SLOTS: (f32, f32) = (32.0, 28.0);
@@ -215,34 +217,90 @@ pub(super) fn away_row(
     item.render()
 }
 
-/// The reopen-briefing entry under the Away row, shown only while a briefing exists.
+/// The reopen-briefing entry under the Away row. It eases in and out of the footer: the row grows
+/// from nothing while sliding up a few points and fading, so the Away line moves up and Settings
+/// stays put, and a toggle mid-way turns the motion around from where it is. Reduce Motion shows or
+/// hides it at once.
 pub(super) fn briefing_row(
     state: AwayBriefingState,
     morph: Morph,
     focus: &FocusHandle,
     weak: &WeakEntity<Sidebar>,
-    cx: &gpui::App,
+    window: &mut Window,
+    cx: &mut gpui::App,
 ) -> Option<Div> {
-    if state == AwayBriefingState::Hidden {
+    let shown = state != AwayBriefingState::Hidden;
+    let tokens = cx.theme().motion_tokens().clone();
+    let transition = if shown {
+        let (duration, easing) = crate::interaction_motion::smooth();
+        Transition::new(duration).ease(move |progress| easing(progress))
+    } else {
+        let easing = tokens.easing_exit.clone();
+        Transition::new(tokens.surface_exit)
+            .ease(move |progress| easing.sample(progress).clamp(0., 1.))
+    };
+    let presence = gpui_kit::base::motion::transition(
+        "sidebar-briefing-presence",
+        f32::from(u8::from(shown)),
+        transition,
+        window,
+        cx,
+    )
+    .clamp(0., 1.);
+    if presence <= 0. {
         return None;
     }
     let (label, accessibility_label, tooltip) = crate::away::footer::briefing_copy();
-    let open = weak.clone();
+    let mut item = NavItem::new(
+        "away-briefing-reopen",
+        Icon::new(IconName::FileText),
+        label,
+        morph,
+        FOOTER_SLOTS,
+        FOOTER_SLOTS.1,
+    )
+    .icon_color(cx.hull_theme().text_muted)
+    .accessibility_label(accessibility_label)
+    .tooltip(tooltip)
+    .focus(focus);
+    if shown {
+        let (open, clear) = (weak.clone(), weak.clone());
+        item = item
+            .on_click(move |_, cx| Sidebar::send(&open, SidebarEvent::ShowAwayBriefing, cx))
+            .trailing(
+                crate::components::action_button(
+                    "away-briefing-clear",
+                    crate::components::ActionVariant::QuietIcon,
+                    crate::components::ActionSize::Small,
+                )
+                .icon(IconName::Close)
+                .tooltip("Clear briefing")
+                .accessibility_label("Clear briefing")
+                .on_click(move |_, _, cx| {
+                    Sidebar::send(&clear, SidebarEvent::ClearAwayBriefing, cx);
+                    cx.stop_propagation();
+                }),
+                spacing::XXS,
+            );
+    }
+    let travel = tokens.distance_medium.to_pixels(window.rem_size());
+    let height = nav::lerp(FOOTER_SLOTS.0, FOOTER_SLOTS.1, morph.progress);
     Some(
-        NavItem::new(
-            "away-briefing-reopen",
-            Icon::new(IconName::FileText),
-            label,
-            morph,
-            FOOTER_SLOTS,
-            FOOTER_SLOTS.1,
-        )
-        .icon_color(cx.hull_theme().text_muted)
-        .accessibility_label(accessibility_label)
-        .tooltip(tooltip)
-        .focus(focus)
-        .on_click(move |_, cx| Sidebar::send(&open, SidebarEvent::ShowAwayBriefing, cx))
-        .render(),
+        div()
+            .debug_selector(|| "away-briefing-row".to_owned())
+            .w_full()
+            .flex_none()
+            .overflow_hidden()
+            .h(px(height * presence))
+            // The footer's gap grows in with the row.
+            .mt(px(-spacing::XXS * (1. - presence)))
+            .opacity(presence)
+            .child(
+                div()
+                    .relative()
+                    .top(travel * (1. - presence))
+                    .child(item.render()),
+            ),
     )
 }
 
