@@ -30,7 +30,6 @@ const WORK_PLAN_COUNT_LINE_HEIGHT: f32 = 15.0;
 const WORK_PLAN_STATUS_LINE_HEIGHT: f32 = 13.0;
 const WORK_PLAN_TITLE_BOTTOM: f32 = 3.0;
 const TODO_PLAN_ITEM_HEIGHT: f32 = 40.0;
-const TODO_PLAN_ICON_COLUMN_WIDTH: f32 = 14.0;
 const TODO_PLAN_ICON_GAP: f32 = 10.0;
 const TODO_PLAN_SCROLL_MAX_HEIGHT: f32 = 300.0;
 const WORK_PLAN_POPOVER_WIDTH: f32 = 272.0;
@@ -497,7 +496,7 @@ fn todo_item_row(item: &TodoItem, needs_restart: bool, cx: &gpui::App) -> impl I
         .id(format!("seat-plan-item-{}", item.id))
         .child(
             div()
-                .w(px(TODO_PLAN_ICON_COLUMN_WIDTH))
+                .w(px(INLINE_ICON_SIZE))
                 .pt(px(if item.blocked_reason.is_some() {
                     spacing::XXXS / 2.
                 } else {

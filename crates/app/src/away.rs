@@ -19,10 +19,19 @@ mod paging;
 mod rendering;
 mod requests;
 
-pub(crate) fn status_badge(cx: &gpui::App) -> impl IntoElement {
+/// The floating Away badge, fading in as Away turns on and out as it turns off. With Reduce Motion
+/// `with_animation` renders the settled badge.
+pub(crate) fn status_badge(leaving: bool, cx: &gpui::App) -> impl IntoElement {
     use crate::theme::ActiveHullTheme as _;
-    use gpui_component::{Icon, IconName};
+    use gpui::AnimationExt as _;
+    use gpui_component::{ActiveTheme as _, Icon, IconName};
     let theme = cx.hull_theme();
+    let motion = cx.theme().motion_tokens();
+    let (duration, easing) = if leaving {
+        (motion.duration_fast, motion.easing_exit.clone())
+    } else {
+        (motion.duration_normal, motion.easing_enter.clone())
+    };
     // Opaque, because the badge floats over the content.
     let (fill, border) = theme.accent_hover();
     div()
@@ -45,6 +54,16 @@ pub(crate) fn status_badge(cx: &gpui::App) -> impl IntoElement {
         .child(Icon::new(IconName::Moon).size(px(crate::theme::INLINE_ICON_SIZE)))
         .child("Away is on")
         .test_support()
+        .with_animation(
+            if leaving { "away-badge-exit" } else { "away-badge-enter" },
+            gpui::Animation::new(duration).with_easing(move |t| easing.sample(t)),
+            move |badge, delta| {
+                let shown = if leaving { 1. - delta } else { delta };
+                badge
+                    .opacity(shown)
+                    .mt(px(-crate::theme::spacing::XS * (1. - shown)))
+            },
+        )
 }
 
 pub(crate) struct AwayPageNotice;

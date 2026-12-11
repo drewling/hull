@@ -148,6 +148,31 @@ impl Render for AppShell {
                 this.toggle_palette(window, cx);
             }),
         )
+        .on_action(cx.listener(|this, _: &crate::keymap::ToggleSidebar, window, cx| {
+            this.toggle_roster_sidebar(window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &crate::keymap::SwitchProject, _, cx| {
+            this.sidebar.update(cx, Sidebar::toggle_switcher);
+            cx.notify();
+        }))
+        .on_action(cx.listener(|this, _: &crate::keymap::NewWork, window, cx| {
+            this.open_lead_chat(window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &crate::keymap::StopTeam, window, cx| {
+            if matches!(
+                this.stop_team_state(),
+                super::stop_team::StopTeamState::Ready(_)
+            ) {
+                this.stop_team(window, cx);
+            }
+        }))
+        .on_action(
+            cx.listener(|this, _: &crate::keymap::ToggleTeamChats, window, cx| {
+                if this.active_seat_view(cx).is_some() {
+                    this.toggle_team_chats(window, cx);
+                }
+            }),
+        )
         .on_action(cx.listener(|this, _: &super::OpenFolder, _, cx| {
             this.create_project_from_picker(cx);
         }))
@@ -459,7 +484,8 @@ impl AppShell {
         let toasts = crate::toast_stack::ToastLayer::overlay(window, cx);
         // Away floats over the top of the content so toggling it never moves what is underneath.
         // A toast takes the same place; the sidebar's Away switch still shows the mode meanwhile.
-        if self.away.read(cx).is_away() && toasts.is_none() {
+        let away_on = self.away.read(cx).is_away();
+        if (away_on || self.away_badge_leaving.is_some()) && toasts.is_none() {
             content_panel = content_panel.relative().child(
                 div()
                     .absolute()
@@ -468,7 +494,7 @@ impl AppShell {
                     .right_0()
                     .flex()
                     .justify_center()
-                    .child(crate::away::status_badge(cx)),
+                    .child(crate::away::status_badge(!away_on, cx)),
             );
         }
         main_panel = main_panel.child(content_panel).children(toasts);

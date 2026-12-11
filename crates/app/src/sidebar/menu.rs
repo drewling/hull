@@ -24,7 +24,6 @@ const SIDEBAR_HEADER_HEIGHT: f32 = 28.0;
 const SIDEBAR_HEADER_GAP: f32 = 8.0;
 const SIDEBAR_COMPACT_SWITCHER_WIDTH: f32 = 45.0;
 const SIDEBAR_MARK_BOX_SIZE: f32 = 20.0;
-const SIDEBAR_MARK_GLYPH_SIZE: f32 = 12.0;
 const SIDEBAR_WORDMARK_SIZE: f32 = 13.0;
 
 impl Sidebar {
@@ -437,7 +436,7 @@ fn switcher_contents(props: &SidebarProps, compact: bool, cx: &gpui::App) -> imp
                         .data(include_bytes!(
                             "../../../../assets/icon/Hull.icon/Assets/icon.svg"
                         ))
-                        .size(px(SIDEBAR_MARK_GLYPH_SIZE))
+                        .size(px(crate::theme::ICON_SIZE_SM))
                         .text_color(theme.text_muted),
                 ),
         )

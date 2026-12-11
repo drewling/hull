@@ -3,7 +3,10 @@
 //! the shell's own handlers.
 
 use crate::keymap::{self, ActionId, KeymapState};
-use crate::{CheckForUpdates, Quit, ShowAbout, shell::OpenFolder};
+use crate::{
+    CheckForUpdates, HideApp, HideOtherApps, MinimizeWindow, Quit, ShowAbout, ShowAllApps,
+    ToggleFullScreen, ZoomWindow, decisions_view::ShowInbox, shell::OpenFolder,
+};
 use gpui::{
     Action, App, KeyBinding, KeyBindingContextPredicate, KeyBindingMetaIndex, Menu, MenuItem,
     OsAction, SystemMenuType,
@@ -22,6 +25,16 @@ pub(crate) fn install(cx: &mut App) {
         (
             ActionId::OpenCommandPalette,
             keymap::OpenCommandPalette.boxed_clone(),
+        ),
+        (ActionId::ToggleSidebar, keymap::ToggleSidebar.boxed_clone()),
+        (ActionId::SwitchProject, keymap::SwitchProject.boxed_clone()),
+        (ActionId::NewWork, keymap::NewWork.boxed_clone()),
+        (ActionId::StopTeam, keymap::StopTeam.boxed_clone()),
+        (ActionId::OpenInbox, ShowInbox.boxed_clone()),
+        (ActionId::FindInChat, keymap::FindInChat.boxed_clone()),
+        (
+            ActionId::ToggleTeamChats,
+            keymap::ToggleTeamChats.boxed_clone(),
         ),
     ];
     let mut bindings: Vec<KeyBinding> = cx
@@ -69,13 +82,23 @@ fn menus() -> Vec<Menu> {
                 MenuItem::separator(),
                 MenuItem::os_submenu("Services", SystemMenuType::Services),
                 MenuItem::separator(),
+                MenuItem::action("Hide Hull", HideApp),
+                MenuItem::action("Hide Others", HideOtherApps),
+                MenuItem::action("Show All", ShowAllApps),
+                MenuItem::separator(),
                 MenuItem::action("Quit Hull", Quit),
             ],
             disabled: false,
         },
         Menu {
             name: "File".into(),
-            items: vec![MenuItem::action("Open Folder…", OpenFolder)],
+            items: vec![
+                MenuItem::action("New Chat", keymap::NewWork),
+                MenuItem::action("Open Folder…", OpenFolder),
+                MenuItem::separator(),
+                MenuItem::action("Switch Project…", keymap::SwitchProject),
+                MenuItem::action("Stop Team", keymap::StopTeam),
+            ],
             disabled: false,
         },
         Menu {
@@ -88,15 +111,30 @@ fn menus() -> Vec<Menu> {
                 MenuItem::os_action("Copy", Copy, OsAction::Copy),
                 MenuItem::os_action("Paste", Paste, OsAction::Paste),
                 MenuItem::os_action("Select All", SelectAll, OsAction::SelectAll),
+                MenuItem::separator(),
+                MenuItem::action("Find in Chat…", keymap::FindInChat),
             ],
             disabled: false,
         },
         Menu {
             name: "View".into(),
-            items: vec![MenuItem::action(
-                "Command Palette",
-                keymap::OpenCommandPalette,
-            )],
+            items: vec![
+                MenuItem::action("Command Palette", keymap::OpenCommandPalette),
+                MenuItem::separator(),
+                MenuItem::action("Inbox", ShowInbox),
+                MenuItem::action("Toggle Sidebar", keymap::ToggleSidebar),
+                MenuItem::action("Toggle Tiled Chats", keymap::ToggleTeamChats),
+                MenuItem::separator(),
+                MenuItem::action("Enter Full Screen", ToggleFullScreen),
+            ],
+            disabled: false,
+        },
+        Menu {
+            name: "Window".into(),
+            items: vec![
+                MenuItem::action("Minimize", MinimizeWindow),
+                MenuItem::action("Zoom", ZoomWindow),
+            ],
             disabled: false,
         },
     ]

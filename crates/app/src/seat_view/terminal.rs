@@ -41,12 +41,23 @@ const DEFAULT_HEIGHT: f32 = 240.0;
 const MIN_HEIGHT: f32 = 120.0;
 const SCROLLBACK_LINES: usize = 10_000;
 
-gpui::actions!(hull_terminal, [ResizeUp, ResizeDown, FocusComposer]);
+gpui::actions!(
+    hull_terminal,
+    [
+        ResizeUp,
+        ResizeDown,
+        FocusComposer,
+        NewTerminalTab,
+        CloseTerminalTab,
+        NextTerminalTab,
+        PreviousTerminalTab
+    ]
+);
 
 /// ⌘V is bound here because the app binds Paste only for text inputs. Tab and Shift-Tab are
 /// unbound so they reach the shell instead of moving focus; Control-Tab is the keyboard's way
-/// back to the composer.
-pub(crate) fn terminal_bindings() -> [KeyBinding; 6] {
+/// back to the composer. ⌘T, ⌘W and ⇧⌘[ ⇧⌘] open, close and switch tabs.
+pub(crate) fn terminal_bindings() -> [KeyBinding; 10] {
     [
         KeyBinding::new("ctrl-tab", FocusComposer, Some("Terminal")),
         KeyBinding::new("tab", gpui::NoAction, Some("Terminal")),
@@ -54,6 +65,10 @@ pub(crate) fn terminal_bindings() -> [KeyBinding; 6] {
         KeyBinding::new("up", ResizeUp, Some("TerminalDivider")),
         KeyBinding::new("down", ResizeDown, Some("TerminalDivider")),
         KeyBinding::new("cmd-v", Paste, Some("Terminal")),
+        KeyBinding::new("cmd-t", NewTerminalTab, Some("Terminal")),
+        KeyBinding::new("cmd-w", CloseTerminalTab, Some("Terminal")),
+        KeyBinding::new("cmd-shift-]", NextTerminalTab, Some("Terminal")),
+        KeyBinding::new("cmd-shift-[", PreviousTerminalTab, Some("Terminal")),
     ]
 }
 
@@ -102,10 +117,6 @@ pub(crate) struct TerminalSession {
     /// The folder for the header, with the home folder shown as `~`.
     label: SharedString,
     size: Cell<(usize, usize)>,
-    /// The panel's height, kept so the seat's panel returns at the size it was left.
-    height: Cell<f32>,
-    /// Whether the terminal, not the composer, last had the seat's keyboard focus.
-    focused: Cell<bool>,
     _events: gpui::Task<()>,
 }
 
@@ -189,8 +200,6 @@ impl TerminalSession {
                 input,
                 label: label.into(),
                 size: Cell::new((80, 24)),
-                height: Cell::new(DEFAULT_HEIGHT),
-                focused: Cell::new(false),
                 _events: events,
             }
         }))
@@ -228,65 +237,189 @@ impl TerminalSession {
     }
 }
 
-/// A seat view's panel over its seat's session.
+/// One seat's terminals, the sessions behind its tabs. The app shell keeps it while Hull runs;
+/// it emits `TerminalExited` when the last shell ends.
+pub(crate) struct TerminalTabs {
+    tabs: Vec<Tab>,
+    active: usize,
+    /// Numbers the next tab; closed tabs do not give theirs back.
+    next_number: usize,
+    /// The panel's height, kept so the seat's panel returns at the size it was left.
+    height: Cell<f32>,
+    /// Whether a terminal, not the composer, last had the seat's keyboard focus.
+    focused: Cell<bool>,
+}
+
+struct Tab {
+    number: usize,
+    session: Entity<TerminalSession>,
+    _exited: gpui::Subscription,
+}
+
+impl EventEmitter<TerminalExited> for TerminalTabs {}
+
+impl TerminalTabs {
+    fn new(session: Entity<TerminalSession>, cx: &mut Context<Self>) -> Self {
+        let mut tabs = Self {
+            tabs: Vec::new(),
+            active: 0,
+            next_number: 1,
+            height: Cell::new(DEFAULT_HEIGHT),
+            focused: Cell::new(false),
+        };
+        tabs.add(session, cx);
+        tabs
+    }
+
+    /// Opens `session` as the newest tab and selects it.
+    fn add(&mut self, session: Entity<TerminalSession>, cx: &mut Context<Self>) {
+        let exited = cx.subscribe(&session, |tabs, session, _: &TerminalExited, cx| {
+            if let Some(index) = tabs.index_of(&session) {
+                tabs.close(index, cx);
+            }
+        });
+        self.tabs.push(Tab {
+            number: self.next_number,
+            session,
+            _exited: exited,
+        });
+        self.next_number += 1;
+        self.active = self.tabs.len() - 1;
+        cx.notify();
+    }
+
+    /// Ends the tab's shell. Closing the last tab ends the terminal.
+    fn close(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index >= self.tabs.len() {
+            return;
+        }
+        self.tabs.remove(index);
+        if self.tabs.is_empty() {
+            cx.emit(TerminalExited);
+        } else if self.active > index || self.active == self.tabs.len() {
+            self.active -= 1;
+        }
+        cx.notify();
+    }
+
+    fn select(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index < self.tabs.len() && self.active != index {
+            self.active = index;
+            cx.notify();
+        }
+    }
+
+    fn index_of(&self, session: &Entity<TerminalSession>) -> Option<usize> {
+        self.tabs.iter().position(|tab| tab.session == *session)
+    }
+
+    fn active_session(&self) -> &Entity<TerminalSession> {
+        &self.tabs[self.active].session
+    }
+}
+
+/// A seat view's panel over its seat's terminals.
 pub(super) struct TerminalPanel {
-    pub(super) session: Entity<TerminalSession>,
-    grid: Entity<TerminalGrid>,
-    focus: FocusHandle,
+    pub(super) tabs: Entity<TerminalTabs>,
+    /// One screen per tab, created as the tab opens.
+    grids: Vec<(Entity<TerminalSession>, Entity<TerminalGrid>)>,
+    composer: FocusHandle,
     pub(super) resize_focus: FocusHandle,
+    tab_scroll: gpui::ScrollHandle,
     /// Focus the terminal when the panel is next drawn; a rebuilt view may not be drawn yet.
     refocus: bool,
-    _subscriptions: [gpui::Subscription; 3],
+    _subscriptions: Vec<gpui::Subscription>,
 }
 
 impl TerminalPanel {
-    /// Focuses the terminal on its first draw when it last had the seat's focus.
+    /// Shows every tab of `tabs`, focusing the terminal on its first draw when it last had the
+    /// seat's focus.
     fn attach(
-        session: Entity<TerminalSession>,
+        tabs: Entity<TerminalTabs>,
         composer: &FocusHandle,
         window: &mut Window,
         cx: &mut Context<SeatView>,
     ) -> Self {
-        let focus = cx.focus_handle().tab_stop(true);
-        let (terminal, typing) = (session.clone(), session.clone());
-        let subscriptions = [
-            cx.on_focus(&focus, window, move |_, _, cx| {
-                terminal.read(cx).focused.set(true);
-            }),
-            cx.on_focus_in(composer, window, move |_, _, cx| {
-                typing.read(cx).focused.set(false);
-            }),
-            cx.subscribe_in(
-                &session,
-                window,
-                |view, _, _: &TerminalExited, window, cx| {
+        let typing = tabs.clone();
+        let refocus = tabs.read(cx).focused.get();
+        let mut panel = Self {
+            tabs: tabs.clone(),
+            grids: Vec::new(),
+            composer: composer.clone(),
+            resize_focus: cx.focus_handle().tab_stop(true),
+            tab_scroll: gpui::ScrollHandle::new(),
+            refocus,
+            _subscriptions: vec![
+                cx.on_focus_in(composer, window, move |_, _, cx| {
+                    typing.read(cx).focused.set(false);
+                }),
+                cx.subscribe_in(&tabs, window, |view, _, _: &TerminalExited, window, cx| {
                     view.close_terminal(window, cx);
-                },
-            ),
-        ];
-        let refocus = session.read(cx).focused.get();
+                }),
+                cx.observe(&tabs, |view, tabs, cx| {
+                    if let Some(panel) = &mut view.terminal {
+                        panel.sync_grids(tabs.read(cx));
+                    }
+                }),
+            ],
+        };
+        let sessions: Vec<_> = tabs.read(cx).tabs.iter().map(|tab| tab.session.clone()).collect();
+        for session in sessions {
+            panel.add_grid(session, window, cx);
+        }
+        panel
+    }
+
+    fn add_grid(
+        &mut self,
+        session: Entity<TerminalSession>,
+        window: &mut Window,
+        cx: &mut Context<SeatView>,
+    ) {
+        let focus = cx.focus_handle().tab_stop(true);
+        let tabs = self.tabs.clone();
+        self._subscriptions
+            .push(cx.on_focus(&focus, window, move |_, _, cx| {
+                tabs.read(cx).focused.set(true);
+            }));
+        let composer = self.composer.clone();
         let grid = cx.new(|cx| TerminalGrid {
             session: session.clone(),
-            focus: focus.clone(),
-            composer: composer.clone(),
+            focus,
+            composer,
             scroll_remainder: 0.,
             _redraw: cx.observe(&session, |_, _, cx| cx.notify()),
         });
-        Self {
-            session,
-            grid,
-            focus,
-            resize_focus: cx.focus_handle().tab_stop(true),
-            refocus,
-            _subscriptions: subscriptions,
-        }
+        self.grids.push((session, grid));
+    }
+
+    /// Forgets the screens of tabs that have ended.
+    fn sync_grids(&mut self, tabs: &TerminalTabs) {
+        self.grids
+            .retain(|(session, _)| tabs.index_of(session).is_some());
+    }
+
+    fn active_grid(&self, cx: &App) -> Option<&Entity<TerminalGrid>> {
+        let active = self.tabs.read(cx).active_session();
+        self.grids
+            .iter()
+            .find(|(session, _)| session == active)
+            .map(|(_, grid)| grid)
     }
 
     /// Focus listeners fire only for drawn elements, so a focus made before the first draw is
     /// recorded here.
     fn focus(&self, window: &mut Window, cx: &mut App) {
-        self.session.read(cx).focused.set(true);
-        self.focus.focus(window, cx);
+        self.tabs.read(cx).focused.set(true);
+        if let Some(focus) = self.active_grid(cx).map(|grid| grid.read(cx).focus.clone()) {
+            focus.focus(window, cx);
+        }
+    }
+
+    fn has_focus(&self, window: &Window, cx: &App) -> bool {
+        self.grids
+            .iter()
+            .any(|(_, grid)| grid.read(cx).focus.contains_focused(window, cx))
     }
 }
 
@@ -402,11 +535,23 @@ impl Render for TerminalGrid {
 }
 
 impl SeatView {
+    /// Opens the seat's terminal, or focuses it when it is already open.
     pub(crate) fn open_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(terminal) = &self.terminal {
             terminal.focus(window, cx);
             return;
         }
+        self.spawn_terminal(window, cx);
+    }
+
+    /// Opens another tab in the seat's working folder.
+    fn new_terminal_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.spawn_terminal(window, cx);
+    }
+
+    /// Starts a shell in the seat's working folder as the seat's first terminal, or as a new tab
+    /// beside the open ones.
+    fn spawn_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(project), seat) = (self.target.project, self.target.seat) else {
             return;
         };
@@ -416,21 +561,14 @@ impl SeatView {
             let launch = data.terminal_environment();
             let folder = data.seat_working_directory(project, seat).await;
             this.update_in(cx, |this, window, cx| {
-                if this.target != target || this.terminal.is_some() {
+                if this.target != target {
                     return;
                 }
                 let spawned = launch.and_then(|env| {
                     TerminalSession::spawn(folder?, env, cx).map_err(|e| e.to_string())
                 });
                 match spawned {
-                    Ok(session) => {
-                        let composer = this.editor.read(cx).focus_handle(cx);
-                        let terminal =
-                            TerminalPanel::attach(session.clone(), &composer, window, cx);
-                        terminal.focus(window, cx);
-                        this.terminal = Some(terminal);
-                        cx.emit(super::SeatViewEvent::TerminalOpened(session));
-                    }
+                    Ok(session) => this.attach_session(session, window, cx),
                     Err(error) => {
                         this.composer_error =
                             Some(format!("Could not open Terminal: {error}").into());
@@ -442,34 +580,55 @@ impl SeatView {
         }));
     }
 
-    /// Shows the seat's running session at its last height when its view is rebuilt, with focus
-    /// back in the terminal if it had it.
-    pub(crate) fn restore_terminal(
+    fn attach_session(
         &mut self,
         session: Entity<TerminalSession>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(terminal) = &mut self.terminal {
+            terminal.tabs.update(cx, |tabs, cx| tabs.add(session.clone(), cx));
+            terminal.add_grid(session, window, cx);
+            terminal.focus(window, cx);
+            return;
+        }
+        let tabs = cx.new(|cx| TerminalTabs::new(session, cx));
+        let composer = self.editor.read(cx).focus_handle(cx);
+        let terminal = TerminalPanel::attach(tabs.clone(), &composer, window, cx);
+        terminal.focus(window, cx);
+        self.terminal = Some(terminal);
+        cx.emit(super::SeatViewEvent::TerminalOpened(tabs));
+    }
+
+    /// Shows the seat's running terminals at their last height when its view is rebuilt, with
+    /// focus back in the terminal if it had it.
+    pub(crate) fn restore_terminal(
+        &mut self,
+        tabs: Entity<TerminalTabs>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.terminal.is_none() {
             let composer = self.editor.read(cx).focus_handle(cx);
-            self.terminal = Some(TerminalPanel::attach(session, &composer, window, cx));
+            self.terminal = Some(TerminalPanel::attach(tabs, &composer, window, cx));
             cx.notify();
         }
     }
 
-    /// Ends the seat's session: the app shell drops its handle on `TerminalClosed`. Typing goes
-    /// back to the composer only if the terminal had focus, not when a palette or dialog does.
+    /// Ends the seat's terminals: the app shell drops its handle on `TerminalClosed`. Typing goes
+    /// back to the composer only if a terminal had focus, not when a palette or dialog does.
     pub(super) fn close_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let focused = self
             .terminal
             .as_ref()
-            .is_some_and(|terminal| terminal.focus.contains_focused(window, cx));
+            .is_some_and(|terminal| terminal.has_focus(window, cx));
         if self.end_terminal(cx) && focused {
             self.editor.read(cx).focus_handle(cx).focus(window, cx);
         }
     }
 
-    /// Ends the seat's session without moving focus, for a project that was archived or deleted.
+    /// Ends the seat's terminals without moving focus, for a project that was archived or
+    /// deleted.
     pub(crate) fn end_terminal(&mut self, cx: &mut Context<Self>) -> bool {
         if self.terminal.take().is_none() {
             return false;
@@ -479,6 +638,35 @@ impl SeatView {
         true
     }
 
+    /// Ends one tab's shell. The last tab takes the panel with it, through `TerminalExited`.
+    fn close_terminal_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(terminal) = &self.terminal else {
+            return;
+        };
+        terminal.tabs.update(cx, |tabs, cx| tabs.close(index, cx));
+        if let Some(terminal) = &self.terminal {
+            terminal.focus(window, cx);
+        }
+    }
+
+    fn select_terminal_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(terminal) = &self.terminal {
+            terminal.tabs.update(cx, |tabs, cx| tabs.select(index, cx));
+            terminal.focus(window, cx);
+        }
+    }
+
+    /// Moves the selection by `step` tabs, wrapping around the ends.
+    fn step_terminal_tab(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(terminal) = &self.terminal else {
+            return;
+        };
+        let tabs = terminal.tabs.read(cx);
+        let count = tabs.tabs.len() as isize;
+        let next = (tabs.active as isize + step).rem_euclid(count) as usize;
+        self.select_terminal_tab(next, window, cx);
+    }
+
     fn terminal_max_height(window: &Window) -> f32 {
         (f32::from(window.viewport_size().height) * 0.7).max(MIN_HEIGHT)
     }
@@ -486,7 +674,7 @@ impl SeatView {
     fn resize_terminal_by(&mut self, delta: f32, window: &Window, cx: &mut Context<Self>) {
         if let Some(terminal) = &self.terminal {
             let max = Self::terminal_max_height(window);
-            let height = &terminal.session.read(cx).height;
+            let height = &terminal.tabs.read(cx).height;
             height.set((height.get().min(max) + delta).clamp(MIN_HEIGHT, max));
             cx.notify();
         }
@@ -503,9 +691,8 @@ impl SeatView {
         if std::mem::take(&mut terminal.refocus) {
             terminal.focus(window, cx);
         }
-        let session = terminal.session.read(cx);
-        let (label, height) = (session.label.clone(), session.height.get().min(max_height));
-        let grid = terminal.grid.clone();
+        let height = terminal.tabs.read(cx).height.get().min(max_height);
+        let grid = terminal.active_grid(cx)?.clone();
         let resize_focus = terminal.resize_focus.clone();
         Some(
             div()
@@ -518,8 +705,6 @@ impl SeatView {
                 .flex()
                 .flex_col()
                 .bg(theme.bg)
-                .border_t_1()
-                .border_color(theme.border)
                 .on_drag_move(cx.listener(
                     |this, event: &gpui::DragMoveEvent<TerminalResize>, window, cx| {
                         let position = event.event.position.y;
@@ -527,8 +712,23 @@ impl SeatView {
                         this.resize_terminal_by(delta, window, cx);
                     },
                 ))
+                .on_action(cx.listener(|this, _: &NewTerminalTab, window, cx| {
+                    this.new_terminal_tab(window, cx);
+                }))
+                .on_action(cx.listener(|this, _: &CloseTerminalTab, window, cx| {
+                    if let Some(terminal) = &this.terminal {
+                        let active = terminal.tabs.read(cx).active;
+                        this.close_terminal_tab(active, window, cx);
+                    }
+                }))
+                .on_action(cx.listener(|this, _: &NextTerminalTab, window, cx| {
+                    this.step_terminal_tab(1, window, cx);
+                }))
+                .on_action(cx.listener(|this, _: &PreviousTerminalTab, window, cx| {
+                    this.step_terminal_tab(-1, window, cx);
+                }))
                 .child(self.terminal_divider(&resize_focus, window, cx))
-                .child(self.terminal_header(label, &theme, cx))
+                .child(self.terminal_header(&theme, cx))
                 .child(grid),
         )
     }
@@ -565,26 +765,66 @@ impl SeatView {
         }))
     }
 
-    fn terminal_header(
-        &self,
-        folder: SharedString,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
+    fn terminal_header(&mut self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+        use gpui_component::tab::{Tab, TabBar};
+
+        let Some(terminal) = &self.terminal else {
+            return div();
+        };
+        let tabs = terminal.tabs.read(cx);
+        let active = tabs.active;
+        let closable = tabs.tabs.len() > 1;
+        let folder = tabs.active_session().read(cx).label.clone();
+        terminal.tab_scroll.scroll_to_item(active);
+        let strip = TabBar::new("terminal-tabs")
+            .pill()
+            .track_scroll(&terminal.tab_scroll)
+            .selected_index(active)
+            .on_click(cx.listener(|this, index: &usize, window, cx| {
+                this.select_terminal_tab(*index, window, cx);
+            }))
+            .children(tabs.tabs.iter().enumerate().map(|(index, tab)| {
+                Tab::new()
+                    .label(format!("Terminal {}", tab.number))
+                    .when(closable, |item| {
+                        item.suffix(
+                            crate::components::action_button(
+                                ("close-terminal-tab", index),
+                                crate::components::ActionVariant::Icon,
+                                crate::components::ActionSize::Small,
+                            )
+                            .accessibility_label(format!("Close Terminal {}", tab.number))
+                            .child(Icon::new(IconName::Close).size(px(INLINE_ICON_SIZE)))
+                            .tooltip("Close tab")
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.close_terminal_tab(index, window, cx);
+                            })),
+                        )
+                    })
+            }));
         div()
             .h(px(TERMINAL_HEADER_HEIGHT))
             .flex_none()
             .flex()
             .items_center()
             .gap(px(spacing::XS))
-            .pl(px(spacing::MD))
+            .pl(px(spacing::XS))
             .pr(px(spacing::XS))
             .border_b_1()
             .border_color(theme.border)
+            .child(div().min_w_0().child(strip))
             .child(
-                Icon::new(IconName::Folder)
-                    .size(px(INLINE_ICON_SIZE))
-                    .text_color(theme.text_muted),
+                crate::components::action_button(
+                    "new-terminal-tab",
+                    crate::components::ActionVariant::Icon,
+                    crate::components::ActionSize::Small,
+                )
+                .accessibility_label("New terminal")
+                .child(Icon::new(IconName::Plus).size(px(INLINE_ICON_SIZE)))
+                .tooltip("New terminal")
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.new_terminal_tab(window, cx);
+                })),
             )
             .child(
                 div()
@@ -592,6 +832,7 @@ impl SeatView {
                     .flex_1()
                     .min_w_0()
                     .truncate()
+                    .text_right()
                     .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
                     .tooltip(|window, cx| {

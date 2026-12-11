@@ -7,13 +7,12 @@ use gpui::{
 use super::rows::status_dot;
 use super::{Active, Sidebar, SidebarEvent, SidebarProps};
 use crate::hull_row::HullRow;
-use crate::theme::{ActiveHullTheme as _, CONTROL_RADIUS, spacing};
+// Seat symbols draw at the inline icon size inside their 20px (list) or 24px (rail) slot.
+use crate::theme::{ActiveHullTheme as _, CONTROL_RADIUS, INLINE_ICON_SIZE, spacing};
 use crate::view_model::AppSeatStatus;
 
 const SIDEBAR_RAIL_BUTTON: f32 = 32.0;
 const SIDEBAR_RAIL_AVATAR_SIZE: f32 = 24.0;
-/// Seat symbols draw at 14px inside their 20px (list) or 24px (rail) slot, as in the FigCraft frames.
-const SEAT_SYMBOL_SIZE: f32 = 14.0;
 
 pub(super) fn rail_item(
     id: impl Into<ElementId>,
@@ -133,14 +132,14 @@ pub(super) fn seat_avatar(
     let status = app_seat_status_for_view(seat);
 
     let symbol = div()
-        .size(px(SEAT_SYMBOL_SIZE))
+        .size(px(INLINE_ICON_SIZE))
         .flex()
         .items_center()
         .justify_center()
         .child(
             gpui::svg()
                 .path(path)
-                .size(px(SEAT_SYMBOL_SIZE))
+                .size(px(INLINE_ICON_SIZE))
                 .text_color(crate::seat_symbol::seat_tone(&theme, tone)),
         );
     div()

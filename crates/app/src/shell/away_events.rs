@@ -3,6 +3,28 @@ use crate::away::AwayEvent;
 use gpui::{Context, Entity, Window};
 
 impl AppShell {
+    /// Keeps the Away badge mounted for its exit when Away turns off; Reduce Motion removes it at
+    /// once.
+    pub(super) fn sync_away_badge(&mut self, on: bool, cx: &mut Context<Self>) {
+        use gpui_component::ActiveTheme as _;
+
+        if std::mem::replace(&mut self.away_badge_on, on) == on {
+            return;
+        }
+        self.away_badge_leaving = (!on && !cx.reduce_motion()).then(|| {
+            let exit = cx.theme().motion_tokens().duration_fast;
+            cx.spawn(async move |shell, cx| {
+                cx.background_executor().timer(exit).await;
+                shell
+                    .update(cx, |shell, cx| {
+                        shell.away_badge_leaving = None;
+                        cx.notify();
+                    })
+                    .ok(); // the shell may be gone
+            })
+        });
+    }
+
     pub(super) fn on_away_event(
         &mut self,
         _: &Entity<crate::away::AwayView>,

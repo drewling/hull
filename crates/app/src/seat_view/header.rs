@@ -229,11 +229,17 @@ impl SeatView {
         } else {
             "Show team chats"
         };
+        let tooltip = cx
+            .try_global::<crate::keymap::KeymapState>()
+            .and_then(|keymap| {
+                crate::keymap::display_state_chord(crate::keymap::ActionId::ToggleTeamChats, keymap)
+            })
+            .map_or_else(|| label.to_owned(), |chord| format!("{label} ({chord})"));
         header_glass_button("seat-team-chats")
             .selected(self.team_tiles.is_some())
             .accessibility_id("seat-team-chats")
             .accessibility_label(label)
-            .tooltip(label)
+            .tooltip(tooltip)
             .icon(gpui_kit::assets::IconName::LayoutGrid)
             .on_click(cx.listener(|_, _, _, cx| cx.emit(super::SeatViewEvent::ToggleTeamChats)))
     }

@@ -16,10 +16,7 @@ use crate::{
         settings_section,
     },
     runtime_data::RuntimeHostData,
-    theme::{
-        ActiveHullTheme as _, BODY_LINE_HEIGHT, BODY_SIZE, META_SIZE,
-        SETTINGS_ROW_META_LINE_HEIGHT, SETTINGS_ROW_TEXT_GAP, spacing,
-    },
+    theme::{ActiveHullTheme as _, spacing},
 };
 
 const SERVER_ROW_MIN_HEIGHT: f32 = 72.0;
@@ -310,57 +307,29 @@ impl McpSettingsView {
         let weak = cx.weak_entity();
         let toggle_context = self.context.clone();
         let remove_context = self.context.clone();
-        div()
-            .w_full()
-            .min_w_0()
-            .min_h(px(SERVER_ROW_MIN_HEIGHT))
-            .flex()
-            .items_center()
-            .gap(px(spacing::MD))
-            .py(px(spacing::XS))
-            .border_b_1()
-            .border_color(theme.border)
+        super::tools::settings_row_shell(SERVER_ROW_MIN_HEIGHT, cx)
             .child(
-                div()
-                    .min_w_0()
-                    .flex_1()
-                    .flex()
-                    .flex_col()
-                    .gap(px(SETTINGS_ROW_TEXT_GAP))
+                super::tools::settings_row_stack()
                     .child(
-                        div()
+                        super::tools::settings_row_title(name.clone(), cx)
                             .id(("mcp-server-name", index))
-                            .min_w_0()
                             .truncate()
                             .role(gpui::Role::Label)
                             .aria_label(name.clone())
                             .tooltip(move |window, cx| {
                                 Tooltip::new(name_tooltip.clone()).build(window, cx)
-                            })
-                            .text_size(px(BODY_SIZE))
-                            .line_height(px(BODY_LINE_HEIGHT))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(theme.text)
-                            .child(name.clone()),
+                            }),
                     )
                     .child(
-                        div()
+                        super::tools::settings_row_meta(status_label.clone(), cx)
                             .id(("mcp-server-status", index))
-                            .min_w_0()
                             .truncate()
                             .role(gpui::Role::Label)
-                            .aria_label(status_label.clone())
+                            .aria_label(status_label)
                             .tooltip(move |window, cx| {
                                 Tooltip::new(status_tooltip.clone()).build(window, cx)
                             })
-                            .text_size(px(META_SIZE))
-                            .line_height(px(SETTINGS_ROW_META_LINE_HEIGHT))
-                            .text_color(if failed {
-                                theme.status_error
-                            } else {
-                                theme.text_muted
-                            })
-                            .child(status_label),
+                            .when(failed, |meta| meta.text_color(theme.status_error)),
                     ),
             )
             .when(needs_sign_in, |row| {

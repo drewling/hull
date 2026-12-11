@@ -16,7 +16,6 @@ use super::{ModelChoiceListener, ModelChoiceTarget, ModelPickerChoice};
 pub(super) const MODEL_MENU_MAX_WIDTH: f32 = 280.0;
 const MODEL_HEADING_INSET: f32 = 10.0;
 const MODEL_HEADING_HEIGHT: f32 = 30.0;
-const MODEL_ICON_SIZE: f32 = 16.0;
 /// The list never grows past this, so the menu keeps one size while models load.
 const MODEL_RESULTS_MAX_HEIGHT: f32 = 340.0;
 // Model labels align with the provider headings: heading icon, gap and inset.
@@ -640,11 +639,11 @@ fn provider_heading(heading: String, cx: &App) -> impl IntoElement {
         .gap(px(6.))
         .pb(px(spacing::XXS))
         .pl(px(MODEL_HEADING_INSET))
-        .child(div().size(px(MODEL_ICON_SIZE)).flex_shrink_0().children(
+        .child(div().size(px(crate::theme::ICON_SIZE)).flex_shrink_0().children(
             provider_mark(&heading, theme).map(|(path, color)| {
                 gpui::svg()
                     .path(path)
-                    .size(px(MODEL_ICON_SIZE))
+                    .size(px(crate::theme::ICON_SIZE))
                     .text_color(color)
             }),
         ))

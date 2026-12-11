@@ -10,7 +10,7 @@ pub(crate) mod file_preview;
 mod glide;
 mod terminal;
 pub(crate) use command_suggestions::command_footer_bindings;
-pub(crate) use terminal::{TerminalExited, TerminalSession, terminal_bindings};
+pub(crate) use terminal::{TerminalExited, TerminalTabs, terminal_bindings};
 mod header;
 mod instructions;
 mod presentation;
@@ -121,9 +121,9 @@ pub(crate) enum SeatViewEvent {
     },
     /// Return to the chat whose handoff opened this one.
     Back,
-    /// The seat's Terminal opened; the app shell keeps the session while Hull runs.
-    TerminalOpened(gpui::Entity<TerminalSession>),
-    /// Close terminal ended the seat's session.
+    /// The seat's Terminal opened; the app shell keeps its tabs while Hull runs.
+    TerminalOpened(gpui::Entity<TerminalTabs>),
+    /// Close terminal ended the seat's terminals.
     TerminalClosed,
     /// The header asked to switch between this chat and the tiled team chats.
     ToggleTeamChats,
@@ -168,8 +168,10 @@ pub(crate) struct SeatView {
     command_footer_focus: FocusHandle,
     command_footer_was_focused: std::rc::Rc<std::cell::Cell<bool>>,
     welcome_scroll: gpui::ScrollHandle,
-    /// Where the composer sat on the welcome screen, so the first send can glide it down.
+    /// Where the composer sat on the welcome screen and where it docks, so it can glide between
+    /// them when the first send leaves the welcome and when clearing the chat returns to it.
     welcome_composer_top: std::rc::Rc<std::cell::Cell<Option<gpui::Pixels>>>,
+    docked_composer_top: std::rc::Rc<std::cell::Cell<Option<gpui::Pixels>>>,
     was_welcome: bool,
     /// The running glide: which one it is (a new one replays) and where it starts.
     composer_glide: Option<(usize, gpui::Pixels)>,
@@ -640,6 +642,7 @@ impl SeatView {
             command_footer_was_focused: Default::default(),
             welcome_scroll: gpui::ScrollHandle::new(),
             welcome_composer_top: std::rc::Rc::default(),
+            docked_composer_top: std::rc::Rc::default(),
             was_welcome: false,
             composer_glide: None,
             glides: 0,
@@ -1023,6 +1026,7 @@ impl SeatView {
         self.active = active;
         // A welcome left behind while hidden is not a first send.
         self.was_welcome &= active;
+        self.docked_composer_top.take();
         self.transcript
             .update(cx, |transcript, cx| transcript.set_active(active, cx));
         self.file_preview

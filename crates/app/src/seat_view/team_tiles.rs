@@ -1,8 +1,10 @@
 //! The tiled team view: the project's seat chats side by side, one shared composer below.
 //!
-//! The lead fills the first column; the other seats stack two per column in roster order. Only
-//! columns in or next to the viewport hold a transcript, so a large roster loads chats as they
-//! scroll into view; a transcript the reader scrolled away from stays loaded to keep their place.
+//! The grid has two rows and as many columns as the tiles need. The lead starts as a full column
+//! and the other seats as one cell each, placed in roster order into the first free spot; a tile
+//! the user stretches over more cells pushes the ones after it along. Only columns in or next to
+//! the viewport hold a transcript, so a large roster loads chats as they scroll into view; a
+//! transcript the reader scrolled away from stays loaded to keep their place.
 //!
 //! Until the user drags a divider, the columns share the grid's width equally, never narrower
 //! than `MIN_TILE_WIDTH`; narrower grids scroll sideways.
@@ -25,14 +27,34 @@ use crate::view_model::{AppSeatStatus, app_seat_status_for_view};
 
 const MIN_TILE_WIDTH: f32 = 360.0;
 const TILE_HEADER_HEIGHT: f32 = 36.0;
+const GRID_ROWS: usize = 2;
+const MAX_TILE_COLUMNS: usize = 4;
+/// The pointer target of a tile's edge grips; the visible grip is smaller.
+const GRIP_HIT: f32 = 14.0;
+const GRIP_LENGTH: f32 = 28.0;
+const GRIP_THICKNESS: f32 = 3.0;
 
 gpui::actions!(
     team_tiles,
-    [SelectTile, FocusLeft, FocusRight, FocusUp, FocusDown]
+    [
+        SelectTile,
+        FocusLeft,
+        FocusRight,
+        FocusUp,
+        FocusDown,
+        WidenTile,
+        NarrowTile,
+        TallenTile,
+        ShortenTile
+    ]
 );
 
-pub(crate) fn team_tile_bindings() -> [KeyBinding; 6] {
+pub(crate) fn team_tile_bindings() -> [KeyBinding; 10] {
     [
+        KeyBinding::new("shift-right", WidenTile, Some("TeamTile")),
+        KeyBinding::new("shift-left", NarrowTile, Some("TeamTile")),
+        KeyBinding::new("shift-down", TallenTile, Some("TeamTile")),
+        KeyBinding::new("shift-up", ShortenTile, Some("TeamTile")),
         KeyBinding::new("enter", SelectTile, Some("TeamTile")),
         KeyBinding::new("space", SelectTile, Some("TeamTile")),
         KeyBinding::new("left", FocusLeft, Some("TeamTile")),
@@ -40,6 +62,77 @@ pub(crate) fn team_tile_bindings() -> [KeyBinding; 6] {
         KeyBinding::new("up", FocusUp, Some("TeamTile")),
         KeyBinding::new("down", FocusDown, Some("TeamTile")),
     ]
+}
+
+/// How many grid cells a tile covers: columns wide, rows tall.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Span {
+    columns: usize,
+    rows: usize,
+}
+
+impl Span {
+    const CELL: Self = Self {
+        columns: 1,
+        rows: 1,
+    };
+    const COLUMN: Self = Self {
+        columns: 1,
+        rows: GRID_ROWS,
+    };
+
+    fn clamped(columns: usize, rows: usize) -> Self {
+        Self {
+            columns: columns.clamp(1, MAX_TILE_COLUMNS),
+            rows: rows.clamp(1, GRID_ROWS),
+        }
+    }
+}
+
+/// Where each span lands, in order: the first free spot scanning down a column and then right.
+/// Growing a tile moves the ones after it; shrinking lets them move back.
+fn place(spans: &[Span]) -> Vec<(usize, usize)> {
+    let mut taken: Vec<[bool; GRID_ROWS]> = Vec::new();
+    spans
+        .iter()
+        .map(|span| {
+            let mut column = 0;
+            loop {
+                taken.resize(taken.len().max(column + span.columns), [false; GRID_ROWS]);
+                let fits = |row: usize| {
+                    (column..column + span.columns)
+                        .all(|c| (row..row + span.rows).all(|r| !taken[c][r]))
+                };
+                if let Some(row) = (0..=GRID_ROWS - span.rows).find(|row| fits(*row)) {
+                    for cells in &mut taken[column..column + span.columns] {
+                        cells[row..row + span.rows].fill(true);
+                    }
+                    return (column, row);
+                }
+                column += 1;
+            }
+        })
+        .collect()
+}
+
+/// A seat's tile and where the grid puts it.
+#[derive(Clone)]
+struct Placed {
+    seat: RuntimeSeatView,
+    column: usize,
+    row: usize,
+    span: Span,
+}
+
+impl Placed {
+    fn end(&self) -> usize {
+        self.column + self.span.columns
+    }
+
+    fn covers(&self, column: usize, row: usize) -> bool {
+        (self.column..self.end()).contains(&column)
+            && (self.row..self.row + self.span.rows).contains(&row)
+    }
 }
 
 /// The shell opens the chosen seat, so the header, plan and composer follow it.
@@ -58,11 +151,30 @@ struct Tile {
 
 #[derive(Clone)]
 struct TileResize {
+    /// The tile's first column and how many it spans: its right edge follows the pointer.
     column: usize,
+    columns: usize,
     start: Rc<Cell<Pixels>>,
 }
 
 impl Render for TileResize {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+/// A drag on a tile's grip: which edges it moves and where the tile started, so the span
+/// snaps to the cell under the pointer.
+#[derive(Clone)]
+struct SpanResize {
+    seat: SeatId,
+    base: Span,
+    columns: bool,
+    rows: bool,
+    origin: Rc<Cell<gpui::Point<Pixels>>>,
+}
+
+impl Render for SpanResize {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
     }
@@ -81,6 +193,8 @@ pub(crate) struct TeamTiles {
     focus_pending: Option<SeatId>,
     /// The width the user dragged the columns to; `None` fits the columns to the grid.
     manual_width: Option<f32>,
+    /// The tiles the user resized; every other seat has its default span.
+    spans: HashMap<SeatId, Span>,
     scroll: ScrollHandle,
     tiles: HashMap<SeatId, Tile>,
     _run_changes: Task<()>,
@@ -129,6 +243,7 @@ impl TeamTiles {
             reveal_pending: true,
             focus_pending: None,
             manual_width: None,
+            spans: HashMap::new(),
             scroll: ScrollHandle::new(),
             tiles: HashMap::new(),
             _run_changes: run_changes,
@@ -147,6 +262,7 @@ impl TeamTiles {
         let project = roster.first().map_or(self.project, |seat| seat.project);
         if project != self.project || !self.data.same_host(&data) {
             self.tiles.clear();
+            self.spans.clear();
             self.scroll.set_offset(point(px(0.), px(0.)));
         }
         self.data = data;
@@ -159,6 +275,7 @@ impl TeamTiles {
             .collect();
         let known = |seat: &SeatId| roster.iter().any(|item| item.seat == *seat);
         self.tiles.retain(|seat, _| known(seat));
+        self.spans.retain(|seat, _| known(seat));
         self.focus_pending = self.focus_pending.filter(known);
         if self.selected != selected {
             self.selected = selected;
@@ -185,29 +302,46 @@ impl TeamTiles {
                 .is_some_and(|tile| tile.transcript.read(cx).is_reading_history())
     }
 
-    fn column_count(&self) -> usize {
-        usize::from(self.lead.is_some()) + self.seats.len().div_ceil(2)
-    }
-
-    /// The seats in `column`, top first.
-    fn column(&self, column: usize) -> &[RuntimeSeatView] {
-        let column = match (&self.lead, column) {
-            (Some(lead), 0) => return std::slice::from_ref(lead),
-            (Some(_), column) => column - 1,
-            (None, column) => column,
-        };
-        let start = column * 2;
-        let end = (start + 2).min(self.seats.len());
-        self.seats.get(start..end).unwrap_or_default()
-    }
-
-    fn position(&self, seat: SeatId) -> Option<(usize, usize)> {
-        (0..self.column_count()).find_map(|column| {
-            self.column(column)
-                .iter()
-                .position(|item| item.seat == seat)
-                .map(|row| (column, row))
+    fn span(&self, seat: &RuntimeSeatView) -> Span {
+        self.spans.get(&seat.seat).copied().unwrap_or_else(|| {
+            if Some(seat.seat) == self.lead.as_ref().map(|lead| lead.seat) {
+                Span::COLUMN
+            } else {
+                Span::CELL
+            }
         })
+    }
+
+    /// Every tile with its place: the lead first, then the other seats in roster order.
+    fn layout(&self) -> Vec<Placed> {
+        let seats: Vec<&RuntimeSeatView> = self.lead.iter().chain(&self.seats).collect();
+        let spans: Vec<Span> = seats.iter().map(|seat| self.span(seat)).collect();
+        place(&spans)
+            .into_iter()
+            .zip(seats.into_iter().zip(spans))
+            .map(|((column, row), (seat, span))| Placed {
+                seat: seat.clone(),
+                column,
+                row,
+                span,
+            })
+            .collect()
+    }
+
+    fn column_count(&self) -> usize {
+        self.layout().iter().map(Placed::end).max().unwrap_or(0)
+    }
+
+    fn position(&self, seat: SeatId) -> Option<Placed> {
+        self.layout().into_iter().find(|placed| placed.seat.seat == seat)
+    }
+
+    /// The tiles that touch any of `columns`.
+    fn tiles_in(&self, columns: &Range<usize>) -> Vec<Placed> {
+        self.layout()
+            .into_iter()
+            .filter(|placed| placed.column < columns.end && placed.end() > columns.start)
+            .collect()
     }
 
     /// Columns the viewport shows, from the last painted scroll position.
@@ -225,9 +359,10 @@ impl TeamTiles {
     /// Loads the transcripts of the columns in and next to the viewport and drops the rest.
     fn mount(&mut self, visible: Range<usize>, window: &mut Window, cx: &mut Context<Self>) {
         let keep = visible.start.saturating_sub(1)..(visible.end + 1).min(self.column_count());
-        let wanted: Vec<RuntimeSeatView> = keep
-            .clone()
-            .flat_map(|column| self.column(column).to_vec())
+        let wanted: Vec<RuntimeSeatView> = self
+            .tiles_in(&keep)
+            .into_iter()
+            .map(|placed| placed.seat)
             .collect();
         let kept: Vec<SeatId> = self
             .tiles
@@ -328,15 +463,15 @@ impl TeamTiles {
 
     /// Scrolls the grid so `seat`'s column is fully in view; false before the grid is measured.
     fn reveal(&mut self, seat: SeatId) -> bool {
-        let Some((column, _)) = self.position(seat) else {
+        let Some(placed) = self.position(seat) else {
             return true;
         };
         let viewport = f32::from(self.scroll.bounds().size.width);
         if viewport <= 0. {
             return false;
         }
-        let tile_width = self.tile_width();
-        let left = column as f32 * tile_width;
+        let tile_width = self.tile_width() * placed.span.columns as f32;
+        let left = placed.column as f32 * self.tile_width();
         let mut scroll = f32::from(-self.scroll.offset().x);
         if left < scroll {
             scroll = left;
@@ -356,21 +491,22 @@ impl TeamTiles {
         else {
             return;
         };
-        let Some((column, row)) = self.position(focused) else {
+        let Some(from) = self.position(focused) else {
             return;
         };
-        let Some(column) = column.checked_add_signed(step.0) else {
-            return;
+        // The cell just past the focused tile's edge in the direction moved.
+        let target = match step {
+            (1, _) => Some((from.end(), from.row)),
+            (-1, _) => from.column.checked_sub(1).map(|column| (column, from.row)),
+            (_, 1) => Some((from.column, from.row + from.span.rows)),
+            _ => from.row.checked_sub(1).map(|row| (from.column, row)),
         };
-        let rows = self.column(column).len();
-        let Some(row) = row.checked_add_signed(step.1).filter(|_| rows > 0) else {
-            return;
-        };
-        let Some(seat) = self
-            .column(column)
-            .get(row.min(rows - 1))
-            .map(|seat| seat.seat)
-        else {
+        let Some(seat) = target.and_then(|(column, row)| {
+            self.layout()
+                .into_iter()
+                .find(|placed| placed.covers(column, row))
+                .map(|placed| placed.seat.seat)
+        }) else {
             return;
         };
         self.reveal(seat);
@@ -387,6 +523,34 @@ impl TeamTiles {
     fn select(&mut self, seat: SeatId, cx: &mut Context<Self>) {
         self.selected = seat;
         cx.emit(SelectSeat(seat));
+    }
+
+    /// Changes `seat`'s span; the default span is not stored.
+    fn set_span(&mut self, seat: SeatId, span: Span, cx: &mut Context<Self>) {
+        let default = self
+            .lead
+            .as_ref()
+            .filter(|lead| lead.seat == seat)
+            .map_or(Span::CELL, |_| Span::COLUMN);
+        if span == default {
+            self.spans.remove(&seat);
+        } else {
+            self.spans.insert(seat, span);
+        }
+        cx.notify();
+    }
+
+    /// Grows or shrinks the tile by whole cells; keyboard users reach the grips' drags here.
+    fn step_span(&mut self, seat: SeatId, columns: isize, rows: isize, cx: &mut Context<Self>) {
+        let Some(placed) = self.position(seat) else {
+            return;
+        };
+        let span = Span::clamped(
+            placed.span.columns.saturating_add_signed(columns),
+            placed.span.rows.saturating_add_signed(rows),
+        );
+        self.set_span(seat, span, cx);
+        self.reveal(seat);
     }
 
     fn resize(&mut self, column: usize, width: f32, cx: &mut Context<Self>) {
@@ -420,8 +584,10 @@ impl TeamTiles {
             .is_some_and(|tile| tile.focus.is_focused(window) && window.last_input_was_keyboard());
         let selected = id == self.selected;
         let name = seat.display_name.clone();
+        let span = self.span(seat);
         div()
             .id(gpui::ElementId::Name(format!("team-tile-{id}").into()))
+            .group(format!("team-tile-{id}"))
             .debug_selector(move || format!("team-tile-{id}"))
             // Only the tile itself, not a control inside its chat, takes the tile keys.
             .when(
@@ -444,6 +610,10 @@ impl TeamTiles {
             .overflow_hidden()
             .capture_any_mouse_down(cx.listener(move |tiles, _, _, cx| tiles.select(id, cx)))
             .on_action(cx.listener(move |tiles, _: &SelectTile, _, cx| tiles.select(id, cx)))
+            .on_action(cx.listener(move |tiles, _: &WidenTile, _, cx| tiles.step_span(id, 1, 0, cx)))
+            .on_action(cx.listener(move |tiles, _: &NarrowTile, _, cx| tiles.step_span(id, -1, 0, cx)))
+            .on_action(cx.listener(move |tiles, _: &TallenTile, _, cx| tiles.step_span(id, 0, 1, cx)))
+            .on_action(cx.listener(move |tiles, _: &ShortenTile, _, cx| tiles.step_span(id, 0, -1, cx)))
             .child(
                 div()
                     .h(px(TILE_HEADER_HEIGHT))
@@ -501,21 +671,89 @@ impl TeamTiles {
             .when(keyboard_focused && !selected, |tile| {
                 tile.child(crate::theme::focus_outline(0., 2., theme.focus))
             })
+            .children(self.grips(id, span, cx))
     }
 
+    /// The tile's edge grips, shown while the pointer is over it or a drag is under way: right
+    /// edge, bottom edge and the corner for both. Dragging snaps the tile to whole cells.
+    fn grips(&self, seat: SeatId, span: Span, cx: &mut Context<Self>) -> [gpui::AnyElement; 3] {
+        let theme = cx.hull_theme();
+        let group = format!("team-tile-{seat}");
+        let grip = |name: &'static str, columns: bool, rows: bool| {
+            let origin: Rc<Cell<gpui::Point<Pixels>>> = Rc::default();
+            let area = div()
+                .id(gpui::ElementId::Name(format!("{name}-{seat}").into()))
+                .absolute()
+                .role(gpui::Role::Splitter)
+                .aria_label(match (columns, rows) {
+                    (true, false) => "Resize tile width",
+                    (false, true) => "Resize tile height",
+                    _ => "Resize tile",
+                })
+                .flex()
+                .items_center()
+                .justify_center()
+                .on_drag(
+                    SpanResize {
+                        seat,
+                        base: span,
+                        columns,
+                        rows,
+                        origin: origin.clone(),
+                    },
+                    move |drag, _, window, cx| {
+                        drag.origin.set(window.mouse_position());
+                        cx.new(|_| drag.clone())
+                    },
+                );
+            let mark = div()
+                .rounded_full()
+                .bg(theme.border_strong)
+                .invisible()
+                .group_hover(group.clone(), |style| style.visible());
+            (area, mark)
+        };
+        let (right, right_mark) = grip("team-tile-grip-right", true, false);
+        let (bottom, bottom_mark) = grip("team-tile-grip-bottom", false, true);
+        let (corner, corner_mark) = grip("team-tile-grip-corner", true, true);
+        [
+            right
+                .top_0()
+                .bottom_0()
+                .right_0()
+                .w(px(GRIP_HIT))
+                .cursor_ew_resize()
+                .child(right_mark.w(px(GRIP_THICKNESS)).h(px(GRIP_LENGTH)))
+                .into_any_element(),
+            bottom
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .h(px(GRIP_HIT))
+                .cursor_ns_resize()
+                .child(bottom_mark.h(px(GRIP_THICKNESS)).w(px(GRIP_LENGTH)))
+                .into_any_element(),
+            corner
+                .right_0()
+                .bottom_0()
+                .size(px(GRIP_HIT))
+                .cursor_nwse_resize()
+                .child(corner_mark.size(px(GRIP_THICKNESS * 2.)))
+                .into_any_element(),
+        ]
+    }
+
+    /// The resize divider on `placed`'s right edge, as tall as the tile.
     fn render_divider(
         &self,
-        column: usize,
+        placed: &Placed,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
-        let focus = self
-            .column(column)
-            .first()
-            .and_then(|seat| self.tiles.get(&seat.seat))?
-            .divider_focus
-            .clone();
+        let focus = self.tiles.get(&placed.seat.seat)?.divider_focus.clone();
         let press_focus = focus.clone();
+        let (column, columns) = (placed.column, placed.span.columns);
+        let rows = placed.span.rows as f32 / GRID_ROWS as f32;
         Some(
             resize_divider(
                 "team-tile-divider",
@@ -532,6 +770,7 @@ impl TeamTiles {
                         .on_drag(
                             TileResize {
                                 column,
+                                columns,
                                 start: Rc::default(),
                             },
                             |drag, offset, window, cx| {
@@ -543,16 +782,17 @@ impl TeamTiles {
             )
             .key_context("FileDivider")
             .absolute()
-            .top_0()
-            // The resting line is the column's last pixel, where the tile header's border ends.
-            .left(px((column + 1) as f32 * self.tile_width()
+            .top(gpui::relative(placed.row as f32 / GRID_ROWS as f32))
+            .h(gpui::relative(rows))
+            // The resting line is the tile's last pixel, where the tile header's border ends.
+            .left(px(placed.end() as f32 * self.tile_width()
                 - FILE_DIVIDER_HIT_WIDTH / 2.
                 - 1.))
             .on_action(cx.listener(move |tiles, _: &ResizeLeft, _, cx| {
-                tiles.resize(column, tiles.tile_width() - spacing::SM, cx);
+                tiles.resize(column, tiles.tile_width() - spacing::SM / columns as f32, cx);
             }))
             .on_action(cx.listener(move |tiles, _: &ResizeRight, _, cx| {
-                tiles.resize(column, tiles.tile_width() + spacing::SM, cx);
+                tiles.resize(column, tiles.tile_width() + spacing::SM / columns as f32, cx);
             })),
         )
     }
@@ -562,14 +802,9 @@ impl Render for TeamTiles {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let visible = self.visible_columns(window);
         let rendered = visible.start.saturating_sub(1)..(visible.end + 1).min(self.column_count());
-        let missing = rendered
-            .clone()
-            .flat_map(|column| self.column(column).iter())
-            .any(|seat| !self.tiles.contains_key(&seat.seat));
-        let wanted: Vec<RuntimeSeatView> = rendered
-            .clone()
-            .flat_map(|column| self.column(column).to_vec())
-            .collect();
+        let placed = self.tiles_in(&rendered);
+        let wanted: Vec<RuntimeSeatView> = placed.iter().map(|placed| placed.seat.clone()).collect();
+        let missing = wanted.iter().any(|seat| !self.tiles.contains_key(&seat.seat));
         let stale = self
             .tiles
             .keys()
@@ -598,47 +833,34 @@ impl Render for TeamTiles {
             });
         }
         let theme = cx.hull_theme();
-        let columns: Vec<_> = rendered
-            .clone()
-            .map(|column| {
-                let tiles: Vec<_> = self
-                    .column(column)
-                    .to_vec()
-                    .iter()
-                    .map(|seat| self.render_tile(seat, window, cx).into_any_element())
-                    .collect();
-                let rows = tiles.len();
+        let rows = GRID_ROWS as f32;
+        let tiles: Vec<_> = placed
+            .iter()
+            .map(|placed| {
+                let tile = self.render_tile(&placed.seat, window, cx);
                 div()
-                    .id(("team-column", column))
-                    .flex_none()
-                    .w(px(width))
-                    .h_full()
+                    .id(gpui::ElementId::Name(format!("team-cell-{}", placed.seat.seat).into()))
+                    .absolute()
+                    .left(px(placed.column as f32 * width))
+                    .top(gpui::relative(placed.row as f32 / rows))
+                    .w(px(placed.span.columns as f32 * width))
+                    .h(gpui::relative(placed.span.rows as f32 / rows))
                     .flex()
-                    .flex_col()
-                    .children(tiles.into_iter().enumerate().map(|(row, tile)| {
-                        div()
-                            .flex_1()
-                            .min_h_0()
-                            .flex()
-                            .when(row + 1 < rows, |tile| {
-                                tile.border_b_1().border_color(theme.border)
-                            })
-                            .child(tile)
-                    }))
-                    // A lone seat in the last column keeps the half-height tile of the others.
-                    .when(rows == 1 && (self.lead.is_none() || column > 0), |column| {
-                        column.child(div().flex_1())
+                    // The tile above another, or above an empty cell, ends in a line.
+                    .when(placed.row + placed.span.rows < GRID_ROWS, |cell| {
+                        cell.border_b_1().border_color(theme.border)
                     })
+                    .child(tile)
             })
             .collect();
-        // Dividers paint after every column, so the next column's chat never covers them.
-        let dividers: Vec<_> = rendered
-            .clone()
-            .filter_map(|column| {
-                let divider = self.render_divider(column, window, cx)?;
+        // Dividers paint after every tile, so the next tile's chat never covers them.
+        let dividers: Vec<_> = placed
+            .iter()
+            .filter_map(|placed| {
+                let divider = self.render_divider(placed, window, cx)?;
                 Some(
                     div()
-                        .id(("team-divider", column))
+                        .id(gpui::ElementId::Name(format!("team-divider-{}", placed.seat.seat).into()))
                         .absolute()
                         .inset_0()
                         .child(divider),
@@ -657,10 +879,30 @@ impl Render for TeamTiles {
             .on_drag_move(
                 cx.listener(|tiles, event: &gpui::DragMoveEvent<TileResize>, _, cx| {
                     let drag = event.drag(cx);
-                    let (column, start) = (drag.column, drag.start.clone());
+                    let (columns, start) = (drag.columns, drag.start.clone());
+                    let column = drag.column;
                     let position = event.event.position.x;
                     let delta = f32::from(position - start.replace(position));
-                    tiles.resize(column, tiles.tile_width() + delta, cx);
+                    tiles.resize(column, tiles.tile_width() + delta / columns as f32, cx);
+                }),
+            )
+            .on_drag_move(
+                cx.listener(|tiles, event: &gpui::DragMoveEvent<SpanResize>, _, cx| {
+                    let drag = event.drag(cx).clone();
+                    let moved = event.event.position - drag.origin.get();
+                    let columns = if drag.columns {
+                        let cells = f32::from(moved.x) / tiles.tile_width();
+                        (drag.base.columns as f32 + cells).round().max(1.) as usize
+                    } else {
+                        drag.base.columns
+                    };
+                    let rows = if drag.rows {
+                        let cell = f32::from(tiles.scroll.bounds().size.height) / GRID_ROWS as f32;
+                        (drag.base.rows as f32 + f32::from(moved.y) / cell).round().max(1.) as usize
+                    } else {
+                        drag.base.rows
+                    };
+                    tiles.set_span(drag.seat, Span::clamped(columns, rows), cx);
                 }),
             )
             .on_action(cx.listener(|tiles, _: &FocusLeft, window, cx| {
@@ -680,10 +922,11 @@ impl Render for TeamTiles {
                     .relative()
                     .h_full()
                     .w(px(width * self.column_count() as f32))
-                    .flex()
-                    .child(div().flex_none().w(px(width * rendered.start as f32)))
-                    .children(columns)
+                    .children(tiles)
                     .children(dividers),
             )
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -322,6 +322,10 @@ impl AppShell {
                 self.close_palette(window, cx);
                 view.update(cx, |view, cx| view.open_terminal(window, cx));
             }
+            PaletteResultId::Command(PaletteCommandId::ToggleTeamChats) => {
+                self.close_palette(window, cx);
+                self.toggle_team_chats(window, cx);
+            }
             PaletteResultId::Command(PaletteCommandId::NewWork) => {
                 self.close_palette(window, cx);
                 self.open_lead_chat(window, cx);

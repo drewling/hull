@@ -163,23 +163,23 @@ impl AppShell {
                 };
                 view.update(cx, |view, cx| {
                     view.set_refresh_project_home(Some(refresh_project_home));
-                    if let Some((session, _)) = self.seat_terminals.get(&target) {
-                        view.restore_terminal(session.clone(), window, cx);
+                    if let Some((tabs, _)) = self.seat_terminals.get(&target) {
+                        view.restore_terminal(tabs.clone(), window, cx);
                     }
                 });
                 cx.subscribe_in(&view, window, |shell, view, event, window, cx| {
                     let target = view.read(cx).target();
                     match event {
-                        crate::seat_view::SeatViewEvent::TerminalOpened(session) => {
+                        crate::seat_view::SeatViewEvent::TerminalOpened(tabs) => {
                             let exited = cx.subscribe(
-                                session,
+                                tabs,
                                 move |shell, _, _: &crate::seat_view::TerminalExited, _| {
                                     shell.seat_terminals.remove(&target);
                                 },
                             );
                             shell
                                 .seat_terminals
-                                .insert(target, (session.clone(), exited));
+                                .insert(target, (tabs.clone(), exited));
                         }
                         crate::seat_view::SeatViewEvent::TerminalClosed => {
                             shell.seat_terminals.remove(&target);

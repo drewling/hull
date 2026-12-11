@@ -343,40 +343,52 @@ pub(super) fn settings_row(
     meta: impl IntoElement,
     cx: &gpui::App,
 ) -> gpui::Div {
-    let theme = cx.hull_theme();
+    settings_row_shell(ROW_MIN_HEIGHT, cx).child(
+        settings_row_stack()
+            .child(settings_row_title(title, cx))
+            .child(settings_row_meta(meta, cx)),
+    )
+}
+
+/// The bordered row every two-line settings row sits in; controls go after its text stack.
+pub(super) fn settings_row_shell(min_height: f32, cx: &gpui::App) -> gpui::Div {
     div()
         .w_full()
         .min_w_0()
-        .min_h(px(ROW_MIN_HEIGHT))
+        .min_h(px(min_height))
         .flex()
         .items_center()
         .gap(px(spacing::MD))
         .py(px(spacing::XS))
         .border_b_1()
-        .border_color(theme.border)
-        .child(
-            div()
-                .min_w_0()
-                .flex_1()
-                .flex()
-                .flex_col()
-                .gap(px(SETTINGS_ROW_TEXT_GAP))
-                .child(
-                    div()
-                        .text_size(px(BODY_SIZE))
-                        .line_height(px(BODY_LINE_HEIGHT))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(theme.text)
-                        .child(title),
-                )
-                .child(
-                    div()
-                        .text_size(px(META_SIZE))
-                        .line_height(px(SETTINGS_ROW_META_LINE_HEIGHT))
-                        .text_color(theme.text_muted)
-                        .child(meta),
-                ),
-        )
+        .border_color(cx.hull_theme().border)
+}
+
+/// The column holding a row's title and its muted line.
+pub(super) fn settings_row_stack() -> gpui::Div {
+    div()
+        .min_w_0()
+        .flex_1()
+        .flex()
+        .flex_col()
+        .gap(px(SETTINGS_ROW_TEXT_GAP))
+}
+
+pub(super) fn settings_row_title(title: impl IntoElement, cx: &gpui::App) -> gpui::Div {
+    div()
+        .text_size(px(BODY_SIZE))
+        .line_height(px(BODY_LINE_HEIGHT))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(cx.hull_theme().text)
+        .child(title)
+}
+
+pub(super) fn settings_row_meta(meta: impl IntoElement, cx: &gpui::App) -> gpui::Div {
+    div()
+        .text_size(px(META_SIZE))
+        .line_height(px(SETTINGS_ROW_META_LINE_HEIGHT))
+        .text_color(cx.hull_theme().text_muted)
+        .child(meta)
 }
 
 impl SettingsView {
