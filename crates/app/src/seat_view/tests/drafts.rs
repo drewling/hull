@@ -90,14 +90,21 @@ async fn explicit_data_dir_never_reads_or_writes_home_drafts(test_cx: &mut gpui:
         let root = TempDir::new().unwrap();
         let home = root.path().join("home");
         let data = root.path().join("data");
-        let owner_preferences = home.join("Library/Application Support/Hull/preferences.json");
-        let owner_keymap = home.join("Library/Application Support/Hull/keymap.json");
+        #[cfg(target_os = "macos")]
+        let owner_config = home.join("Library/Application Support/Hull");
+        #[cfg(windows)]
+        let owner_config = home.join("Roaming/Hull");
+        #[cfg(all(unix, not(target_os = "macos")))]
+        let owner_config = home.join(".config/hull");
+        let owner_preferences = owner_config.join("preferences.json");
+        let owner_keymap = owner_config.join("keymap.json");
         std::fs::create_dir_all(owner_preferences.parent().unwrap()).unwrap();
         std::fs::create_dir_all(&data).unwrap();
         let sentinel = b"not valid json: must remain untouched";
         std::fs::write(&owner_preferences, sentinel).unwrap();
         std::fs::write(&owner_keymap, sentinel).unwrap();
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        child
             .args([
                 "--exact",
                 "seat_view::tests::drafts::explicit_data_dir_never_reads_or_writes_home_drafts",
@@ -105,12 +112,27 @@ async fn explicit_data_dir_never_reads_or_writes_home_drafts(test_cx: &mut gpui:
             ])
             .env_clear()
             .env("HOME", &home)
+            .env(CHILD, &data);
+        #[cfg(unix)]
+        child
             .env("TMPDIR", root.path())
             .env("PATH", "/usr/bin:/bin")
-            .env("SHELL", "/bin/sh")
-            .env(CHILD, &data)
-            .output()
-            .unwrap();
+            .env("SHELL", "/bin/sh");
+        #[cfg(windows)]
+        {
+            for name in ["SystemRoot", "ComSpec"] {
+                if let Some(value) = std::env::var_os(name) {
+                    child.env(name, value);
+                }
+            }
+            child
+                .env("USERPROFILE", &home)
+                .env("APPDATA", home.join("Roaming"))
+                .env("LOCALAPPDATA", home.join("Local"))
+                .env("TEMP", root.path())
+                .env("TMP", root.path());
+        }
+        let output = child.output().unwrap();
         assert!(
             output.status.success(),
             "isolated child failed: {}",
@@ -671,7 +693,7 @@ async fn attachment_only_schedule_stays_selected_on_remount_but_not_new_host(
     assert!(window.update(|_, cx| first.read(cx).schedule_selected));
     window.update(|window, cx| first.update(cx, |view, cx| view.focus_composer(window, cx)));
     window.simulate_input("typed");
-    window.simulate_keystrokes("cmd-a backspace");
+    window.simulate_keystrokes("secondary-a backspace");
     assert!(
         window.update(|_, cx| first.read(cx).schedule_selected),
         "the retained attachment keeps Schedule when text is cleared"
@@ -817,7 +839,7 @@ async fn attachment_only_schedule_stays_selected_on_remount_but_not_new_host(
     assert!(window.update(|_, cx| after_removal.read(cx).schedule_selected));
     window
         .update(|window, cx| after_removal.update(cx, |view, cx| view.focus_composer(window, cx)));
-    window.simulate_keystrokes("cmd-a backspace");
+    window.simulate_keystrokes("secondary-a backspace");
     assert!(
         !window.update(|_, cx| after_removal.read(cx).schedule_selected),
         "clearing the last text with no attachment clears Schedule"
@@ -967,7 +989,7 @@ async fn scheduled_draft_keeps_intent_across_remount_and_clears_with_text(
     .unwrap()
     .unwrap();
     assert!(!saved.schedule, "explicit conversion persists");
-    window.simulate_keystrokes("cmd-a backspace");
+    window.simulate_keystrokes("secondary-a backspace");
     window.run_until_parked();
     assert_eq!(
         crate::voice_preferences::load_seat_composer_draft(

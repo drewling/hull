@@ -136,7 +136,7 @@ pub(super) fn render_tool_call_row(
     expanded: bool,
     cx: &gpui::App,
 ) -> gpui::Div {
-    let (_, status_color) = tool_call_status(result, cx);
+    let status_color = tool_call_status(result, cx).1;
     let failed_or_denied = is_failure_or_denied(result);
     let status_icon_size = if failed_or_denied {
         crate::theme::ICON_SIZE_SM
@@ -148,8 +148,9 @@ pub(super) fn render_tool_call_row(
     } else {
         cx.hull_theme().text_muted
     };
-    let status_icon = match result {
-        Some(result) => gpui_component::Icon::new(tool_call_status_icon(result))
+    let icon = result.map(tool_call_status_icon);
+    let status_icon = match icon {
+        Some(icon) => gpui_component::Icon::new(icon)
             .size(px(status_icon_size))
             .text_color(status_color)
             .into_any_element(),

@@ -5,6 +5,7 @@ use gpui_component::WindowExt as _;
 use hull_runtime::{HostMcpSummary, HostMcpTestFailure, HostMcpTestResult};
 use tokio_util::sync::CancellationToken;
 
+#[cfg(unix)]
 pub(super) fn prepare_mcp_json(path: &std::path::Path) -> std::io::Result<()> {
     use std::{io::Write as _, os::unix::fs::OpenOptionsExt as _};
     match std::fs::OpenOptions::new()
@@ -25,6 +26,14 @@ pub(super) fn prepare_mcp_json(path: &std::path::Path) -> std::io::Result<()> {
         }
         Err(error) => Err(error),
     }
+}
+
+#[cfg(not(unix))]
+pub(super) fn prepare_mcp_json(_path: &std::path::Path) -> std::io::Result<()> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "Private MCP configuration editing is unavailable on this platform",
+    ))
 }
 
 fn saved_refresh_failed(result: &Result<(), crate::runtime_data::ProjectCommandError>) -> bool {

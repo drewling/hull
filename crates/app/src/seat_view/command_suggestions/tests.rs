@@ -373,7 +373,7 @@ async fn hidden_slash_menu_does_not_capture_enter_while_history_loads(
         };
         started.completion.await.unwrap().unwrap();
     });
-    let (observed, release) = crate::transcript::tests::hold_descriptor_read((None, target.seat));
+    let (observed, release) = crate::transcript::tests::hold_descriptor_read(&host.data, target);
     let (view, window) = mount_chat(cx, &host.data);
     let timeout = window.executor().timer(Duration::from_secs(5));
     assert!(

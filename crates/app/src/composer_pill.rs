@@ -14,6 +14,9 @@ use crate::{dictation::Dictation, voice_controls::VoiceControlState};
 mod chips;
 #[cfg(target_os = "macos")]
 pub(crate) mod control_glass;
+#[cfg(not(target_os = "macos"))]
+#[path = "composer_pill/control_surface.rs"]
+pub(crate) mod control_glass;
 mod effort;
 mod focus;
 mod model_chip;

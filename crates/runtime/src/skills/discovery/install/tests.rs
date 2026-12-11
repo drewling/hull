@@ -3,7 +3,9 @@ use super::{
     inspect_install_target, install_package,
 };
 use crate::skills::discovery::{GitHubSkillCandidate, GitHubSkillRepositoryId};
-use std::{fs, os::unix::fs::symlink, path::Path};
+#[cfg(unix)]
+use std::os::unix::fs::symlink;
+use std::{fs, path::Path};
 
 #[test]
 fn staged_install_is_atomic_and_existing_package_is_never_replaced()
@@ -63,6 +65,7 @@ fn failed_staging_cleans_only_its_private_temporary_directory()
     invalid_package.files.push(PackageFile {
         relative_path: "../outside".into(),
         bytes: b"must not escape".to_vec(),
+        #[cfg(unix)]
         executable: false,
     });
 
@@ -109,6 +112,7 @@ fn replacing_the_previewed_root_is_rejected_before_staging()
 }
 
 #[test]
+#[cfg(unix)]
 fn destination_and_target_symlinks_are_not_followed() -> Result<(), Box<dyn std::error::Error>> {
     let scratch = tempfile::tempdir()?;
     let real_root = scratch.path().join("real-skills");
@@ -150,6 +154,58 @@ fn destination_and_target_symlinks_are_not_followed() -> Result<(), Box<dyn std:
     Ok(())
 }
 
+#[test]
+#[cfg(windows)]
+fn windows_aliases_cannot_publish_or_leave_a_partial_package() -> std::io::Result<()> {
+    let scratch = tempfile::tempdir()?;
+    let root = fs::canonicalize(scratch.path())?;
+    let identity = root_identity(&root)?;
+    for path in [
+        "resources/COM1.txt",
+        "resources/name. ",
+        "resources/GUIDE.md",
+    ] {
+        let mut invalid = package(b"skill");
+        invalid.files.push(PackageFile {
+            relative_path: path.into(),
+            bytes: b"preserve the whole-package boundary".to_vec(),
+        });
+        assert_eq!(
+            install_package(&root, &candidate(), invalid, identity, InstallTarget::New),
+            Err(PackageInstallError::UnsafePackage),
+            "{path}",
+        );
+        assert_eq!(fs::read_dir(&root)?.count(), 0);
+    }
+    Ok(())
+}
+
+#[test]
+#[cfg(windows)]
+fn publication_refuses_a_case_alias_created_after_staging() -> std::io::Result<()> {
+    let scratch = tempfile::tempdir()?;
+    let root = fs::canonicalize(scratch.path())?;
+    let destination = super::Destination::open(&root).unwrap();
+    let mut stage = super::StagingDirectory::new(&destination.root).unwrap();
+    for file in package(b"skill").files {
+        stage.write_file(&file).unwrap();
+    }
+    let raced_target = root.join("DEMO-SKILL");
+    fs::create_dir(&raced_target)?;
+    fs::write(raced_target.join("sentinel"), b"keep the concurrent entry")?;
+    assert_eq!(
+        stage.publish("demo-skill"),
+        Err(PackageInstallError::Conflict)
+    );
+    drop(stage);
+    assert_eq!(
+        fs::read(raced_target.join("sentinel"))?,
+        b"keep the concurrent entry"
+    );
+    assert_eq!(fs::read_dir(root)?.count(), 1);
+    Ok(())
+}
+
 fn root_identity(path: &Path) -> Result<DirectoryIdentity, std::io::Error> {
     inspect_install_target(path, "demo-skill")
         .map(|(identity, _)| identity)
@@ -182,11 +238,13 @@ fn package(skill: &[u8]) -> VerifiedSkillPackage {
             PackageFile {
                 relative_path: "SKILL.md".into(),
                 bytes: skill.to_vec(),
+                #[cfg(unix)]
                 executable: false,
             },
             PackageFile {
                 relative_path: "resources/guide.md".into(),
                 bytes: b"guide".to_vec(),
+                #[cfg(unix)]
                 executable: false,
             },
         ],

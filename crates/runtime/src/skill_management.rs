@@ -4,18 +4,21 @@ mod discovery;
 mod github;
 mod storage;
 
+#[cfg(not(windows))]
+use crate::project_file_write::{
+    ProjectFileWriteError, atomic_replace_project_file, resolve_project_mutation_target,
+};
 use crate::{
     Runtime, RuntimeError,
-    project_file_write::{
-        ProjectFileWriteError, atomic_replace_project_file, resolve_project_mutation_target,
-    },
     skills::{
         LoadedSkill, SkillDefinitionIdentity, SkillDiagnostic, SkillMetadata, SkillRegistry,
         SkillScope, SkillSourceId, discovery::GitHubSkillInstallation,
     },
 };
 use discovery::{discover_registry, snapshot};
-use hull_core::{ContentHash, ProjectId, ProjectRelativePath};
+#[cfg(not(windows))]
+use hull_core::ProjectRelativePath;
+use hull_core::{ContentHash, ProjectId};
 use serde::{Deserialize, Serialize};
 use std::{
     io::Read,
@@ -24,8 +27,8 @@ use std::{
 };
 pub(crate) use storage::configuration_path;
 use storage::{
-    current_definition_revision, read_configuration, validate_exact_skill_path,
-    validate_selected_root, write_configuration,
+    current_definition_revision, mutate_configuration, read_configuration,
+    validate_exact_skill_path, validate_selected_root,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -250,29 +253,31 @@ impl Runtime {
             {
                 return Err(RuntimeError::ProjectRootChanged);
             }
-            let mut configuration: SkillConfiguration = read_configuration(&config_path)?;
-            if configuration
-                .sources
-                .iter()
-                .any(|source| source.scope == scope && source.canonical_root == canonical_root)
-            {
-                return Err(RuntimeError::SkillSourceConflict(canonical_root));
-            }
-            let id = SkillSourceId(format!("custom:{}", uuid::Uuid::now_v7()));
-            let registered = RegisteredSource {
-                id: id.clone(),
-                scope,
-                canonical_root: canonical_root.clone(),
-            };
-            configuration.sources.push(registered);
-            write_configuration(&config_path, &configuration)?;
-            Ok(SkillSourceView {
-                id,
-                scope: Some(scope),
-                path: Some(canonical_root),
-                kind: SkillSourceKind::Custom,
-                availability: SkillSourceAvailability::Available,
-                can_unregister: true,
+            mutate_configuration::<SkillConfiguration, _, _>(&config_path, |configuration| {
+                if configuration
+                    .sources
+                    .iter()
+                    .any(|source| source.scope == scope && source.canonical_root == canonical_root)
+                {
+                    return Err(RuntimeError::SkillSourceConflict(canonical_root.clone()));
+                }
+                let id = SkillSourceId(format!("custom:{}", uuid::Uuid::now_v7()));
+                configuration.sources.push(RegisteredSource {
+                    id: id.clone(),
+                    scope,
+                    canonical_root: canonical_root.clone(),
+                });
+                Ok((
+                    SkillSourceView {
+                        id,
+                        scope: Some(scope),
+                        path: Some(canonical_root),
+                        kind: SkillSourceKind::Custom,
+                        availability: SkillSourceAvailability::Available,
+                        can_unregister: true,
+                    },
+                    true,
+                ))
             })
         })
         .await
@@ -304,18 +309,19 @@ impl Runtime {
         let lock = Arc::clone(&self.inner.skill_config_lock);
         self.blocking_call(move || {
             let _guard = lock.lock().map_err(|_| RuntimeError::StoreWorkerFailed)?;
-            let mut configuration: SkillConfiguration = read_configuration(&config_path)?;
-            let index = configuration
-                .sources
-                .iter()
-                .position(|source| source.id == source_id)
-                .ok_or(RuntimeError::SkillSourceNotFound)?;
-            configuration.sources.remove(index);
-            configuration.disabled.retain(|identity| match identity {
-                SkillDefinitionIdentity::File { source_id: id, .. } => id != &source_id,
-                SkillDefinitionIdentity::BuiltIn { .. } => true,
-            });
-            write_configuration(&config_path, &configuration)
+            mutate_configuration::<SkillConfiguration, _, _>(&config_path, |configuration| {
+                let index = configuration
+                    .sources
+                    .iter()
+                    .position(|source| source.id == source_id)
+                    .ok_or(RuntimeError::SkillSourceNotFound)?;
+                configuration.sources.remove(index);
+                configuration.disabled.retain(|identity| match identity {
+                    SkillDefinitionIdentity::File { source_id: id, .. } => id != &source_id,
+                    SkillDefinitionIdentity::BuiltIn { .. } => true,
+                });
+                Ok(((), true))
+            })
         })
         .await
     }
@@ -333,20 +339,23 @@ impl Runtime {
         let lock = Arc::clone(&self.inner.skill_config_lock);
         self.blocking_call(move || {
             let _guard = lock.lock().map_err(|_| RuntimeError::StoreWorkerFailed)?;
-            let mut configuration = read_configuration(&config_path)?;
-            let registry = discover_registry(
-                project,
-                project_root.as_deref(),
-                user_root.as_deref(),
-                &configuration,
-            );
-            validate_definition_revision(&registry, &identity, expected_revision.as_ref())?;
-            if enabled {
-                configuration.disabled.retain(|item| item != &identity);
-            } else if !configuration.disabled.contains(&identity) {
-                configuration.disabled.push(identity);
-            }
-            write_configuration(&config_path, &configuration)
+            mutate_configuration::<SkillConfiguration, _, _>(&config_path, |configuration| {
+                let registry = discover_registry(
+                    project,
+                    project_root.as_deref(),
+                    user_root.as_deref(),
+                    configuration,
+                );
+                validate_definition_revision(&registry, &identity, expected_revision.as_ref())?;
+                let was_disabled = configuration.disabled.contains(&identity);
+                let changed = was_disabled != !enabled;
+                if enabled {
+                    configuration.disabled.retain(|item| item != &identity);
+                } else if !was_disabled {
+                    configuration.disabled.push(identity);
+                }
+                Ok(((), changed))
+            })
         })
         .await
     }
@@ -378,30 +387,7 @@ impl Runtime {
             let SkillDefinitionIdentity::File { canonical_path, .. } = identity else {
                 return Err(RuntimeError::SkillDefinitionUnavailable);
             };
-            let source_root = canonical_path
-                .parent()
-                .and_then(Path::parent)
-                .ok_or_else(|| RuntimeError::SkillDefinitionChanged(canonical_path.clone()))?;
-            validate_exact_skill_path(source_root, &canonical_path)?;
-            let target = resolve_project_mutation_target(
-                source_root,
-                &canonical_path.to_string_lossy(),
-                false,
-            )
-            .map_err(|_| RuntimeError::SkillDefinitionChanged(canonical_path.clone()))?;
-            if target.absolute_path != canonical_path {
-                return Err(RuntimeError::SkillDefinitionChanged(canonical_path));
-            }
-            atomic_replace_project_file::<&[u8]>(&target, expected_revision.as_ref(), None)
-                .map_err(|error| match error {
-                    ProjectFileWriteError::InvalidPath | ProjectFileWriteError::Conflict => {
-                        RuntimeError::SkillDefinitionChanged(canonical_path.clone())
-                    }
-                    ProjectFileWriteError::Io => RuntimeError::SkillDefinitionIo(
-                        std::io::Error::other("exact skill file deletion failed"),
-                    ),
-                })?;
-            Ok(())
+            delete_exact_skill_file(&canonical_path, expected_revision.as_ref())
         })
         .await
     }
@@ -424,6 +410,45 @@ impl Runtime {
     }
 }
 
+#[cfg(windows)]
+fn delete_exact_skill_file(
+    path: &Path,
+    expected_revision: Option<&ContentHash>,
+) -> Result<(), RuntimeError> {
+    let expected = expected_revision
+        .ok_or_else(|| RuntimeError::SkillDefinitionChanged(path.to_path_buf()))?;
+    storage::delete_windows_skill_definition(skill_source_root(path)?, path, expected)
+}
+
+#[cfg(not(windows))]
+fn delete_exact_skill_file(
+    path: &Path,
+    expected_revision: Option<&ContentHash>,
+) -> Result<(), RuntimeError> {
+    let source_root = skill_source_root(path)?;
+    validate_exact_skill_path(source_root, path)?;
+    let changed = || RuntimeError::SkillDefinitionChanged(path.to_path_buf());
+    let target = resolve_project_mutation_target(source_root, &path.to_string_lossy(), false)
+        .map_err(|_| changed())?;
+    if target.absolute_path != path {
+        return Err(changed());
+    }
+    atomic_replace_project_file::<&[u8]>(&target, expected_revision, None)
+        .map(|_| ())
+        .map_err(|error| match error {
+            ProjectFileWriteError::InvalidPath | ProjectFileWriteError::Conflict => changed(),
+            ProjectFileWriteError::Io => RuntimeError::SkillDefinitionIo(std::io::Error::other(
+                "exact skill file deletion failed",
+            )),
+            ProjectFileWriteError::UnsupportedPlatform => {
+                RuntimeError::SkillDefinitionIo(std::io::Error::new(
+                    std::io::ErrorKind::Unsupported,
+                    "exact skill file deletion is unavailable on this platform",
+                ))
+            }
+        })
+}
+
 fn skill_source_root(path: &Path) -> Result<&Path, RuntimeError> {
     path.parent()
         .and_then(Path::parent)
@@ -436,15 +461,20 @@ fn read_exact_file_body(
     expected_revision: &ContentHash,
 ) -> Result<String, RuntimeError> {
     let source_root = skill_source_root(path)?;
-    validate_exact_skill_path(source_root, path)?;
-    let relative = path
-        .strip_prefix(source_root)
-        .ok()
-        .and_then(Path::to_str)
-        .and_then(|relative| ProjectRelativePath::new(relative).ok())
-        .ok_or_else(|| RuntimeError::SkillDefinitionChanged(path.to_path_buf()))?;
-    let file = crate::open_project_file(source_root, &relative)
-        .map_err(|_| RuntimeError::SkillDefinitionChanged(path.to_path_buf()))?;
+    #[cfg(windows)]
+    let file = storage::open_windows_skill_definition(source_root, path)?;
+    #[cfg(not(windows))]
+    let file = {
+        validate_exact_skill_path(source_root, path)?;
+        let relative = path
+            .strip_prefix(source_root)
+            .ok()
+            .and_then(Path::to_str)
+            .and_then(|relative| ProjectRelativePath::new(relative).ok())
+            .ok_or_else(|| RuntimeError::SkillDefinitionChanged(path.to_path_buf()))?;
+        crate::open_project_file(source_root, &relative)
+            .map_err(|_| RuntimeError::SkillDefinitionChanged(path.to_path_buf()))?
+    };
     let mut bytes = Vec::new();
     file.take((crate::MAX_PROJECT_FILE_BYTES as u64).saturating_add(1))
         .read_to_end(&mut bytes)

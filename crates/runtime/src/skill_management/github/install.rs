@@ -408,6 +408,118 @@ fn commit_install(request: InstallCommit) -> Result<GitHubSkillInstallOutcome, R
     }
 }
 
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+    use crate::skills::discovery::install::PackageFile;
+    use std::fs;
+
+    #[tokio::test]
+    async fn previewed_bundle_is_published_into_the_registered_skill_library() {
+        let scratch = tempfile::tempdir().unwrap();
+        let profile = scratch.path().join("profile");
+        let _guard = crate::prepare_data_root(&profile).unwrap();
+        let runtime = Runtime::open_local(&profile).await.unwrap();
+        let skills_root = scratch.path().join("skills");
+        fs::create_dir(&skills_root).unwrap();
+        let source = runtime
+            .register_skill_source(SkillSourceScope::User, &skills_root)
+            .await
+            .unwrap();
+        let repository = GitHubSkillRepositoryId {
+            owner: "example".into(),
+            repo: "skills".into(),
+        };
+        assert!(matches!(
+            runtime
+                .add_github_skill_repository("example/skills".into())
+                .await
+                .unwrap(),
+            GitHubSkillRepositoryAddOutcome::Added(_)
+        ));
+        let skill_bytes = b"---\nname: release-review\ndescription: Review local files\n---\nRead the release notes.";
+        let resource_bytes = b"A synthetic documentation resource.";
+        let candidate = GitHubSkillCandidate {
+            repository,
+            commit_sha: "0".repeat(40),
+            tree_sha: "1".repeat(40),
+            directory_tree_sha: "2".repeat(40),
+            skill_blob_sha: "3".repeat(40),
+            skill_path: "collection/release-review".into(),
+            name: "release-review".into(),
+            description: "Review local files".into(),
+            file_count: 2,
+            total_bytes: (skill_bytes.len() + resource_bytes.len()) as u64,
+        };
+        let destination = GitHubSkillDestination {
+            scope: SkillSourceScope::User,
+            source_id: source.id.clone(),
+        };
+        let GitHubSkillInstallPreviewOutcome::Ready(preview) = runtime
+            .preview_discovered_github_skill_install(candidate.clone(), destination.clone())
+            .await
+            .unwrap()
+        else {
+            panic!("the registered Windows skill folder did not yield a preview");
+        };
+        assert_eq!(fs::read_dir(&skills_root).unwrap().count(), 0);
+        // The GitHub verifier supplies these bytes in production. Use a synthetic package here
+        // so the fixture needs neither network access nor a remote repository.
+        let package = discovery::github::VerifiedSkillPackage {
+            files: vec![
+                PackageFile {
+                    relative_path: "SKILL.md".into(),
+                    bytes: skill_bytes.to_vec(),
+                },
+                PackageFile {
+                    relative_path: "resources/guide.md".into(),
+                    bytes: resource_bytes.to_vec(),
+                },
+            ],
+        };
+        let context = runtime
+            .install_context(SkillSourceScope::User)
+            .await
+            .unwrap();
+        let outcome = commit_install(InstallCommit {
+            preview,
+            context,
+            package,
+        })
+        .unwrap();
+        let GitHubSkillInstallOutcome::Installed {
+            source_id, path, ..
+        } = outcome
+        else {
+            panic!("expected a published bundle, got {outcome:?}");
+        };
+        assert_eq!(source_id, source.id);
+        assert_eq!(fs::read(path.join("SKILL.md")).unwrap(), skill_bytes);
+        assert_eq!(
+            fs::read(path.join("resources/guide.md")).unwrap(),
+            resource_bytes
+        );
+        assert!(
+            runtime
+                .skill_management_snapshot(None)
+                .await
+                .unwrap()
+                .definitions
+                .iter()
+                .any(|definition| definition.source_id == source_id
+                    && definition.name == "release-review")
+        );
+        assert!(matches!(
+            runtime
+                .preview_discovered_github_skill_install(candidate, destination)
+                .await
+                .unwrap(),
+            GitHubSkillInstallPreviewOutcome::Conflict { target_path, .. } if target_path == path
+        ));
+        runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+    }
+}
+
 pub(super) fn package_install_issue(
     error: discovery::install::PackageInstallError,
 ) -> GitHubSkillInstallIssue {
@@ -426,6 +538,10 @@ pub(super) fn package_install_issue(
         }
         discovery::install::PackageInstallError::DestinationChanged => {
             GitHubSkillInstallIssue::DestinationChanged
+        }
+        #[cfg(not(any(unix, windows)))]
+        discovery::install::PackageInstallError::UnsupportedPlatform => {
+            GitHubSkillInstallIssue::AtomicNoReplaceUnsupported
         }
         discovery::install::PackageInstallError::FilesystemFailure => {
             GitHubSkillInstallIssue::FilesystemFailure

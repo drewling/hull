@@ -8,6 +8,8 @@ pub(crate) use hull_providers::valid_endpoint;
 use hull_providers::{ProviderKind, RouteAuth, RouteFile, RouteSession, resolve_route};
 pub(crate) use route_config::RouteEditor;
 use route_config::read_routes;
+#[cfg(windows)]
+pub use runtime_open::open_gated_update_host_runtime;
 pub use runtime_open::{open_host_runtime, open_project_free_host_runtime};
 
 use hull_providers::{

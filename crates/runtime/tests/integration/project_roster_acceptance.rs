@@ -671,7 +671,7 @@ async fn configured_tools_cannot_shadow_common_cross_project_tools() {
             ProjectId::new(),
             root.path(),
             name,
-            "/bin/echo",
+            std::env::current_exe().unwrap(),
             vec![],
             hull_runtime::ProcessLimits {
                 timeout: std::time::Duration::from_secs(1),

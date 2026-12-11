@@ -1,4 +1,4 @@
-//! Routes CLI commands through the running Hull app over a Unix socket in the data directory.
+//! Routes CLI commands through the running Hull app over a local Unix socket or Windows named pipe.
 //!
 //! The client sends its argv and working directory as one JSON line. The app parses the same
 //! argv, runs the same `execute` path on its own Runtime and answers `{"ok": value}` or
@@ -11,17 +11,26 @@ use super::{
 };
 use hull_runtime::ProjectRuntimeContexts;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(unix)]
+use serde_json::json;
+#[cfg(unix)]
+use std::io::ErrorKind;
 use std::{
-    io::ErrorKind,
     path::{Path, PathBuf},
     sync::Arc,
 };
+use tokio::io::{AsyncRead, AsyncReadExt};
+#[cfg(unix)]
 use tokio::{
-    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     net::{UnixListener, UnixStream},
 };
-use tokio_util::{sync::CancellationToken, task::TaskTracker};
+use tokio_util::sync::CancellationToken;
+#[cfg(unix)]
+use tokio_util::task::TaskTracker;
+#[cfg(windows)]
+mod windows;
 
 // Room for a 1 MiB piped prompt after JSON escaping.
 const MAX_REQUEST_BYTES: u64 = 8 * 1_048_576;
@@ -41,6 +50,7 @@ struct Response {
     error: Option<String>,
 }
 
+#[cfg(unix)]
 fn socket_path(data_dir: &Path) -> PathBuf {
     data_dir.join("hull.sock")
 }
@@ -73,6 +83,7 @@ pub async fn execute_pipe_in_app(data_dir: &Path, prompt: &str) -> Result<Option
     request_in_app(data_dir, &["-p".to_owned()], Some(prompt.to_owned())).await
 }
 
+#[cfg(unix)]
 async fn request_in_app(
     data_dir: &Path,
     args: &[String],
@@ -124,6 +135,15 @@ async fn request_in_app(
     }
 }
 
+#[cfg(windows)]
+async fn request_in_app(
+    data_dir: &Path,
+    args: &[String],
+    prompt: Option<String>,
+) -> Result<Option<Value>, CliError> {
+    windows::execute_in_app(data_dir, args, prompt).await
+}
+
 /// Serves CLI requests for the app that owns `data_dir` until `cancellation` fires.
 ///
 /// The caller holds the Store lock, so a socket left by a crashed app is stale and replaced.
@@ -131,6 +151,7 @@ async fn request_in_app(
 ///
 /// # Errors
 /// Returns an error when the socket cannot be bound.
+#[cfg(unix)]
 pub async fn serve_cli(
     runtime: Runtime,
     contexts: Arc<ProjectRuntimeContexts>,
@@ -174,6 +195,21 @@ pub async fn serve_cli(
     tokio::fs::remove_file(&path).await
 }
 
+/// Serves CLI requests in the app over the current user's Windows named pipe.
+///
+/// # Errors
+/// Returns an error when the private pipe cannot be created.
+#[cfg(windows)]
+pub async fn serve_cli(
+    runtime: Runtime,
+    contexts: Arc<ProjectRuntimeContexts>,
+    data_dir: PathBuf,
+    cancellation: CancellationToken,
+) -> std::io::Result<()> {
+    windows::serve_cli(runtime, contexts, data_dir, cancellation).await
+}
+
+#[cfg(unix)]
 async fn handle(
     stream: UnixStream,
     runtime: &Runtime,
@@ -230,9 +266,9 @@ fn prompts(args: &[String]) -> bool {
     )
 }
 
-async fn respond(
+async fn respond<R: AsyncRead + Unpin + Send + 'static>(
     line: &str,
-    mut read: tokio::net::unix::OwnedReadHalf,
+    mut read: R,
     runtime: &Runtime,
     contexts: &ProjectRuntimeContexts,
     data_dir: &Path,
@@ -295,5 +331,5 @@ async fn respond(
     result
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests;

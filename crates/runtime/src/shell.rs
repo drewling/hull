@@ -1,7 +1,7 @@
 use hull_core::{ProjectId, RunId, SeatId, ToolCallId};
 use std::{
     collections::HashMap,
-    os::unix::fs::FileExt,
+    io::{Read, Seek, SeekFrom, Write},
     sync::{Arc, Mutex},
 };
 use tokio::{
@@ -249,7 +249,7 @@ impl ShellTasks {
         max_bytes: usize,
     ) -> Result<ShellTaskView, ShellTaskAccessError> {
         let task = self.lookup(id, project, owner, run)?;
-        let state = task
+        let mut state = task
             .state
             .lock()
             .map_err(|_| ShellTaskAccessError::Unavailable)?;
@@ -266,7 +266,8 @@ impl ShellTasks {
         let mut retained = vec![0; size];
         state
             .output
-            .read_exact_at(&mut retained, buffer_start)
+            .seek(SeekFrom::Start(buffer_start))
+            .and_then(|_| state.output.read_exact(&mut retained))
             .map_err(|_| ShellTaskAccessError::OutputUnavailable)?;
         let start_index = utf8_boundary_before(&retained, requested_start_index);
         let limit = max_bytes.min(MAX_READ_BYTES);
@@ -311,7 +312,9 @@ impl ShellTasks {
         }
         let start = state.next_offset.saturating_sub(MAX_READ_BYTES as u64);
         let mut tail = vec![0; usize::try_from(state.next_offset - start).ok()?];
-        state.output.read_exact_at(&mut tail, start).ok()?;
+        let mut output = state.output.try_clone().ok()?;
+        output.seek(SeekFrom::Start(start)).ok()?;
+        output.read_exact(&mut tail).ok()?;
         drop(state);
         // The page may begin inside a character; drop its continuation bytes.
         let first = tail
@@ -548,7 +551,8 @@ fn append_output_bytes(state: &mut ShellTaskState, stream: &str, bytes: &[u8]) {
     chunk.extend_from_slice(bytes);
     if state
         .output
-        .write_all_at(&chunk, state.next_offset)
+        .seek(SeekFrom::Start(state.next_offset))
+        .and_then(|_| state.output.write_all(&chunk))
         .is_err()
     {
         state.output_failed = true;

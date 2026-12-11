@@ -3,11 +3,21 @@ use crate::project_file_write::ProjectMutationEntryIdentity;
 use hull_core::{ContentHash, ProjectId, RunId, SeatId};
 use std::io::Read;
 
+#[cfg(not(windows))]
 fn identity() -> ProjectMutationEntryIdentity {
     ProjectMutationEntryIdentity {
         parent_device: 1,
         parent_inode: 2,
         leaf_name_hex: "66696c65".to_owned(),
+    }
+}
+
+#[cfg(windows)]
+fn identity() -> ProjectMutationEntryIdentity {
+    ProjectMutationEntryIdentity {
+        volume_serial: 1,
+        parent_file_id: [2; 16],
+        canonical_leaf: "file".to_owned(),
     }
 }
 

@@ -1,25 +1,36 @@
 use super::RuntimeError;
 use hull_core::ContentHash;
 use serde::{Serialize, de::DeserializeOwned};
+#[cfg(not(windows))]
+use std::fs::OpenOptions;
+use std::io::Read;
 use std::{
-    fs::{self, OpenOptions},
-    io::{Read, Write},
-    os::unix::fs::OpenOptionsExt,
+    fs,
     path::{Component, Path, PathBuf},
 };
+#[cfg(unix)]
+use std::{io::Write, os::unix::fs::OpenOptionsExt};
 
 const CONFIG_FILE: &str = "skill-sources.json";
 pub(super) const CONFIGURATION_BYTE_LIMIT: u64 = 1_048_576;
 
+#[cfg(windows)]
+mod windows;
+
+#[cfg(any(unix, windows))]
 pub(super) fn current_definition_revision(path: &Path) -> Result<ContentHash, RuntimeError> {
+    #[cfg(unix)]
     let file = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
         .open(path)
         .map_err(|_| RuntimeError::SkillDefinitionChanged(path.to_path_buf()))?;
+    #[cfg(unix)]
     if !file.metadata().is_ok_and(|metadata| metadata.is_file()) {
         return Err(RuntimeError::SkillDefinitionChanged(path.to_path_buf()));
     }
+    #[cfg(windows)]
+    let file = open_windows_skill_definition(super::skill_source_root(path)?, path)?;
     let mut bytes = Vec::new();
     file.take(crate::MAX_PROJECT_FILE_BYTES as u64 + 1)
         .read_to_end(&mut bytes)
@@ -30,6 +41,11 @@ pub(super) fn current_definition_revision(path: &Path) -> Result<ContentHash, Ru
     Ok(ContentHash::sha256(&bytes))
 }
 
+#[cfg(not(any(unix, windows)))]
+pub(super) fn current_definition_revision(path: &Path) -> Result<ContentHash, RuntimeError> {
+    Err(RuntimeError::SkillDefinitionChanged(path.to_path_buf()))
+}
+#[cfg(unix)]
 pub(super) fn validate_exact_skill_path(root: &Path, path: &Path) -> Result<(), RuntimeError> {
     if path.file_name().is_none_or(|name| name != "SKILL.md")
         || path.parent().and_then(Path::parent) != Some(root)
@@ -48,6 +64,70 @@ pub(super) fn validate_exact_skill_path(root: &Path, path: &Path) -> Result<(), 
         return Err(RuntimeError::SkillDefinitionChanged(path.to_path_buf()));
     }
     Ok(())
+}
+
+#[cfg(windows)]
+pub(super) fn validate_exact_skill_path(root: &Path, path: &Path) -> Result<(), RuntimeError> {
+    open_windows_skill_definition(root, path).map(drop)
+}
+
+#[cfg(windows)]
+pub(super) fn open_windows_skill_definition(
+    root: &Path,
+    path: &Path,
+) -> Result<fs::File, RuntimeError> {
+    let relative = windows_skill_definition_path(root, path)?;
+    crate::open_project_file(root, &relative)
+        .map_err(|_| RuntimeError::SkillDefinitionChanged(path.to_path_buf()))
+}
+
+#[cfg(windows)]
+fn windows_skill_definition_path(
+    root: &Path,
+    path: &Path,
+) -> Result<hull_core::ProjectRelativePath, RuntimeError> {
+    let changed = || RuntimeError::SkillDefinitionChanged(path.to_path_buf());
+    let parent = path.parent().ok_or_else(changed)?;
+    if path.file_name().is_none_or(|name| name != "SKILL.md") || parent.parent() != Some(root) {
+        return Err(changed());
+    }
+    let directory = parent
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(changed)?;
+    hull_core::ProjectRelativePath::new(format!("{directory}/SKILL.md")).map_err(|_| changed())
+}
+
+#[cfg(windows)]
+pub(super) fn delete_windows_skill_definition(
+    root: &Path,
+    path: &Path,
+    expected: &ContentHash,
+) -> Result<(), RuntimeError> {
+    let changed = || RuntimeError::SkillDefinitionChanged(path.to_path_buf());
+    let relative = windows_skill_definition_path(root, path)?;
+    let bound =
+        crate::project_root::BoundProjectRoot::open(root.to_path_buf()).map_err(|_| changed())?;
+    match bound.delete_file_matching(&relative, expected) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(changed()),
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound
+                    | std::io::ErrorKind::InvalidInput
+                    | std::io::ErrorKind::InvalidData
+            ) =>
+        {
+            Err(changed())
+        }
+        Err(error) => Err(RuntimeError::SkillDefinitionIo(error)),
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+pub(super) fn validate_exact_skill_path(_root: &Path, path: &Path) -> Result<(), RuntimeError> {
+    Err(RuntimeError::SkillDefinitionChanged(path.to_path_buf()))
 }
 
 pub(super) fn validate_selected_root(path: &Path) -> Result<PathBuf, RuntimeError> {
@@ -70,7 +150,8 @@ fn reject_symlink_components(path: &Path) -> Result<(), std::io::Error> {
     let mut current = PathBuf::new();
     for component in path.components() {
         match component {
-            Component::RootDir => current.push("/"),
+            Component::Prefix(prefix) => current.push(prefix.as_os_str()),
+            Component::RootDir => current.push(component.as_os_str()),
             Component::Normal(part) => {
                 current.push(part);
                 if fs::symlink_metadata(&current)?.file_type().is_symlink() {
@@ -78,7 +159,7 @@ fn reject_symlink_components(path: &Path) -> Result<(), std::io::Error> {
                 }
             }
             Component::CurDir => {}
-            Component::ParentDir | Component::Prefix(_) => {
+            Component::ParentDir => {
                 return Err(std::io::Error::other("non-canonical path"));
             }
         }
@@ -107,6 +188,7 @@ pub(super) fn github_skill_agent_install_configuration_path(artifact_root: &Path
         .join("github-skill-agent-install.json")
 }
 
+#[cfg(not(windows))]
 pub(super) fn read_configuration<T: DeserializeOwned + Default>(
     path: &Path,
 ) -> Result<T, RuntimeError> {
@@ -117,12 +199,15 @@ pub(super) fn read_configuration<T: DeserializeOwned + Default>(
             Err(RuntimeError::SkillConfigurationInvalid)
         }
         Ok(_) => {
-            let file = OpenOptions::new()
-                .read(true)
-                .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            let mut options = OpenOptions::new();
+            options.read(true);
+            #[cfg(unix)]
+            options.custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
+            let file = options
                 .open(path)
                 .map_err(RuntimeError::SkillConfigurationIo)?;
-            if !file.metadata().is_ok_and(|metadata| metadata.is_file()) {
+            let metadata = file.metadata();
+            if !metadata.is_ok_and(|metadata| metadata.is_file()) {
                 return Err(RuntimeError::SkillConfigurationInvalid);
             }
             let mut bytes = Vec::new();
@@ -137,6 +222,14 @@ pub(super) fn read_configuration<T: DeserializeOwned + Default>(
     }
 }
 
+#[cfg(windows)]
+pub(super) fn read_configuration<T: DeserializeOwned + Default>(
+    path: &Path,
+) -> Result<T, RuntimeError> {
+    windows::read_configuration(path)
+}
+
+#[cfg(unix)]
 pub(super) fn write_configuration<T: Serialize>(
     path: &Path,
     configuration: &T,
@@ -177,4 +270,34 @@ pub(super) fn write_configuration<T: Serialize>(
         tracing::warn!(%error, "could not remove temporary skill configuration file");
     }
     result
+}
+
+/// Applies one bounded configuration mutation. On Windows the snapshot is read only after
+/// acquiring Store's cooperative private-file lock, then kept alive through atomic replacement.
+pub(super) fn mutate_configuration<T, R, F>(path: &Path, mutate: F) -> Result<R, RuntimeError>
+where
+    T: DeserializeOwned + Serialize + Default,
+    F: FnOnce(&mut T) -> Result<(R, bool), RuntimeError>,
+{
+    #[cfg(windows)]
+    {
+        windows::mutate_configuration(path, mutate)
+    }
+    #[cfg(unix)]
+    {
+        let mut configuration = read_configuration(path)?;
+        let (result, changed) = mutate(&mut configuration)?;
+        if changed {
+            write_configuration(path, &configuration)?;
+        }
+        Ok(result)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (path, mutate);
+        Err(RuntimeError::SkillConfigurationIo(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "persistent skill catalog storage is unavailable on this platform",
+        )))
+    }
 }

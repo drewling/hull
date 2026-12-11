@@ -1,5 +1,6 @@
 use super::*;
 use crate::runtime_error::RuntimeStoreFailure;
+use std::fs;
 
 impl Runtime {
     /// Applies a hand-edited team file to the store. Used when a project opens and on import.
@@ -130,7 +131,7 @@ impl Runtime {
         expected_hash: Option<ContentHash>,
         definition: ProjectTeamDefinition,
     ) -> Result<ProjectTeamDefinitionPreparation, RuntimeError> {
-        if definition == snapshot.definition {
+        if matches_team_file(&snapshot.definition, &definition) {
             self.set_team_definition_issue(project, None);
             self.record_team_file_hash(project, expected_hash.clone())
                 .await?;
@@ -189,7 +190,7 @@ impl Runtime {
         expected_hash: Option<ContentHash>,
         definition: ProjectTeamDefinition,
     ) -> Result<ProjectTeamDefinitionPreparation, RuntimeError> {
-        if current.definition == definition {
+        if matches_team_file(&current.definition, &definition) {
             self.set_team_definition_issue(project, None);
             return Ok(prepared_team_definition(
                 current,
@@ -236,6 +237,11 @@ impl Runtime {
         bound_root: std::sync::Arc<BoundProjectRoot>,
         expected_hash: Option<ContentHash>,
     ) -> Result<ProjectTeamDefinitionPreparation, RuntimeError> {
+        // Lead provisioning supplies the complete graph for Windows' create-only publication.
+        #[cfg(windows)]
+        if snapshot.definition.project_lead_seat_id.is_none() {
+            return Ok(prepared_team_definition(snapshot, bound_root, None, false));
+        }
         match self
             .write_team_definition_file(
                 project,
@@ -520,6 +526,28 @@ impl Runtime {
             }
             Err(error) => Err(error),
         }
+    }
+}
+
+fn matches_team_file(current: &ProjectTeamDefinition, file: &ProjectTeamDefinition) -> bool {
+    if current == file {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        // Store keeps the saved model when the team file omits it. The Windows export can keep
+        // that field absent until replacement of existing team files is available.
+        let mut portable = current.clone();
+        for (seat, file_seat) in portable.seats.iter_mut().zip(&file.seats) {
+            if seat.id == file_seat.id && file_seat.model.is_none() {
+                seat.model = None;
+            }
+        }
+        portable == *file
+    }
+    #[cfg(not(windows))]
+    {
+        false
     }
 }
 

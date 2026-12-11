@@ -763,6 +763,44 @@ impl Render for TranscriptView {
                     .children(follow_latest)
                     .children(floating_toolbar),
             )
+            .children(self.render_pending_notice(cx))
+    }
+}
+
+impl TranscriptView {
+    fn render_pending_notice(&self, cx: &gpui::App) -> Option<impl IntoElement + use<>> {
+        let (notice, count) = self.pending_notice.as_ref()?;
+        let name = without_control_and_bidi(&self.seat_name);
+        let waiting = format!("Waiting for {name}'s next turn");
+        let text = if *count == 1 {
+            without_control_and_bidi(notice)
+        } else {
+            format!("{count} notifications queued")
+        };
+        let theme = cx.hull_theme();
+        Some(
+            div()
+                .id("transcript-pending-notice")
+                .role(gpui::Role::Status)
+                .aria_label(format!("{text}. {waiting}"))
+                .test_support()
+                .flex()
+                .w_full()
+                .justify_center()
+                .child(
+                    super::chat_column()
+                        .px(px(crate::theme::spacing::MD))
+                        .py(px(crate::theme::spacing::SM))
+                        .text_size(px(crate::theme::META_SIZE))
+                        .child(div().text_color(theme.text).text_ellipsis().child(text))
+                        .child(
+                            div()
+                                .text_right()
+                                .text_color(theme.text_muted)
+                                .child(waiting),
+                        ),
+                ),
+        )
     }
 }
 

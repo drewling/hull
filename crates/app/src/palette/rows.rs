@@ -411,9 +411,9 @@ fn result_row(
     {
         row.child(
             div().flex().gap(px(spacing::XXXS)).children(
-                Kbd::format(&stroke)
-                    .chars()
-                    .map(|key| keycap(key.to_string(), theme)),
+                Kbd::key_labels(&stroke)
+                    .into_iter()
+                    .map(|key| keycap(key, theme)),
             ),
         )
     } else {
@@ -472,8 +472,13 @@ fn hint(
         .child(div().ml(px(spacing::XXS)).child(label))
 }
 
-pub(super) fn footer(no_results: bool, cx: &App) -> impl IntoElement + use<> {
+pub(super) fn footer(selected: Option<&PaletteResult>, cx: &App) -> impl IntoElement + use<> {
     let theme = cx.hull_theme();
+    let action = selected.map(|result| match (&result.availability, &result.id) {
+        (Availability::Unavailable(_), _) => "Unavailable",
+        (_, PaletteResultId::PromptCommand(_)) => "Use",
+        _ => "Open",
+    });
     div()
         .h(px(FOOTER_HEIGHT))
         .flex_shrink_0()
@@ -486,9 +491,9 @@ pub(super) fn footer(no_results: bool, cx: &App) -> impl IntoElement + use<> {
         .border_color(theme.border)
         .text_size(px(META_SIZE))
         .text_color(theme.text_faint)
-        .when(!no_results, |row| {
+        .when_some(action, |row, action| {
             row.child(hint(&["↑", "↓"], "Navigate", theme))
-                .child(hint(&["↵"], "Open", theme))
+                .child(hint(&["↵"], action, theme))
         })
         .child(hint(&["esc"], "Close", theme))
 }

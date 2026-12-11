@@ -218,7 +218,7 @@ async fn seat_work_plan_popover_opens_with_enter_and_space_without_sending_the_d
                 })
         })
         .await;
-    window.simulate_keystrokes("cmd-k");
+    window.simulate_keystrokes(if cfg!(windows) { "ctrl-k" } else { "cmd-k" });
     window.simulate_input("Builder");
     let palette_enter = crate::keymap::parse_chord("enter").unwrap();
     window.simulate_event(gpui::KeyDownEvent {

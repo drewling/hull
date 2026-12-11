@@ -524,4 +524,81 @@ impl Store {
             Ok(messages)
         })
     }
+
+    /// Returns the oldest queued display notice and the total visible notices for this seat.
+    ///
+    /// # Errors
+    /// Returns a Store error if the read fails.
+    pub fn pending_seat_notice(
+        &self,
+        project: Option<ProjectId>,
+        seat: SeatId,
+    ) -> Result<Option<(String, i64)>, StoreError> {
+        self.with_connection(|connection| {
+            Ok(connection
+                .query_row(
+                    "SELECT substr(pending.display_text, 1, 256), count(*) OVER ()
+                 FROM pending_messages AS pending JOIN seats ON seats.id = pending.seat_id
+                 WHERE seats.project_id IS ?1 AND pending.seat_id = ?2
+                   AND pending.display_text IS NOT NULL AND trim(pending.display_text) != ''
+                 ORDER BY pending.created_at, pending.id LIMIT 1",
+                    params![project.map(|project| project.to_string()), seat.to_string()],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?)
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pending_seat_notice_counts_only_displayable_messages_for_the_selected_seat() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path().join("store.sqlite")).unwrap();
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        let other_seat = SeatId::new();
+        store
+            .create_project(project, "Fixture", directory.path())
+            .unwrap();
+        store.create_seat(project, seat, "Lead", "lead").unwrap();
+        store
+            .create_seat(project, other_seat, "Reviewer", "reviewer")
+            .unwrap();
+        store.with_connection(|connection| {
+            for (owner, summary, order) in [
+                (seat, None, "01"),
+                (seat, Some("  "), "02"),
+                (seat, Some("First notice"), "03"),
+                (seat, Some("Second notice"), "04"),
+                (other_seat, Some("Other seat notice"), "01"),
+            ] {
+                connection.execute(
+                    "INSERT INTO pending_messages(id, seat_id, from_seat, text, display_text, created_at) VALUES(?1, ?2, ?2, 'model input', ?3, ?4)",
+                    params![MessageId::new().to_string(), owner.to_string(), summary, order],
+                )?;
+            }
+            Ok(())
+        }).unwrap();
+        assert_eq!(
+            store.pending_seat_notice(Some(project), seat).unwrap(),
+            Some(("First notice".into(), 2))
+        );
+        assert_eq!(
+            store
+                .pending_seat_notice(Some(project), other_seat)
+                .unwrap(),
+            Some(("Other seat notice".into(), 1))
+        );
+        assert_eq!(store.pending_seat_notice(None, seat).unwrap(), None);
+        assert_eq!(
+            store
+                .pending_seat_notice(Some(ProjectId::new()), seat)
+                .unwrap(),
+            None
+        );
+    }
 }

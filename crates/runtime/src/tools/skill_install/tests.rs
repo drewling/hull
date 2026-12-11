@@ -23,9 +23,11 @@ async fn enabled_install_fixture(scratch: &TempDir) -> InstallFixture {
     fs::create_dir_all(project_root.join(".agents/skills")).unwrap();
     let project_root = fs::canonicalize(project_root).unwrap();
     let target_root = project_root.join(".agents/skills");
+    let profile = scratch.path().join("profile");
+    let _guard = crate::prepare_data_root(&profile).unwrap();
     let runtime = Runtime::new(
-        Store::open(scratch.path().join("hull.sqlite")).unwrap(),
-        scratch.path().join("artifacts"),
+        Store::open(profile.join("hull.sqlite")).unwrap(),
+        profile.join("artifacts"),
         Vec::<Route>::new(),
         Vec::new(),
     )

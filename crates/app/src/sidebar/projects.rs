@@ -25,6 +25,7 @@ impl Sidebar {
         drop(self.page_task.take());
         drop(self.event_task.take());
         self.refreshing = false;
+        self.running_projects.clear();
         self.data = Some(data.clone());
         self.follow_changes(data, cx);
         self.request_page(0, cx);
@@ -99,12 +100,23 @@ impl Sidebar {
     fn follow_changes(&mut self, data: RuntimeHostData, cx: &mut Context<Self>) {
         let mut changes = data.subscribe_changes();
         self.event_task = Some(cx.spawn(async move |this, cx| {
+            if !refresh_running_projects(&data, &this, cx).await {
+                return;
+            }
             loop {
                 let project = match changes.recv().await {
                     Ok(hull_runtime::RuntimeChange::Data {
                         project,
                         decision: None,
                     }) => project,
+                    Ok(hull_runtime::RuntimeChange::Run(change))
+                        if change.project.is_some() && change.state.is_some() =>
+                    {
+                        if !refresh_running_projects(&data, &this, cx).await {
+                            break;
+                        }
+                        continue;
+                    }
                     Ok(
                         hull_runtime::RuntimeChange::Data {
                             decision: Some(_), ..
@@ -112,11 +124,17 @@ impl Sidebar {
                         | hull_runtime::RuntimeChange::Todo { .. }
                         | hull_runtime::RuntimeChange::Run(_),
                     ) => continue,
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => None,
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                        if !refresh_running_projects(&data, &this, cx).await {
+                            break;
+                        }
+                        None
+                    }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => {
                         this.update(cx, |sidebar, cx| {
                             sidebar.failed_offset = Some(0);
                             sidebar.error = true;
+                            sidebar.running_projects.clear();
                             cx.emit(SidebarEvent::ProjectListFailed);
                             cx.notify();
                         })
@@ -147,6 +165,31 @@ impl Sidebar {
             }
         }));
     }
+}
+
+async fn refresh_running_projects(
+    data: &RuntimeHostData,
+    this: &gpui::WeakEntity<Sidebar>,
+    cx: &mut gpui::AsyncApp,
+) -> bool {
+    let running = match data.projects_with_running_seats().await {
+        Ok(projects) => projects,
+        Err(error) => {
+            tracing::warn!(%error, "could not read running projects");
+            Default::default()
+        }
+    };
+    this.update(cx, |sidebar, cx| {
+        if !sidebar.matches_rendered_host(Some(data)) {
+            return false;
+        }
+        if sidebar.running_projects != running {
+            sidebar.running_projects = running;
+            cx.notify();
+        }
+        true
+    })
+    .unwrap_or(false)
 }
 
 async fn refresh_list(

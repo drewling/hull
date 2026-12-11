@@ -307,11 +307,9 @@ impl Sidebar {
             selected,
             host: self.data.clone(),
             locate_folder: props.locate_folder && current,
-            stop_team: match props.stop_team {
-                super::StopTeamState::Ready(project) if project == id => Some(false),
-                super::StopTeamState::Stopping(project) if project == id => Some(true),
-                _ => None,
-            },
+            stop_team: active
+                .then(|| props.stopping_projects.contains(&id))
+                .filter(|stopping| *stopping || self.running_projects.contains(&id)),
         };
         let row = HullRow::new(format!("project-row-container-{id:?}"))
             .selected(selected)

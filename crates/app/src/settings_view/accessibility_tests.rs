@@ -9,7 +9,7 @@ impl gpui::Render for SettingsNavHost {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let sidebar = self
             .0
-            .update(cx, |view, cx| view.render_sidebar(200., true, cx));
+            .update(cx, |view, cx| view.render_sidebar(200., true, false, cx));
         let settings = self.0.clone();
         div()
             .size_full()

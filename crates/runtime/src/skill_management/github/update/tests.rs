@@ -140,6 +140,7 @@ fn package(files: &[(&str, &[u8])]) -> VerifiedSkillPackage {
             .map(|(path, bytes)| PackageFile {
                 relative_path: (*path).to_owned(),
                 bytes: bytes.to_vec(),
+                #[cfg(unix)]
                 executable: path.ends_with(".sh"),
             })
             .collect(),

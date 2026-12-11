@@ -8,6 +8,18 @@ use tokio_util::sync::CancellationToken;
 
 use crate::shell;
 
+#[cfg(unix)]
+type ProcessChild = tokio::process::Child;
+#[cfg(windows)]
+type ProcessChild = windows::ProcessChild;
+
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub(crate) use windows::spawn_sanitized_process;
+#[cfg(windows)]
+use windows::{terminate_process_group, wait_for_leader};
+
 #[derive(Clone, Copy)]
 pub(super) enum ProcessAuthority {
     Project(ProjectId),
@@ -58,6 +70,7 @@ pub(super) enum ProcessSpawnError {
     Failed,
 }
 
+#[cfg(unix)]
 pub(super) fn spawn_sanitized_process(
     mut command: TokioCommand,
     environment: Vec<(OsString, OsString)>,
@@ -150,39 +163,61 @@ pub(super) async fn run_bounded_process_with_output(
                 message: "authorized process could not be started".into(),
             };
         };
-        let Some(process_group) = child.id() else {
+        let Some(process_id) = child.id() else {
             return ToolOutcome::Error {
                 code: "outcome_unknown".into(),
                 message: "process started without a recoverable process identity; outcome unknown; it may have partly run. Inspect state before retrying.".into(),
             };
         };
-        let Some(mut stdin) = child.stdin.take() else {
-            kill_group_best_effort(process_group, libc::SIGKILL);
-            if let Err(error) = child.wait().await {
-                tracing::warn!(kind = ?error.kind(), "could not reap process after stdin setup failed");
+        #[cfg(unix)]
+        let (stdin, stdout, stderr) =
+            (child.stdin.take(), child.stdout.take(), child.stderr.take());
+        #[cfg(windows)]
+        let (stdin, stdout, stderr) = (
+            child.stdin().take(),
+            child.stdout().take(),
+            child.stderr().take(),
+        );
+        let Some(mut stdin) = stdin else {
+            #[cfg(windows)]
+            if !terminate_process_group(&mut child, process_id).await {
+                return ToolOutcome::Error {
+                    code: "outcome_unknown".into(),
+                    message: "process stdin setup failed and process-tree cleanup could not be confirmed; inspect state before retrying".into(),
+                };
             }
+            #[cfg(unix)]
+            reap_after_pipe_setup_failure(&mut child, process_id, "stdin").await;
             return ToolOutcome::Error {
                 code: "process_io_unavailable".into(),
                 message: "process stdin could not be established".into(),
             };
         };
-        let stdout = child.stdout.take();
-        let stderr = child.stderr.take();
         let Some(stdout) = stdout else {
-            kill_group_best_effort(process_group, libc::SIGKILL);
-            if let Err(error) = child.wait().await {
-                tracing::warn!(kind = ?error.kind(), "could not reap process after stdout setup failed");
+            #[cfg(windows)]
+            if !terminate_process_group(&mut child, process_id).await {
+                return ToolOutcome::Error {
+                    code: "outcome_unknown".into(),
+                    message: "process stdout setup failed and process-tree cleanup could not be confirmed; inspect state before retrying".into(),
+                };
             }
+            #[cfg(unix)]
+            reap_after_pipe_setup_failure(&mut child, process_id, "stdout").await;
             return ToolOutcome::Error {
                 code: "process_io_unavailable".into(),
                 message: "process stdout could not be established".into(),
             };
         };
         let Some(stderr) = stderr else {
-            kill_group_best_effort(process_group, libc::SIGKILL);
-            if let Err(error) = child.wait().await {
-                tracing::warn!(kind = ?error.kind(), "could not reap process after stderr setup failed");
+            #[cfg(windows)]
+            if !terminate_process_group(&mut child, process_id).await {
+                return ToolOutcome::Error {
+                    code: "outcome_unknown".into(),
+                    message: "process stderr setup failed and process-tree cleanup could not be confirmed; inspect state before retrying".into(),
+                };
             }
+            #[cfg(unix)]
+            reap_after_pipe_setup_failure(&mut child, process_id, "stderr").await;
             return ToolOutcome::Error {
                 code: "process_io_unavailable".into(),
                 message: "process stderr could not be established".into(),
@@ -208,14 +243,14 @@ pub(super) async fn run_bounded_process_with_output(
             reader_cancellation.clone(),
         ));
         let result = tokio::select! {
-            status = child.wait() => ProcessWait::Exited(status),
+            status = wait_for_leader(&mut child) => ProcessWait::Exited(status),
             () = cancellation.cancelled() => ProcessWait::Cancelled,
             () = wait_for_deadline(deadline) => ProcessWait::TimedOut,
         };
         let status = match result {
             ProcessWait::Exited(status) => status.ok(),
             ProcessWait::Cancelled => {
-                let cleanup_complete = terminate_process_group(&mut child, process_group).await;
+                let cleanup_complete = terminate_process_group(&mut child, process_id).await;
                 if let Some(output) = task_output.as_ref() {
                     output.set_cleanup_complete(cleanup_complete);
                 }
@@ -225,7 +260,7 @@ pub(super) async fn run_bounded_process_with_output(
                 return ToolOutcome::Cancelled;
             }
             ProcessWait::TimedOut => {
-                let cleanup_complete = terminate_process_group(&mut child, process_group).await;
+                let cleanup_complete = terminate_process_group(&mut child, process_id).await;
                 if let Some(output) = task_output.as_ref() {
                     output.set_cleanup_complete(cleanup_complete);
                 }
@@ -267,8 +302,9 @@ pub(super) async fn run_bounded_process_with_output(
         if let Some(output) = task_output.as_ref() {
             output.set_exit_code(status.as_ref().and_then(std::process::ExitStatus::code));
         }
-        if process_group_exists(process_group) {
-            if !signalable_process_group(process_group) {
+        #[cfg(unix)]
+        if process_group_exists(process_id) {
+            if !signalable_process_group(process_id) {
                 if let Some(output) = task_output.as_ref() {
                     output.set_cleanup_complete(false);
                 }
@@ -280,13 +316,13 @@ pub(super) async fn run_bounded_process_with_output(
                     message: "process group could not be safely verified; outcome unknown; it may have partly run. Inspect state before retrying.".into(),
                 };
             }
-            kill_group_best_effort(process_group, libc::SIGTERM);
+            kill_group_best_effort(process_id, libc::SIGTERM);
             loop {
-                if !process_group_exists(process_group) {
+                if !process_group_exists(process_id) {
                     break;
                 }
                 if cancellation.is_cancelled() {
-                    let cleanup_complete = terminate_process_group(&mut child, process_group).await;
+                    let cleanup_complete = terminate_process_group(&mut child, process_id).await;
                     if let Some(output) = task_output.as_ref() {
                         output.set_cleanup_complete(cleanup_complete);
                     }
@@ -296,7 +332,7 @@ pub(super) async fn run_bounded_process_with_output(
                     return ToolOutcome::Cancelled;
                 }
                 if deadline.is_some_and(|deadline| tokio::time::Instant::now() >= deadline) {
-                    let cleanup_complete = terminate_process_group(&mut child, process_group).await;
+                    let cleanup_complete = terminate_process_group(&mut child, process_id).await;
                     if let Some(output) = task_output.as_ref() {
                         output.set_cleanup_complete(cleanup_complete);
                     }
@@ -315,8 +351,25 @@ pub(super) async fn run_bounded_process_with_output(
                 }
             }
         }
+        #[cfg(unix)]
         if let Some(output) = task_output.as_ref() {
-            output.set_cleanup_complete(!process_group_exists(process_group));
+            output.set_cleanup_complete(!process_group_exists(process_id));
+        }
+        #[cfg(windows)]
+        {
+            let cleanup_complete = terminate_process_group(&mut child, process_id).await;
+            if let Some(output) = task_output.as_ref() {
+                output.set_cleanup_complete(cleanup_complete);
+            }
+            if !cleanup_complete {
+                stdin_task.abort();
+                reader_cancellation.cancel();
+                drop(tokio::join!(&mut stdout_task, &mut stderr_task));
+                return ToolOutcome::Error {
+                    code: "outcome_unknown".into(),
+                    message: "process leader exited but Windows job cleanup could not be confirmed; inspect state before retrying".into(),
+                };
+            }
         }
         let drained = {
             let drain = async { tokio::join!(&mut stdin_task, &mut stdout_task, &mut stderr_task) };
@@ -342,7 +395,7 @@ pub(super) async fn run_bounded_process_with_output(
         let Some((_, Ok(Ok((stdout, stdout_overflow))), Ok(Ok((stderr, stderr_overflow))))) =
             drained
         else {
-            let cleanup_complete = terminate_process_group(&mut child, process_group).await;
+            let cleanup_complete = terminate_process_group(&mut child, process_id).await;
             if let Some(output) = task_output.as_ref() {
                 output.set_cleanup_complete(cleanup_complete);
             }
@@ -409,11 +462,23 @@ pub(super) async fn run_bounded_process_with_output(
     }
 }
 
-#[cfg(unix)]
 async fn wait_for_deadline(deadline: Option<tokio::time::Instant>) {
     match deadline {
         Some(deadline) => tokio::time::sleep_until(deadline).await,
         None => std::future::pending().await,
+    }
+}
+
+#[cfg(unix)]
+async fn wait_for_leader(child: &mut ProcessChild) -> std::io::Result<std::process::ExitStatus> {
+    child.wait().await
+}
+
+#[cfg(unix)]
+async fn reap_after_pipe_setup_failure(child: &mut ProcessChild, process_group: u32, stream: &str) {
+    kill_group_best_effort(process_group, libc::SIGKILL);
+    if let Err(error) = child.wait().await {
+        tracing::warn!(stream, kind = ?error.kind(), "could not reap process after pipe setup failed");
     }
 }
 
@@ -471,10 +536,7 @@ where
 }
 
 #[cfg(unix)]
-pub(super) async fn terminate_process_group(
-    child: &mut tokio::process::Child,
-    process_group: u32,
-) -> bool {
+pub(super) async fn terminate_process_group(child: &mut ProcessChild, process_group: u32) -> bool {
     kill_group_best_effort(process_group, libc::SIGKILL);
     if let Err(error) = child.start_kill() {
         tracing::warn!(kind = ?error.kind(), "could not kill child process");

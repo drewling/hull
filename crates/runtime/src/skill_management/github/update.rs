@@ -1,8 +1,10 @@
 //! Updates a skill installed from GitHub only while its files still match the installed revision.
 
+#[cfg(unix)]
+use super::super::storage::write_configuration;
 use super::super::{
     Runtime, RuntimeError, SkillConfiguration, configuration_path,
-    storage::{current_definition_revision, read_configuration, write_configuration},
+    storage::{current_definition_revision, read_configuration},
 };
 use super::install::{candidate_target_name, package_install_issue};
 use crate::skills::{
@@ -14,13 +16,14 @@ use crate::skills::{
         install::InstallTarget,
     },
 };
+#[cfg(unix)]
+use std::os::unix::{
+    ffi::OsStrExt,
+    fs::{OpenOptionsExt, PermissionsExt},
+};
 use std::{
     fs::{self, OpenOptions},
     io::{self, Read},
-    os::unix::{
-        ffi::OsStrExt,
-        fs::{OpenOptionsExt, PermissionsExt},
-    },
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
@@ -124,6 +127,7 @@ impl Runtime {
 }
 
 /// Records a completed install, replacing any record for the same directory. Caller holds the lock.
+#[cfg(unix)]
 pub(super) fn record_install(
     config_path: &Path,
     path: PathBuf,
@@ -139,6 +143,29 @@ pub(super) fn record_install(
         installed_at: jiff::Timestamp::now(),
     });
     write_configuration(config_path, &configuration)
+}
+
+/// Windows keeps the read and replacement under the private file lock across processes.
+#[cfg(windows)]
+pub(super) fn record_install(
+    config_path: &Path,
+    path: PathBuf,
+    candidate: GitHubSkillCandidate,
+) -> Result<(), RuntimeError> {
+    super::super::storage::mutate_configuration::<SkillConfiguration, _, _>(
+        config_path,
+        |configuration| {
+            configuration
+                .github_installs
+                .retain(|install| install.path != path);
+            configuration.github_installs.push(GitHubSkillInstallation {
+                path,
+                candidate,
+                installed_at: jiff::Timestamp::now(),
+            });
+            Ok(((), true))
+        },
+    )
 }
 
 pub(super) fn commit_update(
@@ -218,6 +245,7 @@ fn edited(directory: &Path, installed: &GitHubSkillCandidate) -> Result<bool, Ru
 }
 
 /// The Git tree object ID of a directory, or `None` when Git would not record it because it is empty.
+#[cfg(unix)]
 fn git_tree_sha(directory: &Path) -> io::Result<Option<sha1_smol::Digest>> {
     let mut entries = Vec::new();
     for entry in fs::read_dir(directory)? {
@@ -272,6 +300,14 @@ fn git_tree_sha(directory: &Path) -> io::Result<Option<sha1_smol::Digest>> {
     Ok(Some(git_object_sha("tree", &body)))
 }
 
+#[cfg(windows)]
+fn git_tree_sha(_directory: &Path) -> io::Result<Option<sha1_smol::Digest>> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "Git tree verification for skill updates is unavailable on Windows",
+    ))
+}
+
 fn git_object_sha(kind: &str, body: &[u8]) -> sha1_smol::Digest {
     let mut hasher = sha1_smol::Sha1::new();
     hasher.update(format!("{kind} {}\0", body.len()).as_bytes());
@@ -279,5 +315,5 @@ fn git_object_sha(kind: &str, body: &[u8]) -> sha1_smol::Digest {
     hasher.digest()
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests;

@@ -141,6 +141,9 @@ impl OpenAiSiwcSessionManager {
         &self,
         existing: Option<CredentialRef>,
     ) -> Result<OpenAiSiwcSignInAttempt, OAuthError> {
+        if !super::credential_file::credential_storage_supported() {
+            return Err(OAuthError::UnsupportedPlatform);
+        }
         let existing = existing.filter(|reference| reference.as_str() == CLIENT_ID);
         let (saved, epoch) = if let Some(reference) = existing.as_ref() {
             let guard = profile_lock(reference).lock_owned().await;
@@ -224,6 +227,9 @@ impl OpenAiSiwcSessionManager {
         attempt: OpenAiSiwcSignInAttempt,
         commit: Option<super::CredentialCommit>,
     ) -> Result<CredentialRef, OAuthError> {
+        if !super::credential_file::credential_storage_supported() {
+            return Err(OAuthError::UnsupportedPlatform);
+        }
         if let Some(saved) = attempt.saved.as_ref() {
             let reference = CredentialRef::from(saved.client_id.as_str());
             if *profile_lock(&reference).lock().await != attempt.epoch {

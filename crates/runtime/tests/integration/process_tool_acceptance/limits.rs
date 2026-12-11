@@ -6,12 +6,16 @@ async fn bounded_process_uses_startup_snapshot_instead_of_ambient_home() {
     let expected_home = root.path().to_string_lossy().into_owned();
     fs::create_dir_all(root.path().join("project")).unwrap();
     let project = ProjectId::new();
+    #[cfg(unix)]
+    let (executable, args) = ("/bin/sh", vec!["-c".into(), "printf '%s' \"$HOME\"".into()]);
+    #[cfg(windows)]
+    let (executable, args) = fixture_command("profile", &[]);
     let registration = process_registration(
         project,
         &root.path().join("project"),
         "qa.process",
-        "/bin/sh",
-        vec!["-c".into(), "printf '%s' \"$HOME\"".into()],
+        executable,
+        args,
         ProcessLimits {
             timeout: Duration::from_secs(3),
             max_input_bytes: 1024,
@@ -48,12 +52,16 @@ async fn public_runtime_process_uses_fixed_executable_and_stdin_and_returns_outp
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
     fs::create_dir_all(root.path().join("project")).unwrap();
+    #[cfg(unix)]
+    let (executable, args) = ("/bin/cat", Vec::new());
+    #[cfg(windows)]
+    let (executable, args) = fixture_command("echo", &[]);
     let registration = process_registration(
         project,
         &root.path().join("project"),
         "qa.process",
-        "/bin/cat",
-        Vec::new(),
+        executable,
+        args,
         ProcessLimits {
             timeout: Duration::from_secs(3),
             max_input_bytes: 1024,

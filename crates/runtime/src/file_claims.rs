@@ -112,12 +112,31 @@ impl Runtime {
         });
     }
 
+    /// The refusal message when another seat is editing the file.
+    pub(crate) async fn file_claim_refusal(
+        &self,
+        identity: &ProjectMutationEntryIdentity,
+        seat: SeatId,
+    ) -> Option<String> {
+        let holder = self.other_file_claim_holder(identity, seat)?;
+        Some(self.file_claim_message(holder).await)
+    }
+
     /// The refusal message for an already captured file-claim holder.
     pub(crate) async fn file_claim_message(&self, holder: SeatId) -> String {
         format!(
             "{} is editing this file",
             self.seat_display_name(holder).await
         )
+    }
+
+    pub(crate) fn other_file_claim_holder(
+        &self,
+        identity: &ProjectMutationEntryIdentity,
+        seat: SeatId,
+    ) -> Option<SeatId> {
+        self.with_claims(|claims| claims.held.get(identity).map(|(holder, _)| *holder))
+            .filter(|holder| *holder != seat)
     }
 
     /// Adds who is editing the file, or who saved the version just read, to a successful read.
@@ -172,7 +191,7 @@ impl Runtime {
         ToolOutcome::Success { content }
     }
 
-    async fn seat_display_name(&self, seat: SeatId) -> String {
+    pub(crate) async fn seat_display_name(&self, seat: SeatId) -> String {
         self.store_call(move |store| store.seat_label(seat))
             .await
             .ok()

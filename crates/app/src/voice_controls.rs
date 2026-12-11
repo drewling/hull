@@ -261,6 +261,11 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
             button.bg(props.cx.hull_theme().status_error).border_0()
         },
     );
+    if cfg!(windows) && spec.suffix == "voice-record" {
+        control = control
+            .border_1()
+            .border_color(props.cx.hull_theme().border.opacity(0.65));
+    }
     if let Some(focus) = spec.focus.as_ref() {
         control = control.track_focus(focus);
     }

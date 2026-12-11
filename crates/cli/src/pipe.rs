@@ -5,13 +5,13 @@ use super::{
     seat_send::{SeatTurnRequest, send_message},
     transcript,
 };
+use fs4::FileExt;
 use hull_core::UsageTotals;
 use serde_json::{Value, json};
 use std::{
     fs::{self, File},
     future::Future,
     io,
-    os::fd::AsRawFd,
     time::Duration,
 };
 
@@ -141,26 +141,43 @@ impl PipeRunLock {
     /// # Errors
     /// Returns a friendly contention error when another `hull -p` process owns the lock.
     pub fn acquire(data_dir: &Path) -> Result<Self, CliError> {
-        fs::create_dir_all(data_dir)
+        let _data_root_guard = hull_runtime::prepare_data_root(data_dir)
             .map_err(|_| super::runtime_setup::data_directory_creation_error())?;
         let path = data_dir.join("pipe-run.lock");
-        let file = fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(false)
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create(true).truncate(false);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt as _;
+            use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+            options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+        }
+        let file = options
             .open(&path)
             .map_err(|error| CliError(format!("open pipe-mode lock: {error}")))?;
-        // flock is released by the kernel if the process exits or is killed.
-        // Keeping the lock file avoids stale lock files after SIGKILL.
-        let result = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
-        if result == -1 {
-            let error = std::io::Error::last_os_error();
-            if error.kind() == std::io::ErrorKind::WouldBlock {
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt as _;
+            use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+            let metadata = file
+                .metadata()
+                .map_err(|error| CliError(format!("inspect pipe-mode lock: {error}")))?;
+            if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                return Err(CliError("pipe-mode lock is a reparse point".into()));
+            }
+        }
+        // The OS releases this exclusive lock when the file handle closes, including on process exit.
+        // Keeping the lock file avoids stale lock files after a forced termination.
+        match FileExt::try_lock(&file) {
+            Ok(()) => {}
+            Err(fs4::TryLockError::WouldBlock) => {
                 return Err(CliError(
                     "another hull -p command is already running".into(),
                 ));
             }
-            return Err(CliError(format!("lock pipe-mode run: {error}")));
+            Err(fs4::TryLockError::Error(error)) => {
+                return Err(CliError(format!("lock pipe-mode run: {error}")));
+            }
         }
         Ok(Self(file))
     }
@@ -168,8 +185,8 @@ impl PipeRunLock {
 
 impl Drop for PipeRunLock {
     fn drop(&mut self) {
-        if unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) } == -1 {
-            tracing::warn!(error = %std::io::Error::last_os_error(), "could not unlock pipe-mode run");
+        if let Err(error) = FileExt::unlock(&self.0) {
+            tracing::warn!(%error, "could not unlock pipe-mode run");
         }
     }
 }

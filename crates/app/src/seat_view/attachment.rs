@@ -21,6 +21,7 @@ pub(crate) enum AttachmentError {
     ImageTooLarge,
     FileTooLarge,
     ReadFailed,
+    PickerFailed,
 }
 
 impl AttachmentError {
@@ -29,6 +30,7 @@ impl AttachmentError {
             Self::ImageTooLarge => "Image exceeds 5 MiB.",
             Self::FileTooLarge => "File exceeds 5 MiB.",
             Self::ReadFailed => "Couldn’t read file. Try again.",
+            Self::PickerFailed => "Couldn’t open the attachment picker. Try again.",
         }
     }
 }
@@ -55,7 +57,14 @@ pub(crate) fn attachment_prompt_options() -> PathPromptOptions {
         files: true,
         directories: false,
         multiple: true,
-        prompt: Some("Files up to 5 MiB.".into()),
+        prompt: Some(
+            if cfg!(windows) {
+                "Attach"
+            } else {
+                "Files up to 5 MiB."
+            }
+            .into(),
+        ),
     }
 }
 
@@ -205,13 +214,20 @@ impl SeatView {
             };
             #[cfg(not(feature = "offscreen-capture"))]
             let response = response.await;
-            let paths = match response {
-                Ok(Ok(Some(paths))) => paths,
-                // A failed or cancelled picker leaves the existing draft untouched.
-                Ok(Ok(None)) | Ok(Err(_)) | Err(_) => Vec::new(),
-            };
-            if paths.is_empty() {
+            let results = match response {
+                Ok(Ok(Some(paths))) if !paths.is_empty() => Some(
+                    background
+                        .spawn(
+                            async move { paths.iter().map(|path| read_attachment(path)).collect() },
+                        )
+                        .await,
+                ),
                 // Cancellation leaves the selected file and text draft untouched.
+                Ok(Ok(None)) | Ok(Ok(Some(_))) => None,
+                // Keep picker failures visible while preserving the current draft.
+                Ok(Err(_)) | Err(_) => Some(vec![Err(AttachmentError::PickerFailed)]),
+            };
+            let Some(results) = results else {
                 this.update(cx, |view, cx| {
                     if view.target == target {
                         view.attachment_task = None;
@@ -220,8 +236,7 @@ impl SeatView {
                 })
                 .ok();
                 return;
-            }
-            let results = read_attachments(background, paths, Vec::new()).await;
+            };
             // The view may have been retargeted or released while the file was read.
             cx.update_window(window_handle, |_, window, cx| {
                 this.update(cx, |view, cx| {

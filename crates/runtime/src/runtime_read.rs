@@ -24,6 +24,19 @@ impl ProjectFileSuggestions {
 }
 
 impl Runtime {
+    /// Returns a bounded display notice for the seat's queued notifications.
+    ///
+    /// # Errors
+    /// Returns a Store error if the read fails.
+    pub async fn pending_seat_notice(
+        &self,
+        project: Option<ProjectId>,
+        seat: SeatId,
+    ) -> Result<Option<(String, i64)>, RuntimeError> {
+        self.store_call(move |store| store.pending_seat_notice(project, seat))
+            .await
+    }
+
     /// Resolves a link for user confirmation without opening or inspecting the target file.
     /// Relative paths use the originating project's stored root, or the project folder their
     /// first component names; absolute paths are unchanged.
@@ -322,6 +335,17 @@ impl Runtime {
                 }))
         })
         .await
+    }
+
+    /// Returns the projects with at least one running seat.
+    ///
+    /// # Errors
+    /// Returns an error if the Store worker or query fails.
+    pub async fn projects_with_running_seats(
+        &self,
+    ) -> Result<std::collections::BTreeSet<ProjectId>, RuntimeError> {
+        self.store_call(|store| store.projects_with_running_seats())
+            .await
     }
 
     /// Reads a bounded, coherent project roster through the blocking Store boundary.

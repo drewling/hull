@@ -271,7 +271,7 @@ async fn successful_post_tool_hook_allows_away_triage() {
     std::fs::write(
         root.path().join("hooks.json"),
         serde_json::to_vec(&json!({
-            "hooks": {"PostToolUse": [{"matcher":"project.ask_user", "hooks":[{"type":"command", "command":"true"}]}]}
+            "hooks": {"PostToolUse": [{"matcher":"project.ask_user", "hooks":[{"type":"command", "command":"exit 0"}]}]}
         }))
         .unwrap(),
     )

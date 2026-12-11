@@ -3,6 +3,11 @@ use crate::keymap::{self, ActionId, KeymapState};
 use gpui::TestAppContext;
 
 fn shown_chords(cx: &TestAppContext, action: &dyn gpui::Action) -> Vec<String> {
+    let os = if cfg!(windows) {
+        gpui::OperatingSystem::Windows
+    } else {
+        gpui::OperatingSystem::Mac
+    };
     cx.update(|cx| {
         cx.key_bindings()
             .borrow()
@@ -11,7 +16,7 @@ fn shown_chords(cx: &TestAppContext, action: &dyn gpui::Action) -> Vec<String> {
                 binding
                     .keystrokes()
                     .iter()
-                    .map(|keystroke| keystroke.unparse(gpui::OperatingSystem::Mac))
+                    .map(|keystroke| keystroke.unparse(os))
                     .collect::<Vec<_>>()
                     .join(" ")
             })
@@ -21,6 +26,11 @@ fn shown_chords(cx: &TestAppContext, action: &dyn gpui::Action) -> Vec<String> {
 
 #[gpui::test]
 fn menu_shortcuts_follow_the_keymap_without_duplicating(cx: &mut TestAppContext) {
+    let [default_chord, updated_chord] = if cfg!(windows) {
+        ["ctrl-k", "ctrl-p"]
+    } else {
+        ["cmd-k", "cmd-p"]
+    };
     let directory = tempfile::tempdir().unwrap();
     cx.update(|cx| {
         cx.set_global(KeymapState::load(Some(directory.path())));
@@ -29,7 +39,7 @@ fn menu_shortcuts_follow_the_keymap_without_duplicating(cx: &mut TestAppContext)
     });
     assert_eq!(
         shown_chords(cx, &keymap::OpenCommandPalette),
-        ["cmd-k"],
+        [default_chord],
         "reinstalling must not stack bindings"
     );
 
@@ -39,7 +49,10 @@ fn menu_shortcuts_follow_the_keymap_without_duplicating(cx: &mut TestAppContext)
             .unwrap();
         install(cx);
     });
-    assert_eq!(shown_chords(cx, &keymap::OpenCommandPalette), ["cmd-p"]);
+    assert_eq!(
+        shown_chords(cx, &keymap::OpenCommandPalette),
+        [updated_chord]
+    );
 
     cx.update(|cx| {
         cx.global_mut::<KeymapState>()

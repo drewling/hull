@@ -60,6 +60,8 @@ use crate::theme::{
 
 const ROW_MIN_HEIGHT: f32 = 52.0;
 const KEY_INPUT_WIDTH: f32 = 220.0;
+const KEY_SAVE_WIDTH: f32 = 55.0;
+const KEY_REMOVE_WIDTH: f32 = 74.0;
 
 /// Built-in tools by group, in display order: runtime name, title, one-line summary.
 /// ponytail: a tool missing here still shows, under Other, by its runtime name.
@@ -521,7 +523,7 @@ impl SettingsView {
                                 crate::components::ActionVariant::Default,
                                 crate::components::ActionSize::Small,
                             )
-                            .label("Remove")
+                            .label("Remove").min_w(px(KEY_REMOVE_WIDTH)).text_size(px(crate::theme::BODY_SIZE))
                             .flex_shrink_0()
                             .accessibility_label(format!("Remove {name} key"))
                             .disabled(busy)
@@ -535,7 +537,7 @@ impl SettingsView {
                             crate::components::text_input_state(
                                 Input::new(&row.input)
                                     .w_full()
-                                    .aria_label(format!("{name} API key"))
+                                    .text_size(px(crate::theme::BODY_SIZE)).aria_label(format!("{name} API key"))
                                     .content_type(InputContentType::Password),
                                 busy,
                                 false,
@@ -548,7 +550,7 @@ impl SettingsView {
                                 crate::components::ActionVariant::Default,
                                 crate::components::ActionSize::Small,
                             )
-                            .label("Save")
+                            .label("Save").min_w(px(KEY_SAVE_WIDTH)).text_size(px(crate::theme::BODY_SIZE))
                             .flex_shrink_0()
                             .accessibility_label(format!("Save {name} key"))
                             .disabled(busy)

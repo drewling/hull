@@ -67,7 +67,7 @@ struct InitializedRuntime {
 
 impl RuntimeHost {
     pub(crate) fn app_data_dir() -> Result<PathBuf, HostStartupError> {
-        app_data_dir()
+        hull_cli::default_data_dir().map_err(|_| HostStartupIssue::HomeDirectoryUnavailable.into())
     }
 
     pub(crate) fn uses_data_dir(&self, root: &Path) -> bool {
@@ -129,8 +129,6 @@ impl RuntimeHost {
                     }
                 };
                 let tracker = Arc::new(ReadTracker::new());
-                eprintln!("hull: recovering selected project lead");
-                recover_selected_project(&tokio, &runtime, selected_project.as_ref());
                 let data = RuntimeHostData {
                     runtime: runtime.clone(),
                     project_contexts: project_contexts.clone(),
@@ -317,7 +315,8 @@ fn initialize_runtime(
     cancellation: tokio_util::sync::CancellationToken,
 ) -> Result<InitializedRuntime, HostStartupError> {
     eprintln!("hull: opening data dir");
-    fs::create_dir_all(root).map_err(|_| HostStartupIssue::DataDirectoryUnavailable)?;
+    let _startup_data_root_guard = hull_runtime::prepare_data_root(root)
+        .map_err(|_| HostStartupIssue::DataDirectoryUnavailable)?;
     eprintln!("hull: capturing login shell");
     let shell_environment = tokio
         .block_on(hull_runtime::capture_login_shell_environment(
@@ -334,7 +333,20 @@ fn initialize_runtime(
     let open_host = || {
         eprintln!("hull: opening host runtime");
         tokio
-            .block_on(open_project_free_host_runtime(root, shell_environment))
+            .block_on(async {
+                #[cfg(windows)]
+                if let Some(nonce) = std::env::var_os(
+                    hull_runtime::update::windows_transaction::health::ACTIVATION_NONCE_ENV,
+                ) {
+                    return hull_runtime::open_gated_update_host_runtime(
+                        root,
+                        shell_environment,
+                        nonce.to_string_lossy().into_owned(),
+                    )
+                    .await;
+                }
+                open_project_free_host_runtime(root, shell_environment).await
+            })
             .map_err(|error| {
                 let error = host_runtime_startup_error(error);
                 tracing::error!(issue = ?error.issue, "host Runtime startup failed");
@@ -360,6 +372,9 @@ fn initialize_runtime(
             .ok()
             .map(|roster| (project, roster.project.name))
     });
+    // A due wake can open the same project and synchronize its team file during startup.
+    eprintln!("hull: recovering selected project lead");
+    recover_selected_project(tokio, &runtime, selected_project.as_ref());
     let project_contexts = Arc::new(ProjectRuntimeContexts::new(
         Some(root.to_owned()),
         runtime.clone(),
@@ -404,11 +419,6 @@ fn recover_selected_project(
             tracing::warn!(%project, %error, "lead team management is unavailable; ordinary project work remains available");
         }
     });
-}
-
-fn app_data_dir() -> Result<PathBuf, HostStartupError> {
-    let home = std::env::var_os("HOME").ok_or(HostStartupIssue::HomeDirectoryUnavailable)?;
-    Ok(PathBuf::from(home).join("Library/Application Support/Hull"))
 }
 
 fn load_saved_project_id(root: &Path) -> Option<ProjectId> {

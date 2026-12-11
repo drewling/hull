@@ -19,8 +19,9 @@ fn stdio_edit(cwd: &Path, program: &str) -> HostMcpEdit {
 
 #[tokio::test]
 async fn saved_unreachable_server_can_be_repaired_without_reopening() {
-    let root = tempfile::tempdir().unwrap();
-    let runtime = open_project_free_host_runtime(root.path(), shell_environment(root.path()).await)
+    let root = private_test_root();
+    let data = root.path().join("data");
+    let runtime = open_project_free_host_runtime(&data, shell_environment(root.path()).await)
         .await
         .unwrap()
         .runtime;
@@ -41,7 +42,7 @@ async fn saved_unreachable_server_can_be_repaired_without_reopening() {
     assert_eq!(broken.status, HostMcpRecordedStatus::Skipped);
     let start = root.path().join("started");
     let exit = root.path().join("exited");
-    let mut edit = stdio_edit(root.path(), "python3");
+    let mut edit = stdio_edit(root.path(), FIXTURE_PYTHON);
     edit.args = McpFieldChange::Replace(vec![
         fixture().to_string_lossy().into_owned(),
         "stdio".into(),
@@ -92,8 +93,9 @@ async fn saved_unreachable_server_can_be_repaired_without_reopening() {
 
 #[tokio::test]
 async fn rename_conflict_keeps_both_host_entries_unchanged() {
-    let root = tempfile::tempdir().unwrap();
-    let runtime = open_project_free_host_runtime(root.path(), shell_environment(root.path()).await)
+    let root = private_test_root();
+    let data = root.path().join("data");
+    let runtime = open_project_free_host_runtime(&data, shell_environment(root.path()).await)
         .await
         .unwrap()
         .runtime;
@@ -105,7 +107,7 @@ async fn rename_conflict_keeps_both_host_entries_unchanged() {
             .await
             .unwrap();
     }
-    let before = fs::read(root.path().join("mcp.json")).unwrap();
+    let before = fs::read(data.join("mcp.json")).unwrap();
     let rows = runtime.host_mcp_servers().await.unwrap();
     let first = rows.iter().find(|row| row.name == "one").unwrap();
     let mut edit = stdio_edit(root.path(), "unused");
@@ -121,21 +123,22 @@ async fn rename_conflict_keeps_both_host_entries_unchanged() {
             .await,
         Err(RuntimeError::McpRegistryChanged)
     ));
-    assert_eq!(fs::read(root.path().join("mcp.json")).unwrap(), before);
+    assert_eq!(fs::read(data.join("mcp.json")).unwrap(), before);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]
 async fn dropping_save_observer_does_not_abandon_registered_child() {
     use tokio::io::AsyncWriteExt as _;
-    let root = tempfile::tempdir().unwrap();
-    let runtime = open_project_free_host_runtime(root.path(), shell_environment(root.path()).await)
+    let root = private_test_root();
+    let data = root.path().join("data");
+    let runtime = open_project_free_host_runtime(&data, shell_environment(root.path()).await)
         .await
         .unwrap()
         .runtime;
     let gate = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let exit = root.path().join("exited");
-    let mut edit = stdio_edit(root.path(), "python3");
+    let mut edit = stdio_edit(root.path(), FIXTURE_PYTHON);
     edit.args = McpFieldChange::Replace(vec![
         fixture().to_string_lossy().into_owned(),
         "stdio".into(),
@@ -186,8 +189,9 @@ async fn dropping_save_observer_does_not_abandon_registered_child() {
 
 #[tokio::test]
 async fn a_server_that_never_answers_does_not_block_saving_it() {
-    let root = tempfile::tempdir().unwrap();
-    let runtime = open_project_free_host_runtime(root.path(), shell_environment(root.path()).await)
+    let root = private_test_root();
+    let data = root.path().join("data");
+    let runtime = open_project_free_host_runtime(&data, shell_environment(root.path()).await)
         .await
         .unwrap()
         .runtime;
@@ -210,17 +214,15 @@ async fn a_server_that_never_answers_does_not_block_saving_it() {
 
 #[tokio::test]
 async fn startup_with_saved_servers_that_never_answer_does_not_wait_for_them() {
-    let root = tempfile::tempdir().unwrap();
-    fs::write(
-        root.path().join("mcp.json"),
-        serde_json::json!({"mcpServers": {"silent": {
+    let root = private_test_root();
+    super::diagnostics::write_private_registry(
+        root.path(),
+        &serde_json::json!({"mcpServers": {"silent": {
             "command": "sleep", "args": ["600"], "cwd": root.path(),
         }, "also_silent": {
             "command": "sleep", "args": ["600"], "cwd": root.path(),
-        }}})
-        .to_string(),
-    )
-    .unwrap();
+        }}}),
+    );
     let runtime = tokio::time::timeout(
         Duration::from_secs(30),
         open_project_free_host_runtime(root.path(), shell_environment(root.path()).await),
@@ -238,10 +240,11 @@ async fn startup_with_saved_servers_that_never_answer_does_not_wait_for_them() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn a_passing_test_brings_a_failed_server_live() {
     use std::os::unix::fs::PermissionsExt as _;
-    let root = tempfile::tempdir().unwrap();
+    let root = private_test_root();
     let script = root.path().join("server.sh");
     fs::write(
         root.path().join("mcp.json"),

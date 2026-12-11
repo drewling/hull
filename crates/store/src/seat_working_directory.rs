@@ -104,13 +104,49 @@ fn load_working_directory(
     Ok(SeatWorkingDirectory {
         project,
         seat,
-        checkout: checkout.map(|bytes| {
-            std::path::PathBuf::from(
-                <std::ffi::OsString as std::os::unix::ffi::OsStringExt>::from_vec(bytes),
-            )
-        }),
+        checkout: checkout
+            .map(|bytes| decode_checkout_path(&bytes))
+            .transpose()?,
         path,
     })
+}
+
+#[cfg(unix)]
+pub(crate) fn encode_checkout_path(path: &std::path::Path) -> Vec<u8> {
+    use std::os::unix::ffi::OsStrExt as _;
+    path.as_os_str().as_bytes().to_vec()
+}
+
+#[cfg(windows)]
+pub(crate) fn encode_checkout_path(path: &std::path::Path) -> Vec<u8> {
+    use std::os::windows::ffi::OsStrExt as _;
+    path.as_os_str()
+        .encode_wide()
+        .flat_map(u16::to_le_bytes)
+        .collect()
+}
+
+#[cfg(unix)]
+fn decode_checkout_path(bytes: &[u8]) -> Result<std::path::PathBuf, StoreError> {
+    use std::os::unix::ffi::OsStringExt as _;
+    Ok(std::ffi::OsString::from_vec(bytes.to_vec()).into())
+}
+
+#[cfg(windows)]
+fn decode_checkout_path(bytes: &[u8]) -> Result<std::path::PathBuf, StoreError> {
+    use std::os::windows::ffi::OsStringExt as _;
+    let wide = bytes.chunks_exact(2);
+    if !wide.remainder().is_empty() {
+        return Err(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord,
+        ));
+    }
+    Ok(std::ffi::OsString::from_wide(
+        &wide
+            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .collect::<Vec<_>>(),
+    )
+    .into())
 }
 
 #[cfg(test)]
@@ -118,6 +154,15 @@ mod tests {
     use super::*;
     use hull_core::Scope;
     use tempfile::TempDir;
+
+    #[cfg(windows)]
+    #[test]
+    fn checkout_path_preserves_windows_unicode_and_rejects_odd_byte_count() {
+        let path = std::path::Path::new(r"C:\Projects\Hüll\工作");
+        let encoded = encode_checkout_path(path);
+        assert_eq!(decode_checkout_path(&encoded).unwrap(), path);
+        assert!(decode_checkout_path(&encoded[..encoded.len() - 1]).is_err());
+    }
 
     #[test]
     #[expect(
@@ -131,11 +176,7 @@ mod tests {
         let seat = SeatId::new();
         let task = hull_core::TaskId::new();
         store
-            .create_project(
-                project,
-                "Run working directory",
-                std::path::Path::new("/project"),
-            )
+            .create_project(project, "Run working directory", directory.path())
             .unwrap();
         store
             .create_seat(project, seat, "Worker", "worker")

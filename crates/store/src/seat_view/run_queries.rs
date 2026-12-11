@@ -16,6 +16,21 @@ pub use task_result_pages::{TaskResultCursor, TaskResultPage, TaskResultPageRequ
 use task_result_pages::{TaskResultIdentity, task_result_page};
 
 impl Store {
+    /// Returns the projects with at least one running seat.
+    ///
+    /// # Errors
+    /// Returns an error if the query fails or a stored project ID is malformed.
+    pub fn projects_with_running_seats(&self) -> Result<BTreeSet<ProjectId>, StoreError> {
+        self.with_connection(|connection| {
+            let mut statement = connection.prepare(
+                "SELECT DISTINCT project_id FROM runs
+                 WHERE state='running' AND project_id IS NOT NULL",
+            )?;
+            let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+            rows.map(|row| Ok(parse_id::<ProjectId>(&row?)?)).collect()
+        })
+    }
+
     /// Returns every run after the seat's last clear with its task's saved input, oldest first.
     /// Cleared runs stay stored.
     ///

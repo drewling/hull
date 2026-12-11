@@ -25,6 +25,10 @@ use resize::FileDivider;
 pub(crate) use resize::{ResizeLeft, ResizeRight, file_divider_bindings, resize_divider};
 pub(crate) use tree::file_tree_bindings;
 
+#[cfg(target_os = "macos")]
+mod pdf;
+#[cfg(not(target_os = "macos"))]
+#[path = "file_preview/pdf_windows.rs"]
 mod pdf;
 mod resize;
 #[cfg(test)]
@@ -125,6 +129,14 @@ pub(super) struct FileViewer {
     /// The lines a link cited, kept so a retry reopens at them.
     pub(super) lines: Option<CitedLines>,
     pub(super) content: FileContent,
+}
+
+fn display_file_path(path: &std::path::Path) -> String {
+    #[cfg(windows)]
+    if let Some(display) = crate::components::friendly_windows_path(path) {
+        return crate::transcript::without_control_and_bidi(&display);
+    }
+    crate::transcript::without_control_and_bidi(&path.to_string_lossy())
 }
 
 impl FilePreview {
@@ -271,7 +283,7 @@ impl FilePreview {
             let result = data.read_user_confirmed_file(path.clone()).await;
             // A PDF is parsed once here; an unreadable one fails the whole file.
             let (result, pdf) = match result {
-                Ok(bytes) if is_pdf(&path) => {
+                Ok(bytes) if cfg!(target_os = "macos") && is_pdf(&path) => {
                     let pages = cx.background_spawn(async move {
                         let document = pdf::PdfDocument::open(&bytes)?;
                         let image = document.render(1);
@@ -491,7 +503,7 @@ impl FilePreview {
                     )
                 }
                 Some(relative) => relative.to_string_lossy().into_owned().into(),
-                None => parent.to_string_lossy(),
+                None => display_file_path(parent).into(),
             };
             crate::transcript::without_control_and_bidi(&folder)
         })
@@ -508,7 +520,7 @@ impl FilePreview {
         };
         let theme = cx.hull_theme();
         let path = viewer.path.clone();
-        let label = crate::transcript::without_control_and_bidi(&path.to_string_lossy());
+        let label = display_file_path(&path);
         let tooltip = label.clone();
         let close_path = path.clone();
         let close_browse = matches!(viewer.content, FileContent::Browse);
@@ -645,6 +657,47 @@ impl FilePreview {
                                     .selected(tree_visible)
                                     .tooltip(label)
                                     .on_click(toggle),
+                            )
+                        },
+                    )
+                    .when(
+                        cfg!(windows) && !matches!(viewer.content, FileContent::Browse),
+                        |header| {
+                            let origin = self.origin;
+                            let lines = viewer.lines.clone();
+                            let path = path.clone();
+                            header.child(
+                                crate::components::action_button(
+                                    "reload-file-viewer",
+                                    crate::components::ActionVariant::Icon,
+                                    crate::components::ActionSize::Small,
+                                )
+                                .accessibility_label("Reload file")
+                                .child(Icon::new(IconName::RefreshCw).size(px(INLINE_ICON_SIZE)))
+                                .flex_shrink_0()
+                                .disabled(matches!(viewer.content, FileContent::Loading))
+                                .tooltip("Reload file")
+                                .on_click(cx.listener(
+                                    move |this, _, window, cx| {
+                                        if this.active
+                                            && this.origin == origin
+                                            && this.file_viewer.as_ref().is_some_and(|viewer| {
+                                                viewer.path == path
+                                                    && !matches!(
+                                                        viewer.content,
+                                                        FileContent::Browse | FileContent::Loading
+                                                    )
+                                            })
+                                        {
+                                            this.request_file(
+                                                path.clone(),
+                                                lines.clone(),
+                                                window,
+                                                cx,
+                                            );
+                                        }
+                                    },
+                                )),
                             )
                         },
                     )
@@ -821,7 +874,7 @@ impl FilePreview {
                         })
                         .map(|viewer| viewer.path.clone())
                 };
-                let open_path = current_path.clone();
+                let alternate_path = current_path.clone();
                 div()
                     .my_auto()
                     .flex_shrink_0()
@@ -854,13 +907,24 @@ impl FilePreview {
                                     crate::components::ActionVariant::Default,
                                     crate::components::ActionSize::Default,
                                 )
-                                .label("Open in default app")
+                                .label(if cfg!(any(unix, windows)) {
+                                    "Open in default app"
+                                } else {
+                                    "Copy path"
+                                })
                                 .text_size(px(BODY_SIZE))
-                                .on_click(move |_, window, cx| {
-                                    if let Some(path) = open_path(cx) {
+                                .on_click(move |_, _window, cx| {
+                                    if let Some(path) = alternate_path(cx) {
+                                        #[cfg(any(unix, windows))]
                                         crate::transcript::links::open_external_file(
-                                            path, window, cx,
+                                            path, _window, cx,
                                         );
+                                        #[cfg(not(any(unix, windows)))]
+                                        if let Some(path) = path.to_str() {
+                                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                                path.to_owned(),
+                                            ));
+                                        }
                                     }
                                 }),
                             )
@@ -870,7 +934,13 @@ impl FilePreview {
                                     crate::components::ActionVariant::Default,
                                     crate::components::ActionSize::Default,
                                 )
-                                .label("Reveal in Finder")
+                                .label(if cfg!(windows) {
+                                    "Show in File Explorer"
+                                } else if cfg!(target_os = "macos") {
+                                    "Reveal in Finder"
+                                } else {
+                                    "Show in file manager"
+                                })
                                 .text_size(px(BODY_SIZE))
                                 .on_click(move |_, _, cx| {
                                     if let Some(path) = current_path(cx) {

@@ -354,7 +354,15 @@ fn render_install_content(
                         .child("No User or current project Skills folders are registered. Add a folder in Skills settings first."),
                 )
             })
-            .child(div().text_color(theme.text_muted).child(display.message.clone()));
+            .child(
+                div()
+                    .id("skill-install-status")
+                    .role(gpui::Role::Status)
+                    .aria_label(display.message.clone())
+                    .text_color(theme.text_muted)
+                    .child(display.message.clone())
+                    .test_support(),
+            );
     content
         .min_h_0()
         .overflow_hidden()

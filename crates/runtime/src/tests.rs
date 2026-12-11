@@ -109,7 +109,7 @@ fn project_read_result_matches(request: &ProviderRequest, expected: &str) -> boo
                     .and_then(|page| page.get("text")?.as_str().map(str::to_owned))
                     .is_some_and(|text| text.starts_with("needle\n"))
             }
-            ContentBlock::Text { text } => text == expected,
+            ContentBlock::Text { text } => text.strip_suffix("\r\n").unwrap_or(text) == expected,
             _ => false,
         })
 }
@@ -323,13 +323,21 @@ async fn test_runtime_with_hooks_and_tools(
 ) -> Runtime {
     let store = Store::open(root.join("store.sqlite")).unwrap();
     let (route, provider) = test_route_and_provider(adapter);
-    let environment = crate::capture_login_shell_environment(
-        Path::new("/bin/sh"),
+    #[cfg(unix)]
+    let (shell, inherited) = (
+        PathBuf::from("/bin/sh"),
         vec![("HOME".into(), root.as_os_str().to_owned())],
-        CancellationToken::new(),
-    )
-    .await
-    .unwrap();
+    );
+    #[cfg(windows)]
+    let (shell, inherited) = {
+        let (shell, mut inherited) = crate::startup_shell_inputs();
+        inherited.push(("USERPROFILE".into(), root.as_os_str().to_owned()));
+        (shell.unwrap(), inherited)
+    };
+    let environment =
+        crate::capture_login_shell_environment(&shell, inherited, CancellationToken::new())
+            .await
+            .unwrap();
     Runtime::new_with_mcp_servers_and_hooks(
         store,
         root.join("artifacts"),

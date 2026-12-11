@@ -9,6 +9,7 @@ use tokio_util::sync::CancellationToken;
 mod open;
 mod paging;
 pub use open::open as open_project_file;
+#[cfg(not(windows))]
 pub(crate) use open::open_path as open_project_path;
 
 // JSON can expand a control byte to six bytes. Keep inline text reads small enough for that

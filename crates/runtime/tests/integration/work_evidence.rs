@@ -1,6 +1,8 @@
+#[cfg(unix)]
+use hull_core::ProjectRelativePath;
 use hull_core::{
-    Actor, ArtifactRef, AttemptId, ContentBlock, ContentHash, Message, MessageId, ProjectId,
-    ProjectRelativePath, Role, RunId, Scope, SeatId, TaskId, ToolOutcome, WorkOutcomeKind,
+    Actor, ArtifactRef, AttemptId, ContentBlock, ContentHash, Message, MessageId, ProjectId, Role,
+    RunId, Scope, SeatId, TaskId, ToolOutcome, WorkOutcomeKind,
 };
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
@@ -99,7 +101,13 @@ fn start_turn_with_run(
 #[tokio::test]
 async fn changed_missing_symlinked_or_other_project_evidence_is_rejected() {
     use std::io::{Seek, SeekFrom, Write};
-    for failure in ["changed", "missing", "symlink", "wrong-project"] {
+    for failure in [
+        "changed",
+        "missing",
+        #[cfg(unix)]
+        "symlink",
+        "wrong-project",
+    ] {
         let root = tempfile::tempdir().unwrap();
         let project = ProjectId::new();
         let seat = SeatId::new();
@@ -137,6 +145,7 @@ async fn changed_missing_symlinked_or_other_project_evidence_is_rejected() {
             }
             "missing" => std::fs::remove_file(&path).unwrap(),
             "wrong-project" => {}
+            #[cfg(unix)]
             "symlink" => {
                 let other = root.path().join("outside-artifacts");
                 std::fs::rename(&path, &other).unwrap();
@@ -544,6 +553,7 @@ fn replace_single_outcome_reference(
         .unwrap();
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn evidence_text_rejects_symlinked_paths_even_when_target_bytes_match() {
     let fixture = completed_evidence_fixture("symlink evidence".into()).await;

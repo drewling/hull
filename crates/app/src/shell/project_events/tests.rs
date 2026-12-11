@@ -1012,6 +1012,176 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
 }
 
 #[gpui::test]
+async fn sidebar_stop_team_and_shortcut_target_their_own_projects(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use crate::runtime_data::test_support::scripted_host_runtime;
+    use gpui::{Modifiers, MouseButton};
+    use hull_core::{ContentBlock, Message, MessageId, Role, RunId, TaskId};
+    use hull_runtime::{
+        DeliverSeatMessageInput, RouteId, SeatMessageExecution,
+        testing::{ScriptedProvider, text_turn},
+    };
+    use std::sync::Arc;
+    use tokio::sync::Notify;
+
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let executor = event_executor();
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![text_turn("First turn"), text_turn("Second turn")])
+            .with_gate(Arc::new(Notify::new()), Arc::new(Notify::new())),
+    );
+    let runtime = executor.block_on(scripted_host_runtime(root.path(), provider));
+    let selected = open_test_project(&executor, &runtime, root.path(), "Open project");
+    let background = open_test_project(&executor, &runtime, root.path(), "Background project");
+    let start = |project| {
+        executor.block_on(async {
+            let (seat, task, run) = (SeatId::new(), TaskId::new(), RunId::new());
+            runtime
+                .create_seat(project, seat, "Worker".into(), "worker".into())
+                .await
+                .unwrap();
+            runtime
+                .create_task(project, task, "Held work".into(), seat)
+                .await
+                .unwrap();
+            let handle = runtime
+                .send_to_seat_with_cancellation(
+                    DeliverSeatMessageInput {
+                        seat,
+                        message: Message::new(
+                            MessageId::new(),
+                            Role::User,
+                            vec![ContentBlock::Text {
+                                text: "Begin".into(),
+                            }],
+                        ),
+                        execution: SeatMessageExecution {
+                            run,
+                            work: Some((Scope::of_project(project), task)),
+                            route: RouteId::from("host-wake-test"),
+                            max_output_tokens: None,
+                        },
+                    },
+                    tokio_util::sync::CancellationToken::new(),
+                )
+                .await
+                .unwrap();
+            (seat, run, handle)
+        })
+    };
+    let (selected_seat, selected_run, selected_handle) = start(selected);
+    let (_, _, background_handle) = start(background);
+    let mut changes = runtime.subscribe_changes();
+    let snapshot = executor.block_on(async {
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                if runtime.projects_with_running_seats().await.unwrap().len() == 2 {
+                    break runtime.seat_view_snapshot(selected, 10).await.unwrap();
+                }
+                changes.recv().await.unwrap();
+            }
+        })
+        .await
+        .unwrap()
+    });
+
+    test_cx.update(crate::theme::init_test_app);
+    let mounted = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let capture = mounted.clone();
+    let (_, window) = test_cx.add_window_view(move |window, cx| {
+        let harness = cx.new(|cx| shell_harness_view(window, cx));
+        *capture.borrow_mut() = Some(harness.clone());
+        gpui_kit::base::Root::new(harness, window, cx)
+    });
+    let harness = mounted.borrow().clone().unwrap();
+    wait_for_shell_restore(&harness, window).await;
+    window.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(700.)));
+    let (shell, sidebar) = window.update(|_, cx| {
+        let shell = harness.read(cx).shell.clone();
+        let sidebar = shell.update(cx, |shell, cx| {
+            shell.runtime_data = Some(runtime_data(
+                runtime.clone(),
+                &executor,
+                selected,
+                "Open project",
+            ));
+            shell.snapshot.seats = snapshot.seats;
+            shell.request_project_list(cx);
+            shell.sidebar.clone()
+        });
+        (shell, sidebar)
+    });
+    window
+        .real_condition(
+            &sidebar,
+            "background project's running seat",
+            |sidebar, _| sidebar.project_is_running(background),
+        )
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.activate_window();
+    });
+    let row = window
+        .debug_bounds("project-context-Background project")
+        .unwrap()
+        .center();
+    window.simulate_mouse_down(row, MouseButton::Right, Modifiers::default());
+    window.simulate_mouse_up(row, MouseButton::Right, Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Stop team"))
+        );
+    });
+    window.simulate_keystrokes("down enter");
+    window
+        .real_condition(
+            &sidebar,
+            "background project's cancellation",
+            |sidebar, _| !sidebar.project_is_running(background),
+        )
+        .await;
+    assert!(
+        executor
+            .block_on(background_handle.wait_for_completion())
+            .is_err()
+    );
+    let active = executor
+        .block_on(runtime.active_seat_run(Some(selected), selected_seat))
+        .unwrap();
+    assert_eq!(active.map(|run| run.run), Some(selected_run));
+    window.update(|window, cx| {
+        let shell = shell.read(cx);
+        assert_eq!(shell.runtime_data.as_ref().unwrap().project(), selected);
+        shell.focus_handle.clone().focus(window, cx);
+        window.draw(cx).clear(cx);
+    });
+
+    let shortcut = if cfg!(windows) { "ctrl-." } else { "cmd-." };
+    window.simulate_keystrokes(shortcut);
+    window
+        .real_condition(&sidebar, "open project's cancellation", |sidebar, _| {
+            !sidebar.project_is_running(selected)
+        })
+        .await;
+    assert!(
+        executor
+            .block_on(selected_handle.wait_for_completion())
+            .is_err()
+    );
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 async fn sidebar_opens_seat_by_identity_after_roster_reorders(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     use crate::sidebar::SidebarEvent;

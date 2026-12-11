@@ -89,7 +89,7 @@ async fn choosing_a_default_model_saves_it(test_cx: &mut TestAppContext) {
     assert!(labels.iter().any(|label| label == "No models match “zzz”"));
     assert!(labels.iter().any(|label| label == "Clear search"));
     assert!(!labels.iter().any(|label| label == "Manage providers…"));
-    window.simulate_keystrokes("cmd-a");
+    window.simulate_keystrokes("secondary-a");
     window.simulate_input("model b");
     let labels = rendered_labels(&mut window);
     assert!(labels.iter().any(|label| label == "Model B"));

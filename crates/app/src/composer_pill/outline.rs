@@ -6,7 +6,7 @@ use gpui::{
 };
 
 use super::ComposerGlow;
-use crate::theme::COMPOSER_RADIUS;
+use crate::theme::{COMPOSER_RADIUS, Theme};
 
 /// FigCraft color/composer-gradient-blue, -pink, -amber; the doc uses the same values in light and dark.
 const COMPOSER_GRADIENT: [u32; 3] = [0x0036_51d4, 0x00d4_36c4, 0x00d4_8a36];
@@ -18,6 +18,7 @@ const COMPOSER_GRADIENT_ANGLE: f32 = 226.95;
 const COMPOSER_GLOW: (f32, f32) = (40.0, 0.12);
 const COMPOSER_GLOW_FOCUSED: (f32, f32) = (100.0, 0.30);
 /// The opacity of the glow under the Hull chat card's glass, the same in every state.
+#[cfg(any(target_os = "macos", windows))]
 const GLOW_UNDER_GLASS: f32 = 0.30;
 
 /// The glow is drawn as drop shadows and reproduces the design's progressive layer blur (sharp at the card
@@ -59,21 +60,21 @@ fn column_color(column: u32) -> Rgba {
     }
 }
 
-/// A pink-clamped blue to pink layer under an amber layer that fades in from the pink stop makes the
-/// three-stop gradient; `fade` scales every stop's opacity.
-fn three_stops(fade: impl Fn(Rgba) -> Rgba) -> [Background; 2] {
-    let [blue, pink, amber] = COMPOSER_GRADIENT.map(rgb);
+/// A pink-clamped blue to pink layer under an amber layer that fades in from the pink stop makes
+/// the three-stop gradient.
+fn three_stops(color: impl Fn(Rgba) -> Rgba) -> [Background; 2] {
+    let [blue, pink, amber] = COMPOSER_GRADIENT.map(|stop| color(rgb(stop)));
     let stop = COMPOSER_GRADIENT_PINK_STOP;
     [
         linear_gradient(
             COMPOSER_GRADIENT_ANGLE,
-            linear_color_stop(fade(blue), 0.0),
-            linear_color_stop(fade(pink), stop),
+            linear_color_stop(blue, 0.0),
+            linear_color_stop(pink, stop),
         ),
         linear_gradient(
             COMPOSER_GRADIENT_ANGLE,
-            linear_color_stop(fade(Rgba { a: 0.0, ..amber }), stop),
-            linear_color_stop(fade(amber), 1.0),
+            linear_color_stop(amber.alpha(0.0), stop),
+            linear_color_stop(amber, 1.0),
         ),
     ]
 }
@@ -158,9 +159,15 @@ pub(super) fn keyboard_ring_visible(glow: ComposerGlow, keyboard_focus: bool) ->
 pub(super) fn outline_layers(
     glow: ComposerGlow,
     ((blur, alpha), ring): ((f32, f32), f32),
-    (border, accent): (Rgba, Rgba),
-    (glass_id, fill): (String, Rgba),
+    theme: Theme,
+    glass_id: String,
 ) -> Vec<Div> {
+    let Theme {
+        border,
+        accent,
+        raised: fill,
+        ..
+    } = theme;
     let slices = (0..GLOW_ROWS).flat_map(|row| (0..GLOW_COLUMNS).map(move |column| (row, column)));
     let mut layers: Vec<Div> = slices
         .filter(|_| alpha > 0.001)
@@ -225,13 +232,27 @@ pub(super) fn outline_layers(
         .right_0()
         .bottom_0()
         .rounded(px(COMPOSER_RADIUS - 1.0));
-    #[cfg(target_os = "macos")]
     let panel = gpui::ParentElement::child(
         panel,
         super::control_glass::underlay(glass_id, COMPOSER_RADIUS - 1.0, fill.into(), 1.),
     );
-    #[cfg(not(target_os = "macos"))]
-    let panel = panel.bg(fill).id(glass_id);
+    #[cfg(windows)]
+    let panel = if glow == ComposerGlow::Hull && theme.dark {
+        // Composite the under-glass colors over the Windows surface tint.
+        let stops = three_stops(|color| fill.blend(color.alpha(GLOW_UNDER_GLASS)));
+        gpui::ParentElement::children(
+            panel,
+            stops.map(|background| {
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(px(COMPOSER_RADIUS - 1.0))
+                    .bg(background)
+            }),
+        )
+    } else {
+        panel
+    };
     layers.push(panel);
     layers
 }

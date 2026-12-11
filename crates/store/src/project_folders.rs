@@ -123,24 +123,24 @@ mod tests {
         let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
         let project = ProjectId::new();
         store
-            .create_project(project, "Product", Path::new("/work/app"))
+            .create_project(project, "Product", &directory.path().join("work/app"))
             .unwrap();
         store
-            .add_project_folder(project, Path::new("/repos/api"))
+            .add_project_folder(project, &directory.path().join("repos/api"))
             .unwrap();
         store
-            .add_project_folder(project, Path::new("/repos/website"))
+            .add_project_folder(project, &directory.path().join("repos/website"))
             .unwrap();
-        for taken in ["/elsewhere/app", "/other/api"] {
+        for taken in ["elsewhere/app", "other/api"] {
             assert!(matches!(
-                store.add_project_folder(project, Path::new(taken)),
+                store.add_project_folder(project, &directory.path().join(taken)),
                 Err(StoreError::Project(
                     crate::ProjectErrorKind::FolderNameTaken
                 ))
             ));
         }
         assert!(matches!(
-            store.set_project_root(project, Path::new("/moved/api")),
+            store.set_project_root(project, &directory.path().join("moved/api")),
             Err(StoreError::Project(
                 crate::ProjectErrorKind::FolderNameTaken
             ))

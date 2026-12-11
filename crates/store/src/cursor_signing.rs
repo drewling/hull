@@ -1,32 +1,59 @@
 use crate::StoreError;
+#[cfg(any(unix, windows))]
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+#[cfg(any(unix, windows))]
 use hmac::{Hmac, KeyInit, Mac};
+#[cfg(any(unix, windows))]
 use sha2::Sha256;
+#[cfg(unix)]
 use std::{
     ffi::CString,
     fs::File,
-    io::{self, Read, Write},
+    io::{Read, Write},
     os::{
         fd::{AsRawFd, FromRawFd},
         unix::{ffi::OsStrExt, fs::MetadataExt},
     },
-    path::{Component, Path},
+    path::Component,
+};
+#[cfg(not(windows))]
+use std::{io, path::Path};
+
+#[cfg(windows)]
+mod windows;
+#[cfg(all(test, windows))]
+pub(crate) use windows::tests::private_test_directory;
+#[cfg(windows)]
+pub(super) use windows::{
+    PinnedDataRoot, create_private_staging_directory, create_private_staging_file,
+    prepare_data_root,
 };
 
+#[cfg(any(unix, windows))]
 type CursorMac = Hmac<Sha256>;
 
+#[cfg(any(unix, windows))]
 const TASK_RESULT_CURSOR_DOMAIN: &[u8] = b"hull.task-result.cursor\0v3\0";
+#[cfg(any(unix, windows))]
 const KEY_LENGTH: usize = 32;
+#[cfg(unix)]
 const TEMPORARY_NAME_RANDOM_BYTES: usize = 16;
+#[cfg(unix)]
 const TEMPORARY_NAME_ATTEMPTS: usize = 8;
+#[cfg(unix)]
 pub(super) const KEY_SUFFIX: &str = ".task-result-cursor-key";
 
 /// Pins the database directory and names its private cursor-signing sidecar.
 pub(crate) struct CursorKeyFile {
+    #[cfg(unix)]
     pub(super) directory: File,
+    #[cfg(unix)]
     pub(super) name: CString,
+    #[cfg(windows)]
+    key_directory: windows::PinnedDatabaseKeyDirectory,
 }
 
+#[cfg(any(unix, windows))]
 impl CursorKeyFile {
     /// Signs a task-result cursor payload with the per-database key.
     pub(crate) fn sign(&self, payload: &[u8]) -> Result<String, StoreError> {
@@ -54,7 +81,10 @@ impl CursorKeyFile {
         mac.verify_slice(&supplied)
             .map_err(|_| StoreError::Read(crate::ReadErrorKind::InvalidCursor))
     }
+}
 
+#[cfg(unix)]
+impl CursorKeyFile {
     fn load_or_create_key(&self) -> Result<[u8; KEY_LENGTH], StoreError> {
         match self
             .read_key()
@@ -210,6 +240,7 @@ impl CursorKeyFile {
     }
 }
 
+#[cfg(unix)]
 pub(super) fn open_directory(path: &Path) -> io::Result<File> {
     if !path.is_absolute() {
         return Err(io::Error::new(
@@ -249,6 +280,7 @@ pub(super) fn open_directory(path: &Path) -> io::Result<File> {
     Ok(directory)
 }
 
+#[cfg(unix)]
 fn temporary_name(
     final_name: &CString,
     random: &[u8; TEMPORARY_NAME_RANDOM_BYTES],
@@ -262,6 +294,7 @@ fn temporary_name(
     CString::new(name).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid key name"))
 }
 
+#[cfg(unix)]
 fn hexadecimal_digit(nibble: u8) -> u8 {
     if nibble < 10 {
         b'0' + nibble
@@ -270,6 +303,7 @@ fn hexadecimal_digit(nibble: u8) -> u8 {
     }
 }
 
+#[cfg(unix)]
 fn validate_key_file(file: &File) -> io::Result<()> {
     let metadata = file.metadata()?;
     let effective_user = unsafe { libc::geteuid() };
@@ -287,6 +321,7 @@ fn validate_key_file(file: &File) -> io::Result<()> {
     Ok(())
 }
 
+#[cfg(unix)]
 fn verify_named_file(directory: &File, name: &CString, expected: &File) -> io::Result<()> {
     // SAFETY: directory is an open descriptor and name is NUL terminated.
     let mut named: libc::stat = unsafe { std::mem::zeroed() };
@@ -312,6 +347,7 @@ fn verify_named_file(directory: &File, name: &CString, expected: &File) -> io::R
     Ok(())
 }
 
+#[cfg(unix)]
 fn remove_temporary_file(directory: &File, name: &CString, expected: &File) -> io::Result<()> {
     match verify_named_file(directory, name, expected) {
         Ok(()) => {}
@@ -325,5 +361,62 @@ fn remove_temporary_file(directory: &File, name: &CString, expected: &File) -> i
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests;
+
+pub(crate) fn unavailable() -> StoreError {
+    if cfg!(any(unix, windows)) {
+        StoreError::Read(crate::ReadErrorKind::CursorSigningUnavailable)
+    } else {
+        StoreError::UnsupportedPlatform("persistent task-result cursor signing")
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+impl CursorKeyFile {
+    pub(crate) fn open_for_database(_database_path: &Path) -> io::Result<Self> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "persistent task-result cursor signing is not supported on this platform",
+        ))
+    }
+
+    pub(crate) fn sign(&self, _payload: &[u8]) -> Result<String, StoreError> {
+        Err(unavailable())
+    }
+
+    pub(crate) fn verify(&self, _payload: &[u8], _encoded_mac: &str) -> Result<(), StoreError> {
+        Err(unavailable())
+    }
+}
+
+#[cfg(all(test, not(any(unix, windows))))]
+mod unsupported_tests {
+    use super::*;
+
+    #[test]
+    fn unsupported_cursor_signing_preserves_existing_key_and_database() {
+        let directory = tempfile::tempdir().unwrap();
+        let database = directory.path().join("hull.sqlite");
+        let key = directory.path().join("hull.sqlite.task-result-cursor-key");
+        std::fs::write(&database, b"preserve database").unwrap();
+        std::fs::write(&key, [0x42; 32]).unwrap();
+
+        assert!(matches!(
+            CursorKeyFile::open_for_database(&database),
+            Err(error) if error.kind() == io::ErrorKind::Unsupported
+        ));
+        let signer = CursorKeyFile {};
+        assert!(matches!(
+            signer.sign(b"payload"),
+            Err(StoreError::UnsupportedPlatform(_))
+        ));
+        assert!(matches!(
+            signer.verify(b"payload", "untrusted tag"),
+            Err(StoreError::UnsupportedPlatform(_))
+        ));
+        assert_eq!(std::fs::read(&database).unwrap(), b"preserve database");
+        assert_eq!(std::fs::read(&key).unwrap(), [0x42; 32]);
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 2);
+    }
+}

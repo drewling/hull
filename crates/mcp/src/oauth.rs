@@ -1,18 +1,15 @@
 //! OAuth for Streamable HTTP servers: a file credential store and the loopback browser sign-in.
 
-use std::{
-    io::{self, Write as _},
-    os::unix::fs::DirBuilderExt as _,
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::{io, path::Path, time::Duration};
+#[cfg(unix)]
+use std::{io::Write as _, os::unix::fs::DirBuilderExt as _, path::PathBuf};
 
+#[cfg(unix)]
 use async_trait::async_trait;
 use hull_core::ContentHash;
-use rmcp::transport::auth::{
-    AuthError, AuthorizationManager, AuthorizationRequest, CredentialStore, OAuthState,
-    StoredCredentials,
-};
+use rmcp::transport::auth::{AuthError, AuthorizationManager, AuthorizationRequest, OAuthState};
+#[cfg(unix)]
+use rmcp::transport::auth::{CredentialStore, StoredCredentials};
 use tokio::{
     io::{AsyncReadExt as _, AsyncWriteExt as _},
     net::TcpListener,
@@ -21,6 +18,9 @@ use tokio::{
 
 use crate::McpError;
 
+#[cfg(windows)]
+mod windows;
+
 /// Hull's Client ID Metadata Document, used when the server supports it. Served from
 /// `website/oauth/client.json`.
 const CLIENT_METADATA_URL: &str = "https://drewling.github.io/hull/oauth/client.json";
@@ -28,19 +28,24 @@ const CALLBACK_TIMEOUT: Duration = Duration::from_secs(300);
 const MAX_REQUEST_BYTES: usize = 8 * 1024;
 const MAX_CALLBACK_ATTEMPTS: usize = 5;
 
+fn endpoint_hash(endpoint: &str) -> String {
+    ContentHash::sha256(endpoint.as_bytes()).as_str().to_owned()
+}
+
+fn credential_leaf_from_hash(hash: &str) -> String {
+    let name: String = hash.chars().filter(char::is_ascii_alphanumeric).collect();
+    format!("{name}.json")
+}
+
 /// Tokens for one endpoint, in a private file named by the endpoint's hash so every server
 /// that points at the same URL shares one sign-in.
+#[cfg(unix)]
 pub(crate) struct FileCredentialStore(PathBuf);
 
+#[cfg(unix)]
 impl FileCredentialStore {
     pub(crate) fn new(directory: &Path, endpoint: &str) -> Self {
-        let hash = ContentHash::sha256(endpoint.as_bytes());
-        let name: String = hash
-            .as_str()
-            .chars()
-            .filter(char::is_ascii_alphanumeric)
-            .collect();
-        Self(directory.join(format!("{name}.json")))
+        Self(directory.join(credential_leaf_from_hash(&endpoint_hash(endpoint))))
     }
 
     fn write(&self, credentials: &StoredCredentials) -> io::Result<()> {
@@ -70,10 +75,12 @@ impl FileCredentialStore {
     }
 }
 
+#[cfg(unix)]
 fn store_error(error: &io::Error) -> AuthError {
     AuthError::CredentialStoreError(format!("MCP credential file failed: {:?}", error.kind()))
 }
 
+#[cfg(unix)]
 async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> io::Result<T> + Send + 'static,
 ) -> Result<T, AuthError> {
@@ -83,6 +90,7 @@ async fn blocking<T: Send + 'static>(
         .map_err(|error| store_error(&error))
 }
 
+#[cfg(unix)]
 #[async_trait]
 impl CredentialStore for FileCredentialStore {
     async fn load(&self) -> Result<Option<StoredCredentials>, AuthError> {
@@ -139,7 +147,13 @@ async fn manager(endpoint: &str, auth_directory: &Path) -> Result<AuthorizationM
                 source,
             )
         })?;
+    #[cfg(unix)]
     manager.set_credential_store(FileCredentialStore::new(auth_directory, endpoint));
+    #[cfg(windows)]
+    manager.set_credential_store(windows::WindowsCredentialStore::new(
+        auth_directory,
+        endpoint,
+    ));
     Ok(manager)
 }
 
@@ -233,6 +247,7 @@ fn callback_target(request: &str) -> Option<String> {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn credentials_round_trip_through_a_private_file_and_clear() {
         let root = tempfile::tempdir().unwrap();

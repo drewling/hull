@@ -208,12 +208,18 @@ fn task_result_page_authorization_and_transcript_use_one_snapshot() {
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Exercise the atomic Hull-owner authorization and cursor binding contract."
+#[cfg_attr(
+    unix,
+    expect(
+        clippy::too_many_lines,
+        reason = "Exercise the atomic Hull-owner authorization and cursor binding contract."
+    )
 )]
 fn hull_task_result_page_requires_hull_live_attempt_and_binds_cursor() {
+    #[cfg(not(windows))]
     let root = tempfile::tempdir().unwrap();
+    #[cfg(windows)]
+    let root = crate::cursor_signing::private_test_directory();
     let store = Store::open(root.path().join("store.sqlite")).unwrap();
     let project = ProjectId::new();
     store

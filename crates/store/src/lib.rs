@@ -21,12 +21,17 @@ mod away;
 mod briefing;
 mod chat_history_search;
 mod cursor_signing;
+mod data_root;
 mod decision;
 mod file_replace;
 mod generation_admission;
 mod pending_messages;
 mod persistence;
+#[cfg(windows)]
+pub use persistence::update_recovery;
 mod portable_instruction_update;
+#[cfg(windows)]
+mod private_data_file;
 mod project_active_work;
 mod project_completed_work;
 mod project_definition;
@@ -59,6 +64,9 @@ mod work_lifecycle;
 mod work_outcome;
 mod work_snapshot;
 mod work_validation;
+pub use data_root::{DataRootGuard, prepare_data_root};
+#[cfg(windows)]
+pub use data_root::{create_private_staging_directory, create_private_staging_file};
 pub use decision::{
     AwayTriageClaim, AwayTriageClaimMode, CreateDecisionForRunInput, DecisionHistoryPage,
     DecisionReadScope, DecisionRecord, StopRunWithDecisionInput,
@@ -77,6 +85,8 @@ pub use hull_core::{DueWakePage, WakeIntent, WakeState};
 pub use pending_messages::PendingMessage;
 pub use persistence::PersistenceError;
 pub use portable_instruction_update::ReplaceLeadSeatInstruction;
+#[cfg(windows)]
+pub use private_data_file::{PrivateDataFile, PrivateDataFileLock, PrivateDataFileSnapshot};
 pub use project_active_work::ProjectToolActiveWorkPage;
 pub use project_definition::{
     ImportProjectDefinition, ImportProjectDefinitionMission, ImportProjectDefinitionPod,
@@ -119,6 +129,8 @@ const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
 
 #[derive(Debug, Error)]
 pub enum StoreError {
+    #[error("{0} is not supported on this platform")]
+    UnsupportedPlatform(&'static str),
     #[error(transparent)]
     Open(StoreOpenError),
     #[error(transparent)]

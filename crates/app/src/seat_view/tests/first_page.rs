@@ -107,7 +107,7 @@ async fn first_hull_history_page_must_load_before_send_even_after_descriptors_su
     });
     assert_eq!(provider.request_count(), 1);
     let (observed, release_descriptors) =
-        crate::transcript::tests::hold_descriptor_read((None, target.seat));
+        crate::transcript::tests::hold_descriptor_read(&data.host_data(), target);
     let (root_view, window) = cx.add_window_view(|window, cx| {
         let view = SeatView::new(data.host_data(), target, None, window, cx).unwrap();
         let harness = cx.new(|_| SeatViewFocusHarness { view });

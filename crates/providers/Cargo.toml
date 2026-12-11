@@ -29,6 +29,11 @@ tokio-util = { workspace = true }
 url = { workspace = true }
 uuid = { workspace = true }
 
+[target.'cfg(windows)'.dependencies]
+hull-dpapi = { path = "../dpapi" }
+hull-store = { path = "../store" }
+zeroize = "=1.9.2"
+
 [dev-dependencies]
 tracing-subscriber = { workspace = true }
 

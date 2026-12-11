@@ -6,7 +6,8 @@ rust-version.workspace = true
 license.workspace = true
 
 [features]
-test-support = ["hull-providers/test-support"]
+test-support = ["hull-providers/test-support", "hull-store/update-recovery-test"]
+windows-updater = []
 
 [dependencies]
 hull-core = { path = "../core" }
@@ -41,6 +42,15 @@ dom_smoothie.workspace = true
 roxmltree.workspace = true
 url.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+base64.workspace = true
+cap-fs-ext = "=4.0.3"
+cap-std = "=4.0.3"
+ring = "=0.17.14"
+zip = { version = "=9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+process-wrap = { version = "=11.0.0", default-features = false, features = ["tokio1", "creation-flags", "job-object", "kill-on-drop"] }
+windows-sys = { version = "=0.61.2", features = ["Wdk_Storage_FileSystem", "Win32_Foundation", "Win32_Globalization", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
 [dev-dependencies]
 hull-runtime = { path = ".", features = ["test-support"] }
 rusqlite.workspace = true
@@ -52,3 +62,12 @@ path = "evals/user_model_predicts_held_out_answers.rs"
 
 [lints]
 workspace = true
+
+[[example]]
+name = "windows_update_fixture"
+required-features = ["test-support"]
+
+[[bin]]
+name = "hull-updater"
+path = "src/bin/hull-updater.rs"
+required-features = ["windows-updater"]

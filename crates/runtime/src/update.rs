@@ -1,15 +1,17 @@
-//! In-place updates from GitHub Releases.
+//! Release discovery on macOS and Windows, and in-place updates on macOS.
 //!
-//! Trust model: the archive comes over TLS from this repository's release, must match the
-//! release's `SHA256SUMS.txt`, and must carry a valid signature with the same identifier and
+//! Discovery accepts platform-specific archive and checksum assets from this repository.
+//! On macOS, installation additionally verifies that the archive matches the
+//! release’s `SHA256SUMS.txt` and carries a valid signature with the same identifier and
 //! Team ID as the running bundle. Any failure removes the staged files and leaves the running
 //! app untouched.
 
 use futures_util::StreamExt;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
+#[cfg(target_os = "macos")]
+use std::ffi::CString;
 use std::{
-    ffi::CString,
     io::Write,
     path::{Path, PathBuf},
     time::Duration,
@@ -20,8 +22,64 @@ const RELEASES_URL: &str = "https://api.github.com/repos/drewling/hull/releases"
 const RELEASES_PER_PAGE: usize = 30;
 const RELEASES_MAX_PAGES: usize = 10;
 const DOWNLOAD_PREFIX: &str = "https://github.com/drewling/hull/releases/download/";
+
+/// The only alternate release origin is compiled into local test-support builds.
+#[cfg(feature = "test-support")]
+fn loopback_release_origin() -> Option<String> {
+    let candidate = std::env::var("HULL_WINDOWS_MANAGED_TEST_BASE").ok()?;
+    parse_loopback_release_origin(&candidate)
+}
+
+#[cfg(feature = "test-support")]
+fn parse_loopback_release_origin(candidate: &str) -> Option<String> {
+    let url = reqwest::Url::parse(&candidate).ok()?;
+    (url.scheme() == "http"
+        && url.host_str() == Some("127.0.0.1")
+        && url.port().is_some()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.path() == "/"
+        && url.query().is_none()
+        && url.fragment().is_none())
+    .then(|| candidate.trim_end_matches('/').to_owned())
+}
+
+#[cfg(all(test, feature = "test-support"))]
+#[test]
+fn managed_update_test_origin_accepts_only_bare_loopback_http() {
+    assert_eq!(
+        parse_loopback_release_origin("http://127.0.0.1:43123/"),
+        Some("http://127.0.0.1:43123".to_owned())
+    );
+    for candidate in [
+        "https://127.0.0.1:43123",
+        "http://localhost:43123",
+        "http://127.0.0.1",
+        "http://127.0.0.1:43123/other",
+        "http://127.0.0.1:43123/?query=1",
+        "http://user@127.0.0.1:43123",
+        "http://127.0.0.2:43123",
+    ] {
+        assert_eq!(
+            parse_loopback_release_origin(candidate),
+            None,
+            "{candidate}"
+        );
+    }
+}
+
+fn download_prefix() -> String {
+    #[cfg(feature = "test-support")]
+    if let Some(origin) = loopback_release_origin() {
+        return format!("{origin}/releases/download/");
+    }
+    DOWNLOAD_PREFIX.to_owned()
+}
+const TAG_PREFIX: &str = "https://github.com/drewling/hull/releases/tag/";
 const RELEASE_LIST_BYTE_LIMIT: usize = 1024 * 1024;
 const CHECKSUMS_BYTE_LIMIT: usize = 4096;
+const WINDOWS_MANIFEST: &str = "windows-release.json";
+const WINDOWS_SIGNATURE: &str = "windows-release.sig";
 const ARCHIVE_BYTE_LIMIT: u64 = 512 * 1024 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(15 * 60);
@@ -46,6 +104,8 @@ pub enum UpdateError {
     Tool { tool: &'static str, detail: String },
     #[error("Hull is not running from an app bundle, so it cannot update itself")]
     NotInBundle,
+    #[error("automatic Hull updates are unavailable on this platform")]
+    UnsupportedPlatform,
     #[error(
         "Hull is running from a temporary read-only location. Move Hull to Applications and open it again."
     )]
@@ -69,7 +129,7 @@ fn io_error(action: &'static str, path: &Path) -> impl FnOnce(std::io::Error) ->
     }
 }
 
-/// A newer release that can be downloaded and installed.
+/// A newer release with an archive for the running platform.
 #[derive(Clone, Debug)]
 pub struct AvailableUpdate {
     /// Release tag such as `v0.1.0-alpha.6`.
@@ -78,9 +138,97 @@ pub struct AvailableUpdate {
     pub notes: Vec<VersionNotes>,
     /// Any of those releases warns that Hull starts with a fresh database.
     pub resets_data: bool,
+    platform: UpdatePlatform,
+    release_page: String,
     archive_name: String,
     archive_url: String,
     checksums_url: String,
+}
+
+impl AvailableUpdate {
+    /// Whether this release supports installation and restart from the current app.
+    pub fn can_install_in_place(&self) -> bool {
+        self.platform == UpdatePlatform::MacArm64
+    }
+
+    /// Whether this release carries the managed Windows desktop package.
+    pub fn is_windows_release(&self) -> bool {
+        self.platform == UpdatePlatform::WindowsX64
+    }
+
+    /// The repository release page containing the archive and checksum.
+    pub fn release_page(&self) -> &str {
+        &self.release_page
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum UpdatePlatform {
+    MacArm64,
+    WindowsX64,
+}
+
+impl UpdatePlatform {
+    fn current() -> Result<Self, UpdateError> {
+        if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+            Ok(Self::MacArm64)
+        } else if cfg!(all(windows, target_arch = "x86_64")) {
+            Ok(Self::WindowsX64)
+        } else {
+            Err(UpdateError::UnsupportedPlatform)
+        }
+    }
+
+    fn archive_name(self, tag: &str) -> String {
+        let platform = match self {
+            Self::MacArm64 => "macos-arm64",
+            Self::WindowsX64 => "windows-x64",
+        };
+        format!("Hull-{tag}-{platform}.zip")
+    }
+}
+
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn windows_update_fixture() -> AvailableUpdate {
+    synthetic_windows_update("v0.1.0-alpha.6", "- Windows fixture release")
+}
+
+#[cfg(all(windows, feature = "test-support"))]
+#[doc(hidden)]
+pub fn windows_handoff_release() -> AvailableUpdate {
+    synthetic_windows_update(
+        "v0.1.0-alpha.11",
+        "- Windows restart and recovery.\n- Preserve the project, instructions, and data.",
+    )
+}
+
+#[cfg(feature = "test-support")]
+fn synthetic_windows_update(tag: &str, notes: &str) -> AvailableUpdate {
+    let platform = UpdatePlatform::WindowsX64;
+    let archive_name = platform.archive_name(tag);
+    let asset = |name: &str| ReleaseAsset {
+        browser_download_url: format!("{DOWNLOAD_PREFIX}{tag}/{name}"),
+        name: name.to_owned(),
+    };
+    select_update(
+        "v0.1.0-alpha.5",
+        vec![Release {
+            tag_name: tag.to_owned(),
+            draft: false,
+            prerelease: true,
+            body: Some(notes.to_owned()),
+            assets: vec![
+                asset(&archive_name),
+                asset("SHA256SUMS.txt"),
+                asset(WINDOWS_MANIFEST),
+                asset(WINDOWS_SIGNATURE),
+            ],
+        }],
+        platform,
+    )
+    .unwrap()
+    .unwrap()
 }
 
 /// One release's notes in Markdown.
@@ -106,6 +254,12 @@ struct ReleaseAsset {
 }
 
 fn parse_version(tag: &str) -> Option<semver::Version> {
+    if !tag
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-'))
+    {
+        return None;
+    }
     semver::Version::parse(tag.strip_prefix('v').unwrap_or(tag)).ok()
 }
 
@@ -114,6 +268,7 @@ fn parse_version(tag: &str) -> Option<semver::Version> {
 fn select_update(
     current: &str,
     releases: Vec<Release>,
+    platform: UpdatePlatform,
 ) -> Result<Option<AvailableUpdate>, UpdateError> {
     let current = parse_version(current).ok_or_else(|| UpdateError::InvalidVersion {
         version: current.to_owned(),
@@ -129,15 +284,19 @@ fn select_update(
         .collect();
     newer.sort_by(|a, b| b.0.cmp(&a.0));
     let archive_of = |release: &Release| {
-        let archive_name = format!("Hull-{}-macos-arm64.zip", release.tag_name);
+        let archive_name = platform.archive_name(&release.tag_name);
         let url_of = |name: &str| {
-            release
-                .assets
-                .iter()
-                .find(|asset| asset.name == name)
-                .map(|asset| asset.browser_download_url.clone())
-                .filter(|url| url.starts_with(DOWNLOAD_PREFIX))
+            let expected = format!("{}{}/{name}", download_prefix(), release.tag_name);
+            let mut matching = release.assets.iter().filter(|asset| asset.name == name);
+            let asset = matching.next()?;
+            (asset.browser_download_url == expected && matching.next().is_none())
+                .then_some(expected)
         };
+        if platform == UpdatePlatform::WindowsX64
+            && (url_of(WINDOWS_MANIFEST).is_none() || url_of(WINDOWS_SIGNATURE).is_none())
+        {
+            return None;
+        }
         Some((
             archive_name.clone(),
             url_of(&archive_name)?,
@@ -161,9 +320,11 @@ fn select_update(
         })
         .collect();
     Ok(Some(AvailableUpdate {
+        release_page: format!("{TAG_PREFIX}{version}"),
         version,
         resets_data: notes.iter().any(|entry| notes_reset_data(&entry.notes)),
         notes,
+        platform,
         archive_name,
         archive_url,
         checksums_url,
@@ -249,21 +410,23 @@ async fn get_bounded(
 /// # Errors
 /// Returns an error if GitHub is unreachable, answers unexpectedly, or `current` is not a version.
 pub async fn check_for_update(current: &str) -> Result<Option<AvailableUpdate>, UpdateError> {
+    let platform = UpdatePlatform::current()?;
     let installed = parse_version(current).ok_or_else(|| UpdateError::InvalidVersion {
         version: current.to_owned(),
     })?;
     let client = client()?;
+    #[cfg(feature = "test-support")]
+    let fixture_origin = loopback_release_origin();
     let mut releases = Vec::new();
     for page in 1..=RELEASES_MAX_PAGES {
+        #[cfg(feature = "test-support")]
+        let url = fixture_origin.as_ref().map_or_else(
+            || format!("{RELEASES_URL}?per_page={RELEASES_PER_PAGE}&page={page}"),
+            |origin| format!("{origin}/releases.json"),
+        );
+        #[cfg(not(feature = "test-support"))]
         let url = format!("{RELEASES_URL}?per_page={RELEASES_PER_PAGE}&page={page}");
-        let body = tokio::time::timeout(
-            REQUEST_TIMEOUT,
-            get_bounded(&client, &url, RELEASE_LIST_BYTE_LIMIT),
-        )
-        .await
-        .map_err(|_| UpdateError::Response("the request timed out"))??;
-        let batch: Vec<Release> = serde_json::from_slice(&body)
-            .map_err(|_| UpdateError::Response("the release list is not valid"))?;
+        let batch = fetch_release_list(&client, &url).await?;
         let last_page = batch.len() < RELEASES_PER_PAGE
             || batch
                 .iter()
@@ -273,7 +436,71 @@ pub async fn check_for_update(current: &str) -> Result<Option<AvailableUpdate>, 
             break;
         }
     }
-    select_update(current, releases)
+    let update = select_update(current, releases, platform)?;
+    #[cfg(windows)]
+    if let (Some(windows), Some(pin)) = (&update, option_env!("HULL_WINDOWS_UPDATE_PUBLIC_KEY")) {
+        let base = format!("{}{}/", download_prefix(), windows.version);
+        verify_windows_release(
+            &client,
+            windows,
+            &base,
+            &windows_manifest::publisher_pin(pin)?,
+        )
+        .await?;
+    }
+    Ok(update)
+}
+
+async fn check_release_list(
+    client: &reqwest::Client,
+    releases_url: &str,
+    current: &str,
+    platform: UpdatePlatform,
+) -> Result<Option<AvailableUpdate>, UpdateError> {
+    let releases = fetch_release_list(client, releases_url).await?;
+    select_update(current, releases, platform)
+}
+
+async fn fetch_release_list(
+    client: &reqwest::Client,
+    releases_url: &str,
+) -> Result<Vec<Release>, UpdateError> {
+    let body = tokio::time::timeout(
+        REQUEST_TIMEOUT,
+        get_bounded(client, releases_url, RELEASE_LIST_BYTE_LIMIT),
+    )
+    .await
+    .map_err(|_| UpdateError::Response("the request timed out"))??;
+    serde_json::from_slice(&body)
+        .map_err(|_| UpdateError::Response("the release list is not valid"))
+}
+
+#[cfg(windows)]
+async fn verify_windows_release(
+    client: &reqwest::Client,
+    update: &AvailableUpdate,
+    base: &str,
+    publisher_pin: &[u8; 32],
+) -> Result<windows_manifest::ReleaseManifest, UpdateError> {
+    use windows_manifest::{MANIFEST_LIMIT, ReleaseManifest, SIGNATURE_BYTES};
+
+    let manifest_url = format!("{base}{WINDOWS_MANIFEST}");
+    let signature_url = format!("{base}{WINDOWS_SIGNATURE}");
+    let (manifest, signature, checksums) = tokio::time::timeout(REQUEST_TIMEOUT, async {
+        tokio::try_join!(
+            get_bounded(client, &manifest_url, MANIFEST_LIMIT),
+            get_bounded(client, &signature_url, SIGNATURE_BYTES),
+            get_bounded(client, &update.checksums_url, CHECKSUMS_BYTE_LIMIT),
+        )
+    })
+    .await
+    .map_err(|_| UpdateError::Response("the request timed out"))??;
+    let manifest = ReleaseManifest::verify(&manifest, &signature, publisher_pin, &update.version)?;
+    let published = checksum_for(&String::from_utf8_lossy(&checksums), &update.archive_name);
+    if published.as_deref() != Some(manifest.sha256.as_str()) {
+        return Err(UpdateError::ChecksumMismatch);
+    }
+    Ok(manifest)
 }
 
 /// A verified new bundle waiting beside the running one. Dropping it deletes the staged files.
@@ -300,6 +527,9 @@ pub async fn download_update(
     update: &AvailableUpdate,
     progress: &watch::Sender<DownloadProgress>,
 ) -> Result<StagedUpdate, UpdateError> {
+    if !cfg!(target_os = "macos") || !update.can_install_in_place() {
+        return Err(UpdateError::UnsupportedPlatform);
+    }
     let bundle = running_bundle()?;
     let parent = bundle.parent().ok_or(UpdateError::NotInBundle)?;
     let staging = tempfile::Builder::new()
@@ -348,36 +578,52 @@ async fn download_archive(
     path: &Path,
     progress: &watch::Sender<DownloadProgress>,
 ) -> Result<String, UpdateError> {
+    let mut file = std::fs::File::create_new(path).map_err(io_error("create", path))?;
+    download_archive_to(client, url, &mut file, path, progress, None).await
+}
+
+async fn download_archive_to(
+    client: &reqwest::Client,
+    url: &str,
+    file: &mut std::fs::File,
+    location: &Path,
+    progress: &watch::Sender<DownloadProgress>,
+    expected_size: Option<u64>,
+) -> Result<String, UpdateError> {
     let response = get(client, url).await?;
-    if response
-        .content_length()
-        .is_some_and(|length| length > ARCHIVE_BYTE_LIMIT)
-    {
-        return Err(UpdateError::TooLarge {
-            limit: ARCHIVE_BYTE_LIMIT,
-        });
-    }
     let total = response.content_length();
-    let mut file = std::fs::File::create(path).map_err(io_error("create", path))?;
+    let limit = expected_size.unwrap_or(ARCHIVE_BYTE_LIMIT);
+    if let (Some(expected), Some(reported)) = (expected_size, total)
+        && reported != expected
+    {
+        return Err(UpdateError::ChecksumMismatch);
+    }
+    if total.is_some_and(|length| length > limit) {
+        return Err(UpdateError::TooLarge { limit });
+    }
+    let total = expected_size.or(total);
     let mut hasher = Sha256::new();
     let mut written = 0_u64;
     let mut stream = response.bytes_stream();
     while let Some(chunk) = stream.next().await {
         let chunk = chunk?;
         written = written.saturating_add(chunk.len() as u64);
-        if written > ARCHIVE_BYTE_LIMIT {
-            return Err(UpdateError::TooLarge {
-                limit: ARCHIVE_BYTE_LIMIT,
-            });
+        if written > limit {
+            return Err(UpdateError::TooLarge { limit });
         }
         progress.send_replace(DownloadProgress {
             received: written,
             total,
         });
         hasher.update(&chunk);
-        file.write_all(&chunk).map_err(io_error("write", path))?;
+        file.write_all(&chunk)
+            .map_err(io_error("write update archive", location))?;
     }
-    file.flush().map_err(io_error("write", path))?;
+    if expected_size.is_some_and(|expected| written != expected) {
+        return Err(UpdateError::ChecksumMismatch);
+    }
+    file.flush()
+        .map_err(io_error("flush update archive", location))?;
     Ok(hasher
         .finalize()
         .iter()
@@ -523,6 +769,7 @@ pub fn install_update(staged: StagedUpdate) -> Result<(), UpdateError> {
     swap_bundle(&staged.bundle, &staged.new_bundle)
 }
 
+#[cfg(target_os = "macos")]
 fn swap_bundle(bundle: &Path, new_bundle: &Path) -> Result<(), UpdateError> {
     use std::os::unix::ffi::OsStrExt as _;
     let path = bundle.to_path_buf();
@@ -544,12 +791,18 @@ fn swap_bundle(bundle: &Path, new_bundle: &Path) -> Result<(), UpdateError> {
     }
 }
 
+#[cfg(not(target_os = "macos"))]
+fn swap_bundle(_bundle: &Path, _new_bundle: &Path) -> Result<(), UpdateError> {
+    Err(UpdateError::UnsupportedPlatform)
+}
+
 /// Starts a detached helper that opens `bundle` once this process has exited, so the new Hull
 /// gets the data-directory lock. The caller quits right after. When armed before an atomic
 /// exchange, the fixed path opens either the new bundle or the untouched old one.
 ///
 /// # Errors
 /// Returns an error if the helper cannot be spawned.
+#[cfg(target_os = "macos")]
 pub fn relaunch_after_exit(bundle: &Path) -> Result<(), UpdateError> {
     use std::os::unix::process::CommandExt;
     let mut command = std::process::Command::new("/bin/sh");
@@ -569,6 +822,32 @@ pub fn relaunch_after_exit(bundle: &Path) -> Result<(), UpdateError> {
         .map(drop)
         .map_err(io_error("relaunch", bundle))
 }
+
+/// Returns an error when the bundle updater is unavailable on the host.
+///
+/// # Errors
+/// Returns [`UpdateError::UnsupportedPlatform`] before spawning a helper.
+#[cfg(not(target_os = "macos"))]
+pub fn relaunch_after_exit(_bundle: &Path) -> Result<(), UpdateError> {
+    Err(UpdateError::UnsupportedPlatform)
+}
+
+#[cfg(windows)]
+mod windows_archive;
+#[cfg(windows)]
+mod windows_managed_install;
+#[cfg(windows)]
+mod windows_manifest;
+#[cfg(windows)]
+mod windows_stage;
+#[cfg(windows)]
+pub use windows_managed_install::install_managed_windows_layout;
+#[cfg(windows)]
+pub use windows_stage::{StagedWindowsUpdate, stage_windows_update};
+
+#[cfg(windows)]
+#[doc(hidden)]
+pub mod windows_transaction;
 
 #[cfg(test)]
 mod tests;

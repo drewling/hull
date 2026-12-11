@@ -104,7 +104,7 @@ fn insert_seat(
     }
     transaction.execute(
         "INSERT INTO seats(id,project_id,name,role,created_at,model_route_current_json,icon,role_prompt,pod_id,checkout_path) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
-        params![seat.to_string(), project.to_string(), name, role, Timestamp::now().to_string(), initial_model, icon, role_prompt, pod.map(|id| id.to_string()), checkout.as_deref().map(|path| std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str()))],
+        params![seat.to_string(), project.to_string(), name, role, Timestamp::now().to_string(), initial_model, icon, role_prompt, pod.map(|id| id.to_string()), checkout.as_deref().map(crate::seat_working_directory::encode_checkout_path)],
     )?;
     Ok(())
 }

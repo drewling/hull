@@ -37,6 +37,7 @@ async fn public_cancel_kills_started_process_and_persists_unknown_effect() {
         None,
     ))
     .await;
+    #[cfg(unix)]
     let cleanup = DetachedChildCleanup(grandchild_pid_path.clone());
     let run = RunId::new();
     let _attempt = AttemptId::FIRST;
@@ -44,6 +45,8 @@ async fn public_cancel_kills_started_process_and_persists_unknown_effect() {
     let generate = tokio::spawn(generation_command);
 
     wait_for_checkpoint(&readiness).await;
+    let child = observe_process(&marker);
+    let grandchild = observe_process(&grandchild_pid_path);
     let cancel_started = Instant::now();
     h.runtime.cancel(run).await.unwrap();
     assert!(cancel_started.elapsed() < Duration::from_secs(30));
@@ -51,22 +54,8 @@ async fn public_cancel_kills_started_process_and_persists_unknown_effect() {
         .await
         .expect("generation must finish after process cancellation")
         .unwrap();
-    let child_pid: i32 = fs::read_to_string(&marker).unwrap().parse().unwrap();
-    let child_still_exists = std::process::Command::new("/bin/kill")
-        .args(["-0", &child_pid.to_string()])
-        .stderr(std::process::Stdio::null())
-        .status()
-        .unwrap()
-        .success();
-    assert!(
-        !child_still_exists,
-        "cancel must reap the launched child process"
-    );
-    let grandchild_pid: u32 = fs::read_to_string(&grandchild_pid_path)
-        .unwrap()
-        .parse()
-        .unwrap();
-    wait_for_process_exit(grandchild_pid).await;
+    wait_for_process_exit(child).await;
+    wait_for_process_exit(grandchild).await;
     assert_eq!(h.provider.calls.load(Ordering::SeqCst), 1);
     let record = h
         .runtime
@@ -75,6 +64,7 @@ async fn public_cancel_kills_started_process_and_persists_unknown_effect() {
         .unwrap()
         .expect("the cancelled run remains readable");
     assert_eq!(record.state, hull_core::RunState::Cancelled);
+    #[cfg(unix)]
     drop(cleanup);
 }
 
@@ -85,12 +75,17 @@ async fn public_cancel_before_provider_tool_proposal_prevents_process_launch() {
     let project_root = root.path().join("project");
     fs::create_dir_all(&project_root).unwrap();
     let side_effect = root.path().join("must-not-exist");
+    let args = vec![side_effect.to_string_lossy().into_owned()];
+    #[cfg(unix)]
+    let executable = "/usr/bin/touch";
+    #[cfg(windows)]
+    let (executable, args) = fixture_command("mark", &args);
     let registration = process_registration(
         project,
         &project_root,
         "qa.process",
-        "/usr/bin/touch",
-        vec![side_effect.to_string_lossy().into_owned()],
+        executable,
+        args,
         ProcessLimits {
             timeout: Duration::from_secs(3),
             max_input_bytes: 1024,

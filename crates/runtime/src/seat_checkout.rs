@@ -161,7 +161,7 @@ impl Git<'_> {
         )
         .map_err(|_| "git could not start".to_owned())?;
         let output = tokio::select! {
-            output = child.wait_with_output() => output.map_err(|error| format!("git failed: {error}"))?,
+            output = Box::into_pin(child.wait_with_output()) => output.map_err(|error| format!("git failed: {error}"))?,
             () = cancellation.cancelled() => return Err("cancelled".to_owned()),
         };
         if output.status.success() {

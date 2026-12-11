@@ -86,6 +86,73 @@ pub(super) async fn seed_page_failure(
     set_destination(root, project)
 }
 
+pub(super) async fn seed_restart(
+    runtime: &Runtime,
+    root: &Path,
+    project: ProjectId,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let seat = SeatId::new();
+    runtime
+        .create_seat(project, seat, "Builder".into(), "worker".into())
+        .await?;
+    let now = Timestamp::now().as_utc();
+    let earlier = Timestamp::from_utc(now.checked_sub(std::time::Duration::from_secs(4 * 86_400))?)
+        .ok_or("invalid simulated setup time")?;
+    let upcoming = Timestamp::from_utc(now.checked_add(std::time::Duration::from_secs(20))?)
+        .ok_or("invalid upcoming time")?;
+    let expired = Timestamp::from_utc(now.checked_sub(std::time::Duration::from_secs(25 * 3600))?)
+        .ok_or("invalid expired time")?;
+    let zone = ValidatedZone::parse("America/Chicago")?;
+    let local = now
+        .checked_sub(std::time::Duration::from_secs(30 * 60))?
+        .to_zoned(jiff::tz::TimeZone::get(zone.name())?)
+        .time()
+        .with()
+        .nanosecond(0)
+        .build()?;
+    let daily = Recurrence::Daily {
+        at_local: local,
+        zone,
+    };
+    let mut routines = serde_json::Map::new();
+    for (name, prompt, recurrence, enabled) in [
+        ("catch_up", "HULL_WINDOWS_COMPLETE", daily.clone(), true),
+        (
+            "upcoming",
+            "HULL_WINDOWS_CANCEL",
+            Recurrence::OneOff { at: upcoming },
+            true,
+        ),
+        (
+            "expired",
+            "HULL_WINDOWS_RECOVER",
+            Recurrence::OneOff { at: expired },
+            true,
+        ),
+        ("paused", "HULL_WINDOWS_RECOVER", daily, false),
+    ] {
+        let mut routine = definition(project, seat, format!("Routine {name}"))?;
+        routine.work.instruction = prompt.into();
+        let id = routine.id;
+        routine.recurrence = recurrence;
+        routine.enabled = enabled;
+        runtime
+            .create_routine(CreateRoutineInput {
+                scheduled_at: earlier,
+                definition: routine,
+            })
+            .await?;
+        routines.insert(name.to_owned(), serde_json::json!(id.to_string()));
+    }
+    fs::write(
+        root.join("routine-restart-fixture.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "routines": routines, "upcoming_at": upcoming.to_string(),
+        }))?,
+    )?;
+    set_destination(root, project)
+}
+
 pub(super) fn set_destination(
     root: &Path,
     project: ProjectId,

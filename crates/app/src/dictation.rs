@@ -30,6 +30,8 @@ use crate::{
 
 #[cfg(feature = "voice")]
 mod parakeet;
+#[cfg(all(windows, feature = "voice"))]
+mod wave_import;
 #[cfg(not(feature = "voice"))]
 mod parakeet {
     use super::*;
@@ -69,11 +71,14 @@ pub(crate) struct Dictation {
     editor: Entity<TextareaState>,
     /// Selection and text when recording began; the transcript replaces that selection.
     pinned: Option<(Range<usize>, String)>,
+    #[cfg(all(windows, feature = "voice"))]
+    wave_import: Option<(tokio_util::sync::DropGuard, Task<()>)>,
     draft: Option<Draft>,
     hold: DictateKeyPhase,
     hold_chord: Option<gpui::Keystroke>,
     hold_task: Option<Task<()>>,
     started: Option<Instant>,
+    recording_deadline: Option<Task<()>>,
     message: Option<String>,
     notice: Option<String>,
     model_missing: bool,
@@ -154,7 +159,7 @@ impl Dictation {
         cx: &mut Context<Self>,
     ) -> Self {
         let events = cx.subscribe_in(&speech, window, Self::on_speech_event);
-        let progress = cx.observe(&speech, Self::on_speech_progress);
+        let progress = cx.observe(&speech, |_, _, cx| cx.notify());
         let blur = cx.observe_window_activation(window, |this, window, cx| {
             if !window.is_window_active() {
                 this.release_hold(cx);
@@ -166,11 +171,14 @@ impl Dictation {
             speech,
             editor,
             pinned: None,
+            #[cfg(all(windows, feature = "voice"))]
+            wave_import: None,
             draft: None,
             hold: DictateKeyPhase::Idle,
             hold_chord: None,
             hold_task: None,
             started: None,
+            recording_deadline: None,
             message: None,
             notice: None,
             model_missing: false,
@@ -218,6 +226,10 @@ impl Dictation {
     }
 
     pub(crate) fn is_active(&self, cx: &App) -> bool {
+        #[cfg(all(windows, feature = "voice"))]
+        if self.wave_import.is_some() {
+            return true;
+        }
         self.speech.read(cx).status().is_active()
     }
 
@@ -255,6 +267,10 @@ impl Dictation {
     }
 
     pub(crate) fn control_state(&self, cx: &App) -> VoiceControlState {
+        #[cfg(all(windows, feature = "voice"))]
+        if self.wave_import.is_some() {
+            return VoiceControlState::Transcribing;
+        }
         #[cfg(feature = "offscreen-capture")]
         if let Some(preview) = &self.preview {
             return preview.state;
@@ -330,13 +346,17 @@ impl Dictation {
     }
 
     pub(crate) fn stop(&mut self, cx: &mut Context<Self>) {
+        self.recording_deadline = None;
         self.set_hold_idle();
         self.speech.update(cx, |speech, cx| speech.stop(cx));
     }
 
     /// Ends whatever is in flight and forgets the draft. Also used when the target changes.
     pub(crate) fn cancel(&mut self, cx: &mut Context<Self>) {
+        self.recording_deadline = None;
         self.set_hold_idle();
+        #[cfg(all(windows, feature = "voice"))]
+        let _ = self.wave_import.take();
         self.pinned = None;
         self.draft = None;
         self.message = None;
@@ -507,19 +527,24 @@ impl Dictation {
         self.hold_task = None;
     }
 
-    /// Stops at the recording limit. Level updates from the microphone drive this check.
-    fn on_speech_progress(&mut self, _: Entity<SpeechState>, cx: &mut Context<Self>) {
-        let over_limit = self
-            .started
-            .is_some_and(|started| started.elapsed() >= MAX_RECORDING);
-        if over_limit && self.speech.read(cx).status() == SpeechStatus::Recording {
-            self.notice = Some(format!(
-                "Stopped at {} seconds. Dictate again to continue.",
-                MAX_RECORDING.as_secs()
-            ));
-            self.stop(cx);
-        }
-        cx.notify();
+    /// Start the deadline independently of microphone callbacks, which can stall.
+    fn start_recording_deadline(&mut self, cx: &mut Context<Self>) {
+        let started = Instant::now();
+        self.started = Some(started);
+        let timer = cx.background_executor().timer(MAX_RECORDING);
+        self.recording_deadline = Some(cx.spawn(async move |this, cx| {
+            timer.await;
+            this.update(cx, |this, cx| {
+                if this.started == Some(started) && this.speech.read(cx).status().is_capturing() {
+                    this.notice = Some(format!(
+                        "Stopped at {} seconds. Dictate again to continue.",
+                        MAX_RECORDING.as_secs()
+                    ));
+                    this.stop(cx);
+                }
+            })
+            .ok();
+        }));
     }
 
     fn on_speech_event(
@@ -530,7 +555,7 @@ impl Dictation {
         cx: &mut Context<Self>,
     ) {
         match event {
-            SpeechEvent::Started => self.started = Some(Instant::now()),
+            SpeechEvent::Started => self.start_recording_deadline(cx),
             SpeechEvent::Partial(_) => {}
             SpeechEvent::Final(text) => self.insert(text.trim(), window, cx),
             SpeechEvent::Cancelled => self.pinned = None,
@@ -545,6 +570,7 @@ impl Dictation {
 
     fn set_hold_idle_if_ended(&mut self, cx: &App) {
         if !self.speech.read(cx).status().is_capturing() {
+            self.recording_deadline = None;
             self.hold = DictateKeyPhase::Idle;
             self.hold_chord = None;
         }
@@ -578,6 +604,11 @@ impl Dictation {
 
 fn error_message(error: &SpeechError) -> String {
     match error {
+        #[cfg(windows)]
+        SpeechError::PermissionDenied => {
+            "Check Windows microphone privacy settings.".to_owned()
+        }
+        #[cfg(not(windows))]
         SpeechError::PermissionDenied => {
             "Microphone access is off for Hull. Allow access in System Settings, then try again."
                 .to_owned()

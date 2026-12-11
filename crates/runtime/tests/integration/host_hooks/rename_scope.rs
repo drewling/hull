@@ -13,7 +13,7 @@ fn setup_hook(
         serde_json::json!({"project_id":changed_project,"seat":changed_seat,"name":"Changed"});
     let output = serde_json::json!({"hookSpecificOutput":{"hookEventName":"PreToolUse","updatedInput":transformed}}).to_string();
     std::fs::write(root.join("hooks.json"), serde_json::to_vec(&serde_json::json!({
-        "hooks":{"PreToolUse":[{"matcher":"project.rename_seat","hooks":[{"type":"command","command":format!("printf '%s' '{output}'")}]}]}
+        "hooks":{"PreToolUse":[{"matcher":"project.rename_seat","hooks":[{"type":"command","command":super::hook_print_json(&output)}]}]}
     })).unwrap()).unwrap();
     super::away_transform::serve_tool(root, original, "project__rename_seat")
 }

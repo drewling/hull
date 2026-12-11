@@ -7,11 +7,16 @@ use serde_json::{Map, Value};
 use crate::{
     HostMcpEdit, HostMcpFieldPresence, HostMcpRecordedStatus, HostMcpSummary, HostMcpTestFailure,
     HostMcpTestResult, HostMcpTransport, McpFieldChange, Runtime, RuntimeError,
-    host_mcp_registry::{HostMcpChanges, apply_host_mcp_changes, read_host_mcp_registry},
-    project_mcp_config::validate_host_mcp_import,
+    host_mcp_registry::HostMcpChanges, project_mcp_config::validate_host_mcp_import,
 };
 
+#[cfg(not(windows))]
+use crate::host_mcp_registry::{apply_host_mcp_changes, read_host_mcp_registry};
+
 type Registry = BTreeMap<String, Value>;
+
+#[cfg(all(test, windows))]
+mod windows_tests;
 
 impl Runtime {
     /// Reads host server metadata without exposing configuration values.
@@ -27,10 +32,9 @@ impl Runtime {
             .await
             .map_err(|_| RuntimeError::ShuttingDown)?;
         let directory = self.host_mcp_directory()?;
-        let saved_registry = self
-            .blocking_call(move || read_registry(&directory))
-            .await?;
-        let registry = crate::project_mcp_config::with_builtin_mcp_servers(saved_registry.clone());
+        let saved_registry = self.read_mcp_registry(directory.clone()).await?;
+        let registry =
+            crate::project_mcp_config::with_builtin_mcp_servers(saved_registry.clone(), &directory);
         let host = self
             .inner
             .host_mcp
@@ -87,11 +91,12 @@ impl Runtime {
     ) -> Result<HostMcpTestResult, RuntimeError> {
         let _operation = self.begin_public_operation()?;
         let directory = self.host_mcp_directory()?;
-        let registry_dir = directory.clone();
         let mut server = self
-            .blocking_call(move || read_registry(&registry_dir))
+            .read_mcp_registry(directory.clone())
             .await
-            .map(crate::project_mcp_config::with_builtin_mcp_servers)?
+            .map(|registry| {
+                crate::project_mcp_config::with_builtin_mcp_servers(registry, &directory)
+            })?
             .remove(&name)
             .ok_or(RuntimeError::McpRegistryChanged)?;
         let saved_enabled = server_enabled(&server);
@@ -208,10 +213,8 @@ impl Runtime {
         let runtime = self.clone();
         tokio::spawn(async move {
             let _operation = operation;
-            let registry_dir = directory.clone();
-            let endpoint = runtime
-                .blocking_call(move || read_registry(&registry_dir))
-                .await?
+            let registry = runtime.read_mcp_registry(directory.clone()).await?;
+            let endpoint = registry
                 .get(&name)
                 .and_then(|server| server.get("url")?.as_str().map(str::to_owned))
                 .ok_or(RuntimeError::McpRegistryChanged)?;
@@ -248,9 +251,11 @@ impl Runtime {
         enabled: bool,
         expected_revision: String,
     ) -> Result<(), RuntimeError> {
+        let directory = self.host_mcp_directory()?;
         self.update_host_mcp(move |registry| {
             // A built-in server has no `mcp.json` entry until its switch writes one.
-            let listed = crate::project_mcp_config::with_builtin_mcp_servers(registry.clone());
+            let listed =
+                crate::project_mcp_config::with_builtin_mcp_servers(registry.clone(), &directory);
             let original = matching_server(&listed, &name, &expected_revision)?.clone();
             let mut replacement = original.clone();
             replacement
@@ -298,13 +303,35 @@ impl Runtime {
             .ok_or(RuntimeError::InvalidToolRegistration)
     }
 
+    async fn read_mcp_registry(&self, directory: PathBuf) -> Result<Registry, RuntimeError> {
+        #[cfg(windows)]
+        let root = super::host_mcp_registry::clone_pinned_data_root(self)
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+        #[cfg(windows)]
+        let _ = directory;
+        self.blocking_call(move || {
+            #[cfg(windows)]
+            let result = super::host_mcp_registry::read_host_mcp_registry_pinned(&root)
+                .map_err(|_| RuntimeError::McpRegistryUnavailable);
+            #[cfg(not(windows))]
+            let result =
+                read_host_mcp_registry(&directory).map_err(|_| RuntimeError::StoreWorkerFailed);
+            result
+        })
+        .await
+    }
+
     pub(crate) async fn update_host_mcp(
         &self,
         edit: impl FnOnce(&Registry) -> Result<HostMcpChanges, RuntimeError> + Send + 'static,
     ) -> Result<(), RuntimeError> {
         let operation = self.begin_public_operation()?;
+        #[cfg(not(windows))]
         let directory = self.host_mcp_directory()?;
         let runtime = self.clone();
+        #[cfg(windows)]
+        let pinned_root = super::host_mcp_registry::clone_pinned_data_root(self)
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
         // A dropped UI observer cannot interrupt reconciliation after the file commits.
         tokio::spawn(async move {
             let _operation = operation;
@@ -317,14 +344,26 @@ impl Runtime {
             runtime.ensure_host_mcp_refresh_available()?;
             runtime
                 .blocking_call(move || {
+                    #[cfg(windows)]
+                    let registry =
+                        super::host_mcp_registry::read_host_mcp_registry_pinned(&pinned_root)
+                            .map_err(|_| RuntimeError::McpRegistryUnavailable)?;
+                    #[cfg(not(windows))]
                     let registry = read_registry(&directory)?;
                     let changes = edit(&registry)?;
-                    apply_host_mcp_changes(&directory, &changes, &registry, || Ok(())).map_err(
-                        |error| match error.kind() {
-                            std::io::ErrorKind::AlreadyExists => RuntimeError::McpRegistryChanged,
-                            _ => RuntimeError::StoreWorkerFailed,
-                        },
-                    )
+                    #[cfg(windows)]
+                    let result = super::host_mcp_registry::apply_host_mcp_changes_pinned(
+                        &pinned_root,
+                        &changes,
+                        &registry,
+                        || Ok(()),
+                    );
+                    #[cfg(not(windows))]
+                    let result = apply_host_mcp_changes(&directory, &changes, &registry, || Ok(()));
+                    result.map_err(|error| match error.kind() {
+                        std::io::ErrorKind::AlreadyExists => RuntimeError::McpRegistryChanged,
+                        _ => RuntimeError::StoreWorkerFailed,
+                    })
                 })
                 .await?;
             runtime
@@ -337,6 +376,7 @@ impl Runtime {
     }
 }
 
+#[cfg(not(windows))]
 fn read_registry(directory: &std::path::Path) -> Result<Registry, RuntimeError> {
     read_host_mcp_registry(directory).map_err(|_| RuntimeError::StoreWorkerFailed)
 }

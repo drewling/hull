@@ -10,8 +10,11 @@ use hull_runtime::{
 use hull_store::Store;
 use std::sync::Arc;
 
+#[path = "hull_lead_acceptance/host_away.rs"]
 pub(crate) mod host_away;
+#[path = "hull_lead_acceptance/project_chat.rs"]
 mod project_chat;
+#[path = "hull_lead_acceptance/sender_frame.rs"]
 mod sender_frame;
 
 fn route(id: &str) -> (Route, ProviderId) {
@@ -938,6 +941,7 @@ fn scoped_message_provider(
             serde_json::json!({"project_id": project, "seat_id": worker, "to": "Planter", "text": "Do not send"}),
         ),
         text_turn("Done"),
+        text_turn("Acknowledged the worker's reply"),
     ]))
 }
 
@@ -962,21 +966,38 @@ async fn project_scoped_message_names_do_not_cross_projects_or_guess() {
     } = garden;
     let mut admitted = hull_runtime::testing::run_starts(&runtime);
     tell_hull(&runtime, "Send scoped messages").await;
-    tokio::time::timeout(std::time::Duration::from_secs(10), async {
-        while admitted.recv().await.unwrap().owner != worker {}
-    })
-    .await
-    .expect("the selected worker must receive the message");
+    let hull = runtime.hull_seat_id();
+    let (initial, delivery, reply) =
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            (
+                admitted.recv().await.unwrap(),
+                admitted.recv().await.unwrap(),
+                admitted.recv().await.unwrap(),
+            )
+        })
+        .await
+        .expect("Hull's turn, the scoped delivery and its automatic reply must start");
+    assert_eq!((initial.project, initial.owner), (None, hull));
+    assert_eq!((delivery.project, delivery.owner), (Some(project), worker));
+    assert_eq!((reply.project, reply.owner), (None, hull));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    while let Ok(start) = admitted.try_recv() {
-        assert_eq!(
-            start.owner,
-            runtime.hull_seat_id(),
-            "rejected targets must not start another run"
-        );
-    }
+    let unexpected = admitted.try_recv();
+    assert!(
+        matches!(
+            unexpected,
+            Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+        ),
+        "rejected targets must not start another run: {unexpected:?}"
+    );
     assert_eq!(lead_provider.request_count(), 1);
     hull_provider.requests(|requests| {
+        assert_eq!(requests.len(), 7);
+        let reply = user_texts(&requests[6].messages);
+        assert!(
+            reply
+                .iter()
+                .any(|text| text.contains("Reply to your message") && text.contains("Watering"))
+        );
         let schema = requests[0]
             .tools
             .iter()

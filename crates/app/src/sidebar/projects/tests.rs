@@ -5,6 +5,91 @@ use hull_core::ProjectId;
 use hull_runtime::{ShutdownMode, open_project_free_host_runtime};
 
 #[gpui::test]
+async fn sidebar_tracks_activity_in_an_unselected_project(test_cx: &mut gpui::TestAppContext) {
+    use crate::runtime_data::test_support::{host_without_projects, scripted_host_runtime};
+    use hull_core::{ContentBlock, Message, MessageId, Role, RunId, Scope, SeatId, TaskId};
+    use hull_runtime::{
+        DeliverSeatMessageInput, RouteId, SeatMessageExecution,
+        testing::{ScriptedProvider, text_turn},
+    };
+    use std::sync::Arc;
+    use tokio::sync::Notify;
+
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![text_turn("held turn")])
+            .with_gate(Arc::new(Notify::new()), Arc::new(Notify::new())),
+    );
+    let runtime = executor.block_on(scripted_host_runtime(root.path(), provider));
+    let host = host_without_projects(runtime.clone(), executor.handle().clone());
+    let (project, idle) = (ProjectId::new(), ProjectId::new());
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    executor.block_on(async {
+        for (id, name) in [(project, "Background"), (idle, "Idle")] {
+            let directory = root.path().join(name);
+            std::fs::create_dir(&directory).unwrap();
+            runtime
+                .create_project(id, name.into(), directory)
+                .await
+                .unwrap();
+        }
+        runtime
+            .create_seat(project, seat, "Seat".into(), "worker".into())
+            .await
+            .unwrap();
+        runtime
+            .create_task(project, task, "Test work".into(), seat)
+            .await
+            .unwrap();
+    });
+    let sidebar = test_cx.new(|_| Sidebar::new(Vec::new()));
+    sidebar.update(test_cx, |sidebar, cx| sidebar.reload(host, cx));
+    test_cx
+        .condition(&sidebar, |sidebar, _| sidebar.projects().len() == 2)
+        .await;
+
+    let handle = executor
+        .block_on(runtime.send_to_seat_with_cancellation(
+            DeliverSeatMessageInput {
+                seat,
+                message: Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "Begin".into(),
+                    }],
+                ),
+                execution: SeatMessageExecution {
+                    run: RunId::new(),
+                    work: Some((Scope::of_project(project), task)),
+                    route: RouteId::from("host-wake-test"),
+                    max_output_tokens: None,
+                },
+            },
+            tokio_util::sync::CancellationToken::new(),
+        ))
+        .unwrap();
+    test_cx
+        .condition(&sidebar, |sidebar, _| sidebar.project_is_running(project))
+        .await;
+    sidebar.read_with(test_cx, |sidebar, _| {
+        assert!(!sidebar.project_is_running(idle))
+    });
+
+    executor.block_on(runtime.stop_project(project)).unwrap();
+    assert!(executor.block_on(handle.wait_for_completion()).is_err());
+    test_cx
+        .condition(&sidebar, |sidebar, _| !sidebar.project_is_running(project))
+        .await;
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 async fn reloading_projects_replaces_an_in_flight_page_from_the_previous_host(
     test_cx: &mut gpui::TestAppContext,
 ) {

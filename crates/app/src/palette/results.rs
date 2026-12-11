@@ -29,6 +29,8 @@ pub enum PaletteCommandId {
     BrowseProjectFiles,
     OpenTerminal,
     Dictate,
+    #[cfg(all(windows, feature = "voice"))]
+    TranscribeAudioFile,
     OpenRoutines,
     OpenUserModel,
     NewWork,
@@ -395,6 +397,17 @@ fn navigation_actions(
         no_project,
     ));
     actions.extend(settings_palette_actions());
+    #[cfg(all(windows, feature = "voice"))]
+    actions.push(PaletteResult::new(
+        PaletteResultId::Command(PaletteCommandId::TranscribeAudioFile),
+        "Actions",
+        "Transcribe audio file…".to_owned(),
+        "Turn a WAV file up to 60 seconds into an editable draft using the local voice model"
+            .to_owned(),
+        &["wav", "voice", "speech", "import", "offline"],
+        None,
+        Availability::Available,
+    ));
     if !selected_seat_exists && !no_project {
         actions
             .retain(|item| item.id != PaletteResultId::Command(PaletteCommandId::OpenSelectedSeat));
@@ -697,7 +710,11 @@ fn settings_palette_actions() -> Vec<PaletteResult> {
         action(
             PaletteCommandId::SetAppearance(AppearanceChoice::System),
             "Appearance: Match System",
-            "Follow the macOS appearance",
+            if cfg!(target_os = "macos") {
+                "Follow the macOS appearance"
+            } else {
+                "Follow the system appearance"
+            },
             &["appearance", "theme", "system", "auto", "mode"],
         ),
         action(

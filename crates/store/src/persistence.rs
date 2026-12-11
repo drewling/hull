@@ -4,10 +4,16 @@ use super::{
 };
 use fs4::{FileExt, TryLockError};
 use rusqlite::{Connection, Transaction, TransactionBehavior};
+#[cfg(unix)]
 use std::{
     ffi::CString,
-    fs::{File, OpenOptions},
     os::unix::{ffi::OsStrExt, fs::MetadataExt},
+};
+
+#[cfg(windows)]
+pub mod update_recovery;
+use std::{
+    fs::{File, OpenOptions},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -68,6 +74,7 @@ impl From<serde_json::Error> for StoreError {
     }
 }
 
+#[cfg(unix)]
 impl crate::cursor_signing::CursorKeyFile {
     /// Opens the database directory without following any path-component symlinks.
     pub(crate) fn open_for_database(database_path: &Path) -> std::io::Result<Self> {
@@ -202,7 +209,7 @@ impl Store {
     }
 }
 
-/// Opens the database file, first moving any other non-empty file at that path aside.
+/// Opens an existing Hull database or preserves it before initializing unsupported schemas.
 ///
 /// Backups preserve the database and its SQLite sidecars before the live files are removed.
 fn open_hull_database(path: &Path) -> Result<(Connection, Option<String>), StoreError> {
@@ -242,6 +249,10 @@ fn open_hull_database(path: &Path) -> Result<(Connection, Option<String>), Store
         let preserved = (!backups.is_empty()).then(|| backups.join(", "));
         return Ok((connection, preserved));
     }
+    connection.set_db_config(
+        rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
+        true,
+    )?;
     drop(connection);
     let backup = move_database_aside(path, schema_version)?;
     let connection = Connection::open(path).map_err(|source| {

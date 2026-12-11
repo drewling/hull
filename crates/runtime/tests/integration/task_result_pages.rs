@@ -7,7 +7,7 @@ use hull_runtime::{
     ToolRegistration,
     testing::{ScriptedProvider, text_turn},
 };
-use std::{fs, os::unix::fs::PermissionsExt, sync::Arc};
+use std::{fs, sync::Arc};
 use tokio::sync::Notify;
 
 mod host;
@@ -27,8 +27,11 @@ async fn runtime(
     provider: Arc<dyn Provider>,
 ) -> Runtime {
     let id = ProviderId::from("fixture");
+    let data = root.join("data");
+    #[cfg(windows)]
+    hull_store::prepare_data_root(&data).unwrap();
     Runtime::open_with_tools(
-        root,
+        &data,
         vec![Route::new(
             RouteId::from("fixture"),
             id.clone(),
@@ -333,18 +336,54 @@ async fn task_result_pages_reconstruct_utf8_and_reject_forged_and_cross_run_curs
     assert_stale_task_result_cursor_rejected(root.path(), target, lead, RunId::new(), cursor).await;
 }
 
+#[cfg(any(unix, windows))]
 #[tokio::test]
 async fn malformed_cursor_key_only_disables_paged_task_result_reads() {
     let root = tempfile::tempdir().unwrap();
     let (target, _worker, lead, lead_task) = setup(root.path(), &"x".repeat(20_000)).await;
-    let database_path = fs::canonicalize(root.path()).unwrap().join("hull.sqlite");
-    let mut key_path = database_path.into_os_string();
-    key_path.push(".task-result-cursor-key");
-    let key_path = std::path::PathBuf::from(key_path);
-    fs::write(&key_path, b"not-a-valid-cursor-key").unwrap();
-    let mut permissions = fs::metadata(&key_path).unwrap().permissions();
-    permissions.set_mode(0o600);
-    fs::set_permissions(&key_path, permissions).unwrap();
+    #[cfg(unix)]
+    let key_path = {
+        use std::os::unix::fs::PermissionsExt;
+
+        let path = root.path().join("hull.sqlite.task-result-cursor-key");
+        fs::write(&path, b"not-a-valid-cursor-key").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        path
+    };
+    #[cfg(windows)]
+    let key_path = {
+        let provider =
+            TaskResultPageHarness::new(target.task, lead_task, None, CursorTampering::None, None);
+        let runtime = runtime(root.path(), target.project, provider.provider()).await;
+        runtime.pin_project_roots().await.unwrap();
+        send(
+            &runtime,
+            target.project,
+            (lead, lead_task, RunId::new()),
+            "Read result before corrupting the key",
+        )
+        .await;
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+        drop(runtime);
+
+        let entries = fs::read_dir(root.path().join("data")).unwrap();
+        let paths = entries
+            .map(|entry| entry.unwrap())
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("cursor-key-v1-")
+            })
+            .map(|entry| entry.path().join("hull.task-result-cursor-key"))
+            .filter(|path| path.is_file())
+            .collect::<Vec<_>>();
+        let [path] = paths.as_slice() else {
+            panic!("expected the single native cursor key, found {paths:?}");
+        };
+        fs::write(path, b"not-a-valid-cursor-key").unwrap();
+        path.clone()
+    };
 
     let provider =
         TaskResultPageHarness::new(target.task, lead_task, None, CursorTampering::None, None);
@@ -358,7 +397,7 @@ async fn malformed_cursor_key_only_disables_paged_task_result_reads() {
     )
     .await;
     let outcomes = provider.outcomes();
-    let [ToolOutcome::Error { code, message }] = outcomes.as_slice() else {
+    let Some(ToolOutcome::Error { code, message }) = outcomes.last() else {
         panic!("expected a sanitized cursor-signing failure");
     };
     assert_eq!(code, "task_result_unavailable");

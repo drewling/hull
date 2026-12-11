@@ -1,6 +1,11 @@
 use gpui::{FocusHandle, Rgba, Styled, Window, WindowAppearance, div, prelude::*, px, rgb, rgba};
 
 pub(crate) const SIDEBAR_MATERIAL_OPACITY: f32 = 0.92;
+pub(crate) const SYSTEM_UI_FONT: &str = if cfg!(target_os = "macos") {
+    ".AppleSystemUIFont"
+} else {
+    ".SystemUIFont"
+};
 
 pub(crate) fn toast_retry(id: impl Into<gpui::ElementId>) -> gpui_component::button::Button {
     crate::components::action_button(
@@ -69,14 +74,27 @@ pub(crate) fn round_focus_ring(
     focus: &FocusHandle,
     window: &Window,
     cx: &gpui::App,
+    sizes: (f32, f32),
+) -> gpui::Div {
+    round_focus_frame(child, focus, window, cx, sizes)
+        .track_focus(&focus.clone().tab_stop(true))
+        .tab_stop(true)
+}
+
+/// Draws the same inset ring when the child button owns the focus handle.
+pub(crate) fn round_focus_frame(
+    child: impl IntoElement,
+    focus: &FocusHandle,
+    window: &Window,
+    cx: &gpui::App,
     (control_size, ring_size): (f32, f32),
 ) -> gpui::Div {
     let inset = (control_size - ring_size) / 2.0;
-    focus_ring(child, focus, window, cx)
+    div()
         .size(px(control_size))
         .rounded_full()
-        .border_0()
         .relative()
+        .child(child)
         .when(
             focus.is_focused(window) && window.last_input_was_keyboard(),
             |ring| ring.child(focus_outline(ring_size / 2.0, inset, cx.hull_theme().focus)),

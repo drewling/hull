@@ -4,6 +4,8 @@
 pub mod install;
 #[cfg(feature = "transcribe")]
 mod transcribe;
+#[cfg(feature = "transcribe")]
+mod wave;
 
 use std::io;
 use thiserror::Error;
@@ -14,6 +16,8 @@ pub use install::{
 };
 #[cfg(feature = "transcribe")]
 pub use transcribe::{ParakeetTranscriber, transcribe};
+#[cfg(feature = "transcribe")]
+pub use wave::{WaveImportError, transcribe_wave};
 
 #[derive(Debug, Error)]
 pub enum VoiceError {

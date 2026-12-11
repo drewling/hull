@@ -21,6 +21,7 @@ impl AppShell {
     ) {
         match event {
             SidebarEvent::OpenProject { id, name } => {
+                self.ui.roster.sidebar_overlay = false;
                 self.switch_project(*id, name.clone(), false, cx);
                 self.focus_handle.focus(window, cx);
             }
@@ -44,9 +45,8 @@ impl AppShell {
             }
             SidebarEvent::DeleteProject(id) => self.confirm_delete_project(*id, window, cx),
             SidebarEvent::StopTeam(id) => {
-                // The menu only offers this for the open project; a stale menu does nothing.
-                if self.runtime_data.as_ref().map(|data| data.project()) == Some(*id) {
-                    self.stop_team(window, cx);
+                if self.sidebar.read(cx).project_is_running(*id) {
+                    self.stop_project_team(*id, window, cx);
                 }
             }
             SidebarEvent::LocateProjectFolder(id) => {
@@ -483,7 +483,7 @@ impl AppShell {
                 .is_some_and(|view| view.read(cx).has_unread()),
             away: self.away.read(cx).footer_state(),
             command_busy: self.project_command_task.is_some(),
-            stop_team: self.stop_team_state(),
+            stopping_projects: self.stop_team_tasks.keys().copied().collect(),
             notice: self
                 .project_notice
                 .clone()

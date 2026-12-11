@@ -377,13 +377,23 @@ pub(crate) fn project_file_read_schema() -> hull_core::ToolSchema {
 }
 
 pub(crate) fn project_file_write_schema() -> hull_core::ToolSchema {
+    let description = if cfg!(windows) {
+        "Write a UTF-8 file atomically at a project-relative path. Set expected_hash to null for a new file, or provide the current SHA-256 to replace an existing file."
+    } else {
+        "Write a UTF-8 file atomically. Paths are relative to your working folder unless absolute; parent components and symlinks are followed."
+    };
+    let path_description = if cfg!(windows) {
+        "File path relative to the project root."
+    } else {
+        "File path relative to your working folder unless absolute."
+    };
     schema(
         "project.write_file",
         serde_json::json!({
             "type": "object",
-            "description": "Write a UTF-8 file atomically. Paths are relative to your working folder unless absolute; parent components and symlinks are followed.",
+            "description": description,
             "properties": {
-                "path": {"type": "string", "description": "File path relative to your working folder unless absolute."},
+                "path": {"type": "string", "description": path_description},
                 "content": {"type": "string"},
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
                 "expected_hash": {"type": ["string", "null"]}

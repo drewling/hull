@@ -168,7 +168,7 @@ pub(crate) use project_load::ProjectCommandError;
 pub use project_load::{
     ProjectLoadError, ProjectLoadOutcome, ProjectSelection, ProjectSelectionEpoch,
 };
-use prompt_commands::{message_blocks, user_message};
+use prompt_commands::user_message;
 
 impl RuntimeProjectData {
     pub fn project(&self) -> ProjectId {
@@ -428,7 +428,7 @@ impl RuntimeProjectData {
             let mut blocks = if text.trim().is_empty() && !attachments.is_empty() {
                 Vec::new()
             } else {
-                message_blocks(None, text.trim().to_owned())
+                prompt_commands::message_blocks(None, text.trim().to_owned())
             };
             blocks.extend(attachments);
             Message::new(MessageId::new(), Role::User, blocks)

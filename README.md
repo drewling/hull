@@ -28,7 +28,7 @@
 Hull is for people who already hand real work to AI agents and want to run several of them as a team instead of juggling terminals. It is written in Rust with [GPUI](https://www.gpui.rs), the framework behind Zed, for a fast native Mac app.
 
 > [!NOTE]
-> Hull is alpha and macOS only. It builds and runs, but important workflows remain in progress. See [Where it is today](#where-it-is-today).
+> Hull is in alpha. Get the Mac app or, when included, the Windows x64 preview from [GitHub Releases](https://github.com/drewling/hull/releases). See the [Windows download notes](docs/windows-download.md) for setup and tested versions. See [Where it is today](#where-it-is-today).
 
 ## What you get
 

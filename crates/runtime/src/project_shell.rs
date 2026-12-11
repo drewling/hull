@@ -1,10 +1,28 @@
+#[cfg(unix)]
+use super::HashMap;
 use super::bounded_process::{ProcessRunConfig, run_bounded_process_with_output};
 use super::{
-    CancellationToken, ContentBlock, HashMap, PathBuf, RunContext, Runtime, ToolCall, ToolOutcome,
-    shell,
+    CancellationToken, ContentBlock, PathBuf, RunContext, Runtime, ToolCall, ToolOutcome, shell,
 };
 use crate::tools::tool_error;
+#[cfg(unix)]
 use std::ffi::OsString;
+
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub(super) use windows::shell_command;
+
+#[cfg(unix)]
+pub(super) fn shell_command(
+    command: &str,
+    _environment: &[(OsString, OsString)],
+) -> Option<(PathBuf, Vec<String>)> {
+    Some((
+        PathBuf::from("/bin/sh"),
+        vec!["-c".into(), command.to_owned()],
+    ))
+}
 
 impl Runtime {
     #[expect(
@@ -51,7 +69,25 @@ impl Runtime {
                     };
                 };
                 let environment = environment.values.clone();
+                let Some((executable, fixed_args)) = shell_command(command, &environment) else {
+                    return tool_error(
+                        "shell_environment_unavailable",
+                        "The Windows system directory is unavailable; PowerShell was not started.",
+                    );
+                };
                 let timeout = project_shell_timeout_seconds(arguments);
+                let config = ProcessRunConfig {
+                    authority,
+                    root,
+                    executable,
+                    fixed_args: fixed_args.into(),
+                    stdin_data: None,
+                    timeout,
+                    environment,
+                    max_input_bytes: 0,
+                    max_output_bytes: 64 * 1024,
+                    capture_error_output: false,
+                };
                 if cancellation.is_cancelled() {
                     return ToolOutcome::Cancelled;
                 }
@@ -99,18 +135,7 @@ impl Runtime {
                     }
                     let task_cancellation = handle.cancellation.clone();
                     let process = run_bounded_process_with_output(
-                        ProcessRunConfig {
-                            authority,
-                            root,
-                            executable: PathBuf::from("/bin/sh"),
-                            fixed_args: vec!["-c".into(), command.to_owned()].into(),
-                            stdin_data: None,
-                            timeout,
-                            environment,
-                            max_input_bytes: 0,
-                            max_output_bytes: 64 * 1024,
-                            capture_error_output: false,
-                        },
+                        config,
                         context,
                         task_cancellation.clone(),
                         Some(output.clone()),
@@ -185,7 +210,6 @@ impl Runtime {
                 let worker_context = context.clone();
                 let worker_id = id.clone();
                 let runtime = self.clone();
-                let command = command.to_owned();
                 let task_cancellation = handle.cancellation.clone();
                 let join = tokio::spawn(async move {
                     let outcome = match worker_manager.acquire_active_slot(&task_cancellation).await
@@ -195,18 +219,7 @@ impl Runtime {
                         {
                             Ok(()) => {
                                 run_bounded_process_with_output(
-                                    ProcessRunConfig {
-                                        authority,
-                                        root,
-                                        executable: PathBuf::from("/bin/sh"),
-                                        fixed_args: vec!["-c".into(), command].into(),
-                                        stdin_data: None,
-                                        timeout,
-                                        environment,
-                                        max_input_bytes: 0,
-                                        max_output_bytes: 64 * 1024,
-                                        capture_error_output: false,
-                                    },
+                                    config,
                                     &worker_context,
                                     task_cancellation,
                                     Some(worker_output.clone()),
@@ -349,11 +362,19 @@ impl Runtime {
         let text = format!(
             "Your background shell command {id} finished: status {status}, exit code {exit}. Read its output with the shell action read and task_id {id}. Do not rerun it."
         );
+        let display_text = match (status, exit_code) {
+            ("completed", _) => "Shell notification · Background command finished".to_owned(),
+            ("failed", Some(code)) => {
+                format!("Shell notification · Background command exited with code {code}")
+            }
+            ("denied", _) => "Shell notification · Background command was denied".to_owned(),
+            _ => "Shell notification · Background command failed".to_owned(),
+        };
         if let Err(error) = self
             .queue_seat_message(
                 (context.project(), context.owner),
                 context.owner,
-                (text, Some(format!("Shell command finished ({status})"))),
+                (text, Some(display_text)),
                 None,
                 None,
                 None,
@@ -421,6 +442,7 @@ pub(super) fn validate_project_shell_arguments(
     }
 }
 
+#[cfg(unix)]
 pub(super) fn project_shell_environment(
     inherited: impl IntoIterator<Item = (OsString, OsString)>,
 ) -> Vec<(OsString, OsString)> {

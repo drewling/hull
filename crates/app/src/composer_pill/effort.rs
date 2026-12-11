@@ -166,7 +166,8 @@ impl Composer {
         &self,
         route: &RouteId,
         effort: Option<ProviderEffort>,
-        cx: &Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let current = effort
             .as_deref()
@@ -183,6 +184,7 @@ impl Composer {
         let composer = cx.weak_entity();
         let disabled = self.status.effort_saving || self.status.sending;
         let id = format!("{}.effort", self.config.id_prefix);
+        let trigger_focus = self.focus.effort.clone();
         let trigger = super::model_chip::picker_trigger(
             id.clone(),
             crate::components::ActionVariant::Selector,
@@ -193,17 +195,44 @@ impl Composer {
         .border_color(cx.hull_theme().border)
         .accessibility_label(format!("Effort: {current}"))
         .tooltip("Change reasoning effort for this model route")
-        .disabled(disabled);
+        .disabled(disabled)
+        .track_focus(&trigger_focus)
+        .tab_stop(!disabled);
         if disabled {
             return trigger.into_any_element();
         }
-        let trigger_focus = self.focus.effort.clone();
+        let disclosure_id = format!("{id}.{}", route.as_str());
+        let disclosure = window.use_keyed_state(format!("{disclosure_id}.open"), cx, |_, _| false);
+        let open = *disclosure.read(cx);
+        let accessible_disclosure = disclosure.clone();
+        let accessible_focus = trigger_focus.clone();
+        let trigger = trigger
+            .aria_expanded(open)
+            .on_expand_change(move |expanded, window, cx| {
+                if *accessible_disclosure.read(cx) == expanded {
+                    return;
+                }
+                if expanded {
+                    accessible_focus.focus(window, cx);
+                }
+                accessible_disclosure.update(cx, |open, cx| {
+                    *open = expanded;
+                    cx.notify();
+                });
+            });
         let return_focus = trigger_focus.clone();
-        gpui_kit::base::Popover::new(format!("{id}.popover"))
+        gpui_kit::base::Popover::new(format!("{disclosure_id}.popover"))
             .offset(px(spacing::XXS))
             .anchor(Anchor::BottomLeft)
+            .open(open)
+            .on_open_change(move |open, _, cx| {
+                disclosure.update(cx, |current, cx| {
+                    *current = *open;
+                    cx.notify();
+                });
+            })
             .trigger_with(move |open, window, cx| {
-                crate::components::inset_focus_control(
+                crate::components::inset_focus_frame(
                     trigger.open(open),
                     &trigger_focus,
                     window,

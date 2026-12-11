@@ -134,6 +134,10 @@ pub(super) async fn prepare(
         .load_generation_chat_history(history_project, history_seat)
         .await?;
 
+    // Publish the initial route before admission makes the run visible to the app.
+    active_run
+        .initial_route
+        .get_or_init(|| routes.route.id.clone());
     let (admission, transcript_history, prior_transcript_sequence) =
         prepare_first_admission(runtime, &input, &routes, wake_admission).await?;
 

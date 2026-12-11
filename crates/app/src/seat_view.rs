@@ -307,6 +307,21 @@ impl SeatView {
         }
     }
 
+    #[cfg(all(windows, feature = "voice"))]
+    pub(crate) fn transcribe_audio_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.active || self.composer_sending || self.attachment_task.is_some() {
+            return;
+        }
+        self.focus_composer(window, cx);
+        if let (Some(dictation), Some(data_dir)) = (self.dictation(cx), self.data.data_dir()) {
+            let root = data_dir.join("artifacts");
+            let executor = self.data.executor();
+            dictation.update(cx, |dictation, cx| {
+                dictation.select_wave(root, executor, window, cx);
+            });
+        }
+    }
+
     fn stop_run(&mut self, target: SeatViewTarget, run: RunId, cx: &mut Context<Self>) {
         if self.target != target {
             return;
@@ -990,11 +1005,18 @@ impl SeatView {
                 if this
                     .update(cx, |view, cx| {
                         let target = view.target;
-                        if change.is_some_and(|change| {
-                            change.project != target.project || change.owner != target.seat
-                        }) {
-                            return;
-                        }
+                        let change = match change {
+                            Some(change)
+                                if change.project == target.project
+                                    && change.owner == target.seat =>
+                            {
+                                Some(change)
+                            }
+                            None => None,
+                            _ => return,
+                        };
+                        view.transcript
+                            .update(cx, |transcript, cx| transcript.refresh_pending_notice(cx));
                         view.refresh_transcript_for(target, cx);
                         view.refresh_run_state(cx);
                         view.refresh_queued_messages(cx);

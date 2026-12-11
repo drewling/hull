@@ -43,7 +43,7 @@
       <p class="lede">Talk to one lead. Watch every seat work. <br class="wide">Answer the team’s questions in one inbox.</p>
       <div class="ctas">
         <a class="btn btn-primary" href="https://github.com/drewling/hull/releases">Download for Mac</a>
-        <a class="btn btn-secondary" href="https://github.com/drewling/hull">View on GitHub</a>
+        <a class="btn btn-secondary" href="https://github.com/drewling/hull" data-windows-download>View on GitHub</a>
       </div>
       <p class="meta">Free and open source · <span class="nowrap">Apache-2.0</span> · Native Rust, built on GPUI</p>
     </section>
@@ -107,7 +107,7 @@
       <p class="lede">Hull is alpha. It runs on macOS with Apple silicon, and the code is on GitHub.</p>
       <div class="ctas">
         <a class="btn btn-primary" href="https://github.com/drewling/hull/releases">Download for Mac</a>
-        <a class="btn btn-secondary" href="https://github.com/drewling/hull">View on GitHub</a>
+        <a class="btn btn-secondary" href="https://github.com/drewling/hull" data-windows-download>View on GitHub</a>
       </div>
     </section>
   </main>
@@ -123,6 +123,20 @@
       <a href="https://github.com/drewling/hull/blob/main/LICENSE">License</a>
     </nav>
   </footer>
+  <script>
+    fetch("downloads.json", { cache: "no-store" }).then((response) => response.ok ? response.json() : null).then((downloads) => {
+      const tag = downloads?.windows?.version;
+      const url = downloads?.windows?.url;
+      if (typeof tag !== "string" || !/^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(tag)) return;
+      const expected = `https://github.com/drewling/hull/releases/download/${tag}/Hull-${tag}-windows-x64.zip`;
+      if (url !== expected) return;
+      document.querySelectorAll("[data-windows-download]").forEach((link) => {
+        link.href = url;
+        link.textContent = "Download for Windows";
+        link.setAttribute("aria-label", `Download Hull ${tag} for Windows x64`);
+      });
+    }).catch(() => {});
+  </script>
   <script>
     // ponytail: ~20 lines, no library. Reveals on enter; scroll-linked tilt on the hero shot.
     const root = document.documentElement;

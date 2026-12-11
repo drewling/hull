@@ -230,14 +230,17 @@ impl Composer {
         event: &gpui::KeyDownEvent,
         open: bool,
         can_open: bool,
+        compact: bool,
         handler: &OpenListener,
         window: &mut Window,
         cx: &mut gpui::App,
     ) {
+        // The compact trigger's button already turns Enter and Space into clicks.
         if !event.is_held
             && !open
             && can_open
-            && matches!(event.keystroke.key.as_str(), "enter" | "down" | "space")
+            && (event.keystroke.key == "down"
+                || (!compact && matches!(event.keystroke.key.as_str(), "enter" | "space")))
         {
             handler(&true, window, cx);
             window.prevent_default();
@@ -344,7 +347,24 @@ impl Composer {
         let glass = (self.status.model_chip_state == ModelChipState::Ready
             || label == crate::model_picker::NO_MODEL_SELECTED)
             && can_open;
-        let mut trigger = model_trigger(self, id.to_owned(), label, (quiet, glass), cx);
+        let disclose = open_handler.clone();
+        let disclose_menu = self.status.model_menu.clone();
+        let mut trigger = model_trigger(self, id.to_owned(), label, (quiet, glass), cx)
+            .track_focus(&focus)
+            .tab_stop(can_open)
+            .aria_expanded(open)
+            .on_expand_change(move |expanded, window, cx| {
+                if expanded && !open && can_open {
+                    disclose(&true, window, cx);
+                } else if open && !expanded {
+                    let menu = disclose_menu.borrow().clone();
+                    if let Some(menu) = menu {
+                        menu.update(cx, |_, cx| cx.emit(gpui::DismissEvent));
+                    } else {
+                        disclose(&false, window, cx);
+                    }
+                }
+            });
         if self.status.compact_model_menu {
             let toggle = open_handler.clone();
             trigger = trigger.on_click(move |_, window, cx| toggle(&!open, window, cx));
@@ -405,6 +425,7 @@ impl Composer {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let open = self.status.model_menu_open;
+        let compact = self.status.compact_model_menu;
         let keyboard_open = Self::open_listener(cx);
         div()
             .id(format!("{id}.keyboard"))
@@ -414,9 +435,17 @@ impl Composer {
             .flex_col()
             .items_start()
             .on_key_down(move |event, window, cx| {
-                Self::handle_model_menu_key(event, open, can_open, &keyboard_open, window, cx);
+                Self::handle_model_menu_key(
+                    event,
+                    open,
+                    can_open,
+                    compact,
+                    &keyboard_open,
+                    window,
+                    cx,
+                );
             })
-            .child(crate::components::inset_focus_control(
+            .child(crate::components::inset_focus_frame(
                 trigger,
                 focus,
                 window,

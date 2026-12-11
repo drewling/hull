@@ -137,6 +137,11 @@ impl Kbd {
         #[cfg(not(target_os = "macos"))]
         const SEPARATOR: &str = "+";
 
+        Self::key_labels(key).join(SEPARATOR)
+    }
+
+    /// Returns one display label per physical key, in platform order.
+    pub fn key_labels(key: &Keystroke) -> Vec<String> {
         let mut parts = vec![];
 
         // Shift, Control, Option and Command together are the Hyper key, shown as one symbol.
@@ -259,8 +264,9 @@ impl Kbd {
             }
         }
 
-        parts.push(&keys);
-        parts.join(SEPARATOR)
+        let mut labels: Vec<_> = parts.into_iter().map(str::to_owned).collect();
+        labels.push(keys);
+        labels
     }
 }
 

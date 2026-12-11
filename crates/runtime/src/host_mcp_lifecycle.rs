@@ -65,10 +65,17 @@ impl Runtime {
             .map(|paths| paths.user_data_dir.clone())
             .ok_or(RuntimeError::InvalidToolRegistration)?;
         let auth_directory = auth_directory(&data_dir);
+        #[cfg(windows)]
+        let data_root = crate::host_mcp_registry::clone_pinned_data_root(self)
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
         let (registrations, mut failures) = self
             .blocking_call(move || {
-                crate::project_mcp_config::host_mcp_servers(&data_dir)
-                    .map_err(|_| RuntimeError::StoreWorkerFailed)
+                #[cfg(windows)]
+                let loaded =
+                    crate::project_mcp_config::host_mcp_servers_pinned(&data_root, &data_dir);
+                #[cfg(not(windows))]
+                let loaded = crate::project_mcp_config::host_mcp_servers(&data_dir);
+                loaded.map_err(|_| RuntimeError::StoreWorkerFailed)
             })
             .await?;
         let (old_tools, old_sessions) = {

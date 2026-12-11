@@ -2,9 +2,12 @@ use super::AppShell;
 
 mod tests;
 use gpui::{AppContext as _, Modifiers};
-use std::{os::unix::fs::PermissionsExt, path::Path};
+use std::path::Path;
 
+#[cfg(unix)]
 pub(super) fn controlled_shell(root: &Path, body: &str) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+
     let shell = root.join("login-shell");
     std::fs::write(
         &shell,
@@ -13,6 +16,13 @@ pub(super) fn controlled_shell(root: &Path, body: &str) -> std::path::PathBuf {
     .unwrap();
     std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o700)).unwrap();
     shell
+}
+
+#[cfg(windows)]
+pub(super) fn controlled_shell(_root: &Path, _body: &str) -> std::path::PathBuf {
+    hull_runtime::startup_shell_inputs()
+        .0
+        .expect("Windows startup shell")
 }
 
 fn initialized_scratch_launch(
@@ -49,7 +59,16 @@ fn failed_login_launch(
     root: &Path,
     shell: &Path,
 ) -> crate::launch::AppLaunch {
-    initialized_scratch_launch(test_cx, root, shell)
+    let launch = initialized_scratch_launch(test_cx, root, shell);
+    #[cfg(windows)]
+    let launch = {
+        let mut launch = launch;
+        launch
+            .inherited_shell_environment
+            .push(("USERPROFILE".into(), "relative-profile".into()));
+        launch
+    };
+    launch
 }
 
 #[gpui::test]
@@ -295,12 +314,10 @@ async fn adding_an_open_folder_selects_it_and_shows_a_notice(test_cx: &mut gpui:
 pub(super) fn scratch_launch(root: &Path, shell: &Path) -> crate::launch::AppLaunch {
     crate::launch::AppLaunch {
         data_dir: Some(root.to_owned()),
+        #[cfg(windows)]
+        install_managed: false,
         shell_path: Some(shell.to_owned()),
-        inherited_shell_environment: vec![
-            ("HOME".into(), root.as_os_str().to_owned()),
-            ("PATH".into(), "/usr/bin:/bin".into()),
-            ("SHELL".into(), "/bin/sh".into()),
-        ],
+        inherited_shell_environment: crate::runtime_data::test_support::test_environment(root),
     }
 }
 

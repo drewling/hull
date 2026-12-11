@@ -23,6 +23,221 @@ fn assert_file_contents(path: &std::path::Path, expected: &str) {
 }
 
 #[tokio::test]
+#[cfg(windows)]
+async fn project_edit_preserves_crlf_after_a_whole_read() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    fs::create_dir_all(&project_root).unwrap();
+    let path = project_root.join("notes.txt");
+    fs::write(&path, "before\r\n").unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let saw_read_result = Arc::new(AtomicBool::new(false));
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        Arc::new(ProjectReadThenEditProvider {
+            calls: calls.clone(),
+            path: None,
+            saw_read_result: saw_read_result.clone(),
+            change_file_before_edit: None,
+            saw_changed_file_error: Arc::new(AtomicBool::new(false)),
+            large_page_edit: false,
+        }),
+        vec![
+            ToolRegistration::project_file_read(project, project_root.clone()),
+            ToolRegistration::project_edit(project, project_root.clone()),
+        ],
+    );
+    create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
+    generate_command(
+        &runtime,
+        CommandId::new(),
+        RunId::new(),
+        task,
+        Scope::new(project, None, None).unwrap(),
+        seat,
+        MessageId::new(),
+        "read then edit",
+        Some(32),
+    )
+    .await
+    .unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
+    assert!(saw_read_result.load(Ordering::SeqCst));
+    assert_file_contents(&path, "after\r\n");
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+#[cfg(windows)]
+async fn project_edit_accepts_a_versioned_page_and_streams_the_unchanged_suffix() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    fs::create_dir_all(&project_root).unwrap();
+    let path = project_root.join("notes.txt");
+    let suffix = "unchanged\n".repeat(120_000);
+    fs::write(&path, format!("needle\n{suffix}")).unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let saw_read_result = Arc::new(AtomicBool::new(false));
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        Arc::new(ProjectReadThenEditProvider {
+            calls: calls.clone(),
+            path: None,
+            saw_read_result: saw_read_result.clone(),
+            change_file_before_edit: None,
+            saw_changed_file_error: Arc::new(AtomicBool::new(false)),
+            large_page_edit: true,
+        }),
+        vec![
+            ToolRegistration::project_file_read(project, project_root.clone()),
+            ToolRegistration::project_edit(project, project_root.clone()),
+        ],
+    );
+    create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
+    generate_command(
+        &runtime,
+        CommandId::new(),
+        RunId::new(),
+        task,
+        Scope::new(project, None, None).unwrap(),
+        seat,
+        MessageId::new(),
+        "read the first page then edit needle",
+        Some(32),
+    )
+    .await
+    .unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
+    assert!(saw_read_result.load(Ordering::SeqCst));
+    assert_file_contents(&path, &format!("changed\n{suffix}"));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+#[cfg(windows)]
+async fn guarded_edit_write_rechecks_a_foreign_claim_under_the_mutation_lock() {
+    use crate::project_mutation::ProjectMutationWriteError;
+    use std::io::Cursor;
+
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    fs::create_dir_all(&project_root).unwrap();
+    let path = project_root.join("notes.txt");
+    fs::write(&path, "alpha\n").unwrap();
+    let project = ProjectId::new();
+    let writer = SeatId::new();
+    let holder = SeatId::new();
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        Arc::new(ScriptedProvider::new(Vec::new())),
+        Vec::new(),
+    );
+    runtime
+        .create_project(project, "fixture".into(), project_root.clone())
+        .await
+        .unwrap();
+    create_test_seat(&runtime, project, writer).await;
+    create_test_seat(&runtime, project, holder).await;
+
+    let bound = runtime.bound_project_root(project).await.unwrap();
+    let target =
+        crate::project_file_write::resolve_bound_project_mutation_target(&bound, "notes.txt")
+            .unwrap();
+    runtime
+        .set_file_claim_if_active(
+            &target.identity,
+            (holder, RunId::new()),
+            true,
+            &CancellationToken::new(),
+        )
+        .expect("the holder acquires the claim before the guarded write");
+    let result = runtime
+        .write_project_file(
+            target,
+            writer,
+            Some(ContentHash::sha256(b"alpha\n")),
+            Some(Cursor::new(b"beta\n".to_vec())),
+            CancellationToken::new(),
+        )
+        .await;
+    assert!(matches!(result, Err(ProjectMutationWriteError::Claimed(seat)) if seat == holder));
+    assert_eq!(fs::read_to_string(path).unwrap(), "alpha\n");
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+#[cfg(windows)]
+async fn guarded_edit_records_save_before_a_new_same_seat_claim_can_be_set() {
+    use std::io::Cursor;
+
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    fs::create_dir_all(&project_root).unwrap();
+    let path = project_root.join("notes.txt");
+    fs::write(&path, "alpha\n").unwrap();
+    let project = ProjectId::new();
+    let owner = SeatId::new();
+    let reader = SeatId::new();
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        Arc::new(ScriptedProvider::new(Vec::new())),
+        Vec::new(),
+    );
+    runtime
+        .create_project(project, "fixture".into(), project_root.clone())
+        .await
+        .unwrap();
+    create_test_seat(&runtime, project, owner).await;
+    create_test_seat(&runtime, project, reader).await;
+
+    let bound = runtime.bound_project_root(project).await.unwrap();
+    let target =
+        crate::project_file_write::resolve_bound_project_mutation_target(&bound, "notes.txt")
+            .unwrap();
+    runtime
+        .set_file_claim_if_active(
+            &target.identity,
+            (owner, RunId::new()),
+            true,
+            &CancellationToken::new(),
+        )
+        .unwrap();
+    let result = runtime
+        .write_project_file(
+            target.clone(),
+            owner,
+            Some(ContentHash::sha256(b"alpha\n")),
+            Some(Cursor::new(b"beta\n".to_vec())),
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await;
+    assert!(result.is_ok());
+    assert_eq!(fs::read_to_string(path).unwrap(), "beta\n");
+
+    runtime
+        .set_file_claim_if_active(
+            &target.identity,
+            (owner, RunId::new()),
+            true,
+            &CancellationToken::new(),
+        )
+        .expect("a fresh same-seat claim is serialized after the saved-state update");
+    assert!(
+        runtime
+            .file_claim_refusal(&target.identity, reader)
+            .await
+            .is_some()
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn project_edit_rejects_a_file_changed_after_the_authorized_read() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");

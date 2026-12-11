@@ -1,6 +1,6 @@
 use super::{
     QueuedMessage, QueuedSeatMessage, RunProvisionalReceiver, RuntimeProjectData,
-    SeatMessageResult, StartedRun, TakenBackMessage, message_blocks,
+    SeatMessageResult, StartedRun, TakenBackMessage, prompt_commands::message_blocks,
 };
 use hull_core::{Message, MessageId, Role, RunId, ViewError};
 use hull_runtime::{DeliverSeatMessageInput, SeatMessageExecution};

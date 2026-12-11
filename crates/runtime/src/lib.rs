@@ -123,6 +123,8 @@ pub use generation_activation::is_default_seat_system_message;
 pub use generation_commands::{
     PreparedWorkDelivery, RunAdmissionFailure, WorkTurn, confirm_run_admission,
 };
+#[cfg(windows)]
+pub use host_config::open_gated_update_host_runtime;
 pub use host_config::{
     ConfiguredRouteSummary, HostMcpConfigError, HostProviderConfigError, HostProviderRouteSettings,
     HostProviderRoutes, OAuthRouteProfile, OpenHostRuntime, OpenHostRuntimeError,
@@ -136,6 +138,7 @@ pub use hull_core::{
     SetPresenceInput, WorkEvidenceArtifactSelection, WorkOutcomeCursor, WorkOutcomePage,
 };
 pub use hull_providers::ModelListCompleteness;
+pub use hull_store::{DataRootGuard, prepare_data_root};
 #[cfg(feature = "test-support")]
 pub mod testing;
 pub use hooks::{
@@ -185,7 +188,9 @@ pub use seat_view::{
     DeliverSeatMessageInput, EnsureNativeSeatForStart, QueuedSeatMessageInfo, RunHandle,
     SeatMessageExecution, SeatTranscriptRun,
 };
-pub use shell_environment::{ShellEnvironment, capture_login_shell_environment};
+pub use shell_environment::{
+    ShellEnvironment, capture_login_shell_environment, startup_shell_inputs,
+};
 pub use team_composition::seat_route::SeatPreference;
 pub use team_definition_file::ProjectTeamDefinitionIssueKind;
 pub use tool_activity::{
@@ -233,6 +238,7 @@ use hull_core::{
 use hull_mcp::{McpError, McpSession};
 use hull_providers::calculate_usage_cost;
 use hull_store::{WakeState, WakeStopReason};
+#[cfg(unix)]
 use project_shell::project_shell_environment;
 use runtime_builder::RuntimeInner;
 use seat_messages::{QueuedSeatMessage, QueuedSeatMessages, SeatKey};

@@ -12,6 +12,7 @@ use super::{
     transcript_message_for_display, transcript_message_without_paired_results,
     transcript_tool_pairs,
 };
+use crate::{runtime_data::RuntimeHostData, seat_view::SeatViewTarget};
 use hull_core::TranscriptMessageBlock;
 use hull_core::{
     AttemptId, ContentBlock, Message, MessageId, Role, RunId, TaskId, ToolCall, ToolCallId,
@@ -23,33 +24,32 @@ type DescriptorGate = (
     tokio::sync::oneshot::Sender<()>,
     tokio::sync::oneshot::Receiver<()>,
 );
-type DescriptorTarget = (Option<hull_core::ProjectId>, hull_core::SeatId);
-static DESCRIPTOR_GATES: std::sync::OnceLock<
-    std::sync::Mutex<std::collections::HashMap<DescriptorTarget, DescriptorGate>>,
-> = std::sync::OnceLock::new();
+type HeldDescriptor = (RuntimeHostData, SeatViewTarget, DescriptorGate);
+static DESCRIPTOR_GATES: std::sync::Mutex<Vec<HeldDescriptor>> = std::sync::Mutex::new(Vec::new());
 
 pub(crate) fn hold_descriptor_read(
-    target: DescriptorTarget,
+    host: &RuntimeHostData,
+    target: SeatViewTarget,
 ) -> (
     tokio::sync::oneshot::Receiver<()>,
     tokio::sync::oneshot::Sender<()>,
 ) {
     let (started, observed) = tokio::sync::oneshot::channel();
     let (release, waiting) = tokio::sync::oneshot::channel();
-    DESCRIPTOR_GATES
-        .get_or_init(Default::default)
-        .lock()
-        .unwrap()
-        .insert(target, (started, waiting));
+    let mut gates = DESCRIPTOR_GATES.lock().unwrap();
+    gates.retain(|(owner, seat, _)| !owner.same_host(host) || *seat != target);
+    gates.push((host.clone(), target, (started, waiting)));
     (observed, release)
 }
 
-pub(crate) async fn wait_descriptor_read(target: DescriptorTarget) {
-    let gate = DESCRIPTOR_GATES
-        .get_or_init(Default::default)
-        .lock()
-        .unwrap()
-        .remove(&target);
+pub(crate) async fn wait_descriptor_read(host: &RuntimeHostData, target: SeatViewTarget) {
+    let gate = {
+        let mut gates = DESCRIPTOR_GATES.lock().unwrap();
+        gates
+            .iter()
+            .position(|(owner, seat, _)| owner.same_host(host) && *seat == target)
+            .map(|index| gates.swap_remove(index).2)
+    };
     if let Some((started, waiting)) = gate {
         let _test_result = started.send(());
         let _test_result = waiting.await;

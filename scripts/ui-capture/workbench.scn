@@ -4,11 +4,14 @@ click:75,186
 wait-for-button Show work plan
 shot seat-detail
 cmd+k
+wait-for-visible Search seats and actions
 shot palette-empty
 text:qa
+wait-for-input-value Search seats and actions = qa
 shot palette-qa
 esc
 cmd+k
 text:zzq
+wait-for-input-value Search seats and actions = zzq
 shot palette-nomatch
 esc

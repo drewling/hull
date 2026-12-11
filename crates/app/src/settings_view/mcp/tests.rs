@@ -9,6 +9,7 @@ fn server_names_drop_control_and_bidi_characters() {
     assert_eq!(safe_server_name(Some(" \u{200e} ")), "Unnamed server");
 }
 
+#[cfg(unix)]
 #[test]
 fn editing_json_creates_private_file_and_rejects_symlinks_without_overwriting() {
     use std::os::unix::fs::{PermissionsExt as _, symlink};

@@ -1,9 +1,20 @@
 use super::{ProjectLoadError, RunProvisionalReceiver, RuntimeHostData, StartedRun};
-use hull_core::RunId;
+use hull_core::{ProjectId, RunId};
 use hull_runtime::{RunAdmitted, RuntimeError};
 use tokio::sync::{broadcast, oneshot};
 
 impl RuntimeHostData {
+    pub(crate) async fn projects_with_running_seats(
+        &self,
+    ) -> Result<std::collections::BTreeSet<ProjectId>, ProjectLoadError> {
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move { runtime.projects_with_running_seats().await })
+            .await
+            .map_err(super::map_join_error)?
+            .map_err(ProjectLoadError::from)
+    }
+
     pub async fn cancel_run(&self, run: RunId) -> Result<(), ProjectLoadError> {
         let runtime = self.runtime.clone();
         self.executor

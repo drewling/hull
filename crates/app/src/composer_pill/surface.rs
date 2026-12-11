@@ -14,6 +14,8 @@ use gpui_kit::TestSupportExt;
 const COMPOSER_SHADOW_OFFSET: f32 = 2.0;
 const COMPOSER_SHADOW_BLUR: f32 = 8.0;
 const COMPOSER_SHADOW_OPACITY: f32 = 0.06;
+// At this width the sidebar rail and composer insets leave room for one first-run card.
+const FIRST_RUN_SINGLE_COLUMN_WIDTH: f32 = 560.0;
 /// Each attached file's chip in a composer draft; chips wrap onto more rows.
 const COMPOSER_ATTACHMENT_CHIP_WIDTH: f32 = 184.0;
 const COMPOSER_ATTACHMENT_NAME_WIDTH: f32 = 116.0;
@@ -97,7 +99,13 @@ impl Composer {
                     div()
                         .w_full()
                         .grid()
-                        .grid_cols(2)
+                        .grid_cols(
+                            if window.viewport_size().width < px(FIRST_RUN_SINGLE_COLUMN_WIDTH) {
+                                1
+                            } else {
+                                2
+                            },
+                        )
                         .gap(px(spacing::SM))
                         .children(connect)
                         .child(folder),
@@ -190,7 +198,7 @@ impl Composer {
         .tooltip(remove_tooltip)
         .icon(IconName::Close)
         .disabled(disabled)
-        .tab_stop(false)
+        .tab_stop(!disabled)
         .on_click(move |event, window, cx| click_handler(event, window, cx))
         .into_any_element();
         let remove_control = crate::theme::round_focus_ring(
@@ -200,11 +208,6 @@ impl Composer {
             cx,
             (CONTROL_HEIGHT, CONTROL_HEIGHT_SM),
         );
-        let remove_control = if disabled {
-            remove_control
-        } else {
-            Self::focusable_control(remove_control, &listener)
-        };
         let remove_selector = id.clone();
         let remove = div()
             .ml_auto()
@@ -297,11 +300,8 @@ impl Composer {
             .children(outline::outline_layers(
                 self.status.glow,
                 motion,
-                (theme.border, theme.accent),
-                (
-                    format!("{}.surface-glass", self.config.id_prefix),
-                    theme.raised,
-                ),
+                theme,
+                format!("{}.surface-glass", self.config.id_prefix),
             ))
             .child(
                 div()

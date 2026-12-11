@@ -114,6 +114,11 @@ async fn a_project_with_two_folders_resolves_each_path_to_the_folder_it_names() 
         .await
         .unwrap();
 
+    let transcript = runtime
+        .transcript_page(Some(project), run, None, 100, 65_536)
+        .await
+        .unwrap();
+    assert!(api.join("NOTES.md").exists(), "{transcript:?}");
     assert_eq!(
         fs::read_to_string(api.join("NOTES.md")).unwrap(),
         "api notes\n"

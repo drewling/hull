@@ -112,7 +112,9 @@ async fn history_error_toast_retry_is_inert_after_seat_deactivation(
 }
 
 #[gpui::test]
-async fn internal_system_messages_in_history_are_not_displayed(test_cx: &mut gpui::TestAppContext) {
+async fn system_messages_in_history_require_explicit_display_text(
+    test_cx: &mut gpui::TestAppContext,
+) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
@@ -124,6 +126,14 @@ async fn internal_system_messages_in_history_are_not_displayed(test_cx: &mut gpu
             text: "Internal system prompt".into(),
         }],
     );
+    let notice = Message::new(
+        MessageId::new(),
+        Role::System,
+        vec![ContentBlock::Text {
+            text: "Internal notice content".into(),
+        }],
+    )
+    .with_display_text("Trying the backup model.".into());
     let answer = Message::new(
         MessageId::new(),
         Role::Assistant,
@@ -159,7 +169,7 @@ async fn internal_system_messages_in_history_are_not_displayed(test_cx: &mut gpu
                 hull_core::TranscriptPage {
                     project: None,
                     run,
-                    high_water_sequence: Some(2),
+                    high_water_sequence: Some(3),
                     blocks: vec![
                         TranscriptMessageBlock {
                             sequence: 1,
@@ -168,6 +178,11 @@ async fn internal_system_messages_in_history_are_not_displayed(test_cx: &mut gpu
                         },
                         TranscriptMessageBlock {
                             sequence: 2,
+                            message: notice.clone(),
+                            committed_at: None,
+                        },
+                        TranscriptMessageBlock {
+                            sequence: 3,
                             message: answer.clone(),
                             committed_at: None,
                         },
@@ -183,17 +198,26 @@ async fn internal_system_messages_in_history_are_not_displayed(test_cx: &mut gpu
                     .iter()
                     .any(|row| row.message().id() == answer.id())
             );
+            let visible_notice = view
+                .rows
+                .iter()
+                .find(|row| row.message().id() == notice.id())
+                .expect("notice should remain in transcript history");
+            assert_eq!(
+                super::transcript_display_message(visible_notice.message()),
+                Some(("System", "Trying the backup model.".to_owned()))
+            );
         })
     });
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
-        assert!(
-            !snapshots.iter().any(|item| item
-                .label()
-                .is_some_and(|label| label.contains("Internal system prompt")
-                    || label.contains("from System")))
-        );
+        assert!(!snapshots.iter().any(|item| {
+            item.label().is_some_and(|label| {
+                label.contains("Internal system prompt")
+                    || label.contains("Internal notice content")
+            })
+        }));
         assert!(
             !view
                 .read(cx)
@@ -521,7 +545,7 @@ async fn failed_first_page_keeps_retry_visible_when_older_history_was_requested(
         project: None,
         seat: SeatId::HULL_LEAD,
     };
-    let (observed, release) = super::hold_descriptor_read((None, target.seat));
+    let (observed, release) = super::hold_descriptor_read(&host, target);
     let (view, window) = mount_host_history(test_cx, host.clone(), target);
     observed.await.unwrap();
     let guards = crate::runtime_data::test_support::occupy_host_read_slots(&host, window).await;
@@ -647,7 +671,7 @@ async fn failing_to_load_an_older_run_keeps_initial_hull_history_resolved(
             view.history_load_state == TranscriptHistoryLoadState::NotLoaded && view.error.is_some()
         })
         .await;
-    let (observed, release) = super::hold_descriptor_read((None, target.seat));
+    let (observed, release) = super::hold_descriptor_read(&host, target);
     window.update(|window, cx| window.draw(cx).clear(cx));
     let retry = window.update(|window, _| {
         gpui_kit::base::test_support::snapshots(window)
@@ -708,7 +732,7 @@ async fn older_transcript_retry_loads_the_failed_run(test_cx: &mut gpui::TestApp
         .await;
     let older_error = window.update(|_, cx| view.read(cx).error);
     drop(guards);
-    let (observed, release) = super::hold_descriptor_read((None, target.seat));
+    let (observed, release) = super::hold_descriptor_read(&host, target);
     window.update(|_, cx| view.update(cx, |view, cx| view.refresh_from_durable_event(cx)));
     observed.await.unwrap();
     window.update(|_, cx| {
@@ -725,7 +749,7 @@ async fn older_transcript_retry_loads_the_failed_run(test_cx: &mut gpui::TestApp
                 && view.error == older_error
         })
         .await;
-    let (observed, release) = super::hold_descriptor_read((None, target.seat));
+    let (observed, release) = super::hold_descriptor_read(&host, target);
     window.update(|_, cx| view.update(cx, |view, cx| view.refresh_from_durable_event(cx)));
     observed.await.unwrap();
     let guards = crate::runtime_data::test_support::occupy_host_read_slots(&host, window).await;
@@ -1113,11 +1137,10 @@ async fn held_descriptor_read_reloads_new_run(
         project: Some(project),
         seat,
     };
-    let initial_gate =
-        (!finish_during_read).then(|| super::hold_descriptor_read((Some(project), seat)));
-    let (view, window) = test_cx.add_window_view(move |window, cx| {
+    let initial_gate = (!finish_during_read).then(|| super::hold_descriptor_read(&host, target));
+    let (view, window) = test_cx.add_window_view(|window, cx| {
         TranscriptView::new(
-            host,
+            host.clone(),
             target,
             "Worker".into(),
             Some(&seat_snapshot),
@@ -1133,7 +1156,7 @@ async fn held_descriptor_read_reloads_new_run(
                 })
             })
             .await;
-        let gate = super::hold_descriptor_read((Some(project), seat));
+        let gate = super::hold_descriptor_read(&host, target);
         window.update(|_, cx| view.update(cx, |view, cx| view.refresh_from_durable_event(cx)));
         gate
     } else {

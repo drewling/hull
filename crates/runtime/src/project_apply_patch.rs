@@ -1,15 +1,23 @@
 use std::{
     collections::{BTreeSet, HashMap},
-    fs::{self, File},
-    io::{Read, Seek, SeekFrom},
+    fs::File,
+    io::{Seek, SeekFrom},
     path::{Path, PathBuf},
 };
 
 use thiserror::Error;
 
-use crate::project_file_write::{ProjectFileWriteError, atomic_replace_project_file};
-use crate::{Runtime, project_file_write::ProjectMutationTarget};
+use crate::Runtime;
+use crate::project_file_write::ProjectFileWriteError;
+#[cfg(not(windows))]
+use crate::project_file_write::{ProjectMutationTarget as PatchEntry, atomic_replace_project_file};
+#[cfg(windows)]
+use crate::project_root::{BoundProjectRoot, windows::patch::PatchEntry};
 use hull_core::{ContentHash, ProjectId, RunContext, ToolCall, ToolOutcome};
+#[cfg(not(windows))]
+use std::fs;
+#[cfg(any(not(windows), test))]
+use std::io::Read as _;
 use tokio_util::sync::CancellationToken;
 
 const BEGIN: &str = "*** Begin Patch";
@@ -58,7 +66,7 @@ pub(crate) struct PlannedFileChange {
 
 struct StreamPlannedFileChange {
     path: String,
-    target: ProjectMutationTarget,
+    target: PatchEntry,
     before_hash: Option<ContentHash>,
     after: Option<File>,
 }
@@ -90,6 +98,30 @@ pub(crate) enum ApplyPatchError {
 }
 
 impl Runtime {
+    #[cfg(not(any(unix, windows)))]
+    pub(crate) async fn apply_project_patch(
+        &self,
+        selection: (ProjectId, bool),
+        _root: PathBuf,
+        run: &RunContext,
+        _tool_round: u64,
+        _call: &ToolCall,
+        cancellation: CancellationToken,
+    ) -> ToolOutcome {
+        let (project, validated_target) = selection;
+        if run.project() != Some(project) && !validated_target {
+            return patch_error("project_denied", "patch is outside the authorized project");
+        }
+        if cancellation.is_cancelled() {
+            return patch_error("cancelled", "patch was cancelled before it started");
+        }
+        patch_error(
+            "unsupported_platform",
+            "project file patches are unavailable on this platform",
+        )
+    }
+
+    #[cfg(any(unix, windows))]
     #[expect(
         clippy::too_many_lines,
         reason = "Patch validation and the ordered application of file mutations share one transaction."
@@ -97,7 +129,7 @@ impl Runtime {
     pub(crate) async fn apply_project_patch(
         &self,
         selection: (ProjectId, bool),
-        root: PathBuf,
+        _root: PathBuf,
         run: &RunContext,
         tool_round: u64,
         call: &ToolCall,
@@ -145,7 +177,19 @@ impl Runtime {
             .filter(|(_, receipt)| receipt.page_range.is_none())
             .map(|(path, _)| path.clone())
             .collect();
-        let planned = match validate_project_patch(root.clone(), patch.to_owned(), receipts).await {
+        #[cfg(unix)]
+        let root = _root;
+        #[cfg(windows)]
+        let root = match self.patch_roots(project).await {
+            Ok(roots) => roots,
+            Err(_) => {
+                return patch_error(
+                    "invalid_project_root",
+                    "the registered project root is unavailable",
+                );
+            }
+        };
+        let planned = match validate_project_patch(root, patch.to_owned(), receipts).await {
             Ok(planned) => planned,
             Err(error) => return error,
         };
@@ -171,8 +215,8 @@ impl Runtime {
                 )));
             }
             if let Some((path, holder)) = planned.iter().find_map(|change| {
-                runtime
-                    .file_claim_holder(&change.target.identity, owner)
+                target_identity(&change.target)
+                    .and_then(|identity| runtime.file_claim_holder(identity, owner))
                     .map(|holder| (change.path.as_str(), holder))
             }) {
                 return Ok(Err((path.to_owned(), holder)));
@@ -185,14 +229,19 @@ impl Runtime {
                         &partial_patch_message("patch was cancelled", &applied),
                     )));
                 }
-                match atomic_replace_project_file(
+                let identity = target_identity(&change.target);
+                match install_patch_entry(
                     &change.target,
                     change.before_hash.as_ref(),
                     change.after,
                 ) {
                     Ok(new_hash) => {
-                        runtime.record_file_saved(&change.target.identity, owner, new_hash.clone());
-                        if let Some(hash) = new_hash.filter(|_| whole_file_reads.contains(&change.path)) {
+                        if let Some(identity) = identity {
+                            runtime.record_file_saved(identity, owner, new_hash.clone());
+                        }
+                        if let (Some(identity), Some(hash)) =
+                            (identity, new_hash.filter(|_| whole_file_reads.contains(&change.path)))
+                        {
                             // The agent saw the whole file and wrote this content, so it may patch again.
                             crate::project_edit::record_read(
                                 &runtime,
@@ -200,7 +249,7 @@ impl Runtime {
                                 crate::project_edit::ReadReceipt {
                                     hash,
                                     page_range: None,
-                                    identity: change.target.identity.clone(),
+                                    identity: identity.clone(),
                                 },
                             );
                         }
@@ -234,6 +283,12 @@ impl Runtime {
                             ),
                         )));
                     }
+                    Err(ProjectFileWriteError::UnsupportedPlatform) => {
+                        return Ok(Ok(patch_error(
+                            "unsupported_platform",
+                            "project file patches are unavailable on this platform",
+                        )));
+                    }
                 }
             }
             Ok(Ok(crate::tools::tool_success(format!(
@@ -251,17 +306,90 @@ impl Runtime {
     }
 }
 
+#[cfg(windows)]
+impl Runtime {
+    async fn patch_roots(&self, project: ProjectId) -> Result<PatchRoot, crate::RuntimeError> {
+        let primary = self.bound_project_root(project).await?;
+        let folders = self.project_folders(project).await?;
+        if primary.path() != folders.root() {
+            return Err(crate::RuntimeError::ProjectRootChanged);
+        }
+        let added = folders
+            .folders()
+            .skip(1)
+            .map(|folder| folder.root.clone())
+            .collect::<Vec<_>>();
+        let mut roots = self
+            .blocking_call(move || {
+                added
+                    .into_iter()
+                    .map(|path| BoundProjectRoot::open(path).map(std::sync::Arc::new))
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .await?;
+        roots.insert(0, primary);
+        Ok(roots)
+    }
+}
+
+#[cfg(not(windows))]
+type PatchRoot = PathBuf;
+#[cfg(windows)]
+type PatchRoot = Vec<std::sync::Arc<BoundProjectRoot>>;
+
+#[cfg(not(windows))]
+fn target_identity(
+    target: &PatchEntry,
+) -> Option<&crate::project_file_write::ProjectMutationEntryIdentity> {
+    Some(&target.identity)
+}
+
+#[cfg(windows)]
+fn target_identity(
+    target: &PatchEntry,
+) -> Option<&crate::project_file_write::ProjectMutationEntryIdentity> {
+    target.identity()
+}
+
+#[cfg(not(windows))]
+fn install_patch_entry(
+    target: &PatchEntry,
+    before: Option<&ContentHash>,
+    after: Option<File>,
+) -> Result<Option<ContentHash>, ProjectFileWriteError> {
+    atomic_replace_project_file(target, before, after)
+}
+
+#[cfg(windows)]
+fn install_patch_entry(
+    target: &PatchEntry,
+    before: Option<&ContentHash>,
+    after: Option<File>,
+) -> Result<Option<ContentHash>, ProjectFileWriteError> {
+    target.install(before, after)
+}
+
 async fn validate_project_patch(
-    root: PathBuf,
+    root: PatchRoot,
     patch: String,
     receipts: HashMap<String, crate::project_edit::ReadReceipt>,
 ) -> Result<Vec<StreamPlannedFileChange>, ToolOutcome> {
     match tokio::task::spawn_blocking(move || {
-        let mut seen_targets = BTreeSet::new();
+        #[cfg(not(windows))]
+        let mut seen_targets = std::collections::HashSet::new();
         plan_patch_with_after(
             &patch,
-            |path| read_project_file(&root, path),
-            |operation, before| {
+            |path| {
+                #[cfg(windows)]
+                {
+                    read_project_file_in_roots(&root, path)
+                }
+                #[cfg(not(windows))]
+                {
+                    read_project_file(&root, path)
+                }
+            },
+            |operation, target, before| {
                 match operation {
                     Operation::Update { path, hunks } => {
                         let receipt = receipts.get(path).ok_or(ApplyPatchError::InvalidContext)?;
@@ -269,11 +397,7 @@ async fn validate_project_patch(
                         if ContentHash::sha256(source) != receipt.hash {
                             return Err(ApplyPatchError::StaleRead);
                         }
-                        let target = crate::project_file_write::resolve_project_mutation_target(
-                            &root, path, false,
-                        )
-                        .map_err(|_| ApplyPatchError::InvalidPath)?;
-                        if target.identity != receipt.identity {
+                        if target_identity(target) != Some(&receipt.identity) {
                             return Err(ApplyPatchError::StaleRead);
                         }
                         if let Some(range) = &receipt.page_range {
@@ -285,11 +409,7 @@ async fn validate_project_patch(
                         if before.map(ContentHash::sha256).as_ref() != Some(&receipt.hash) {
                             return Err(ApplyPatchError::StaleRead);
                         }
-                        let target = crate::project_file_write::resolve_project_mutation_target(
-                            &root, path, false,
-                        )
-                        .map_err(|_| ApplyPatchError::InvalidPath)?;
-                        if target.identity != receipt.identity {
+                        if target_identity(target) != Some(&receipt.identity) {
                             return Err(ApplyPatchError::StaleRead);
                         }
                     }
@@ -297,17 +417,19 @@ async fn validate_project_patch(
                 }
                 spool_patch_after(operation, before)
             },
-            |path, before, after| {
-                let target =
-                    crate::project_file_write::resolve_project_mutation_target(&root, &path, false)
-                        .map_err(|_| ApplyPatchError::InvalidPath)?;
-                let identity = &target.identity;
-                let key = format!(
-                    "{}:{}:{}",
-                    identity.parent_device, identity.parent_inode, identity.leaf_name_hex
-                );
-                if !seen_targets.insert(key) {
+            |path, target, before, after, _changes: &[StreamPlannedFileChange]| {
+                #[cfg(not(windows))]
+                if !seen_targets.insert(target.identity.clone()) {
                     return Err(ApplyPatchError::DuplicatePath);
+                }
+                #[cfg(windows)]
+                for change in _changes {
+                    if target
+                        .overlaps(&change.target)
+                        .map_err(|_| ApplyPatchError::FilesystemFailure)?
+                    {
+                        return Err(ApplyPatchError::DuplicatePath);
+                    }
                 }
                 Ok(StreamPlannedFileChange {
                     path,
@@ -409,13 +531,13 @@ fn partial_patch_message(reason: &str, applied: &[String]) -> String {
 #[cfg(test)]
 pub(crate) fn validate_patch(
     patch_text: &str,
-    read_file: impl FnMut(&str) -> Result<Option<Vec<u8>>, ApplyPatchError>,
+    mut read_file: impl FnMut(&str) -> Result<Option<Vec<u8>>, ApplyPatchError>,
 ) -> Result<Vec<PlannedFileChange>, ApplyPatchError> {
     plan_patch_with_after(
         patch_text,
-        read_file,
-        spool_patch_after,
-        |path, before, after| {
+        |path| read_file(path).map(|before| ((), before)),
+        |operation, (), before| spool_patch_after(operation, before),
+        |path, (), before, after, _| {
             let after = after
                 .map(|planned| -> Result<Vec<u8>, ApplyPatchError> {
                     let mut content = Vec::new();
@@ -434,17 +556,20 @@ pub(crate) fn validate_patch(
     )
 }
 
-fn plan_patch_with_after<T, U>(
+fn plan_patch_with_after<Entry, T, U>(
     patch_text: &str,
-    mut read_file: impl FnMut(&str) -> Result<Option<Vec<u8>>, ApplyPatchError>,
+    mut read_file: impl FnMut(&str) -> Result<(Entry, Option<Vec<u8>>), ApplyPatchError>,
     mut build_after: impl FnMut(
         &Operation,
+        &Entry,
         Option<&[u8]>,
     ) -> Result<Option<PlannedAfter<T>>, ApplyPatchError>,
     mut keep_change: impl FnMut(
         String,
+        Entry,
         Option<Vec<u8>>,
         Option<PlannedAfter<T>>,
+        &[U],
     ) -> Result<U, ApplyPatchError>,
 ) -> Result<Vec<U>, ApplyPatchError> {
     let operations = parse_patch(patch_text)?;
@@ -460,7 +585,7 @@ fn plan_patch_with_after<T, U>(
         if !seen.insert(path.clone()) {
             return Err(ApplyPatchError::DuplicatePath);
         }
-        let before = read_file(&path)?;
+        let (target, before) = read_file(&path)?;
         match operation {
             Operation::Add { .. } if before.is_some() => {
                 return Err(ApplyPatchError::InvalidFileState);
@@ -470,8 +595,8 @@ fn plan_patch_with_after<T, U>(
             }
             _ => {}
         }
-        let after = build_after(&operation, before.as_deref())?;
-        changes.push(keep_change(path, before, after)?);
+        let after = build_after(&operation, &target, before.as_deref())?;
+        changes.push(keep_change(path, target, before, after, &changes)?);
     }
     Ok(changes)
 }
@@ -499,7 +624,11 @@ fn spool_patch_after(
     Ok(Some(PlannedAfter { content: spool }))
 }
 
-fn read_project_file(root: &Path, path: &str) -> Result<Option<Vec<u8>>, ApplyPatchError> {
+#[cfg(not(windows))]
+fn read_project_file(
+    root: &Path,
+    path: &str,
+) -> Result<(PatchEntry, Option<Vec<u8>>), ApplyPatchError> {
     let target = crate::project_file_write::resolve_project_mutation_target(root, path, false)
         .map_err(|_| {
             let requested = Path::new(path);
@@ -514,10 +643,56 @@ fn read_project_file(root: &Path, path: &str) -> Result<Option<Vec<u8>>, ApplyPa
                 ApplyPatchError::InvalidPath
             }
         })?;
-    read_project_target(&target)
+    let before = read_project_target(&target)?;
+    Ok((target, before))
 }
 
-fn read_project_target(target: &ProjectMutationTarget) -> Result<Option<Vec<u8>>, ApplyPatchError> {
+#[cfg(windows)]
+fn read_project_file_in_roots(
+    roots: &[std::sync::Arc<BoundProjectRoot>],
+    path: &str,
+) -> Result<(PatchEntry, Option<Vec<u8>>), ApplyPatchError> {
+    let requested = Path::new(path);
+    let (root, relative) = if requested.is_absolute() {
+        roots
+            .iter()
+            .filter_map(|root| {
+                requested
+                    .strip_prefix(root.path())
+                    .ok()
+                    .map(|relative| (root, relative))
+            })
+            .max_by_key(|(root, _)| root.path().components().count())
+            .ok_or(ApplyPatchError::InvalidPath)?
+    } else {
+        (
+            roots.first().ok_or(ApplyPatchError::InvalidPath)?,
+            requested,
+        )
+    };
+    let relative = relative.to_str().ok_or(ApplyPatchError::InvalidPath)?;
+    let portable = relative.replace('\\', "/");
+    read_project_file(root, &portable)
+}
+
+#[cfg(windows)]
+fn read_project_file(
+    root: &BoundProjectRoot,
+    path: &str,
+) -> Result<(PatchEntry, Option<Vec<u8>>), ApplyPatchError> {
+    let relative =
+        hull_core::ProjectRelativePath::new(path).map_err(|_| ApplyPatchError::InvalidPath)?;
+    PatchEntry::read(root, &relative).map_err(|error| match error.kind() {
+        std::io::ErrorKind::NotFound => ApplyPatchError::MissingParentDirectory,
+        std::io::ErrorKind::InvalidInput | std::io::ErrorKind::InvalidData => {
+            ApplyPatchError::InvalidPath
+        }
+        _ => ApplyPatchError::FilesystemFailure,
+    })
+}
+
+#[cfg(not(windows))]
+fn read_project_target(target: &PatchEntry) -> Result<Option<Vec<u8>>, ApplyPatchError> {
     crate::project_file_write::verify_target_identity(target)
         .map_err(|_| ApplyPatchError::FilesystemFailure)?;
     let metadata = match fs::metadata(&target.absolute_path) {
@@ -542,6 +717,8 @@ fn apply_changes(
     changes: &[PlannedFileChange],
     cancelled: impl Fn() -> bool,
 ) -> Result<Vec<String>, ToolOutcome> {
+    #[cfg(windows)]
+    let root = &BoundProjectRoot::open(root.to_owned()).unwrap();
     let mut applied = Vec::with_capacity(changes.len());
     for change in changes {
         if cancelled() {
@@ -550,20 +727,21 @@ fn apply_changes(
                 &partial_patch_message("patch was cancelled", &applied),
             ));
         }
-        let target =
-            crate::project_file_write::resolve_project_mutation_target(root, &change.path, false)
-                .map_err(|_| {
-                patch_error(
-                    "patch_install_failed",
-                    &partial_patch_message(&format!("invalid path {}", change.path), &applied),
-                )
-            })?;
+        let (target, _) = read_project_file(root, &change.path).map_err(|_| {
+            patch_error(
+                "patch_install_failed",
+                &partial_patch_message(&format!("invalid path {}", change.path), &applied),
+            )
+        })?;
         let expected_hash = change.before.as_deref().map(ContentHash::sha256);
-        match atomic_replace_project_file(
-            &target,
-            expected_hash.as_ref(),
-            change.after.as_deref().map(std::io::Cursor::new),
-        ) {
+        let after = change.after.as_ref().map(|bytes| {
+            use std::io::Write as _;
+            let mut spool = tempfile::tempfile().unwrap();
+            spool.write_all(bytes).unwrap();
+            spool.rewind().unwrap();
+            spool
+        });
+        match install_patch_entry(&target, expected_hash.as_ref(), after) {
             Ok(_) => applied.push(change.path.clone()),
             Err(ProjectFileWriteError::Conflict) => {
                 return Err(patch_error(
@@ -584,6 +762,12 @@ fn apply_changes(
                         &format!("installation stopped at {}", change.path),
                         &applied,
                     ),
+                ));
+            }
+            Err(ProjectFileWriteError::UnsupportedPlatform) => {
+                return Err(patch_error(
+                    "unsupported_platform",
+                    "project file patches are unavailable on this platform",
                 ));
             }
         }

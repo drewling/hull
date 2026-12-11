@@ -2,6 +2,7 @@
 members = [
     "crates/core",
     "crates/store",
+    "crates/dpapi",
     "crates/providers",
     "crates/mcp",
     "crates/runtime",
@@ -80,6 +81,7 @@ sherpa-onnx-sys = { path = "vendor/sherpa-onnx-sys" }
 # Pinned GPUI and GPUI Kit plus small Hull patches; see HULL-PATCH.md in each directory.
 gpui = { path = "vendor/gpui" }
 gpui_platform_apple = { path = "vendor/gpui_platform_apple" }
+gpui_platform_windows = { path = "vendor/gpui_platform_windows" }
 
 [patch."https://github.com/longbridge/gpui-kit"]
 gpui-component = { path = "vendor/gpui-component" }

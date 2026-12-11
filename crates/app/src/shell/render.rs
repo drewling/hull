@@ -119,7 +119,9 @@ impl Render for AppShell {
             .size_full()
             .flex()
             .flex_col()
-            .when(!crate::sidebar_material_enabled(), |root| root.bg(theme.bg))
+            .when(!crate::sidebar_material_enabled(window), |root| {
+                root.bg(theme.bg)
+            })
             .child(titlebar)
             .child(body);
         if let Some(palette) = self
@@ -243,6 +245,7 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let theme = cx.hull_theme();
+        let material_enabled = crate::sidebar_material_enabled(window);
         let mut body = div()
             .flex_1()
             .min_h_0()
@@ -250,13 +253,13 @@ impl AppShell {
             .w_full()
             .flex()
             .flex_row()
-            .when(!crate::sidebar_material_enabled(), |body| body.bg(theme.bg))
+            .when(!material_enabled, |body| body.bg(theme.bg))
             .text_color(theme.text)
             .text_size(px(BODY_SIZE))
             .font_family(if self.destination == AppDestination::Settings {
                 SETTINGS_FONT_FAMILY
             } else {
-                ".AppleSystemUIFont"
+                crate::theme::SYSTEM_UI_FONT
             })
             .on_drag_move(cx.listener(AppShell::resize_sidebar));
 
@@ -284,8 +287,9 @@ impl AppShell {
             } else {
                 self.sidebar.read(cx).width()
             };
-            let panel =
-                settings.update(cx, |view, cx| view.render_sidebar(width, layout.narrow, cx));
+            let panel = settings.update(cx, |view, cx| {
+                view.render_sidebar(width, layout.narrow, material_enabled, cx)
+            });
             let panel = match split.filter(|progress| *progress < 1.) {
                 Some(progress) => {
                     let rail = self
@@ -296,6 +300,7 @@ impl AppShell {
                         progress,
                         panel.into_any_element(),
                         rail,
+                        material_enabled,
                         cx,
                     )
                 }
@@ -479,7 +484,12 @@ impl AppShell {
                     .as_ref()
                     .map(|settings| {
                         settings.update(cx, |view, cx| {
-                            view.render_sidebar(NARROW_SETTINGS_SIDEBAR_WIDTH, true, cx)
+                            view.render_sidebar(
+                                NARROW_SETTINGS_SIDEBAR_WIDTH,
+                                true,
+                                material_enabled,
+                                cx,
+                            )
                         })
                     })
                     .unwrap_or_else(|| self.sidebar.clone().into_any_element())

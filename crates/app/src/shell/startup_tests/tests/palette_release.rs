@@ -43,7 +43,7 @@ async fn palette_selection_release_does_not_consume_a_later_correction_enter(
             shell.destination_restore_finished && shell.hull_conversation.is_some()
         })
         .await;
-    window.simulate_keystrokes("cmd-k");
+    window.simulate_keystrokes(if cfg!(windows) { "ctrl-k" } else { "cmd-k" });
     window.simulate_input("Inbox");
     let enter = gpui::Keystroke::parse("enter").unwrap();
     window.update(|window, cx| {

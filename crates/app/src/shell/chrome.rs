@@ -91,20 +91,16 @@ pub(super) fn render_titlebar(
             sidebar.titlebar_switcher(width, &shell.sidebar_switcher_focus, window, cx)
         })
     });
-    div()
-        .h(px(TITLEBAR_HEIGHT))
-        .w_full()
+    let content = div()
+        .h_full()
         .flex()
         .items_center()
-        .flex_shrink_0()
+        .when(cfg!(windows), |row| row.occlude())
         .pl(px(if layout.fullscreen {
             TITLEBAR_FULLSCREEN_LEADING_INSET
         } else {
             TITLEBAR_WINDOWED_LEADING_INSET
         }))
-        .bg(theme.surface)
-        .border_b_1()
-        .border_color(theme.border)
         .child(toggle)
         .when_some(switcher, |row, switcher| {
             row.child(
@@ -127,7 +123,26 @@ pub(super) fn render_titlebar(
                 .filter(|view| !view.read(cx).file_preview.read(cx).is_open())
                 .map(gpui::Entity::entity_id),
             |row, seat| row.child(project_files_button(shell, seat, window, cx)),
-        )
+        );
+    #[cfg(windows)]
+    if !layout.fullscreen {
+        return gpui_component::TitleBar::new()
+            .h(px(TITLEBAR_HEIGHT))
+            .w_full()
+            .pl(px(0.))
+            .bg(theme.surface)
+            .border_color(theme.border)
+            .child(content)
+            .into_any_element();
+    }
+    div()
+        .h(px(TITLEBAR_HEIGHT))
+        .w_full()
+        .flex_shrink_0()
+        .bg(theme.surface)
+        .border_b_1()
+        .border_color(theme.border)
+        .child(content)
         .into_any_element()
 }
 

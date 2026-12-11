@@ -106,11 +106,44 @@ const STEP: Duration = Duration::from_millis(120);
 const BEFORE_SHOT: Duration = Duration::from_millis(400);
 const FRAME_INTERVAL: Duration = Duration::from_millis(16);
 
+#[cfg(windows)]
+fn apply_windows_capture_dpi(window: &gpui::Window, dpi: u16) -> Result<(), String> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows_sys::Win32::{
+        Foundation::{HWND, RECT},
+        UI::WindowsAndMessaging::{GetWindowRect, SendMessageW, WM_DPICHANGED},
+    };
+
+    let handle = HasWindowHandle::window_handle(window).map_err(|error| error.to_string())?;
+    let RawWindowHandle::Win32(handle) = handle.as_raw() else {
+        return Err("Windows DPI capture expected a Win32 window".into());
+    };
+    let hwnd = handle.hwnd.get() as HWND;
+    let mut rect = RECT::default();
+    // This is the capture's own hidden HWND. Deliver synchronously so the suggested RECT
+    // remains valid throughout the native handler. The fixture then sets its logical size.
+    unsafe {
+        if GetWindowRect(hwnd, &mut rect) == 0 {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        let axes = usize::from(dpi);
+        SendMessageW(
+            hwnd,
+            WM_DPICHANGED,
+            axes | (axes << 16),
+            &rect as *const RECT as isize,
+        );
+    }
+    Ok(())
+}
+
 pub struct OffscreenCapture {
     steps: Vec<Step>,
     out: PathBuf,
     pub size: Size<Pixels>,
     pub scenario: CaptureScenario,
+    #[cfg(windows)]
+    windows_dpi: Option<u16>,
 }
 
 #[derive(Clone, Copy)]
@@ -189,6 +222,17 @@ impl OffscreenCapture {
                 .as_deref()
                 .unwrap_or("1280x800"),
         )?;
+        #[cfg(windows)]
+        let windows_dpi = match std::env::var("HULL_OFFSCREEN_WINDOWS_DPI") {
+            Err(std::env::VarError::NotPresent) => None,
+            value => Some(
+                value
+                    .ok()
+                    .and_then(|value| value.parse::<u16>().ok())
+                    .filter(|dpi| (96..=288).contains(dpi))
+                    .ok_or("HULL_OFFSCREEN_WINDOWS_DPI must be between 96 and 288")?,
+            ),
+        };
         let text = std::fs::read_to_string(&scenario).map_err(|error| {
             format!(
                 "cannot read scenario {}: {error}",
@@ -265,6 +309,8 @@ impl OffscreenCapture {
             out,
             size,
             scenario,
+            #[cfg(windows)]
+            windows_dpi,
         }))
     }
 
@@ -281,10 +327,41 @@ impl OffscreenCapture {
     }
 
     async fn play(&self, window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<(), String> {
+        // Windows substitutes a display-sized default when the requested launch bounds do not fit
+        // the work area. A hidden fixture can use the intended logical client size after creation.
+        #[cfg(windows)]
+        {
+            if let Some(dpi) = self.windows_dpi {
+                cx.update_window(window, |_, window, _| {
+                    apply_windows_capture_dpi(window, dpi)
+                })
+                .map_err(|error| error.to_string())??;
+            }
+            cx.update_window(window, |_, window, _| window.resize(self.size))
+                .map_err(|error| error.to_string())?;
+        }
         cx.background_executor().timer(SETTLE).await;
+        #[cfg(windows)]
+        if let Some(dpi) = self.windows_dpi {
+            let scale = cx
+                .update_window(window, |_, window, _| window.scale_factor())
+                .map_err(|error| error.to_string())?;
+            if scale != f32::from(dpi) / 96.0 {
+                return Err(format!(
+                    "requested Windows DPI {dpi}, renderer reported scale {scale}"
+                ));
+            }
+        }
         // The hidden window starts from the owner's real cursor position, which would leave a
         // hover state wherever it happens to sit. Park the pointer outside the window instead.
         cx.update_window(window, |_, window, cx| {
+            #[cfg(windows)]
+            eprintln!(
+                "offscreen capture: requested {:?}, viewport {:?}, scale {}",
+                self.size,
+                window.viewport_size(),
+                window.scale_factor(),
+            );
             next_frame(window, cx);
             window.dispatch_event(
                 PlatformInput::MouseMove(MouseMoveEvent {
@@ -698,7 +775,8 @@ fn parse_token(token: &str) -> Result<Step, String> {
         return Ok(Step::Sleep(Duration::from_millis(ms)));
     }
     let (modifiers, key) = if let Some(key) = token.strip_prefix("cmd+") {
-        ("cmd-", key)
+        // Existing scenarios use cmd+ for the native primary shortcut modifier.
+        ("secondary-", key)
     } else {
         ("", token)
     };

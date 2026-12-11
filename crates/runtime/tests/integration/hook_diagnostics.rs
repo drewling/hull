@@ -4,11 +4,7 @@ use hull_runtime::{
     ProviderRegistration, Runtime, SeatMessageExecution, ShutdownMode, ToolRegistration,
     testing::{ScriptedProvider, text_turn, tool_turn},
 };
-use std::{
-    path::{Path, PathBuf},
-    sync::Arc,
-    time::Duration,
-};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 use tokio::sync::Notify;
 
 struct Fixture {
@@ -62,13 +58,7 @@ async fn fixture() -> Fixture {
     );
     let route = RouteId::from("scripted");
     let provider_id = ProviderId::from("scripted");
-    let environment = hull_runtime::capture_login_shell_environment(
-        Path::new("/bin/sh"),
-        vec![("HOME".into(), home.as_os_str().to_owned())],
-        tokio_util::sync::CancellationToken::new(),
-    )
-    .await
-    .unwrap();
+    let environment = crate::fixture_shell_environment(&home).await;
     let project = ProjectId::new();
     let seat = SeatId::new();
     let runtime = Runtime::open_with_tools(

@@ -8,6 +8,7 @@ use gpui::prelude::*;
 const MAX_RESEARCH_RESULTS: usize = 20;
 const MAX_SEARCH_ATTEMPTS: usize = 8;
 const MAX_RESEARCH_TEXT_CHARS: usize = 480;
+const MAX_FETCH_PREVIEW_LINES: usize = 12;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::transcript) struct ResearchTranscript {
@@ -300,11 +301,7 @@ fn research_fetch_result_from_object(
     }) && object
         .get("truncated")
         .and_then(serde_json::Value::as_bool)
-        .is_some()
-        && object
-            .get("redirects")
-            .and_then(serde_json::Value::as_array)
-            .is_some();
+        .is_some();
     if !is_fetch_result {
         return None;
     }
@@ -324,23 +321,33 @@ fn research_fetch_result_from_object(
             details: vec!["The fetched page result is unavailable.".to_owned()],
         });
     }
-    let preview = bounded_text(&redact_embedded_urls(markdown), MAX_FETCH_PREVIEW_CHARS);
+    let safe_markdown = redact_embedded_urls(markdown);
+    let mut lines = safe_markdown.lines();
+    let leading_lines = lines
+        .by_ref()
+        .take(MAX_FETCH_PREVIEW_LINES)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let preview = bounded_text(&leading_lines, MAX_FETCH_PREVIEW_CHARS);
+    let preview_shortened = lines.next().is_some() || preview != leading_lines;
     let mut details = Vec::new();
     if !content_type.is_empty() {
         details.push(format!("Content type: {content_type}"));
     }
-    details.push(if preview.is_empty() {
-        "The fetched page had no readable text.".to_owned()
-    } else {
-        preview
-    });
     if object
         .get("truncated")
         .and_then(serde_json::Value::as_bool)
         .unwrap_or(false)
     {
         details.push("The fetched page content was truncated.".to_owned());
+    } else if preview_shortened {
+        details.push("The transcript shows a shortened preview.".to_owned());
     }
+    details.push(if preview.is_empty() {
+        "The fetched page had no readable text.".to_owned()
+    } else {
+        preview
+    });
     Some(ResearchTranscript {
         summary: "Web fetch".to_owned(),
         details,

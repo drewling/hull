@@ -5,8 +5,34 @@
 //! transport dispatch. A transport error or cancellation after that point is uncertain and is
 //! never retried here. Calls share one connection and run concurrently.
 
+#[cfg(any(unix, windows))]
 mod oauth;
 mod sse;
+
+#[cfg(not(any(unix, windows)))]
+mod oauth {
+    use super::McpError;
+    use rmcp::transport::auth::AuthorizationManager;
+    use std::{io, path::Path};
+    const CREDENTIAL_STORAGE_UNAVAILABLE: &str =
+        "private MCP credential storage is unavailable on this platform";
+    pub(crate) async fn stored_manager(
+        _endpoint: &str,
+        auth_directory: &Path,
+    ) -> Result<Option<AuthorizationManager>, McpError> {
+        match tokio::fs::symlink_metadata(auth_directory).await {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            _ => Err(McpError::Connection(CREDENTIAL_STORAGE_UNAVAILABLE.into())),
+        }
+    }
+    pub async fn sign_in(
+        _endpoint: &str,
+        _auth_directory: &Path,
+        _open_url: impl FnOnce(&str) -> io::Result<bool> + Send + 'static,
+    ) -> Result<(), McpError> {
+        Err(McpError::SignIn(CREDENTIAL_STORAGE_UNAVAILABLE.into()))
+    }
+}
 
 pub use oauth::sign_in;
 
@@ -152,6 +178,7 @@ pub struct McpSession {
     retiring: std::sync::Mutex<bool>,
     admitted: tokio_util::task::TaskTracker,
     instructions: Option<String>,
+    tool_aliases: &'static [(&'static str, &'static str)],
 }
 
 #[derive(Default)]
@@ -288,6 +315,12 @@ impl McpSession {
             .current_dir(server.working_directory)
             .envs(inherited_environment)
             .envs(server.environment);
+        #[cfg(windows)]
+        {
+            // Stdio is piped. Avoid opening a console that takes focus from Hull.
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            command.creation_flags(CREATE_NO_WINDOW);
+        }
         let transport = TokioChildProcess::new(command).map_err(|source| {
             McpError::caused(
                 McpError::Connection("MCP stdio server failed to start".into()),
@@ -438,6 +471,7 @@ impl McpSession {
             retiring: std::sync::Mutex::new(false),
             admitted: tokio_util::task::TaskTracker::new(),
             instructions,
+            tool_aliases: &[],
         })
     }
 
@@ -445,6 +479,25 @@ impl McpSession {
     #[must_use]
     pub fn instructions(&self) -> Option<&str> {
         self.instructions.as_deref()
+    }
+
+    /// Maps remote tool names to public names for a freshly connected integration.
+    /// Configure before discovery so schema validation and dispatch use the same catalog.
+    #[must_use]
+    pub fn with_tool_aliases(
+        mut self,
+        aliases: &'static [(&'static str, &'static str)],
+        instructions: &str,
+    ) -> Self {
+        self.tool_aliases = aliases;
+        if !instructions.is_empty() {
+            let guidance = self.instructions.get_or_insert_with(String::new);
+            if !guidance.is_empty() {
+                guidance.push_str("\n\n");
+            }
+            guidance.push_str(instructions);
+        }
+        self
     }
 
     #[must_use]
@@ -488,8 +541,12 @@ impl McpSession {
                         source,
                     )
                 })?;
+                let public_name = self
+                    .tool_aliases
+                    .iter()
+                    .find_map(|&(remote, public)| (tool.name.as_ref() == remote).then_some(public));
                 Ok(ToolSchema {
-                    name: tool.name.into_owned(),
+                    name: public_name.map_or_else(|| tool.name.into_owned(), str::to_owned),
                     version: 1,
                     schema_hash: ContentHash::sha256(&bytes),
                     schema,
@@ -583,8 +640,13 @@ impl McpSession {
             return Err(error);
         }
         let _dispatch_guard = on_dispatch();
-        let request =
-            CallToolRequestParams::new(call.call.name().to_owned()).with_arguments(arguments);
+        let public_name = call.call.name();
+        let remote_name = self
+            .tool_aliases
+            .iter()
+            .find_map(|&(remote, public)| (public_name == public).then_some(remote))
+            .unwrap_or(public_name);
+        let request = CallToolRequestParams::new(remote_name.to_owned()).with_arguments(arguments);
         let response = tokio::select! {
             biased;
             () = cancellation.cancelled() => return Err(McpError::CallFailed("cancelled after dispatch".into())),
@@ -617,13 +679,14 @@ impl McpSession {
                 );
             }
         }
-        // Structured results can hold handles (such as a capture id) the text leaves out; keep
-        // them, minus strings the text already carries.
-        if let Some(serde_json::Value::Object(mut fields)) = response.structured_content.clone() {
-            let text = content.join("\n");
-            fields.retain(|_, value| value.as_str().is_none_or(|value| !text.contains(value)));
-            if !fields.is_empty() {
-                content.push(serde_json::Value::Object(fields).to_string());
+        // Keep structured handles available to code-mode callers even if a prose block
+        // mentions them. Skip the extra block only when the entire JSON already appears.
+        if let Some(serde_json::Value::Object(fields)) = response.structured_content
+            && !fields.is_empty()
+        {
+            let structured = serde_json::Value::Object(fields).to_string();
+            if !content.contains(&structured) {
+                content.push(structured);
             }
         }
         let outcome = if response.is_error.unwrap_or(false) {

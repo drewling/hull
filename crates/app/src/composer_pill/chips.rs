@@ -1,28 +1,17 @@
 use super::*;
-use crate::components::{ActionSize, ActionVariant, action_button, inset_focus_control};
+use crate::components::{ActionSize, ActionVariant, action_button, inset_focus_frame};
 use crate::hull_spinner::HULL_SPINNER_INLINE_SIZE;
 use crate::hull_spinner::hull_spinner_inked;
 use crate::theme::{CONTROL_HEIGHT, CONTROL_HEIGHT_SM, CONTROL_RADIUS, META_SIZE, spacing};
 use crate::voice_controls::{VoiceControlHandlers, render_voice_controls};
 use gpui::{AnyElement, ClickEvent};
-use gpui_component::{Disableable, Icon, IconName, Sizable, progress::ProgressCircle};
+use gpui_component::{
+    Disableable, FocusableExt as _, Icon, IconName, Sizable, progress::ProgressCircle,
+};
 
 impl Composer {
     pub(super) fn emit(cx: &Context<Self>, event: ComposerEvent) -> Listener {
         Rc::new(cx.listener(move |_, _: &ClickEvent, _, cx| cx.emit(event.clone())))
-    }
-
-    pub(super) fn focusable_control(child: impl IntoElement, handler: &Listener) -> gpui::Div {
-        let handler = handler.clone();
-        div()
-            .on_key_down(move |event, window, cx| {
-                if !event.is_held && matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                    handler(&ClickEvent::default(), window, cx);
-                    window.prevent_default();
-                    cx.stop_propagation();
-                }
-            })
-            .child(child)
     }
 
     fn action_controls(
@@ -53,13 +42,14 @@ impl Composer {
             let selected = self.status.routine_selected;
             let available = self.config.show_schedule;
             let label = if available { "Schedule" } else { "Run now" };
-            let handler = Self::emit(cx, ComposerEvent::RoutineIntent(available && !selected));
-            let click_handler = handler.clone();
+            let click_handler =
+                Self::emit(cx, ComposerEvent::RoutineIntent(available && !selected));
+            let focus = &self.focus.routine;
             let button =
                 action_button(id("schedule"), ActionVariant::Selector, ActionSize::Default)
                     .accessibility_label(label)
                     .child(div().text_size(px(META_SIZE)).child(label))
-                    .toggled(available && selected)
+                    .when(available, |button| button.toggled(selected))
                     .icon(if available && selected {
                         Icon::new(IconName::Check)
                     } else {
@@ -73,19 +63,12 @@ impl Composer {
                     } else {
                         "Run now"
                     })
-                    .tab_stop(false)
+                    .track_focus(focus)
+                    .tab_stop(true)
+                    .focus_ring(false)
                     .on_click(move |event, window, cx| click_handler(event, window, cx))
                     .w(px(96.));
-            let control = Self::focusable_control(
-                inset_focus_control(
-                    button,
-                    &self.focus.routine,
-                    window,
-                    cx,
-                    (CONTROL_HEIGHT / 2., true),
-                ),
-                &handler,
-            );
+            let control = inset_focus_frame(button, focus, window, cx, (CONTROL_HEIGHT / 2., true));
             actions = actions.child(control);
         }
         actions
@@ -106,49 +89,45 @@ impl Composer {
         let state = self.status.context_usage?;
         let presentation = super::status::context_usage_presentation(state);
         // A ring with no computable percentage (unknown or partial usage) reads as a broken control.
-        presentation.percent?;
+        let percent = presentation.percent?;
         let theme = cx.hull_theme();
-        let color = match presentation.percent {
-            Some(percent) if percent >= 95 => theme.status_error,
-            Some(percent) if percent >= 80 => theme.status_waiting,
+        let color = match percent {
+            95.. => theme.status_error,
+            80.. => theme.status_waiting,
             _ => theme.text_muted,
         };
         let id = format!("{}.context-usage", self.config.id_prefix);
-        let percent = presentation
-            .percent
-            .map_or_else(|| "–".to_owned(), |value| format!("{value}%"));
-        let accessibility_label = presentation.tooltip.clone();
-        let listener: Listener = Rc::new(|_, _, _| {});
-        let click_handler = listener.clone();
-        let button = crate::components::variant_button(id.clone(), ActionVariant::Quiet)
-            .accessibility_id(id.clone())
-            .accessibility_label(accessibility_label)
-            .tooltip(presentation.tooltip)
-            .small()
-            .rounded(px(CONTROL_RADIUS))
-            .tab_stop(false)
-            .on_click(move |event, window, cx| click_handler(event, window, cx))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(spacing::ICON_GAP))
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
-                    .child(
-                        ProgressCircle::new(format!("{id}.ring"))
-                            .value(f32::from(presentation.percent.unwrap_or_default()))
-                            .color(color),
-                    )
-                    .child(percent),
-            )
-            .into_any_element();
+        let display =
+            crate::components::variant_button(format!("{id}.display"), ActionVariant::Quiet)
+                .role(None::<gpui::Role>)
+                .tooltip(presentation.tooltip.clone())
+                .small()
+                .rounded(px(CONTROL_RADIUS))
+                .tab_stop(false)
+                .focus_ring(false)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(spacing::ICON_GAP))
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child(
+                            ProgressCircle::new(format!("{id}.ring"))
+                                .value(f32::from(percent))
+                                .color(color),
+                        )
+                        .child(format!("{percent}%")),
+                );
         Some(
-            Self::focusable_control(
-                crate::theme::focus_ring(button, &self.focus.context_usage, window, cx),
-                &listener,
-            )
-            .into_any_element(),
+            crate::theme::focus_ring(display, &self.focus.context_usage, window, cx)
+                .id(id)
+                .role(gpui::Role::Meter)
+                .aria_label(presentation.tooltip)
+                .aria_numeric_value(f64::from(percent))
+                .aria_min_numeric_value(0.)
+                .aria_max_numeric_value(100.)
+                .into_any_element(),
         )
     }
 
@@ -171,7 +150,7 @@ impl Composer {
             selectors = selectors.child(self.model_chip(window, cx));
         }
         if let Some((route, effort)) = &self.status.effort {
-            selectors = selectors.child(self.effort_chip(route, effort.clone(), cx));
+            selectors = selectors.child(self.effort_chip(route, effort.clone(), window, cx));
         }
         let actions = self.action_controls(presentation, dictate_shortcut, window, cx);
 
@@ -192,8 +171,8 @@ impl Composer {
         let disabled =
             self.status.host_unavailable || self.status.attachment_busy || self.status.sending;
         let icon = Icon::new(IconName::Plus);
-        let listener = Self::emit(cx, ComposerEvent::AttachFile);
-        let click_handler = listener.clone();
+        let focus = &self.focus.attach_file;
+        let click_handler = Self::emit(cx, ComposerEvent::AttachFile);
         let button = crate::components::action_button(
             id.clone(),
             crate::components::ActionVariant::Selector,
@@ -207,21 +186,23 @@ impl Composer {
         .tooltip("Files up to 5 MiB.")
         .icon(icon)
         .disabled(disabled)
-        .tab_stop(false)
-        .on_click(move |event, window, cx| click_handler(event, window, cx))
-        .into_any_element();
-        let ring = crate::theme::round_focus_ring(
+        .track_focus(focus)
+        .tab_stop(!disabled)
+        .focus_ring(false)
+        .when(!disabled, |button| {
+            button.on_click(move |event, window, cx| click_handler(event, window, cx))
+        });
+        let ring = crate::theme::round_focus_frame(
             button,
-            &self.focus.attach_file,
+            focus,
             window,
             cx,
             (CONTROL_HEIGHT_SM, CONTROL_HEIGHT_SM),
         );
-        let control = Self::focusable_control(ring, &listener);
         let selector = format!("{}.attach-file", self.config.id_prefix);
         div()
             .debug_selector(move || selector.clone())
-            .child(control)
+            .child(ring)
             .into_any_element()
     }
 
@@ -248,7 +229,7 @@ impl Composer {
                 .clone()
                 .unwrap_or_else(|| presentation.send_accessibility_label.clone())
         };
-        let handler = Self::emit(
+        let click_handler = Self::emit(
             cx,
             if status.stop_active {
                 ComposerEvent::Stop
@@ -256,7 +237,7 @@ impl Composer {
                 ComposerEvent::Send
             },
         );
-        let click_handler = handler.clone();
+        let focus = &self.focus.send;
         let send_button = crate::components::action_button(
             id.clone(),
             if stop_action {
@@ -283,21 +264,23 @@ impl Composer {
             button.bg(theme.text).text_color(theme.on_accent)
         })
         .disabled(presentation.send_disabled)
-        .tab_stop(false)
-        .on_click(move |event, window, cx| click_handler(event, window, cx))
-        .into_any_element();
+        .track_focus(focus)
+        .tab_stop(!presentation.send_disabled)
+        .focus_ring(false)
+        .when(!presentation.send_disabled, |button| {
+            button.on_click(move |event, window, cx| click_handler(event, window, cx))
+        });
         let send_button = if presentation.send_disabled {
-            send_button
+            send_button.into_any_element()
         } else {
-            let focus = &self.focus.send;
-            let ring = crate::theme::round_focus_ring(
+            crate::theme::round_focus_frame(
                 send_button,
                 focus,
                 window,
                 cx,
                 (CONTROL_HEIGHT, CONTROL_HEIGHT),
-            );
-            Self::focusable_control(ring, &handler).into_any_element()
+            )
+            .into_any_element()
         };
         let selector = format!("{}.send", config.id_prefix);
         div()

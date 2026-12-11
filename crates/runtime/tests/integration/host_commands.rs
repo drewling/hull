@@ -179,6 +179,7 @@ async fn host_model_can_load_user_skill_without_project_authority() {
     let ToolOutcome::Success { content } = result else {
         panic!("host skill should load")
     };
+    let skill = skill.canonicalize().unwrap();
     assert!(content.iter().any(|item| matches!(item, ContentBlock::Text { text } if text.contains("User instructions") && text.contains(skill.to_str().unwrap()))));
     assert!(transcript.blocks.iter().flat_map(|block| block.message.content()).any(|block| matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Error { code, .. } if code == "invalid_tool_arguments"))));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();

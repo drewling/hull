@@ -27,6 +27,13 @@ impl Runtime {
             .map_or(true, |active| !active.is_empty())
     }
 
+    /// Returns the route chosen at the start of the active run, before any fallback.
+    #[must_use]
+    pub fn active_run_initial_route(&self, run: RunId) -> Option<hull_providers::RouteId> {
+        let active = self.inner.active.lock().ok()?;
+        active.get(&run)?.initial_route.get().cloned()
+    }
+
     /// Returns the in-progress response for an active run, if one has started.
     #[must_use]
     pub fn live_response(&self, run: RunId) -> Option<ProvisionalOutput> {

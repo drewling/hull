@@ -1,4 +1,4 @@
-//! Stop team: cancels every run in the open project and drops the messages waiting for its seats.
+//! Stop team cancels a project's runs and drops messages waiting for its seats.
 
 use super::{AppShell, Context, Window};
 pub(crate) use crate::sidebar::StopTeamState;
@@ -15,11 +15,7 @@ impl AppShell {
         let Some(project) = self.runtime_data.as_ref().map(|data| data.project()) else {
             return StopTeamState::Hidden;
         };
-        if self
-            .stop_team_task
-            .as_ref()
-            .is_some_and(|(stopping, _)| *stopping == project)
-        {
+        if self.stop_team_tasks.contains_key(&project) {
             return StopTeamState::Stopping(project);
         }
         let running = self.snapshot.seats.iter().any(|seat| {
@@ -37,6 +33,18 @@ impl AppShell {
         let StopTeamState::Ready(project) = self.stop_team_state() else {
             return;
         };
+        self.stop_project_team(project, window, cx);
+    }
+
+    pub(super) fn stop_project_team(
+        &mut self,
+        project: hull_core::ProjectId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.stop_team_tasks.contains_key(&project) {
+            return;
+        }
         let Some(data) = self.host_runtime_data() else {
             return;
         };
@@ -45,7 +53,7 @@ impl AppShell {
             let result = data.stop_project(project).await;
             // The window can close while the team stops.
             this.update_in(cx, |shell, window, cx| {
-                shell.stop_team_task = None;
+                shell.stop_team_tasks.remove(&project);
                 if let Err(error) = result {
                     tracing::warn!(%project, %error, "failed to stop team");
                     window.push_toast(
@@ -61,7 +69,7 @@ impl AppShell {
             })
             .ok();
         });
-        self.stop_team_task = Some((project, task));
+        self.stop_team_tasks.insert(project, task);
         self.sync_sidebar(cx);
         cx.notify();
     }

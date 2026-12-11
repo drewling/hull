@@ -223,6 +223,7 @@ pub(crate) struct DecisionsView {
     detail_read_error: Option<Rc<str>>,
     detail_read_dismissed: bool,
     direct_decision_target: Option<(Option<ProjectId>, DecisionId)>,
+    direct_decision_align_tab: bool,
     direct_decision_projects: Vec<ProjectId>,
     direct_decision_task: Option<Task<()>>,
     direct_decision_loading: Option<DecisionId>,
@@ -493,6 +494,7 @@ impl DecisionsView {
             detail_read_error: None,
             detail_read_dismissed: false,
             direct_decision_target: None,
+            direct_decision_align_tab: false,
             direct_decision_projects: Vec::new(),
             direct_decision_task: None,
             direct_decision_loading: None,
@@ -713,6 +715,7 @@ impl DecisionsView {
             }
         } else if self.state.begin_direct_detail(id) {
             self.direct_decision_target = Some((project, id));
+            self.direct_decision_align_tab = !self.inline;
             self.direct_decision_projects.clear();
             self.cancel_answer_recording(cx);
             self.close_file_preview(window, cx);

@@ -11,15 +11,19 @@ use hull_store::{
     Store, StoreError,
 };
 use serde::{Deserialize, Serialize};
+use std::io::Read;
+use std::path::PathBuf;
+#[cfg(unix)]
 use std::{
     fs::{self, File},
-    io::{Cursor, Read},
+    io::Cursor,
     os::{
         fd::{AsRawFd, FromRawFd},
         unix::fs::MetadataExt,
     },
-    path::PathBuf,
 };
+#[cfg(windows)]
+mod windows_write;
 use thiserror::Error;
 
 pub(crate) const TEAM_DEFINITION_FILE_PATH: &str = ".hull/team.toml";
@@ -274,27 +278,37 @@ pub(crate) fn read_project_team_file(bound: &BoundProjectRoot) -> ProjectTeamFil
         Ok(path) => path,
         Err(_) => return unavailable_read("team-definition path is invalid"),
     };
-    let (parent, leaf) = match bound.open_parent(&relative, false) {
-        Ok(target) => target,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return missing_read(),
-        Err(_) => return unavailable_read("file path cannot be opened safely"),
-    };
-    // SAFETY: parent is an open directory and leaf is NUL-terminated.
-    let descriptor = unsafe {
-        libc::openat(
-            parent.as_raw_fd(),
-            leaf.as_ptr(),
-            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
-        )
-    };
-    if descriptor < 0 {
-        return match std::io::Error::last_os_error().kind() {
-            std::io::ErrorKind::NotFound => missing_read(),
-            _ => unavailable_read("file cannot be opened safely"),
+    #[cfg(unix)]
+    let mut file = {
+        let (parent, leaf) = match bound.open_parent(&relative, false) {
+            Ok(target) => target,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return missing_read(),
+            Err(_) => return unavailable_read("file path cannot be opened safely"),
         };
-    }
-    // SAFETY: openat returned a fresh descriptor now owned by this File.
-    let mut file = unsafe { File::from_raw_fd(descriptor) };
+        // SAFETY: parent is an open directory and leaf is NUL-terminated.
+        let descriptor = unsafe {
+            libc::openat(
+                parent.as_raw_fd(),
+                leaf.as_ptr(),
+                libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
+            )
+        };
+        if descriptor < 0 {
+            return match std::io::Error::last_os_error().kind() {
+                std::io::ErrorKind::NotFound => missing_read(),
+                _ => unavailable_read("file cannot be opened safely"),
+            };
+        }
+        // SAFETY: openat returned a fresh descriptor now owned by this File.
+        unsafe { File::from_raw_fd(descriptor) }
+    };
+    #[cfg(windows)]
+    let mut file =
+        match crate::project_root::windows::open_relative_file(bound.directory(), &relative) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return missing_read(),
+            Err(_) => return unavailable_read("file cannot be opened safely"),
+        };
     let metadata = match file.metadata() {
         Ok(metadata) if metadata.is_file() => metadata,
         _ => return unavailable_read("path is not a regular file"),
@@ -339,6 +353,7 @@ fn parse_team_definition_file(bytes: &[u8], hash: ContentHash) -> ProjectTeamFil
     }
 }
 
+#[cfg(unix)]
 pub(crate) fn write_project_team_file(
     bound: &BoundProjectRoot,
     definition: &ProjectTeamDefinition,
@@ -392,6 +407,23 @@ pub(crate) fn write_project_team_file(
     Ok(content_hash)
 }
 
+#[cfg(windows)]
+pub(crate) fn write_project_team_file(
+    bound: &BoundProjectRoot,
+    definition: &ProjectTeamDefinition,
+    expected_hash: Option<&ContentHash>,
+) -> Result<ContentHash, ProjectTeamFileWriteError> {
+    windows_write::write(bound, definition, expected_hash)
+}
+
+#[cfg(not(any(unix, windows)))]
+pub(crate) fn write_project_team_file(
+    _bound: &BoundProjectRoot,
+    _definition: &ProjectTeamDefinition,
+    _expected_hash: Option<&ContentHash>,
+) -> Result<ContentHash, ProjectTeamFileWriteError> {
+    Err(ProjectTeamFileWriteError::Io)
+}
 fn missing_read() -> ProjectTeamFileRead {
     ProjectTeamFileRead {
         status: ProjectTeamFileStatus::Missing,
@@ -432,6 +464,9 @@ fn map_atomic_write_error(
         }
         project_file_write::ProjectFileWriteError::Conflict => ProjectTeamFileWriteError::Conflict,
         project_file_write::ProjectFileWriteError::Io => ProjectTeamFileWriteError::Io,
+        project_file_write::ProjectFileWriteError::UnsupportedPlatform => {
+            ProjectTeamFileWriteError::Io
+        }
     }
 }
 
@@ -441,5 +476,5 @@ fn hex(bytes: &[u8]) -> String {
 
 mod runtime_sync;
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests;

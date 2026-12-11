@@ -10,6 +10,8 @@ One landing page (`index.html`), the user guide, two comparison pages in `compar
 
 The user guide is a [Fumadocs](https://fumadocs.dev) static export of `guide/` (pages are MDX in `guide/content/`, one per topic). The Pages workflow builds it into `website/docs/` (not checked in), served at `/hull/docs/`. To preview it with search, run `npm ci && npm run build` in `guide/`, copy `guide/out` to `<dir>/hull/docs` and serve `<dir>`; `npm run dev` in `guide/` serves it at http://localhost:3000/hull/docs.
 
+`downloads.json` is generated during Pages deployment. `scripts/build-download-links` reads published GitHub releases and selects the newest Windows x64 ZIP only when the same release has its checksum, signed manifest and signature. Until then, the secondary hero and closing buttons continue to link to GitHub. To preview the Windows state locally, pass saved release API JSON with `--releases-json` and serve the generated `downloads.json` alongside `index.html`.
+
 Preview: `python3 -m http.server 4321 -d website`, then open http://127.0.0.1:4321.
 
 Merges to main that touch `website/` deploy it to GitHub Pages (`.github/workflows/pages.yml`).

@@ -14,4 +14,5 @@ __pycache__/
 # Scratch project state written by CLI runs
 .hull/
 website/changelog.html
+website/downloads.json
 website/docs/

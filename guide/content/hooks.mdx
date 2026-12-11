@@ -9,6 +9,8 @@ Events: `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PreCom
 
 A command's timeout defaults to 60 seconds and can be set from 1 second to 24 hours. Unsupported entries produce a diagnostic.
 
+Use Windows PowerShell syntax for command hooks on Windows and `/bin/sh` syntax on macOS. Hull passes the hook event as UTF-8 JSON on standard input.
+
 ```json
 { "hooks": { "PreToolUse": [ { "matcher": "project.write_file",
   "hooks": [ { "type": "command", "command": "echo ran", "timeout": 30 } ] } ] } }

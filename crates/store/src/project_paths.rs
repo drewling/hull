@@ -1,5 +1,8 @@
-use crate::{ProjectRelativePath, StoreError};
+#[cfg(unix)]
+use crate::ProjectRelativePath;
+use crate::StoreError;
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
@@ -36,12 +39,14 @@ pub(super) fn canonical_project_root(path: &Path) -> Result<PathBuf, StoreError>
     Ok(root)
 }
 
+#[cfg(unix)]
 pub(super) struct CheckedProjectFilePath {
     pub(super) path: PathBuf,
     pub(super) parent_device: u64,
     pub(super) parent_inode: u64,
 }
 
+#[cfg(unix)]
 pub(super) fn checked_target_path(
     root: &Path,
     relative: &ProjectRelativePath,

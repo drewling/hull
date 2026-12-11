@@ -16,10 +16,13 @@ impl TranscriptView {
         if self.active != active {
             self.active = active;
             if !active {
+                self.pending_notice_task = None;
+                self.pending_notice = None;
                 if let Some(presenter) = &self.skill_install_presenter {
                     presenter.set_available(false);
                 }
             } else {
+                self.refresh_pending_notice(cx);
                 let window = self.window;
                 let weak = cx.weak_entity();
                 cx.defer(move |cx| {

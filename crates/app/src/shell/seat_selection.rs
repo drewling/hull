@@ -55,6 +55,7 @@ impl AppShell {
             }
             return;
         };
+        self.ui.roster.sidebar_overlay = false;
         self.selected_index = Some(index);
         self.started_seat_to_select = None;
         self.rail_index = index;

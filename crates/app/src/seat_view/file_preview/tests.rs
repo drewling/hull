@@ -118,7 +118,9 @@ async fn retained_image_retry_only_reopens_the_displayed_failed_image(
 }
 
 #[gpui::test]
-fn unsupported_file_open_does_not_prompt(cx: &mut gpui::TestAppContext) {
+fn unsupported_file_secondary_action_uses_the_current_file_without_prompting(
+    cx: &mut gpui::TestAppContext,
+) {
     use gpui::InputEvent as _;
 
     cx.executor().allow_parking();
@@ -127,7 +129,7 @@ fn unsupported_file_open_does_not_prompt(cx: &mut gpui::TestAppContext) {
         cx.reset_prompt_builder();
     });
     let root = tempfile::tempdir().unwrap();
-    let path = root.path().canonicalize().unwrap().join("first.zip");
+    let path = root.path().canonicalize().unwrap().join("Café archive.zip");
     let replacement = path.with_file_name("second.zip");
     let executor = tokio::runtime::Runtime::new().unwrap();
     let provider = Arc::new(ScriptedProvider::new(vec![]));
@@ -155,10 +157,17 @@ fn unsupported_file_open_does_not_prompt(cx: &mut gpui::TestAppContext) {
                 cx.notify();
             });
             window.draw(cx).clear(cx);
-            let position = gpui_kit::base::test_support::snapshots(window)
+            let snapshots = gpui_kit::base::test_support::snapshots(window);
+            #[cfg(windows)]
+            {
+                assert!(snapshots.iter().any(|item| item.visible() && item.label() == Some("Show in File Explorer")));
+                assert!(snapshots.iter().all(|item| !item.visible() || item.label() != Some("Open in default app")));
+            }
+            let secondary = if cfg!(unix) { "Open in default app" } else { "Copy path" };
+            let position = snapshots
                 .into_iter()
-                .find(|item| item.visible() && item.label() == Some("Open in default app"))
-                .expect("mounted Open action")
+                .find(|item| item.visible() && item.label() == Some(secondary))
+                .expect("mounted secondary action")
                 .bounds()
                 .center();
             window.dispatch_event(
@@ -191,6 +200,11 @@ fn unsupported_file_open_does_not_prompt(cx: &mut gpui::TestAppContext) {
                 }
                 .to_platform_input(),
                 cx,
+            );
+            #[cfg(not(unix))]
+            assert_eq!(
+                cx.read_from_clipboard().and_then(|item| item.text()),
+                (!stale).then(|| path.to_str().unwrap().to_owned()),
             );
         });
         assert!(!window.has_pending_prompt());

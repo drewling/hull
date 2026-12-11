@@ -213,7 +213,9 @@ async fn failed_native_search_advances_to_the_next_route_and_reports_skips() {
             .with_native_search_error(ProviderError::UnsupportedCapability),
     );
     let native = crate::NativeSearchContext::new(provider, unlisted_model_route()).unwrap();
-    let output = offline_tool(scratch.path())
+    // An ordinary Windows temp directory can fail the credential store's private-root check.
+    // Use a nonexistent data directory to model a profile with no saved credentials.
+    let output = offline_tool(&scratch.path().join("data"))
         .search_routes("query", 8, &CancellationToken::new(), Some(&native))
         .await
         .ok()

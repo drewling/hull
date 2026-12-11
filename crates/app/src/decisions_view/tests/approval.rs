@@ -160,7 +160,7 @@ fn answer_choice_requires_explicit_selection_and_preserves_custom_draft(
         window.draw(cx).clear(cx);
     });
 
-    window.simulate_keystrokes("cmd-enter");
+    window.simulate_keystrokes("secondary-enter");
     let unselected = window.update(|_, cx| {
         let view = view.read(cx);
         (

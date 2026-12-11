@@ -138,6 +138,7 @@ fn write_model(directory: &Path, names: &[&str], content: &[u8]) {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn linked_model_directory_or_required_file_is_not_installed_or_replaced() {
     use std::os::unix::fs::symlink;
@@ -236,18 +237,21 @@ fn unmanaged_files_symlinks_and_plain_files_are_left_alone() {
         b"old"
     );
 
-    let elsewhere = root.path().join("elsewhere");
-    write_model(&elsewhere, &MODEL_FILES[..1], b"external");
-    let link = root.path().join("link");
-    std::os::unix::fs::symlink(&elsewhere, &link).expect("create symlink");
-    assert!(matches!(
-        promote_verified_model(&staging, &link, root.path()),
-        Err(VoiceError::IncompleteInstallation)
-    ));
-    assert_eq!(
-        fs::read(elsewhere.join(MODEL_FILES[0])).expect("external"),
-        b"external"
-    );
+    #[cfg(unix)]
+    {
+        let elsewhere = root.path().join("elsewhere");
+        write_model(&elsewhere, &MODEL_FILES[..1], b"external");
+        let link = root.path().join("link");
+        std::os::unix::fs::symlink(&elsewhere, &link).expect("create symlink");
+        assert!(matches!(
+            promote_verified_model(&staging, &link, root.path()),
+            Err(VoiceError::IncompleteInstallation)
+        ));
+        assert_eq!(
+            fs::read(elsewhere.join(MODEL_FILES[0])).expect("external"),
+            b"external"
+        );
+    }
 
     let file = root.path().join("file");
     fs::write(&file, b"not a directory").expect("write plain file");
@@ -257,6 +261,7 @@ fn unmanaged_files_symlinks_and_plain_files_are_left_alone() {
     ));
 }
 
+#[cfg(unix)]
 #[test]
 fn an_unreadable_model_directory_is_an_error_and_loses_nothing() {
     use std::os::unix::fs::PermissionsExt;
@@ -285,6 +290,7 @@ fn an_unreadable_model_directory_is_an_error_and_loses_nothing() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn a_directory_that_turns_unreadable_after_the_move_is_put_back_untouched() {
     use std::os::unix::fs::PermissionsExt;
@@ -307,6 +313,7 @@ fn a_directory_that_turns_unreadable_after_the_move_is_put_back_untouched() {
     assert!(staging.exists());
 }
 
+#[cfg(unix)]
 #[test]
 fn a_link_swapped_in_after_the_checks_is_never_followed_or_replaced() {
     let root = tempfile::tempdir().expect("temporary directory");

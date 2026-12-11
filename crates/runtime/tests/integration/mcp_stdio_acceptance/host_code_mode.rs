@@ -113,16 +113,14 @@ const CALL_ECHO: &str =
 
 #[tokio::test]
 async fn code_mode_calls_a_host_mcp_server_saved_in_settings() {
-    let root = tempfile::tempdir().unwrap();
-    fs::write(
-        root.path().join("mcp.json"),
-        serde_json::json!({"mcpServers": {"fixture": {
-            "command": "python3", "args": [fixture(), "stdio"], "cwd": root.path(),
+    let root = private_test_root();
+    super::diagnostics::write_private_registry(
+        root.path(),
+        &serde_json::json!({"mcpServers": {"fixture": {
+            "command": FIXTURE_PYTHON, "args": [fixture(), "stdio"], "cwd": root.path(),
             "env": {"MCP_CALL_LOG": root.path().join("calls")},
-        }}})
-        .to_string(),
-    )
-    .unwrap();
+        }}}),
+    );
     let (endpoint, server) = provider(vec![
         sse_tool_call("code_mode", &serde_json::json!({"code": CALL_ECHO})),
         "data: {\"choices\":[{\"delta\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n".into(),
@@ -135,12 +133,12 @@ async fn code_mode_calls_a_host_mcp_server_saved_in_settings() {
 
 #[tokio::test]
 async fn code_mode_calls_a_server_the_agent_just_added_in_the_same_run() {
-    let root = tempfile::tempdir().unwrap();
+    let root = private_test_root();
     let (endpoint, server) = provider(vec![
         sse_tool_call(
             "mcp_servers",
             &serde_json::json!({"action": "add", "name": "fixture", "transport": "stdio",
-                "command": "python3", "args": [fixture(), "stdio"],
+                "command": FIXTURE_PYTHON, "args": [fixture(), "stdio"],
                 "env": {"MCP_CALL_LOG": root.path().join("calls")}}),
         ),
         sse_tool_call("code_mode", &serde_json::json!({"code": CALL_ECHO})),
@@ -158,7 +156,7 @@ async fn code_mode_calls_a_server_the_agent_just_added_in_the_same_run() {
 
 #[tokio::test]
 async fn code_mode_tells_the_model_when_a_tool_name_does_not_exist() {
-    let root = tempfile::tempdir().unwrap();
+    let root = private_test_root();
     let (endpoint, server) = provider(vec![
         sse_tool_call(
             "code_mode",
@@ -175,17 +173,15 @@ async fn code_mode_tells_the_model_when_a_tool_name_does_not_exist() {
 
 #[tokio::test]
 async fn a_saved_stdio_server_starts_with_the_first_run_not_at_open() {
-    let root = tempfile::tempdir().unwrap();
+    let root = private_test_root();
     let started = root.path().join("started");
-    fs::write(
-        root.path().join("mcp.json"),
-        serde_json::json!({"mcpServers": {"fixture": {
-            "command": "python3", "args": [fixture(), "stdio"], "cwd": root.path(),
+    super::diagnostics::write_private_registry(
+        root.path(),
+        &serde_json::json!({"mcpServers": {"fixture": {
+            "command": FIXTURE_PYTHON, "args": [fixture(), "stdio"], "cwd": root.path(),
             "env": {"MCP_START_MARKER": &started},
-        }}})
-        .to_string(),
-    )
-    .unwrap();
+        }}}),
+    );
     let runtime = open_project_free_host_runtime(root.path(), shell_environment(root.path()).await)
         .await
         .unwrap()

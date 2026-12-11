@@ -12,6 +12,22 @@ const TRANSCRIPT_PAGE_LIMIT: usize = 50;
 const TRANSCRIPT_PAGE_MAX_BYTES: usize = 1_048_576;
 
 impl RuntimeHostData {
+    pub(crate) async fn pending_seat_notice(
+        &self,
+        target: SeatViewTarget,
+    ) -> Result<Option<(String, i64)>, ProjectLoadError> {
+        let runtime = self.runtime.clone();
+        self.tracker
+            .wait_and_drain(&self.executor, async move {
+                runtime
+                    .pending_seat_notice(target.project, target.seat)
+                    .await
+            })
+            .await
+            .map_err(ProjectLoadError::from)?
+            .map_err(ProjectLoadError::from)
+    }
+
     /// Load this seat's runs newest first with each task's original user input.
     pub(crate) async fn load_seat_transcript_runs(
         &self,

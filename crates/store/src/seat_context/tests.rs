@@ -19,11 +19,7 @@ fn source_fixture(completed: bool) -> SourceFixture {
     let seat = SeatId::new();
     let task = TaskId::new();
     store
-        .create_project(
-            project,
-            "Manual compaction",
-            std::path::Path::new("/project"),
-        )
+        .create_project(project, "Manual compaction", directory.path())
         .unwrap();
     store
         .create_seat(project, seat, "Worker", "worker")

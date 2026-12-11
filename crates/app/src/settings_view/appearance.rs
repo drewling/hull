@@ -141,6 +141,11 @@ impl SettingsView {
             })
             .ok();
         });
+        let keep_awake_label = if cfg!(windows) {
+            "Keep PC awake while seats work"
+        } else {
+            "Keep Mac awake while seats work"
+        };
         let keep_awake = crate::components::toggle(
             "settings-keep-awake",
             cx.try_global::<crate::voice_preferences::VoicePreferences>()
@@ -148,7 +153,7 @@ impl SettingsView {
             false,
             cx,
         )
-        .accessibility_label("Keep Mac awake while seats work")
+        .accessibility_label(keep_awake_label)
         .on_change({
             let weak = cx.weak_entity();
             move |checked, _, _, cx| {
@@ -157,7 +162,12 @@ impl SettingsView {
                         .global_mut::<crate::voice_preferences::VoicePreferences>()
                         .set_keep_awake(checked)
                         .err()
-                        .map(|error| (None, format!("Could not save Keep Mac awake: {error}")));
+                        .map(|error| {
+                            (
+                                None,
+                                format!("Could not save the keep-awake setting. {error}"),
+                            )
+                        });
                     cx.notify();
                 })
                 .ok();
@@ -234,13 +244,18 @@ impl SettingsView {
                             .child(
                                 div()
                                     .text_size(px(BODY_SIZE))
-                                    .child("Keep Mac awake while seats work"),
+                                    .child(keep_awake_label),
                             )
                             .child(keep_awake),
                     )
                     .child(div().text_size(px(META_SIZE)).text_color(muted).child(
-                        "Prevents idle sleep while a seat is working and the Mac is plugged in. \
-                         The display can still sleep.",
+                        if cfg!(windows) {
+                            "Prevents idle sleep while a seat is working and the PC is on AC power. \
+                             The display can still sleep."
+                        } else {
+                            "Prevents idle sleep while a seat is working and the Mac is plugged in. \
+                             The display can still sleep."
+                        },
                     )),
             );
         settings_section("Appearance", "Choose how Hull looks.", None, content, cx)

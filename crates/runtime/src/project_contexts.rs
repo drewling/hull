@@ -421,9 +421,17 @@ mod tests {
         assert_eq!(roster.project.root, moved_root);
         assert!(contexts.is_open(project));
         let bound = runtime.bound_project_root(project).await.unwrap();
-        let relative = hull_core::ProjectRelativePath::new("notes.txt".to_owned()).unwrap();
-        let (_, name) = bound.open_parent(&relative, false).unwrap();
-        assert_eq!(name.to_str().unwrap(), "notes.txt");
+        #[cfg(unix)]
+        {
+            let relative = hull_core::ProjectRelativePath::new("notes.txt".to_owned()).unwrap();
+            let (_, name) = bound.open_parent(&relative, false).unwrap();
+            assert_eq!(name.to_str().unwrap(), "notes.txt");
+        }
+        #[cfg(windows)]
+        assert_eq!(
+            std::fs::read(bound.path().join("notes.txt")).unwrap(),
+            b"found"
+        );
         assert_eq!(bound.path(), moved_root);
         contexts.shutdown().await;
     }

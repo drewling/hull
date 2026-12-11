@@ -1,9 +1,7 @@
 use gpui::{App, WeakEntity, Window};
-use std::{
-    borrow::Cow,
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+#[cfg(unix)]
+use std::path::Path;
+use std::{borrow::Cow, path::PathBuf, sync::Arc};
 
 use super::{TranscriptEvent, TranscriptView, without_control_and_bidi};
 
@@ -73,10 +71,40 @@ fn without_location(value: &str) -> &str {
     split_location(value).0
 }
 
+#[cfg(windows)]
+fn has_windows_drive_root(path: &str) -> bool {
+    matches!(path.as_bytes(), [drive, b':', b'/' | b'\\', ..] if drive.is_ascii_alphabetic())
+}
+
+fn markdown_file_destination(path: &str) -> Cow<'_, str> {
+    // Markdown treats a backslash before punctuation as an escape. Preserve the user's
+    // spelling in the label and use separators Windows also accepts in the destination.
+    #[cfg(windows)]
+    if path.contains('\\') {
+        return Cow::Owned(path.replace('\\', "/"));
+    }
+    Cow::Borrowed(path)
+}
+
 /// Whether a word reads as a local file path an agent mentioned, such as `src/main.rs:12`,
 /// `~/notes.md`, `/tmp/out.log` or `Cargo.toml`.
 fn looks_like_path(word: &str) -> bool {
     let path = without_location(word);
+    #[cfg(windows)]
+    let normalized = {
+        let path = if has_windows_drive_root(path) {
+            &path[2..]
+        } else {
+            path
+        };
+        if path.contains('\\') {
+            Cow::Owned(path.replace('\\', "/"))
+        } else {
+            Cow::Borrowed(path)
+        }
+    };
+    #[cfg(windows)]
+    let path = normalized.as_ref();
     if path.is_empty()
         || !path
             .chars()
@@ -177,7 +205,7 @@ fn linkify_line(line: &str, output: &mut String) -> bool {
         if ticks == 1 && !code.contains('`') && bracket_depth == 0 && looks_like_path(code.trim()) {
             output.push_str(&format!(
                 "[{delimiter}{code}{delimiter}](<{}>)",
-                code.trim()
+                markdown_file_destination(code.trim())
             ));
             changed = true;
         } else {
@@ -235,7 +263,7 @@ fn linkify_plain(line: &str, output: &mut String, bracket_depth: &mut i32) -> bo
             }
             changed = true;
             output.push_str(&word[..leading]);
-            output.push_str(&format!("[{core}](<{core}>)"));
+            output.push_str(&format!("[{core}](<{}>)", markdown_file_destination(core)));
             output.push_str(&word[leading + core.len()..]);
         }
     }
@@ -283,6 +311,11 @@ fn link_target(value: &str) -> Option<LinkTarget> {
     if value.is_empty() || value.starts_with('#') {
         return None;
     }
+    // A rooted Windows drive path looks like a custom URL scheme to Url::parse.
+    #[cfg(windows)]
+    if has_windows_drive_root(value) {
+        return decode_file_target(value);
+    }
     match url::Url::parse(value) {
         Ok(url)
             if matches!(url.scheme(), "http" | "https")
@@ -299,15 +332,20 @@ fn link_target(value: &str) -> Option<LinkTarget> {
             (without_control_and_bidi(text) == text).then_some(LinkTarget::File(path))
         }
         Ok(_) => None,
-        Err(url::ParseError::RelativeUrlWithoutBase) if valid_escapes(value) => {
-            let decoded = percent_encoding::percent_decode_str(value)
-                .decode_utf8()
-                .ok()?;
-            (without_control_and_bidi(&decoded) == decoded)
-                .then(|| LinkTarget::File(PathBuf::from(decoded.as_ref())))
-        }
+        Err(url::ParseError::RelativeUrlWithoutBase) => decode_file_target(value),
         Err(_) => None,
     }
+}
+
+fn decode_file_target(value: &str) -> Option<LinkTarget> {
+    if !valid_escapes(value) {
+        return None;
+    }
+    let decoded = percent_encoding::percent_decode_str(value)
+        .decode_utf8()
+        .ok()?;
+    (without_control_and_bidi(&decoded) == decoded)
+        .then(|| LinkTarget::File(PathBuf::from(decoded.as_ref())))
 }
 
 fn valid_escapes(value: &str) -> bool {
@@ -390,6 +428,7 @@ pub(crate) fn open_browser(url: String, cx: &mut App) {
     }
 }
 
+#[cfg(unix)]
 pub(crate) fn open_external_file(path: PathBuf, window: &mut Window, cx: &mut App) {
     let Some(label) = path.to_str() else {
         return;
@@ -410,6 +449,27 @@ pub(crate) fn open_external_file(path: PathBuf, window: &mut Window, cx: &mut Ap
     }
 }
 
+#[cfg(windows)]
+pub(crate) fn open_external_file(path: PathBuf, window: &mut Window, cx: &mut App) {
+    let valid = path.is_absolute()
+        && path
+            .to_str()
+            .is_some_and(|text| without_control_and_bidi(text) == text)
+        && path.is_file();
+    if valid {
+        cx.open_with_system(&path);
+    } else {
+        use crate::toast_stack::ToastWindowExt as _;
+        window.push_toast(
+            crate::toast_stack::Notice::error()
+                .message("Couldn’t open this file.")
+                .with_dismiss("external-file-open-dismiss"),
+            cx,
+        );
+    }
+}
+
+#[cfg(unix)]
 fn safe_external_file(path: &Path) -> Option<PathBuf> {
     use std::os::unix::fs::PermissionsExt as _;
 
@@ -501,9 +561,15 @@ mod tests {
             link_target("/tmp/readme.md"),
             Some(LinkTarget::File(PathBuf::from("/tmp/readme.md")))
         );
+        #[cfg(not(windows))]
         assert_eq!(
             link_target("file:///tmp/a%20b.md"),
             Some(LinkTarget::File(PathBuf::from("/tmp/a b.md")))
+        );
+        #[cfg(windows)]
+        assert_eq!(
+            link_target("file:///C:/tmp/a%20b.md"),
+            Some(LinkTarget::File(PathBuf::from(r"C:\tmp\a b.md")))
         );
         assert_eq!(
             link_target("https://example.com/a"),
@@ -544,6 +610,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn system_open_refuses_executables_and_symlinks_to_them() {
         use std::os::unix::fs::{PermissionsExt as _, symlink};
@@ -654,5 +721,30 @@ mod tests {
             link_target("../a%2Bb.md"),
             Some(LinkTarget::File(PathBuf::from("../a+b.md")))
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_drive_paths_open_as_files_and_mentions_become_links() {
+        let report = r"C:\Nested notes\Café report.md";
+        let located = format!("{report}:12:3");
+        assert_eq!(link_target(&located), Some(LinkTarget::File(report.into())));
+        assert_eq!(
+            link_target("D:/Nested%20notes/Caf%C3%A9%20report.md"),
+            Some(LinkTarget::File("D:/Nested notes/Café report.md".into()))
+        );
+        let mention = format!("Open `{located}` now");
+        assert_eq!(
+            super::linkify_paths(&mention),
+            format!("Open [`{located}`](<{}>) now", located.replace('\\', "/"))
+        );
+        let plain = r"See D:\notes.md and docs\release.md.";
+        let visible: Vec<_> = super::path_ranges(plain)
+            .into_iter()
+            .map(|range| &plain[range])
+            .collect();
+        assert_eq!(visible, [r"D:\notes.md", r"docs\release.md"]);
+        assert_eq!(link_target("D:drive-relative.md"), None);
+        assert_eq!(link_target("D:/notes%0A.md"), None);
     }
 }

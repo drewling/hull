@@ -93,6 +93,33 @@ fn is_capturing(harness: &Entity<ComposerHarness>, window: &mut gpui::VisualTest
     window.update(|_, cx| *harness.read(cx).microphone.capturing.borrow())
 }
 
+#[cfg(windows)]
+#[gpui::test]
+fn windows_default_ctrl_shift_d_release_stops_and_inserts_fake_transcript(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let clock = cx.executor();
+    let (harness, window) = mounted_composer(cx, root.path(), "secondary-shift-d");
+
+    key_down(window, "ctrl-shift-d");
+    clock.advance_clock(std::time::Duration::from_millis(300));
+    window.run_until_parked();
+    assert!(
+        is_capturing(&harness, window),
+        "the default Windows dictation chord starts the fake microphone after the hold threshold"
+    );
+
+    key_up(window, "d");
+    assert!(
+        !is_capturing(&harness, window),
+        "releasing the default dictation chord stops the fake microphone"
+    );
+    assert_eq!(
+        window.update(|_, cx| harness.read(cx).editor.read(cx).value()),
+        "fix",
+        "release transcribes into the composer draft"
+    );
+}
+
 #[gpui::test]
 fn remapped_hold_ignores_unrelated_release_and_stops_on_original_key_after_remap(
     cx: &mut TestAppContext,

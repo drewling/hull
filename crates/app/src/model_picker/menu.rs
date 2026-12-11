@@ -79,10 +79,12 @@ impl ModelPicker {
         route_label(&selection.current_route)
     }
 
-    /// The line under the composer: saving, or the seat hint.
-    pub fn notice(&self) -> Option<String> {
+    pub fn notice(&self, pending_model: bool) -> Option<String> {
         if self.saving {
             return Some("Saving model for the next turn…".to_owned());
+        }
+        if pending_model {
+            return Some("Model change applies next turn.".to_owned());
         }
         self.seat.is_none().then(|| SEAT_HINT.to_owned())
     }

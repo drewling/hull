@@ -8,7 +8,7 @@ use std::{
 pub(crate) struct VoicePreferences {
     pub hold_to_talk: bool,
     pub appearance: Option<gpui::WindowAppearance>,
-    /// Hold a plugged-in Mac awake while seats work. Off until the user opts in.
+    /// Hold a plugged-in computer awake while seats work. Off until the user opts in.
     pub keep_awake: bool,
     /// The global shortcut that opens Quick Entry from any app. On until the user turns it off.
     pub quick_entry_shortcut: bool,

@@ -4,6 +4,38 @@ mod interrupted;
 mod live_management;
 mod startup_snapshot;
 
+struct PrivateTestRoot {
+    _scratch: tempfile::TempDir,
+    path: PathBuf,
+}
+
+impl PrivateTestRoot {
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+fn private_test_root() -> PrivateTestRoot {
+    let scratch = tempfile::tempdir().unwrap();
+    #[cfg(windows)]
+    let path = {
+        let path = scratch.path().join("profile");
+        hull_store::prepare_data_root(&path).unwrap();
+        path
+    };
+    #[cfg(not(windows))]
+    let path = scratch.path().to_path_buf();
+    PrivateTestRoot {
+        _scratch: scratch,
+        path,
+    }
+}
+
+#[cfg(windows)]
+const FIXTURE_PYTHON: &str = "python.exe";
+#[cfg(not(windows))]
+const FIXTURE_PYTHON: &str = "python3";
+
 use hull_core::{
     ContentBlock, ContentHash, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId,
     ToolOutcome,
@@ -27,15 +59,7 @@ use tokio::{
     process::Command,
 };
 
-async fn shell_environment(root: &Path) -> hull_runtime::ShellEnvironment {
-    hull_runtime::capture_login_shell_environment(
-        Path::new("/bin/sh"),
-        vec![("HOME".into(), root.as_os_str().to_owned())],
-        tokio_util::sync::CancellationToken::new(),
-    )
-    .await
-    .unwrap()
-}
+use crate::fixture_shell_environment as shell_environment;
 
 #[cfg(unix)]
 #[tokio::test]
@@ -309,7 +333,7 @@ fn stdio_registration(
         environment.push((OsString::from("MCP_EXIT_NOTIFY"), address.into()));
     }
     let server = StdioServer {
-        program: "python3".into(),
+        program: FIXTURE_PYTHON.into(),
         arguments: vec![fixture().into_os_string(), OsString::from("stdio")],
         working_directory: root.to_path_buf(),
         environment,
@@ -327,7 +351,7 @@ async fn start_http_fixture(
     call_gate: Option<std::net::SocketAddr>,
     environment: &[(&str, &Path)],
 ) -> (tokio::process::Child, String) {
-    let mut command = Command::new("python3");
+    let mut command = Command::new(FIXTURE_PYTHON);
     command
         .arg(fixture())
         .arg("http")
@@ -625,6 +649,13 @@ async fn identical_tool_names_are_isolated_and_dispatched_by_project() {
         "Runtime should start one stdio server for the project B registration key"
     );
 
+    let pids = [&start_a, &start_b].map(|marker| {
+        let pid: u32 = fs::read_to_string(marker).unwrap().trim().parse().unwrap();
+        assert!(pid > 1, "fixture must record a child process ID");
+        pid
+    });
+    #[cfg(windows)]
+    let processes = pids.map(crate::open_fixture_process);
     drop(runtime);
     for _ in 0..2 {
         tokio::time::timeout(Duration::from_secs(60), exit_notification.accept())
@@ -638,9 +669,8 @@ async fn identical_tool_names_are_isolated_and_dispatched_by_project() {
             "fixture writes its shutdown marker before notifying"
         );
     }
-    for marker in [&start_a, &start_b] {
-        let pid: u32 = fs::read_to_string(marker).unwrap().trim().parse().unwrap();
-        assert!(pid > 1, "fixture must record a child process ID");
+    #[cfg(unix)]
+    for pid in pids {
         crate::eventually(
             Duration::from_secs(5),
             "fixture process must exit after Runtime drop",
@@ -653,6 +683,15 @@ async fn identical_tool_names_are_isolated_and_dispatched_by_project() {
                     .expect("could not query fixture process")
                     .success()
             },
+        )
+        .await;
+    }
+    #[cfg(windows)]
+    for process in processes {
+        crate::eventually(
+            Duration::from_secs(5),
+            "fixture process must exit after Runtime drop",
+            || crate::fixture_process_has_exited(&process),
         )
         .await;
     }

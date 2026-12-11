@@ -30,7 +30,8 @@ impl AppShell {
             "tab" | "up" | "down" | "left" | "right" | "enter"
         ) && !content_enter
             && !shell_should_defer_enter)
-            || (event.keystroke.modifiers.platform && matches!(normalized_key.as_str(), "1" | "2"))
+            || (keymap::has_secondary_modifier(event.keystroke.modifiers)
+                && matches!(normalized_key.as_str(), "1" | "2"))
         {
             set_keyboard_navigation_active(&mut self.ui.roster, true);
         }
@@ -165,7 +166,7 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) -> bool {
         if self.destination == AppDestination::Settings
-            && event.keystroke.modifiers.platform
+            && keymap::has_secondary_modifier(event.keystroke.modifiers)
             && event.keystroke.key.eq_ignore_ascii_case("f")
             && let Some(shortcuts) = &self.settings_view
         {

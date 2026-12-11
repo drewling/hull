@@ -50,7 +50,12 @@ impl FileOpenAiSiwcStore {
 }
 
 fn memory_store() -> FileOpenAiSiwcStore {
-    FileOpenAiSiwcStore::new(&tempfile::tempdir().expect("scratch data dir").keep())
+    FileOpenAiSiwcStore::new(
+        &tempfile::tempdir()
+            .expect("scratch data dir")
+            .keep()
+            .join("private"),
+    )
 }
 
 fn manager(store: FileOpenAiSiwcStore, token_endpoint: Url) -> OpenAiSiwcSessionManager {
@@ -214,7 +219,7 @@ async fn sign_in_port_lock() -> std::fs::File {
             .create(true)
             .truncate(false)
             .write(true)
-            .open("/tmp/hull-codex-callback-port.lock")
+            .open(std::env::temp_dir().join("hull-codex-callback-port.lock"))
             .expect("open Codex callback port lock");
         file.lock().expect("lock fixed Codex callback port");
         file

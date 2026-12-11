@@ -8,16 +8,16 @@ pub(super) async fn advance(
     next: &Route,
     failure: &str,
 ) -> Result<AttemptId, RuntimeError> {
+    let text = format!(
+        "Hull couldn't get a response from {} ({failure}). It will try {} instead.",
+        previous.model, next.model,
+    );
     let notice = Message::new(
         MessageId::new(),
         Role::System,
-        vec![ContentBlock::Text {
-            text: format!(
-                "Hull couldn't get a response from {} ({failure}). It will try {} instead.",
-                previous.model, next.model,
-            ),
-        }],
-    );
+        vec![ContentBlock::Text { text: text.clone() }],
+    )
+    .with_display_text(text);
     let route_id = next.id.as_str().to_owned();
     let model = next.model.clone();
     let attempt = runtime

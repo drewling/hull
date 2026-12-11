@@ -65,7 +65,7 @@ fn inbox_question_details_hide_raw_payload_while_copy_keeps_it() {
 #[test]
 fn fetch_results_keep_previews_bounded_and_hide_raw_content_and_urls() {
     let result = research_result_from_json(
-        r#"{"status":"ok","original_url":"https://example.com/page?token=original-secret","final_url":"https://example.com/page?token=raw-secret#private-fragment","retrieved_at":"2026-11-03T00:00:00Z","content_type":"text/markdown","markdown":"Text with [link](https://linked.example/a(b)c?auth=page-secret)","truncated":true,"redirects":[]}"#,
+        r#"{"status":"ok","original_url":"https://example.com/page?token=original-secret","final_url":"https://example.com/page?token=raw-secret#private-fragment","retrieved_at":"2026-11-03T00:00:00Z","content_type":"text/markdown","markdown":"Text with [link](https://linked.example/a(b)c?auth=page-secret)","truncated":true}"#,
     )
     .expect("structured fetch result should be recognized");
 
@@ -74,6 +74,7 @@ fn fetch_results_keep_previews_bounded_and_hide_raw_content_and_urls() {
     assert!(!copied.contains("example.com"));
     assert!(copied.contains("[URL redacted]"));
     assert!(copied.contains("truncated"));
+    assert!(copied.find("truncated") < copied.find("Text with"));
     assert!(!copied.contains("original-secret"));
     assert!(!copied.contains("raw-secret"));
     assert!(!copied.contains("private-fragment"));
@@ -90,6 +91,22 @@ fn fetch_results_keep_previews_bounded_and_hide_raw_content_and_urls() {
     let preview = copied.lines().last().unwrap_or_default();
     assert_eq!(preview.chars().count(), MAX_FETCH_PREVIEW_CHARS + 1);
     assert!(preview.ends_with('…'));
+
+    let lines = (1..=20)
+        .map(|line| format!("Line {line}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let many_lines = serde_json::json!({
+        "status": "ok", "original_url": "https://example.com", "final_url": "https://example.com",
+        "retrieved_at": "2026-11-03T00:00:00Z", "content_type": "text/plain",
+        "markdown": lines, "truncated": false,
+    });
+    let copied = research_result_from_json(&many_lines.to_string())
+        .unwrap()
+        .copy_text();
+    assert!(copied.contains("shortened preview"));
+    assert!(copied.ends_with("Line 12"));
+    assert!(!copied.contains("Line 13"));
 
     let failed_fetch = research_result_from_json(
         r#"{"status":"unsupported_content_type","original_url":"https://example.com/private","final_url":"https://example.com/private","retrieved_at":"2026-11-03T00:00:00Z","content_type":"text/html","markdown":"must not display","truncated":false,"redirects":[]}"#,
