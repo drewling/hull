@@ -38,6 +38,7 @@ regex.workspace = true
 rquickjs.workspace = true
 httpdate.workspace = true
 dom_smoothie.workspace = true
+roxmltree.workspace = true
 url.workspace = true
 
 [dev-dependencies]

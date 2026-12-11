@@ -313,6 +313,14 @@ pub enum ProviderError {
         #[source]
         source: Box<Self>,
     },
+    /// An error event inside an accepted response stream, with the provider's own message,
+    /// scrubbed like an HTTP error message. `source` keeps the category recovery acts on.
+    #[error("The provider reported an error: {message}")]
+    Reported {
+        message: String,
+        #[source]
+        source: Box<Self>,
+    },
     #[error("{}", caused_message(*.kind))]
     Caused {
         kind: FailureKind,
@@ -511,7 +519,9 @@ impl ProviderError {
             | Self::CodexAccountUnavailable
             | Self::ModelCatalogLimit
             | Self::Refused => FailureKind::Other,
-            Self::HttpResponse { source, .. } => source.failure_kind(),
+            Self::HttpResponse { source, .. } | Self::Reported { source, .. } => {
+                source.failure_kind()
+            }
             Self::Caused { kind, .. } => *kind,
         }
     }

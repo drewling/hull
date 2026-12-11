@@ -17,7 +17,7 @@ use tokio_util::sync::CancellationToken;
 const PROJECT_SEAT_LOOKUP_LIMIT: usize = 500;
 
 mod reads;
-mod seat_route;
+pub(crate) mod seat_route;
 mod task_result;
 mod work_outcome;
 pub(crate) use reads::MissionListTool;
@@ -246,7 +246,7 @@ pub(super) async fn create_seat(
             }
         }
     };
-    let worktree = checkout.clone().flatten().map(|(worktree, _)| worktree);
+    let worktree = checkout.clone().flatten();
     let created = runtime
         .store_change_with_team_definition(project, Some(project), None, move |store| {
             store.create_seat_for_run(
@@ -267,7 +267,7 @@ pub(super) async fn create_seat(
         })
         .await;
     if let Err(error) = created {
-        if let Some(Some((worktree, _))) = &checkout
+        if let Some(Some(worktree)) = &checkout
             && let Ok((git, root)) = seat_git(runtime, project, context).await
         {
             let removed = git.remove_worktree(&root, worktree, &cancellation).await;
@@ -279,8 +279,8 @@ pub(super) async fn create_seat(
     let checkout = match checkout {
         None => String::new(),
         Some(None) => " The project folder is not in a Git repository, so the seat works in the project folder.".to_owned(),
-        Some(Some((worktree, branch))) => format!(
-            " It works in its own Git worktree at {} on branch {branch}, made from the project's current commit; uncommitted changes in the project folder are not in it.",
+        Some(Some(worktree)) => format!(
+            " It works in its own Git worktree at {} on a detached HEAD at the project's current commit; uncommitted changes in the project folder are not in it. Whoever works there creates a branch when it needs one.",
             worktree.display()
         ),
     };
@@ -321,7 +321,7 @@ async fn seat_worktree(
     seat: (SeatId, &str),
     context: &RunContext,
     cancellation: &CancellationToken,
-) -> Result<Option<(std::path::PathBuf, String)>, ToolOutcome> {
+) -> Result<Option<std::path::PathBuf>, ToolOutcome> {
     let Some(data_dir) = runtime.inner.data_dir.as_deref() else {
         return Err(tool_error(
             "worktree_unavailable",
@@ -675,7 +675,7 @@ pub(super) async fn remove_seat(
     let cleanup = match seat_git(runtime, project, context).await {
         Ok((git, root)) => git.remove_worktree(&root, &worktree, &cancellation).await,
         Err(_) => format!(
-            "Its worktree at {} and its branch were kept because Git could not run.",
+            "Its worktree at {} was kept because Git could not run.",
             worktree.display()
         ),
     };

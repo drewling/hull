@@ -14,6 +14,7 @@ pub(super) fn provider_error_class(error: &ProviderError) -> &'static str {
         ProviderError::MaxTokens { .. } => "max_tokens",
         ProviderError::Protocol => "protocol",
         ProviderError::HttpResponse { .. } => "http_response",
+        ProviderError::Reported { source, .. } => provider_error_class(source),
         ProviderError::Caused { kind, .. } => match kind {
             FailureKind::Authentication => "authentication",
             FailureKind::InvalidRequest => "invalid_request",

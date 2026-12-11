@@ -169,6 +169,8 @@ pub(crate) struct ComposerStatus {
     /// shown as a removable chip ahead of the files.
     pub context: Option<String>,
     pub attachment_busy: bool,
+    /// The parent shows failures itself, below the composer, instead of as toasts.
+    pub inline_messages: bool,
     pub routine_selected: bool,
     pub model: String,
     pub model_provider: Option<&'static str>,

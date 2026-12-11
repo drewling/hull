@@ -1,3 +1,4 @@
+use crate::adapters::Secret;
 use crate::adapters::shared::WireToolNames;
 use crate::{FailureKind, ProviderError, ProviderEvent, ProviderRateLimitWindow};
 use hull_core::{ProviderCallId, TokenUsage};
@@ -74,6 +75,8 @@ struct ActiveTool {
 pub(super) struct OpenAiStreamState {
     events: crate::adapters::shared::SseResponseStream,
     http_status: u16,
+    /// The request credential, so an error event that echoes it is dropped.
+    secret: Secret,
     cancellation: CancellationToken,
     pending: VecDeque<Result<ProviderEvent, ProviderError>>,
     tools: BTreeMap<u32, ActiveTool>,
@@ -92,6 +95,7 @@ impl OpenAiStreamState {
         cancellation: CancellationToken,
         tool_names: WireToolNames,
         rate_limits: Vec<ProviderRateLimitWindow>,
+        secret: Secret,
     ) -> Self {
         let http_status = response.status().as_u16();
         let pending = rate_limits
@@ -101,6 +105,7 @@ impl OpenAiStreamState {
         Self {
             events: crate::adapters::shared::SseResponseStream::new(response, cancellation.clone()),
             http_status,
+            secret,
             cancellation,
             pending,
             tools: BTreeMap::new(),
@@ -264,7 +269,11 @@ impl OpenAiStreamState {
                     }
                 }
                 Some("response.failed" | "error") => {
-                    return Err(map_api_error(&event));
+                    return Err(crate::adapters::shared::stream_error(
+                        map_api_error(&event),
+                        api_error_message(&event),
+                        Some(self.secret.expose()),
+                    ));
                 }
                 Some(_) => {}
                 None => return Err(ProviderError::Protocol),
@@ -480,6 +489,14 @@ fn api_error_code(event: &Value) -> Option<&str> {
                 .then(|| event.get("code"))
                 .flatten()
         })
+        .and_then(Value::as_str)
+}
+
+fn api_error_message(event: &Value) -> Option<&str> {
+    event
+        .pointer("/response/error/message")
+        .or_else(|| event.pointer("/error/message"))
+        .or_else(|| event.get("message"))
         .and_then(Value::as_str)
 }
 

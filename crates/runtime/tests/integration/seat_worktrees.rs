@@ -173,7 +173,7 @@ async fn seats_with_worktrees_edit_the_same_file_apart_and_keep_their_work() {
 }
 
 #[tokio::test]
-async fn removal_keeps_switched_and_detached_worktrees() {
+async fn removal_keeps_a_seat_branch_and_removes_a_clean_merged_worktree() {
     check_worktree_cleanup(true).await;
 }
 
@@ -284,31 +284,31 @@ async fn check_worktree_cleanup(change_branches: bool) {
         " M notes.txt\n"
     );
 
-    // Each check ran in its own checkout and saw its own change on its own branch.
+    // Each check ran in its own checkout and saw its own change, with no branch made for it.
     let branch = |folder: &Path| git(folder, &["branch", "--show-current"]).trim().to_owned();
-    let (alpha_branch, beta_branch) = (branch(&alpha_folder), branch(&beta_folder));
-    assert!(alpha_branch.starts_with("hull/alpha-"), "{alpha_branch}");
+    assert_eq!(
+        (branch(&alpha_folder), branch(&beta_folder)),
+        (String::new(), String::new())
+    );
     provider.requests(|requests| {
-        for (name, branch) in [("alpha", &alpha_branch), ("beta", &beta_branch)] {
+        for name in ["alpha", "beta"] {
             let checked = requests.iter().any(|request| {
                 let seen = format!("{:?}", request.messages);
                 // The shell output is JSON inside the debug text, so its newline is escaped twice.
-                seen.contains(&format!("{name}\\\\n{branch}")) && seen.contains("base")
+                seen.contains(&format!("{name}\\\\n")) && seen.contains("base")
             });
             assert!(checked, "{name} did not see its own change");
         }
     });
 
-    // Both handoffs reach the lead naming the branch and folder.
-    let handoff =
-        |branch: &str, folder: &Path| format!("working on branch {branch} in {}", folder.display());
+    // Both handoffs reach the lead naming the checkout and folder.
+    let handoff = |folder: &Path| format!("working on a detached HEAD in {}", folder.display());
     let handed_off = |requests: &[hull_runtime::testing::RecordedRequest]| {
         let seen: String = requests
             .iter()
             .map(|request| format!("{:?}", request.messages))
             .collect();
-        seen.contains(&handoff(&alpha_branch, &alpha_folder))
-            && seen.contains(&handoff(&beta_branch, &beta_folder))
+        seen.contains(&handoff(&alpha_folder)) && seen.contains(&handoff(&beta_folder))
     };
     for wake in runtime
         .pending_wakes_due(project, Timestamp::now(), 10)
@@ -330,45 +330,30 @@ async fn check_worktree_cleanup(change_branches: bool) {
         provider.requests(handed_off),
         "the lead received both handoffs"
     );
-    let branches = git(&root, &["branch", "--list", "hull/*"]);
-    assert!(branches.contains(&alpha_branch) && branches.contains(&beta_branch));
-
-    // Beta's upstream already includes its change but the project branch does not.
-    git(&root, &["branch", "handoff", &beta_branch]);
-    git(
-        &root,
-        &["branch", "--set-upstream-to=handoff", &beta_branch],
+    assert_eq!(
+        git(&root, &["branch", "--format=%(refname:short)"]),
+        "main\n"
     );
+
     if change_branches {
         git(&alpha_folder, &["switch", "-qc", "owner-branch"]);
         git(&alpha_folder, &["restore", "notes.txt"]);
-        git(&beta_folder, &["switch", "-q", "--detach"]);
-        git(
-            &beta_folder,
-            &["commit", "--allow-empty", "-qm", "detached work"],
-        );
+        git(&beta_folder, &["switch", "-q", "--detach", "main"]);
     }
-    // Removing the seats keeps Alpha's uncommitted edit and Beta's unmerged commit.
+    // Removal keeps Alpha's uncommitted edit or branch and Beta's unmerged commit, and removes
+    // Beta's clean worktree once it is back at the project's commit.
     lead_request(&runtime, project, lead, "Remove the team").await;
     if change_branches {
         assert_eq!(branch(&alpha_folder), "owner-branch");
-        assert_eq!(
-            git(&beta_folder, &["log", "-1", "--format=%s"]),
-            "detached work\n"
-        );
+        assert!(!beta_folder.exists());
     } else {
         assert_eq!(
             std::fs::read_to_string(alpha_folder.join("notes.txt")).unwrap(),
             "alpha\n"
         );
-        assert!(!beta_folder.exists());
+        assert_eq!(git(&beta_folder, &["log", "-1", "--format=%s"]), "beta\n");
     }
-    let branches = git(&root, &["branch", "--list", "hull/*"]);
-    assert!(branches.contains(&alpha_branch) && branches.contains(&beta_branch));
-    assert_eq!(
-        git(&root, &["show", &format!("{beta_branch}:notes.txt")]),
-        "beta\n"
-    );
+    assert!(!git(&root, &["branch", "--list", "hull/*"]).contains("hull/"));
     assert_eq!(
         std::fs::read_to_string(root.join("notes.txt")).unwrap(),
         "user draft\n"
