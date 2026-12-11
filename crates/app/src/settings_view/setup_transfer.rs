@@ -7,7 +7,7 @@ use gpui::{
     AnyElement, App, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
     Styled as _, div, px,
 };
-use gpui_component::{Disableable as _, v_flex};
+use gpui_component::{Disableable as _, Icon, v_flex};
 use hull_runtime::{
     SetupChange, SetupFolderUse, SetupImportChoices, SetupImportPlan, SetupMcpNeed, SetupSignIn,
     SetupValueKind, auth::AuthProvider,
@@ -17,7 +17,7 @@ use super::{SettingsEvent, SettingsView, safe_path_text};
 use crate::components::{ActionSize, ActionVariant, action_button};
 use crate::dialogs::WindowDialogExt as _;
 use crate::hull_row::HullRow;
-use crate::theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, spacing};
+use crate::theme::{ActiveHullTheme as _, BODY_SIZE, INLINE_ICON_SIZE, META_SIZE, spacing};
 use crate::toast_stack::{Notice, ToastWindowExt as _};
 
 /// The review sheet's width in the approved frame.
@@ -45,7 +45,10 @@ impl SettingsView {
     pub(super) fn render_setup_actions(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.hull_theme();
         let busy = self.setup_task.is_some() || self.runtime_data.is_none();
-        let row = |id: &'static str, label: &'static str, cx: &mut Context<Self>| {
+        let row = |id: &'static str,
+                   icon: gpui_kit::assets::IconName,
+                   label: &'static str,
+                   cx: &mut Context<Self>| {
             let run: fn(&mut Self, &mut gpui::Window, &mut Context<Self>) = if id == "export" {
                 Self::export_setup
             } else {
@@ -59,12 +62,18 @@ impl SettingsView {
                     HullRow::new(format!("settings-setup-{id}"))
                         .focusable()
                         .items_center()
+                        .gap(px(crate::sidebar::SIDEBAR_STATUS_GAP))
                         .h(px(crate::sidebar::SIDEBAR_NAV_ROW_HEIGHT))
                         .px(px(crate::sidebar::SIDEBAR_ROW_PAD_X))
                         .rounded(px(crate::theme::CONTROL_RADIUS))
                         .text_size(px(BODY_SIZE))
                         .text_color(if busy { theme.text_muted } else { theme.text })
                         .accessibility_label(label)
+                        .child(
+                            Icon::new(icon)
+                                .size(px(INLINE_ICON_SIZE))
+                                .text_color(theme.text_faint),
+                        )
                         .child(label)
                         .on_click(cx.listener(move |view, _, window, cx| {
                             if view.setup_task.is_none() {
@@ -76,9 +85,26 @@ impl SettingsView {
         v_flex()
             .w_full()
             .gap(px(spacing::XXS))
-            .pb(px(spacing::MD))
-            .child(row("export", "Export setup…", cx))
-            .child(row("import", "Import setup…", cx))
+            .py(px(spacing::SM))
+            .child(
+                div()
+                    .mx(px(crate::sidebar::SIDEBAR_ROW_INSET))
+                    .mb(px(spacing::XS))
+                    .h(px(1.0))
+                    .bg(theme.border),
+            )
+            .child(row(
+                "export",
+                gpui_kit::assets::IconName::FileOutput,
+                "Export setup…",
+                cx,
+            ))
+            .child(row(
+                "import",
+                gpui_kit::assets::IconName::FileInput,
+                "Import setup…",
+                cx,
+            ))
             .into_any_element()
     }
 

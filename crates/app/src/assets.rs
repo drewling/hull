@@ -33,7 +33,9 @@ gpui_kit::assets::icon_assets!(
         ArrowUpRight,
         ScrollText,
         Webhook,
-        LayoutGrid
+        LayoutGrid,
+        FileOutput,
+        FileInput
     ]
 );
 
