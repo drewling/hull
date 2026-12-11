@@ -482,6 +482,7 @@ impl QuickEntry {
             input_label: format!("Message {name}"),
             attachments: self.attachments.clone(),
             attachment_busy: self.reading.is_some(),
+            inline_messages: true,
             error: self.error.clone(),
             sending: self.sending.is_some(),
             editor_disabled: self.sending.is_some(),
@@ -633,6 +634,36 @@ impl Render for QuickEntry {
             .child(header)
             .children(selection)
             .child(self.composer.clone())
+            .children(self.composer.read(cx).inline_error(cx).map(|message| {
+                // Below the composer so the draft stays readable; wraps so none of it is cut off.
+                gpui_component::h_flex()
+                    .id("quick-entry-notice")
+                    .role(gpui::Role::Alert)
+                    .items_start()
+                    .gap(px(spacing::SM))
+                    .p(px(spacing::SM))
+                    .rounded(px(spacing::XS))
+                    .border_1()
+                    .border_color(theme.status_error.opacity(0.30))
+                    .text_size(px(META_SIZE))
+                    .child(div().flex_1().min_w_0().child(message))
+                    .child(
+                        crate::components::action_button(
+                            "quick-entry-notice-dismiss",
+                            crate::components::ActionVariant::Quiet,
+                            crate::components::ActionSize::Small,
+                        )
+                        .label("Dismiss")
+                        .accessibility_label("Dismiss")
+                        .on_click(cx.listener(|entry, _, _, cx| {
+                            entry.error = None;
+                            entry
+                                .composer
+                                .update(cx, |composer, cx| composer.dismiss_dictation_error(cx));
+                            entry.sync_composer(cx);
+                        })),
+                    )
+            }))
             // The window fits the panel once it is laid out; the quote scrolls past its cap.
             .child(
                 canvas(

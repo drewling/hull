@@ -17,7 +17,7 @@ use tokio_util::sync::CancellationToken;
 const PROJECT_SEAT_LOOKUP_LIMIT: usize = 500;
 
 mod reads;
-mod seat_route;
+pub(crate) mod seat_route;
 mod task_result;
 mod work_outcome;
 pub(crate) use reads::MissionListTool;

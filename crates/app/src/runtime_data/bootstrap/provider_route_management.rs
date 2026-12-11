@@ -29,6 +29,32 @@ impl RuntimeHostData {
             .map_err(|_| ProviderConnectionError::RuntimeUnavailable)
     }
 
+    pub(crate) fn seat_preference(&self) -> hull_runtime::SeatPreference {
+        self.data_dir().map_or_else(Default::default, |dir| {
+            self.runtime.seat_preference(std::path::Path::new(dir))
+        })
+    }
+
+    pub(crate) async fn set_seat_preference(
+        &self,
+        preference: hull_runtime::SeatPreference,
+    ) -> Result<(), ProviderConnectionError> {
+        let data_dir = provider_data_dir(self)?;
+        let guard = self
+            .tracker
+            .begin_operation()
+            .ok_or(ProviderConnectionError::RuntimeUnavailable)?;
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn_blocking(move || {
+                let _guard = guard;
+                runtime.set_seat_preference(&data_dir, preference)
+            })
+            .await
+            .map_err(|_| ProviderConnectionError::RuntimeUnavailable)?
+            .map_err(|_| ProviderConnectionError::RuntimeUnavailable)
+    }
+
     pub(crate) async fn save_provider_route_effort(
         &self,
         route: hull_runtime::RouteId,

@@ -146,6 +146,19 @@ impl Composer {
         [error, notice]
     }
 
+    /// The failure a parent with `inline_messages` shows below the composer.
+    pub(crate) fn inline_error(&self, cx: &App) -> Option<String> {
+        let [error, _] = self.messages(cx);
+        error.map(|message| message.text)
+    }
+
+    /// Dismisses a dictation failure shown inline.
+    pub(crate) fn dismiss_dictation_error(&mut self, cx: &mut Context<Self>) {
+        if let Some(dictation) = &self.dictation {
+            dictation.update(cx, |dictation, cx| dictation.clear_message(cx));
+        }
+    }
+
     fn emit_error_action(&self, cx: &mut Context<Self>) {
         cx.emit(
             self.status
@@ -157,7 +170,11 @@ impl Composer {
 
     /// Called from render: the toasts follow the messages, and a message already shown is not shown again.
     pub(super) fn sync_message_toasts(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let next = self.messages(cx);
+        let next = if self.status.inline_messages {
+            [None, None]
+        } else {
+            self.messages(cx)
+        };
         if next == self.message_toasts {
             return;
         }

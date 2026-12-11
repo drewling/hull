@@ -5,6 +5,47 @@ use crate::{ProjectId, Runtime, RuntimeError, SeatId, ToolOutcome};
 use hull_core::SeatModelRoute;
 use hull_providers::RouteId;
 
+/// How much reasoning Hull gives a new seat when its creator names no effort. Saved as
+/// `seat_preference` in the provider routes file; an explicit choice always wins.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum SeatPreference {
+    Speed,
+    #[default]
+    Balanced,
+    DeeperReasoning,
+}
+
+impl SeatPreference {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Speed => "speed",
+            Self::Balanced => "balanced",
+            Self::DeeperReasoning => "deeper_reasoning",
+        }
+    }
+
+    pub(crate) fn from_name(name: Option<&str>) -> Self {
+        [Self::Speed, Self::Balanced, Self::DeeperReasoning]
+            .into_iter()
+            .find(|preference| Some(preference.as_str()) == name)
+            .unwrap_or_default()
+    }
+
+    /// The level to start on from a model's levels, listed lowest first.
+    fn effort(self, levels: &[String]) -> Option<String> {
+        let level = match self {
+            Self::Speed => levels.first(),
+            Self::DeeperReasoning => levels.last(),
+            Self::Balanced => levels
+                .iter()
+                .find(|level| level.as_str() == "medium")
+                .or_else(|| levels.get(levels.len().saturating_sub(1) / 2)),
+        };
+        level.cloned()
+    }
+}
+
 struct ModelChoice {
     model: String,
     source_route: RouteId,
@@ -116,9 +157,6 @@ impl Runtime {
             .await
             .map_err(unavailable)?
             .current;
-        if model.is_none() && source.is_none() && effort.is_none() {
-            return Ok(creator_route);
-        }
         let registry = self.route_registry_snapshot().map_err(unavailable)?;
         let settings = registry.host_settings.clone().unwrap_or_default();
         let route_effort = |route: &RouteId| {
@@ -134,6 +172,9 @@ impl Runtime {
                 .iter()
                 .find(|route| route.id.as_str() == current.route_id)
         });
+        if model.is_none() && source.is_none() && effort.is_none() && creator_summary.is_none() {
+            return Ok(creator_route);
+        }
         let choices = self
             .seat_model_choices(&registry)
             .await
@@ -207,9 +248,10 @@ impl Runtime {
             ));
         }
         let effort = effort.or_else(|| {
-            creator_summary
-                .and_then(|route| route_effort(&route.id))
-                .filter(|inherited| choice.efforts.contains(inherited))
+            let preference = (self.inner.data_dir.as_deref())
+                .map(|dir| self.seat_preference(dir))
+                .unwrap_or_default();
+            preference.effort(&choice.efforts)
         });
         let usable = |route: &&crate::ConfiguredRouteSummary| {
             signed_in_and_resolvable(&registry, route)
@@ -260,6 +302,7 @@ fn signed_in_and_resolvable(
 
 #[cfg(test)]
 mod tests {
+    use super::SeatPreference;
     use crate::{RouteModelDiscovery, RouteModels, Runtime};
     use hull_core::SeatModelRoute;
     use hull_providers::{ProviderModel, RouteId};
@@ -388,5 +431,28 @@ mod tests {
                 .is_none()
         );
         runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[test]
+    fn the_preference_picks_the_level_a_new_seat_starts_on() {
+        let levels = ["low", "medium", "high", "xhigh"].map(String::from);
+        let pick = |preference: SeatPreference, levels: &[String]| preference.effort(levels);
+        assert_eq!(pick(SeatPreference::Speed, &levels).as_deref(), Some("low"));
+        assert_eq!(
+            pick(SeatPreference::Balanced, &levels).as_deref(),
+            Some("medium")
+        );
+        assert_eq!(
+            pick(SeatPreference::DeeperReasoning, &levels).as_deref(),
+            Some("xhigh")
+        );
+        let two = ["low", "high"].map(String::from);
+        assert_eq!(pick(SeatPreference::Balanced, &two).as_deref(), Some("low"));
+        assert_eq!(pick(SeatPreference::Balanced, &[]), None);
+        assert_eq!(SeatPreference::from_name(None), SeatPreference::Balanced);
+        assert_eq!(
+            SeatPreference::from_name(Some("deeper_reasoning")),
+            SeatPreference::DeeperReasoning
+        );
     }
 }

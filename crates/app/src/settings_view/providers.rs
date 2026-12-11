@@ -7,7 +7,7 @@ use std::{
 
 use gpui::{
     AppContext, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, Task, Window, div, px,
+    StatefulInteractiveElement, Styled, Task, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::InputState;
 use gpui_component::{Disableable, h_flex, popover::Popover};
@@ -431,7 +431,116 @@ impl ProviderProfiles {
                     .child("Saved default is unavailable. Choose another model."),
             );
         }
-        content
+        content.child(self.render_seat_preference(window, cx))
+    }
+
+    /// The "New seats" slider: how much reasoning Hull gives a seat when its creator names none.
+    fn render_seat_preference(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<SettingsView>,
+    ) -> impl gpui::IntoElement {
+        use gpui_component::slider::{Slider, SliderEvent, SliderState};
+        use hull_runtime::SeatPreference::{Balanced, DeeperReasoning, Speed};
+        const STOPS: [(hull_runtime::SeatPreference, &str); 3] = [
+            (Speed, "Prefer speed"),
+            (Balanced, "Balanced"),
+            (DeeperReasoning, "Prefer deeper reasoning"),
+        ];
+        let theme = cx.hull_theme();
+        let data = self.data.clone();
+        let saved = data
+            .as_ref()
+            .map_or(Balanced, RuntimeHostData::seat_preference);
+        let slider = window.use_keyed_state("seat-preference-slider", cx, |_, _| {
+            SliderState::new().min(0.).max(2.).step(1.).default_value(
+                STOPS
+                    .iter()
+                    .position(|(stop, _)| *stop == saved)
+                    .unwrap_or(1) as f32,
+            )
+        });
+        window.use_keyed_state("seat-preference-slider-save", cx, {
+            let slider = slider.clone();
+            move |window, cx| {
+                let window_handle = window.window_handle();
+                cx.subscribe(&slider, move |_, _, event: &SliderEvent, cx| {
+                    let SliderEvent::Release(value) = event else {
+                        return;
+                    };
+                    let Some(data) = data.clone() else { return };
+                    let preference = STOPS[(value.end().round() as usize).min(2)].0;
+                    cx.spawn(async move |_, cx| {
+                        if data.set_seat_preference(preference).await.is_err() {
+                            cx.update_window(window_handle, |_, window, cx| {
+                                use crate::toast_stack::ToastWindowExt as _;
+                                window.push_toast(
+                                    crate::toast_stack::Notice::error()
+                                        .message("Couldn’t save the new-seat preference."),
+                                    cx,
+                                );
+                            })
+                            .ok();
+                        }
+                    })
+                    .detach();
+                })
+            }
+        });
+        let selected = (slider.read(cx).value().end().round() as usize).min(2);
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(spacing::XS))
+            .child(
+                h_flex()
+                    .w_full()
+                    .justify_between()
+                    .items_center()
+                    .child(
+                        div()
+                            .text_size(px(BODY_SIZE))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .child("New seats"),
+                    )
+                    .child(
+                        div().w(px(SETTINGS_DEFAULT_MODEL_WIDTH)).child(
+                            Slider::new(&slider).accessibility_label("New seats: reasoning preference"),
+                        ),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .justify_end()
+                    .child(
+                        h_flex()
+                            .w(px(SETTINGS_DEFAULT_MODEL_WIDTH))
+                            .justify_between()
+                            .text_size(px(crate::theme::META_SIZE))
+                            .children(STOPS.iter().enumerate().map(|(index, (_, label))| {
+                                div()
+                                    .text_color(if index == selected {
+                                        theme.text
+                                    } else {
+                                        theme.text_muted
+                                    })
+                                    .when(index == selected, |label| {
+                                        label.font_weight(gpui::FontWeight::MEDIUM)
+                                    })
+                                    .child(*label)
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .text_size(px(crate::theme::META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(
+                        "Used when Hull picks a model and effort for a new seat. Your own choice always wins.",
+                    ),
+            )
     }
 
     fn retry_default_save(
