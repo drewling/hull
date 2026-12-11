@@ -15,6 +15,7 @@ on:
         type: string
 
 permissions:
+  actions: read
   contents: write
 
 jobs:
@@ -44,20 +45,30 @@ jobs:
           # cargo-about covers Cargo crates only; the seat symbols are vendored Lucide SVGs.
           { printf '\n%s\nLucide icons\n' '================================================================================'; cat crates/app/assets/seat/LICENSE; } >> "$RUNNER_TEMP/THIRD_PARTY_NOTICES.txt"
 
-      - name: Build app
+      - name: Fetch the CI build for this tag
         env:
-          CARGO_BUILD_JOBS: "4"
-          CARGO_TARGET_DIR: ${{ runner.temp }}/hull-release-target
-          RUSTC_WRAPPER: ""
-          RUSTC_WORKSPACE_WRAPPER: ""
-          # The app reads this to know which release it is; the Cargo version has no -alpha.N.
-          HULL_VERSION: ${{ github.event.inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.inputs.tag }}
         run: |
-          cargo build -j4 --locked --release -p hull-app -p hull-cli
+          set -euo pipefail
+          # Publication needs a successful main CI run on the tagged commit, whose release-build job
+          # compiled the app with this tag embedded. A retry reuses that same artifact.
+          sha=$(git rev-parse "$TAG^{commit}")
+          git merge-base --is-ancestor "$sha" origin/main || { echo "$TAG is not on main." >&2; exit 1; }
+          run=$(gh run list --workflow ci.yml --event push --commit "$sha" --status success --json databaseId --jq '.[0].databaseId // empty')
+          [ -n "$run" ] || { echo "No successful Rust CI run for $TAG at $sha. Wait for CI on the release merge, or fix it." >&2; exit 1; }
+          dest="$RUNNER_TEMP/release-app"
+          rm -rf "$dest"
+          gh run download "$run" --name release-app --dir "$dest"
+          grep -qx "version=$TAG" "$dest/manifest.txt" || { echo "CI built a different version than $TAG." >&2; exit 1; }
+          grep -qx "sha=$sha" "$dest/manifest.txt" || { echo "CI built a different commit than $TAG ($sha)." >&2; exit 1; }
+          (cd "$dest" && shasum -a 256 -c SHA256SUMS)
+          grep -aqF -- "$TAG" "$dest/hull-app" || { echo "hull-app does not embed $TAG." >&2; exit 1; }
+          digest=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts" --jq '.artifacts[] | select(.name == "release-app") | .digest')
+          printf 'Published from [Rust CI run %s](%s/%s/actions/runs/%s), artifact `release-app` digest `%s`.\n' "$run" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$run" "$digest" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Sign and package app
         env:
-          CARGO_TARGET_DIR: ${{ runner.temp }}/hull-release-target
           TAG: ${{ github.event.inputs.tag }}
         run: |
           set -euo pipefail
@@ -73,7 +84,8 @@ jobs:
           cp scripts/macos/Info.plist "$app/Contents/Info.plist"
           /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $bundle_version" "$app/Contents/Info.plist"
           /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $bundle_version" "$app/Contents/Info.plist"
-          cp "$CARGO_TARGET_DIR/release/hull-app" "$CARGO_TARGET_DIR/release/hull" "$app/Contents/MacOS/"
+          cp "$RUNNER_TEMP/release-app/hull-app" "$RUNNER_TEMP/release-app/hull" "$app/Contents/MacOS/"
+          chmod +x "$app/Contents/MacOS/hull-app" "$app/Contents/MacOS/hull"
           scripts/sign-dev "$app/Contents/MacOS/hull"
           scripts/macos/fetch-cua-driver "$app/Contents/MacOS"
           mkdir -p "$app/Contents/Resources"
@@ -92,7 +104,6 @@ jobs:
           TAG: ${{ github.event.inputs.tag }}
         run: |
           set -euo pipefail
-          git merge-base --is-ancestor "$TAG" origin/main || { echo "$TAG is not on main." >&2; exit 1; }
           # The changelog section is the release notes; a release without one does not publish.
           awk -v h="## $TAG" '$0 == h || index($0, h " ") == 1 {on = 1; next} on && /^## / {exit} on && (seen || NF) {seen = 1; print}' CHANGELOG.md > "$RUNNER_TEMP/changes.md"
           grep -q '[^[:space:]]' "$RUNNER_TEMP/changes.md" || { echo "CHANGELOG.md has no section for $TAG." >&2; exit 1; }
