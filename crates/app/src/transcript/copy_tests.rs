@@ -45,7 +45,7 @@ fn message_and_code_copy_keep_the_latest_feedback(test_cx: &mut gpui::TestAppCon
         .unwrap()
         .seats
         .into_iter()
-        .next()
+        .find(|seat| seat.seat == seat_id)
         .unwrap();
     let data =
         RuntimeProjectData::for_test(runtime, executor.handle().clone(), project, "Copy test");
