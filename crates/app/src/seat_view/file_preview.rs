@@ -283,7 +283,7 @@ impl FilePreview {
             let result = data.read_user_confirmed_file(path.clone()).await;
             // A PDF is parsed once here; an unreadable one fails the whole file.
             let (result, pdf) = match result {
-                Ok(bytes) if cfg!(target_os = "macos") && is_pdf(&path) => {
+                Ok(bytes) if cfg!(any(target_os = "macos", windows)) && is_pdf(&path) => {
                     let pages = cx.background_spawn(async move {
                         let document = pdf::PdfDocument::open(&bytes)?;
                         let image = document.render(1);
