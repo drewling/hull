@@ -65,7 +65,6 @@ fn failed_staging_cleans_only_its_private_temporary_directory()
     invalid_package.files.push(PackageFile {
         relative_path: "../outside".into(),
         bytes: b"must not escape".to_vec(),
-        #[cfg(unix)]
         executable: false,
     });
 
@@ -169,6 +168,7 @@ fn windows_aliases_cannot_publish_or_leave_a_partial_package() -> std::io::Resul
         invalid.files.push(PackageFile {
             relative_path: path.into(),
             bytes: b"preserve the whole-package boundary".to_vec(),
+            executable: false,
         });
         assert_eq!(
             install_package(&root, &candidate(), invalid, identity, InstallTarget::New),
@@ -206,6 +206,127 @@ fn publication_refuses_a_case_alias_created_after_staging() -> std::io::Result<(
     Ok(())
 }
 
+#[test]
+#[cfg(windows)]
+fn replacement_rename_requires_exact_name_and_pinned_file_id() -> std::io::Result<()> {
+    let scratch = tempfile::tempdir()?;
+    let root = fs::canonicalize(scratch.path())?;
+    fs::create_dir(root.join("demo-skill"))?;
+    fs::create_dir(root.join("other"))?;
+    let destination = super::Destination::open(&root).unwrap();
+    let old_id = super::identity_of_directory(destination.root(), "demo-skill").unwrap();
+    let wrong_id = super::identity_of_directory(destination.root(), "other").unwrap();
+    let backup = format!(
+        "{}{}",
+        crate::skills::RESERVED_STAGING_DIRECTORY_PREFIX,
+        uuid::Uuid::now_v7()
+    );
+    assert_eq!(
+        super::rename_matching_directory(destination.root(), "DEMO-SKILL", &backup, old_id),
+        Err(PackageInstallError::DestinationChanged)
+    );
+    assert_eq!(
+        super::rename_matching_directory(destination.root(), "demo-skill", &backup, wrong_id),
+        Err(PackageInstallError::DestinationChanged)
+    );
+    assert!(root.join("demo-skill").is_dir());
+    assert!(!root.join(&backup).exists());
+    Ok(())
+}
+
+#[test]
+#[cfg(windows)]
+fn replacement_staging_rejects_a_swapped_root() -> std::io::Result<()> {
+    let scratch = tempfile::tempdir()?;
+    let root = scratch.path().join("skills");
+    fs::create_dir(&root)?;
+    let root = fs::canonicalize(root)?;
+    let identity = root_identity(&root)?;
+    fs::rename(&root, scratch.path().join("moved"))?;
+    fs::create_dir(&root)?;
+    let stage = format!(
+        "{}{}",
+        crate::skills::RESERVED_STAGING_DIRECTORY_PREFIX,
+        uuid::Uuid::now_v7()
+    );
+    assert!(matches!(
+        super::prepare_replacement(&root, &candidate(), &package(b"skill"), identity, &stage),
+        Err(PackageInstallError::DestinationChanged)
+    ));
+    Ok(())
+}
+
+#[test]
+#[cfg(windows)]
+fn replacement_refuses_a_reparse_target_and_malformed_private_names() -> std::io::Result<()> {
+    let scratch = tempfile::tempdir()?;
+    let root = scratch.path().join("skills");
+    let outside = scratch.path().join("outside");
+    fs::create_dir(&root)?;
+    fs::create_dir(&outside)?;
+    let root = fs::canonicalize(root)?;
+    let destination = super::Destination::open(&root).unwrap();
+    assert!(!super::valid_private_transaction_name(
+        ".hull-skill-install-not-a-uuid"
+    ));
+    assert!(!super::valid_private_transaction_name(
+        ".hull-skill-install-00000000-0000-0000-0000-000000000000."
+    ));
+    let target = scratch.path().join("skills/demo-skill");
+    let linked = match std::os::windows::fs::symlink_dir(&outside, &target) {
+        Ok(()) => true,
+        Err(error) if error.raw_os_error() == Some(1314) => std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&target)
+            .arg(&outside)
+            .output()?
+            .status
+            .success(),
+        Err(error) => return Err(error),
+    };
+    if linked {
+        assert!(super::identity_of_directory(destination.root(), "demo-skill").is_err());
+    }
+    Ok(())
+}
+
+#[test]
+#[cfg(windows)]
+fn private_root_deletion_stays_bound_to_the_checked_directory() -> std::io::Result<()> {
+    let scratch = tempfile::tempdir()?;
+    let root = fs::canonicalize(scratch.path())?;
+    let leaf = format!(
+        "{}{}",
+        crate::skills::RESERVED_STAGING_DIRECTORY_PREFIX,
+        uuid::Uuid::now_v7()
+    );
+    let moved = format!(
+        "{}{}",
+        crate::skills::RESERVED_STAGING_DIRECTORY_PREFIX,
+        uuid::Uuid::now_v7()
+    );
+    fs::create_dir(root.join(&leaf))?;
+    let destination = super::Destination::open(&root).unwrap();
+    let id = super::identity_of_directory(destination.root(), &leaf).unwrap();
+    let deleted = super::delete_matching_empty_private_directory_with_hook(
+        destination.root(),
+        &leaf,
+        id,
+        || {
+            fs::rename(root.join(&leaf), root.join(&moved)).unwrap();
+            fs::create_dir(root.join(&leaf)).unwrap();
+            fs::write(root.join(&leaf).join("sentinel"), b"keep swapped directory").unwrap();
+        },
+    );
+    assert!(deleted.is_ok(), "{deleted:?}");
+    assert_eq!(
+        fs::read(root.join(&leaf).join("sentinel"))?,
+        b"keep swapped directory"
+    );
+    assert!(!root.join(&moved).exists());
+    Ok(())
+}
+
 fn root_identity(path: &Path) -> Result<DirectoryIdentity, std::io::Error> {
     inspect_install_target(path, "demo-skill")
         .map(|(identity, _)| identity)
@@ -238,13 +359,11 @@ fn package(skill: &[u8]) -> VerifiedSkillPackage {
             PackageFile {
                 relative_path: "SKILL.md".into(),
                 bytes: skill.to_vec(),
-                #[cfg(unix)]
                 executable: false,
             },
             PackageFile {
                 relative_path: "resources/guide.md".into(),
                 bytes: b"guide".to_vec(),
-                #[cfg(unix)]
                 executable: false,
             },
         ],

@@ -470,10 +470,12 @@ mod windows_tests {
                 PackageFile {
                     relative_path: "SKILL.md".into(),
                     bytes: skill_bytes.to_vec(),
+                    executable: false,
                 },
                 PackageFile {
                     relative_path: "resources/guide.md".into(),
                     bytes: resource_bytes.to_vec(),
+                    executable: false,
                 },
             ],
         };
