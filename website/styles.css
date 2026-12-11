@@ -36,7 +36,15 @@ kbd { padding: 1px 6px; border: 1px solid var(--border); border-bottom-width: 2p
 @font-face { font-family: "Instrument Serif"; font-style: italic; font-weight: 400; font-display: swap; src: url(fonts/instrument-serif-italic.woff2) format("woff2"); }
 @font-face { font-family: "Instrument Serif"; font-style: normal; font-weight: 400; font-display: swap; src: url(fonts/instrument-serif-regular.woff2) format("woff2"); }
 em { font-family: "Instrument Serif", ui-serif, Georgia, serif; font-style: italic; font-weight: 400; font-size: 1.12em; letter-spacing: -0.01em; }
-body { overflow-x: hidden; }
+body { position: relative; overflow-x: hidden; }
+/* Two hairlines on the content edges, fading out below the hero. */
+body::before {
+  content: ""; position: absolute; top: 64px; left: 0; right: 0; height: 1436px; max-width: 1440px; margin-inline: auto;
+  padding-inline: var(--pad); pointer-events: none;
+  background: linear-gradient(var(--border), var(--border)) 0 0 / 1px 100% no-repeat, linear-gradient(var(--border), var(--border)) 100% 0 / 1px 100% no-repeat;
+  background-clip: content-box; background-origin: content-box;
+  -webkit-mask-image: linear-gradient(#000, transparent); mask-image: linear-gradient(#000, transparent);
+}
 .flow {
   position: absolute; z-index: -1; top: 0; left: 0; width: 100%; height: 1000px; pointer-events: none;
   opacity: 0; transition: opacity 1.2s ease;
@@ -162,6 +170,7 @@ html:not(.js) .card { opacity: 1; transform: none; }
 .copy { display: flex; flex-direction: column; gap: 14px; }
 .copy h2 { font-size: 34px; line-height: 1.2; font-weight: 600; letter-spacing: -0.015em; text-wrap: balance; }
 .copy p { color: var(--muted); }
+.copy .eyebrow { font: 500 12px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--faint); }
 
 /* Details */
 .details { max-width: 1440px; margin-inline: auto; padding: 160px 40px 0; }
@@ -217,6 +226,7 @@ h3 { font-size: 16px; font-weight: 600; }
   :root { --pad: 20px; }
   .wide { display: none; }
   .nav .link { display: none; }
+  body::before { display: none; }
   .hero { padding-top: 56px; }
   h1 { font-size: 44px; line-height: 1.12; }
   .lede { font-size: 17px; }
