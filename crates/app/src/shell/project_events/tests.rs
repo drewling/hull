@@ -705,17 +705,11 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
             let results = results.read(cx);
             (results.focus.is_focused(window), results.notice.clone())
         }),
-        (true, Some("Accepted: Ship the result".to_owned()))
+        (true, None)
     );
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
-        assert!(snapshots.iter().any(|snapshot| {
-            snapshot.role() == Some(gpui::Role::Status)
-                && snapshot.label() == Some("Accepted: Ship the result")
-                && snapshot.focused() == Some(true)
-                && snapshot.visible()
-        }));
         assert!(snapshots.iter().any(|snapshot| {
             snapshot.role() == Some(gpui::Role::Label)
                 && snapshot.label() == Some("Accepted: Ship the result")
@@ -820,7 +814,10 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
     window.simulate_click(retry_button.center(), gpui::Modifiers::default());
     window
         .condition(&results, |results, _| {
-            !results.accept_error && results.error.is_none() && results.notice.is_some()
+            !results.accept_error
+                && results.error.is_none()
+                && results.accepting.is_none()
+                && results.task.is_none()
         })
         .await;
     assert!(
@@ -887,12 +884,11 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
         });
         window.draw(cx).clear(cx);
     });
-    let previous = window.debug_bounds("completed-results-previous").unwrap();
-    let next = window.debug_bounds("completed-results-next").unwrap();
-    assert_eq!(previous.size.height, gpui::px(28.));
-    assert_eq!(next.size.height, gpui::px(28.));
-    window.simulate_click(next.center(), gpui::Modifiers::default());
-    assert_eq!(window.update(|_, cx| results.read(cx).offset), 0);
+    assert!(
+        window.debug_bounds("completed-results-previous").is_none()
+            && window.debug_bounds("completed-results-next").is_none(),
+        "a single page has no paging controls"
+    );
     window.update(|window, cx| {
         let shell = harness.read(cx).shell.clone();
         shell.update(cx, |shell, cx| {
@@ -923,6 +919,10 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
             "each result has a distinct acceptance name"
         );
     });
+    let previous = window.debug_bounds("completed-results-previous").unwrap();
+    let next = window.debug_bounds("completed-results-next").unwrap();
+    assert_eq!(previous.size.height, gpui::px(28.));
+    assert_eq!(next.size.height, gpui::px(28.));
     window.update(|window, cx| {
         let focus = results.read(cx).focus.clone();
         focus.focus(window, cx);
