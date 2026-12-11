@@ -12,7 +12,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 ### Improved
 
 - Hull uses less memory with many seats at work. A run no longer keeps several copies of the conversation, a screenshot is read once per request, and a tool call no longer copies every configured tool. In a 20-seat test with long tool-heavy runs, peak memory while working fell from about 229 MB to 117 MB.
-- Local MCP servers start the first time a seat needs them instead of when Hull opens. Until then they show as not yet checked in Settings.
+- Configured host stdio MCP servers start with the first run's tool preparation. Project and HTTP MCP servers still start when Hull opens. Until then, deferred servers show as not yet checked in Settings.
 - Dictation loads its speech model once and shares it between chat, Quick Entry and decision replies.
 - Reopening a long chat reads only what its latest summary leaves out, instead of every earlier run.
 - Reading one very long run keeps only the pages near you in memory and reloads the others as you scroll or search. Find still reaches messages on pages that were unloaded.

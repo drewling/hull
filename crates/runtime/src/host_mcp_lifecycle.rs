@@ -28,7 +28,7 @@ impl Runtime {
             self.inner
                 .host_mcp
                 .read()
-                .map_or(false, |context| context.start_pending)
+                .is_ok_and(|context| context.start_pending)
         };
         if !pending() {
             return Ok(());

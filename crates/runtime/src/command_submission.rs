@@ -151,10 +151,11 @@ impl Runtime {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .entry(id)
             .or_insert(Some(bound_root));
-        if matches!(outcome, hull_core::ProjectCreationOutcome::Created(_)) {
-            // Provision the designated lead before anything announces the project, so the first
-            // listing, roster and sidebar agree on it and project-level handoffs reach it.
-            self.provision_project_lead(id, None).await?;
+        // A failed attempt can persist the project before it provisions its lead. Run the
+        // idempotent provisioner on retry too, so an existing root cannot stay half-created.
+        if self.provision_project_lead(id, None).await?.created {
+            // The provisioner announces this change after the team definition is current, so the
+            // first listing, roster and sidebar agree on the project lead.
             drop(inner.changes.send(crate::RuntimeChange::Data {
                 project: None,
                 decision: None,

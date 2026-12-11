@@ -84,7 +84,6 @@ impl Runtime {
             }
         }
         let mut attachments = Vec::new();
-        let mut artifacts = artifacts;
         artifacts.retain(|artifact| {
             let reused = loaded.iter().find(|(candidate, _)| candidate == artifact);
             if let Some(attachment) = reused {

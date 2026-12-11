@@ -443,3 +443,39 @@ async fn a_new_project_lists_its_lead_in_the_first_listing() {
     assert_eq!(roster.seats[0].id, lead);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
+
+#[tokio::test]
+async fn retrying_an_existing_project_finishes_lead_provisioning() {
+    let data = tempfile::tempdir().unwrap();
+    let project_root = tempfile::tempdir().unwrap();
+    let runtime = Runtime::open_local(data.path()).await.unwrap();
+    let existing = ProjectId::new();
+    let root = project_root.path().to_path_buf();
+    runtime
+        .store_call({
+            let root = root.clone();
+            move |store| store.create_project(existing, "Garden", &root)
+        })
+        .await
+        .unwrap();
+
+    let outcome = runtime
+        .create_project(ProjectId::new(), "Garden".into(), root)
+        .await
+        .unwrap();
+    assert_eq!(
+        outcome,
+        hull_core::ProjectCreationOutcome::AlreadyExists(existing)
+    );
+    let roster = runtime.project_roster(existing, 10).await.unwrap();
+    assert_eq!(roster.seats.len(), 1);
+    assert_eq!(
+        runtime
+            .project_lead_designation(existing)
+            .await
+            .unwrap()
+            .seat,
+        Some(roster.seats[0].id)
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
