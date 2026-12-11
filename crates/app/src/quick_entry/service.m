@@ -98,6 +98,6 @@ int32_t hull_quick_entry_hotkey(uint32_t key_code, uint32_t modifiers) {
         if (status != noErr) return status;
     }
     EventHotKeyID identifier = {'Hull', 1};
-    return RegisterEventHotKey(key_code, modifiers, identifier, GetApplicationEventTarget(), 0,
+    return RegisterEventHotKey(key_code, modifiers, identifier, GetApplicationEventTarget(), kEventHotKeyExclusive,
                                &hull_hot_key);
 }
