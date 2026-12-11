@@ -1,6 +1,6 @@
 use super::*;
 use crate::{AttemptId, CreateTaskWithInput, RunState};
-use hull_core::{ContentBlock, Message, MessageId, Role};
+use hull_core::{ContentBlock, Message, MessageId, Role, TaskId};
 use tempfile::TempDir;
 
 struct SourceFixture {
@@ -343,4 +343,153 @@ fn clearing_the_hull_chat_hides_earlier_runs_and_keeps_them_stored() {
             .all(|(_, transcripts)| transcripts.is_empty())
     );
     assert!(store.run_record(None, run).unwrap().is_some());
+}
+
+fn text(role: Role, text: &str) -> Message {
+    Message::new(
+        MessageId::new(),
+        role,
+        vec![ContentBlock::Text {
+            text: text.to_owned(),
+        }],
+    )
+}
+
+/// Completes one Hull chat run holding `messages`.
+fn host_run(store: &Store, messages: &[&Message]) {
+    let run = RunId::new();
+    store
+        .begin_run(&crate::NewRun {
+            id: run,
+            target: hull_core::RunTarget::Host,
+            seat: SeatId::HULL_LEAD,
+            route_id: "route".to_owned(),
+            model: "model".to_owned(),
+        })
+        .unwrap();
+    for message in messages {
+        store
+            .append_transcript(run, AttemptId::FIRST, message)
+            .unwrap();
+    }
+    store
+        .finish_run(run, RunState::Completed, SeatId::HULL_LEAD, None)
+        .unwrap();
+}
+
+fn history_messages(history: Vec<ChatHistory>) -> Vec<Message> {
+    history
+        .into_iter()
+        .flat_map(|(_, records)| records.into_iter().map(|record| record.message))
+        .collect()
+}
+
+#[test]
+fn history_resumes_from_the_newest_summary_across_run_boundaries() {
+    let directory = TempDir::new().unwrap();
+    let store = Store::open(directory.path().join("store.sqlite3")).unwrap();
+    let old = text(Role::User, "old");
+    let covered = text(Role::Assistant, "covered");
+    let summary = text(Role::Assistant, "summary").with_covered_up_to(covered.id());
+    let after = text(Role::User, "after the summary");
+    let later = text(Role::User, "a later short run");
+    host_run(&store, &[&old, &covered, &summary]);
+    host_run(&store, &[&after]);
+    host_run(&store, &[&later]);
+
+    let (summary_id, covered_id, history) = store
+        .chat_history_from_summary(None, SeatId::HULL_LEAD)
+        .unwrap()
+        .unwrap();
+
+    assert_eq!((summary_id, covered_id), (summary.id(), covered.id()));
+    assert_eq!(
+        history_messages(history),
+        vec![covered, summary, after, later]
+    );
+    assert_eq!(
+        history_messages(store.host_chat_history().unwrap()).len(),
+        5
+    );
+}
+
+#[test]
+fn history_ignores_summaries_whose_target_is_outside_the_context() {
+    let directory = TempDir::new().unwrap();
+    let store = Store::open(directory.path().join("store.sqlite3")).unwrap();
+    let covered = text(Role::Assistant, "covered");
+    let summary = text(Role::Assistant, "summary").with_covered_up_to(covered.id());
+    host_run(&store, &[&covered]);
+    host_run(&store, &[&summary]);
+    assert!(
+        store
+            .chat_history_from_summary(None, SeatId::HULL_LEAD)
+            .unwrap()
+            .is_some()
+    );
+
+    store
+        .clear_transcript_context(None, SeatId::HULL_LEAD)
+        .unwrap();
+    host_run(&store, &[&summary]);
+
+    assert!(
+        store
+            .chat_history_from_summary(None, SeatId::HULL_LEAD)
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn project_history_resumes_without_the_covered_task_input() {
+    let fixture = source_fixture(true);
+    let covered = fixture.messages[1].clone();
+    let summary = text(Role::Assistant, "summary").with_covered_up_to(covered.id());
+    let task = TaskId::new();
+    fixture
+        .store
+        .create_task_with_input(CreateTaskWithInput {
+            project: fixture.project,
+            task,
+            title: "Second".to_owned(),
+            owner: fixture.seat,
+            input: vec![text(Role::User, "second task input")],
+        })
+        .unwrap();
+    let run = RunId::new();
+    fixture
+        .store
+        .begin_run(&crate::NewRun {
+            id: run,
+            target: hull_core::RunTarget::Project {
+                project: fixture.project,
+                task,
+            },
+            seat: fixture.seat,
+            route_id: "route".to_owned(),
+            model: "model".to_owned(),
+        })
+        .unwrap();
+    fixture
+        .store
+        .append_transcript(run, AttemptId::FIRST, &summary)
+        .unwrap();
+    fixture
+        .store
+        .finish_run(run, RunState::Completed, fixture.seat, None)
+        .unwrap();
+
+    let (_, _, history) = fixture
+        .store
+        .chat_history_from_summary(Some(fixture.project), fixture.seat)
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(history.len(), 2);
+    assert!(history[0].0.is_none());
+    assert_eq!(history[0].1.len(), 1);
+    assert_eq!(history[0].1[0].message, covered);
+    assert_eq!(history[1].0.as_ref().unwrap().len(), 1);
+    assert_eq!(history[1].1[0].message, summary);
 }

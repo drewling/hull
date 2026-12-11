@@ -72,6 +72,7 @@ impl Runtime {
         dispatch_context: (Option<hull_core::ProjectId>, hull_core::SeatId),
         include_saved_plan: bool,
         max_text_bytes: Option<usize>,
+        loaded_images: &[(hull_core::ArtifactRef, Arc<[u8]>)],
     ) -> Result<ProviderTurn, (RuntimeError, Box<ProviderTurn>)> {
         // Internal compaction calls suppress provisional text and must not replace chat usage.
         let publish_context_usage = publish_provisional
@@ -89,7 +90,7 @@ impl Runtime {
             Ok(messages) => messages,
             Err(error) => return Err((error, Box::new(empty_turn()))),
         };
-        let images = match self.load_image_attachments(&messages).await {
+        let images = match self.load_image_attachments(&messages, loaded_images).await {
             Ok(images) => images,
             Err(error) => return Err((error, Box::new(empty_turn()))),
         };

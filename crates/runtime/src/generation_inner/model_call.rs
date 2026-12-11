@@ -12,6 +12,7 @@ pub(super) struct ProviderCallInput<'a> {
     pub(super) adapter: &'a Arc<dyn Provider>,
     pub(super) conversation: &'a [Message],
     pub(super) tools: &'a [ToolSchema],
+    pub(super) images: &'a [(hull_core::ArtifactRef, Arc<[u8]>)],
     pub(super) max_output_tokens: Option<u32>,
     pub(super) effort: Option<ProviderEffort>,
     pub(super) cancellation: &'a CancellationToken,
@@ -55,6 +56,7 @@ pub(super) async fn run(
             (input.context.project(), input.context.owner),
             input.call_kind != super::turn_loop::CallKind::Landing,
             None,
+            input.images,
         )
         .await;
     let turn = match turn {

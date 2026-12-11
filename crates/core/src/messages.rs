@@ -1,6 +1,7 @@
 use crate::{ArtifactRef, ContentHash, MessageId, ProviderCallId, ToolCallId};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -184,7 +185,8 @@ impl ToolResult {
 pub struct Message {
     id: MessageId,
     role: Role,
-    content: Vec<ContentBlock>,
+    /// Shared so cloning a message for history, counting or dispatch does not copy its content.
+    content: Arc<[ContentBlock]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sender_label: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -195,11 +197,11 @@ pub struct Message {
 
 impl Message {
     #[must_use]
-    pub const fn new(id: MessageId, role: Role, content: Vec<ContentBlock>) -> Self {
+    pub fn new(id: MessageId, role: Role, content: Vec<ContentBlock>) -> Self {
         Self {
             id,
             role,
-            content,
+            content: content.into(),
             sender_label: None,
             display_text: None,
             covered_up_to: None,

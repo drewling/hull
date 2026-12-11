@@ -242,6 +242,16 @@ impl Runtime {
         hook_config_paths: Option<hooks::HookConfigPaths>,
         shell_environment: Option<crate::ShellEnvironment>,
     ) -> Result<Self, RuntimeError> {
+        // A host Runtime launches no local process until a run lists tools or a server is
+        // tested; `start_host_mcp` connects the registry then.
+        // `start_host_mcp` rereads the host registry, so only a Runtime with a data folder defers.
+        let defer_local = data_dir.is_some() && hook_config_paths.is_some();
+        let (local, servers): (Vec<_>, Vec<_>) = servers.into_iter().partition(|server| {
+            defer_local
+                && server.key.project().is_none()
+                && matches!(server.transport, crate::McpTransportConfig::Stdio(_))
+        });
+        let start_pending = !local.is_empty();
         let (connected, failures) = connect_mcp_servers(
             servers,
             shell_environment.as_ref(),
@@ -307,6 +317,7 @@ impl Runtime {
                     sessions: host_sessions,
                     retired: Vec::new(),
                     refresh_failed: false,
+                    start_pending,
                 };
                 if let Err(error) = runtime.pin_project_roots().await {
                     if let Err(shutdown_error) = runtime.shutdown(crate::ShutdownMode::Drain).await
