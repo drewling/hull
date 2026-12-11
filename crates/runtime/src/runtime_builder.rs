@@ -390,6 +390,7 @@ impl Runtime {
                 || matches!(
                     name.as_str(),
                     "list_projects"
+                        | "add_project"
                         | "search_chat_history"
                         | "answer_decision"
                         | "github_skill_install"
