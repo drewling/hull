@@ -841,11 +841,8 @@ impl TranscriptView {
             .iter_mut()
             .find(|loaded| loaded.metadata.run == run)
         {
-            loaded.next_cursor = None;
             loaded.fragment_cursor = None;
             loaded.fragment_assembly = None;
-            loaded.pages.clear();
-            loaded.resident = 0..0;
             loaded.page_load_state = TranscriptPageLoadState::NotLoaded;
         } else if let Some(metadata) = self
             .run_descriptors
@@ -864,7 +861,14 @@ impl TranscriptView {
             // No saved copy will load for this run, so nothing replaces the live reply.
             self.drop_armed_provisional();
         }
-        self.load_run_page(run, None, cx);
+        // New saved messages land in the last page in memory, so only that page loads again.
+        let last_page = self
+            .loaded_runs
+            .iter()
+            .find(|loaded| loaded.metadata.run == run)
+            .and_then(LoadedTranscriptRun::last_page_start)
+            .flatten();
+        self.load_run_page(run, last_page, cx);
     }
 
     fn drop_armed_provisional(&mut self) {
@@ -936,7 +940,7 @@ impl TranscriptView {
         &mut self,
         requested_run: RunId,
         page: TranscriptPage,
-        replace: bool,
+        after: Option<u64>,
         cx: &mut Context<Self>,
     ) -> bool {
         if page.project != self.target.project || page.run != requested_run {
@@ -952,7 +956,11 @@ impl TranscriptView {
         };
         let next_cursor = page.next_cursor;
         let earlier = loaded.is_earlier_page(next_cursor);
-        let replace = replace && !earlier;
+        // A page that starts where the last page in memory starts is that page again, saved with more.
+        let reload = loaded.reloads_last_page(after);
+        let reloaded_rows = reload
+            .then(|| self.page_rows(loaded, loaded.resident.end - 1))
+            .flatten();
         let blocks: Vec<_> = page
             .blocks
             .into_iter()
@@ -974,15 +982,8 @@ impl TranscriptView {
             .rows
             .iter()
             .position(|row| row.run == run && matches!(row.kind, TranscriptRowKind::Block(_)));
-        let range = if replace {
-            let end = self
-                .rows
-                .iter()
-                .rposition(|row| row.run == run && matches!(row.kind, TranscriptRowKind::Block(_)));
-            match (first_block, end) {
-                (Some(start), Some(end)) => start..end + 1,
-                _ => self.row_end_for_run(run)..self.row_end_for_run(run),
-            }
+        let range = if let Some(rows) = reloaded_rows {
+            rows
         } else if earlier {
             let start = first_block.unwrap_or_else(|| self.row_end_for_run(run));
             start..start
@@ -998,7 +999,11 @@ impl TranscriptView {
         {
             if earlier {
                 loaded.resident.start -= 1;
-            } else if replace {
+            } else if reload {
+                if loaded.resident.end == loaded.pages.len() {
+                    loaded.next_cursor = next_cursor;
+                }
+            } else if loaded.pages.is_empty() {
                 loaded.pages = vec![None];
                 loaded.resident = 0..1;
                 loaded.next_cursor = next_cursor;

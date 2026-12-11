@@ -236,6 +236,17 @@ impl LoadedTranscriptRun {
         }
     }
 
+    /// The cursor the last page in memory started after; None for a run with nothing in memory.
+    fn last_page_start(&self) -> Option<Option<TranscriptCursor>> {
+        self.pages.get(self.resident.end.checked_sub(1)?).copied()
+    }
+
+    /// Whether a page starting after `after` is the last page in memory, loaded again.
+    fn reloads_last_page(&self, after: Option<u64>) -> bool {
+        self.last_page_start()
+            .is_some_and(|start| start.and_then(TranscriptCursor::after_sequence) == after)
+    }
+
     /// The page that ends where the pages in memory begin.
     fn is_earlier_page(&self, ends_at: Option<TranscriptCursor>) -> bool {
         ends_at.is_some()

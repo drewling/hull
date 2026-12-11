@@ -47,9 +47,14 @@ impl TranscriptView {
         {
             return Err(INVALID);
         }
-        self.accept_page(run, page, requested_cursor.is_none(), cx)
-            .then_some(())
-            .ok_or(MISMATCH)
+        self.accept_page(
+            run,
+            page,
+            requested_cursor.and_then(TranscriptCursor::after_sequence),
+            cx,
+        )
+        .then_some(())
+        .ok_or(MISMATCH)
     }
 
     fn accept_fragment_page(
@@ -100,7 +105,7 @@ impl TranscriptView {
             self.restore_failed_final_fragment(run, rollback_state);
             return Err(INVALID);
         };
-        if !self.accept_page(run, completed_page, assembly.starts_at_beginning(), cx) {
+        if !self.accept_page(run, completed_page, assembly.after_sequence(), cx) {
             self.restore_failed_final_fragment(run, rollback_state);
             return Err(MISMATCH);
         }
