@@ -261,6 +261,8 @@ enum TranscriptRowKind {
         task: TaskId,
         index: usize,
         message: Message,
+        /// When the run began, the saved time of its task input.
+        started_at: hull_core::Timestamp,
     },
     Block(TranscriptMessageBlock),
 }
@@ -839,6 +841,7 @@ impl TranscriptView {
             state: Some(hull_core::RunState::Running),
             task: started.task,
             user_messages: Vec::new(),
+            started_at: hull_core::Timestamp::now(),
         };
         self.run_descriptors
             .retain(|descriptor| descriptor.run != started.run);

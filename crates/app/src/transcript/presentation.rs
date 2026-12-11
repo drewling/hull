@@ -483,17 +483,17 @@ impl TranscriptView {
                                     };
                                     let display_message = display_message.as_ref();
                                     let rendered = match &row.kind {
-                                        TranscriptRowKind::Prompt { index, .. } => {
-                                            render_message_row(
-                                                display_message,
-                                                row.key(),
-                                                (*index + 1) as u64,
-                                                None,
-                                                CompactionDivider::First,
-                                                &render_context,
-                                            )
-                                            .into_any()
-                                        }
+                                        TranscriptRowKind::Prompt {
+                                            index, started_at, ..
+                                        } => render_message_row(
+                                            display_message,
+                                            row.key(),
+                                            (*index + 1) as u64,
+                                            Some(*started_at),
+                                            CompactionDivider::First,
+                                            &render_context,
+                                        )
+                                        .into_any(),
                                         TranscriptRowKind::Block(block) => render_message_row(
                                             display_message,
                                             row.key(),
@@ -950,6 +950,7 @@ fn render_plain_message_row(
                     display_role,
                     message.role() == Role::User && sender.is_none(),
                 ),
+                committed_at,
                 key,
                 expanded,
                 research_result.as_ref(),
@@ -970,6 +971,7 @@ fn render_plain_message_row(
 
 fn render_message_row_labels(
     (role, is_user): (&str, bool),
+    committed_at: Option<hull_core::Timestamp>,
     key: TranscriptMessageKey,
     expanded: bool,
     research_result: Option<&ResearchTranscript>,
@@ -999,6 +1001,22 @@ fn render_message_row_labels(
                 })
                 .child(role.to_owned()),
         )
+        // Shown while the pointer is over the message or an action on it has keyboard focus.
+        .children(committed_at.map(|at| {
+            let shown = render_context
+                .copy_focus
+                .contains_focused(render_context.window, cx);
+            div()
+                .text_size(px(crate::theme::META_SIZE))
+                .text_color(theme.text_muted)
+                .opacity(if shown { 1. } else { 0. })
+                .group_hover("transcript-message", |style| style.opacity(1.))
+                .child(crate::format::message_time(
+                    at,
+                    hull_core::Timestamp::now(),
+                    &jiff::tz::TimeZone::system(),
+                ))
+        }))
         .children(research_result.map(|result| {
             result_details_button(
                 key,

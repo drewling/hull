@@ -459,6 +459,7 @@ impl TranscriptView {
         let Some(task) = loaded.metadata.task else {
             return Vec::new();
         };
+        let started_at = loaded.metadata.started_at;
         loaded
             .metadata
             .user_messages
@@ -470,6 +471,7 @@ impl TranscriptView {
                     task,
                     index,
                     message: message.clone(),
+                    started_at,
                 },
             })
             .collect()

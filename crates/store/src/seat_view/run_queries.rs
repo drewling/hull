@@ -31,7 +31,7 @@ impl Store {
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
             validate_seat_scope(&transaction, project, seat)?;
             let mut statement = transaction.prepare(
-                "SELECT r.id,r.task_id,wi.input_json,r.state
+                "SELECT r.id,r.task_id,wi.input_json,r.state,r.started_at
                    FROM runs r JOIN seats s ON s.id=r.seat_id
                    LEFT JOIN tasks wi
                      ON wi.id=r.task_id AND wi.project_id=r.project_id
@@ -51,12 +51,13 @@ impl Store {
                         row.get::<_, Option<String>>(1)?,
                         row.get::<_, Option<String>>(2)?,
                         row.get::<_, String>(3)?,
+                        row.get::<_, String>(4)?,
                     ))
                 },
             )?;
             let mut sources = Vec::new();
             for row in rows {
-                let (run, task, input, state) = row?;
+                let (run, task, input, state, started_at) = row?;
                 if project.is_some() != task.is_some() {
                     return Err(StoreError::Persistence(
                         crate::PersistenceError::MalformedRecord,
@@ -69,6 +70,7 @@ impl Store {
                     input: input
                         .map(|input| serde_json::from_str(&input).map_err(StoreError::from))
                         .transpose()?,
+                    started_at: crate::parse_timestamp(&started_at)?,
                 });
             }
             drop(statement);

@@ -87,6 +87,17 @@ pub(crate) fn local_month_day_time(at: hull_core::Timestamp) -> String {
         .to_string()
 }
 
+/// A message's local time against an injected clock and timezone: `9:41 AM` today, otherwise
+/// the date too, as in `Dec 3, 9:41 AM`.
+pub(crate) fn message_time(at: Timestamp, now: Timestamp, timezone: &TimeZone) -> String {
+    let local = at.as_utc().to_zoned(timezone.clone());
+    if local.date() == now.as_utc().to_zoned(timezone.clone()).date() {
+        local.strftime("%-I:%M %p").to_string()
+    } else {
+        local.strftime("%b %-d, %-I:%M %p").to_string()
+    }
+}
+
 /// Format a timestamp relative to an injected clock and timezone.
 ///
 /// Today uses a time; older dates use a month and day. The compact label omits
@@ -141,7 +152,34 @@ pub(crate) fn usage_label(usage: &hull_core::UsageTotals) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::cost_label;
+    use super::{cost_label, message_time};
+    use hull_core::Timestamp;
+    use jiff::tz::TimeZone;
+
+    #[test]
+    fn message_time_adds_the_date_only_for_earlier_days() {
+        let at = |text: &str| Timestamp::from_utc(text.parse().unwrap()).unwrap();
+        let now = at("2026-12-10T18:00:00Z");
+        let utc = TimeZone::UTC;
+        assert_eq!(
+            message_time(at("2026-12-10T09:41:00Z"), now, &utc),
+            "9:41 AM"
+        );
+        assert_eq!(
+            message_time(at("2026-12-03T21:05:00Z"), now, &utc),
+            "Dec 3, 9:05 PM"
+        );
+        // The day is the viewer's, not UTC's.
+        let tokyo = TimeZone::get("Asia/Tokyo").unwrap();
+        assert_eq!(
+            message_time(at("2026-12-10T16:00:00Z"), now, &tokyo),
+            "1:00 AM"
+        );
+        assert_eq!(
+            message_time(at("2026-12-09T14:30:00Z"), now, &tokyo),
+            "Dec 9, 11:30 PM"
+        );
+    }
 
     #[test]
     fn cost_label_never_reads_an_unknown_price_as_zero() {
