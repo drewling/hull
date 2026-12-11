@@ -317,7 +317,7 @@ fn validate_preview_destination(
     }
 }
 
-fn candidate_target_name(
+pub(super) fn candidate_target_name(
     candidate: &GitHubSkillCandidate,
 ) -> Result<&str, GitHubSkillInstallIssue> {
     candidate
@@ -382,13 +382,23 @@ fn commit_install(request: InstallCommit) -> Result<GitHubSkillInstallOutcome, R
         candidate,
         request.package,
         request.preview.root_identity,
+        discovery::install::InstallTarget::New,
     ) {
-        Ok(path) => Ok(GitHubSkillInstallOutcome::Installed {
-            source_id: request.preview.destination.source_id.clone(),
-            path,
-            commit_sha: candidate.commit_sha.clone(),
-            skill_path: candidate.skill_path.clone(),
-        }),
+        Ok(path) => {
+            if let Err(error) = super::update::record_install(
+                &request.context.source_path,
+                path.clone(),
+                (**candidate).clone(),
+            ) {
+                tracing::warn!(%error, "installed skill but could not record its GitHub source");
+            }
+            Ok(GitHubSkillInstallOutcome::Installed {
+                source_id: request.preview.destination.source_id.clone(),
+                path,
+                commit_sha: candidate.commit_sha.clone(),
+                skill_path: candidate.skill_path.clone(),
+            })
+        }
         Err(discovery::install::PackageInstallError::Conflict) => {
             Ok(GitHubSkillInstallOutcome::Conflict { path: target_path })
         }
@@ -510,7 +520,7 @@ mod windows_tests {
     }
 }
 
-fn package_install_issue(
+pub(super) fn package_install_issue(
     error: discovery::install::PackageInstallError,
 ) -> GitHubSkillInstallIssue {
     match error {

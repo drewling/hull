@@ -54,7 +54,7 @@ impl Runtime {
                         .iter()
                         .any(|session| session.key().server() == name)
                 {
-                    HostMcpRecordedStatus::Registered
+                    HostMcpRecordedStatus::ToolsListed
                 } else if let Some(failure) = failures
                     .get(&None)
                     .and_then(|entries| entries.iter().find(|entry| entry.server == name))
@@ -79,7 +79,8 @@ impl Runtime {
     }
 
     /// Connects to a saved or built-in host server once, even if disabled, and lists the tools
-    /// seats would get. The session is closed and no live state or recorded status changes.
+    /// seats would get. The test session is closed. An enabled server that was not live is then connected, so the
+    /// recorded status matches.
     ///
     /// # Errors
     /// Returns an error when the registry is unavailable or has no such server; a server that
@@ -98,6 +99,8 @@ impl Runtime {
             })?
             .remove(&name)
             .ok_or(RuntimeError::McpRegistryChanged)?;
+        let saved_enabled = server_enabled(&server);
+        let key = name.clone();
         if let Some(fields) = server.as_object_mut() {
             fields.insert("enabled".into(), Value::Bool(true));
         }
@@ -123,10 +126,43 @@ impl Runtime {
                     .map(|tool| tool.name)
                     .collect();
                 tools.sort();
+                // An enabled server that now answers but was not live, such as one that failed
+                // at startup, is connected through the same path a save uses.
+                self.connect_if_not_live(&key, saved_enabled).await?;
                 HostMcpTestResult::Connected(tools)
             }
             Err(failure) => HostMcpTestResult::Failed(failure),
         })
+    }
+
+    async fn connect_if_not_live(&self, name: &str, enabled: bool) -> Result<(), RuntimeError> {
+        let live = || -> Result<bool, RuntimeError> {
+            Ok(self
+                .inner
+                .host_mcp
+                .read()
+                .map_err(|_| RuntimeError::StoreWorkerFailed)?
+                .sessions
+                .iter()
+                .any(|session| session.key().server() == name))
+        };
+        if !enabled || live()? {
+            return Ok(());
+        }
+        let _permit = self
+            .inner
+            .host_mcp_mutation_gate
+            .acquire()
+            .await
+            .map_err(|_| RuntimeError::ShuttingDown)?;
+        self.ensure_host_mcp_refresh_available()?;
+        // Another change may have connected it while this waited for the gate.
+        if live()? {
+            return Ok(());
+        }
+        self.refresh_host_mcp()
+            .await
+            .map_err(|_| RuntimeError::McpSavedRefreshFailed)
     }
 
     /// Adds, edits or renames a host server using the displayed revision for an edit.
@@ -178,14 +214,13 @@ impl Runtime {
         tokio::spawn(async move {
             let _operation = operation;
             let registry = runtime.read_mcp_registry(directory.clone()).await?;
-            let (endpoint, client) = registry
+            let endpoint = registry
                 .get(&name)
-                .and_then(sign_in_target)
+                .and_then(|server| server.get("url")?.as_str().map(str::to_owned))
                 .ok_or(RuntimeError::McpRegistryChanged)?;
             hull_mcp::sign_in(
                 &endpoint,
                 &crate::host_mcp_lifecycle::auth_directory(&directory),
-                client,
                 crate::auth::launch_browser,
             )
             .await
@@ -286,7 +321,7 @@ impl Runtime {
         .await
     }
 
-    async fn update_host_mcp(
+    pub(crate) async fn update_host_mcp(
         &self,
         edit: impl FnOnce(&Registry) -> Result<HostMcpChanges, RuntimeError> + Send + 'static,
     ) -> Result<(), RuntimeError> {
@@ -397,8 +432,6 @@ fn summarize(
             endpoint: present("url"),
             env: present("env"),
             headers: present("headers"),
-            client_id: present("client_id"),
-            client_secret: present("client_secret"),
         },
     })
 }
@@ -408,16 +441,6 @@ fn is_builtin(name: &str, saved: &Registry) -> bool {
         && saved
             .get(name)
             .is_none_or(|server| server.get("command").is_none() && server.get("url").is_none())
-}
-
-/// The URL to sign in to and the OAuth client saved on the server entry, if any.
-fn sign_in_target(server: &Value) -> Option<(String, Option<hull_mcp::OAuthClient>)> {
-    let text = |key: &str| server.get(key)?.as_str().map(str::to_owned);
-    let client = text("client_id").map(|id| hull_mcp::OAuthClient {
-        id,
-        secret: text("client_secret"),
-    });
-    Some((text("url")?, client))
 }
 
 fn edited_server(
@@ -442,8 +465,6 @@ fn edited_server(
     apply_field(&mut fields, "url", edit.endpoint)?;
     apply_field(&mut fields, "env", edit.env)?;
     apply_field(&mut fields, "headers", edit.headers)?;
-    apply_field(&mut fields, "client_id", edit.client_id)?;
-    apply_field(&mut fields, "client_secret", edit.client_secret)?;
     let server = Value::Object(fields);
     if !validate_host_mcp_import(name, &server) {
         return Err(RuntimeError::InvalidToolRegistration);
@@ -469,28 +490,4 @@ fn apply_field<T: Serialize>(
         }
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn sign_in_uses_the_client_saved_on_the_server_entry() {
-        let entry = serde_json::json!({
-            "type": "http", "url": "https://mcp.example/drive",
-            "client_id": "id-1", "client_secret": "secret-1"
-        });
-        let (endpoint, client) = sign_in_target(&entry).unwrap();
-        let client = client.unwrap();
-        assert_eq!(endpoint, "https://mcp.example/drive");
-        assert_eq!(
-            (client.id.as_str(), client.secret.as_deref()),
-            ("id-1", Some("secret-1"))
-        );
-
-        let plain = serde_json::json!({"type": "http", "url": "https://mcp.example/drive"});
-        assert!(sign_in_target(&plain).unwrap().1.is_none());
-        assert!(sign_in_target(&serde_json::json!({"command": "x"})).is_none());
-    }
 }

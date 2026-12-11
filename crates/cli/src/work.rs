@@ -19,6 +19,7 @@ pub(super) async fn work_create(
     project: Option<&str>,
     seat: Option<&str>,
     prompt: &str,
+    detach: bool,
     artifact_root: &Path,
 ) -> Result<Value, CliError> {
     let project = selected_project(runtime, default_project, project).await?;
@@ -33,7 +34,7 @@ pub(super) async fn work_create(
     let requested_seat = seat
         .map(|seat| parse_id::<SeatId>(seat, "seat"))
         .transpose()?;
-    let (start_route, queued_reason) = if let Some(seat) = requested_seat {
+    let (start_route, mut queued_reason) = if let Some(seat) = requested_seat {
         let selection = runtime.seat_model_selection(project, seat).await?;
         let route_status = Some(&selection.current_route);
         let no_host_default = matches!(
@@ -95,39 +96,62 @@ pub(super) async fn work_create(
             input: vec![message.clone()],
         })
         .await?;
-    let start_result = if let Some(route) = start_route {
-        Some(
+    let created = CreatedWorkContext {
+        project,
+        task,
+        seat,
+        scope,
+        run: RunId::new(),
+    };
+    let use_seat_model = requested_seat.is_some();
+    let start_result = match start_route {
+        // The running app owns the run; its result lands on the work for `work status`.
+        Some(route) if detach => {
+            let (runtime, run) = (runtime.clone(), created.run);
+            tokio::spawn(async move {
+                let started = start_created_work(&runtime, created, message, route, use_seat_model);
+                if let Err(error) = Box::pin(started).await {
+                    // `work status` reports the work blocked with this error.
+                    let reason = format!("Could not run this work: {error}");
+                    if let Err(error) = runtime.block_work(project, task, seat, reason).await {
+                        tracing::warn!(%error, "could not record a detached work failure");
+                    }
+                }
+            });
+            Some((run, "starting", "queued"))
+        }
+        Some(route) => Some(
             Box::pin(start_created_work(
                 runtime,
-                CreatedWorkContext {
-                    project,
-                    task,
-                    seat,
-                    scope,
-                },
+                created,
                 message,
                 route,
-                requested_seat.is_some(),
+                use_seat_model,
             ))
             .await?,
-        )
-    } else {
-        None
+        ),
+        None => None,
     };
-    let start_reason = if start_result.is_some() {
-        None
-    } else {
-        queued_reason
-    };
+    let mut status = start_result
+        .as_ref()
+        .map_or("queued", |(_, _, status)| *status);
+    if detach && start_result.is_none() {
+        let reason = "No provider route is available to run this work.";
+        runtime
+            .block_work(project, task, seat, reason.into())
+            .await?;
+        queued_reason = Some(reason);
+        status = "blocked";
+    }
     Ok(json!({
         "project": project,
         "task": task,
         "seat": seat,
         "title": title,
-        "status": start_result.as_ref().map_or("queued", |(_, _, status)| *status),
+        "status": status,
         "run": start_result.as_ref().map(|(run, _, _)| run),
         "run_status": start_result.as_ref().map_or("not_started", |(_, state, _)| *state),
-        "start_reason": start_reason
+        "start_reason": queued_reason
     }))
 }
 
@@ -303,6 +327,7 @@ struct CreatedWorkContext {
     task: TaskId,
     seat: SeatId,
     scope: Scope,
+    run: RunId,
 }
 
 async fn start_created_work(
@@ -317,8 +342,8 @@ async fn start_created_work(
         task,
         seat,
         scope,
+        run,
     } = work;
-    let run = RunId::new();
     let progress = super::seat_send::skill_install_progress(runtime, run)?;
     let generation = runtime
         .run_work_turn(hull_runtime::WorkTurn {

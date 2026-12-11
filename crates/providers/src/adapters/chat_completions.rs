@@ -172,21 +172,32 @@ impl Provider for ChatCompletionsAdapter {
                 .post(url)
                 .header("content-type", "application/json")
                 .json(&body);
-            let keyless = credentials.is_none();
             builder = with_openrouter_attribution(builder, &base_url);
-            if let Some(credentials) = credentials {
-                let credential_ref = request
-                    .route()
-                    .credential
-                    .as_ref()
-                    .ok_or(ProviderError::Authentication)?;
-                let secret = credentials
-                    .resolve(credential_ref)
-                    .map_err(super::AuthError::into_provider_error)?;
+            let secret = match credentials {
+                Some(credentials) => {
+                    let credential_ref = request
+                        .route()
+                        .credential
+                        .as_ref()
+                        .ok_or(ProviderError::Authentication)?;
+                    Some(
+                        credentials
+                            .resolve(credential_ref)
+                            .map_err(super::AuthError::into_provider_error)?,
+                    )
+                }
+                None => None,
+            };
+            if let Some(secret) = &secret {
                 builder = builder.bearer_auth(secret.expose());
             }
             let response = send_cancellable(builder, &cancellation).await?;
-            let response = checked_response(response, &cancellation, keyless).await?;
+            let response = checked_response(
+                response,
+                &cancellation,
+                secret.as_ref().map(|secret| secret.expose()),
+            )
+            .await?;
             let state = StreamState {
                 events: SseResponseStream::new(response, cancellation.clone()),
                 cancellation,
@@ -194,6 +205,7 @@ impl Provider for ChatCompletionsAdapter {
                 tool_names,
                 tools: BTreeMap::new(),
                 usage: TokenUsage::default(),
+                max_output_tokens: request.max_output_tokens(),
                 finish_reason: None,
                 done: false,
             };
@@ -236,7 +248,7 @@ pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderE
         for block in message.content() {
             match block {
                 ContentBlock::Text { text: part } => {
-                    text.push(part.as_str());
+                    text.push(part.clone());
                     content.push(json!({"type":"text", "text":part}));
                 }
                 ContentBlock::Image { artifact } => {
@@ -254,7 +266,11 @@ pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderE
                     }
                     let bytes = request.file(artifact)?;
                     if !bytes.starts_with(b"%PDF-") {
-                        return Err(ProviderError::UnsupportedFile);
+                        let part = ProviderRequest::file_text(bytes, name)
+                            .ok_or(ProviderError::UnsupportedFile)?;
+                        content.push(json!({"type":"text", "text":part}));
+                        text.push(part);
+                        continue;
                     }
                     let data = base64::engine::general_purpose::STANDARD.encode(bytes);
                     content.push(json!({"type":"file", "file":{"filename":name, "file_data":format!("data:application/pdf;base64,{data}")}}));
@@ -362,6 +378,7 @@ struct StreamState {
     tool_names: WireToolNames,
     tools: BTreeMap<u32, ActiveTool>,
     usage: TokenUsage,
+    max_output_tokens: Option<u32>,
     finish_reason: Option<String>,
     done: bool,
 }
@@ -422,6 +439,15 @@ impl StreamState {
             self.pending
                 .push_back(Ok(ProviderEvent::TextDelta(text.to_owned())));
         }
+        // OpenRouter sends `reasoning`; DeepSeek-style endpoints send `reasoning_content`.
+        if let Some(text) = ["/delta/reasoning", "/delta/reasoning_content"]
+            .into_iter()
+            .find_map(|path| choice.pointer(path).and_then(Value::as_str))
+            .filter(|text| !text.is_empty())
+        {
+            self.pending
+                .push_back(Ok(ProviderEvent::ReasoningSummaryDelta(text.to_owned())));
+        }
         for call in choice
             .pointer("/delta/tool_calls")
             .and_then(Value::as_array)
@@ -431,7 +457,9 @@ impl StreamState {
             self.tool_call_delta(call)?;
         }
         if let Some(reason) = choice.get("finish_reason").and_then(Value::as_str) {
-            self.complete_tools()?;
+            if !matches!(reason, "length" | "content_filter") {
+                self.complete_tools()?;
+            }
             self.finish_reason = Some(reason.to_owned());
         }
         Ok(())
@@ -521,11 +549,13 @@ impl StreamState {
         self.done = true;
         let reason = self.finish_reason.take().ok_or(ProviderError::Protocol)?;
         self.pending.push_back(Ok(ProviderEvent::Usage(self.usage)));
-        self.pending.push_back(Ok(if reason == "length" {
-            ProviderEvent::Incomplete
-        } else {
-            ProviderEvent::Completed
-        }));
+        self.pending.push_back(match reason.as_str() {
+            "length" => Err(ProviderError::MaxTokens {
+                max_output_tokens: self.max_output_tokens.unwrap_or_default(),
+            }),
+            "content_filter" => Ok(ProviderEvent::Incomplete),
+            _ => Ok(ProviderEvent::Completed),
+        });
         Ok(())
     }
 }

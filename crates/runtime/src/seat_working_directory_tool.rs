@@ -1,9 +1,11 @@
 use crate::runtime_error::RuntimeStoreFailure;
 use crate::{Runtime, RuntimeError, StoreError, tools::tool_error as error};
-use hull_core::{AttemptId, ContentBlock, ProjectRelativePath, RunContext, ToolCall, ToolOutcome};
+use hull_core::{
+    AttemptId, ContentBlock, ProjectFolders, ProjectRelativePath, RunContext, ToolCall, ToolOutcome,
+};
 use hull_store::SetSeatWorkingDirectoryForRunInput;
 use serde::Deserialize;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use tokio_util::sync::CancellationToken;
 
 #[derive(Deserialize)]
@@ -14,7 +16,6 @@ struct SetWorkingDirectoryArguments {
 
 pub(crate) async fn set_working_directory(
     runtime: &Runtime,
-    root: PathBuf,
     context: &RunContext,
     attempt: AttemptId,
     call: &ToolCall,
@@ -58,7 +59,11 @@ pub(crate) async fn set_working_directory(
             "the working-directory update was cancelled before saving",
         );
     }
-    if let Err(reason) = validate_directory(&root, input.path.as_ref()).await {
+    let folders = match runtime.seat_folders(project, context.owner).await {
+        Ok((folders, _)) => folders,
+        Err(error) => return store_error(&error),
+    };
+    if let Err(reason) = validate_directory(&folders, input.path.as_ref()).await {
         return error("invalid_working_directory", &reason);
     }
     if cancellation.is_cancelled() {
@@ -76,7 +81,7 @@ pub(crate) async fn set_working_directory(
     {
         Ok(saved) => {
             let path = saved.path.as_ref().map_or_else(
-                || "project root".to_owned(),
+                || "your checkout's root".to_owned(),
                 std::string::ToString::to_string,
             );
             ToolOutcome::Success {
@@ -90,9 +95,10 @@ pub(crate) async fn set_working_directory(
 }
 
 async fn validate_directory(
-    root: &Path,
+    folders: &ProjectFolders,
     relative: Option<&ProjectRelativePath>,
 ) -> Result<(), String> {
+    let root = folders.root();
     let root_to_validate = root.to_path_buf();
     tokio::task::spawn_blocking(move || hull_store::validate_project_root(&root_to_validate))
         .await
@@ -101,11 +107,11 @@ async fn validate_directory(
     let Some(relative) = relative else {
         return Ok(());
     };
-    let candidate = tokio::fs::canonicalize(root.join(relative.as_str()))
+    let candidate = tokio::fs::canonicalize(folders.resolve(root, Path::new(relative.as_str())))
         .await
         .map_err(|_| "the requested project directory does not exist".to_owned())?;
-    if !candidate.starts_with(root) {
-        return Err("the requested path resolves outside the project root".to_owned());
+    if folders.containing(&candidate).is_none() {
+        return Err("the requested path resolves outside the project folders".to_owned());
     }
     if !candidate.is_dir() {
         return Err("the requested project path is not a directory".to_owned());
@@ -141,18 +147,19 @@ mod tests {
         std::fs::create_dir_all(root.join("apps/api")).unwrap();
         std::fs::create_dir_all(directory.path().join("outside")).unwrap();
         let root = tokio::fs::canonicalize(root).await.unwrap();
+        let folders = hull_core::ProjectFolders::new(root.clone(), Vec::new());
         let nested = ProjectRelativePath::new("apps/api").unwrap();
-        assert!(validate_directory(&root, Some(&nested)).await.is_ok());
-        assert!(validate_directory(&root, None).await.is_ok());
+        assert!(validate_directory(&folders, Some(&nested)).await.is_ok());
+        assert!(validate_directory(&folders, None).await.is_ok());
         let missing = ProjectRelativePath::new("missing").unwrap();
-        assert!(validate_directory(&root, Some(&missing)).await.is_err());
+        assert!(validate_directory(&folders, Some(&missing)).await.is_err());
 
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink(directory.path().join("outside"), root.join("escape"))
                 .unwrap();
             let escape = ProjectRelativePath::new("escape").unwrap();
-            assert!(validate_directory(&root, Some(&escape)).await.is_err());
+            assert!(validate_directory(&folders, Some(&escape)).await.is_err());
         }
     }
 }

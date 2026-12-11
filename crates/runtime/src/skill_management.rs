@@ -12,7 +12,7 @@ use crate::{
     Runtime, RuntimeError,
     skills::{
         LoadedSkill, SkillDefinitionIdentity, SkillDiagnostic, SkillMetadata, SkillRegistry,
-        SkillScope, SkillSourceId,
+        SkillScope, SkillSourceId, discovery::GitHubSkillInstallation,
     },
 };
 use discovery::{discover_registry, snapshot};
@@ -91,6 +91,8 @@ pub struct SkillDefinitionView {
     pub would_be_active: bool,
     pub can_delete: bool,
     pub can_disable: bool,
+    /// Set when Hull installed this definition's directory from GitHub.
+    pub github: Option<GitHubSkillInstallation>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -107,6 +109,8 @@ struct SkillConfiguration {
     sources: Vec<RegisteredSource>,
     #[serde(default)]
     disabled: Vec<SkillDefinitionIdentity>,
+    #[serde(default)]
+    github_installs: Vec<GitHubSkillInstallation>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -275,6 +279,23 @@ impl Runtime {
                     true,
                 ))
             })
+        })
+        .await
+    }
+
+    /// The user-scope skill folders registered on this Mac.
+    pub(crate) async fn user_skill_folders(&self) -> Result<Vec<PathBuf>, RuntimeError> {
+        let config_path = configuration_path(&self.inner.artifact_root);
+        let lock = Arc::clone(&self.inner.skill_config_lock);
+        self.blocking_call(move || {
+            let _guard = lock.lock().map_err(|_| RuntimeError::StoreWorkerFailed)?;
+            let configuration: SkillConfiguration = read_configuration(&config_path)?;
+            Ok(configuration
+                .sources
+                .into_iter()
+                .filter(|source| source.scope == SkillSourceScope::User)
+                .map(|source| source.canonical_root)
+                .collect())
         })
         .await
     }

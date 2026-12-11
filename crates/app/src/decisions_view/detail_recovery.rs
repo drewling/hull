@@ -33,6 +33,8 @@ impl DecisionsView {
     pub(crate) fn set_detail_active(&mut self, active: bool, cx: &mut Context<Self>) {
         if self.detail_active != active {
             self.detail_active = active;
+            self.file_preview
+                .update(cx, |preview, _| preview.set_active(active));
             self.schedule_detail_toast(cx);
         }
     }

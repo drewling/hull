@@ -16,7 +16,9 @@ type ProcessChild = windows::ProcessChild;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-use windows::{spawn_sanitized_process, terminate_process_group, wait_for_leader};
+pub(crate) use windows::spawn_sanitized_process;
+#[cfg(windows)]
+use windows::{terminate_process_group, wait_for_leader};
 
 #[derive(Clone, Copy)]
 pub(super) enum ProcessAuthority {

@@ -1,6 +1,7 @@
 use crate::{ArtifactRef, ContentHash, MessageId, ProviderCallId, ToolCallId};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -184,26 +185,44 @@ impl ToolResult {
 pub struct Message {
     id: MessageId,
     role: Role,
-    content: Vec<ContentBlock>,
+    /// Shared so cloning a message for history, counting or dispatch does not copy its content.
+    content: Arc<[ContentBlock]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sender_label: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     display_text: Option<String>,
+    /// The readable reasoning summary the model shared before this message; never sent back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reasoning_summary: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     covered_up_to: Option<MessageId>,
 }
 
 impl Message {
     #[must_use]
-    pub const fn new(id: MessageId, role: Role, content: Vec<ContentBlock>) -> Self {
+    pub fn new(id: MessageId, role: Role, content: Vec<ContentBlock>) -> Self {
         Self {
             id,
             role,
-            content,
+            content: content.into(),
             sender_label: None,
             display_text: None,
+            reasoning_summary: None,
             covered_up_to: None,
         }
+    }
+
+    /// Attaches the reasoning summary shown with this message; blank summaries are dropped.
+    #[must_use]
+    pub fn with_reasoning_summary(mut self, summary: &str) -> Self {
+        let summary = summary.trim();
+        self.reasoning_summary = (!summary.is_empty()).then(|| summary.to_owned());
+        self
+    }
+
+    #[must_use]
+    pub fn reasoning_summary(&self) -> Option<&str> {
+        self.reasoning_summary.as_deref()
     }
 
     #[must_use]

@@ -24,6 +24,8 @@ use std::{fs, path::PathBuf, process::ExitCode};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum CaptureFixture {
     Standard,
+    OlderRuns,
+    LongRun,
     EmptyHull,
     CodeBlock,
     LargeCodeBlock,
@@ -230,6 +232,8 @@ fn main() -> ExitCode {
 }
 
 const FIXTURE_FLAGS: &[(&str, CaptureFixture)] = &[
+    ("--older-runs-fixture", CaptureFixture::OlderRuns),
+    ("--long-run-fixture", CaptureFixture::LongRun),
     ("--empty-hull-fixture", CaptureFixture::EmptyHull),
     ("--code-block-fixture", CaptureFixture::CodeBlock),
     ("--large-code-block-fixture", CaptureFixture::LargeCodeBlock),
@@ -578,7 +582,7 @@ async fn seed(
     if fixture == CaptureFixture::InboxHandling {
         seed_question(
             &store,
-            project,
+            Scope::new(project, None, None)?,
             seat,
             "Which audit item should the team handle next?",
             &["Review the current work", "Choose another item"],
@@ -617,6 +621,14 @@ async fn seed(
             )],
         })?;
         seed_failed_project_run(&store, designer, failed_task, scope)?;
+        // One question inside the mission so its row, page and slice show a waiting count.
+        seed_question(
+            &store,
+            scope,
+            designer,
+            "Should seats group by team or by role?",
+            &["By team", "By role"],
+        )?;
     }
     if let Some(interval) = away_interval {
         set_presence(&store, PresenceMode::Present, Some(interval))?;
@@ -936,6 +948,35 @@ fn seed_transcript(
     if fixture == CaptureFixture::HostDelegation {
         return seed_host_delegation(store);
     }
+    if fixture == CaptureFixture::OlderRuns {
+        for text in [
+            "The vault passphrase is saffron-lantern-42.",
+            "Noted, nothing else is needed from that.",
+            "Thanks, moving on to the migration.",
+        ] {
+            let earlier = RunId::new();
+            store.begin_run(&hull_store::NewRun {
+                id: earlier,
+                target: hull_core::RunTarget::Project {
+                    project: Scope::new(project, None, None)?.project(),
+                    task,
+                },
+                seat,
+                route_id: "route".to_owned(),
+                model: "model".to_owned(),
+            })?;
+            store.append_transcript(
+                earlier,
+                AttemptId::FIRST,
+                &Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text { text: text.into() }],
+                ),
+            )?;
+            store.finish_run(earlier, RunState::Completed, seat, None)?;
+        }
+    }
     let run = RunId::new();
     store.begin_run(&hull_store::NewRun {
         id: run,
@@ -953,7 +994,32 @@ fn seed_transcript(
         Ok(())
     };
     let mut last_message = None;
-    let transcript: Vec<(Role, &str)> = if fixture == CaptureFixture::LargeCodeBlock {
+    let long_run: Vec<(Role, String)> = (0..1500)
+        .map(|n| {
+            let role = if n % 2 == 0 {
+                Role::User
+            } else {
+                Role::Assistant
+            };
+            let first = if n == 0 {
+                " The vault passphrase is saffron-lantern-42."
+            } else {
+                ""
+            };
+            (
+                role,
+                format!(
+                    "Long run message {n}.{first} The reply keeps going so a page holds many rows."
+                ),
+            )
+        })
+        .collect();
+    let transcript: Vec<(Role, &str)> = if fixture == CaptureFixture::LongRun {
+        long_run
+            .iter()
+            .map(|(role, text)| (*role, text.as_str()))
+            .collect()
+    } else if fixture == CaptureFixture::LargeCodeBlock {
         Vec::new()
     } else if fixture == CaptureFixture::CodeBlock {
         vec![(Role::Assistant, CODE_BLOCK_MESSAGE)]
@@ -1305,7 +1371,13 @@ fn seed_questions(
             || (*question).to_owned(),
             |batch| format!("{question} (batch {batch})"),
         );
-        let request = seed_question(store, project, seat, &question, options)?;
+        let request = seed_question(
+            store,
+            Scope::new(project, None, None)?,
+            seat,
+            &question,
+            options,
+        )?;
         requests.push((request, seat));
     }
     Ok(requests)
@@ -1314,7 +1386,7 @@ fn seed_questions(
 /// Opens one question at its asking seat; capture scenarios decide when to route it.
 fn seed_question(
     store: &Store,
-    project: ProjectId,
+    scope: Scope,
     seat: SeatId,
     question: &str,
     options: &[&str],
@@ -1323,7 +1395,7 @@ fn seed_question(
     let request = DecisionRequest {
         id: DecisionId::new(),
         revision: DecisionRevision::FIRST,
-        scope: hull_core::DecisionScope::Project(Scope::new(project, None, None)?),
+        scope: hull_core::DecisionScope::Project(scope),
         created_at,
         origin: DecisionOrigin {
             task: None,

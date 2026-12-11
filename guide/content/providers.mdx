@@ -1,0 +1,18 @@
+---
+title: Providers and search
+description: OpenRouter, provider timeouts and how web search picks a backend.
+---
+
+## OpenRouter
+
+Use `provider` `openrouter`, `auth` `api_key` and the exact model ID. Hull reads `OPENROUTER_API_KEY`. Prompts and tool schemas go to OpenRouter and the model provider, so review their data handling.
+
+## Timeouts
+
+In `provider-routes.json`, `connect_timeout_seconds` defaults to 10 and `stream_idle_timeout_seconds` to 600, resetting on each read. `null` permits long silence. Runs remain cancellable.
+
+## Web search
+
+`web_search` uses the model's own search first, then any key you added in **Settings > Tools** (Firecrawl, Exa, Parallel, Tavily, in that order), then Firecrawl's free keyless tier. The keyless tier is rate limited per IP address and refuses VPN and proxy addresses.
+
+Keys are saved in `credentials.json`. `FIRECRAWL_API_KEY`, `EXA_API_KEY`, `PARALLEL_API_KEY` and `TAVILY_API_KEY` work too. A saved key applies to the next search.

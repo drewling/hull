@@ -301,7 +301,11 @@ impl AppShell {
                 self.close_palette(window, cx);
                 view.update(cx, |view, cx| match command {
                     PaletteCommandId::FindInChat => view.open_find(window, cx),
-                    PaletteCommandId::BrowseProjectFiles => view.open_project_files(window, cx),
+                    PaletteCommandId::BrowseProjectFiles => {
+                        view.file_preview.clone().update(cx, |preview, cx| {
+                            preview.open_project_files(window, cx);
+                        });
+                    }
                     PaletteCommandId::Dictate => view.toggle_dictation(window, cx),
                     _ => {}
                 });
@@ -316,6 +320,18 @@ impl AppShell {
                         palette.set_notice("Open a chat first".to_owned(), cx);
                     });
                 }
+            }
+            PaletteResultId::Command(PaletteCommandId::OpenTerminal) => {
+                let Some(view) = self.active_seat_view(cx).cloned() else {
+                    if let Some(palette) = &self.palette {
+                        palette.update(cx, |palette, cx| {
+                            palette.set_notice("Open a seat first".to_owned(), cx);
+                        });
+                    }
+                    return;
+                };
+                self.close_palette(window, cx);
+                view.update(cx, |view, cx| view.open_terminal(window, cx));
             }
             PaletteResultId::Command(PaletteCommandId::NewWork) => {
                 self.close_palette(window, cx);

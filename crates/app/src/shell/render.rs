@@ -437,83 +437,6 @@ impl AppShell {
                     .test_support(),
             );
         }
-        if let Some(notice) = &self.portable_import_notice {
-            let message = notice.message.clone();
-            let dismiss = cx.entity().downgrade();
-            let choose_folder = dismiss.clone();
-            let choose_notice = notice.clone();
-            let dismiss_notice = notice.clone();
-            let mut actions = div().flex().flex_wrap().items_center().gap(px(spacing::SM));
-            if notice.choose_folder {
-                actions = actions.child(
-                    crate::components::action_button(
-                        "portable-import-choose-folder",
-                        crate::components::ActionVariant::Primary,
-                        crate::components::ActionSize::Default,
-                    )
-                    .label("Choose another folder")
-                    .on_click(move |_, _, cx| {
-                        choose_folder
-                            .update(cx, |shell, cx| {
-                                if shell
-                                    .portable_import_notice
-                                    .as_ref()
-                                    .is_some_and(|current| Rc::ptr_eq(current, &choose_notice))
-                                {
-                                    shell.portable_import_notice = None;
-                                    shell.create_project_from_picker(cx);
-                                }
-                            })
-                            .ok();
-                    }),
-                );
-            }
-            actions = actions.child(
-                div().flex_1().flex().justify_end().child(
-                    crate::components::action_button(
-                        "portable-import-dismiss",
-                        crate::components::ActionVariant::Default,
-                        crate::components::ActionSize::Default,
-                    )
-                    .label("Dismiss")
-                    .on_click(move |_, _, cx| {
-                        dismiss
-                            .update(cx, |shell, cx| {
-                                if shell
-                                    .portable_import_notice
-                                    .as_ref()
-                                    .is_some_and(|current| Rc::ptr_eq(current, &dismiss_notice))
-                                {
-                                    shell.portable_import_notice = None;
-                                    cx.notify();
-                                }
-                            })
-                            .ok();
-                    }),
-                ),
-            );
-            content_panel = content_panel.child(
-                div()
-                    .w_full()
-                    .flex_shrink_0()
-                    .px(px(spacing::LG))
-                    .py(px(spacing::SM))
-                    .flex()
-                    .justify_center()
-                    .child(
-                        crate::components::raised_surface(theme)
-                            .w_full()
-                            .max_w(px(crate::components::CHAT_COLUMN_MAX_WIDTH))
-                            .p(px(spacing::MD))
-                            .flex()
-                            .flex_col()
-                            .gap(px(spacing::SM))
-                            .text_color(theme.text)
-                            .child(div().text_size(px(BODY_SIZE)).child(message))
-                            .child(actions),
-                    ),
-            );
-        }
         if self.destination == AppDestination::Seats
             && self.runtime_data.is_none()
             && let Some(seat) = self
@@ -600,10 +523,22 @@ impl AppShell {
     }
 
     fn render_project_home_content(
-        &self,
+        &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
+        let rows = self
+            .project_home
+            .as_ref()
+            .map(crate::project_home::ProjectHomeModel::selectable_rows)
+            .unwrap_or_default();
+        self.project_home_row_focus
+            .retain(|row, _| rows.contains(row));
+        for row in rows {
+            self.project_home_row_focus
+                .entry(row)
+                .or_insert_with(|| cx.focus_handle().tab_stop(true));
+        }
         project_home_view(
             &ProjectHomeViewInput {
                 model: self.project_home.as_ref(),
@@ -616,6 +551,7 @@ impl AppShell {
                 lead_read_busy: self.lead_read_retry_task.is_some()
                     || self.project_home_task.is_some(),
                 scroll: &self.project_home_scroll,
+                row_focus: &self.project_home_row_focus,
                 stop_team: self.stop_team_state(),
                 project_id: self
                     .runtime_data

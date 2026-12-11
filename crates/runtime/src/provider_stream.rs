@@ -15,6 +15,8 @@ use tokio_util::sync::CancellationToken;
 
 pub(super) struct ProviderTurn {
     pub(super) text: String,
+    /// The readable reasoning summary the model shared before this output.
+    pub(super) reasoning: String,
     pub(super) tokens: Option<TokenUsage>,
     pub(super) tool_calls: Vec<ToolCall>,
     pub(super) unrequested_tool_calls: Vec<ToolCallId>,
@@ -72,6 +74,7 @@ impl Runtime {
         dispatch_context: (Option<hull_core::ProjectId>, hull_core::SeatId),
         include_saved_plan: bool,
         max_text_bytes: Option<usize>,
+        loaded_images: &[(hull_core::ArtifactRef, Arc<[u8]>)],
     ) -> Result<ProviderTurn, (RuntimeError, Box<ProviderTurn>)> {
         // Internal compaction calls suppress provisional text and must not replace chat usage.
         let publish_context_usage = publish_provisional
@@ -89,7 +92,7 @@ impl Runtime {
             Ok(messages) => messages,
             Err(error) => return Err((error, Box::new(empty_turn()))),
         };
-        let images = match self.load_image_attachments(&messages).await {
+        let images = match self.load_image_attachments(&messages, loaded_images).await {
             Ok(images) => images,
             Err(error) => return Err((error, Box::new(empty_turn()))),
         };
@@ -193,6 +196,7 @@ impl Runtime {
                 value.sequence.load(std::sync::atomic::Ordering::Relaxed)
             }),
             text: String::new(),
+            reasoning: String::new(),
             context_usage: None,
         });
         let is_published = publication.is_some();
@@ -207,24 +211,25 @@ impl Runtime {
                 snapshot.clone(),
             )
             .await;
-        let text = is_published
+        let (text, reasoning) = is_published
             .then(|| self.live_response(run))
             .flatten()
+            .or_else(|| {
+                snapshot
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone()
+            })
             .map_or_else(
-                || {
-                    snapshot
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .as_ref()
-                        .map_or_else(String::new, |value| value.text.clone())
-                },
-                |value| value.text,
+                || (String::new(), String::new()),
+                |value| (value.text, value.reasoning),
             );
         let turn = match &mut result {
             Ok(turn) => turn,
             Err((_, turn)) => turn.as_mut(),
         };
         turn.text = text;
+        turn.reasoning = reasoning;
         result
     }
 
@@ -262,6 +267,7 @@ impl Runtime {
                     attempt: publication.attempt,
                     sequence,
                     text: String::new(),
+                    reasoning: String::new(),
                     context_usage: Some(ContextUsageState::Unknown),
                 },
             )
@@ -332,6 +338,42 @@ impl Runtime {
                                 attempt: publication.attempt,
                                 sequence,
                                 text: delta,
+                                reasoning: String::new(),
+                                context_usage: None,
+                            },
+                        )
+                        .await;
+                    }
+                }
+                Some(Ok(ProviderEvent::ReasoningSummaryDelta(delta))) => {
+                    sequence = publication
+                        .as_ref()
+                        .map_or(sequence.saturating_add(1), |value| {
+                            value
+                                .sequence
+                                .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                                + 1
+                        });
+                    {
+                        let mut state = snapshot
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        let Some(state) = state.as_mut() else {
+                            return Err((RuntimeError::StoreWorkerFailed, Box::new(turn)));
+                        };
+                        state.reasoning.push_str(&delta);
+                        state.sequence = sequence;
+                    }
+                    if let Some(publication) = &publication {
+                        self.publish_provisional(
+                            publication,
+                            &cancellation,
+                            ProvisionalOutput {
+                                run: publication.run,
+                                attempt: publication.attempt,
+                                sequence,
+                                text: String::new(),
+                                reasoning: delta,
                                 context_usage: None,
                             },
                         )
@@ -533,6 +575,7 @@ impl Runtime {
                         attempt: publication.attempt,
                         sequence,
                         text: String::new(),
+                        reasoning: String::new(),
                         context_usage: Some(context_usage),
                     },
                 )
@@ -551,6 +594,7 @@ impl Runtime {
 fn empty_turn() -> ProviderTurn {
     ProviderTurn {
         text: String::new(),
+        reasoning: String::new(),
         tokens: None,
         tool_calls: Vec::new(),
         unrequested_tool_calls: Vec::new(),

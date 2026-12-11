@@ -69,13 +69,15 @@ impl Store {
             if changed != 1 {
                 return Err(StoreError::Team(crate::TeamErrorKind::SeatNotFound));
             }
-            let working_directory = SeatWorkingDirectory {
+            let checkout =
+                load_working_directory(&transaction, input.project, input.owner)?.checkout;
+            transaction.commit()?;
+            Ok(SeatWorkingDirectory {
                 project: input.project,
                 seat: input.owner,
+                checkout,
                 path: input.path,
-            };
-            transaction.commit()?;
-            Ok(working_directory)
+            })
         })
     }
 }
@@ -85,14 +87,14 @@ fn load_working_directory(
     project: ProjectId,
     seat: SeatId,
 ) -> Result<SeatWorkingDirectory, StoreError> {
-    let row: Option<Option<String>> = connection
+    let row: Option<(Option<String>, Option<Vec<u8>>)> = connection
         .query_row(
-            "SELECT working_directory_path FROM seats WHERE project_id=?1 AND id=?2",
+            "SELECT working_directory_path, checkout_path FROM seats WHERE project_id=?1 AND id=?2",
             params![project.to_string(), seat.to_string()],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
-    let Some(path) = row else {
+    let Some((path, checkout)) = row else {
         return Err(StoreError::Team(crate::TeamErrorKind::SeatNotFound));
     };
     let path = path
@@ -102,8 +104,49 @@ fn load_working_directory(
     Ok(SeatWorkingDirectory {
         project,
         seat,
+        checkout: checkout
+            .map(|bytes| decode_checkout_path(&bytes))
+            .transpose()?,
         path,
     })
+}
+
+#[cfg(unix)]
+pub(crate) fn encode_checkout_path(path: &std::path::Path) -> Vec<u8> {
+    use std::os::unix::ffi::OsStrExt as _;
+    path.as_os_str().as_bytes().to_vec()
+}
+
+#[cfg(windows)]
+pub(crate) fn encode_checkout_path(path: &std::path::Path) -> Vec<u8> {
+    use std::os::windows::ffi::OsStrExt as _;
+    path.as_os_str()
+        .encode_wide()
+        .flat_map(u16::to_le_bytes)
+        .collect()
+}
+
+#[cfg(unix)]
+fn decode_checkout_path(bytes: &[u8]) -> Result<std::path::PathBuf, StoreError> {
+    use std::os::unix::ffi::OsStringExt as _;
+    Ok(std::ffi::OsString::from_vec(bytes.to_vec()).into())
+}
+
+#[cfg(windows)]
+fn decode_checkout_path(bytes: &[u8]) -> Result<std::path::PathBuf, StoreError> {
+    use std::os::windows::ffi::OsStringExt as _;
+    let wide = bytes.chunks_exact(2);
+    if !wide.remainder().is_empty() {
+        return Err(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord,
+        ));
+    }
+    Ok(std::ffi::OsString::from_wide(
+        &wide
+            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .collect::<Vec<_>>(),
+    )
+    .into())
 }
 
 #[cfg(test)]
@@ -111,6 +154,15 @@ mod tests {
     use super::*;
     use hull_core::Scope;
     use tempfile::TempDir;
+
+    #[cfg(windows)]
+    #[test]
+    fn checkout_path_preserves_windows_unicode_and_rejects_odd_byte_count() {
+        let path = std::path::Path::new(r"C:\Projects\Hüll\工作");
+        let encoded = encode_checkout_path(path);
+        assert_eq!(decode_checkout_path(&encoded).unwrap(), path);
+        assert!(decode_checkout_path(&encoded[..encoded.len() - 1]).is_err());
+    }
 
     #[test]
     #[expect(

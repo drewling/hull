@@ -1,9 +1,9 @@
 use crate::{Runtime, RuntimeError};
-use hull_core::{ContentBlock, ProjectId, Role, SeatId, ToolCall, ToolOutcome};
+use hull_core::{ContentBlock, ProjectId, Role, RunId, SeatId, ToolCall, ToolOutcome};
 use hull_store::{ChatHistoryPosition, ChatHistorySource, Store};
 use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::json;
 
 const PAGE_MATCHES: usize = 50;
 const SCAN_RECORDS: u16 = 64;
@@ -32,41 +32,77 @@ pub(super) async fn search(
     let Ok(request) = serde_json::from_value::<Search>(call.arguments().clone()) else {
         return super::invalid_tool_arguments();
     };
-    if request.query.is_empty() {
-        return super::invalid_tool_arguments();
-    }
-    let Ok(cursor) = request
-        .cursor
-        .as_deref()
-        .map(serde_json::from_str::<Cursor>)
-        .transpose()
-    else {
-        return super::invalid_tool_arguments();
-    };
-    let matcher = match RegexBuilder::new(&regex::escape(&request.query))
-        .case_insensitive(true)
-        .build()
+    match runtime
+        .search_chat_history(project, request.seat_id, request.query, request.cursor)
+        .await
     {
-        Ok(matcher) => matcher,
-        Err(_) => {
-            return super::tool_error(
-                "invalid_tool_arguments",
-                "Search text exceeds the matcher's size limit.",
-            );
+        Ok(page) => super::tool_success(json!(page).to_string()),
+        Err(error @ RuntimeError::InvalidChatHistoryQuery(_)) => {
+            super::tool_error("invalid_tool_arguments", error.to_string())
         }
-    };
-    match crate::store_workers::call(
-        &runtime.inner.store_workers,
-        runtime.inner.store.clone(),
-        move |store| search_page(&store, project, request.seat_id, &matcher, cursor),
-    )
-    .await
-    {
-        Ok(page) => super::tool_success(page.to_string()),
         Err(error) => super::tool_error(
             "search_failed",
             format!("Chat history could not be read: {error}"),
         ),
+    }
+}
+
+/// One saved chat message that contains the searched text.
+#[derive(Serialize)]
+pub struct ChatHistoryMatch {
+    pub seat_id: SeatId,
+    pub seat_name: String,
+    pub project_id: Option<ProjectId>,
+    pub run_id: RunId,
+    pub role: Role,
+    pub created_at: String,
+    pub text: String,
+    pub text_trimmed: bool,
+}
+
+/// A page of matches, newest first, and the cursor for the next page.
+#[derive(Serialize)]
+pub struct ChatHistoryPage {
+    pub matches: Vec<ChatHistoryMatch>,
+    pub next_cursor: Option<String>,
+}
+
+impl Runtime {
+    /// Searches saved chat text, including cleared runs, newest first. `project` and `seat`
+    /// narrow the chat; pass the returned cursor to continue.
+    ///
+    /// # Errors
+    /// Returns `InvalidChatHistoryQuery` for an empty or oversized query or a bad cursor, and a
+    /// Store error when saved history cannot be read.
+    pub async fn search_chat_history(
+        &self,
+        project: Option<ProjectId>,
+        seat: Option<SeatId>,
+        query: String,
+        cursor: Option<String>,
+    ) -> Result<ChatHistoryPage, RuntimeError> {
+        if query.is_empty() {
+            return Err(RuntimeError::InvalidChatHistoryQuery(
+                "the query is empty".to_owned(),
+            ));
+        }
+        let cursor = cursor
+            .as_deref()
+            .map(serde_json::from_str::<Cursor>)
+            .transpose()
+            .map_err(|_| {
+                RuntimeError::InvalidChatHistoryQuery("the cursor is not valid".to_owned())
+            })?;
+        let matcher = RegexBuilder::new(&regex::escape(&query))
+            .case_insensitive(true)
+            .build()
+            .map_err(|error| RuntimeError::InvalidChatHistoryQuery(error.to_string()))?;
+        crate::store_workers::call(
+            &self.inner.store_workers,
+            self.inner.store.clone(),
+            move |store| search_page(&store, project, seat, &matcher, cursor),
+        )
+        .await
     }
 }
 
@@ -76,7 +112,7 @@ fn search_page(
     seat: Option<SeatId>,
     matcher: &Regex,
     cursor: Option<Cursor>,
-) -> Result<Value, RuntimeError> {
+) -> Result<ChatHistoryPage, RuntimeError> {
     let rows = store
         .chat_history_candidates(
             project,
@@ -136,15 +172,23 @@ fn search_page(
                 break 'rows;
             }
             let excerpt = excerpt(text, hit.start());
-            matches.push(json!({
-                "seat_id": row.seat, "seat_name": row.seat_name, "project_id": row.project,
-                "run_id": row.run, "role": role, "created_at": row.position.at,
-                "text": excerpt, "text_trimmed": excerpt.len() != text.len(),
-            }));
+            matches.push(ChatHistoryMatch {
+                seat_id: row.seat,
+                seat_name: row.seat_name.clone(),
+                project_id: row.project,
+                run_id: row.run,
+                role,
+                created_at: row.position.at.clone(),
+                text: excerpt.to_owned(),
+                text_trimmed: excerpt.len() != text.len(),
+            });
         }
     }
     let next = next.map(|cursor| json!(cursor).to_string());
-    Ok(json!({"matches": matches, "next_cursor": next, "truncated": next.is_some()}))
+    Ok(ChatHistoryPage {
+        matches,
+        next_cursor: next,
+    })
 }
 
 fn excerpt(text: &str, hit: usize) -> &str {

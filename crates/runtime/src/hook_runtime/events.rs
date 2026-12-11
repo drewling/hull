@@ -64,7 +64,7 @@ impl Runtime {
                 }
                 Err(reason) => {
                     let failure = hook_failure_detail(&handler, &outcome, reason);
-                    let diagnostic = hook_diagnostic_message(handler.source, &failure);
+                    let diagnostic = hook_diagnostic_message(&handler.source.to_string(), &failure);
                     self.persist_transcript(context.run, attempt, diagnostic.clone())
                         .await?;
                     transcript.push(diagnostic);

@@ -62,6 +62,19 @@ pub(super) struct TreeEntry {
     pub(super) size: Option<u64>,
 }
 
+#[derive(Deserialize)]
+struct CompareResponse {
+    status: String,
+    files: Vec<CompareFile>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct CompareFile {
+    pub(super) filename: String,
+    pub(super) additions: u64,
+    pub(super) deletions: u64,
+}
+
 pub(super) struct PinnedGitHubClient {
     api: reqwest::Client,
     raw: reqwest::Client,
@@ -183,6 +196,31 @@ impl PinnedGitHubClient {
             serde_json::from_slice(&bytes).map_err(|_| RequestFailure::InvalidResponse)?;
         validate_tree_response(&tree, tree_sha)?;
         Ok(tree)
+    }
+
+    /// Lists the files changed between two commits, as GitHub's compare reports them.
+    pub(super) async fn compare(
+        &self,
+        repository: &GitHubSkillRepositoryId,
+        base: &str,
+        head: &str,
+    ) -> Result<Vec<CompareFile>, RequestFailure> {
+        if !valid_sha(base) || !valid_sha(head) {
+            return Err(RequestFailure::InvalidResponse);
+        }
+        let mut url = api_url(repository, &["compare", &format!("{base}...{head}")])?;
+        url.query_pairs_mut().append_pair("per_page", "1");
+        let bytes = self
+            .get(GitHubHost::Api, url, API_RESPONSE_BYTE_LIMIT)
+            .await?;
+        let compare: CompareResponse =
+            serde_json::from_slice(&bytes).map_err(|_| RequestFailure::InvalidResponse)?;
+        // A diverged comparison counts lines from the merge base, not the installed commit.
+        Ok(if compare.status == "ahead" {
+            compare.files
+        } else {
+            Vec::new()
+        })
     }
 
     pub(super) async fn raw_file(

@@ -206,6 +206,8 @@ shot|recording)
       large) FIXTURES+=(--large-code-block-fixture) ;;
     esac
     [[ ${HULL_CAPTURE_MARKDOWN_QUOTE:-} == 1 ]] && FIXTURES+=(--markdown-quote-fixture)
+    [[ ${HULL_CAPTURE_OLDER_RUNS:-} == 1 ]] && FIXTURES+=(--older-runs-fixture)
+    [[ ${HULL_CAPTURE_LONG_RUN:-} == 1 ]] && FIXTURES+=(--long-run-fixture)
     if [[ ${HULL_CAPTURE_FAILED_IMAGE_LONG_NAME:-} == 1 && ${HULL_CAPTURE_FAILED_IMAGE_EDIT_SEEDED:-} != 1 ]]; then
       echo 'long failed-image name requires the seeded Edit fixture' >&2
       exit 2
@@ -473,7 +475,7 @@ with sqlite3.connect(sys.argv[1]) as db:
     db.execute("UPDATE seats SET todo_items_json = ? WHERE name = 'Builder'", (plan,))
 PYTHON
     fi
-    if [[ ${HULL_CAPTURE_VIEWER:-} == 1 || ${HULL_CAPTURE_VIEWER:-} == unsupported || ${HULL_CAPTURE_VIEWER:-} == read-error || ${HULL_CAPTURE_VIEWER:-} == loading || ${HULL_CAPTURE_VIEWER:-} == source || ${HULL_CAPTURE_VIEWER:-} == image ]]; then
+    if [[ ${HULL_CAPTURE_VIEWER:-} == 1 || ${HULL_CAPTURE_VIEWER:-} == unsupported || ${HULL_CAPTURE_VIEWER:-} == read-error || ${HULL_CAPTURE_VIEWER:-} == loading || ${HULL_CAPTURE_VIEWER:-} == source || ${HULL_CAPTURE_VIEWER:-} == cited || ${HULL_CAPTURE_VIEWER:-} == image || ${HULL_CAPTURE_VIEWER:-} == pdf ]]; then
       python3 - "$DATA" "$HULL_CAPTURE_VIEWER" "$ROOT" <<'PYTHON'
 import json, shutil, sqlite3, sys
 from pathlib import Path
@@ -484,7 +486,28 @@ if sys.argv[2] == "unsupported":
 elif sys.argv[2] == "image":
     filename = "about.png"
     shutil.copyfile(Path(sys.argv[3]) / "assets/icon/about.png", root / filename)
-elif sys.argv[2] == "source":
+elif sys.argv[2] == "pdf":
+    filename = "onboarding-guide.pdf"
+    def page(title, rows):
+        lines = [f"BT /F1 20 Tf 50 720 Td ({title}) Tj ET", "BT /F1 9 Tf 50 696 Td (Plans are billed monthly. Prices exclude tax.) Tj ET"]
+        for index, (name, price) in enumerate(rows):
+            y = 664 - index * 34
+            lines += [f"BT /F1 10 Tf 50 {y} Td ({name}) Tj ET", f"BT /F1 10 Tf 500 {y} Td ({price}) Tj ET", f"0.85 G 50 {y - 12} m 545 {y - 12} l S"]
+        return "\n".join(lines).encode()
+    streams = [page("Welcome", []), page("Pricing", [("Starter", "$12"), ("Team", "$24"), ("Business", "$48"), ("Enterprise", "Contact")]), page("Setup", []), page("Support", [])]
+    objects = [b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [4 0 R 6 0 R 8 0 R 10 0 R] /Count 4 >>", b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    for index, stream in enumerate(streams):
+        objects.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents {index * 2 + 5} 0 R >>".encode())
+        objects.append(f"<< /Length {len(stream)} >>\nstream\n".encode() + stream + b"\nendstream")
+    pdf, offsets = bytearray(b"%PDF-1.4\n"), []
+    for index, body in enumerate(objects, 1):
+        offsets.append(len(pdf))
+        pdf += f"{index} 0 obj\n".encode() + body + b"\nendobj\n"
+    xref = len(pdf)
+    pdf += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode() + b"".join(f"{offset:010} 00000 n \n".encode() for offset in offsets)
+    pdf += f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+    (root / filename).write_bytes(pdf)
+elif sys.argv[2] in ("source", "cited"):
     filename = "viewer-source.rs"
     (root / filename).write_text("".join(
         f'const ROW_{row:03}: &str = "' + " ".join(f"row-{row:03}-col-{col:02}" for col in range(1, 18)) + '";\n'
@@ -499,7 +522,8 @@ with sqlite3.connect(root / "hull.sqlite") as db:
     for row_id, encoded in rows:
         message = json.loads(encoded)
         if message.get("role") == "assistant" and message.get("content", [{}])[0].get("type") == "text":
-            message["content"][0]["value"]["text"] = f"[Open project report]({filename})"
+            target = filename + ":12-14" if sys.argv[2] == "cited" else filename
+            message["content"][0]["value"]["text"] = f"[Open project report]({target})"
             db.execute("UPDATE transcripts SET message_json=? WHERE id=?", (json.dumps(message), row_id))
             break
     else:

@@ -253,7 +253,9 @@ fn completed_and_cancelled_runs_keep_distinct_occurrence_outcomes() {
                 project,
                 routine: fixture.input.routine,
                 occurrence: stored_run_now.id,
+                seat,
                 task: stored_run_now.task.unwrap(),
+                has_declared_result: false,
                 state: if run_state == RunState::Completed {
                     RoutineLastRunState::Ok
                 } else {

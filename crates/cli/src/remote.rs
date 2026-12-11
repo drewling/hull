@@ -86,7 +86,7 @@ fn socket_path(data_dir: &Path) -> PathBuf {
 pub fn is_remote_command(command: &CliCommand) -> bool {
     !matches!(
         command,
-        CliCommand::Run { .. } | CliCommand::VoiceInstall | CliCommand::Auth(_)
+        CliCommand::Run { .. } | CliCommand::Mcp | CliCommand::VoiceInstall | CliCommand::Auth(_)
     )
 }
 

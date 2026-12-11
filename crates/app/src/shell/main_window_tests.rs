@@ -1,6 +1,8 @@
 use std::time::Duration;
 
-use gpui::{Modifiers, TestAppContext, VisualTestContext, px, size};
+use gpui::{
+    Modifiers, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px, size,
+};
 use gpui_kit::base::test_support::ElementSnapshot;
 
 use crate::{
@@ -24,10 +26,10 @@ async fn production_main_window_opens_skill_folders_dialog(cx: &mut TestAppConte
         super::startup_tests::controlled_shell(scratch.path(), "exec /bin/sh -c \"$3\"");
     let launch = super::startup_tests::scratch_launch(scratch.path(), &shell_path);
     cx.update(|cx| cx.set_global(QuitWarningState::default()));
-    let (window_handle, shell) = cx.update(|cx| {
-        crate::open_main_window(launch, size(px(1280.), px(800.)), true, cx)
-            .expect("main window should open")
-    });
+    let (window_handle, shell) = cx
+        .update(|cx| crate::open_main_window(launch, size(px(1280.), px(800.)), true, cx))
+        .await
+        .expect("main window should open");
     let mut window = VisualTestContext::from_window(window_handle, cx);
     let initial = wait_for_rendered_view(&mut window, Duration::from_secs(5), |items| {
         items
@@ -57,7 +59,7 @@ async fn production_main_window_opens_skill_folders_dialog(cx: &mut TestAppConte
         });
     });
 
-    wait_for_rendered_view(&mut window, Duration::from_secs(5), |items| {
+    let listed = wait_for_rendered_view(&mut window, Duration::from_secs(5), |items| {
         items
             .iter()
             .any(|item| item.label() == Some("Manage skill folders…"))
@@ -66,11 +68,24 @@ async fn production_main_window_opens_skill_folders_dialog(cx: &mut TestAppConte
                 .any(|item| item.label() == Some("View folder-fixture skill details"))
     })
     .await;
-    window.run_until_parked();
-    let rendered = window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        gpui_kit::base::test_support::snapshots(window)
+    // The built-in skills push the folder button below the fold, so scroll to it as a user would.
+    let page = listed
+        .iter()
+        .find(|item| item.visible() && item.label() == Some("Discover skills"))
+        .expect("Skills page header")
+        .bounds()
+        .center();
+    window.simulate_event(ScrollEvent {
+        position: page,
+        delta: ScrollDelta::Pixels(point(px(0.), px(-10000.))),
+        ..Default::default()
     });
+    let rendered = wait_for_rendered_view(&mut window, Duration::from_secs(5), |items| {
+        items
+            .iter()
+            .any(|item| item.visible() && item.label() == Some("Manage skill folders…"))
+    })
+    .await;
     click_visible_label(&mut window, &rendered, "Manage skill folders…");
 
     let rendered = wait_for_rendered_view(&mut window, Duration::from_secs(5), |items| {

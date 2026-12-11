@@ -8,7 +8,7 @@ use super::{ProcessScope, ProcessSpawnError};
 
 pub(super) type ProcessChild = Box<dyn ChildWrapper>;
 
-pub(super) fn spawn_sanitized_process(
+pub(crate) fn spawn_sanitized_process(
     mut command: TokioCommand,
     environment: Vec<(std::ffi::OsString, std::ffi::OsString)>,
     scope: ProcessScope<'_>,

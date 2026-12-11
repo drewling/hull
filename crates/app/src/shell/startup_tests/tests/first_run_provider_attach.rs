@@ -43,12 +43,12 @@ async fn seat_connect_opens_providers_and_returns_to_the_unsent_draft(
     drop(executor);
     let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
     let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);
-    let (handle, shell) = test_cx.update(|cx| {
+    let opening = test_cx.update(|cx| {
         gpui_kit::open_window(gpui::WindowOptions::default(), cx, |window, cx| {
             cx.new(|cx| AppShell::new(window, cx, launch))
         })
-        .unwrap()
     });
+    let (handle, shell) = opening.await.unwrap();
     let window = gpui::VisualTestContext::from_window(handle, test_cx).into_mut();
     window
         .condition(&shell, |shell, _| shell.destination_restore_finished)

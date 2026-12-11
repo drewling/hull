@@ -30,6 +30,13 @@ impl DeliverSeatMessageInput {
     }
 }
 
+/// A message waiting for its busy seat's turn.
+#[derive(Clone, Debug, PartialEq)]
+pub struct QueuedSeatMessageInfo {
+    pub run: RunId,
+    pub message: Message,
+}
+
 /// Tells a message that never reached its seat's turn that it was withdrawn.
 fn withdraw(queued: crate::QueuedSeatMessage) {
     drop(queued.started.send(Err(RuntimeError::RunNotActive)));
@@ -125,29 +132,21 @@ impl Runtime {
             .get(&(None, "skill".to_owned()))
             .and_then(|tool| tool.skill_user_root.clone().flatten());
         let registry = self.host_command_registry(user_root.as_deref()).await?;
-        let instruction =
+        let id = input.message.id();
+        let expanded =
             tokio::task::spawn_blocking(move || match registry.expand_message(&original) {
-                Ok(expanded) => Ok(expanded.map(|command| command.instruction_layer)),
+                Ok(expanded) => Ok(expanded),
                 Err(
                     crate::commands::CommandError::NotFound
                     | crate::commands::CommandError::BuiltIn,
                 ) => Ok(None),
-                Err(_)
-                    if registry.matching_entry(&original).is_some_and(|entry| {
-                        entry.kind == crate::commands::CommandKind::BuiltIn
-                    }) =>
-                {
-                    Ok(None)
-                }
                 Err(error) => Err(error),
             })
             .await
             .map_err(RuntimeError::CommandDiscoveryWorkerFailedCause)?
             .map_err(RuntimeError::CommandExpansion)?;
-        if let Some(instruction) = instruction {
-            let mut content = vec![hull_core::ContentBlock::Text { text: instruction }];
-            content.extend_from_slice(input.message.content());
-            input.message = Message::new(input.message.id(), Role::User, content);
+        if let Some(expanded) = expanded {
+            input.message = expanded.into_message(id);
         }
         Ok(())
     }
@@ -185,20 +184,46 @@ impl Runtime {
         }
     }
 
-    /// Takes back a message the user sent while its seat was busy, before the seat reads it. The
-    /// seat carries on with its other queued messages in order. Returns false once the seat has
-    /// claimed the message, and never touches a running turn.
+    /// The messages waiting for a busy seat's turn, in the order the seat will read them.
     ///
     /// # Errors
     /// Returns an error if queue bookkeeping fails.
-    pub fn take_back_seat_message(&self, run: RunId) -> Result<bool, RuntimeError> {
+    pub fn queued_seat_messages(
+        &self,
+        project: Option<ProjectId>,
+        seat: SeatId,
+    ) -> Result<Vec<QueuedSeatMessageInfo>, RuntimeError> {
+        let queues = self
+            .inner
+            .queued_seat_messages
+            .lock()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+        Ok(queues
+            .get(&(project, seat))
+            .into_iter()
+            .flat_map(|queue| &queue.messages)
+            .map(|queued| QueuedSeatMessageInfo {
+                run: queued.input.execution.run,
+                message: queued.input.message.clone(),
+            })
+            .collect())
+    }
+
+    /// Takes back a message the user sent while its seat was busy, before the seat reads it, and
+    /// returns it. The seat carries on with its other queued messages in order. Returns None once
+    /// the seat has claimed the message, and never touches a running turn.
+    ///
+    /// # Errors
+    /// Returns an error if queue bookkeeping fails.
+    pub fn take_back_seat_message(&self, run: RunId) -> Result<Option<Message>, RuntimeError> {
         // The queue's lock is also what the seat holds to claim its next message, so exactly one
         // of the two wins.
         let Some(queued) = self.remove_queued_seat_message(run)? else {
-            return Ok(false);
+            return Ok(None);
         };
+        let message = queued.input.message.clone();
         withdraw(queued);
-        Ok(true)
+        Ok(Some(message))
     }
 
     fn remove_queued_seat_message(

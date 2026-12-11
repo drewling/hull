@@ -4,7 +4,7 @@ use std::{
     time::Duration,
 };
 
-use gpui::{Context, FollowMode, Pixels, Window, point};
+use gpui::{Context, FollowMode, ListOffset, Pixels, Window, point};
 
 use super::TranscriptView;
 
@@ -20,6 +20,10 @@ impl ScrollMotion {
         }
     }
 
+    pub(super) fn is_active(&self) -> bool {
+        self.0.borrow().as_ref().is_some_and(|active| active.get())
+    }
+
     pub(super) fn reveal_item(
         &self,
         view: &mut TranscriptView,
@@ -28,6 +32,17 @@ impl ScrollMotion {
     ) {
         let list = view.list.clone();
         list.set_follow_mode(FollowMode::Normal);
+        // A newly loaded Find result has not been measured yet. `scroll_to_reveal_item` then
+        // cannot derive a pixel offset and leaves the viewport where it was. A logical anchor
+        // makes the next layout measure and display the selected row.
+        if list.bounds_for_item(index).is_none() {
+            list.scroll_to(ListOffset {
+                item_ix: index,
+                offset_in_item: Pixels::ZERO,
+            });
+            cx.notify();
+            return;
+        }
         let start = list.scroll_px_offset_for_scrollbar().y;
         list.scroll_to_reveal_item(index);
         let target = list.scroll_px_offset_for_scrollbar().y;
@@ -57,8 +72,7 @@ impl ScrollMotion {
     ) {
         self.cancel();
         if cx.reduce_motion() || start == target {
-            finish_scroll(view, reveal_item);
-            cx.notify();
+            finish_scroll(view, reveal_item, cx);
             return;
         }
 
@@ -85,23 +99,29 @@ impl ScrollMotion {
             if let Err(error) = window.update(cx, move |_, window, _| schedule_frame(frame, window))
             {
                 tracing::warn!(?error, "Could not animate transcript scroll");
-                weak.update(cx, |view, cx| {
-                    finish_scroll(view, reveal_item);
-                    cx.notify();
-                })
-                .ok();
+                weak.update(cx, |view, cx| finish_scroll(view, reveal_item, cx))
+                    .ok();
             }
         });
     }
 }
 
-fn finish_scroll(view: &mut TranscriptView, reveal_item: Option<usize>) {
+/// Lands the scroll, then lets the view drop or load runs for where it landed.
+fn finish_scroll(
+    view: &mut TranscriptView,
+    reveal_item: Option<usize>,
+    cx: &mut Context<TranscriptView>,
+) {
     if let Some(index) = reveal_item {
         view.list.scroll_to_reveal_item(index);
     } else {
         view.list.scroll_to_end();
         view.list.set_follow_mode(FollowMode::Tail);
     }
+    if view.error.is_none() {
+        view.settle_working_set(None, cx);
+    }
+    cx.notify();
 }
 
 struct ScrollFrame {
@@ -134,7 +154,8 @@ fn schedule_frame(mut frame: ScrollFrame, window: &mut Window) {
             view.list
                 .set_offset_from_scrollbar(point(Pixels::ZERO, scroll));
             if finished {
-                finish_scroll(view, frame.reveal_item);
+                frame.active.set(false);
+                finish_scroll(view, frame.reveal_item, cx);
             }
             cx.notify();
         });

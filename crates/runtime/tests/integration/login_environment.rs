@@ -9,7 +9,7 @@ fn controlled_shell(root: &Path, body: &str) -> PathBuf {
     let path = root.join("login-shell");
     std::fs::write(
         &path,
-        format!("#!/bin/sh\n[ \"$1\" = -l ] && [ \"$2\" = -c ] || exit 9\n{body}\n"),
+        format!("#!/bin/sh\n[ \"$1\" = -l ] && [ \"$2\" = -i ] && [ \"$3\" = -c ] || exit 9\nshift\n{body}\n"),
     )
     .unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();

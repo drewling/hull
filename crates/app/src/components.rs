@@ -10,6 +10,9 @@ use std::rc::Rc;
 
 /// Shared maximum width for chat-aligned surfaces.
 pub(crate) const CHAT_COLUMN_MAX_WIDTH: f32 = 720.0;
+/// Narrowest the chat pane may be squeezed by a side panel: the full column plus the composer's
+/// horizontal padding, so the composer only narrows when the window itself does.
+pub(crate) const CHAT_PANE_MIN_WIDTH: f32 = CHAT_COLUMN_MAX_WIDTH + 2. * crate::theme::spacing::LG;
 /// Shared width for confirm and small-form dialogs.
 pub(crate) const DIALOG_WIDTH: f32 = 420.0;
 pub(crate) const DIALOG_SECONDARY_ACTION_WIDTH: f32 = 68.0;

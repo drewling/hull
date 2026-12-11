@@ -12,6 +12,7 @@ pub(super) struct ProviderCallInput<'a> {
     pub(super) adapter: &'a Arc<dyn Provider>,
     pub(super) conversation: &'a [Message],
     pub(super) tools: &'a [ToolSchema],
+    pub(super) images: &'a [(hull_core::ArtifactRef, Arc<[u8]>)],
     pub(super) max_output_tokens: Option<u32>,
     pub(super) effort: Option<ProviderEffort>,
     pub(super) cancellation: &'a CancellationToken,
@@ -22,6 +23,7 @@ pub(super) struct ProviderCallInput<'a> {
 
 pub(super) struct ProviderCallState<'a> {
     pub(super) final_text: &'a mut String,
+    pub(super) final_reasoning: &'a mut String,
     pub(super) generation_activity_started: &'a mut bool,
     pub(super) context_window_retry_used: &'a mut bool,
     pub(super) context_window_retry_pending: &'a mut bool,
@@ -55,6 +57,7 @@ pub(super) async fn run(
             (input.context.project(), input.context.owner),
             input.call_kind != super::turn_loop::CallKind::Landing,
             None,
+            input.images,
         )
         .await;
     let turn = match turn {
@@ -69,6 +72,7 @@ pub(super) async fn run(
                         == hull_providers::FailureKind::ContextWindowExceeded
             );
             *state.final_text = partial.text;
+            *state.final_reasoning = partial.reasoning;
             if partial.tokens.is_some() {
                 runtime
                     .record_response_usage(input.usage_source, partial.tokens)

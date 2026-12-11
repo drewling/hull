@@ -1,9 +1,0 @@
-# GPUI Windows backend
-
-Hull vendors `gpui-pre-windows` 0.3.15 from the Zed snapshot at `a36d4850f3c087bfef8a3552e2e15d72d97efdf4`. The source crate checksum is `b0613af77cece0b3ed9086a77a4f799010ff9f0ce2be32766e5eea738a7c1858`. The Apache 2.0 license is included.
-
-The Windows backend verifies Desktop Acrylic through DWM before the first window reveal. It uses an opaque surface when system preferences disallow transparency or DWM cannot confirm the setting. Changes to the effective mode use GPUI's existing appearance callback so Hull can repaint its sidebar and root surface.
-
-The published 0.3.15 backend cannot replace this directory in the current tree. Hull's patched `gpui-pre` core gives the Windows caption hit-test callback a pointer position, while the published backend calls that callback without one. Switching only the backend to the registry package fails at that API boundary. The local backend also contains the checked Acrylic implementation, refreshes it after theme and power changes, reports actual keyboard focus to accessibility, gives clipboard writes an owning window, and reveals a selected file through its absolute Explorer item. These changes are confined to `checked_acrylic.rs`, `clipboard.rs`, `dialog.rs`, `events.rs`, `platform.rs`, and `window.rs`; the other backend source files match 0.3.15.
-
-Maintenance plan: keep the source pinned to 0.3.15 and its recorded crate checksum, review the six changed files whenever the GPUI version changes, and move the changes upstream as the matching core and backend APIs become available. Do not silently replace the backend with a newer registry package until the native caption, accessibility, clipboard, Explorer, and Acrylic checks pass on Windows. The private copy is a temporary compatibility boundary, not a separate product API.

@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 mod message;
 mod run_handle;
-pub use message::{DeliverSeatMessageInput, SeatMessageExecution};
+pub use message::{DeliverSeatMessageInput, QueuedSeatMessageInfo, SeatMessageExecution};
 pub use run_handle::RunHandle;
 
 /// Request to reuse or provision the seat for one Start request.
@@ -31,6 +31,8 @@ pub struct SeatTranscriptRun {
     /// Host runs have no task; their user input is already in the transcript.
     pub task: Option<TaskId>,
     pub user_messages: Vec<Message>,
+    /// When the run started; the saved time of its task input.
+    pub started_at: hull_core::Timestamp,
 }
 
 impl Runtime {
@@ -166,6 +168,7 @@ impl Runtime {
                 state: Some(source.state),
                 task: source.task,
                 user_messages,
+                started_at: source.started_at,
             });
         }
         runs.reverse();

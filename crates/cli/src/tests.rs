@@ -115,7 +115,7 @@ async fn cli_slash_send_uses_runtime_discovery_and_keeps_the_original_message() 
             .await
             .unwrap_err()
             .to_string(),
-        "command arguments are malformed"
+        "built-in command /compact is not supported by seat send; use /help for available CLI operations"
     );
     assert_eq!(
         message_for_send(&runtime, project, "/help")

@@ -55,10 +55,10 @@ async fn image_attachment_is_verified_before_provider_dispatch() {
     );
     assert_eq!(
         runtime
-            .load_image_attachments(std::slice::from_ref(&message))
+            .load_image_attachments(std::slice::from_ref(&message), &[])
             .await
             .unwrap(),
-        vec![(artifact.clone(), bytes)]
+        vec![(artifact.clone(), bytes.into())]
     );
     fs::write(
         directory
@@ -68,7 +68,12 @@ async fn image_attachment_is_verified_before_provider_dispatch() {
         b"changed",
     )
     .unwrap();
-    assert!(runtime.load_image_attachments(&[message]).await.is_err());
+    assert!(
+        runtime
+            .load_image_attachments(&[message], &[])
+            .await
+            .is_err()
+    );
     let jpeg = vec![0xff, 0xd8, 0xff, 0];
     let artifact = runtime
         .write_image_attachment(jpeg.clone(), "image/jpeg".into())
@@ -82,8 +87,11 @@ async fn image_attachment_is_verified_before_provider_dispatch() {
         }],
     );
     assert_eq!(
-        runtime.load_image_attachments(&[message]).await.unwrap(),
-        vec![(artifact, jpeg)]
+        runtime
+            .load_image_attachments(&[message], &[])
+            .await
+            .unwrap(),
+        vec![(artifact, jpeg.into())]
     );
     assert!(
         runtime
@@ -99,6 +107,10 @@ async fn file_attachment_preserves_and_verifies_original_bytes() {
     let runtime = crate::tests::test_runtime(directory.path());
     let bytes = b"document\0bytes".to_vec();
     let artifact = runtime.write_file_attachment(bytes.clone()).await.unwrap();
+    assert_eq!(
+        artifact.media_type.as_deref(),
+        Some("application/octet-stream")
+    );
     let message = Message::new(
         MessageId::new(),
         Role::User,
@@ -109,10 +121,10 @@ async fn file_attachment_preserves_and_verifies_original_bytes() {
     );
     assert_eq!(
         runtime
-            .load_image_attachments(std::slice::from_ref(&message))
+            .load_image_attachments(std::slice::from_ref(&message), &[])
             .await
             .unwrap(),
-        vec![(artifact.clone(), bytes)]
+        vec![(artifact.clone(), bytes.into())]
     );
     fs::write(
         directory
@@ -122,7 +134,12 @@ async fn file_attachment_preserves_and_verifies_original_bytes() {
         b"changed",
     )
     .unwrap();
-    assert!(runtime.load_image_attachments(&[message]).await.is_err());
+    assert!(
+        runtime
+            .load_image_attachments(&[message], &[])
+            .await
+            .is_err()
+    );
     let error = runtime
         .write_file_attachment(vec![0; 5 * 1024 * 1024 + 1])
         .await

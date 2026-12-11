@@ -63,9 +63,17 @@ fn registry_changed(result: &Result<(), crate::runtime_data::ProjectCommandError
     )
 }
 
+/// What Test last found for one server.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct TestOutcome {
+    pub(super) line: String,
+    pub(super) failed: bool,
+    pub(super) needs_sign_in: bool,
+}
+
 fn test_line(
     result: &Result<HostMcpTestResult, crate::runtime_data::ProjectCommandError>,
-) -> (String, bool) {
+) -> TestOutcome {
     use HostMcpTestFailure::{
         CommandNotFound, CouldNotConnect, InvalidConfig, NeedsSignIn, NoValidTools, TimedOut,
     };
@@ -78,9 +86,13 @@ fn test_line(
                 .join(", ");
             let count = tools.len();
             let noun = if count == 1 { "tool" } else { "tools" };
-            return (format!("Connected · {count} {noun}: {names}"), false);
+            return TestOutcome {
+                line: format!("Connected · {count} {noun}: {names}"),
+                failed: false,
+                needs_sign_in: false,
+            };
         }
-        Ok(HostMcpTestResult::Failed(NeedsSignIn)) => "Sign-in expired. Use Sign in.".to_owned(),
+        Ok(HostMcpTestResult::Failed(NeedsSignIn)) => "Sign in needed. Use Sign in.".to_owned(),
         Ok(HostMcpTestResult::Failed(CommandNotFound(command))) => format!(
             "Command not found: {}. Install it or fix the command.",
             super::safe_server_name(Some(command))
@@ -99,7 +111,11 @@ fn test_line(
         }
         Err(_) => "Couldn’t test this server.".to_owned(),
     };
-    (failure, true)
+    TestOutcome {
+        line: failure,
+        failed: true,
+        needs_sign_in: matches!(result, Ok(HostMcpTestResult::Failed(NeedsSignIn))),
+    }
 }
 
 use super::{McpSettingsView, editor::McpEditor, editor_render};

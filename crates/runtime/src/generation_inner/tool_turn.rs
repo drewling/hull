@@ -21,10 +21,11 @@ pub(super) struct ToolTurnState<'a> {
     pub(super) compaction_history: &'a mut Vec<Message>,
     pub(super) current_transcript_ids: &'a mut HashSet<MessageId>,
     pub(super) conversation: &'a mut Vec<Message>,
-    pub(super) completed_work_landing: &'a mut bool,
+    pub(super) final_landing: &'a mut bool,
     pub(super) provider_error: &'a mut Option<RuntimeError>,
     pub(super) awaiting_user_answer: &'a mut bool,
     pub(super) final_text: &'a mut String,
+    pub(super) final_reasoning: &'a mut String,
     pub(super) protected_context: &'a mut Vec<Message>,
     pub(super) turn_loop: &'a mut turn_loop::TurnLoop,
 }
@@ -53,10 +54,11 @@ pub(super) async fn run(
         compaction_history,
         current_transcript_ids,
         conversation,
-        completed_work_landing,
+        final_landing,
         provider_error,
         awaiting_user_answer,
         final_text,
+        final_reasoning,
         protected_context,
         turn_loop,
     } = state;
@@ -67,7 +69,8 @@ pub(super) async fn run(
         assistant_content.push(ContentBlock::Text { text: turn.text });
     }
     assistant_content.extend(turn.tool_calls.iter().cloned().map(ContentBlock::ToolCall));
-    let assistant_message = Message::new(MessageId::new(), Role::Assistant, assistant_content);
+    let assistant_message = Message::new(MessageId::new(), Role::Assistant, assistant_content)
+        .with_reasoning_summary(&turn.reasoning);
     let assistant_message_id = assistant_message.id();
     *transcript_sequence = transcript_sequence.saturating_add(1);
     runtime
@@ -94,7 +97,7 @@ pub(super) async fn run(
         } else {
             (None, None)
         };
-        let completion_landing_already_pending = *completed_work_landing;
+        let completion_landing_already_pending = *final_landing;
         let (effective_call, tool_result) = if completion_landing_already_pending {
             (
                 call,
@@ -209,7 +212,7 @@ pub(super) async fn run(
             break;
         }
         if completed_work_tool_succeeded {
-            *completed_work_landing = true;
+            *final_landing = true;
         }
         let (feedback, post_hooks_succeeded) = runtime
             .run_post_tool_use_hooks(
@@ -244,6 +247,7 @@ pub(super) async fn run(
             }
             *awaiting_user_answer = true;
             final_text.clear();
+            final_reasoning.clear();
             final_text.push_str("Waiting for your answer before continuing this work.");
         }
     }

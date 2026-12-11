@@ -5,6 +5,8 @@ use tokio::time::timeout;
 
 const ORIGINAL: &str = "fixture-original";
 const HOOKED: &str = "fixture-hooked";
+/// The fixture's `echo` tool as Hull names it, which is also the name hook matchers see.
+const ECHO: &str = "mcp__fixture__echo";
 
 fn hook_output(body: &str) -> String {
     format!(
@@ -71,7 +73,7 @@ async fn start(
     write_hook_config(
         &user_data_dir,
         &serde_json::json!({"hooks": {"PreToolUse": [{
-            "matcher": "echo",
+            "matcher": ECHO,
             "hooks": [{"type": "command", "command": command}]
         }]}}),
     );
@@ -85,10 +87,8 @@ async fn start(
         }
     };
     let store = Store::open(root.path().join("store.sqlite")).unwrap();
-    let (route, provider) = test_route_and_provider(tool_then_done(
-        "echo",
-        serde_json::json!({"text": ORIGINAL}),
-    ));
+    let (route, provider) =
+        test_route_and_provider(tool_then_done(ECHO, serde_json::json!({"text": ORIGINAL})));
     let environment = crate::capture_login_shell_environment(
         Path::new("/bin/sh"),
         vec![("HOME".into(), root.path().as_os_str().to_owned())],

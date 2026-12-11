@@ -2,8 +2,8 @@
 
 use super::{invalid_tool_arguments, schema as tool_schema, tool_error, tool_success};
 use crate::{
-    HostMcpEdit, HostMcpRecordedStatus, HostMcpSummary, HostMcpTransport, McpFieldChange, Runtime,
-    RuntimeError,
+    HostMcpEdit, HostMcpRecordedStatus, HostMcpSummary, HostMcpTestResult, HostMcpTransport,
+    McpFieldChange, Runtime, RuntimeError,
 };
 use hull_core::{ToolCall, ToolOutcome, ToolSchema};
 use serde::Deserialize;
@@ -18,6 +18,7 @@ enum Action {
     Add,
     SetEnabled,
     Remove,
+    Test,
 }
 
 #[derive(Deserialize)]
@@ -47,9 +48,9 @@ pub(crate) fn schema() -> ToolSchema {
         TOOL_NAME,
         serde_json::json!({
             "type": "object",
-            "description": "List and manage the MCP servers Hull shares with every agent (the same list as Settings > MCP). `list` returns each server's name, transport, enabled flag, connection status and revision; configured values are never shown. `add` saves a new stdio server (command, args, env, optional cwd) or HTTP server (url, headers) and connects it; its tools then become available to every agent through code_mode. `set_enabled` and `remove` need the revision from the latest `list`. Tool arguments are kept in the transcript: stdio servers already inherit the user's login-shell environment, so do not copy secrets into env; ${VAR} references are not expanded and are rejected. An HTTP server whose status is needs_sign_in must be signed in from Settings > MCP.",
+            "description": "List and manage the MCP servers Hull shares with every agent (the same list as Settings > MCP). `list` returns each server's name, transport, enabled flag, last recorded status and revision; configured values are never shown. The status is what Hull saw when it last connected, so `not_observed` means no connection was recorded, not that the server is down. `test` connects once, as Settings > MCP Test does, and returns the live result with the tool names. `add` saves a new stdio server (command, args, env, optional cwd) or HTTP server (url, headers) and connects it; its tools then become available to every agent through code_mode. `set_enabled` and `remove` need the revision from the latest `list`. Tool arguments are kept in the transcript: stdio servers already inherit the user's login-shell environment, so do not copy secrets into env; ${VAR} references are not expanded and are rejected. Status `tools_listed` means Hull reached the server and read its tool list, not that its tools are authorized: some servers list tools without sign-in, so call one of its tools to confirm access. An HTTP server whose status is needs_sign_in must be signed in from Settings > MCP.",
             "properties": {
-                "action": {"type": "string", "enum": ["list", "add", "set_enabled", "remove"]},
+                "action": {"type": "string", "enum": ["list", "add", "set_enabled", "remove", "test"]},
                 "name": text("Server name. Required except for list."),
                 "transport": {"type": "string", "enum": ["stdio", "http"], "description": "Required for add."},
                 "command": text("stdio: program to run."),
@@ -73,6 +74,12 @@ pub(crate) async fn execute(runtime: &Runtime, call: &ToolCall) -> ToolOutcome {
     };
     let result = match arguments.action {
         Action::List => return list(runtime, None).await,
+        Action::Test => {
+            let Some(name) = arguments.name else {
+                return invalid_tool_arguments();
+            };
+            return test(runtime, name).await;
+        }
         Action::Add => add(runtime, arguments).await,
         Action::SetEnabled => match (arguments.name, arguments.enabled, arguments.revision) {
             (Some(name), Some(enabled), Some(revision)) => runtime
@@ -125,8 +132,6 @@ async fn add(runtime: &Runtime, arguments: Arguments) -> Result<Option<String>, 
         endpoint: set(arguments.url),
         env: non_empty(arguments.env),
         headers: non_empty(arguments.headers),
-        client_id: McpFieldChange::Preserve,
-        client_secret: McpFieldChange::Preserve,
         enabled: arguments.enabled.unwrap_or(true),
     };
     runtime
@@ -157,6 +162,18 @@ async fn list(runtime: &Runtime, only: Option<&str>) -> ToolOutcome {
     }
 }
 
+async fn test(runtime: &Runtime, name: String) -> ToolOutcome {
+    match runtime.test_host_mcp_server(name).await {
+        Ok(HostMcpTestResult::Connected(tools)) => {
+            tool_success(serde_json::json!({"status": "connected", "tools": tools}).to_string())
+        }
+        Ok(HostMcpTestResult::Failed(failure)) => tool_success(
+            serde_json::json!({"status": "failed", "reason": format!("{failure:?}")}).to_string(),
+        ),
+        Err(error) => failure(&error),
+    }
+}
+
 fn summary_json(server: &HostMcpSummary) -> serde_json::Value {
     let fields = server.fields;
     let configured = [
@@ -179,8 +196,8 @@ fn summary_json(server: &HostMcpSummary) -> serde_json::Value {
         },
         "enabled": server.enabled,
         "status": match server.status {
-            HostMcpRecordedStatus::NotObserved => "not_connected",
-            HostMcpRecordedStatus::Registered => "connected",
+            HostMcpRecordedStatus::NotObserved => "not_observed",
+            HostMcpRecordedStatus::ToolsListed => "tools_listed",
             HostMcpRecordedStatus::Skipped => "failed",
             HostMcpRecordedStatus::NeedsSignIn => "needs_sign_in",
         },

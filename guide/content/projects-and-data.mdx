@@ -1,0 +1,16 @@
+---
+title: Project import and data
+description: Describe a project with .hull/project.json and find where Hull keeps its data.
+---
+
+## Project import
+
+An optional `.hull/project.json` version 1 can provide a stable project `id`, `name`, `project_lead_seat_id` and at least one seat with an `instructions` file inside the folder. Paths are project-relative and symlinks are rejected. Use stable UUIDs so re-imports match. `pods` and `missions` are optional.
+
+Source paths and content hashes are stored for later verification. The manifest and each referenced file are limited to 1 MiB. Without a manifest the folder is an ordinary project.
+
+## Data
+
+The default data directory is `~/Library/Application Support/Hull`. The CLI uses `HULL_DATA_DIR`; the app uses `--data-dir PATH`. Set both when sharing a nondefault directory.
+
+Provider API keys and sign-ins live in `credentials.json` inside the data directory (mode 0600), so a separate data directory is a separate set of credentials. In development the CLI also reads `OPENROUTER_API_KEY` and the web search keys from a repository `.env`; real environment values win.

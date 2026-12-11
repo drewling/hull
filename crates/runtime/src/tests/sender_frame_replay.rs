@@ -224,7 +224,7 @@ async fn pending_message_delivers_its_original_sender_label_after_rename() {
     };
     runtime
         .store_call(move |store| {
-            store.insert_pending_message(&pending, Some(&work))?;
+            store.insert_pending_message(&pending, Some((&work, None)))?;
             store.rename_seat(hull_core::RenameSeatInput {
                 project,
                 seat: sender,

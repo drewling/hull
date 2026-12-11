@@ -142,10 +142,54 @@ async fn native_patch_rejects_duplicate_missing_case_aliases_before_creation() {
     let bound = std::sync::Arc::new(super::BoundProjectRoot::open(root.clone()).unwrap());
     let patch = "*** Begin Patch\n*** Add File: Résumé.txt\n+first\n*** Add File: RÉSUMÉ.TXT\n+second\n*** End Patch";
     assert!(matches!(
-        super::validate_project_patch(bound, patch.into(), Default::default()).await,
+        super::validate_project_patch(vec![bound], patch.into(), Default::default()).await,
         Err(ToolOutcome::Error { code, message }) if code == "invalid_patch" && message.contains("more than once")
     ));
     assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
+}
+
+#[cfg(windows)]
+#[test]
+fn native_patch_anchors_absolute_paths_to_registered_folders() {
+    let directory = TempDir::new().unwrap();
+    let primary = directory.path().join("app");
+    let added = directory.path().join("api");
+    let outside = directory.path().join("outside");
+    for path in [&primary, &added, &outside] {
+        std::fs::create_dir(path).unwrap();
+    }
+    std::fs::create_dir(added.join("src")).unwrap();
+    std::fs::write(added.join("src/note.txt"), b"api").unwrap();
+    let roots = [&primary, &added]
+        .into_iter()
+        .map(|path| {
+            std::sync::Arc::new(
+                super::BoundProjectRoot::open(std::fs::canonicalize(path).unwrap()).unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+    let note = roots[1].path().join("src/note.txt");
+    assert_eq!(
+        super::read_project_file_in_roots(&roots, note.to_str().unwrap())
+            .unwrap()
+            .1,
+        Some(b"api".to_vec())
+    );
+    assert!(matches!(
+        super::read_project_file_in_roots(&roots, outside.join("note.txt").to_str().unwrap()),
+        Err(ApplyPatchError::InvalidPath)
+    ));
+    assert!(matches!(
+        super::read_project_file_in_roots(
+            &roots,
+            roots[1]
+                .path()
+                .join("../outside/note.txt")
+                .to_str()
+                .unwrap()
+        ),
+        Err(ApplyPatchError::InvalidPath)
+    ));
 }
 
 #[test]

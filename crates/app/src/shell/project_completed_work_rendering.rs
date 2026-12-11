@@ -119,7 +119,10 @@ fn render_result_row(
         window,
         cx,
     );
-    let actions = render_accept_action(model, item, &shell, cx);
+    let actions = h_flex()
+        .gap(px(spacing::XS))
+        .children(render_follow_up_action(model, item, &shell))
+        .child(render_accept_action(model, item, &shell, cx));
     project_home_raised_group(
         div()
             .w_full()
@@ -440,6 +443,41 @@ fn outcome_action(detail: Option<&OutcomeContinuation>) -> Option<OutcomeAction>
             (detail.content == OutcomeContentState::NotLoaded).then_some(OutcomeAction::Load)
         }),
     }
+}
+
+/// Opens the delivering seat at this result; acceptance stays as it is.
+fn render_follow_up_action(
+    model: &CompletedResults,
+    item: &hull_core::ProjectCompletedWorkItem,
+    shell: &gpui::WeakEntity<CompletedResults>,
+) -> Option<gpui::AnyElement> {
+    item.delivered_by?;
+    let title = if item.title_truncated {
+        "result".to_owned()
+    } else {
+        item.title.clone()
+    };
+    let rendered = item.clone();
+    let action_context = model.action_context.clone();
+    let weak = shell.clone();
+    Some(
+        action_button(
+            format!("project-home-follow-up-{}", item.task),
+            ActionVariant::Quiet,
+            ActionSize::Default,
+        )
+        .debug_selector(|| "project-home-follow-up".to_owned())
+        .label("Follow up")
+        .accessibility_label(format!("Follow up on {title}"))
+        .on_click(move |_, _, cx| {
+            if action_context.is_cancelled() {
+                return;
+            }
+            weak.update(cx, |results, cx| results.follow_up(&rendered, cx))
+                .ok();
+        })
+        .into_any_element(),
+    )
 }
 
 fn render_accept_action(

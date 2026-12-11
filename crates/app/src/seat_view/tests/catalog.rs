@@ -366,7 +366,7 @@ async fn late_catalog_response_does_not_replace_the_new_seat(test_cx: &mut gpui:
         .unwrap();
 }
 
-pub(super) fn mount_catalog_view(
+pub(crate) fn mount_catalog_view(
     test_cx: &mut gpui::TestAppContext,
     data: RuntimeProjectData,
     target: SeatViewTarget,
@@ -419,7 +419,8 @@ fn project_seat_fixture(
         .block_on(runtime.seat_view_snapshot(project, 10))
         .unwrap()
         .seats
-        .remove(0);
+        .pop()
+        .unwrap();
     let data = RuntimeProjectData::for_test_with_data_dir(
         runtime.clone(),
         executor.handle().clone(),

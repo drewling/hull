@@ -298,15 +298,18 @@ async fn admitted_pending_message_is_consumed_before_provider_turn() {
     store
         .insert_pending_message(
             &message,
-            Some(&hull_core::CreateWorkInput {
-                task,
-                scope: Scope::of_project(project),
-                title: "handle once".into(),
-                outcome: "handle once".into(),
-                done_condition: "Done".into(),
-                owner: seat,
-                input: vec![input.clone()],
-            }),
+            Some((
+                &hull_core::CreateWorkInput {
+                    task,
+                    scope: Scope::of_project(project),
+                    title: "handle once".into(),
+                    outcome: "handle once".into(),
+                    done_condition: "Done".into(),
+                    owner: seat,
+                    input: vec![input.clone()],
+                },
+                None,
+            )),
         )
         .unwrap();
     let mut admitted = crate::testing::run_starts(&runtime);
@@ -375,15 +378,18 @@ async fn saved_message_is_delivered_after_restart_without_opening_the_project() 
                 display_text: None,
                 created_at: Timestamp::now(),
             },
-            Some(&hull_core::CreateWorkInput {
-                task,
-                scope: Scope::new(project, None, None).unwrap(),
-                title: "ping".into(),
-                outcome: "ping".into(),
-                done_condition: "Replied".into(),
-                owner: bravo,
-                input: vec![input.clone()],
-            }),
+            Some((
+                &hull_core::CreateWorkInput {
+                    task,
+                    scope: Scope::new(project, None, None).unwrap(),
+                    title: "ping".into(),
+                    outcome: "ping".into(),
+                    done_condition: "Replied".into(),
+                    owner: bravo,
+                    input: vec![input.clone()],
+                },
+                None,
+            )),
         )
         .unwrap();
     drop(store);
@@ -405,4 +411,71 @@ async fn saved_message_is_delivered_after_restart_without_opening_the_project() 
     drop(runtime);
     let store = Store::open(root.path().join("store.sqlite")).unwrap();
     assert!(store.pending_messages(Some(project)).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_new_project_lists_its_lead_in_the_first_listing() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = tempfile::tempdir().unwrap();
+    let runtime = Runtime::open_local(root.path()).await.unwrap();
+    let project = ProjectId::new();
+    runtime
+        .create_project(project, "Garden".into(), project_root.path().into())
+        .await
+        .unwrap();
+
+    let page = runtime
+        .store_call(|store| store.list_project_entries(0, 10))
+        .await
+        .unwrap();
+    let entry = page
+        .entries
+        .iter()
+        .find(|entry| entry.project.id == project)
+        .unwrap();
+    let lead = entry
+        .lead_seat
+        .expect("the first listing includes the lead");
+    let designation = runtime.project_lead_designation(project).await.unwrap();
+    assert_eq!(designation.seat, Some(lead));
+    let roster = runtime.project_roster(project, 10).await.unwrap();
+    assert_eq!(roster.seats.len(), 1);
+    assert_eq!(roster.seats[0].id, lead);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn retrying_an_existing_project_finishes_lead_provisioning() {
+    let data = tempfile::tempdir().unwrap();
+    let project_root = tempfile::tempdir().unwrap();
+    let runtime = Runtime::open_local(data.path()).await.unwrap();
+    let existing = ProjectId::new();
+    let root = project_root.path().to_path_buf();
+    runtime
+        .store_call({
+            let root = root.clone();
+            move |store| store.create_project(existing, "Garden", &root)
+        })
+        .await
+        .unwrap();
+
+    let outcome = runtime
+        .create_project(ProjectId::new(), "Garden".into(), root)
+        .await
+        .unwrap();
+    assert_eq!(
+        outcome,
+        hull_core::ProjectCreationOutcome::AlreadyExists(existing)
+    );
+    let roster = runtime.project_roster(existing, 10).await.unwrap();
+    assert_eq!(roster.seats.len(), 1);
+    assert_eq!(
+        runtime
+            .project_lead_designation(existing)
+            .await
+            .unwrap()
+            .seat,
+        Some(roster.seats[0].id)
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

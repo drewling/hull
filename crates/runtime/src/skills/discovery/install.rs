@@ -1,32 +1,6 @@
 #[cfg(unix)]
-use super::github;
-#[cfg(not(windows))]
-use super::{GitHubSkillCandidate, github::VerifiedSkillPackage};
-#[cfg(not(windows))]
-use std::path::{Path, PathBuf};
-
-pub(crate) struct PackageFile {
-    pub(crate) relative_path: String,
-    pub(crate) bytes: Vec<u8>,
-    #[cfg(unix)]
-    pub(crate) executable: bool,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum PackageInstallError {
-    Conflict,
-    AtomicNoReplaceUnsupported,
-    UnsafePackage,
-    DestinationUnavailable,
-    DestinationChanged,
-    FilesystemFailure,
-    #[cfg(not(any(unix, windows)))]
-    UnsupportedPlatform,
-}
-
-#[cfg(unix)]
 mod unix_impl {
-    use super::*;
+    use super::super::{GitHubSkillCandidate, github, github::VerifiedSkillPackage};
     use std::{
         collections::HashSet,
         fs::{self, File, OpenOptions, Permissions},
@@ -35,9 +9,27 @@ mod unix_impl {
             fd::{AsRawFd, FromRawFd},
             unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
         },
+        path::{Path, PathBuf},
     };
+
     const DIRECTORY_MODE: libc::mode_t = 0o755;
     const STAGING_MODE: libc::mode_t = 0o700;
+
+    pub(crate) struct PackageFile {
+        pub(crate) relative_path: String,
+        pub(crate) bytes: Vec<u8>,
+        pub(crate) executable: bool,
+    }
+
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub(crate) enum PackageInstallError {
+        Conflict,
+        AtomicNoReplaceUnsupported,
+        UnsafePackage,
+        DestinationUnavailable,
+        DestinationChanged,
+        FilesystemFailure,
+    }
 
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     pub(crate) struct DirectoryIdentity {
@@ -54,11 +46,19 @@ mod unix_impl {
         }
     }
 
+    /// Whether an install creates the skill directory or swaps in a newer copy of an existing one.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub(crate) enum InstallTarget {
+        New,
+        Replace,
+    }
+
     pub(crate) fn install_package(
         destination_root: &Path,
         candidate: &GitHubSkillCandidate,
         package: VerifiedSkillPackage,
         expected_root: DirectoryIdentity,
+        install_target: InstallTarget,
     ) -> Result<PathBuf, PackageInstallError> {
         let target_name = candidate
             .skill_path
@@ -86,15 +86,27 @@ mod unix_impl {
         }
         stage.sync_directories()?;
         revalidate_destination(destination_root, &stage.root, &root_metadata)?;
-        match rename_exclusive(&stage.root, &stage.stage_name, &target_name) {
+        match rename_stage(&stage.root, &stage.stage_name, &target_name, install_target) {
             Ok(()) => {}
-            Err(RenameFailure::Conflict) => return Err(PackageInstallError::Conflict),
+            Err(RenameFailure::Conflict) => {
+                return Err(match install_target {
+                    InstallTarget::New => PackageInstallError::Conflict,
+                    InstallTarget::Replace => PackageInstallError::DestinationChanged,
+                });
+            }
             Err(RenameFailure::Unsupported) => {
                 return Err(PackageInstallError::AtomicNoReplaceUnsupported);
             }
             Err(RenameFailure::Io) => return Err(PackageInstallError::FilesystemFailure),
         }
         stage.commit();
+        if install_target == InstallTarget::Replace {
+            // The swap left the previous copy under the private staging name.
+            let previous = destination_root.join(stage.stage_name.to_string_lossy().as_ref());
+            if let Err(error) = fs::remove_dir_all(&previous) {
+                tracing::warn!(%error, path = %previous.display(), "updated skill but could not remove its previous copy");
+            }
+        }
         if let Err(error) = stage.root.sync_all() {
             tracing::warn!(%error, "installed skill directory but could not sync its parent");
         }
@@ -422,12 +434,18 @@ mod unix_impl {
         Io,
     }
 
+    /// Renames the stage onto a missing target, or atomically swaps it with an existing one.
     #[cfg(target_os = "macos")]
-    fn rename_exclusive(
+    fn rename_stage(
         root: &File,
         source: &std::ffi::CString,
         target: &std::ffi::CString,
+        install_target: InstallTarget,
     ) -> Result<(), RenameFailure> {
+        let flags = match install_target {
+            InstallTarget::New => libc::RENAME_EXCL,
+            InstallTarget::Replace => libc::RENAME_SWAP,
+        };
         // SAFETY: Both names are NUL-terminated and `root` is an owned directory descriptor.
         let result = unsafe {
             libc::renameatx_np(
@@ -435,14 +453,14 @@ mod unix_impl {
                 source.as_ptr(),
                 root.as_raw_fd(),
                 target.as_ptr(),
-                libc::RENAME_EXCL,
+                flags,
             )
         };
         if result == 0 {
             return Ok(());
         }
         match io::Error::last_os_error().raw_os_error() {
-            Some(libc::EEXIST) => Err(RenameFailure::Conflict),
+            Some(libc::EEXIST | libc::ENOENT) => Err(RenameFailure::Conflict),
             Some(code)
                 if [libc::EINVAL, libc::ENOTSUP, libc::EOPNOTSUPP, libc::ENOSYS]
                     .contains(&code) =>
@@ -454,10 +472,11 @@ mod unix_impl {
     }
 
     #[cfg(not(target_os = "macos"))]
-    fn rename_exclusive(
+    fn rename_stage(
         _root: &File,
         _source: &std::ffi::CString,
         _target: &std::ffi::CString,
+        _install_target: InstallTarget,
     ) -> Result<(), RenameFailure> {
         Err(RenameFailure::Unsupported)
     }
@@ -468,31 +487,36 @@ mod unix_impl {
 }
 
 #[cfg(unix)]
-pub(crate) use unix_impl::{DirectoryIdentity, inspect_install_target, install_package};
+pub(crate) use unix_impl::{
+    DirectoryIdentity, InstallTarget, PackageFile, PackageInstallError, inspect_install_target,
+    install_package,
+};
+
+#[cfg(windows)]
+pub(crate) struct PackageFile {
+    pub(crate) relative_path: String,
+    pub(crate) bytes: Vec<u8>,
+}
+
+#[cfg(windows)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum PackageInstallError {
+    Conflict,
+    AtomicNoReplaceUnsupported,
+    UnsafePackage,
+    DestinationUnavailable,
+    DestinationChanged,
+    FilesystemFailure,
+}
+
+#[cfg(windows)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum InstallTarget {
+    New,
+    Replace,
+}
 
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
 pub(crate) use windows::{DirectoryIdentity, inspect_install_target, install_package};
-
-#[cfg(not(any(unix, windows)))]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct DirectoryIdentity;
-
-#[cfg(not(any(unix, windows)))]
-pub(crate) fn inspect_install_target(
-    _destination_root: &Path,
-    _target_name: &str,
-) -> Result<(DirectoryIdentity, bool), PackageInstallError> {
-    Err(PackageInstallError::UnsupportedPlatform)
-}
-
-#[cfg(not(any(unix, windows)))]
-pub(crate) fn install_package(
-    _destination_root: &Path,
-    _candidate: &GitHubSkillCandidate,
-    _package: VerifiedSkillPackage,
-    _expected_root: DirectoryIdentity,
-) -> Result<PathBuf, PackageInstallError> {
-    Err(PackageInstallError::UnsupportedPlatform)
-}

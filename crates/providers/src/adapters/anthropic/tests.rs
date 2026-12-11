@@ -9,6 +9,37 @@ use std::{
 };
 
 #[test]
+fn a_tool_without_a_description_is_sent_with_an_empty_one() {
+    let route = Route::new(
+        RouteId::from("test"),
+        ProviderId::from("anthropic"),
+        "https://example.com",
+        "model",
+        None,
+    );
+    let tool = hull_core::ToolSchema {
+        name: "mcp__plain".to_owned(),
+        version: 1,
+        schema: serde_json::json!({"type":"object","properties":{}}),
+        schema_hash: hull_core::ContentHash::sha256(b"mcp__plain"),
+    };
+    let message = Message::new(
+        MessageId::new(),
+        Role::User,
+        vec![ContentBlock::Text { text: "hi".into() }],
+    );
+    let body = super::request_body(&ProviderRequest::new(
+        route,
+        vec![message],
+        vec![tool],
+        None,
+    ))
+    .unwrap();
+    // Anthropic rejects the whole request when a description is null (#6788).
+    assert_eq!(body["tools"][0]["description"], "");
+}
+
+#[test]
 fn user_image_is_sent_with_native_base64_source() {
     let bytes = b"image bytes".to_vec();
     let artifact = hull_core::ArtifactRef {
@@ -31,7 +62,7 @@ fn user_image_is_sent_with_native_base64_source() {
         None,
     );
     let request = ProviderRequest::new(route, vec![message], vec![], None)
-        .with_images(vec![(artifact, bytes)]);
+        .with_images(vec![(artifact, bytes.into())]);
     let body = super::request_body(&request).unwrap();
     assert_eq!(
         body["messages"][0]["content"][0]["source"]["media_type"],
@@ -104,7 +135,7 @@ fn files_use_pdf_document_only_when_bytes_are_pdf() {
             None,
         );
         ProviderRequest::new(route, vec![message], vec![], None)
-            .with_images(vec![(artifact, bytes.to_vec())])
+            .with_images(vec![(artifact, bytes.to_vec().into())])
     };
     let body = super::request_body(&make_request(b"%PDF-bytes")).unwrap();
     assert_eq!(body["messages"][0]["content"][0]["title"], "document.pdf");
@@ -116,8 +147,14 @@ fn files_use_pdf_document_only_when_bytes_are_pdf() {
         body["messages"][0]["content"][0]["source"]["data"],
         "JVBERi1ieXRlcw=="
     );
+    let body = super::request_body(&make_request(b"plain notes")).unwrap();
+    assert_eq!(body["messages"][0]["content"][0]["type"], "text");
+    assert_eq!(
+        body["messages"][0]["content"][0]["text"],
+        "Attached file document.pdf:\nplain notes"
+    );
     assert!(matches!(
-        super::request_body(&make_request(b"not a PDF")),
+        super::request_body(&make_request(&[0xff, 0xfe])),
         Err(ProviderError::UnsupportedFile)
     ));
 }

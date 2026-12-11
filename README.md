@@ -10,15 +10,17 @@
 </p>
 
 <p align="center">
-  <img src="assets/readme/inbox.webp" width="100%" alt="Hull’s Inbox with 11 team questions and “Wait for cost data” selected for Reviewer’s release question.">
+  <img src="assets/readme/demo.webp" width="100%" alt="Hull’s Inbox: move between questions with J and K, press 2 to choose an answer and Command-Return to send it, turn on Away, then read the briefing of what is still waiting when you come back.">
 </p>
 
-<p align="center"><sub>Captured in the signed macOS app at <a href="https://github.com/drewling/hull/commit/6c85f8c62f74770cf5d35e89d45e4631761e6c79"><code>6c85f8c</code></a> using a sample release-review project.</sub></p>
+<p align="center"><sub>Frames from the signed macOS app at <a href="https://github.com/drewling/hull/commit/d3eff4352"><code>d3eff435</code></a> using a sample project.</sub></p>
 
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
+  <a href="#why-hull">Why Hull</a> ·
+  <a href="#privacy">Privacy</a> ·
   <a href="#where-it-is-today">Status</a> ·
-  <a href="docs/usage.md">Using Hull</a> ·
+  <a href="https://drewling.github.io/hull/docs/">User guide</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#contributing">Contributing</a>
 </p>
@@ -58,19 +60,49 @@ Turn on Away so Hull can handle ordinary decisions. When you return, a briefing 
 
 ### Keyboard first
 
-Press ⌘K to find seats and app actions. In a project, it also finds prompt commands and skills. Choose an action to run it, or choose a command or skill to start work. See [Using Hull](docs/usage.md) for command and skill locations, hooks, MCP and the CLI.
+Press ⌘K to find seats and app actions. In a project, it also finds prompt commands and skills. Choose an action to run it, or choose a command or skill to start work. See [user guide](https://drewling.github.io/hull/docs/skills-and-commands/) for command and skill locations, hooks, MCP and the CLI.
 
 <img src="assets/readme/palette.webp" width="100%" alt="The dark command palette over the project home, showing Settings and shortcuts for the search “settings”.">
 
-The `hull` CLI shares the app's data. `hull -p` runs one prompt through a CLI seat and saves the run and transcript. See the [CLI guide](docs/usage.md#the-hull-cli) for setup and commands.
+The `hull` CLI shares the app's data. `hull -p` runs one prompt through a CLI seat and saves the run and transcript. See the [CLI guide](https://drewling.github.io/hull/docs/cli/) for setup and commands.
+
+## Why Hull
+
+Hull is for one project with a standing team of agents. You talk to one lead, which adds seats and hands out the work, and every question from any seat lands in one inbox. Turn on Away and Hull answers the ordinary ones using a profile of how you decide, which you can read and correct, then briefs you when you are back. It is open source, runs on your Mac and works with [any of these providers](#repo-map). The app, every seat and `hull -p` share one agent loop.
+
+How it differs from the tools people compare it with:
+
+- **Claude Code agent teams** run in your terminal or tmux panes, with one fixed lead. The feature is experimental and off by default. Hull keeps the team in one window, gives each seat its own provider and model, and reopens where you left off after a restart. [More](https://drewling.github.io/hull/compare/claude-code-agent-teams.html)
+- **Claude Code Projects** is a hosted Anthropic service: a coordinator starts a thread per task, usually a cloud session on its own branch. Hull is a local app that works with any provider.
+- **Conductor, Orca and T3 Code** drive other agent programs, such as Claude Code and Codex, and can give each task its own Git worktree. Hull runs its own agent loop. Seats share a checkout by default, and the lead can give a seat its own Git worktree. You review the branches in your Git client and answer the whole team’s questions in one inbox. [More](https://drewling.github.io/hull/compare/conductor.html)
+- **cmux** is a native Mac terminal for running agent programs side by side, with notifications when one needs attention. Hull is not a terminal: it runs the agents itself, and their questions arrive in one inbox where you can answer them or let Away handle them.
+
+Agent teams work best with a clear structure: missions and slices, a lead you can think out loud with, and a team picked for each project. Hull puts that structure in one small Rust app instead of another TypeScript and Node stack.
+
+## Privacy
+
+Hull has no telemetry. It runs its bundled Cua Driver with Cua's telemetry turned off. Hull itself connects only to:
+
+- the providers you set up and the MCP servers you add;
+- web search and fetch when an agent uses them: the model's own search, a search key you added, or else Firecrawl's free keyless tier;
+- GitHub, to check for and download Hull updates (release builds only), to download Cua Perception once, and for skill sources you add;
+- the Parakeet dictation model download, only when you ask for it.
+
+Seats can also run shell commands, which reach whatever those commands reach. Provider keys and sign-ins stay in `credentials.json` in the data folder, readable only by you (mode 0600).
 
 ## Where it is today
 
-Hull is an alpha macOS app. [GOAL.md](GOAL.md) describes the app. The [Hull roadmap](https://github.com/orgs/drewling/projects/3/views/1) shows what’s in progress and what’s next.
+Hull is an alpha macOS app. It is built mostly by a team of AI agents run by its author. [GOAL.md](GOAL.md) describes the app. The [Hull roadmap](https://github.com/orgs/drewling/projects/3/views/1) shows what’s in progress and what’s next.
 
 ## Quick start
 
-Download the latest `Hull-*-macos-arm64.zip` from [Releases](https://github.com/drewling/hull/releases), unzip it and open Hull. The app is signed and needs nothing else installed.
+Install with [Homebrew](https://brew.sh):
+
+```sh
+brew install --cask drewling/tap/hull
+```
+
+Or download the latest `Hull-*-macos-arm64.zip` from [Releases](https://github.com/drewling/hull/releases), unzip it and open Hull. You need Apple silicon and macOS 26 or later. Releases are signed but not yet notarized, so read [Download and start](https://drewling.github.io/hull/docs/#download-and-start) before the first launch. Hull keeps itself up to date.
 
 ### Build from source
 
@@ -92,7 +124,7 @@ Hull stores its data in `~/Library/Application Support/Hull`. To try it without 
 cargo run --release -p hull-app -- --data-dir ~/hull-scratch
 ```
 
-After launch, open **Settings → Providers** and sign in to OpenAI or Anthropic. Hull keeps provider credentials in `credentials.json` in its data directory, readable only by you.
+After launch, open **Settings → Providers** and sign in with ChatGPT or Claude, or add an API key. Hull keeps provider credentials in `credentials.json` in its data directory, readable only by you.
 
 Build the CLI separately. The commands below use the default app data directory. If you launched with `--data-dir ~/hull-scratch`, set `HULL_DATA_DIR=~/hull-scratch` before running them. If `hull` is not on `PATH`, use `./target/release/hull`, or `~/.hull-target/release/hull` when `scripts/setup-dev` configured the shared target. With a custom `CARGO_TARGET_DIR`, use `$CARGO_TARGET_DIR/release/hull`:
 
@@ -103,7 +135,7 @@ cargo build --release -p hull-cli
 ./target/release/hull -p "hi"
 ```
 
-`hull -p` runs one prompt through the CLI seat and saves its run and transcript in Hull's data. See [Using Hull](docs/usage.md#the-hull-cli) for the other commands and their effects.
+`hull -p` runs one prompt through the CLI seat and saves its run and transcript in Hull's data. See [CLI guide](https://drewling.github.io/hull/docs/cli/) for the other commands and their effects.
 
 On first launch, Hull has no project open. Choose a project folder, then press ⌘N, describe a first job, and send it. The project lead can add a seat when the work needs one.
 
@@ -134,10 +166,6 @@ Measured on an Apple M5 with 24 GB, macOS 27.2, at commit `633e4e3c3` (alpha 7 p
 
 The app columns are the signed Dev `hull-app` opening a scratch store with that many seats, 30 seconds after a 15 second settle. The runtime columns run one Runtime with that many seats and a scripted provider that never waits: each seat makes 600 `project.read_file` calls in one run, so the work figures show Hull's own cost per turn with a growing transcript, not model latency or a real workload. The app was not driving seats in these runs. Memory is resident size from `ps`; CPU is process CPU time over the window. We have not measured other agent apps, so there is no comparison here.
 
-## Why Hull
-
-Agent teams work best with a clear structure: missions and slices, a lead you can think out loud with before anything reaches the team, and a team picked for each project. Good orchestration matters more than a heavy harness, so Hull puts that structure in one small Rust app instead of another TypeScript and Node stack.
-
 ## Contributing
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md) for issues, branch names, commits and pull requests. [GOAL.md](GOAL.md) is the source of truth and [docs/design/ia.md](docs/design/ia.md) describes every screen. Report security issues as described in [SECURITY.md](SECURITY.md).
@@ -150,7 +178,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) for issues, branch names, commits and pu
 | [`crates/runtime`](crates/runtime) | The headless runtime every surface talks to, plus the `hull` command line |
 | [`crates/core`](crates/core) | Shared domain types: ids, events, messages, user model, usage |
 | [`crates/store`](crates/store) | SQLite storage for decisions, runs, routines, presence and the user model |
-| [`crates/providers`](crates/providers) | OpenAI and Anthropic adapters, sign-in and routing |
+| [`crates/providers`](crates/providers) | Provider adapters, sign-in and routing: ChatGPT and Claude sign-in; OpenAI, Anthropic and OpenRouter API keys; any OpenAI-compatible API, with presets for Ollama, LM Studio, Groq, DeepSeek, Together and Gemini |
 | [`crates/mcp`](crates/mcp) | MCP client sessions, scoped to a project |
 | [`crates/voice`](crates/voice) | Local voice transcription adapter |
 
@@ -162,7 +190,7 @@ Pick an open GitHub issue and use `cargo check -p <crate>` while working. [CONTR
 
 ## Docs
 
-- [Using Hull](docs/usage.md): tasks for work, Inbox, routines, commands and skills, hooks, MCP and the CLI
+- [User guide](https://drewling.github.io/hull/docs/): tasks for work, Inbox, routines, commands and skills, hooks, MCP and the CLI
 - [Changelog](CHANGELOG.md), [Decisions](DECISIONS.md) and [Architecture](docs/architecture.md)
 
 ## Credits

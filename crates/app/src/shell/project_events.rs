@@ -192,6 +192,35 @@ impl AppShell {
         cx.notify();
     }
 
+    /// Shows `results` on Project Home; Follow up on one of them opens its seat.
+    pub(super) fn set_completed_results(
+        &mut self,
+        results: gpui::Entity<super::completed_results::CompletedResults>,
+        cx: &mut Context<Self>,
+    ) {
+        let window = self.window_handle;
+        self.completed_results_subscription = Some(cx.subscribe(
+            &results,
+            move |_, _, event: &super::completed_results::FollowUpResult, cx| {
+                let shell = cx.entity();
+                let seat = event.seat;
+                let follow_up = event.follow_up.clone();
+                // Opening a seat needs the window, which a plain subscription does not lend. The
+                // window may have closed by then.
+                cx.defer(move |cx| {
+                    window
+                        .update(cx, |_, window, cx| {
+                            shell.update(cx, |shell, cx| {
+                                shell.follow_up_result(seat, follow_up, window, cx);
+                            });
+                        })
+                        .ok();
+                });
+            },
+        ));
+        self.completed_results = Some(results);
+    }
+
     pub(super) fn request_project_home_load(&mut self, cx: &mut Context<Self>) {
         self.request_project_home_load_inner(false, cx);
     }
@@ -260,14 +289,15 @@ impl AppShell {
                 }
             });
         }
-        self.completed_results = Some(cx.new(|cx| {
+        let results = cx.new(|cx| {
             super::completed_results::CompletedResults::new(
                 data.clone(),
                 selection,
                 self.window_handle,
                 cx,
             )
-        }));
+        });
+        self.set_completed_results(results, cx);
         self.project_home = Some(home);
         self.refresh_selected_mission_usage(cx);
         let project_name = data.project_name().to_owned();
@@ -328,10 +358,11 @@ impl AppShell {
                             .selected_index
                             .and_then(|index| shell.snapshot.seats.get(index))
                             .map(|seat| seat.seat);
-                        shell.snapshot = seat_snapshot.map_or_else(
+                        let roster = seat_snapshot.map_or_else(
                             || SeatRoster::load_error(project_name.clone()),
                             |snapshot| SeatRoster::from_runtime(project_name.clone(), snapshot),
                         );
+                        shell.set_roster(roster, cx);
                         shell.sync_routines_roster(cx);
                         shell.selected_index = selected_seat.and_then(|id| {
                             shell.snapshot.seats.iter().position(|seat| seat.seat == id)
@@ -617,6 +648,7 @@ impl AppShell {
     pub(super) fn apply_project_event_seat_snapshot(
         &mut self,
         snapshot: &hull_core::SeatViewSnapshot,
+        cx: &mut Context<Self>,
     ) {
         let previously_selected = self
             .selected_index
@@ -626,7 +658,7 @@ impl AppShell {
             .runtime_data
             .as_ref()
             .map_or_else(|| "Hull".to_owned(), |data| data.project_name().to_owned());
-        self.snapshot = SeatRoster::from_runtime(project_name, snapshot.clone());
+        self.set_roster(SeatRoster::from_runtime(project_name, snapshot.clone()), cx);
         self.selected_index = selected_seat_position(
             &self.snapshot.seats,
             &mut self.started_seat_to_select,
@@ -639,6 +671,44 @@ impl AppShell {
         if let Some(home) = self.project_home.as_mut() {
             home.apply_seat_snapshot(snapshot);
         }
+    }
+
+    /// Ends every Terminal of an archived or deleted project, including one on screen.
+    pub(super) fn end_project_terminals(&mut self, project: ProjectId, cx: &mut Context<Self>) {
+        for view in [self.seat_view.clone(), self.outgoing_seat_view.clone()]
+            .into_iter()
+            .flatten()
+        {
+            if view.read(cx).target().project == Some(project) {
+                view.update(cx, |view, cx| view.end_terminal(cx));
+            }
+        }
+        self.seat_terminals
+            .retain(|target, _| target.project != Some(project));
+    }
+
+    /// Applies a loaded roster. A deleted seat's Terminal has nobody left to show it, so its
+    /// session ends, on screen or not.
+    pub(super) fn set_roster(&mut self, roster: SeatRoster, cx: &mut Context<Self>) {
+        let project = self.runtime_data.as_ref().map(RuntimeProjectData::project);
+        if let Some(project) = project
+            && roster.availability == crate::view_model::RosterAvailability::Available
+        {
+            let deleted = |target: &SeatViewTarget| {
+                target.project == Some(project)
+                    && !roster.seats.iter().any(|seat| seat.seat == target.seat)
+            };
+            for view in [self.seat_view.clone(), self.outgoing_seat_view.clone()]
+                .into_iter()
+                .flatten()
+            {
+                if deleted(&view.read(cx).target()) {
+                    view.update(cx, |view, cx| view.end_terminal(cx));
+                }
+            }
+            self.seat_terminals.retain(|target, _| !deleted(target));
+        }
+        self.snapshot = roster;
     }
 }
 

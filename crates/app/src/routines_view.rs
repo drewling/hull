@@ -52,6 +52,11 @@ pub(crate) fn editor_tab_bindings() -> [gpui::KeyBinding; 2] {
 
 pub(crate) enum RoutinesEvent {
     ShowProjectHome,
+    /// Opens the seat's chat at the prompt of a routine run's recorded task.
+    OpenConversation {
+        seat: SeatId,
+        task: TaskId,
+    },
 }
 
 impl gpui::EventEmitter<RoutinesEvent> for RoutinesView {}
@@ -349,6 +354,7 @@ enum PendingCommand {
     Pause(SetRoutinePausedInput),
     Delete(DeleteRoutineInput),
     RunNow(Occurrence),
+    SkipNext(hull_core::NextDue),
     Create(CreateRoutineInput),
     Edit(EditRoutineInput),
 }

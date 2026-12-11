@@ -153,7 +153,8 @@ fn slash_help_pipe_is_local_with_truthful_discovery_and_no_work_creation() {
     assert_ne!(value["diagnostics"].as_array().unwrap().len(), 0);
     assert!(!succeeded(&output).contains("SECRET BODY NOT HELP"));
     let before = durable_counts(root.path());
-    assert_eq!((before.0, before.1, before.2), (1, 0, 0));
+    // The Hull seat plus the workspace project's lead.
+    assert_eq!((before.0, before.1, before.2), (2, 0, 0));
     assert_unique_host_lead(root.path());
     let plain = command(root.path()).args(["-p", "/help"]).output().unwrap();
     assert!(succeeded(&plain).starts_with("Hull CLI slash commands"));

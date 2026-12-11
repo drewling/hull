@@ -52,6 +52,13 @@ fn provider_errors_map_to_retry_classes_without_exposing_raw_details() {
         .failure_kind(),
         FailureKind::Other
     );
+    assert_eq!(
+        ProviderError::MaxTokens {
+            max_output_tokens: 0
+        }
+        .to_string(),
+        "The response reached its output limit. Increase the output limit or ask for a shorter response."
+    );
     assert_eq!(ProviderError::Protocol.failure_kind(), FailureKind::Other);
     assert_eq!(
         ProviderError::MaxTokens {

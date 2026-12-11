@@ -3,6 +3,7 @@ mod install;
 mod scan;
 #[cfg(test)]
 mod tests;
+mod update;
 mod validation;
 
 pub(crate) const API_RESPONSE_BYTE_LIMIT: usize = 2 * 1024 * 1024;
@@ -14,6 +15,7 @@ pub(crate) const SOURCE_METADATA_BYTE_LIMIT: usize = 2 * 1024 * 1024;
 
 pub(crate) use install::{VerifiedSkillPackage, prepare_candidate, validate_install_candidate};
 pub(crate) use scan::scan_repository;
+pub(crate) use update::{LatestRevision, latest_revision};
 pub(crate) use validation::{
     parse_repository_input, safe_git_path, source_view, valid_repository_id,
 };

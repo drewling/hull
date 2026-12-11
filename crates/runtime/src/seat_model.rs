@@ -134,6 +134,22 @@ impl Runtime {
             return Err(RuntimeError::Provider(ProviderError::Cancelled));
         }
         let registry = self.route_registry_snapshot()?;
+        if registry.host_settings.as_ref().is_some_and(|settings| {
+            settings
+                .route_summaries
+                .iter()
+                .any(|route| route.id == route_id && !route.enabled)
+        }) {
+            return Ok(RouteModels {
+                cached: false,
+                authentication_required: false,
+                refused: false,
+                outcome: RouteModelDiscovery::Failed {
+                    reason: RuntimeError::SeatModelRouteUnavailable.to_string(),
+                    retryable: true,
+                },
+            });
+        }
         let Some(route) = registry.routes.get(&route_id) else {
             return Ok(RouteModels {
                 cached: false,

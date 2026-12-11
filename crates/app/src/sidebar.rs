@@ -51,6 +51,8 @@ pub(crate) enum SidebarEvent {
     },
     AddProject,
     RenameProject(ProjectId),
+    /// Asks for an existing folder to add to the project.
+    AddProjectFolder(ProjectId),
     ArchiveProject {
         id: ProjectId,
         archived: bool,
@@ -60,6 +62,7 @@ pub(crate) enum SidebarEvent {
     DeleteProject(ProjectId),
     OpenRoutines(ProjectId),
     StopTeam(ProjectId),
+    LocateProjectFolder(ProjectId),
     OpenSeat(hull_core::SeatId),
     OpenHullChat,
     OpenSettings,
@@ -123,6 +126,8 @@ pub(crate) struct SidebarProps {
     pub no_seats: bool,
     pub screen_loading: bool,
     pub root_issue: Option<(&'static str, &'static str)>,
+    /// The open project's folder is gone, so its menu offers Locate Folder…
+    pub locate_folder: bool,
     pub needs_you: Option<usize>,
     pub inbox: InboxCountState,
     pub chat_unread: bool,

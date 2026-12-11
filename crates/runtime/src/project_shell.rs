@@ -108,8 +108,13 @@ impl Runtime {
                         .and_then(serde_json::Value::as_bool)
                         .unwrap_or(false);
                 let manager = self.inner.shell_tasks.clone();
-                let Ok(handle) = manager.start(project, context.owner, context.run, output, wake)
-                else {
+                let Ok(handle) = manager.start(
+                    project,
+                    context.owner,
+                    (context.run, call.id()),
+                    output,
+                    wake,
+                ) else {
                     return ToolOutcome::Error {
                         code: "shell_task_unavailable".into(),
                         message:
@@ -332,6 +337,18 @@ impl Runtime {
 }
 
 impl Runtime {
+    /// What a running `shell` call has printed so far and how long it has run, or `None` when
+    /// the call started no command in this run. Reads the retained output file, so call it off
+    /// the UI thread.
+    #[must_use]
+    pub fn live_shell_output(
+        &self,
+        run: hull_core::RunId,
+        call: hull_core::ToolCallId,
+    ) -> Option<shell::LiveShellOutput> {
+        self.inner.shell_tasks.live_output(run, call)
+    }
+
     /// Delivers a finished waking command to the seat that started it: an idle seat starts a
     /// turn and a busy one receives it next.
     async fn wake_seat_for_shell_task(
@@ -358,6 +375,8 @@ impl Runtime {
                 (context.project(), context.owner),
                 context.owner,
                 (text, Some(display_text)),
+                None,
+                None,
                 None,
             )
             .await

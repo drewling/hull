@@ -1,0 +1,1284 @@
+use std::{path::PathBuf, rc::Rc, sync::Arc};
+
+use gpui::{
+    Context, Entity, FocusHandle, Image, ImageFormat, IntoElement, RenderImage, Styled,
+    StyledImage, Task, Window, div, img, prelude::*, px,
+};
+use gpui_component::{
+    Disableable as _, Icon, Selectable as _,
+    button::Button,
+    input::{Editor, EditorState, GutterDecoration, LineDecoration, LineDecorationProvider},
+    tooltip::Tooltip,
+};
+use gpui_kit::{
+    TestSupportExt as _,
+    assets::IconName,
+    base::{
+        Theme as PreviewTheme,
+        text::{TextView, TextViewStyle},
+    },
+};
+
+use crate::runtime_data::RuntimeHostData;
+use crate::transcript::links::CitedLines;
+use resize::FileDivider;
+pub(crate) use resize::{ResizeLeft, ResizeRight, file_divider_bindings, resize_divider};
+pub(crate) use tree::file_tree_bindings;
+
+#[cfg(target_os = "macos")]
+mod pdf;
+#[cfg(not(target_os = "macos"))]
+#[path = "file_preview/pdf_windows.rs"]
+mod pdf;
+mod resize;
+#[cfg(test)]
+mod tests;
+mod tree;
+use crate::theme::{
+    ActiveHullTheme as _, BODY_SIZE, CONTROL_HEIGHT, ICON_SIZE, INLINE_ICON_SIZE, META_SIZE,
+    spacing,
+};
+
+const FILE_VIEWER_HEADER_HEIGHT: f32 = 56.0;
+const FILE_VIEWER_HEADER_ICON_RADIUS: f32 = 7.0;
+const FILE_VIEWER_RETRY_GAP: f32 = 11.0;
+const FILE_VIEWER_RETRY_WIDTH: f32 = 64.0;
+const FILE_VIEWER_SOURCE_LINE_HEIGHT: f32 = 20.0;
+const FILE_VIEWER_MARKDOWN_LINE_HEIGHT: f32 = 22.0;
+const FILE_VIEWER_MARKDOWN_MAX_WIDTH: f32 = 560.0;
+const CITED_BAND_ALPHA: f32 = 0.12;
+const CITED_MARKER_WIDTH: f32 = 2.0;
+const CITED_LINES_ABOVE: usize = 3;
+const FILE_VIEWER_STATUS_ICON_SIZE: f32 = 24.0;
+const FILE_VIEWER_STATUS_LINE_HEIGHT: f32 = 17.0;
+const PDF_PAGER_HEIGHT: f32 = 48.0;
+
+gpui::actions!(hull_pdf_viewer, [PreviousPdfPage, NextPdfPage]);
+
+pub(crate) fn pdf_viewer_bindings() -> [gpui::KeyBinding; 4] {
+    [
+        gpui::KeyBinding::new("left", PreviousPdfPage, Some("PdfViewer")),
+        gpui::KeyBinding::new("pageup", PreviousPdfPage, Some("PdfViewer")),
+        gpui::KeyBinding::new("right", NextPdfPage, Some("PdfViewer")),
+        gpui::KeyBinding::new("pagedown", NextPdfPage, Some("PdfViewer")),
+    ]
+}
+
+pub(super) enum FileContent {
+    Browse,
+    Loading,
+    Markdown(String),
+    Source(Entity<EditorState>),
+    Image(Arc<Image>),
+    Pdf(PdfPages),
+    Unsupported,
+    Error(Arc<()>),
+    ResolutionError(Arc<()>),
+}
+
+pub(super) struct PdfPages {
+    document: Arc<pdf::PdfDocument>,
+    /// The 1-based page shown, or being rendered to replace `image`.
+    page: usize,
+    /// The drawn page, or `None` when that page failed to render.
+    image: Option<Arc<RenderImage>>,
+}
+
+const FILE_VIEWER_WIDTH: f32 = 440.0;
+const FILE_TREE_WIDTH: f32 = 184.0;
+
+pub(crate) enum FilePreviewEvent {
+    BrowserVisibilityChanged,
+}
+
+impl gpui::EventEmitter<FilePreviewEvent> for FilePreview {}
+
+/// The read-only file panel a seat chat or the Inbox shows beside its own content.
+pub(crate) struct FilePreview {
+    data: RuntimeHostData,
+    origin: Option<(hull_core::ProjectId, hull_core::SeatId)>,
+    /// The project's name, shown for files at the project root.
+    project_name: Option<String>,
+    /// Whether the host is the visible destination; hidden hosts ignore stale clicks.
+    active: bool,
+    /// The host's main control, focused on close when the opener's focus is gone.
+    host_focus: FocusHandle,
+    /// The narrowest the host's own content may be beside the panel.
+    host_min_width: f32,
+    file_viewer: Option<FileViewer>,
+    /// The project folder the viewer names files from, once a link or the file tree resolved it.
+    project_folders: Option<hull_core::ProjectFolders>,
+    file_viewer_task: Option<Task<()>>,
+    file_tree: Option<tree::FileTree>,
+    file_tree_task: Option<Task<()>>,
+    project_folders_task: Option<Task<()>>,
+    file_request_task: Option<Task<()>>,
+    file_viewer_focus: Option<FocusHandle>,
+    file_panel_focus: FocusHandle,
+    file_viewer_resize_focus: FocusHandle,
+    file_tree_resize_focus: FocusHandle,
+    file_viewer_resize_owner: Rc<()>,
+    file_viewer_width: f32,
+    /// Width of the host pane plus the panel from the last paint.
+    pane_width: std::cell::Cell<f32>,
+    file_tree_width: f32,
+}
+
+pub(super) struct FileViewer {
+    pub(super) path: PathBuf,
+    /// The lines a link cited, kept so a retry reopens at them.
+    pub(super) lines: Option<CitedLines>,
+    pub(super) content: FileContent,
+}
+
+fn display_file_path(path: &std::path::Path) -> String {
+    #[cfg(windows)]
+    if let Some(display) = crate::components::friendly_windows_path(path) {
+        return crate::transcript::without_control_and_bidi(&display);
+    }
+    crate::transcript::without_control_and_bidi(&path.to_string_lossy())
+}
+
+impl FilePreview {
+    pub(crate) fn new(
+        data: RuntimeHostData,
+        origin: Option<(hull_core::ProjectId, hull_core::SeatId)>,
+        project_name: Option<String>,
+        host_focus: FocusHandle,
+        host_min_width: f32,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self {
+            data,
+            origin,
+            project_name,
+            active: true,
+            host_focus,
+            host_min_width,
+            file_viewer: None,
+            project_folders: None,
+            file_viewer_task: None,
+            file_tree: None,
+            file_tree_task: None,
+            project_folders_task: None,
+            file_request_task: None,
+            file_viewer_focus: None,
+            file_panel_focus: cx.focus_handle().tab_stop(true),
+            file_viewer_resize_focus: cx.focus_handle().tab_stop(true),
+            file_tree_resize_focus: cx.focus_handle().tab_stop(true),
+            file_viewer_resize_owner: Rc::new(()),
+            file_viewer_width: FILE_VIEWER_WIDTH,
+            pane_width: std::cell::Cell::default(),
+            file_tree_width: FILE_TREE_WIDTH,
+        }
+    }
+
+    pub(crate) fn origin(&self) -> Option<(hull_core::ProjectId, hull_core::SeatId)> {
+        self.origin
+    }
+
+    pub(crate) fn is_open(&self) -> bool {
+        self.file_viewer.is_some()
+    }
+
+    pub(crate) fn set_active(&mut self, active: bool) {
+        self.active = active;
+    }
+
+    /// Points the panel at another project or seat, closing whatever it showed.
+    pub(crate) fn retarget(
+        &mut self,
+        data: RuntimeHostData,
+        origin: Option<(hull_core::ProjectId, hull_core::SeatId)>,
+        project_name: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.data = data;
+        self.origin = origin;
+        self.project_name = project_name;
+        self.file_request_task = None;
+        self.file_viewer_task = None;
+        self.file_tree_task = None;
+        self.project_folders_task = None;
+        self.file_tree = None;
+        self.file_viewer = None;
+        self.project_folders = None;
+        self.file_viewer_resize_owner = Rc::new(());
+        self.file_viewer_focus = None;
+        cx.notify();
+    }
+
+    pub(crate) fn request_file(
+        &mut self,
+        path: PathBuf,
+        lines: Option<CitedLines>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let data = self.data.clone();
+        let origin = self.origin;
+        let focus = window.focused(cx);
+        drop(self.file_request_task.take());
+        self.file_request_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let (result, folders) = match origin {
+                Some(origin) => {
+                    let folders = data.seat_folders(origin).await;
+                    let result = if path.is_absolute() || path.starts_with("~") {
+                        data.resolve_user_file_path(None, path.clone()).await
+                    } else {
+                        folders
+                            .as_ref()
+                            .map(|folders| folders.resolve(folders.root(), &path))
+                            .map_err(Clone::clone)
+                    };
+                    (result, folders.ok())
+                }
+                None => (data.resolve_user_file_path(None, path.clone()).await, None),
+            };
+            // The seat or window can close while the project root is loading.
+            this.update_in(cx, |this, window, cx| {
+                this.project_folders = folders;
+                if this.file_viewer.is_none() && this.file_viewer_focus.is_none() {
+                    this.file_viewer_focus = focus;
+                }
+                match result {
+                    Ok(resolved)
+                        if resolved.to_str().is_some_and(|label| {
+                            crate::transcript::without_control_and_bidi(label) == label
+                        }) =>
+                    {
+                        this.open_confirmed_file(resolved, lines, window, cx)
+                    }
+                    _ => {
+                        drop(this.file_viewer_task.take());
+                        this.file_viewer = Some(FileViewer {
+                            path,
+                            lines,
+                            content: FileContent::ResolutionError(Arc::new(())),
+                        });
+                        this.focus_file_preview(window, cx);
+                        cx.notify();
+                    }
+                }
+            })
+            .ok();
+        }));
+    }
+
+    fn open_confirmed_file(
+        &mut self,
+        path: PathBuf,
+        lines: Option<CitedLines>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.file_viewer = Some(FileViewer {
+            path: path.clone(),
+            lines: lines.clone(),
+            content: FileContent::Loading,
+        });
+        let data = self.data.clone();
+        self.focus_file_preview(window, cx);
+        self.file_viewer_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let result = data.read_user_confirmed_file(path.clone()).await;
+            // A PDF is parsed once here; an unreadable one fails the whole file.
+            let (result, pdf) = match result {
+                Ok(bytes) if cfg!(target_os = "macos") && is_pdf(&path) => {
+                    let pages = cx.background_spawn(async move {
+                        let document = pdf::PdfDocument::open(&bytes)?;
+                        let image = document.render(1);
+                        Some(PdfPages {
+                            document: Arc::new(document),
+                            page: 1,
+                            image,
+                        })
+                    });
+                    (None, Some(pages.await))
+                }
+                result => (Some(result), None),
+            };
+            // The seat or window may close before the read finishes.
+            this.update_in(cx, |this, window, cx| {
+                if this.file_viewer.as_ref().is_some_and(|viewer| {
+                    viewer.path == path && matches!(viewer.content, FileContent::Loading)
+                }) {
+                    let content = match (result, pdf) {
+                        (_, Some(Some(pages))) => FileContent::Pdf(pages),
+                        (Some(Ok(bytes)), _) => file_content(&path, bytes, lines, window, cx),
+                        _ => FileContent::Error(Arc::new(())),
+                    };
+                    if let Some(viewer) = &mut this.file_viewer {
+                        viewer.content = content;
+                    }
+                    cx.notify();
+                }
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
+    pub(crate) fn close_file_viewer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        drop(self.file_viewer_task.take());
+        drop(self.file_request_task.take());
+        drop(self.file_tree_task.take());
+        if self.file_browser_visible() {
+            cx.emit(FilePreviewEvent::BrowserVisibilityChanged);
+        }
+        let closing_focus = window.focused(cx).filter(|_| {
+            self.file_panel_focus.contains_focused(window, cx)
+                || self.file_viewer_resize_focus.is_focused(window)
+        });
+        self.file_tree = None;
+        self.file_viewer = None;
+        self.file_viewer_resize_owner = std::rc::Rc::new(());
+        if let Some(closing_focus) = closing_focus {
+            cx.on_next_frame(window, move |_, window, cx| {
+                cx.on_next_frame(window, move |this, window, cx| {
+                    // A reopen can win before narrow chat is mounted again.
+                    if this.file_viewer.is_none() && this.file_request_task.is_none() {
+                        let opener = this.file_viewer_focus.take();
+                        if window
+                            .focused(cx)
+                            .is_none_or(|focus| focus == closing_focus)
+                        {
+                            if let Some(opener) = opener {
+                                opener.focus(window, cx);
+                            } else {
+                                this.host_focus.focus(window, cx);
+                            }
+                        }
+                    }
+                });
+            });
+        } else {
+            self.file_viewer_focus = None;
+        }
+        cx.notify();
+    }
+
+    /// Moves the open PDF `step` pages, keeping the current page drawn until the next one renders.
+    /// A `step` of 0 renders the current page again after it failed.
+    fn turn_pdf_page(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(FileViewer {
+            path,
+            content: FileContent::Pdf(pages),
+            ..
+        }) = &mut self.file_viewer
+        else {
+            return;
+        };
+        let Some(page) = pages
+            .page
+            .checked_add_signed(step)
+            .filter(|page| (1..=pages.document.page_count()).contains(page))
+        else {
+            return;
+        };
+        pages.page = page;
+        let (path, document) = (path.clone(), pages.document.clone());
+        self.file_viewer_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let render = document.clone();
+            let image = cx
+                .background_spawn(async move { render.render(page) })
+                .await;
+            // The seat or window may close, or the viewer move on, before the page renders.
+            this.update(cx, |this, cx| {
+                if let Some(FileViewer {
+                    path: live,
+                    content: FileContent::Pdf(pages),
+                    ..
+                }) = &mut this.file_viewer
+                    && *live == path
+                    && Arc::ptr_eq(&pages.document, &document)
+                    && pages.page == page
+                {
+                    pages.image = image;
+                    cx.notify();
+                }
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
+    fn render_pdf_pager(&self, pages: &PdfPages, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.hull_theme();
+        let position = format!("Page {} of {}", pages.page, pages.document.page_count());
+        let path = self.file_viewer.as_ref().map(|viewer| viewer.path.clone());
+        let page_button =
+            |id: &'static str, label: &'static str, icon, enabled: bool, step: isize| {
+                crate::components::action_button(
+                    id,
+                    crate::components::ActionVariant::Icon,
+                    crate::components::ActionSize::Small,
+                )
+                .accessibility_label(label)
+                .child(Icon::new(icon).size(px(INLINE_ICON_SIZE)))
+                .tooltip(label)
+                .disabled(!enabled)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.turn_pdf_page(step, window, cx);
+                }))
+            };
+        div()
+            .id("pdf-pager")
+            .h(px(PDF_PAGER_HEIGHT))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_between()
+            .px(px(spacing::SM))
+            .bg(theme.bg)
+            .border_t_1()
+            .border_color(theme.border)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(spacing::XXS))
+                    .child(page_button(
+                        "previous-pdf-page",
+                        "Previous page",
+                        IconName::ChevronLeft,
+                        pages.page > 1,
+                        -1,
+                    ))
+                    .child(
+                        div()
+                            .id("pdf-page-position")
+                            .role(gpui::Role::Status)
+                            .aria_label(position.clone())
+                            .text_size(px(META_SIZE))
+                            .text_color(theme.text_muted)
+                            .child(position),
+                    )
+                    .child(page_button(
+                        "next-pdf-page",
+                        "Next page",
+                        IconName::ChevronRight,
+                        pages.page < pages.document.page_count(),
+                        1,
+                    )),
+            )
+            .child(
+                crate::components::action_button(
+                    "open-pdf-system",
+                    crate::components::ActionVariant::Default,
+                    crate::components::ActionSize::Small,
+                )
+                .label("Open in default app")
+                .text_size(px(BODY_SIZE))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if let Some(path) = path.clone().filter(|path| {
+                        this.active
+                            && this
+                                .file_viewer
+                                .as_ref()
+                                .is_some_and(|viewer| &viewer.path == path)
+                    }) {
+                        crate::transcript::links::open_external_file(path, window, cx);
+                    }
+                })),
+            )
+    }
+
+    /// The muted line under the viewer title: the file's folder within the project, named by its
+    /// project folder when there are several, the project name for a file at a single root, or
+    /// the full folder outside a project.
+    fn file_viewer_subtitle(&self, viewer: &FileViewer) -> String {
+        if matches!(viewer.content, FileContent::Browse) {
+            return "Project files".to_owned();
+        }
+        viewer.path.parent().map_or_else(String::new, |parent| {
+            let folder = match self
+                .project_folders
+                .as_ref()
+                .and_then(|folders| folders.display(parent))
+            {
+                Some(relative) if relative.as_os_str().is_empty() => {
+                    self.project_name.as_deref().map_or_else(
+                        || parent.file_name().unwrap_or_default().to_string_lossy(),
+                        Into::into,
+                    )
+                }
+                Some(relative) => relative.to_string_lossy().into_owned().into(),
+                None => display_file_path(parent).into(),
+            };
+            crate::transcript::without_control_and_bidi(&folder)
+        })
+    }
+
+    pub(super) fn render_file_viewer(
+        &self,
+        narrow: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let Some(viewer) = &self.file_viewer else {
+            return div().into_any_element();
+        };
+        let theme = cx.hull_theme();
+        let path = viewer.path.clone();
+        let label = display_file_path(&path);
+        let tooltip = label.clone();
+        let close_path = path.clone();
+        let close_browse = matches!(viewer.content, FileContent::Browse);
+        let tree_visible = self.file_browser_visible();
+        let title = path.file_name().map_or_else(
+            || label.clone(),
+            |name| crate::transcript::without_control_and_bidi(&name.to_string_lossy()),
+        );
+        let subtitle = self.file_viewer_subtitle(viewer);
+        div()
+            .id("file-viewer")
+            .debug_selector(|| "file-viewer".into())
+            .track_focus(&self.file_panel_focus)
+            .h_full()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .when(narrow, |panel| panel.w_full().min_w_0())
+            .when(!narrow, |panel| {
+                panel
+                    .w(px(self.file_panel_width(FileDivider::Viewer, window)))
+                    .flex_shrink_0()
+            })
+            .bg(theme.bg)
+            .when(matches!(viewer.content, FileContent::Pdf(_)), |panel| {
+                panel
+                    .key_context("PdfViewer")
+                    .on_action(cx.listener(|this, _: &PreviousPdfPage, window, cx| {
+                        this.turn_pdf_page(-1, window, cx);
+                    }))
+                    .on_action(cx.listener(|this, _: &NextPdfPage, window, cx| {
+                        this.turn_pdf_page(1, window, cx);
+                    }))
+            })
+            .child(
+                div()
+                    .h(px(FILE_VIEWER_HEADER_HEIGHT))
+                    .bg(theme.surface)
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .pl(px(spacing::MD))
+                    .pr(px(spacing::SM))
+                    .gap(px(spacing::XS))
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .child(
+                        div()
+                            .size(px(CONTROL_HEIGHT))
+                            .flex_shrink_0()
+                            .mr(px(spacing::COMPACT - spacing::XS))
+                            .rounded(px(FILE_VIEWER_HEADER_ICON_RADIUS))
+                            .bg(theme.bg)
+                            .border_1()
+                            .border_color(theme.border)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                Icon::new(IconName::FileText)
+                                    .size(px(ICON_SIZE))
+                                    .text_color(theme.text_muted),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("file-viewer-path")
+                            .role(gpui::Role::Label)
+                            .aria_label(label.clone())
+                            .tooltip(move |window, cx| {
+                                Tooltip::new(tooltip.clone()).build(window, cx)
+                            })
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .whitespace_nowrap()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .text_size(px(crate::theme::BODY_SIZE))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .child(title),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(crate::theme::LABEL_SIZE))
+                                    .text_color(theme.text_muted)
+                                    .truncate()
+                                    .child(subtitle),
+                            ),
+                    )
+                    .when(
+                        !matches!(viewer.content, FileContent::Browse) && self.origin.is_some(),
+                        |header| {
+                            let path = viewer.path.clone();
+                            let tree = self.file_tree.as_ref();
+                            let tree_identity = tree.map(|tree| tree.identity.clone());
+                            let tree_visible = tree.is_some_and(|tree| tree.visible);
+                            let label = if tree_visible {
+                                "Hide project files"
+                            } else {
+                                "Show project files"
+                            };
+                            let toggle = cx.listener(move |this, _, window, cx| {
+                                if !this.active
+                                    || !this.file_viewer.as_ref().is_some_and(|viewer| {
+                                        viewer.path == path
+                                            && !matches!(viewer.content, FileContent::Browse)
+                                    })
+                                {
+                                    return;
+                                }
+                                match (&mut this.file_tree, &tree_identity) {
+                                    (Some(tree), Some(identity))
+                                        if std::rc::Rc::ptr_eq(&tree.identity, identity)
+                                            && tree.visible == tree_visible =>
+                                    {
+                                        tree.visible = !tree_visible;
+                                        cx.emit(FilePreviewEvent::BrowserVisibilityChanged);
+                                        cx.notify();
+                                    }
+                                    (None, None) => this.open_project_files(window, cx),
+                                    _ => {}
+                                }
+                            });
+                            header.child(
+                                crate::components::action_button(
+                                    "toggle-project-file-tree",
+                                    crate::components::ActionVariant::Icon,
+                                    crate::components::ActionSize::Small,
+                                )
+                                .accessibility_label(label)
+                                .child(Icon::new(IconName::PanelLeft).size(px(INLINE_ICON_SIZE)))
+                                .flex_shrink_0()
+                                .selected(tree_visible)
+                                .tooltip(label)
+                                .on_click(toggle),
+                            )
+                        },
+                    )
+                    .when(
+                        cfg!(windows) && !matches!(viewer.content, FileContent::Browse),
+                        |header| {
+                            let origin = self.origin;
+                            let lines = viewer.lines.clone();
+                            let path = path.clone();
+                            header.child(
+                                crate::components::action_button(
+                                    "reload-file-viewer",
+                                    crate::components::ActionVariant::Icon,
+                                    crate::components::ActionSize::Small,
+                                )
+                                .accessibility_label("Reload file")
+                                .child(Icon::new(IconName::RefreshCw).size(px(INLINE_ICON_SIZE)))
+                                .flex_shrink_0()
+                                .disabled(matches!(viewer.content, FileContent::Loading))
+                                .tooltip("Reload file")
+                                .on_click(cx.listener(
+                                    move |this, _, window, cx| {
+                                        if this.active
+                                            && this.origin == origin
+                                            && this.file_viewer.as_ref().is_some_and(|viewer| {
+                                                viewer.path == path
+                                                    && !matches!(
+                                                        viewer.content,
+                                                        FileContent::Browse | FileContent::Loading
+                                                    )
+                                            })
+                                        {
+                                            this.request_file(
+                                                path.clone(),
+                                                lines.clone(),
+                                                window,
+                                                cx,
+                                            );
+                                        }
+                                    },
+                                )),
+                            )
+                        },
+                    )
+                    .child(
+                        crate::components::action_button(
+                            "close-file-viewer",
+                            crate::components::ActionVariant::Icon,
+                            crate::components::ActionSize::Small,
+                        )
+                        .accessibility_label("Close file")
+                        .child(Icon::new(IconName::Close).size(px(INLINE_ICON_SIZE)))
+                        .flex_shrink_0()
+                        .tooltip("Close file")
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                if this.active
+                                    && this.file_viewer.as_ref().is_some_and(|viewer| {
+                                        viewer.path == close_path
+                                            && matches!(viewer.content, FileContent::Browse)
+                                                == close_browse
+                                    })
+                                {
+                                    this.close_file_viewer(window, cx);
+                                }
+                            },
+                        )),
+                    ),
+            )
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .when(tree_visible, |body| {
+                        body.child(self.render_file_tree(window, cx))
+                    })
+                    .child(
+                        div()
+                            .id("file-viewer-content")
+                            .debug_selector(|| "file-viewer-content".into())
+                            .flex_1()
+                            .min_w_0()
+                            .min_h_0()
+                            .when(!matches!(viewer.content, FileContent::Source(_)), |body| {
+                                body.overflow_y_scroll().p(px(spacing::LG)).when(
+                                    tree_visible
+                                        && matches!(viewer.content, FileContent::Markdown(_)),
+                                    |body| body.px(px(spacing::MD)),
+                                )
+                            })
+                            .when(
+                                matches!(
+                                    viewer.content,
+                                    FileContent::Browse
+                                        | FileContent::Image(_)
+                                        | FileContent::Unsupported
+                                        | FileContent::Loading
+                                        | FileContent::Error(_)
+                                        | FileContent::ResolutionError(_)
+                                ),
+                                |body| body.flex().flex_col(),
+                            )
+                            .child(self.render_file_content(viewer, cx)),
+                    )
+                    .when(tree_visible, |body| {
+                        body.child(self.file_resize_handle(FileDivider::Tree, window, cx))
+                    }),
+            )
+            .when_some(
+                match &viewer.content {
+                    FileContent::Pdf(pages) => Some(self.render_pdf_pager(pages, cx)),
+                    _ => None,
+                },
+                ParentElement::child,
+            )
+            .into_any_element()
+    }
+
+    fn render_file_content(&self, viewer: &FileViewer, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let theme = cx.hull_theme();
+        match &viewer.content {
+            FileContent::Browse => div()
+                .my_auto()
+                .text_size(px(crate::theme::LARGE_BODY_SIZE))
+                .text_center()
+                .text_color(theme.text_muted)
+                .when(
+                    !self
+                        .file_tree
+                        .as_ref()
+                        .is_some_and(|tree| tree.visible && tree.is_empty()),
+                    |preview| preview.child("Select a file to preview"),
+                )
+                .into_any_element(),
+            FileContent::Loading => div()
+                .id("file-viewer-loading")
+                .role(gpui::Role::Status)
+                .aria_label("Opening file…")
+                .debug_selector(|| "file-viewer-loading".into())
+                .my_auto()
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(px(spacing::XS))
+                .child(crate::hull_spinner::hull_spinner(ICON_SIZE, true, cx))
+                .child(
+                    div()
+                        .debug_selector(|| "file-viewer-loading-label".into())
+                        .text_size(px(crate::theme::LARGE_BODY_SIZE))
+                        .text_color(theme.text_muted)
+                        .child("Opening file…"),
+                )
+                .test_support()
+                .into_any_element(),
+            FileContent::Error(failure) | FileContent::ResolutionError(failure) => {
+                file_viewer_error(
+                    "Couldn’t open this file.",
+                    crate::components::action_button(
+                        if matches!(viewer.content, FileContent::ResolutionError(_)) {
+                            "retry-file-resolution"
+                        } else {
+                            "retry-file-viewer"
+                        },
+                        crate::components::ActionVariant::Default,
+                        crate::components::ActionSize::Default,
+                    )
+                    .on_click(cx.listener({
+                        let path = viewer.path.clone();
+                        let lines = viewer.lines.clone();
+                        let resolve = matches!(viewer.content, FileContent::ResolutionError(_));
+                        let failure = failure.clone();
+                        move |this, _, window, cx| {
+                            if !this.active {
+                                return;
+                            }
+                            match this
+                                .file_viewer
+                                .as_ref()
+                                .filter(|viewer| viewer.path == path)
+                            {
+                                Some(FileViewer {
+                                    content: FileContent::ResolutionError(live),
+                                    ..
+                                }) if resolve && Arc::ptr_eq(live, &failure) => {
+                                    this.request_file(path.clone(), lines.clone(), window, cx);
+                                }
+                                Some(FileViewer {
+                                    content: FileContent::Error(live),
+                                    ..
+                                }) if !resolve && Arc::ptr_eq(live, &failure) => {
+                                    this.open_confirmed_file(
+                                        path.clone(),
+                                        lines.clone(),
+                                        window,
+                                        cx,
+                                    );
+                                }
+                                _ => {}
+                            }
+                        }
+                    })),
+                    theme,
+                )
+            }
+            FileContent::Unsupported => {
+                let weak = cx.weak_entity();
+                let rendered_path = viewer.path.clone();
+                let current_path = move |cx: &gpui::App| {
+                    let view = weak.upgrade()?;
+                    let view = view.read(cx);
+                    if !view.active {
+                        return None;
+                    }
+                    view.file_viewer
+                        .as_ref()
+                        .filter(|viewer| {
+                            viewer.path == rendered_path
+                                && matches!(viewer.content, FileContent::Unsupported)
+                        })
+                        .map(|viewer| viewer.path.clone())
+                };
+                let alternate_path = current_path.clone();
+                div()
+                    .my_auto()
+                    .flex_shrink_0()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(spacing::SM))
+                    .child(
+                        Icon::new(IconName::FileText)
+                            .size(px(FILE_VIEWER_STATUS_ICON_SIZE))
+                            .text_color(cx.hull_theme().text_muted),
+                    )
+                    .child(
+                        div()
+                            .text_center()
+                            .text_size(px(crate::theme::LARGE_BODY_SIZE))
+                            .line_height(px(FILE_VIEWER_STATUS_LINE_HEIGHT))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .child("This file can’t be previewed in Hull."),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .justify_center()
+                            .gap(px(spacing::XS))
+                            .child(
+                                crate::components::action_button(
+                                    "open-file-system",
+                                    crate::components::ActionVariant::Default,
+                                    crate::components::ActionSize::Default,
+                                )
+                                .label(if cfg!(any(unix, windows)) {
+                                    "Open in default app"
+                                } else {
+                                    "Copy path"
+                                })
+                                .text_size(px(BODY_SIZE))
+                                .on_click(move |_, _window, cx| {
+                                    if let Some(path) = alternate_path(cx) {
+                                        #[cfg(any(unix, windows))]
+                                        crate::transcript::links::open_external_file(
+                                            path, _window, cx,
+                                        );
+                                        #[cfg(not(any(unix, windows)))]
+                                        if let Some(path) = path.to_str() {
+                                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                                path.to_owned(),
+                                            ));
+                                        }
+                                    }
+                                }),
+                            )
+                            .child(
+                                crate::components::action_button(
+                                    "reveal-file-finder",
+                                    crate::components::ActionVariant::Default,
+                                    crate::components::ActionSize::Default,
+                                )
+                                .label(if cfg!(windows) {
+                                    "Show in File Explorer"
+                                } else if cfg!(target_os = "macos") {
+                                    "Reveal in Finder"
+                                } else {
+                                    "Show in file manager"
+                                })
+                                .text_size(px(BODY_SIZE))
+                                .on_click(move |_, _, cx| {
+                                    if let Some(path) = current_path(cx) {
+                                        cx.reveal_path(&path);
+                                    }
+                                }),
+                            ),
+                    )
+                    .into_any_element()
+            }
+            FileContent::Image(image) => {
+                let image = image.clone();
+                let weak = cx.entity().downgrade();
+                let path = viewer.path.clone();
+                let lines = viewer.lines.clone();
+                div()
+                    .my_auto()
+                    .flex_shrink_0()
+                    .w_full()
+                    .flex()
+                    .justify_center()
+                    .child(
+                        img(image.clone())
+                            .max_w_full()
+                            .max_h_full()
+                            .with_fallback(move || {
+                                let weak = weak.clone();
+                                let path = path.clone();
+                                let image = image.clone();
+                                let lines = lines.clone();
+                                file_viewer_error(
+                                    "Couldn’t open this file.",
+                                    crate::components::action_button(
+                                        ("retry-file-image", Arc::as_ptr(&image) as usize),
+                                        crate::components::ActionVariant::Default,
+                                        crate::components::ActionSize::Default,
+                                    )
+                                    .on_click(
+                                        move |_, window, cx| {
+                                            // The seat may have closed before the click.
+                                            weak.update(cx, |this, cx| {
+                                                if this.active
+                                                    &&  this.file_viewer.as_ref().is_some_and(|viewer| {
+                                                        viewer.path == path
+                                                            && matches!(&viewer.content, FileContent::Image(current) if Arc::ptr_eq(current, &image))
+                                                    })
+                                                {
+                                                    this.open_confirmed_file(
+                                                        path.clone(),
+                                                        lines.clone(),
+                                                        window,
+                                                        cx,
+                                                    );
+                                                }
+                                            })
+                                            .ok();
+                                        },
+                                    ),
+                                    theme,
+                                )
+                            }),
+                    )
+                    .into_any_element()
+            }
+            FileContent::Pdf(PdfPages { image: None, .. }) => file_viewer_error(
+                "Couldn’t show this page.",
+                crate::components::action_button(
+                    "retry-pdf-page",
+                    crate::components::ActionVariant::Default,
+                    crate::components::ActionSize::Default,
+                )
+                .on_click(cx.listener(|this, _, window, cx| this.turn_pdf_page(0, window, cx))),
+                theme,
+            ),
+            FileContent::Pdf(PdfPages {
+                image: Some(image), ..
+            }) => {
+                let size = image.size(0);
+                // `img` takes its pixel height when only the width is relative, so the wrapper
+                // holds the page's shape and the image fills it.
+                #[expect(
+                    clippy::cast_precision_loss,
+                    reason = "Rendered sides are capped at a few thousand pixels."
+                )]
+                let ratio = size.width.0 as f32 / size.height.0 as f32;
+                div()
+                    .id("pdf-page")
+                    .debug_selector(|| "pdf-page".into())
+                    .w_full()
+                    .aspect_ratio(ratio)
+                    .border_1()
+                    .border_color(theme.border)
+                    .child(img(image.clone()).size_full())
+                    .into_any_element()
+            }
+            FileContent::Source(editor) => Editor::new(editor)
+                .readonly(true)
+                .appearance(false)
+                .bordered(false)
+                .text_size(px(META_SIZE))
+                .line_height(px(FILE_VIEWER_SOURCE_LINE_HEIGHT))
+                .size_full()
+                .into_any_element(),
+            FileContent::Markdown(text) => {
+                let weak = cx.weak_entity();
+                let base = viewer.path.parent().map(std::path::Path::to_path_buf);
+                // Keep TextView's language-dependent top inset clear of its label.
+                let code_block = div()
+                    .px(px(spacing::SM))
+                    .pb(px(spacing::XS + spacing::XXXS))
+                    .text_size(px(META_SIZE))
+                    .line_height(px(crate::theme::RELAXED_LINE_HEIGHT))
+                    .rounded(px(crate::theme::SURFACE_RADIUS))
+                    .style()
+                    .clone();
+                TextView::markdown("file-viewer-markdown", text.clone())
+                    .style(
+                        TextViewStyle::from_theme(&PreviewTheme::global(cx))
+                            .with_heading(|level| match level {
+                                1 => div()
+                                    .text_size(px(crate::theme::PAGE_TITLE_SIZE))
+                                    .line_height(px(crate::theme::PAGE_TITLE_LINE))
+                                    .style()
+                                    .clone(),
+                                2 => div()
+                                    .text_size(px(16.))
+                                    .line_height(px(21.))
+                                    .style()
+                                    .clone(),
+                                _ => gpui::StyleRefinement::default(),
+                            })
+                            .with_code_block(code_block),
+                    )
+                    .image_source(crate::transcript::links::suppress_image)
+                    .on_link_click(move |url, _, window, cx| {
+                        use crate::transcript::links::{OpenLink, open_browser, resolve_link};
+                        match resolve_link(url, base.as_deref()) {
+                            Some(OpenLink::File(path, lines)) => {
+                                // The panel may have closed before the click.
+                                weak.update(cx, |this, cx| {
+                                    this.request_file(path, lines, window, cx);
+                                })
+                                .ok();
+                            }
+                            Some(OpenLink::Web(url)) => open_browser(url, cx),
+                            None => {}
+                        }
+                    })
+                    .selectable(true)
+                    .text_size(px(crate::theme::LARGE_BODY_SIZE))
+                    .line_height(px(FILE_VIEWER_MARKDOWN_LINE_HEIGHT))
+                    .w_full()
+                    .max_w(px(FILE_VIEWER_MARKDOWN_MAX_WIDTH))
+                    .mx_auto()
+                    .into_any_element()
+            }
+        }
+    }
+}
+
+fn file_viewer_error(
+    message: &'static str,
+    retry: Button,
+    theme: crate::theme::Theme,
+) -> gpui::AnyElement {
+    div()
+        .my_auto()
+        .flex_shrink_0()
+        .flex()
+        .flex_col()
+        .items_center()
+        .child(
+            div().mb(px(spacing::SM)).child(
+                Icon::new(IconName::TriangleAlert)
+                    .size(px(ICON_SIZE))
+                    .text_color(theme.status_waiting),
+            ),
+        )
+        .child(
+            div()
+                .id("file-viewer-error-status")
+                .role(gpui::Role::Status)
+                .aria_label(message)
+                .debug_selector(|| "file-viewer-error-message".into())
+                .mb(px(FILE_VIEWER_RETRY_GAP))
+                .text_size(px(crate::theme::LARGE_BODY_SIZE))
+                .line_height(px(FILE_VIEWER_STATUS_LINE_HEIGHT))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_center()
+                .text_color(theme.text)
+                .child(message)
+                .test_support(),
+        )
+        .child(retry.label("Retry").w(px(FILE_VIEWER_RETRY_WIDTH)))
+        .into_any_element()
+}
+
+fn is_pdf(path: &std::path::Path) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"))
+}
+
+fn file_content(
+    path: &std::path::Path,
+    bytes: Vec<u8>,
+    lines: Option<CitedLines>,
+    window: &mut Window,
+    cx: &mut Context<FilePreview>,
+) -> FileContent {
+    let extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let image = match extension.as_str() {
+        "png" => Some(ImageFormat::Png),
+        "jpg" | "jpeg" => Some(ImageFormat::Jpeg),
+        "gif" => Some(ImageFormat::Gif),
+        "webp" => Some(ImageFormat::Webp),
+        "bmp" => Some(ImageFormat::Bmp),
+        "tif" | "tiff" => Some(ImageFormat::Tiff),
+        "svg" => Some(ImageFormat::Svg),
+        _ => None,
+    };
+    if let Some(format) = image {
+        return FileContent::Image(Arc::new(Image::from_bytes(format, bytes)));
+    }
+    // Any UTF-8 file without NUL bytes is text, whatever its extension.
+    let Ok(text) = String::from_utf8(bytes) else {
+        return FileContent::Unsupported;
+    };
+    if text.contains('\0') {
+        return FileContent::Unsupported;
+    }
+    // The rendered preview has no source lines to cite, so a cited Markdown file opens as source.
+    if lines.is_none() && matches!(extension.as_str(), "md" | "markdown" | "mdx") {
+        return FileContent::Markdown(text);
+    }
+    let language = (text.len() <= crate::components::MAX_CODE_BLOCK_HIGHLIGHT_BYTES)
+        .then(|| {
+            // Extensionless files such as Makefile or .zshrc go by their name.
+            let file_name = path
+                .file_name()
+                .and_then(|value| value.to_str())
+                .unwrap_or_default()
+                .trim_start_matches('.')
+                .to_ascii_lowercase();
+            let key = if extension.is_empty() {
+                file_name.as_str()
+            } else {
+                extension.as_str()
+            };
+            let name = match key {
+                "zshrc" | "zprofile" | "zshenv" | "bashrc" | "bash_profile" | "profile" => "sh",
+                "h" => "c",
+                "hpp" | "cc" | "hh" => "cpp",
+                "jsx" | "mjs" | "cjs" => "javascript",
+                "yml" => "yaml",
+                "zsh" | "bash" => "sh",
+                "htm" => "html",
+                name => name,
+            };
+            gpui_component::highlighter::LanguageRegistry::singleton()
+                .language(name)
+                .map(|config| config.name)
+        })
+        .flatten();
+    let cited_bytes = lines.as_ref().and_then(|lines| line_bytes(&text, lines));
+    let editor = cx.new(|cx| {
+        let editor = EditorState::new(window, cx)
+            .soft_wrap(false)
+            .folding(false)
+            .default_value(text);
+        if let Some(language) = language {
+            editor.language(language)
+        } else {
+            editor
+        }
+    });
+    if let (Some(lines), Some(bytes)) = (lines, cited_bytes) {
+        editor.update(cx, |state, cx| {
+            state.create_line_decorations_collection(Rc::new(CitedBand(lines.clone())), cx);
+            state.create_gutter_decorations_collection(
+                vec![GutterDecoration::new(bytes).with_color(cx.hull_theme().accent.into())],
+                cx,
+            );
+            state.set_gutter_decorations_width(px(CITED_MARKER_WIDTH), cx);
+            // Leave a few lines of context above the first cited line.
+            let top = lines.start().saturating_sub(1 + CITED_LINES_ABOVE);
+            state.set_scroll_offset(
+                gpui::point(px(0.), px(-(top as f32) * FILE_VIEWER_SOURCE_LINE_HEIGHT)),
+                cx,
+            );
+        });
+    }
+    FileContent::Source(editor)
+}
+
+/// The byte range of the cited lines, or `None` when the file ends before them.
+fn line_bytes(text: &str, lines: &CitedLines) -> Option<std::ops::Range<usize>> {
+    let mut start = None;
+    let mut offset = 0;
+    for (index, line) in text.split_inclusive('\n').enumerate() {
+        let number = index + 1;
+        if number == *lines.start() {
+            start = Some(offset);
+        }
+        offset += line.len();
+        if number == *lines.end() {
+            return start.map(|start| start..offset);
+        }
+    }
+    start.map(|start| start..offset)
+}
+
+/// Washes the cited lines, gutter included, with the accent.
+struct CitedBand(CitedLines);
+
+impl LineDecorationProvider for CitedBand {
+    fn line_decorations(
+        &self,
+        rows: std::ops::Range<usize>,
+        cx: &gpui::App,
+    ) -> Vec<LineDecoration> {
+        let band: gpui::Hsla = cx.hull_theme().accent.into();
+        // Rows are 0-based and the cited lines are 1-based.
+        (rows.start.max(self.0.start() - 1)..rows.end.min(*self.0.end()))
+            .map(|row| LineDecoration::new(row).with_background(band.opacity(CITED_BAND_ALPHA)))
+            .collect()
+    }
+}

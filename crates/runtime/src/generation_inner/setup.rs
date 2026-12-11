@@ -70,9 +70,21 @@ pub(super) async fn prepare_tool_schemas(
             false
         }
     };
+    if let Err(error) = runtime.start_host_mcp().await {
+        tracing::warn!(%error, "local MCP servers did not start; their tools are unavailable");
+    }
     let mut tools = runtime.scope_tools(project)?;
     if !github_skill_install_enabled {
         tools.remove("github_skill_install");
+    }
+    // Project tools can only fail before the user has a project, so Hull chat goes without them.
+    if project.is_none() && runtime.list_projects(0, 1).await?.projects.is_empty() {
+        tools.retain(|name, tool| match tool.backend {
+            crate::ToolBackend::ProjectRequired => false,
+            crate::ToolBackend::Lead => !name.starts_with("project."),
+            // Host-backed project tools such as project.ask_user work without a project.
+            _ => true,
+        });
     }
     // Keyed by text: servers run by one program share their guidance. Sorted, so the tool list
     // and the provider's cached prefix stay the same across restarts.

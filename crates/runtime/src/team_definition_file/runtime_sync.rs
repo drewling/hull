@@ -30,7 +30,7 @@ impl Runtime {
         let preserved = match &file.status {
             ProjectTeamFileStatus::Found(definition) => {
                 *definition != snapshot.definition
-                    && !self.hash_is_synced(project, file.expected_hash.as_ref())
+                    && !hash_is_synced(&snapshot, file.expected_hash.as_ref())
             }
             ProjectTeamFileStatus::Missing => false,
             ProjectTeamFileStatus::Invalid(_) | ProjectTeamFileStatus::Unavailable(_) => true,
@@ -133,7 +133,8 @@ impl Runtime {
     ) -> Result<ProjectTeamDefinitionPreparation, RuntimeError> {
         if matches_team_file(&snapshot.definition, &definition) {
             self.set_team_definition_issue(project, None);
-            self.record_team_file_hash(project, expected_hash.clone());
+            self.record_team_file_hash(project, expected_hash.clone())
+                .await?;
             return Ok(prepared_team_definition(
                 snapshot,
                 bound_root,
@@ -141,7 +142,7 @@ impl Runtime {
                 false,
             ));
         }
-        if self.hash_is_synced(project, expected_hash.as_ref()) {
+        if hash_is_synced(&snapshot, expected_hash.as_ref()) {
             // The file is stale because the last export failed; the store is newer.
             return self
                 .finish_team_definition_reconciliation(
@@ -306,27 +307,13 @@ impl Runtime {
         }));
     }
 
-    fn hash_is_synced(&self, project: ProjectId, hash: Option<&ContentHash>) -> bool {
-        hash.is_some()
-            && self
-                .inner
-                .project_team_file_hashes
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .get(&project)
-                == hash
-    }
-
-    fn record_team_file_hash(&self, project: ProjectId, hash: Option<ContentHash>) {
-        let mut hashes = self
-            .inner
-            .project_team_file_hashes
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        match hash {
-            Some(hash) => hashes.insert(project, hash),
-            None => hashes.remove(&project),
-        };
+    async fn record_team_file_hash(
+        &self,
+        project: ProjectId,
+        hash: Option<ContentHash>,
+    ) -> Result<(), RuntimeError> {
+        self.store_call(move |store| store.set_project_team_file_hash(project, hash.as_ref()))
+            .await
     }
 
     async fn write_team_definition_file(
@@ -348,7 +335,9 @@ impl Runtime {
         })
         .await
         .map_err(|_| ProjectTeamFileWriteError::Io)??;
-        self.record_team_file_hash(project, Some(hash.clone()));
+        self.record_team_file_hash(project, Some(hash.clone()))
+            .await
+            .map_err(|_| ProjectTeamFileWriteError::Io)?;
         Ok(hash)
     }
 
@@ -560,6 +549,13 @@ fn matches_team_file(current: &ProjectTeamDefinition, file: &ProjectTeamDefiniti
     {
         false
     }
+}
+
+fn hash_is_synced(
+    snapshot: &hull_store::ProjectTeamDefinitionSnapshot,
+    hash: Option<&ContentHash>,
+) -> bool {
+    hash.is_some() && snapshot.synced_file_hash.as_ref() == hash
 }
 
 fn unpinned_team_definition(

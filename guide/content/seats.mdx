@@ -1,0 +1,18 @@
+---
+title: Work with seats
+description: Message the lead, watch seats and limit how long unattended work runs.
+---
+
+Choose a project and press ⌘N or **Message lead**, describe the task, choose **Run now** or **Schedule**, then send. With no project selected, ⌘N opens Hull chat.
+
+The lead delegates to the project's seats. A schedule prompts for any missing details. Select a seat to watch it; messages you send mid-run reach its next turn.
+
+## Limit unattended work
+
+Unattended work has no default turn cap. To limit a seat, run:
+
+```sh
+hull seat SEAT_ID turn-limit N
+```
+
+The seat then stops after N tool rounds and sends one final reply without tools. Use `unlimited` or `default` in place of `N` to remove the cap.

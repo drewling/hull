@@ -107,6 +107,9 @@ impl Composer {
         }
         let mut order = vec![self.editor.read(cx).focus_handle(cx)];
         if !status.attachment_busy && !status.sending {
+            if status.context.is_some() {
+                order.push(handles.remove_context.clone());
+            }
             order.extend(
                 handles
                     .remove_attachments

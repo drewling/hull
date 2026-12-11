@@ -82,6 +82,8 @@ pub(super) struct OpenAiStreamState {
     usage: TokenUsage,
     done: bool,
     completed: bool,
+    /// A reasoning summary part has started, so the next one needs a paragraph break.
+    summary_started: bool,
 }
 
 impl OpenAiStreamState {
@@ -107,6 +109,7 @@ impl OpenAiStreamState {
             usage: TokenUsage::default(),
             done: false,
             completed: false,
+            summary_started: false,
         }
     }
 
@@ -175,6 +178,21 @@ impl OpenAiStreamState {
                     self.pending
                         .push_back(Ok(ProviderEvent::TextDelta(delta.to_owned())));
                 }
+                Some("response.reasoning_summary_part.added") => {
+                    if std::mem::replace(&mut self.summary_started, true) {
+                        self.pending
+                            .push_back(Ok(ProviderEvent::ReasoningSummaryDelta("\n\n".to_owned())));
+                    }
+                }
+                Some("response.reasoning_summary_text.delta") => {
+                    let delta = event
+                        .get("delta")
+                        .and_then(Value::as_str)
+                        .ok_or(ProviderError::Protocol)?;
+                    self.summary_started = true;
+                    self.pending
+                        .push_back(Ok(ProviderEvent::ReasoningSummaryDelta(delta.to_owned())));
+                }
                 Some("response.output_item.added") => self.output_item_added(&event)?,
                 Some("response.function_call_arguments.delta") => {
                     self.function_arguments_delta(&event)?;
@@ -184,6 +202,9 @@ impl OpenAiStreamState {
                 }
                 Some("response.output_item.done") => self.output_item_done(&event)?,
                 Some("response.completed" | "response.incomplete") => {
+                    if event_type == Some("response.incomplete") {
+                        self.tools.clear();
+                    }
                     if self.completed || !self.tools.is_empty() {
                         return Err(ProviderError::Protocol);
                     }
@@ -224,7 +245,20 @@ impl OpenAiStreamState {
                     self.completed = true;
                     self.pending.push_back(Ok(ProviderEvent::Usage(self.usage)));
                     if event_type == Some("response.incomplete") {
-                        self.pending.push_back(Ok(ProviderEvent::Incomplete));
+                        let reason = event.pointer("/response/incomplete_details/reason");
+                        self.pending.push_back(
+                            if reason.and_then(Value::as_str) == Some("max_output_tokens") {
+                                Err(ProviderError::MaxTokens {
+                                    max_output_tokens: event
+                                        .pointer("/response/max_output_tokens")
+                                        .and_then(Value::as_u64)
+                                        .and_then(|limit| u32::try_from(limit).ok())
+                                        .unwrap_or_default(),
+                                })
+                            } else {
+                                Ok(ProviderEvent::Incomplete)
+                            },
+                        );
                     } else {
                         self.pending.push_back(Ok(ProviderEvent::Completed));
                     }
@@ -352,6 +386,10 @@ impl OpenAiStreamState {
             return Ok(());
         }
         if item.get("type").and_then(Value::as_str) != Some("function_call") {
+            return Ok(());
+        }
+        if item.get("status").and_then(Value::as_str) == Some("incomplete") {
+            // The terminal response supplies the stop reason. Keep this call unfinished.
             return Ok(());
         }
         let Some(tool) = self.tools.remove(&index) else {

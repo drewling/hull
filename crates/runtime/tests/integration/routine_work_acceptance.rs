@@ -517,3 +517,87 @@ async fn queued_routine_task_starts_after_reopen_from_its_original_instruction()
     });
     Ok(())
 }
+
+#[tokio::test]
+async fn skipped_routine_time_stays_skipped_after_reopen_and_the_next_one_runs()
+-> Result<(), Box<dyn std::error::Error>> {
+    let at = |text: &str| Timestamp::from_utc(text.parse().unwrap()).unwrap();
+    let directory = TempDir::new()?;
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let routine = RoutineId::new();
+    let runtime = Runtime::open_local(directory.path()).await?;
+    create_project_and_seat(&runtime, &directory, project, seat).await?;
+    runtime
+        .create_routine(CreateRoutineInput {
+            scheduled_at: at("2026-01-01T00:00:00Z"),
+            definition: RoutineDefinition {
+                id: routine,
+                revision: RoutineRevision::FIRST,
+                scope: Scope::new(project, None, None)?,
+                target: seat,
+                work: PinnedRoutineWork {
+                    outcome: "Daily report".into(),
+                    done_condition: "The report is written".into(),
+                    instruction: "Write the daily report".into(),
+                },
+                recurrence: Recurrence::Daily {
+                    at_local: jiff::civil::time(9, 0, 0, 0),
+                    zone: hull_core::ValidatedZone::parse("UTC")?,
+                },
+                enabled: true,
+                missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
+                paused_ranges: Vec::new(),
+                next_due: None,
+            },
+        })
+        .await?;
+    let skipped = runtime
+        .routine(project, routine)
+        .await?
+        .and_then(|item| item.definition.next_due)
+        .expect("a daily routine has a next time");
+    assert_eq!(skipped.resolved_at, Some(at("2026-01-01T09:00:00Z")));
+
+    runtime
+        .skip_next_routine_run(project, skipped.clone())
+        .await?;
+    let repeated = runtime
+        .skip_next_routine_run(project, skipped)
+        .await
+        .expect_err("a repeated skip must not skip a second time");
+    assert!(repeated.is_revision_conflict());
+    runtime.shutdown(ShutdownMode::Drain).await?;
+    drop(runtime);
+
+    let reopened = Runtime::open_local(directory.path()).await?;
+    let next = reopened
+        .routine(project, routine)
+        .await?
+        .and_then(|item| item.definition.next_due)
+        .expect("the routine keeps its schedule");
+    assert_eq!(next.resolved_at, Some(at("2026-01-02T09:00:00Z")));
+    assert!(
+        reopened
+            .prepare_scheduled_occurrence(project, routine, at("2026-01-01T12:00:00Z"))
+            .await?
+            .is_none(),
+        "the skipped time does not run"
+    );
+    let input = reopened
+        .prepare_scheduled_occurrence(project, routine, at("2026-01-02T09:30:00Z"))
+        .await?
+        .expect("the following time is due");
+    let started = reopened
+        .admit_scheduled_occurrence(project, input)
+        .await?
+        .expect("the following time runs");
+    assert!(matches!(
+        started.timing,
+        OccurrenceTiming::Scheduled {
+            resolution: hull_core::OccurrenceResolution::Resolved { scheduled_for, .. },
+        } if scheduled_for == at("2026-01-02T09:00:00Z")
+    ));
+    reopened.shutdown(ShutdownMode::Drain).await?;
+    Ok(())
+}

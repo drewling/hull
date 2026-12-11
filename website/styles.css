@@ -157,6 +157,7 @@ html:not(.js) .card { opacity: 1; transform: none; }
 .feature { display: grid; grid-template-columns: 1fr 680px; align-items: center; gap: 80px; }
 .feature.flip { grid-template-columns: 680px 1fr; }
 .feature.flip .copy { order: 2; }
+.art { width: 100%; border-radius: 20px; }
 .copy { display: flex; flex-direction: column; gap: 14px; }
 .copy h2 { font-size: 34px; line-height: 1.2; font-weight: 600; letter-spacing: -0.015em; text-wrap: balance; }
 .copy p { color: var(--muted); }
@@ -222,6 +223,7 @@ h3 { font-size: 16px; font-weight: 600; }
   .hero-shot { margin-top: 48px; padding-inline: 16px; }
   .hero-shot::before { inset-inline: 16px; filter: blur(36px); }
   .shot { border-radius: 8px; }
+  .art { border-radius: 14px; }
   .features { gap: 72px; padding-top: 96px; }
   .feature, .feature.flip { grid-template-columns: 1fr; gap: 28px; }
   .feature.flip .copy { order: 0; }
@@ -237,6 +239,7 @@ h3 { font-size: 16px; font-weight: 600; }
   .doc h1 { font-size: 36px; }
   .doc h2 { font-size: 22px; }
   .footer { flex-direction: column; align-items: flex-start; gap: 12px; }
+  .footer nav { flex-wrap: wrap; gap: 10px 20px; }
   .closing { padding-block: 112px; }
   .closing h2 { font-size: 36px; }
   .closing .lede { font-size: 16px; }

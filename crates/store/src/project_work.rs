@@ -360,6 +360,41 @@ impl Store {
         })
     }
 
+    /// Points a project at a new canonical root, keeping its identity and history.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the project does not exist, the root is not an absolute UTF-8 path,
+    /// another project already uses it, or persistence fails.
+    pub fn set_project_root(&self, project: ProjectId, root: &Path) -> Result<(), StoreError> {
+        let root_text = root
+            .to_str()
+            .filter(|_| root.is_absolute())
+            .ok_or(StoreError::Project(crate::ProjectErrorKind::InvalidRoot))?;
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            crate::project_folders::check_root_name(&transaction, project, root)?;
+            let taken = transaction
+                .query_row(
+                    "SELECT 1 FROM projects WHERE root=?2 AND id<>?1",
+                    params![project.to_string(), root_text],
+                    |_| Ok(()),
+                )
+                .optional()?
+                .is_some();
+            if taken {
+                return Err(StoreError::Project(crate::ProjectErrorKind::RootInUse));
+            }
+            transaction.execute(
+                "UPDATE projects SET root=?2 WHERE id=?1",
+                params![project.to_string(), root_text],
+            )?;
+            transaction.commit()?;
+            Ok(())
+        })
+    }
+
     /// Archives or restores a project. Restoring appends it to the active list.
     ///
     /// # Errors
@@ -422,6 +457,7 @@ impl Store {
                 "DELETE FROM portable_definition_sources WHERE project_id=?1".to_owned(),
                 "DELETE FROM seats WHERE project_id=?1".to_owned(),
                 "DELETE FROM pods WHERE project_id=?1".to_owned(),
+                "DELETE FROM project_folders WHERE project_id=?1".to_owned(),
                 "DELETE FROM projects WHERE id=?1".to_owned(),
             ] {
                 transaction.execute(&statement, [project.to_string()])?;

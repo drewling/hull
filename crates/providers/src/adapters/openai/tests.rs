@@ -347,7 +347,7 @@ fn user_image_is_sent_as_a_data_url() {
             }],
         );
         let request = request("http://127.0.0.1:1".into(), "openai", vec![message])
-            .with_images(vec![(artifact, bytes.clone())]);
+            .with_images(vec![(artifact, bytes.clone().into())]);
         let body = super::request_body(&request, false).unwrap();
         assert_eq!(
             body["input"][0]["content"][0]["image_url"],
@@ -373,7 +373,7 @@ fn user_file_keeps_name_and_bytes_in_responses_input() {
         }],
     );
     let request = request("http://127.0.0.1:1".into(), "openai", vec![message])
-        .with_images(vec![(artifact, bytes)]);
+        .with_images(vec![(artifact, bytes.into())]);
     let body = super::request_body(&request, false).unwrap();
     assert_eq!(body["input"][0]["content"][0]["type"], "input_file");
     assert_eq!(body["input"][0]["content"][0]["filename"], "notes.bin");
@@ -385,6 +385,44 @@ fn user_file_keeps_name_and_bytes_in_responses_input() {
         super::request_body(&request, true),
         Err(ProviderError::UnsupportedFile)
     ));
+}
+
+#[test]
+fn text_and_pdf_files_reach_responses_input_as_text_and_pdf() {
+    for (bytes, expected) in [
+        (
+            &b"plain notes"[..],
+            ("input_text", "text", "Attached file file:\nplain notes"),
+        ),
+        (
+            &b"%PDF-bytes"[..],
+            (
+                "input_file",
+                "file_data",
+                "data:application/pdf;base64,JVBERi1ieXRlcw==",
+            ),
+        ),
+    ] {
+        let artifact = hull_core::ArtifactRef {
+            path: hull_core::ProjectRelativePath::new("attachments/test").unwrap(),
+            content_hash: ContentHash::sha256(bytes),
+            media_type: Some("application/octet-stream".into()),
+        };
+        let message = Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::File {
+                artifact: artifact.clone(),
+                name: "file".into(),
+            }],
+        );
+        let request = request("http://127.0.0.1:1".into(), "openai", vec![message])
+            .with_images(vec![(artifact, bytes.to_vec().into())]);
+        let body = super::request_body(&request, false).unwrap();
+        let part = &body["input"][0]["content"][0];
+        assert_eq!(part["type"], expected.0);
+        assert_eq!(part[expected.1], expected.2);
+    }
 }
 
 #[test]
@@ -551,14 +589,17 @@ async fn response_storage_is_disabled_by_default() {
 }
 
 #[tokio::test]
-async fn incomplete_response_emits_typed_incomplete_event() {
-    let body = sse(&json!({
+async fn output_limit_incomplete_response_is_a_max_tokens_error() {
+    let body = [
+        json!({"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","call_id":"call-1","name":"lookup"}}),
+        json!({"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","call_id":"call-1","name":"lookup","arguments":"{","status":"incomplete"}}),
+        json!({
         "type":"response.incomplete",
         "response":{
             "usage":{"input_tokens":5,"output_tokens":3},
             "incomplete_details":{"reason":"max_output_tokens"}
         }
-    }));
+    })].iter().map(sse).collect::<String>();
     let (endpoint, _received, server) = fixture("200 OK", "", &body);
     let adapter = OpenAiAdapter::new(
         ProviderId::from("openai"),
@@ -567,7 +608,17 @@ async fn incomplete_response_emits_typed_incomplete_event() {
     );
     let events = adapter
         .stream(
-            request(endpoint, "openai", vec![text(Role::User, "hi")]),
+            ProviderRequest::new(
+                route(endpoint, "openai"),
+                vec![text(Role::User, "hi")],
+                vec![ToolSchema {
+                    name: "lookup".to_owned(),
+                    version: 1,
+                    schema: json!({"type":"object"}),
+                    schema_hash: ContentHash::sha256(b"lookup"),
+                }],
+                Some(128),
+            ),
             CancellationToken::new(),
         )
         .await
@@ -577,7 +628,7 @@ async fn incomplete_response_emits_typed_incomplete_event() {
     server.join().expect("fixture joins");
 
     assert!(
-        matches!(events.as_slice(), [Ok(ProviderEvent::Usage(usage)), Ok(ProviderEvent::Incomplete)] if usage.input == 5 && usage.output == 3)
+        matches!(events.as_slice(), [Ok(ProviderEvent::ToolCallStarted { .. }), Ok(ProviderEvent::Usage(usage)), Err(ProviderError::MaxTokens { max_output_tokens: 0 })] if usage.input == 5 && usage.output == 3)
     );
 }
 
@@ -690,4 +741,43 @@ async fn reasoning_items_are_replayed_in_order_with_the_matching_tool_result() {
     assert_eq!(body["input"][2]["type"], "function_call");
     assert_eq!(body["input"][3]["type"], "function_call_output");
     assert_eq!(body["input"][3]["call_id"], "call-1");
+}
+
+#[tokio::test]
+async fn asks_for_a_reasoning_summary_and_streams_its_parts_apart() {
+    let body = format!(
+        "{}{}{}{}{}",
+        sse(&json!({"type":"response.reasoning_summary_part.added","summary_index":0})),
+        sse(&json!({"type":"response.reasoning_summary_text.delta","delta":"Check the parser."})),
+        sse(&json!({"type":"response.reasoning_summary_part.added","summary_index":1})),
+        sse(&json!({"type":"response.reasoning_summary_text.delta","delta":"Then the tests."})),
+        sse(
+            &json!({"type":"response.completed","response":{"usage":{"input_tokens":1,"output_tokens":1}}})
+        )
+    );
+    let (endpoint, received, server) = fixture("200 OK", "", &body);
+    let adapter = OpenAiAdapter::new(
+        ProviderId::from("openai"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    );
+    let request = request(endpoint, "openai", vec![text(Role::User, "hi")])
+        .with_effort(Some("high".to_owned()));
+    let events = adapter
+        .stream(request, CancellationToken::new())
+        .await
+        .expect("stream opens")
+        .collect::<Vec<_>>()
+        .await;
+    server.join().expect("fixture joins");
+    let summary: String = events
+        .iter()
+        .filter_map(|event| match event {
+            Ok(ProviderEvent::ReasoningSummaryDelta(delta)) => Some(delta.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(summary, "Check the parser.\n\nThen the tests.");
+    let body = captured_body(&received.recv().expect("request captured"));
+    assert_eq!(body["reasoning"], json!({"effort":"high","summary":"auto"}));
 }

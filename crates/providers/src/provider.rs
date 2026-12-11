@@ -105,7 +105,7 @@ pub struct ProviderRequest {
     tools: Vec<ToolSchema>,
     max_output_tokens: Option<u32>,
     effort: Option<ProviderEffort>,
-    images: Vec<(hull_core::ArtifactRef, Vec<u8>)>,
+    images: Vec<(hull_core::ArtifactRef, Arc<[u8]>)>,
     cache_key: Option<String>,
 }
 
@@ -144,7 +144,7 @@ impl ProviderRequest {
     }
 
     #[must_use]
-    pub fn with_images(mut self, images: Vec<(hull_core::ArtifactRef, Vec<u8>)>) -> Self {
+    pub fn with_images(mut self, images: Vec<(hull_core::ArtifactRef, Arc<[u8]>)>) -> Self {
         self.images = images;
         self
     }
@@ -162,7 +162,7 @@ impl ProviderRequest {
             .images
             .iter()
             .find(|(candidate, _)| candidate == artifact)
-            .map(|(_, bytes)| bytes.as_slice())
+            .map(|(_, bytes)| &**bytes)
             .ok_or(ProviderError::InvalidRequest)?;
         Ok((media_type, bytes))
     }
@@ -174,8 +174,16 @@ impl ProviderRequest {
         self.images
             .iter()
             .find(|(candidate, _)| candidate == artifact)
-            .map(|(_, bytes)| bytes.as_slice())
+            .map(|(_, bytes)| &**bytes)
             .ok_or(ProviderError::InvalidRequest)
+    }
+
+    /// A text attachment as a prompt text part, or `None` for any other file.
+    pub(crate) fn file_text(bytes: &[u8], name: &str) -> Option<String> {
+        let text = std::str::from_utf8(bytes)
+            .ok()
+            .filter(|text| !text.contains('\0'))?;
+        Some(format!("Attached file {name}:\n{text}"))
     }
 
     #[must_use]
@@ -215,6 +223,8 @@ impl ProviderRequest {
 #[non_exhaustive]
 pub enum ProviderEvent {
     TextDelta(String),
+    /// A readable piece of the reasoning summary the model shares; never signatures or encrypted data.
+    ReasoningSummaryDelta(String),
     /// An opaque reasoning item the provider needs back, in order, with the next tool results.
     ReasoningItem(serde_json::Value),
     ToolCallStarted {
@@ -282,7 +292,8 @@ pub enum ProviderError {
     #[error("The provider request was canceled.")]
     Cancelled,
     #[error(
-        "The response reached its {max_output_tokens}-token limit. Increase the output limit or ask for a shorter response."
+        "The response reached its {limit}. Increase the output limit or ask for a shorter response.",
+        limit = if *max_output_tokens == 0 { "output limit".to_owned() } else { format!("{max_output_tokens}-token limit") }
     )]
     MaxTokens { max_output_tokens: u32 },
     #[error("The provider returned an unexpected response. Try again in a moment.")]
@@ -293,8 +304,8 @@ pub enum ProviderError {
         "The model catalog exceeds Hull’s limit of 10,000 pages or 16 MiB of model IDs and page links."
     )]
     ModelCatalogLimit,
-    /// An HTTP error response. Credentialed responses never expose provider-supplied text;
-    /// HTTP 402 retains a generic payment or credits explanation.
+    /// An HTTP error response with the provider's own message, scrubbed and dropped when it
+    /// echoes the request's secret. HTTP 429 also says when to try again.
     #[error("The provider returned HTTP {status}{}", message_suffix(.message))]
     HttpResponse {
         status: u16,

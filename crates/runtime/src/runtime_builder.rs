@@ -42,7 +42,6 @@ pub(super) struct RuntimeInner {
         Mutex<HashMap<ProjectId, ProjectTeamDefinitionIssueKind>>,
     /// Team-file bytes Hull last read in sync with the store or wrote itself; a file with other
     /// bytes was hand-edited.
-    pub(super) project_team_file_hashes: Mutex<HashMap<ProjectId, ContentHash>>,
     pub(super) project_file_reads: Mutex<project_edit::ReadLedger>,
     pub(super) file_claims: Mutex<crate::file_claims::FileClaims>,
     pub(super) mcp_sessions: Vec<Arc<McpSession>>,
@@ -244,6 +243,16 @@ impl Runtime {
         hook_config_paths: Option<hooks::HookConfigPaths>,
         shell_environment: Option<crate::ShellEnvironment>,
     ) -> Result<Self, RuntimeError> {
+        // A host Runtime launches no local process until a run lists tools or a server is
+        // tested; `start_host_mcp` connects the registry then.
+        // `start_host_mcp` rereads the host registry, so only a Runtime with a data folder defers.
+        let defer_local = data_dir.is_some() && hook_config_paths.is_some();
+        let (local, servers): (Vec<_>, Vec<_>) = servers.into_iter().partition(|server| {
+            defer_local
+                && server.key.project().is_none()
+                && matches!(server.transport, crate::McpTransportConfig::Stdio(_))
+        });
+        let start_pending = !local.is_empty();
         let (connected, failures) = connect_mcp_servers(
             servers,
             shell_environment.as_ref(),
@@ -266,43 +275,25 @@ impl Runtime {
         let mut host_sessions = Vec::new();
         for entry in connected {
             let project = entry.session.key().project();
-            let collision = entry.catalog.tools.iter().any(|schema| {
-                super::tools::reserved_tool_name(&schema.name)
-                    || host_tools.contains_key(&schema.name)
-                    || tools.iter().any(|tool| {
-                        tool.schema().name == schema.name
-                            && (tool.project_scope().is_none()
-                                || project.is_none()
-                                || tool.project_scope() == project)
-                    })
-            });
-            if collision {
-                failures
-                    .entry(project)
-                    .or_default()
-                    .push(super::McpServerFailure {
-                        server: entry.session.key().server().to_owned(),
-                        reason: "tool name conflicts with another tool".into(),
-                    });
-                close_logged(std::slice::from_ref(&entry.session)).await;
-                continue;
-            }
-            for schema in entry.catalog.tools {
-                let registration = ToolRegistration::mcp(
-                    project,
-                    entry.session.clone(),
-                    entry.catalog.revision.clone(),
-                    schema,
-                );
-                if project.is_none() {
-                    host_tools.insert(registration.schema().name.clone(), registration);
-                } else {
+            if project.is_none() {
+                let session = entry.session.clone();
+                match crate::host_mcp_lifecycle::register_host_mcp_catalog(&mut host_tools, entry) {
+                    Ok(()) => host_sessions.push(session),
+                    Err(failure) => {
+                        close_logged(std::slice::from_ref(&session)).await;
+                        failures.entry(None).or_default().push(failure);
+                    }
+                }
+            } else {
+                for schema in entry.catalog.tools {
+                    let registration = ToolRegistration::mcp(
+                        project,
+                        entry.session.clone(),
+                        entry.catalog.revision.clone(),
+                        schema,
+                    );
                     tools.push(registration);
                 }
-            }
-            if project.is_none() {
-                host_sessions.push(entry.session);
-            } else {
                 sessions.push(entry.session);
             }
         }
@@ -327,6 +318,7 @@ impl Runtime {
                     sessions: host_sessions,
                     retired: Vec::new(),
                     refresh_failed: false,
+                    start_pending,
                 };
                 if let Err(error) = runtime.pin_project_roots().await {
                     if let Err(shutdown_error) = runtime.shutdown(crate::ShutdownMode::Drain).await
@@ -452,7 +444,6 @@ impl Runtime {
                 project_mutation_lock: Arc::new(Mutex::new(())),
                 project_roots: Mutex::new(HashMap::new()),
                 project_team_definition_issues: Mutex::new(HashMap::new()),
-                project_team_file_hashes: Mutex::new(HashMap::new()),
                 project_file_reads: Mutex::new(project_edit::ReadLedger::default()),
                 file_claims: Mutex::default(),
                 mcp_sessions,

@@ -5,10 +5,9 @@
 use std::{path::PathBuf, sync::Arc};
 
 use gpui::{
-    App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, KeyBinding,
-    PathPromptOptions, Pixels, Render, SharedString, Subscription, Task, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, actions, canvas, div,
-    prelude::*, px, size,
+    App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, KeyBinding, Pixels,
+    Render, SharedString, Subscription, Task, Window, WindowBackgroundAppearance, WindowBounds,
+    WindowKind, WindowOptions, actions, canvas, div, prelude::*, px, size,
 };
 use gpui_component::{
     ElementExt as _, IndexPath, Sizable as _,
@@ -23,15 +22,24 @@ use crate::{
     composer_pill::{Composer, ComposerEvent, ComposerStatus},
     dictation::Dictation,
     runtime_data::{PendingAttachment, RuntimeHostData},
-    seat_view::{SeatViewTarget, read_attachment},
+    seat_view::{SeatViewTarget, attachment_prompt_options, read_attachments},
     shell::RuntimeHostGlobal,
     theme::{ActiveHullTheme as _, COMPOSER_RADIUS, LABEL_SIZE, META_SIZE, spacing},
 };
 
 #[cfg(target_os = "macos")]
+mod hotkey;
+#[cfg(target_os = "macos")]
 mod service;
 #[cfg(test)]
 mod tests;
+#[cfg(windows)]
+mod windows;
+
+#[cfg(target_os = "macos")]
+pub(crate) use hotkey::{HotkeyStatus, suspend as suspend_hotkey, sync as sync_hotkey};
+#[cfg(windows)]
+pub(crate) use windows::{HotkeyStatus, suspend_hotkey, sync_hotkey};
 
 actions!(quick_entry, [Dismiss]);
 
@@ -44,10 +52,11 @@ const PICKER_WIDTH: f32 = 200.0;
 const PICKER_MENU_CLEARANCE: f32 = 6.0 + 8.0 + 2.0 * (4.0 + 1.0);
 const QUOTE_MAX_HEIGHT: f32 = 120.0;
 
-/// The open panel, and a request that arrived before Hull's runtime started.
+/// The open panel and a request received before the runtime starts.
 #[derive(Default)]
 struct QuickEntryState {
     window: Option<gpui::WindowHandle<gpui_kit::base::Root>>,
+    entry: Option<Entity<QuickEntry>>,
     pending: Option<QuickEntryRequest>,
 }
 
@@ -66,14 +75,14 @@ pub(crate) fn install(cx: &mut App, initial: Option<QuickEntryRequest>) {
         {
             cx.spawn(async move |cx| {
                 while let Some(intent) = requests.recv().await {
-                    let shown = cx.update(|cx| open(intent.request.clone(), cx));
+                    let shown = cx.update(|cx| open(intent.request.clone(), cx)).await;
                     intent.confirm(shown);
                 }
             })
             .detach();
         }
         if let Some(request) = cx.global_mut::<QuickEntryState>().pending.take() {
-            open(request, cx);
+            open(request, cx).detach();
         }
     })
     .detach();
@@ -82,22 +91,26 @@ pub(crate) fn install(cx: &mut App, initial: Option<QuickEntryRequest>) {
         let mut requests = service::register();
         cx.spawn(async move |cx| {
             while let Some(request) = requests.recv().await {
-                cx.update(|cx| open(request, cx));
+                cx.update(|cx| open(request, cx)).await;
             }
         })
         .detach();
     }
 }
 
-fn open(request: QuickEntryRequest, cx: &mut App) -> bool {
+fn open(request: QuickEntryRequest, cx: &mut App) -> Task<bool> {
     let Some(host) = cx
         .try_global::<RuntimeHostGlobal>()
         .map(|host| host.0.data())
     else {
         cx.global_mut::<QuickEntryState>().pending = Some(request);
-        return false;
+        return Task::ready(false);
     };
-    // A second request replaces the open panel rather than stacking another one.
+    // Keep the user's draft when a second request arrives.
+    let request = match join_open_draft(request, cx) {
+        Ok(()) => return Task::ready(true),
+        Err(request) => request,
+    };
     dismiss(cx);
     let bounds = Bounds::centered(None, size(px(PANEL_WIDTH), px(INITIAL_HEIGHT)), cx);
     let options = WindowOptions {
@@ -113,10 +126,11 @@ fn open(request: QuickEntryRequest, cx: &mut App) -> bool {
         window_background: WindowBackgroundAppearance::Transparent,
         ..Default::default()
     };
-    match gpui_kit::open_window(options, cx, |window, cx| {
+    let opening = gpui_kit::open_window(options, cx, |window, cx| {
         cx.new(|cx| QuickEntry::new(host, request, window, cx))
-    }) {
-        Ok((window, _)) => {
+    });
+    cx.spawn(async move |cx| match opening.await {
+        Ok((window, entry)) => cx.update(|cx| {
             if let Err(error) = window.update(cx, |root, window, cx| {
                 if let Ok(root) = root.downcast::<gpui_kit::base::Root>() {
                     root.update(cx, |root, cx| {
@@ -128,16 +142,17 @@ fn open(request: QuickEntryRequest, cx: &mut App) -> bool {
             }) {
                 tracing::warn!(%error, "quick entry closed before it was shown");
             }
-            cx.global_mut::<QuickEntryState>().window = window.downcast();
+            let state = cx.global_mut::<QuickEntryState>();
+            state.window = window.downcast();
+            state.entry = Some(entry);
             true
-        }
+        }),
         Err(error) => {
             tracing::error!(%error, "failed to open quick entry");
             false
         }
-    }
+    })
 }
-
 #[derive(Clone, Debug, PartialEq)]
 struct Destination {
     name: SharedString,
@@ -289,6 +304,20 @@ impl QuickEntry {
         entry
     }
 
+    /// A later request: its selection replaces the quote and its files join the attachments.
+    fn add_request(
+        &mut self,
+        request: QuickEntryRequest,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(text) = request.text.filter(|text| !text.trim().is_empty()) {
+            self.selection = Some(Selection::new(request.source_app.as_deref(), &text));
+        }
+        self.read_files(request.paths, Vec::new(), window, cx);
+        self.sync_composer(cx);
+    }
+
     fn destination(&self, cx: &App) -> Option<Destination> {
         self.destinations.read(cx).selected_value().cloned()
     }
@@ -339,7 +368,7 @@ impl QuickEntry {
     fn read_files(
         &mut self,
         paths: Vec<PathBuf>,
-        mut results: Vec<Result<PendingAttachment, crate::seat_view::AttachmentError>>,
+        results: Vec<Result<PendingAttachment, crate::seat_view::AttachmentError>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -349,15 +378,7 @@ impl QuickEntry {
         let background = cx.background_executor().clone();
         let window_handle = window.window_handle();
         self.reading = Some(cx.spawn(async move |entry, cx| {
-            let read = background
-                .spawn(async move {
-                    paths
-                        .iter()
-                        .map(|path| read_attachment(path))
-                        .collect::<Vec<_>>()
-                })
-                .await;
-            results.extend(read);
+            let results = read_attachments(background, paths, results).await;
             cx.update_window(window_handle, |_, _, cx| {
                 entry
                     .update(cx, |entry, cx| {
@@ -369,7 +390,10 @@ impl QuickEntry {
                                 Err(error) => failure = failure.or(Some(error.message())),
                             }
                         }
-                        entry.error = failure.map(str::to_owned);
+                        // A failed project load keeps its message when every file read fine.
+                        if let Some(failure) = failure {
+                            entry.error = Some(failure.to_owned());
+                        }
                         entry.sync_composer(cx);
                     })
                     .ok();
@@ -388,12 +412,7 @@ impl QuickEntry {
         match event {
             ComposerEvent::Send => self.send(cx),
             ComposerEvent::AttachFile if self.reading.is_none() => {
-                let paths = cx.prompt_for_paths(PathPromptOptions {
-                    files: true,
-                    directories: false,
-                    multiple: true,
-                    prompt: Some("Files up to 5 MiB.".into()),
-                });
+                let paths = cx.prompt_for_paths(attachment_prompt_options());
                 let window_handle = window.window_handle();
                 cx.spawn(async move |entry, cx| {
                     // A cancelled or failed picker leaves the draft as it was.
@@ -498,8 +517,35 @@ impl QuickEntry {
     }
 }
 
+/// Hands the request to the open panel when it holds something typed or attached, so a second
+/// Services request cannot discard it. Returns the request when there is no draft to keep.
+fn join_open_draft(request: QuickEntryRequest, cx: &mut App) -> Result<(), QuickEntryRequest> {
+    let state = cx.global::<QuickEntryState>();
+    let (Some(window), Some(entry)) = (state.window, state.entry.clone()) else {
+        return Err(request);
+    };
+    let mut request = Some(request);
+    let joined = window.update(cx, |_, window, cx| {
+        entry.update(cx, |entry, cx| {
+            if entry.editor.read(cx).value().trim().is_empty() && entry.attachments.is_empty() {
+                return;
+            }
+            if let Some(request) = request.take() {
+                entry.add_request(request, window, cx);
+            }
+            window.activate_window();
+        })
+    });
+    match (joined, request) {
+        (Ok(()), None) => Ok(()),
+        (_, Some(request)) => Err(request),
+        (Err(_), None) => Ok(()),
+    }
+}
+
 /// Closes the panel.
 fn dismiss(cx: &mut App) {
+    cx.global_mut::<QuickEntryState>().entry = None;
     if let Some(window) = cx.global_mut::<QuickEntryState>().window.take() {
         window
             .update(cx, |_, window, _| window.remove_window())

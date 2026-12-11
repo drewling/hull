@@ -3,7 +3,7 @@ use std::sync::Arc;
 use crate::toast_stack::ToastWindowExt as _;
 use gpui::{Context, Window, div, prelude::*};
 use gpui_kit::TestSupportExt as _;
-use hull_core::RunId;
+use hull_core::{RunId, TaskId};
 
 use crate::runtime_data::PendingAttachment;
 
@@ -14,7 +14,39 @@ pub(super) enum SendBlocker<'a> {
     Silent(&'a str),
 }
 
+/// A delivered result from Project Home that the next message follows up on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ResultFollowUp {
+    pub(crate) task: TaskId,
+    pub(crate) title: String,
+    pub(crate) preview: String,
+}
+
+impl ResultFollowUp {
+    /// What the seat reads before the user's words, so it answers about this result.
+    pub(crate) fn instruction(&self) -> String {
+        format!(
+            "The user is following up on the result you delivered for task {} (\"{}\"). \
+             The start of that result:\n\n{}\n\nAnswer their message in that context.",
+            self.task, self.title, self.preview
+        )
+    }
+}
+
 impl SeatView {
+    /// Keeps `follow_up` as context for the next message and readies the composer. The draft
+    /// stays as it is.
+    pub(crate) fn follow_up_on(
+        &mut self,
+        follow_up: ResultFollowUp,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.follow_up = Some(follow_up);
+        self.focus_composer(window, cx);
+        cx.notify();
+    }
+
     pub(super) fn send_blocker<'a>(&'a self, cx: &Context<Self>) -> Option<SendBlocker<'a>> {
         if self.effort_task.is_some() {
             return Some(SendBlocker::Silent(
@@ -74,13 +106,26 @@ impl SeatView {
         let project_seat = self.project_seat.clone();
         let target = self.target;
         let schedule = self.project_lead == Some(true) && self.schedule_selected;
+        // Commands keep their own meaning; the follow-up waits for the next plain message.
+        let follow_up = self
+            .follow_up
+            .clone()
+            .filter(|_| !schedule && !message.starts_with('/'));
         let submitted_run = run;
         let window_handle = self.window_handle;
         self.message_task = Some(cx.spawn(async move |this, cx| {
             let blocks = data.attachment_blocks(&attachments).await;
-            let result = match (blocks, schedule, project_seat) {
-                (Err(error), _, _) => Err(error),
-                (Ok(blocks), true, Some((project, _))) => project
+            let sent_follow_up = follow_up.as_ref().map(|follow_up| follow_up.task);
+            let result = match (blocks, schedule, project_seat, follow_up) {
+                (Err(error), _, _, _) => Err(error),
+                (Ok(blocks), false, Some((project, seat)), Some(follow_up))
+                    if target.project == Some(project.project()) && seat.seat == target.seat =>
+                {
+                    project
+                        .send_follow_up(seat, message, &follow_up, submitted_run, blocks)
+                        .await
+                }
+                (Ok(blocks), true, Some((project, _)), _) => project
                     .send_routine_intent_to_lead(
                         message,
                         None,
@@ -90,10 +135,10 @@ impl SeatView {
                     )
                     .await
                     .map(|(_, result)| result),
-                (Ok(_), true, None) => Err(
+                (Ok(_), true, None, _) => Err(
                     "The project lead is unavailable. Keep this draft and try again.".to_owned(),
                 ),
-                (Ok(blocks), false, project_seat) => {
+                (Ok(blocks), false, project_seat, _) => {
                     data.send_seat_message(target, project_seat, message, submitted_run, blocks)
                         .await
                 }
@@ -108,6 +153,13 @@ impl SeatView {
                     this.update(cx, |this, cx| {
                         if this.target != target {
                             return;
+                        }
+                        if result.is_ok()
+                            && sent_follow_up.is_some()
+                            && this.follow_up.as_ref().map(|follow_up| follow_up.task)
+                                == sent_follow_up
+                        {
+                            this.follow_up = None;
                         }
                         this.apply_send_result(result, submitted_run, window, cx);
                     })

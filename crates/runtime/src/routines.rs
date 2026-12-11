@@ -151,6 +151,47 @@ impl Runtime {
         .await
     }
 
+    /// Moves a recurring routine past its next due time without starting a run. Later times run
+    /// as usual. The Store compares `expected_due` with the saved one, so a stale or repeated skip
+    /// is a revision conflict and never skips twice.
+    ///
+    /// # Errors
+    /// Returns an error when Runtime is stopping, the routine is missing, not recurring, paused,
+    /// or no longer due at `expected_due`, or Store rejects the write.
+    pub async fn skip_next_routine_run(
+        &self,
+        project: ProjectId,
+        expected_due: NextDue,
+    ) -> Result<(), RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        let (routine, _) = expected_due.nominal.routine_revision();
+        let definition = self
+            .store_call(move |store| store.routine(project, routine))
+            .await?
+            .filter(|item| item.deleted_at.is_none())
+            .ok_or(RuntimeError::from_store(hull_store::StoreError::Routine(
+                hull_store::RoutineErrorKind::NotFound,
+            )))?
+            .definition;
+        let resolution = crate::routine_scheduler::resolve_nominal(&expected_due.nominal);
+        let following_due = crate::routine_scheduler::following_due(
+            &definition,
+            &expected_due.nominal,
+            &resolution,
+        )
+        .ok_or(RuntimeError::InvalidProjectCommand)?;
+        let input = AdmitScheduledOccurrenceInput {
+            expected_due,
+            following_due: Some(following_due),
+            occurrence: None,
+        };
+        self.with_routine_admission(project, move |store, project| {
+            store.admit_scheduled_occurrence(input, project)
+        })
+        .await
+        .map(|_| ())
+    }
+
     /// Persists a validated routine.
     ///
     /// # Errors

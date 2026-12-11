@@ -24,11 +24,16 @@ mod profile_context;
 mod profile_correction;
 mod profile_shutdown;
 mod project_creation;
+mod project_folders;
 mod project_roster_acceptance;
 mod route_fallback;
 mod routine_work_acceptance;
 mod seat_view_facade;
+#[cfg(unix)]
+mod seat_worktrees;
 mod send_message_self;
+#[cfg(target_os = "macos")]
+mod setup_transfer;
 mod shared_todo;
 mod shell_output;
 mod skill_management;

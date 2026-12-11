@@ -166,6 +166,76 @@ pub enum GitHubSkillInstallOutcome {
     Rejected(GitHubSkillInstallIssue),
 }
 
+/// Where an installed skill came from, recorded when Hull installed it from GitHub.
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+pub struct GitHubSkillInstallation {
+    /// Installed skill directory.
+    pub path: PathBuf,
+    pub candidate: GitHubSkillCandidate,
+    pub installed_at: jiff::Timestamp,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum GitHubSkillUpdateCheck {
+    /// The installed skill directory matches the default branch head.
+    UpToDate,
+    Available(Box<GitHubSkillUpdate>),
+    Failed(GitHubSkillInstallIssue),
+}
+
+/// A newer revision found by a check. Passing it back to Runtime is the only way to update.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GitHubSkillUpdate {
+    pub(crate) installed_commit_sha: String,
+    pub(crate) candidate: GitHubSkillCandidate,
+    pub changes: Vec<GitHubSkillFileChange>,
+    /// The installed files no longer match the installed revision.
+    pub edited: bool,
+}
+
+impl GitHubSkillUpdate {
+    pub fn commit_sha(&self) -> &str {
+        &self.candidate.commit_sha
+    }
+
+    /// The full GitHub diff between the installed and the newer commit.
+    pub fn compare_url(&self) -> String {
+        format!(
+            "{}/compare/{}...{}",
+            self.candidate.repository.canonical_url(),
+            self.installed_commit_sha,
+            self.candidate.commit_sha
+        )
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GitHubSkillFileChange {
+    /// Path relative to the skill directory.
+    pub path: String,
+    pub kind: GitHubSkillFileChangeKind,
+    /// Added and removed lines, when GitHub's compare computed them.
+    pub lines: Option<(u64, u64)>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum GitHubSkillFileChangeKind {
+    Added,
+    Modified,
+    Removed,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum GitHubSkillUpdateOutcome {
+    /// The new revision is installed; `revision` is its `SKILL.md` definition revision.
+    Updated {
+        revision: hull_core::ContentHash,
+    },
+    /// The installed copy was edited and was left unchanged.
+    LocalChanges,
+    Rejected(GitHubSkillInstallIssue),
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum GitHubSkillInstallIssue {
     SourceNotAdded,

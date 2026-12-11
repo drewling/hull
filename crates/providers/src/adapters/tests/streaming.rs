@@ -84,3 +84,82 @@ async fn messages_stream_maps_text_tool_call_native_id_usage_and_headers() {
     )));
     assert!(matches!(events.last(), Some(ProviderEvent::Completed)));
 }
+
+#[tokio::test]
+async fn thinking_blocks_stream_their_summary_without_the_signature() {
+    let stream_body = [
+        json!({"type":"message_start","message":{"usage":{"input_tokens":1}}}),
+        json!({"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}),
+        json!({"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"Check the parser."}}),
+        json!({"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"SECRET-SIGNATURE"}}),
+        json!({"type":"content_block_stop","index":0}),
+        json!({"type":"content_block_start","index":1,"content_block":{"type":"thinking","thinking":""}}),
+        json!({"type":"content_block_delta","index":1,"delta":{"type":"thinking_delta","thinking":"Then the tests."}}),
+        json!({"type":"content_block_stop","index":1}),
+        json!({"type":"content_block_start","index":2,"content_block":{"type":"text","text":""}}),
+        json!({"type":"content_block_delta","index":2,"delta":{"type":"text_delta","text":"Done"}}),
+        json!({"type":"content_block_stop","index":2}),
+        json!({"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":3}}),
+        json!({"type":"message_stop"}),
+    ]
+    .into_iter()
+    .map(|data| event(&data))
+    .collect::<String>();
+    let (endpoint, _captured, server) = fixture("200 OK", stream_body, None);
+    let adapter = AnthropicAdapter::new(
+        ProviderId::from("anthropic"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    );
+    let events = adapter
+        .stream(
+            request(endpoint, vec![text_message(Role::User, "hi")], vec![]),
+            CancellationToken::new(),
+        )
+        .await
+        .expect("HTTP response accepted")
+        .collect::<Vec<_>>()
+        .await
+        .into_iter()
+        .collect::<Result<Vec<_>, _>>()
+        .expect("stream events parse");
+    server.join().expect("fixture server joined");
+    let summary: String = events
+        .iter()
+        .filter_map(|item| match item {
+            ProviderEvent::ReasoningSummaryDelta(delta) => Some(delta.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(summary, "Check the parser.\n\nThen the tests.");
+}
+
+#[test]
+fn claude_5_requests_a_thinking_summary_and_older_models_are_left_alone() {
+    let body = |model: &str| {
+        let route = Route::new(
+            RouteId::from("test"),
+            ProviderId::from("anthropic"),
+            "https://example.com",
+            model,
+            None,
+        );
+        let request =
+            ProviderRequest::new(route, vec![text_message(Role::User, "hi")], vec![], None)
+                .with_effort(Some("high".to_owned()));
+        super::super::anthropic::request_body(&request).expect("request body")
+    };
+    let current = body("claude-sonnet-5-5");
+    assert_eq!(
+        current["thinking"],
+        json!({"type":"adaptive","display":"summarized"})
+    );
+    assert_eq!(current["output_config"]["effort"], "high");
+    for older in [
+        "claude-sonnet-4-5-20250929",
+        "claude-opus-4-1",
+        "claude-3-5-haiku",
+    ] {
+        assert!(body(older).get("thinking").is_none(), "{older}");
+    }
+}

@@ -127,6 +127,38 @@ async fn keyless_catalog_http_statuses_distinguish_denials_from_missing_endpoint
 }
 
 #[tokio::test]
+async fn disabled_route_never_discovers_models() {
+    let directory = tempfile::tempdir().unwrap();
+    let config = serde_json::json!({"default_route":"disabled","routes":[
+        {"id":"disabled","provider_id":"disabled","provider":"chat_completions","preset":"lmstudio","endpoint":"http://127.0.0.1:9/v1","model":"model","enabled":false}
+    ]});
+    fs::write(
+        host_provider_routes_path(directory.path()),
+        serde_json::to_vec(&config).unwrap(),
+    )
+    .unwrap();
+    let runtime = Runtime::open_local(directory.path()).await.unwrap();
+    runtime
+        .refresh_host_provider_routes(directory.path())
+        .unwrap();
+
+    let result = runtime
+        .discover_route_models(
+            RouteId::from("disabled"),
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+
+    assert!(matches!(
+        result.outcome,
+        crate::RouteModelDiscovery::Failed { ref reason, .. }
+            if reason == &RuntimeError::SeatModelRouteUnavailable.to_string()
+    ));
+    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn codex_refresh_403_requires_sign_in_without_refusing_catalog_request() {
     use hull_providers::ProviderError;
 

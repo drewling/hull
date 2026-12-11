@@ -290,8 +290,13 @@ async fn a_taken_back_message_never_reaches_the_seat_and_the_others_run_in_order
     let (_, last) = send("also run the tests").await;
     assert!(wrong_handle.queued && last.queued && !first.queued);
 
-    assert!(runtime.take_back_seat_message(wrong).unwrap());
-    assert!(!runtime.take_back_seat_message(wrong).unwrap());
+    let waiting = runtime.queued_seat_messages(None, seat).unwrap();
+    assert_eq!(waiting.len(), 2);
+    assert_eq!(waiting[0].run, wrong);
+    let taken = runtime.take_back_seat_message(wrong).unwrap().unwrap();
+    assert_eq!(taken, waiting[0].message);
+    assert_eq!(runtime.queued_seat_messages(None, seat).unwrap().len(), 1);
+    assert!(runtime.take_back_seat_message(wrong).unwrap().is_none());
     assert!(matches!(
         wrong_handle.admitted.await.unwrap(),
         Err(hull_runtime::RuntimeError::RunNotActive)
@@ -349,7 +354,12 @@ async fn a_message_the_seat_already_claimed_cannot_be_taken_back() {
         .unwrap()
         .unwrap()
         .unwrap();
-    assert!(!runtime.take_back_seat_message(queued_run).unwrap());
+    assert!(
+        runtime
+            .take_back_seat_message(queued_run)
+            .unwrap()
+            .is_none()
+    );
     release.notify_one();
     tokio::time::timeout(Duration::from_secs(10), queued.completion)
         .await
