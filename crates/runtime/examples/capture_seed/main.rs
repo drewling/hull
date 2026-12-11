@@ -25,6 +25,7 @@ use std::{fs, path::PathBuf, process::ExitCode};
 enum CaptureFixture {
     Standard,
     OlderRuns,
+    LongRun,
     EmptyHull,
     CodeBlock,
     LargeCodeBlock,
@@ -228,6 +229,7 @@ fn main() -> ExitCode {
 
 const FIXTURE_FLAGS: &[(&str, CaptureFixture)] = &[
     ("--older-runs-fixture", CaptureFixture::OlderRuns),
+    ("--long-run-fixture", CaptureFixture::LongRun),
     ("--empty-hull-fixture", CaptureFixture::EmptyHull),
     ("--code-block-fixture", CaptureFixture::CodeBlock),
     ("--large-code-block-fixture", CaptureFixture::LargeCodeBlock),
@@ -289,7 +291,7 @@ fn parse_args(
 
 fn print_usage() {
     eprintln!(
-        "usage: capture_seed [--older-runs-fixture|--empty-hull-fixture|--code-block-fixture|--large-code-block-fixture|--markdown-quote-fixture|--tool-row-fixture|--skill-activity-fixture|--failed-image-edit-fixture|--queued-message-fixture|--inbox-handling-fixture|--inbox-answered-fixture|--unavailable-model-fixture|--project-home-fixture|--completed-results-fixture|--completed-result-markdown-fixture|--routine-page-failure-fixture|--routine-result-fixture|--skill-folders-fixture|--busy-seat-send-fixture|--delegation-fixture|--host-delegation-fixture|--sidebar-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture|--away-long-fixture|--away-empty-fixture] <empty-scratch-dir>"
+        "usage: capture_seed [--older-runs-fixture|--long-run-fixture|--empty-hull-fixture|--code-block-fixture|--large-code-block-fixture|--markdown-quote-fixture|--tool-row-fixture|--skill-activity-fixture|--failed-image-edit-fixture|--queued-message-fixture|--inbox-handling-fixture|--inbox-answered-fixture|--unavailable-model-fixture|--project-home-fixture|--completed-results-fixture|--completed-result-markdown-fixture|--routine-page-failure-fixture|--routine-result-fixture|--skill-folders-fixture|--busy-seat-send-fixture|--delegation-fixture|--host-delegation-fixture|--sidebar-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture|--away-long-fixture|--away-empty-fixture] <empty-scratch-dir>"
     );
 }
 
@@ -905,7 +907,32 @@ fn seed_transcript(
         Ok(())
     };
     let mut last_message = None;
-    let transcript: Vec<(Role, &str)> = if fixture == CaptureFixture::LargeCodeBlock {
+    let long_run: Vec<(Role, String)> = (0..1500)
+        .map(|n| {
+            let role = if n % 2 == 0 {
+                Role::User
+            } else {
+                Role::Assistant
+            };
+            let first = if n == 0 {
+                " The vault passphrase is saffron-lantern-42."
+            } else {
+                ""
+            };
+            (
+                role,
+                format!(
+                    "Long run message {n}.{first} The reply keeps going so a page holds many rows."
+                ),
+            )
+        })
+        .collect();
+    let transcript: Vec<(Role, &str)> = if fixture == CaptureFixture::LongRun {
+        long_run
+            .iter()
+            .map(|(role, text)| (*role, text.as_str()))
+            .collect()
+    } else if fixture == CaptureFixture::LargeCodeBlock {
         Vec::new()
     } else if fixture == CaptureFixture::CodeBlock {
         vec![(Role::Assistant, CODE_BLOCK_MESSAGE)]
