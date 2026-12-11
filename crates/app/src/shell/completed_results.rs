@@ -36,6 +36,8 @@ pub(super) struct CompletedResults {
     pub(super) task: Option<Task<()>>,
     pub(super) refresh_pending: bool,
     pub(super) details: HashMap<hull_core::TaskId, CompletedWorkDetail>,
+    /// Invalidates title and outcome continuations when a result page is replaced.
+    pub(super) details_generation: usize,
     pub(super) evidence_artifact: Option<EvidenceArtifactContinuation>,
 }
 
@@ -116,6 +118,7 @@ impl CompletedResults {
             task: None,
             refresh_pending: false,
             details: HashMap::new(),
+            details_generation: 0,
             evidence_artifact: None,
         }
     }
@@ -344,6 +347,7 @@ impl CompletedResults {
             return;
         }
         self.evidence_artifact = None;
+        self.details_generation = self.details_generation.wrapping_add(1);
         self.details.clear();
         self.error = None;
         self.failed_page = None;

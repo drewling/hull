@@ -99,6 +99,20 @@ fn outcome_pages_append_exact_text_and_reject_wrong_sources() {
     assert_eq!(state.text, "abcdef");
     assert_eq!(state.content, OutcomeContentState::Loaded);
 
+    // A stale continuation must not append its first page after a newer request already did.
+    apply_outcome_page(
+        &mut state,
+        outcome_page(binding, 0, "abc", Some(next)),
+        ContinuationBinding {
+            project,
+            task,
+            revision: 7,
+        },
+        0,
+        0,
+    );
+    assert_eq!(state.error.as_deref(), Some(&ContinuationError::Changed));
+
     let mut wrong_source = outcome_page(binding, 0, "wrong!", None);
     wrong_source.source_task = hull_core::TaskId::new();
     apply_outcome_page(
@@ -114,6 +128,23 @@ fn outcome_pages_append_exact_text_and_reject_wrong_sources() {
     );
     assert!(state.text.is_empty());
     assert_eq!(state.error.as_deref(), Some(&ContinuationError::Changed));
+}
+
+#[test]
+fn refresh_rejects_title_and_outcome_completions_started_before_it() {
+    let task = hull_core::TaskId::new();
+    let before_refresh: usize = 4;
+    let after_refresh = before_refresh.wrapping_add(1);
+    let mut details = std::collections::HashMap::from([(task, CompletedWorkDetail::default())]);
+    details.get_mut(&task).unwrap().outcome = Some(OutcomeContinuation {
+        text: "new request".to_owned(),
+        ..OutcomeContinuation::default()
+    });
+
+    // The old completion sees the new item but cannot write into its replacement detail state.
+    assert!(current_detail(&mut details, after_refresh, before_refresh, task).is_none());
+    assert_eq!(details[&task].outcome.as_ref().unwrap().text, "new request");
+    assert!(current_detail(&mut details, after_refresh, after_refresh, task).is_some());
 }
 
 #[test]
