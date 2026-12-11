@@ -4,13 +4,6 @@ name: Rust CI
 on:
   push:
     branches: [main]
-    paths-ignore:
-      - "**/*.md"
-      - "docs/**"
-      - "guide/**"
-      - "**/*.webp"
-      - "**/*.png"
-      - "LICENSE"
   workflow_dispatch:
 
 permissions:
