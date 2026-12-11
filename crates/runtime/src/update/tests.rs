@@ -36,6 +36,62 @@ fn alpha_build_gets_the_highest_newer_alpha() {
     );
 }
 
+fn notes_versions(current: &str, releases: Vec<Release>) -> Vec<String> {
+    select_update(current, releases)
+        .unwrap()
+        .unwrap()
+        .notes
+        .into_iter()
+        .map(|entry| entry.version)
+        .collect()
+}
+
+#[test]
+fn update_lists_notes_for_every_skipped_version_newest_first() {
+    let releases = (9..=16)
+        .map(|n| release(&format!("v0.1.0-alpha.{n}"), true))
+        .collect();
+    assert_eq!(
+        notes_versions("v0.1.0-alpha.13", releases),
+        ["v0.1.0-alpha.16", "v0.1.0-alpha.15", "v0.1.0-alpha.14"]
+    );
+    let single = vec![
+        release("v0.1.0-alpha.5", true),
+        release("v0.1.0-alpha.6", true),
+    ];
+    assert_eq!(notes_versions("v0.1.0-alpha.5", single), ["v0.1.0-alpha.6"]);
+}
+
+#[test]
+fn update_spanning_more_than_ten_releases_keeps_all_notes_and_orders_alpha_10_after_9() {
+    let releases: Vec<Release> = (1..=14)
+        .map(|n| release(&format!("v0.1.0-alpha.{n}"), true))
+        .collect();
+    let versions = notes_versions("v0.1.0-alpha.1", releases);
+    assert_eq!(versions.len(), 13);
+    assert_eq!(versions[0], "v0.1.0-alpha.14");
+    assert_eq!(versions[4], "v0.1.0-alpha.10");
+    assert_eq!(versions[5], "v0.1.0-alpha.9");
+    assert_eq!(
+        selected("v0.1.0-alpha.9", vec![release("v0.1.0-alpha.10", true)]),
+        Some("v0.1.0-alpha.10".to_owned())
+    );
+}
+
+#[test]
+fn a_reset_in_a_skipped_release_warns_even_when_the_newest_has_none() {
+    let mut skipped = release("v0.1.0-alpha.7", true);
+    skipped.body = Some("> [!IMPORTANT]\n> Hull starts with a fresh database.".to_owned());
+    let releases = vec![
+        release("v0.1.0-alpha.8", true),
+        skipped,
+        release("v0.1.0-alpha.6", true),
+    ];
+    let update = select_update("v0.1.0-alpha.6", releases).unwrap().unwrap();
+    assert!(update.resets_data);
+    assert_eq!(update.version, "v0.1.0-alpha.8");
+}
+
 #[test]
 fn stable_build_ignores_prereleases_and_alpha_build_sees_the_stable_release() {
     let alpha = || vec![release("v0.2.0-alpha.1", true)];
