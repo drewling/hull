@@ -283,7 +283,9 @@ async fn adding_an_open_folder_selects_it_and_shows_a_notice(test_cx: &mut gpui:
         use crate::toast_stack::ToastWindowExt as _;
         assert!(
             window.has_toast1::<super::project_management::PortableImportToast>(
-                "This folder is already open.",
+                // A created project already has its lead, so its folder holds a team definition
+                // and adding it again is a no-op import rather than a bare duplicate.
+                "Existing project is already up to date.",
                 cx
             )
         );

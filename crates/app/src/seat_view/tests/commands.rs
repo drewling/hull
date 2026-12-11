@@ -247,7 +247,8 @@ async fn project_command_failure_keeps_draft_then_user_can_send_once(
         .block_on(runtime.seat_view_snapshot(project, 10))
         .unwrap()
         .seats
-        .remove(0);
+        .pop()
+        .unwrap();
     let data = RuntimeProjectData::for_test(
         runtime.clone(),
         executor.handle().clone(),

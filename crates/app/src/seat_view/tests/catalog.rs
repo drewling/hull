@@ -414,7 +414,8 @@ fn project_seat_fixture(
         .block_on(runtime.seat_view_snapshot(project, 10))
         .unwrap()
         .seats
-        .remove(0);
+        .pop()
+        .unwrap();
     let data = RuntimeProjectData::for_test_with_data_dir(
         runtime.clone(),
         executor.handle().clone(),
