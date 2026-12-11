@@ -311,7 +311,7 @@ fn tool_group_summary(calls: &[(&hull_core::ToolCall, Option<&ToolResult>)]) -> 
 }
 
 /// A quiet, full-width transcript row control: one per tool call or group.
-fn tool_row_button(
+pub(super) fn tool_row_button(
     id: String,
     accessibility_label: String,
     tooltip: &'static str,

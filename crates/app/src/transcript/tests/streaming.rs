@@ -126,6 +126,7 @@ async fn streamed_response_stays_visible_until_durable_completion(
                 attempt,
                 sequence,
                 text: "streamed answer".into(),
+                reasoning: String::new(),
                 context_usage: None,
             };
             view.apply_provisional_event(target, run, true, Some(attempt), &queued, cx);
@@ -139,6 +140,7 @@ async fn streamed_response_stays_visible_until_durable_completion(
             let next = ProvisionalOutput {
                 sequence: sequence + 1,
                 text: " next response".into(),
+                reasoning: String::new(),
                 ..queued
             };
             view.apply_provisional_event(target, run, true, Some(attempt), &next, cx);
@@ -226,6 +228,7 @@ fn project_seat_stream_falls_back_when_name_has_no_visible_text(
                     attempt: AttemptId::FIRST,
                     sequence: 1,
                     text: "Working".into(),
+                    reasoning: String::new(),
                     context_usage: None,
                 },
                 cx,
@@ -264,6 +267,7 @@ fn context_usage_event(
         attempt,
         sequence,
         text: String::new(),
+        reasoning: String::new(),
         context_usage: Some(context_usage),
     }
 }
@@ -394,6 +398,7 @@ async fn per_run_stream_close_keeps_completion_listener_for_transcript_finalizat
             attempt: AttemptId::FIRST,
             sequence: 1,
             text: "partial answer".into(),
+            reasoning: String::new(),
             context_usage: None,
         })
         .await

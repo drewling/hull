@@ -122,6 +122,7 @@ impl Runtime {
             };
             let mut turn_loop = turn_loop::TurnLoop::new(turn_limit);
             let mut final_text = String::new();
+            let mut final_reasoning = String::new();
             let mut provider_error = None;
             let mut context_window_retry_used = false;
             let mut context_window_retry_pending = false;
@@ -445,6 +446,7 @@ impl Runtime {
                         },
                         model_call::ProviderCallState {
                             final_text: &mut final_text,
+ final_reasoning: &mut final_reasoning,
                             generation_activity_started: &mut generation_activity_started,
                             context_window_retry_used: &mut context_window_retry_used,
                             context_window_retry_pending: &mut context_window_retry_pending,
@@ -525,6 +527,7 @@ impl Runtime {
                                 transcript_sequence: &mut transcript_sequence,
                                 conversation: &mut conversation,
                                 final_text: &mut final_text,
+ final_reasoning: &mut final_reasoning,
                                 max_turns_stop_requested: &mut max_turns_stop_requested,
                                 provider_error: &mut provider_error,
                                 protected_context: &mut protected_context,
@@ -566,6 +569,7 @@ impl Runtime {
                             provider_error: &mut provider_error,
                             awaiting_user_answer: &mut awaiting_user_answer,
                             final_text: &mut final_text,
+ final_reasoning: &mut final_reasoning,
                             protected_context: &mut protected_context,
                             turn_loop: &mut turn_loop,
                         },
@@ -606,7 +610,8 @@ impl Runtime {
                     vec![ContentBlock::Text {
                         text: final_text.clone(),
                     }],
-                );
+                )
+                .with_reasoning_summary(&final_reasoning);
                 match self.persist_transcript(run, attempt, message.clone()).await {
                     Ok(()) => final_assistant_message = Some(message),
                     Err(error) => {
@@ -747,6 +752,7 @@ fn skill_load_turn(name: String) -> Option<crate::provider_stream::ProviderTurn>
         .with_provider_call_id(provider_id);
     Some(crate::provider_stream::ProviderTurn {
         text: String::new(),
+        reasoning: String::new(),
         tokens: None,
         tool_calls: vec![call],
         unrequested_tool_calls: Vec::new(),

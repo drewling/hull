@@ -505,6 +505,7 @@ impl TranscriptView {
         self.expanded_tool_calls
             .retain(|(key, _), _| key.run() != run);
         self.expanded_tool_groups.retain(|key| key.run() != run);
+        self.expanded_thinking.retain(|key| key.run() != run);
     }
 
     /// Drops a run's rows; what the user opened in it stays open when it loads again.
@@ -836,6 +837,7 @@ impl TranscriptView {
     fn drop_armed_provisional(&mut self) {
         if std::mem::take(&mut self.provisional_drop_armed) {
             self.provisional_text.clear();
+            self.provisional_reasoning.clear();
             self.provisional_attempt = None;
             self.provisional_sequence = 0;
             self.remeasure_provisional_row();

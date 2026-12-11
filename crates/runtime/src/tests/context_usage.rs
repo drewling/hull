@@ -146,3 +146,37 @@ async fn context_usage_stays_unknown_when_response_is_interrupted() {
     assert_eq!(context_updates(&events), vec![ContextUsageState::Unknown]);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
+
+#[tokio::test]
+async fn reasoning_summary_streams_live_and_is_saved_with_the_reply() {
+    let root = tempfile::tempdir().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![vec![
+        Ok(ProviderEvent::ReasoningSummaryDelta("Check ".to_owned())),
+        Ok(ProviderEvent::ReasoningSummaryDelta(
+            "the parser.".to_owned(),
+        )),
+        Ok(ProviderEvent::TextDelta("answer".to_owned())),
+        Ok(ProviderEvent::Completed),
+    ]]));
+    let runtime = runtime_with_context_model(root.path(), provider);
+    let run = RunId::new();
+    let (result, events) = generate_hull_response(&runtime, run, "think first").await;
+    result.unwrap();
+    let live: String = events
+        .iter()
+        .map(|event| event.reasoning.as_str())
+        .collect();
+    assert_eq!(live, "Check the parser.");
+    let page = runtime
+        .transcript_page(None, run, None, 100, 64 * 1024)
+        .await
+        .unwrap();
+    let reply = page
+        .blocks
+        .iter()
+        .map(|block| &block.message)
+        .find(|message| message.role() == hull_core::Role::Assistant)
+        .expect("saved reply");
+    assert_eq!(reply.reasoning_summary(), Some("Check the parser."));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}

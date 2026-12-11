@@ -191,6 +191,9 @@ pub struct Message {
     sender_label: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     display_text: Option<String>,
+    /// The readable reasoning summary the model shared before this message; never sent back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reasoning_summary: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     covered_up_to: Option<MessageId>,
 }
@@ -204,8 +207,22 @@ impl Message {
             content: content.into(),
             sender_label: None,
             display_text: None,
+            reasoning_summary: None,
             covered_up_to: None,
         }
+    }
+
+    /// Attaches the reasoning summary shown with this message; blank summaries are dropped.
+    #[must_use]
+    pub fn with_reasoning_summary(mut self, summary: &str) -> Self {
+        let summary = summary.trim();
+        self.reasoning_summary = (!summary.is_empty()).then(|| summary.to_owned());
+        self
+    }
+
+    #[must_use]
+    pub fn reasoning_summary(&self) -> Option<&str> {
+        self.reasoning_summary.as_deref()
     }
 
     #[must_use]

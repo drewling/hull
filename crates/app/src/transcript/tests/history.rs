@@ -2151,6 +2151,7 @@ async fn refresh_keeps_open_tool_card_scroll_position_and_live_reply(
                     attempt: AttemptId::FIRST,
                     sequence,
                     text: format!("chunk {sequence} "),
+                    reasoning: String::new(),
                     context_usage: None,
                 };
                 view.apply_provisional_event(target, run, true, None, &chunk, cx);

@@ -345,6 +345,8 @@ pub struct ProvisionalOutput {
     pub attempt: AttemptId,
     pub sequence: u64,
     pub text: String,
+    /// Readable reasoning summary, in the same replaceable form as `text`.
+    pub reasoning: String,
     /// `Some(Unknown)` resets a response-boundary or stale value; `None` leaves it unchanged.
     pub context_usage: Option<ContextUsageState>,
 }

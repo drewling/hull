@@ -7,6 +7,7 @@ mod credential_redaction;
 pub(crate) mod message_content;
 pub(crate) use message_content::code_scroll_bindings;
 mod research;
+mod thinking;
 mod tool_calls;
 
 use message_content::{
@@ -24,6 +25,7 @@ use research::{
     render_inbox_question_details, render_research_result_details, research_result_from_content,
     result_details_button,
 };
+use thinking::{ThinkingRow, render_thinking_row};
 pub(super) use tool_calls::ToolGroups;
 #[cfg(test)]
 pub(super) use tool_calls::decode_provider_tool_name;
@@ -130,7 +132,10 @@ impl TranscriptView {
         if self.run.is_none() && self.rows.is_empty() {
             return self.render_no_run_content(cx);
         }
-        if self.rows.is_empty() && self.provisional_text.is_empty() {
+        if self.rows.is_empty()
+            && self.provisional_text.is_empty()
+            && self.provisional_reasoning.is_empty()
+        {
             let page_state = self.current_page_state();
             if self.history_load_state == TranscriptHistoryLoadState::Loading
                 || page_state == TranscriptPageLoadState::LoadingFirstPage
@@ -316,6 +321,8 @@ impl TranscriptView {
     fn render_transcript_rows(&self, weak: &gpui::WeakEntity<Self>, cx: &gpui::App) -> gpui::Div {
         let rows = self.rows.clone();
         let provisional_text = self.provisional_text.clone();
+        let provisional_reasoning = self.provisional_reasoning.clone();
+        let live_thinking_open = self.live_thinking_open;
         let activity = self
             .tool_activity
             .as_ref()
@@ -343,7 +350,7 @@ impl TranscriptView {
                     name
                 }
             };
-        if rows.is_empty() && !provisional_text.is_empty() {
+        if rows.is_empty() && !(provisional_text.is_empty() && provisional_reasoning.is_empty()) {
             return div()
                 .flex_1()
                 .min_h_0()
@@ -354,12 +361,18 @@ impl TranscriptView {
                     chat_column()
                         .flex()
                         .flex_col()
-                        .child(render_provisional(
-                            &provisional_text,
-                            &assistant_name,
-                            weak,
-                            cx,
-                        ))
+                        .children((!provisional_reasoning.is_empty()).then(|| {
+                            render_thinking_row(
+                                ThinkingRow::Live,
+                                &provisional_reasoning,
+                                live_thinking_open,
+                                weak,
+                                cx,
+                            )
+                        }))
+                        .children((!provisional_text.is_empty()).then(|| {
+                            render_provisional(&provisional_text, &assistant_name, weak, cx)
+                        }))
                         .when(activity_visible, |column| {
                             column.child(render_inline_activity(activity_description.clone(), cx))
                         }),
@@ -374,6 +387,7 @@ impl TranscriptView {
         let tool_pairs = self.tool_pairs.clone();
         let tool_groups = self.tool_groups.clone();
         let expanded_tool_groups = self.expanded_tool_groups.clone();
+        let expanded_thinking = self.expanded_thinking.clone();
         let live_shell = self.live_shell.clone();
         // A running tool row already shows a spinner; the status line repeats it only to say
         // what the tool is doing.
@@ -451,6 +465,7 @@ impl TranscriptView {
                                 tool_pairs: &tool_pairs,
                                 tool_groups: &tool_groups,
                                 expanded_tool_groups: &expanded_tool_groups,
+                                expanded_thinking: &expanded_thinking,
                                 live_shell: &live_shell,
                                 rows: &rows,
                                 row_index: index,
@@ -558,6 +573,15 @@ impl TranscriptView {
                                 div()
                                     .w_full()
                                     .child(rendered)
+                                    .when(!provisional_reasoning.is_empty(), |row| {
+                                        row.child(render_thinking_row(
+                                            ThinkingRow::Live,
+                                            &provisional_reasoning,
+                                            live_thinking_open,
+                                            render_context.weak,
+                                            render_context.cx,
+                                        ))
+                                    })
                                     .when(!provisional_text.is_empty(), |row| {
                                         row.child(render_provisional(
                                             &provisional_text,
@@ -779,21 +803,37 @@ fn render_message_row(
     else {
         return div();
     };
-    if message
+    let body = if message
         .content()
         .iter()
         .any(|block| matches!(block, ContentBlock::ToolCall(_)))
     {
-        return render_tool_call_row(&message, key, display_sequence, render_context);
+        render_tool_call_row(&message, key, display_sequence, render_context)
+    } else {
+        render_plain_message_row(
+            &message,
+            key,
+            display_sequence,
+            committed_at,
+            compaction_divider,
+            render_context,
+        )
+    };
+    match message.reasoning_summary() {
+        Some(summary) => div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .child(render_thinking_row(
+                ThinkingRow::Saved(key),
+                summary,
+                render_context.expanded_thinking.contains(&key),
+                render_context.weak,
+                render_context.cx,
+            ))
+            .child(body),
+        None => body,
     }
-    render_plain_message_row(
-        &message,
-        key,
-        display_sequence,
-        committed_at,
-        compaction_divider,
-        render_context,
-    )
 }
 
 fn render_plain_message_row(
