@@ -1,0 +1,9 @@
+# 1280x800 with HULL_CAPTURE_DEMO=away HULL_CAPTURE_CONFIGURED_MODEL=1. The command palette over Builder.
+click:83,186
+sleep:900
+hover:900,780
+cmd+k
+sleep:700
+text:settings
+sleep:700
+shot palette

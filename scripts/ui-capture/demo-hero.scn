@@ -1,0 +1,22 @@
+# 1280x800 with HULL_CAPTURE_DEMO=away HULL_CAPTURE_CONFIGURED_MODEL=1. Builder, the Away briefing, one answered question (s1..s5).
+click:83,186
+sleep:1000
+hover:900,780
+sleep:500
+shot s1
+click-button Open latest Away briefing
+sleep:1000
+hover:900,780
+sleep:500
+shot s2
+click:1054,209
+sleep:1000
+hover:900,780
+sleep:500
+shot s3
+1
+sleep:700
+shot s4
+cmd+enter
+sleep:3200
+shot s5

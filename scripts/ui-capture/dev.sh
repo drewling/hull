@@ -219,6 +219,10 @@ shot|recording)
     [[ ${HULL_CAPTURE_HOST_DELEGATION:-} == 1 ]] && FIXTURES+=(--host-delegation-fixture)
     [[ ${HULL_CAPTURE_DELEGATION:-} == 1 ]] && FIXTURES+=(--delegation-fixture)
     [[ ${HULL_CAPTURE_EMPTY_HULL:-} == 1 ]] && FIXTURES+=(--empty-hull-fixture)
+    case "${HULL_CAPTURE_DEMO:-}" in
+      1) FIXTURES+=(--demo-fixture) ;;
+      away) FIXTURES+=(--demo-away-fixture) ;;
+    esac
     [[ ${HULL_CAPTURE_PROJECT_HOME_FIXTURE:-} == 1 ]] && FIXTURES+=(--project-home-fixture)
     case "${HULL_CAPTURE_COMPLETED_RESULTS:-}" in
       1) FIXTURES+=(--completed-results-fixture) ;;

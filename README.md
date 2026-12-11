@@ -10,10 +10,10 @@
 </p>
 
 <p align="center">
-  <img src="assets/readme/demo.webp" width="100%" alt="Hull’s Inbox: move between questions with J and K, press 2 to choose an answer and Command-Return to send it, turn on Away, then read the briefing of what is still waiting when you come back.">
+  <img src="assets/readme/demo.webp" width="100%" alt="Hull on a shop checkout project: read what Builder did, open the briefing of what is waiting, choose an answer to a question and send it.">
 </p>
 
-<p align="center"><sub>Frames from the signed macOS app at <a href="https://github.com/drewling/hull/commit/d3eff4352"><code>d3eff435</code></a> using a sample project.</sub></p>
+<p align="center"><sub>Frames from the signed macOS app at <a href="https://github.com/drewling/hull/commit/290d480aa"><code>290d480a</code></a> using a sample project.</sub></p>
 
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
@@ -36,7 +36,7 @@ Hull is for people who already hand real work to AI agents and want to run sever
 
 Every agent in a project is a seat. Open its chat to follow the conversation and status. After connecting a provider, use the composer to message the seat.
 
-<img src="assets/readme/hero.webp" width="100%" alt="The Release review project in dark mode, with five seats in the sidebar, four active tasks and two missions.">
+<img src="assets/readme/hero.webp" width="100%" alt="Builder’s conversation in the Shop checkout project: it reads the charge code, edits two files and reports the fix, with the five seats in the sidebar.">
 
 ### One inbox for every question
 
@@ -56,13 +56,13 @@ Hull learns from the choices you make and the times you correct it, and keeps a 
 
 Turn on Away so Hull can handle ordinary decisions. When you return, a briefing shows what happened and what still needs you.
 
-<img src="assets/readme/away.webp" width="100%" alt="The Away briefing lists questions waiting for a response, with the seat that asked each one.">
+<img src="assets/readme/away.webp" width="100%" alt="The While you were away briefing lists questions waiting for a response, each with why it matters and the seat that asked it.">
 
 ### Keyboard first
 
 Press ⌘K to find seats and app actions. In a project, it also finds prompt commands and skills. Choose an action to run it, or choose a command or skill to start work. See [user guide](https://drewling.github.io/hull/docs/skills-and-commands/) for command and skill locations, hooks, MCP and the CLI.
 
-<img src="assets/readme/palette.webp" width="100%" alt="The dark command palette over the project home, showing Settings and shortcuts for the search “settings”.">
+<img src="assets/readme/palette.webp" width="100%" alt="The command palette over Builder’s conversation, listing the Settings pages for the search “settings”.">
 
 The `hull` CLI shares the app's data. `hull -p` runs one prompt through a CLI seat and saves the run and transcript. See the [CLI guide](https://drewling.github.io/hull/docs/cli/) for setup and commands.
 
