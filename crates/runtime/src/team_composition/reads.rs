@@ -131,6 +131,7 @@ async fn seat_page_outcome(
         "seats": seats,
         "truncated": truncated,
         "next_cursor": page.next_cursor,
+        "seat_preference": runtime.inner.data_dir.as_deref().map(|dir| runtime.seat_preference(dir)).unwrap_or_default().as_str(),
         "seat_models": models.into_iter().map(|(model, source, efforts)| serde_json::json!({"model": model, "source": source, "efforts": efforts})).collect::<Vec<_>>(),
         "seat_models_error": models_error
     });
@@ -462,5 +463,50 @@ mod local_active_work_tests {
         assert!(
             matches!(outcome, ToolOutcome::Error { code, .. } if code == "active_work_item_too_large")
         );
+    }
+}
+
+#[cfg(test)]
+mod seat_preference_tests {
+    use super::list_project_seats;
+    use crate::{ProjectId, Runtime, SeatPreference, ToolCall, ToolOutcome};
+    use hull_core::{ContentBlock, ToolCallId};
+    use tokio_util::sync::CancellationToken;
+
+    #[tokio::test]
+    async fn seat_listing_reports_the_current_saved_preference() {
+        let directory = tempfile::tempdir().unwrap();
+        crate::initialize_host_provider_routes(directory.path()).unwrap();
+        let runtime = Runtime::open_local(directory.path()).await.unwrap();
+        let project = ProjectId::new();
+        runtime
+            .create_project(project, "Project".into(), directory.path().to_path_buf())
+            .await
+            .unwrap();
+        let call = ToolCall::new(
+            ToolCallId::new(),
+            "project.list_seats",
+            serde_json::json!({}),
+        )
+        .unwrap();
+        for (preference, expected) in [
+            (SeatPreference::Speed, "speed"),
+            (SeatPreference::Balanced, "balanced"),
+            (SeatPreference::DeeperReasoning, "deeper_reasoning"),
+        ] {
+            runtime
+                .set_seat_preference(directory.path(), preference)
+                .unwrap();
+            let ToolOutcome::Success { content } =
+                list_project_seats(&runtime, project, &call, CancellationToken::new()).await
+            else {
+                panic!("seat listing failed")
+            };
+            let [ContentBlock::Text { text }] = content.as_slice() else {
+                panic!("expected JSON")
+            };
+            let result: serde_json::Value = serde_json::from_str(text).unwrap();
+            assert_eq!(result["seat_preference"], expected);
+        }
     }
 }
