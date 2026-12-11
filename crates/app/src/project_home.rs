@@ -57,9 +57,14 @@ impl SeatRosterContext {
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(crate) enum ProjectHomeRow {
+    Question(hull_core::DecisionId),
     Mission(hull_core::MissionId),
+    /// Opens the project's Inbox when more questions wait than Project Home lists.
     Inbox,
 }
+
+/// Questions listed on Project Home before the rest are left to the Inbox.
+pub(crate) const PROJECT_HOME_QUESTION_LIMIT: usize = 5;
 
 #[derive(Default)]
 pub(crate) struct MissionUsageRefresh {
@@ -141,7 +146,7 @@ pub(crate) struct ProjectHomeModel {
     pub lead_designation: ProjectHomeSection<ProjectLeadDesignation>,
     pub seats: ProjectHomeSection<Vec<ProjectHomeSeat>>,
     pub seats_read: ProjectSelection,
-    pub needs_you: ProjectHomeSection<usize>,
+    pub needs_you: ProjectHomeSection<Vec<hull_core::DecisionSnapshot>>,
     pub active_work_expanded: bool,
     pub selected_row: Option<ProjectHomeRow>,
     pub cost: Option<ProjectCostSummary>,
@@ -237,27 +242,39 @@ impl ProjectHomeModel {
     }
 
     pub(crate) fn exact_visible_needs_you_count(&self) -> Option<usize> {
-        match self.needs_you {
-            ProjectHomeSection::Ready(count) => Some(count),
+        match &self.needs_you {
+            ProjectHomeSection::Ready(questions) => Some(questions.len()),
             ProjectHomeSection::Loading | ProjectHomeSection::Failed(_) => None,
         }
     }
 
-    /// J/K stops in page order: missions, then the Inbox link.
+    /// The questions Project Home lists, oldest first.
+    pub(crate) fn listed_questions(&self) -> &[hull_core::DecisionSnapshot] {
+        match &self.needs_you {
+            ProjectHomeSection::Ready(questions) => {
+                &questions[..questions.len().min(PROJECT_HOME_QUESTION_LIMIT)]
+            }
+            ProjectHomeSection::Loading | ProjectHomeSection::Failed(_) => &[],
+        }
+    }
+
+    /// J/K stops in page order: questions, the Inbox link, then missions.
     pub(crate) fn selectable_rows(&self) -> Vec<ProjectHomeRow> {
-        let mut rows: Vec<_> = match &self.mission_tree {
-            ProjectHomeSection::Ready(tree) if !self.shows_unavailable_folder_recovery() => tree
-                .missions
-                .iter()
-                .map(|m| ProjectHomeRow::Mission(m.id))
-                .collect(),
-            _ => Vec::new(),
-        };
+        let mut rows: Vec<_> = self
+            .listed_questions()
+            .iter()
+            .map(|question| ProjectHomeRow::Question(question.request.id))
+            .collect();
         if self
             .exact_visible_needs_you_count()
-            .is_some_and(|count| count > 0)
+            .is_some_and(|count| count > PROJECT_HOME_QUESTION_LIMIT)
         {
             rows.push(ProjectHomeRow::Inbox);
+        }
+        if let ProjectHomeSection::Ready(tree) = &self.mission_tree
+            && !self.shows_unavailable_folder_recovery()
+        {
+            rows.extend(tree.missions.iter().map(|m| ProjectHomeRow::Mission(m.id)));
         }
         rows
     }
@@ -507,14 +524,17 @@ impl ProjectHomeModel {
         };
     }
 
-    fn apply_needs_you(&mut self, needs_you: Result<usize, ProjectLoadError>) {
+    fn apply_needs_you(
+        &mut self,
+        needs_you: Result<Vec<hull_core::DecisionSnapshot>, ProjectLoadError>,
+    ) {
         self.needs_you = match needs_you {
-            Ok(count) => ProjectHomeSection::Ready(count),
+            Ok(questions) => ProjectHomeSection::Ready(questions),
             Err(error) => ProjectHomeSection::Failed(error),
         };
-        if !self
-            .exact_visible_needs_you_count()
-            .is_some_and(|count| count > 0)
+        if self
+            .selected_row
+            .is_some_and(|row| !self.selectable_rows().contains(&row))
         {
             self.selected_row = None;
         }

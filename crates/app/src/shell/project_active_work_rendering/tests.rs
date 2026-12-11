@@ -64,7 +64,7 @@ fn project_recovery_pauses_only_known_pending_work_without_running_seats() {
     );
     assert_eq!(
         active_work_status_label(&pending, None, false, None),
-        "Waiting to start"
+        "Queued"
     );
     assert_eq!(
         running_seats_label(&recorded_only, |seat_id| {

@@ -2,7 +2,7 @@ use hull_core::ContentHash;
 use ring::signature::{ED25519, UnparsedPublicKey};
 use serde::Deserialize;
 
-use super::{ARCHIVE_BYTE_LIMIT, UpdateError, UpdatePlatform, Version};
+use super::{ARCHIVE_BYTE_LIMIT, UpdateError, UpdatePlatform, parse_version};
 
 pub(super) const MANIFEST_LIMIT: usize = 4096;
 pub(super) const SIGNATURE_BYTES: usize = 64;
@@ -33,7 +33,7 @@ impl ReleaseManifest {
             })?;
         let manifest: Self = serde_json::from_slice(manifest)
             .map_err(|_| UpdateError::Response("invalid Windows release manifest"))?;
-        if Version::parse(expected_tag).is_none()
+        if parse_version(expected_tag).is_none()
             || manifest.schema != 1
             || manifest.product != "hull"
             || manifest.platform != "windows-x64"

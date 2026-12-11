@@ -6,6 +6,7 @@ use crate::{
         discover_project_definition, store_import_input,
     },
 };
+use hull_core::{ProjectCreationOutcome, ProjectId};
 use hull_store::ProjectDefinitionImportOutcome;
 use std::path::PathBuf;
 
@@ -70,4 +71,52 @@ impl Runtime {
             created: matches!(outcome, ProjectDefinitionImportOutcome::Created),
         }))
     }
+
+    /// Adds a folder as a project: a portable or team definition is imported, otherwise the
+    /// folder becomes a new project named after it. Asking again for the same folder returns the
+    /// existing project. Open folder and the `add_project` tool share this path.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the folder is not a directory, its definition is invalid or
+    /// conflicts with an existing project, or the project cannot be saved.
+    pub async fn add_folder_as_project(
+        &self,
+        root: PathBuf,
+    ) -> Result<ProjectFolderAdded, ProjectFolderImportError> {
+        if let Some(import) = self.import_project_folder(root.clone()).await? {
+            return Ok(ProjectFolderAdded::Imported(import));
+        }
+        let name = root
+            .file_name()
+            .and_then(|name| name.to_str())
+            .filter(|name| !name.trim().is_empty())
+            .unwrap_or("Project")
+            .to_owned();
+        Ok(
+            match self
+                .create_project(ProjectId::new(), name.clone(), root)
+                .await?
+            {
+                ProjectCreationOutcome::Created(project) => {
+                    ProjectFolderAdded::Created { project, name }
+                }
+                ProjectCreationOutcome::AlreadyExists(project) => {
+                    ProjectFolderAdded::AlreadyExists(project)
+                }
+            },
+        )
+    }
+}
+
+/// What [`Runtime::add_folder_as_project`] did with the folder.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ProjectFolderAdded {
+    /// The folder carried a project definition, now current in the store.
+    Imported(ProjectFolderImport),
+    Created {
+        project: ProjectId,
+        name: String,
+    },
+    AlreadyExists(ProjectId),
 }

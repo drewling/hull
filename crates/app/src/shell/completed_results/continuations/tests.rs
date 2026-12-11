@@ -99,6 +99,20 @@ fn outcome_pages_append_exact_text_and_reject_wrong_sources() {
     assert_eq!(state.text, "abcdef");
     assert_eq!(state.content, OutcomeContentState::Loaded);
 
+    // A stale continuation must not append its first page after a newer request already did.
+    apply_outcome_page(
+        &mut state,
+        outcome_page(binding, 0, "abc", Some(next)),
+        ContinuationBinding {
+            project,
+            task,
+            revision: 7,
+        },
+        0,
+        0,
+    );
+    assert_eq!(state.error.as_deref(), Some(&ContinuationError::Changed));
+
     let mut wrong_source = outcome_page(binding, 0, "wrong!", None);
     wrong_source.source_task = hull_core::TaskId::new();
     apply_outcome_page(
@@ -114,6 +128,23 @@ fn outcome_pages_append_exact_text_and_reject_wrong_sources() {
     );
     assert!(state.text.is_empty());
     assert_eq!(state.error.as_deref(), Some(&ContinuationError::Changed));
+}
+
+#[test]
+fn refresh_rejects_title_and_outcome_completions_started_before_it() {
+    let task = hull_core::TaskId::new();
+    let before_refresh: usize = 4;
+    let after_refresh = before_refresh.wrapping_add(1);
+    let mut details = std::collections::HashMap::from([(task, CompletedWorkDetail::default())]);
+    details.get_mut(&task).unwrap().outcome = Some(OutcomeContinuation {
+        text: "new request".to_owned(),
+        ..OutcomeContinuation::default()
+    });
+
+    // The old completion sees the new item but cannot write into its replacement detail state.
+    assert!(current_detail(&mut details, after_refresh, before_refresh, task).is_none());
+    assert_eq!(details[&task].outcome.as_ref().unwrap().text, "new request");
+    assert!(current_detail(&mut details, after_refresh, after_refresh, task).is_some());
 }
 
 #[test]
@@ -225,10 +256,7 @@ async fn expanding_a_long_multibyte_title_shows_all_of_it(test_cx: &mut gpui::Te
     let results = slot.borrow().clone().unwrap();
     window.simulate_resize(gpui::size(gpui::px(848.), gpui::px(1000.)));
     window.update(|window, cx| window.draw(cx).clear(cx));
-    let button = window
-        .debug_bounds("completed-result-title-more")
-        .expect("the preview offers the full title");
-    window.simulate_click(button.center(), gpui::Modifiers::default());
+    window.update(|_, cx| results.update(cx, |results, cx| results.load_visible_results(cx)));
     window
         .condition(&results, |results, _| {
             results

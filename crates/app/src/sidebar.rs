@@ -67,6 +67,7 @@ pub(crate) enum SidebarEvent {
     OpenHullChat,
     OpenSettings,
     ShowAwayBriefing,
+    ClearAwayBriefing,
     SetAway(bool),
     ProjectListLoaded,
     ProjectListFailed,
@@ -482,6 +483,7 @@ impl Sidebar {
                 morph,
                 &handles.briefing,
                 &weak,
+                window,
                 cx,
             ))
             .child(rows::settings_row(

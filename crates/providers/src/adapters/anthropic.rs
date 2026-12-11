@@ -269,8 +269,7 @@ impl Provider for AnthropicAdapter {
                     "name": "web_search",
                     "max_uses": 1,
                     "allowed_callers": ["direct"]
-                }],
-                "tool_choice": {"type": "tool", "name": "web_search"}
+                }]
             });
             let (response, _) = self
                 .authorized_post("messages", credential_ref, body, &cancellation)

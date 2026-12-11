@@ -60,10 +60,9 @@ mod widgets;
 use crate::sidebar::Sidebar;
 use helpers::{
     DetailLayout, ShellLayout, WideFocusTarget, consume_palette_enter_key_up, focus_narrow_detail,
-    focus_roster_seat, move_narrow_focus_for_tab, project_creation_from_root,
-    roster_handles_vertical_navigation, selected_seat_position, set_keyboard_navigation_active,
-    sidebar_is_visible, step_roster_index, step_wide_focus_target, toggle_sidebar_state,
-    watch_contrast_preference,
+    focus_roster_seat, move_narrow_focus_for_tab, roster_handles_vertical_navigation,
+    selected_seat_position, set_keyboard_navigation_active, sidebar_is_visible, step_roster_index,
+    step_wide_focus_target, toggle_sidebar_state, watch_contrast_preference,
 };
 pub(crate) use widgets::{OpenFolder, empty_state, open_folder_bindings, overlay_bindings};
 mod completed_results;

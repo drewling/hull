@@ -264,7 +264,16 @@ impl AboutWindow {
                     .child(reason.to_owned())
             }))
             .children(found.filter(|_| phase != Phase::Failed).map(|found| {
-                let lines = plain_notes(&found.notes);
+                // One block per version, newest first; a single version shows just its bullets.
+                let multiple = found.notes.len() > 1;
+                let sections: Vec<_> = found
+                    .notes
+                    .iter()
+                    .map(|entry| {
+                        let heading = multiple.then(|| entry.version.trim_start_matches('v').to_owned());
+                        (heading, plain_notes(&entry.notes))
+                    })
+                    .collect();
                 let notes = div()
                     .w_full()
                     .max_h(px(NOTES_MAX_HEIGHT))
@@ -275,12 +284,22 @@ impl AboutWindow {
                     .text_size(px(META_SIZE))
                     .line_height(px(NOTES_LINE_HEIGHT))
                     .text_color(theme.text_muted)
-                    .children(lines.into_iter().map(|line| {
-                        div()
-                            .flex()
-                            .gap(px(spacing::SM))
-                            .child("•")
-                            .child(div().child(line))
+                    .children(sections.into_iter().flat_map(|(heading, lines)| {
+                        heading
+                            .map(|heading| {
+                                div()
+                                    .mt(px(spacing::XS))
+                                    .text_color(theme.text)
+                                    .child(without_control_and_bidi(&heading))
+                            })
+                            .into_iter()
+                            .chain(lines.into_iter().map(|line| {
+                                div()
+                                    .flex()
+                                    .gap(px(spacing::SM))
+                                    .child("•")
+                                    .child(div().child(line))
+                            }))
                     }));
                 div()
                     .w_full()
