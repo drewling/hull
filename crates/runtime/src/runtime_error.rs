@@ -221,6 +221,8 @@ pub enum RuntimeError {
     ProviderOutputLimitExceeded,
     #[error("Wait for the run to finish, then clear")]
     ContextClearWhileRunActive,
+    #[error("Wait for the run to finish, then rewind")]
+    RewindWhileRunActive,
     #[error("project instructions could not be read from the registered project root")]
     ContextSourceUnavailable,
     #[error("project instructions could not be read from the registered project root")]

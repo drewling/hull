@@ -73,7 +73,7 @@ pub(crate) fn capture_transcripts(
 ) -> Result<Vec<RawTranscript>, StoreError> {
     let mut statement = connection.prepare(
         "SELECT sequence,message_json,created_at FROM transcripts
-          WHERE run_id=?1 AND id>=?2 ORDER BY sequence",
+          WHERE run_id=?1 AND NOT rewound AND id>=?2 ORDER BY sequence",
     )?;
     let rows = statement.query_map(params![run, from_id], |row| {
         Ok((row.get(0)?, row.get(1)?, row.get(2)?))
@@ -111,7 +111,7 @@ pub(crate) fn insert_transcript(
 ) -> Result<(), StoreError> {
     let run = context.run;
     let sequence: Option<i64> = transaction.query_row(
-        "SELECT MAX(sequence) FROM transcripts WHERE run_id=?1",
+        "SELECT MAX(sequence) FROM transcripts WHERE run_id=?1 AND NOT rewound",
         [run.to_string()],
         |row| row.get(0),
     )?;

@@ -35,7 +35,7 @@ impl Store {
                    FROM runs r JOIN seats s ON s.id=r.seat_id
                    LEFT JOIN tasks wi
                      ON wi.id=r.task_id AND wi.project_id=r.project_id
-                  WHERE r.project_id IS ?1 AND r.seat_id=?2
+                  WHERE r.project_id IS ?1 AND r.seat_id=?2 AND NOT r.rewound
                     -- Positive markers are transcript cutoffs. Negative markers are run
                     -- boundaries, so a clear also excludes completed runs with no transcript.
                     AND NOT EXISTS(SELECT 1 FROM transcripts t

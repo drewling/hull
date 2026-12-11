@@ -42,10 +42,11 @@ impl Store {
             let mut statement = connection.prepare(
                 "WITH sources(at,transcript,source_row,run) AS (
                     SELECT t.created_at,1,t.id,r.id FROM transcripts t JOIN runs r ON r.id=t.run_id
-                     WHERE (?1 IS NULL OR r.project_id=?1) AND (?2 IS NULL OR r.seat_id=?2)
+                     WHERE NOT r.rewound AND NOT t.rewound
+                       AND (?1 IS NULL OR r.project_id=?1) AND (?2 IS NULL OR r.seat_id=?2)
                     UNION ALL
                     SELECT r.started_at,0,r.rowid,r.id FROM runs r JOIN tasks w ON w.id=r.task_id
-                     WHERE w.input_json IS NOT NULL
+                     WHERE w.input_json IS NOT NULL AND NOT r.rewound
                        AND (?1 IS NULL OR r.project_id=?1) AND (?2 IS NULL OR r.seat_id=?2)
                        AND NOT EXISTS (SELECT 1 FROM runs prior WHERE prior.task_id=r.task_id
                            AND prior.seat_id=r.seat_id AND prior.rowid<r.rowid)

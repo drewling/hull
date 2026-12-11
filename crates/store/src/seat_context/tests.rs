@@ -493,3 +493,94 @@ fn project_history_resumes_without_the_covered_task_input() {
     assert_eq!(history[1].0.as_ref().unwrap().len(), 1);
     assert_eq!(history[1].1[0].message, summary);
 }
+
+#[test]
+fn rewinding_ends_the_chat_at_a_message_and_a_later_summary_stays_contiguous() {
+    let directory = TempDir::new().unwrap();
+    let store = Store::open(directory.path().join("store.sqlite3")).unwrap();
+    let (first, reply, wrong, wrong_reply) = (
+        text(Role::User, "first"),
+        text(Role::Assistant, "reply"),
+        text(Role::User, "wrong"),
+        text(Role::Assistant, "wrong reply"),
+    );
+    host_run(&store, &[&first, &reply, &wrong, &wrong_reply]);
+    let later = text(Role::User, "later");
+    host_run(&store, &[&later]);
+    let ids = |store: &Store| -> Vec<MessageId> {
+        history_messages(store.host_chat_history().unwrap())
+            .iter()
+            .map(Message::id)
+            .collect()
+    };
+
+    assert_eq!(
+        store
+            .rewind_chat(None, SeatId::HULL_LEAD, wrong.id())
+            .unwrap(),
+        Some(wrong.clone())
+    );
+    assert_eq!(ids(&store), [first.id(), reply.id()]);
+    assert_eq!(
+        store
+            .seat_transcript_run_sources(None, SeatId::HULL_LEAD)
+            .unwrap()
+            .len(),
+        1,
+        "the later run is out of the chat"
+    );
+
+    // A manual compaction summary lands on the run holding the kept rows, with no sequence gap.
+    let summary = text(Role::Assistant, "summary").with_covered_up_to(reply.id());
+    let run = store
+        .seat_transcript_run_sources(None, SeatId::HULL_LEAD)
+        .unwrap()[0]
+        .run;
+    store
+        .append_transcript(run, AttemptId::FIRST, &summary)
+        .unwrap();
+    let sequences: Vec<u64> = store
+        .context_transcripts(SeatId::HULL_LEAD, run)
+        .unwrap()
+        .iter()
+        .map(|record| record.sequence)
+        .collect();
+    assert_eq!(sequences, [0, 1, 2]);
+
+    assert!(matches!(
+        store.rewind_chat(None, SeatId::HULL_LEAD, wrong.id()),
+        Err(StoreError::Run(crate::RunErrorKind::NotFound))
+    ));
+}
+
+#[test]
+fn rewinding_a_task_input_message_removes_it_from_the_next_run() {
+    let fixture = source_fixture(true);
+    let SourceFixture {
+        store,
+        project,
+        seat,
+        run,
+        ..
+    } = &fixture;
+    let source = store
+        .seat_transcript_run_sources(Some(*project), *seat)
+        .unwrap()
+        .remove(0);
+    let input = source.input.unwrap().remove(0);
+
+    let returned = store
+        .rewind_chat(Some(*project), *seat, input.id())
+        .unwrap();
+
+    assert_eq!(returned, Some(input));
+    assert!(
+        store
+            .seat_transcript_run_sources(Some(*project), *seat)
+            .unwrap()
+            .is_empty()
+    );
+    let task = source.task.unwrap();
+    assert_eq!(store.task_input(*project, task).unwrap(), Some(Vec::new()));
+    assert!(store.run_record(Some(*project), *run).unwrap().is_some());
+}
