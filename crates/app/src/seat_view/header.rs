@@ -16,7 +16,7 @@ const HEADER_HEIGHT: f32 = 49.0;
 const WORK_PLAN_VERTICAL_GAP: f32 = 25.0;
 
 /// A header action: a round glass button as large as the composer's round controls.
-fn header_glass_button(id: &'static str) -> gpui_component::button::Button {
+pub(super) fn header_glass_button(id: &'static str) -> gpui_component::button::Button {
     crate::components::action_button(
         id,
         crate::components::ActionVariant::Selector,
@@ -206,7 +206,6 @@ impl SeatView {
                     .gap(px(spacing::XS))
                     .children(back)
                     .child(title)
-                    .child(team_toggle)
                     .when_some(usage, |header, usage| {
                         header.child(
                             div()
@@ -216,6 +215,8 @@ impl SeatView {
                                 .child(usage),
                         )
                     })
+                    // One right-aligned group after the usage text.
+                    .child(team_toggle)
                     .child(overflow)
                     // Last, so the plan popover's right edge sits at the header padding like FigCraft.
                     .when_some(plan_trigger, gpui::ParentElement::child),

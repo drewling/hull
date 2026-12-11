@@ -120,7 +120,7 @@ pub(super) fn render_titlebar(
         .when_some(
             shell
                 .active_seat_view(cx)
-                .filter(|view| !view.read(cx).file_preview.read(cx).file_browser_visible())
+                .filter(|view| !view.read(cx).file_preview.read(cx).is_open())
                 .map(gpui::Entity::entity_id),
             |row, seat| row.child(project_files_button(shell, seat, window, cx)),
         );

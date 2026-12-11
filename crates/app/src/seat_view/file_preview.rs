@@ -649,17 +649,14 @@ impl FilePreview {
                                 }
                             });
                             header.child(
-                                crate::components::action_button(
-                                    "toggle-project-file-tree",
-                                    crate::components::ActionVariant::Icon,
-                                    crate::components::ActionSize::Small,
-                                )
-                                .accessibility_label(label)
-                                .child(Icon::new(IconName::PanelLeft).size(px(INLINE_ICON_SIZE)))
-                                .flex_shrink_0()
-                                .selected(tree_visible)
-                                .tooltip(label)
-                                .on_click(toggle),
+                                super::header::header_glass_button("toggle-project-file-tree")
+                                    .accessibility_label(label)
+                                    .child(
+                                        Icon::new(IconName::PanelLeft).size(px(INLINE_ICON_SIZE)),
+                                    )
+                                    .selected(tree_visible)
+                                    .tooltip(label)
+                                    .on_click(toggle),
                             )
                         },
                     )
@@ -705,17 +702,11 @@ impl FilePreview {
                         },
                     )
                     .child(
-                        crate::components::action_button(
-                            "close-file-viewer",
-                            crate::components::ActionVariant::Icon,
-                            crate::components::ActionSize::Small,
-                        )
-                        .accessibility_label("Close file")
-                        .child(Icon::new(IconName::Close).size(px(INLINE_ICON_SIZE)))
-                        .flex_shrink_0()
-                        .tooltip("Close file")
-                        .on_click(cx.listener(
-                            move |this, _, window, cx| {
+                        super::header::header_glass_button("close-file-viewer")
+                            .accessibility_label("Close file")
+                            .child(Icon::new(IconName::Close).size(px(INLINE_ICON_SIZE)))
+                            .tooltip("Close file")
+                            .on_click(cx.listener(move |this, _, window, cx| {
                                 if this.active
                                     && this.file_viewer.as_ref().is_some_and(|viewer| {
                                         viewer.path == close_path
@@ -725,8 +716,7 @@ impl FilePreview {
                                 {
                                     this.close_file_viewer(window, cx);
                                 }
-                            },
-                        )),
+                            })),
                     ),
             )
             .child(

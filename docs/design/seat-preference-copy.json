@@ -1,0 +1,16 @@
+[
+  {
+    "command": "text.set",
+    "params": {
+      "id": 9972914112338,
+      "characters": "Used when Hull picks an effort for a new seat. Your own choice always wins."
+    }
+  },
+  {
+    "command": "text.set",
+    "params": {
+      "id": 9972914112348,
+      "characters": "Used when Hull picks an effort for a new seat. Your own choice always wins."
+    }
+  }
+]

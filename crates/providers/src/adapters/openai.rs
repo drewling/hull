@@ -469,7 +469,8 @@ impl Provider for OpenAiAdapter {
             } else {
                 Vec::new()
             };
-            let state = OpenAiStreamState::new(response, cancellation, tool_names, rate_limits);
+            let state =
+                OpenAiStreamState::new(response, cancellation, tool_names, rate_limits, secret);
             let stream =
                 futures_util::stream::unfold(
                     state,
