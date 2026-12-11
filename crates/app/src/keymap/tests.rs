@@ -149,8 +149,14 @@ fn parsed_aliases_are_conflicts_when_recording_and_listing_bindings() {
 
 #[test]
 fn four_modifiers_show_as_the_hyper_symbol_and_other_chords_are_unchanged() {
-    assert_eq!(format_chord("secondary-ctrl-alt-shift-h").as_deref(), Some("✦H"));
-    assert_eq!(format_chord("shift-ctrl-alt-secondary-k").as_deref(), Some("✦K"));
+    assert_eq!(
+        format_chord("secondary-ctrl-alt-shift-h").as_deref(),
+        Some("✦H")
+    );
+    assert_eq!(
+        format_chord("shift-ctrl-alt-secondary-k").as_deref(),
+        Some("✦K")
+    );
     assert_eq!(format_chord("secondary-shift-k").as_deref(), Some("⇧⌘K"));
     assert_eq!(format_chord("ctrl-alt-shift-h").as_deref(), Some("⌃⌥⇧H"));
 }
