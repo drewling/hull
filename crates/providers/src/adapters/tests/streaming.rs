@@ -163,3 +163,60 @@ fn claude_5_requests_a_thinking_summary_and_older_models_are_left_alone() {
         assert!(body(older).get("thinking").is_none(), "{older}");
     }
 }
+
+#[tokio::test]
+async fn stream_error_events_keep_the_provider_message_and_category() {
+    for (wire_type, message, kind, shown) in [
+        (
+            "overloaded_error",
+            "Overloaded",
+            crate::FailureKind::Transient,
+            Some("Overloaded"),
+        ),
+        (
+            "rate_limit_error",
+            "Slow down",
+            crate::FailureKind::RateLimited,
+            Some("Slow down"),
+        ),
+        (
+            "invalid_request_error",
+            "max_tokens: must be less than 64000",
+            crate::FailureKind::InvalidRequest,
+            Some("max_tokens: must be less than 64000"),
+        ),
+        (
+            "invalid_request_error",
+            "bad credential test-key",
+            crate::FailureKind::InvalidRequest,
+            None,
+        ),
+    ] {
+        let body = event(&json!({"type":"error","error":{"type":wire_type,"message":message}}));
+        let (endpoint, _captured, server) = fixture("200 OK", body, None);
+        let adapter = AnthropicAdapter::new(
+            ProviderId::from("anthropic"),
+            endpoint.clone(),
+            Arc::new(FixtureCredentials),
+        );
+        let events = adapter
+            .stream(
+                request(endpoint, vec![text_message(Role::User, "hi")], vec![]),
+                CancellationToken::new(),
+            )
+            .await
+            .expect("HTTP response accepted")
+            .collect::<Vec<_>>()
+            .await;
+        server.join().expect("fixture server joined");
+        let Some(Err(error)) = events.into_iter().last() else {
+            panic!("expected a stream error");
+        };
+        assert_eq!(error.failure_kind(), kind);
+        let rendered = error.to_string();
+        match shown {
+            Some(message) => assert!(rendered.contains(message), "{rendered}"),
+            None => assert!(!rendered.contains("test-key"), "{rendered}"),
+        }
+    }
+}

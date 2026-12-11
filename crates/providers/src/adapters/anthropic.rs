@@ -163,7 +163,7 @@ impl AnthropicAdapter {
         credential_ref: &CredentialRef,
         mut body: Value,
         cancellation: &CancellationToken,
-    ) -> Result<(Response, bool), ProviderError> {
+    ) -> Result<(Response, bool, String), ProviderError> {
         let client = self.client.as_ref().map_err(ProviderError::clone)?;
         let (secret, oauth) = match &self.credentials {
             AnthropicCredentials::ApiKey(source) => (
@@ -199,7 +199,7 @@ impl AnthropicAdapter {
         let response = super::shared::send_cancellable(request.json(&body), cancellation).await?;
         let response =
             super::shared::checked_response(response, cancellation, Some(secret.expose())).await?;
-        Ok((response, oauth))
+        Ok((response, oauth, secret.expose().to_owned()))
     }
 
     fn endpoint_url(base_url: &str, path: &str, oauth: bool) -> String {
@@ -271,7 +271,7 @@ impl Provider for AnthropicAdapter {
                     "allowed_callers": ["direct"]
                 }]
             });
-            let (response, _) = self
+            let (response, _, _) = self
                 .authorized_post("messages", credential_ref, body, &cancellation)
                 .await?;
             let value = super::shared::response_json_bounded(response, &cancellation).await?;
@@ -325,7 +325,7 @@ impl Provider for AnthropicAdapter {
                 body.remove("max_tokens");
                 body.remove("stream");
             }
-            let (response, _) = self
+            let (response, _, _) = self
                 .authorized_post("messages/count_tokens", credential_ref, body, &cancellation)
                 .await?;
             let value = super::shared::response_json_bounded(response, &cancellation).await?;
@@ -359,7 +359,7 @@ impl Provider for AnthropicAdapter {
                 .ok_or(ProviderError::Authentication)?;
             let max_output_tokens = effective_max_output_tokens(&request);
             let body = request_body(&request)?;
-            let (response, oauth) = self
+            let (response, oauth, secret) = self
                 .authorized_post("messages", credential_ref, body, &cancellation)
                 .await?;
             let http_status = response.status().as_u16();
@@ -375,6 +375,7 @@ impl Provider for AnthropicAdapter {
                 http_status,
                 rate_limits,
                 max_output_tokens,
+                secret,
             );
             let stream =
                 futures_util::stream::unfold(
