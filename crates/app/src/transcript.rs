@@ -249,13 +249,13 @@ impl LoadedTranscriptRun {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct TranscriptRow {
     run: RunId,
     kind: TranscriptRowKind,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 enum TranscriptRowKind {
     Prompt {
         task: TaskId,

@@ -722,6 +722,13 @@ impl Render for TranscriptView {
         let weak = cx.entity().downgrade();
         let navigator = self.turn_navigator(window, cx);
         let follow_latest = self.follow_latest_overlay(cx);
+        // Over visible messages the status row floats, so it never moves the reading position.
+        let toolbar = self.render_toolbar(cx);
+        let (toolbar, floating_toolbar) = if self.rows.is_empty() {
+            (Some(toolbar), None)
+        } else {
+            (None, Some(toolbar.absolute().top_0().left_0().bg(theme.bg)))
+        };
         div()
             .id("transcript-view")
             .debug_selector(|| "transcript-view".to_owned())
@@ -732,7 +739,7 @@ impl Render for TranscriptView {
             .flex_col()
             .bg(theme.bg)
             .child(self.render_find(cx))
-            .child(self.render_toolbar(cx))
+            .children(toolbar)
             .child(
                 div()
                     .relative()
@@ -753,7 +760,8 @@ impl Render for TranscriptView {
                             .tab_stop(false),
                     )
                     .children(navigator)
-                    .children(follow_latest),
+                    .children(follow_latest)
+                    .children(floating_toolbar),
             )
     }
 }

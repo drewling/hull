@@ -1,7 +1,7 @@
 mod fragments;
 
 use super::*;
-use std::collections::HashSet;
+use std::{collections::HashSet, ops::Range};
 
 /// Rows the view may hold before it drops runs, then pages, away from the reading position.
 pub(super) const MAX_LOADED_ROWS: usize = 200;
@@ -363,6 +363,45 @@ impl TranscriptView {
         cx.notify();
     }
 
+    /// Swaps the rows in `range` for `replacement`, telling the list only about rows that really
+    /// change. Unchanged rows keep their measured height, a changed row keeps its place and the
+    /// row being read keeps its screen position; only a row that comes or goes resets it.
+    pub(super) fn replace_rows(&mut self, range: Range<usize>, replacement: Vec<TranscriptRow>) {
+        let old = &self.rows[range.clone()];
+        let prefix = old
+            .iter()
+            .zip(&replacement)
+            .take_while(|(a, b)| a == b)
+            .count();
+        let suffix = old[prefix..]
+            .iter()
+            .rev()
+            .zip(replacement[prefix..].iter().rev())
+            .take_while(|(a, b)| a == b)
+            .count();
+        let (old_len, new_len) = (
+            old.len() - prefix - suffix,
+            replacement.len() - prefix - suffix,
+        );
+        let start = range.start + prefix;
+        // Rows that keep their key but change are measured again where they are.
+        let paired = old[prefix..prefix + old_len]
+            .iter()
+            .zip(&replacement[prefix..prefix + new_len])
+            .take_while(|(a, b)| a.key() == b.key())
+            .count();
+        self.edit_rows(|rows| {
+            rows.splice(range, replacement);
+        });
+        if paired > 0 {
+            self.list.remeasure_items(start..start + paired);
+        }
+        if old_len > paired || new_len > paired {
+            self.list
+                .splice(start + paired..start + old_len, new_len - paired);
+        }
+    }
+
     pub(super) fn reorder_run_rows(&mut self) {
         let order: HashMap<_, _> = self
             .loaded_runs
@@ -371,13 +410,10 @@ impl TranscriptView {
             .enumerate()
             .map(|(position, loaded)| (loaded.metadata.run, position))
             .collect();
-        let old_count = self.rows.len();
-        let new_count = self.edit_rows(|rows| {
-            rows.retain(|row| order.contains_key(&row.run));
-            rows.sort_by_key(|row| order.get(&row.run).copied());
-            rows.len()
-        });
-        self.list.splice(0..old_count, new_count);
+        let mut ordered = self.rows.to_vec();
+        ordered.retain(|row| order.contains_key(&row.run));
+        ordered.sort_by_key(|row| order.get(&row.run).copied());
+        self.replace_rows(0..self.rows.len(), ordered);
     }
 
     fn row_run_order(&self) -> Vec<RunId> {
@@ -468,12 +504,7 @@ impl TranscriptView {
             .cloned()
             .collect::<Vec<_>>();
         replacement.extend(old_blocks);
-        let new_count = replacement.len();
-        self.edit_rows(|rows| {
-            rows.retain(|row| row.run != run);
-            rows.splice(start..start, replacement);
-        });
-        self.list.splice(start..start + old_count, new_count);
+        self.replace_rows(start..start + old_count, replacement);
         self.rebuild_find(cx);
         cx.notify();
     }
@@ -929,7 +960,6 @@ impl TranscriptView {
                     && !loaded.metadata.user_messages.iter().any(|prompt| prompt.id() == block.message.id())
             })
             .collect();
-        let count = blocks.len();
         self.prepare_code_scroll_controls(run, &blocks, cx);
         let rows = blocks
             .into_iter()
@@ -957,20 +987,7 @@ impl TranscriptView {
         } else {
             self.row_end_for_run(run)..self.row_end_for_run(run)
         };
-        // Keep unchanged leading rows so their measured height and scroll position stay put.
-        let kept = self.rows[range.clone()]
-            .iter()
-            .zip(&rows)
-            .take_while(|(old, new)| match (&old.kind, &new.kind) {
-                (TranscriptRowKind::Block(old), TranscriptRowKind::Block(new)) => old == new,
-                _ => false,
-            })
-            .count();
-        let range = range.start + kept..range.end;
-        self.edit_rows(|old| {
-            old.splice(range.clone(), rows.into_iter().skip(kept));
-        });
-        self.list.splice(range, count - kept);
+        self.replace_rows(range, rows);
         self.drop_armed_provisional();
         if let Some(loaded) = self
             .loaded_runs
