@@ -1,9 +1,10 @@
 //! Runtime admission, cancellation, and shutdown lifecycle.
 
 use super::{
-    ProvisionalOutput, RunId, RunState, Runtime, RuntimeError, ToolActivitySubscription,
-    close_mcp_sessions,
+    ProjectId, ProvisionalOutput, RunId, RunState, Runtime, RuntimeError, SeatId,
+    ToolActivitySubscription, close_mcp_sessions,
 };
+
 use std::sync::PoisonError;
 use tokio_util::task::task_tracker::TaskTrackerToken;
 
@@ -25,6 +26,23 @@ impl Runtime {
             .active
             .lock()
             .map_or(true, |active| !active.is_empty())
+    }
+
+    /// The distinct seats with a run executing now, each with its project (`None` for Hull chat).
+    #[must_use]
+    pub fn working_seats(&self) -> Vec<(Option<ProjectId>, SeatId)> {
+        let active = self
+            .inner
+            .active
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let mut seats: Vec<_> = active
+            .values()
+            .map(|run| (run.project, run.owner))
+            .collect();
+        seats.sort_unstable();
+        seats.dedup();
+        seats
     }
 
     /// Returns the in-progress response for an active run, if one has started.
