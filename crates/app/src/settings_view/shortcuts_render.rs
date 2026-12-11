@@ -605,10 +605,13 @@ fn quick_entry_switch(
     let weak = weak.clone();
     crate::components::toggle("shortcut-quick-entry-switch", on, false, cx)
         .accessibility_label("Open Quick Entry from any app")
-        .tooltip(if on {
-            "Turn off the global shortcut"
-        } else {
-            "Turn on the global shortcut"
+        .tooltip(move |window, cx| {
+            let text = if on {
+                "Turn off the global shortcut"
+            } else {
+                "Turn on the global shortcut"
+            };
+            gpui_component::tooltip::Tooltip::new(text).build(window, cx)
         })
         .on_change(move |checked, _, _, cx| {
             // The view or window may already be closed.

@@ -74,7 +74,7 @@ void hull_quick_entry_return(void) {
 static EventHotKeyRef hull_hot_key;
 static EventHandlerRef hull_hot_key_handler;
 
-static OSStatus hull_hot_key_pressed(EventHandlerCallRef next, EventRef event, void *data) {
+static OSStatus hull_hot_key_pressed(EventHandlerCallRef __unused next, EventRef __unused event, void *__unused data) {
     HullQuickEntryService *service = hull_quick_entry_service;
     NSRunningApplication *front = NSWorkspace.sharedWorkspace.frontmostApplication;
     service.source = [front isEqual:NSRunningApplication.currentApplication] ? nil : front;
