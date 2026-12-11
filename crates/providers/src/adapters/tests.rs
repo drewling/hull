@@ -254,7 +254,7 @@ fn tool_result_screenshots_reach_the_model() {
         ],
         Vec::new(),
     )
-    .with_images(vec![(artifact, bytes)]);
+    .with_images(vec![(artifact, bytes.into())]);
 
     let anthropic = super::anthropic::request_body(&input).unwrap();
     let output = &anthropic["messages"][1]["content"][0]["content"];

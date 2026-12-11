@@ -124,7 +124,7 @@ impl SettingsView {
         if let Some(request) = self.filter_focus_request.take() {
             request.cancel();
         }
-        self.recording = None;
+        self.stop_recording(cx);
         self.provider_profiles.clear_add_retry(cx);
         #[cfg(feature = "voice")]
         if let Some(card) = &self.voice_install {

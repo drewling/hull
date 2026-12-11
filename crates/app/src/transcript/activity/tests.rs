@@ -163,7 +163,8 @@ fn live_activity_is_inline_and_preserves_tail_follow(cx: &mut gpui::TestAppConte
             .await
             .unwrap()
             .seats
-            .remove(0)
+            .pop()
+            .unwrap()
     });
     let target = SeatViewTarget {
         project: Some(project),
@@ -461,7 +462,8 @@ fn switching_transcript_drops_the_previous_activity_subscription(cx: &mut gpui::
             .await
             .unwrap()
             .seats
-            .remove(0)
+            .pop()
+            .unwrap()
     });
     let target = SeatViewTarget {
         project: Some(project),

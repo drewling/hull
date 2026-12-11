@@ -26,6 +26,7 @@ use crate::{
     theme::{ActiveHullTheme as _, COMPOSER_RADIUS, LABEL_SIZE, META_SIZE, spacing},
 };
 
+mod hotkey;
 mod service;
 #[cfg(test)]
 mod tests;
@@ -57,6 +58,8 @@ struct QuickEntryState {
 }
 
 impl gpui::Global for QuickEntryState {}
+
+pub(crate) use hotkey::{HotkeyStatus, suspend as suspend_hotkey, sync as sync_hotkey};
 
 pub(crate) fn install(cx: &mut App) {
     cx.set_global(QuickEntryState::default());

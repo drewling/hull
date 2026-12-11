@@ -21,6 +21,31 @@ impl Runtime {
         }
     }
 
+    /// Connects the local servers left unstarted at open. Concurrent first callers queue on the
+    /// mutation gate, so one of them connects and the rest find the servers live.
+    pub(crate) async fn start_host_mcp(&self) -> Result<(), RuntimeError> {
+        let pending = || {
+            self.inner
+                .host_mcp
+                .read()
+                .is_ok_and(|context| context.start_pending)
+        };
+        if !pending() {
+            return Ok(());
+        }
+        let _permit = self
+            .inner
+            .host_mcp_mutation_gate
+            .acquire()
+            .await
+            .map_err(|_| RuntimeError::ShuttingDown)?;
+        if !pending() {
+            return Ok(());
+        }
+        self.ensure_host_mcp_refresh_available()?;
+        self.refresh_host_mcp().await
+    }
+
     /// Caller holds the host MCP mutation permit and an admitted public-operation token.
     pub(crate) async fn refresh_host_mcp(&self) -> Result<(), RuntimeError> {
         let result = self.refresh_host_mcp_inner().await;
@@ -104,6 +129,7 @@ impl Runtime {
                 .map_err(|_| RuntimeError::StoreWorkerFailed)?;
             context.tools = tools;
             context.sessions = sessions;
+            context.start_pending = false;
         }
         self.inner
             .mcp_failures

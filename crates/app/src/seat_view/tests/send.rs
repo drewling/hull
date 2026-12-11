@@ -141,7 +141,8 @@ fn send_test_fixture(
         .block_on(runtime.seat_view_snapshot(project, 10))
         .unwrap()
         .seats
-        .remove(0);
+        .pop()
+        .unwrap();
     let data = RuntimeProjectData::for_test(
         runtime.clone(),
         executor.handle().clone(),
@@ -610,7 +611,8 @@ impl HullChatResponseFixture {
             .block_on(self.runtime.seat_view_snapshot(project, 10))
             .unwrap()
             .seats
-            .remove(0);
+            .pop()
+            .unwrap();
         let data = RuntimeProjectData::for_test(
             self.runtime.clone(),
             self.executor.handle().clone(),
@@ -2100,7 +2102,8 @@ async fn stop_button_cancels_an_externally_started_run_in_an_open_seat(
         .block_on(runtime.seat_view_snapshot(project, 10))
         .unwrap()
         .seats
-        .remove(0);
+        .pop()
+        .unwrap();
     let target = SeatViewTarget {
         project: Some(project),
         seat: seat_id,

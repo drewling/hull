@@ -105,7 +105,7 @@ pub struct ProviderRequest {
     tools: Vec<ToolSchema>,
     max_output_tokens: Option<u32>,
     effort: Option<ProviderEffort>,
-    images: Vec<(hull_core::ArtifactRef, Vec<u8>)>,
+    images: Vec<(hull_core::ArtifactRef, Arc<[u8]>)>,
     cache_key: Option<String>,
 }
 
@@ -144,7 +144,7 @@ impl ProviderRequest {
     }
 
     #[must_use]
-    pub fn with_images(mut self, images: Vec<(hull_core::ArtifactRef, Vec<u8>)>) -> Self {
+    pub fn with_images(mut self, images: Vec<(hull_core::ArtifactRef, Arc<[u8]>)>) -> Self {
         self.images = images;
         self
     }
@@ -162,7 +162,7 @@ impl ProviderRequest {
             .images
             .iter()
             .find(|(candidate, _)| candidate == artifact)
-            .map(|(_, bytes)| bytes.as_slice())
+            .map(|(_, bytes)| &**bytes)
             .ok_or(ProviderError::InvalidRequest)?;
         Ok((media_type, bytes))
     }
@@ -174,7 +174,7 @@ impl ProviderRequest {
         self.images
             .iter()
             .find(|(candidate, _)| candidate == artifact)
-            .map(|(_, bytes)| bytes.as_slice())
+            .map(|(_, bytes)| &**bytes)
             .ok_or(ProviderError::InvalidRequest)
     }
 

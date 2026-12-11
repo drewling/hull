@@ -2,14 +2,11 @@ use super::{
     ProjectId, RUN_COLUMNS, RunId, RunRecord, SeatId, Store, StoreError, TranscriptRecord,
     parse_id, parse_run, raw_run, validate_project_seat,
 };
-use hull_core::{Message, MessageId, TaskId};
+use hull_core::{Message, MessageId};
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
-use std::collections::HashSet;
 
 #[cfg(test)]
 mod tests;
-
-const MAX_CHAT_HISTORY_PROJECTION_MESSAGES: i64 = 1_024;
 
 /// One chat task's saved input messages (absent once the context start moved past it) and the
 /// transcript messages that are still in context.
@@ -47,6 +44,7 @@ impl Store {
 
     /// Returns the seat's completed conversation history that is still in context.
     /// Display-only commit timestamps are omitted; transcript pages provide them for the UI.
+    /// Rows are decoded one at a time, so no raw copy of the chat is held beside the result.
     ///
     /// # Errors
     /// Returns a Store error for an invalid project/seat scope or malformed message/task-input data.
@@ -55,40 +53,7 @@ impl Store {
         project: ProjectId,
         seat: SeatId,
     ) -> Result<Vec<ChatHistory>, StoreError> {
-        let rows = self.with_connection(|connection| {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
-            validate_project_seat(&transaction, project, seat)?;
-            let rows = capture_chat_history(&transaction, project, seat)?;
-            transaction.commit()?;
-            Ok(rows)
-        })?;
-        decode_chat_history(rows)
-    }
-
-    /// Returns a conservative projection candidate from the latest completed run.
-    ///
-    /// The candidate is present only when a coverage marker in the latest 1,024 transcript rows
-    /// targets an earlier transcript in that same run and context. The returned history starts at
-    /// that target and contains at most 1,024 rows. Runtime must verify the target survives prompt
-    /// filtering before using the projection and otherwise load [`Store::completed_chat_history`]
-    /// exhaustively. This search bound never limits the exhaustive history API. No transcript is changed.
-    ///
-    /// # Errors
-    /// Returns a Store error for an invalid project/seat scope or malformed candidate messages.
-    pub fn completed_chat_history_projection(
-        &self,
-        project: ProjectId,
-        seat: SeatId,
-    ) -> Result<Option<(MessageId, MessageId, Vec<ChatHistory>)>, StoreError> {
-        self.with_connection(|connection| {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
-            validate_project_seat(&transaction, project, seat)?;
-            let projection = capture_chat_history_projection(&transaction, project, seat)?;
-            transaction.commit()?;
-            Ok(projection)
-        })
+        self.chat_history(Some(project), seat, None)
     }
 
     /// Returns the Hull lead's completed runs' transcripts that are still in context, oldest
@@ -97,47 +62,54 @@ impl Store {
     /// # Errors
     /// Returns a Store error for malformed persisted data.
     pub fn host_chat_history(&self) -> Result<Vec<ChatHistory>, StoreError> {
-        let rows = self.with_connection(|connection| {
+        self.chat_history(None, SeatId::HULL_LEAD, None)
+    }
+
+    /// Returns the history from the newest valid compaction summary's coverage target onward,
+    /// across run boundaries, for the Hull lead (`None`) or a project seat.
+    ///
+    /// A summary is valid when the message it covers up to appears earlier in the same context.
+    /// `None` means no summary qualifies and the caller loads the full history. Runtime must
+    /// verify the target survives prompt filtering before using the slice and otherwise load the
+    /// full history. No transcript is changed.
+    ///
+    /// # Errors
+    /// Returns a Store error for an invalid project/seat scope or malformed persisted messages.
+    pub fn chat_history_from_summary(
+        &self,
+        project: Option<ProjectId>,
+        seat: SeatId,
+    ) -> Result<Option<(MessageId, MessageId, Vec<ChatHistory>)>, StoreError> {
+        self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
-            let seat: String = transaction.query_row(
-                "SELECT id FROM seats WHERE project_id IS NULL AND role='lead'",
-                [],
-                |row| row.get(0),
-            )?;
-            let seat = parse_id::<SeatId>(&seat)?;
+            crate::seat_view::validate_seat_scope(&transaction, project, seat)?;
             let start = context_start(&transaction, seat)?;
-            let runs = {
-                let mut statement = transaction.prepare(
-                    "SELECT id FROM runs
-                      WHERE project_id IS NULL AND seat_id=?1 AND state='completed'
-                        AND (?2 >= 0 OR rowid >= -?2)
-                      ORDER BY rowid",
-                )?;
-                let rows = statement.query_map(params![seat.to_string(), start], |row| {
-                    row.get::<_, String>(0)
-                })?;
-                rows.collect::<Result<Vec<_>, _>>()?
+            let Some(found) = find_summary_target(&transaction, project, seat, start)? else {
+                return Ok(None);
             };
-            let rows = runs
-                .into_iter()
-                .map(|run| {
-                    let transcripts =
-                        crate::transcript::capture_transcripts(&transaction, &run, start.max(0))?;
-                    Ok((run, transcripts))
-                })
-                .collect::<Result<Vec<_>, StoreError>>()?;
+            let history =
+                read_chat_history(&transaction, project, seat, start, Some(&found.resume))?;
             transaction.commit()?;
-            Ok(rows)
-        })?;
-        rows.into_iter()
-            .map(|(run, transcripts)| {
-                Ok((
-                    None,
-                    crate::transcript::decode_transcripts(parse_id(&run)?, transcripts)?,
-                ))
-            })
-            .collect()
+            Ok(Some((found.summary, found.covered_up_to, history)))
+        })
+    }
+
+    fn chat_history(
+        &self,
+        project: Option<ProjectId>,
+        seat: SeatId,
+        resume: Option<&Resume>,
+    ) -> Result<Vec<ChatHistory>, StoreError> {
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            crate::seat_view::validate_seat_scope(&transaction, project, seat)?;
+            let start = context_start(&transaction, seat)?;
+            let history = read_chat_history(&transaction, project, seat, start, resume)?;
+            transaction.commit()?;
+            Ok(history)
+        })
     }
 
     /// Returns the seat's latest completed run, attempt and route: the place a compaction
@@ -225,185 +197,137 @@ fn seat_has_active_run(
         .map_err(StoreError::from)
 }
 
-type RawChatHistory = (String, String, Option<String>, bool, Vec<(i64, String)>);
-
-fn capture_chat_history(
-    transaction: &Transaction<'_>,
-    project: ProjectId,
-    seat: SeatId,
-) -> Result<Vec<RawChatHistory>, StoreError> {
-    let start = context_start(transaction, seat)?;
-    let transcript_start = start.max(0);
-    let mut statement = transaction.prepare(
-        "SELECT r.id,t.id,t.input_json,
-                EXISTS(SELECT 1 FROM transcripts prior WHERE prior.run_id=r.id AND prior.id<?3)
-           FROM runs r
-           JOIN tasks t ON t.id=r.task_id
-          WHERE t.project_id=r.project_id
-            AND r.project_id=?1 AND r.seat_id=?2 AND r.state='completed'
-            AND (?3 >= 0 OR r.rowid >= -?3)
-          ORDER BY r.rowid",
-    )?;
-    let rows = statement.query_map(
-        params![project.to_string(), seat.to_string(), start],
-        |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, Option<String>>(2)?,
-                row.get::<_, bool>(3)?,
-            ))
-        },
-    )?;
-    rows.map(|row| {
-        let (run, task, artifact, before_start) = row?;
-        let mut transcript_statement = transaction.prepare(
-            "SELECT sequence,message_json FROM transcripts
-              WHERE run_id=?1 AND id>=?2 ORDER BY sequence",
-        )?;
-        let transcripts = transcript_statement
-            .query_map(params![run, transcript_start], |row| {
-                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok((run, task, artifact, before_start, transcripts))
-    })
-    .collect()
+/// Where a summary-bounded read starts: the run holding the coverage target and its sequence.
+struct Resume {
+    run: String,
+    run_rowid: i64,
+    sequence: i64,
 }
 
-fn capture_chat_history_projection(
-    transaction: &Transaction<'_>,
-    project: ProjectId,
-    seat: SeatId,
-) -> Result<Option<(MessageId, MessageId, Vec<ChatHistory>)>, StoreError> {
-    let start = context_start(transaction, seat)?;
-    let transcript_start = start.max(0);
-    let run: Option<String> = transaction
-        .query_row(
-            "SELECT r.id FROM runs r
-              JOIN tasks t ON t.id=r.task_id
-              WHERE t.project_id=r.project_id
-                AND r.project_id=?1 AND r.seat_id=?2 AND r.state='completed'
-                AND (?3 >= 0 OR r.rowid >= -?3)
-              ORDER BY r.rowid DESC LIMIT 1",
-            params![project.to_string(), seat.to_string(), start],
-            |row| row.get(0),
-        )
-        .optional()?;
-    let Some(run) = run else {
-        return Ok(None);
-    };
-    let last_sequence: Option<i64> = transaction
-        .query_row(
-            "SELECT sequence FROM transcripts
-              WHERE run_id=?1 AND id>=?2 ORDER BY sequence DESC LIMIT 1",
-            params![run, transcript_start],
-            |row| row.get(0),
-        )
-        .optional()?;
-    let Some(last_sequence) = last_sequence else {
-        return Ok(None);
-    };
-    let Some((target_sequence, summary_id, covered_up_to)) =
-        find_chat_history_projection_target(transaction, &run, transcript_start, last_sequence)?
-    else {
-        return Ok(None);
-    };
-    let raw = capture_chat_history_suffix(transaction, &run, transcript_start, target_sequence)?;
-    let records = decode_chat_history_transcripts(parse_id(&run)?, raw)?;
-    Ok(Some((summary_id, covered_up_to, vec![(None, records)])))
+struct SummaryTarget {
+    summary: MessageId,
+    covered_up_to: MessageId,
+    resume: Resume,
 }
 
-fn find_chat_history_projection_target(
+/// Finds the newest summary in context whose coverage target appears earlier in that context.
+fn find_summary_target(
     transaction: &Transaction<'_>,
-    run: &str,
+    project: Option<ProjectId>,
+    seat: SeatId,
     start: i64,
-    last_sequence: i64,
-) -> Result<Option<(i64, MessageId, MessageId)>, StoreError> {
-    let first_candidate_sequence =
-        last_sequence.saturating_sub(MAX_CHAT_HISTORY_PROJECTION_MESSAGES - 1);
-    let mut statement = transaction.prepare(
-        "SELECT sequence,message_json FROM transcripts
-          WHERE run_id=?1 AND id>=?2 AND sequence>=?3
-            AND instr(message_json, '\"covered_up_to\":')>0
-          ORDER BY sequence DESC",
+) -> Result<Option<SummaryTarget>, StoreError> {
+    let project = project.map(|project| project.to_string());
+    let seat = seat.to_string();
+    let transcript_start = start.max(0);
+    let mut candidates = transaction.prepare(
+        "SELECT r.rowid,t.sequence,t.message_json FROM transcripts t
+           JOIN runs r ON r.id=t.run_id
+          WHERE r.project_id IS ?1 AND r.seat_id=?2 AND r.state='completed'
+            AND (?3 >= 0 OR r.rowid >= -?3) AND t.id>=?4
+            AND instr(t.message_json, '\"covered_up_to\":')>0
+          ORDER BY r.rowid DESC, t.sequence DESC",
     )?;
-    let candidates = statement.query_map(params![run, start, first_candidate_sequence], |row| {
-        Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
-    })?;
-    for candidate in candidates {
-        let (summary_sequence, serialized_summary) = candidate?;
-        let summary: Message = serde_json::from_str(&serialized_summary)?;
+    let mut target = transaction.prepare(
+        "SELECT r.id,r.rowid,t.sequence FROM transcripts t
+           JOIN runs r ON r.id=t.run_id
+          WHERE r.project_id IS ?1 AND r.seat_id=?2 AND r.state='completed'
+            AND (?3 >= 0 OR r.rowid >= -?3) AND t.id>=?4
+            AND t.message_id=?5 AND (r.rowid,t.sequence) < (?6,?7)
+          ORDER BY r.rowid DESC, t.sequence DESC LIMIT 1",
+    )?;
+    let mut rows = candidates.query(params![project, seat, start, transcript_start])?;
+    while let Some(row) = rows.next()? {
+        let (summary_rowid, summary_sequence): (i64, i64) = (row.get(0)?, row.get(1)?);
+        let summary: Message = serde_json::from_str(&row.get::<_, String>(2)?)?;
         let Some(covered_up_to) = summary.covered_up_to() else {
             continue;
         };
-        let target_sequence: Option<i64> = transaction
+        let found = target
             .query_row(
-                "SELECT sequence FROM transcripts
-                  WHERE run_id=?1 AND message_id=?2 AND id>=?3 AND sequence<?4",
-                params![run, covered_up_to.to_string(), start, summary_sequence],
-                |row| row.get(0),
+                params![
+                    project,
+                    seat,
+                    start,
+                    transcript_start,
+                    covered_up_to.to_string(),
+                    summary_rowid,
+                    summary_sequence
+                ],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .optional()?;
-        let Some(target_sequence) = target_sequence else {
-            return Ok(None);
-        };
-        if last_sequence
-            .saturating_sub(target_sequence)
-            .saturating_add(1)
-            > MAX_CHAT_HISTORY_PROJECTION_MESSAGES
-        {
-            return Ok(None);
+        if let Some((run, run_rowid, sequence)) = found {
+            return Ok(Some(SummaryTarget {
+                summary: summary.id(),
+                covered_up_to,
+                resume: Resume {
+                    run,
+                    run_rowid,
+                    sequence,
+                },
+            }));
         }
-        return Ok(Some((target_sequence, summary.id(), covered_up_to)));
     }
     Ok(None)
 }
 
-fn capture_chat_history_suffix(
+/// Reads completed runs in context oldest first, decoding each row as it is read. A task's saved
+/// input joins the history with its first run still in context unless the context start fell
+/// inside that run. `resume` skips runs and rows before the coverage target, and the input the
+/// summary already covers.
+fn read_chat_history(
     transaction: &Transaction<'_>,
-    run: &str,
+    project: Option<ProjectId>,
+    seat: SeatId,
     start: i64,
-    first_sequence: i64,
-) -> Result<Vec<(i64, String)>, StoreError> {
-    let mut statement = transaction.prepare(
+    resume: Option<&Resume>,
+) -> Result<Vec<ChatHistory>, StoreError> {
+    let project = project.map(|project| project.to_string());
+    let seat = seat.to_string();
+    let transcript_start = start.max(0);
+    let mut runs = transaction.prepare(
+        "SELECT r.id,
+                CASE WHEN NOT EXISTS(SELECT 1 FROM transcripts prior
+                                      WHERE prior.run_id=r.id AND prior.id<?3)
+                      AND NOT EXISTS(SELECT 1 FROM runs earlier
+                                      WHERE earlier.task_id=r.task_id
+                                        AND earlier.project_id IS r.project_id
+                                        AND earlier.seat_id=r.seat_id
+                                        AND earlier.state='completed'
+                                        AND earlier.rowid<r.rowid
+                                        AND (?3 >= 0 OR earlier.rowid >= -?3))
+                     THEN t.input_json END
+           FROM runs r
+           LEFT JOIN tasks t ON t.id=r.task_id AND t.project_id=r.project_id
+          WHERE r.project_id IS ?1 AND r.seat_id=?2 AND r.state='completed'
+            AND (?3 >= 0 OR r.rowid >= -?3) AND r.rowid >= ?4
+          ORDER BY r.rowid",
+    )?;
+    let mut transcripts = transaction.prepare(
         "SELECT sequence,message_json FROM transcripts
           WHERE run_id=?1 AND id>=?2 AND sequence>=?3 ORDER BY sequence",
     )?;
-    let rows = statement.query_map(params![run, start, first_sequence], |row| {
-        Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
-    })?;
-    rows.collect::<Result<Vec<_>, _>>()
-        .map_err(StoreError::from)
-}
-
-fn decode_chat_history(rows: Vec<RawChatHistory>) -> Result<Vec<ChatHistory>, StoreError> {
+    let first_rowid = resume.map_or(0, |resume| resume.run_rowid);
     let mut history = Vec::new();
-    let mut seen_tasks = HashSet::<TaskId>::new();
-    for (run_id, task_id, input_json, before_start, raw_transcripts) in rows {
-        let task = parse_id::<TaskId>(&task_id)?;
-        let run = parse_id(&run_id)?;
-        let transcripts = decode_chat_history_transcripts(run, raw_transcripts)?;
-        let input = if seen_tasks.insert(task) && !before_start {
-            input_json
-                .as_deref()
-                .map(serde_json::from_str)
-                .transpose()?
-        } else {
-            None
-        };
-        history.push((input, transcripts));
-    }
-    Ok(history)
-}
-
-fn decode_chat_history_transcripts(
-    run: RunId,
-    raw: Vec<(i64, String)>,
-) -> Result<Vec<TranscriptRecord>, StoreError> {
-    raw.into_iter()
-        .map(|(sequence, message)| {
-            Ok(TranscriptRecord {
+    let mut rows = runs.query(params![project, seat, start, first_rowid])?;
+    while let Some(row) = rows.next()? {
+        let run_id: String = row.get(0)?;
+        // The target run's task input precedes the target, so the summary already covers it.
+        let target = resume.filter(|resume| resume.run == run_id);
+        let input = row
+            .get::<_, Option<String>>(1)?
+            .filter(|_| target.is_none())
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()?;
+        let from_sequence = target.map_or(0, |target| target.sequence);
+        let run: RunId = parse_id(&run_id)?;
+        let mut records = Vec::new();
+        let mut messages = transcripts.query(params![run_id, transcript_start, from_sequence])?;
+        while let Some(message) = messages.next()? {
+            let sequence: i64 = message.get(0)?;
+            records.push(TranscriptRecord {
                 run,
                 sequence: u64::try_from(sequence).map_err(|source| {
                     StoreError::caused(
@@ -411,9 +335,11 @@ fn decode_chat_history_transcripts(
                         source,
                     )
                 })?,
-                message: serde_json::from_str(&message)?,
+                message: serde_json::from_str(&message.get::<_, String>(1)?)?,
                 committed_at: None,
-            })
-        })
-        .collect()
+            });
+        }
+        history.push((input, records));
+    }
+    Ok(history)
 }

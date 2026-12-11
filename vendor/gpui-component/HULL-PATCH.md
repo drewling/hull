@@ -53,3 +53,7 @@ Under Reduce Motion, `root.rs` crossfades dialogs over `duration_fast` with no t
 ## Dialog footer Enter
 
 `lib.rs` binds Enter to `NoAction` in `DialogFooter > Button` (the footer gains that key context and `Button` a `Button` context), so Enter on a focused footer button activates that button instead of the dialog's default action.
+
+## Hyper key symbol
+
+`Kbd::format` shows Shift, Control, Option and Command together as `✦` on macOS, so every shortcut hint Hull draws (`Kbd` tags, palette, tooltips) agrees. Other combinations are unchanged. Drop it when upstream offers an equivalent.

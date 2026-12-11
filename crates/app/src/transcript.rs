@@ -181,10 +181,67 @@ enum OlderRunLoadState {
 struct LoadedTranscriptRun {
     metadata: SeatTranscriptRun,
     descriptor_index: usize,
+    /// Cursor past the last page ever loaded; the page after it needs the Load next page button.
     next_cursor: Option<TranscriptCursor>,
     fragment_cursor: Option<TranscriptCursor>,
     fragment_assembly: Option<TranscriptFragmentAssembly>,
     page_load_state: TranscriptPageLoadState,
+    /// The cursor each loaded page started after, so a page dropped from memory can load again.
+    pages: Vec<Option<TranscriptCursor>>,
+    /// The pages whose rows are in memory: always one run of neighbours.
+    resident: std::ops::Range<usize>,
+}
+
+impl LoadedTranscriptRun {
+    fn new(metadata: SeatTranscriptRun, descriptor_index: usize) -> Self {
+        Self {
+            metadata,
+            descriptor_index,
+            next_cursor: None,
+            fragment_cursor: None,
+            fragment_assembly: None,
+            page_load_state: TranscriptPageLoadState::NotLoaded,
+            pages: Vec::new(),
+            resident: 0..0,
+        }
+    }
+
+    /// Where the page loading next begins: past the last page in memory.
+    fn next_page_start(&self) -> Option<TranscriptCursor> {
+        self.pages
+            .get(self.resident.end)
+            .copied()
+            .unwrap_or(self.next_cursor)
+    }
+
+    /// The cursor that loads the page after the ones in memory, or after the one being assembled.
+    fn next_page(&self) -> Option<TranscriptCursor> {
+        if self.resident.end < self.pages.len() {
+            self.next_page_start()
+        } else {
+            self.fragment_cursor.or(self.next_cursor)
+        }
+    }
+
+    /// The page that ends where the pages in memory begin.
+    fn is_earlier_page(&self, ends_at: Option<TranscriptCursor>) -> bool {
+        ends_at.is_some()
+            && self
+                .pages
+                .get(self.resident.start)
+                .is_some_and(|start| self.resident.start > 0 && *start == ends_at)
+    }
+
+    /// A page before the ones in memory; its cursor is None for the run's first page.
+    fn earlier_page(&self) -> Option<Option<TranscriptCursor>> {
+        let page = self.resident.start.checked_sub(1)?;
+        self.pages.get(page).copied()
+    }
+
+    /// The run has saved pages that are not in memory.
+    fn has_unloaded_pages(&self) -> bool {
+        self.earlier_page().is_some() || self.next_page().is_some()
+    }
 }
 
 #[derive(Clone)]
@@ -429,9 +486,9 @@ impl TranscriptMessageKey {
 }
 
 impl TranscriptCopyTarget {
-    fn run(self) -> RunId {
+    fn message(self) -> TranscriptMessageKey {
         match self {
-            Self::Message(message) | Self::Code { message, .. } => message.run(),
+            Self::Message(message) | Self::Code { message, .. } => message,
         }
     }
 }
@@ -773,14 +830,7 @@ impl TranscriptView {
         self.run_descriptors
             .retain(|descriptor| descriptor.run != started.run);
         self.run_descriptors.insert(0, metadata.clone());
-        self.loaded_runs.push(LoadedTranscriptRun {
-            metadata,
-            descriptor_index: 0,
-            next_cursor: None,
-            fragment_cursor: None,
-            fragment_assembly: None,
-            page_load_state: TranscriptPageLoadState::NotLoaded,
-        });
+        self.loaded_runs.push(LoadedTranscriptRun::new(metadata, 0));
         for loaded in &mut self.loaded_runs {
             if loaded.metadata.run != started.run {
                 loaded.descriptor_index = loaded.descriptor_index.saturating_add(1);

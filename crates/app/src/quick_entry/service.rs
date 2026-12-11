@@ -14,6 +14,22 @@ type Callback =
 unsafe extern "C" {
     fn hull_quick_entry_register(context: *mut c_void, callback: Callback);
     fn hull_quick_entry_return();
+    fn hull_quick_entry_hotkey(key_code: u32, modifiers: u32) -> i32;
+    fn hull_quick_entry_hotkey_clear();
+}
+
+/// Registers the global shortcut with macOS, replacing any earlier one. The error is the OSStatus.
+pub(super) fn register_hotkey(key_code: u32, modifiers: u32) -> Result<(), i32> {
+    // SAFETY: plain values; the registration only touches the main thread's Carbon event target.
+    match unsafe { hull_quick_entry_hotkey(key_code, modifiers) } {
+        0 => Ok(()),
+        status => Err(status),
+    }
+}
+
+pub(super) fn clear_hotkey() {
+    // SAFETY: unregisters the shortcut if one is held.
+    unsafe { hull_quick_entry_hotkey_clear() };
 }
 
 /// Hands focus back to the app the last request came from.

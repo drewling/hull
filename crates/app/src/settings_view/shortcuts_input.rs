@@ -58,6 +58,10 @@ impl SettingsView {
         }
         self.clear_shortcut_save_failure(window, cx);
         self.recording = Some(id);
+        if id == ActionId::QuickEntry {
+            // The system shortcut would swallow the keys being recorded.
+            crate::quick_entry::suspend_hotkey(cx);
+        }
         self.selected = Some(id);
         self.notice = None;
         window.focus(&self.focus, cx);
@@ -88,13 +92,20 @@ impl SettingsView {
         });
     }
 
+    /// Ends recording; a system-wide shortcut released for the recorder is registered again.
+    pub(super) fn stop_recording(&mut self, cx: &mut Context<Self>) {
+        if self.recording.take() == Some(ActionId::QuickEntry) {
+            crate::quick_entry::sync_hotkey(cx);
+        }
+    }
+
     pub(crate) fn is_recording(&self) -> bool {
         self.recording.is_some()
     }
 
     pub(crate) fn cancel_recording_for_pointer_down(&mut self, cx: &mut Context<Self>) {
         if self.is_recording() {
-            self.recording = None;
+            self.stop_recording(cx);
             cx.notify();
         }
     }
@@ -126,7 +137,8 @@ impl SettingsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.recording.take().is_some() {
+        if self.is_recording() {
+            self.stop_recording(cx);
             self.notice = None;
             cx.notify();
         }
@@ -187,7 +199,7 @@ impl SettingsView {
             && !modifiers.control
             && !modifiers.alt
         {
-            self.recording = None;
+            self.stop_recording(cx);
             self.notice = None;
             if modifiers.shift {
                 window.focus_prev(cx);
@@ -199,7 +211,7 @@ impl SettingsView {
             return;
         }
         if key.eq_ignore_ascii_case("escape") {
-            self.recording = None;
+            self.stop_recording(cx);
             self.notice = None;
             cx.notify();
             return;
@@ -252,7 +264,7 @@ impl SettingsView {
             )),
             None => cx.global::<KeymapState>().validate(id, chord.as_deref()),
         };
-        self.recording = None;
+        self.stop_recording(cx);
         if let Err(error) = validation {
             self.notice = Some((Some(id), error));
             cx.notify();
@@ -293,6 +305,7 @@ impl SettingsView {
         };
         if result.is_ok() {
             crate::menus::install(cx);
+            crate::quick_entry::sync_hotkey(cx);
         } else {
             let failure = Rc::new(ShortcutSaveFailure {
                 intent,

@@ -416,6 +416,8 @@ struct HostMcpContext {
     sessions: Vec<Arc<McpSession>>,
     retired: Vec<Arc<McpSession>>,
     refresh_failed: bool,
+    /// Local servers left unstarted at open; the first run that lists tools starts them.
+    start_pending: bool,
 }
 
 struct PreToolUseSpec<'a> {

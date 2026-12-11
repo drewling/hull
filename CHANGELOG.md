@@ -2,6 +2,25 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-alpha.19 (2026-12-11)
+
+### New
+
+- Open Quick Entry from any app with ✦ H (Shift, Control, Option and Command with H), even with nothing selected. Turn the shortcut off or record a different one in Settings → Shortcuts. Hull says in that row if macOS can't register it. A shortcut needs Command, Control or Option so it can't take over a plain key.
+- Shortcuts that use all four modifiers read as ✦ in Keyboard Shortcuts, the command palette and tooltips. VoiceOver still reads each modifier name.
+
+### Improved
+
+- Hull uses less memory with many seats at work. A run no longer keeps several copies of the conversation, a screenshot is read once per request, and a tool call no longer copies every configured tool. In a 20-seat test with long tool-heavy runs, peak memory while working fell from about 229 MB to 117 MB.
+- Configured host stdio MCP servers start with the first run's tool preparation. Project and HTTP MCP servers still start when Hull opens. Until then, deferred servers show as not yet checked in Settings.
+- Dictation loads its speech model once and shares it between chat, Quick Entry and decision replies.
+- Reopening a long chat reads only what its latest summary leaves out, instead of every earlier run.
+- Reading one very long run keeps only the pages near you in memory and reloads the others as you scroll or search. Find still reaches messages on pages that were unloaded.
+
+### Fixed
+
+- A new project has its lead as soon as it is created, so the sidebar, the roster and a handoff from Hull chat all agree on it.
+
 ## v0.1.0-alpha.18 (2026-12-10)
 
 ### New

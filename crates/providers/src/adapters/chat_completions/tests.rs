@@ -43,7 +43,7 @@ fn user_image_is_sent_in_multimodal_content() {
         None,
     );
     let request = ProviderRequest::new(route, vec![message], vec![], None)
-        .with_images(vec![(artifact, bytes)]);
+        .with_images(vec![(artifact, bytes.into())]);
     let body = super::request_body(&request).unwrap();
     assert_eq!(body["messages"][0]["content"][0]["text"], "Look");
     assert_eq!(
@@ -76,7 +76,7 @@ fn unsupported_file_is_rejected_before_request() {
         None,
     );
     let request = ProviderRequest::new(route, vec![message], vec![], None)
-        .with_images(vec![(artifact, bytes)]);
+        .with_images(vec![(artifact, bytes.into())]);
     let error = super::request_body(&request).unwrap_err();
     assert!(matches!(error, crate::ProviderError::UnsupportedFile));
     assert_eq!(
@@ -106,7 +106,7 @@ fn unsupported_file_is_rejected_before_request() {
         None,
     );
     let text_request = ProviderRequest::new(text_route, vec![text_message], vec![], None)
-        .with_images(vec![(text_artifact, text)]);
+        .with_images(vec![(text_artifact, text.into())]);
     let body = super::request_body(&text_request).unwrap();
     assert_eq!(
         body["messages"][0]["content"],
@@ -135,7 +135,7 @@ fn unsupported_file_is_rejected_before_request() {
         None,
     );
     let request = ProviderRequest::new(route, vec![message], vec![], None)
-        .with_images(vec![(artifact, bytes)]);
+        .with_images(vec![(artifact, bytes.into())]);
     let body = super::request_body(&request).unwrap();
     assert_eq!(
         body["messages"][0]["content"][0]["file"]["filename"],

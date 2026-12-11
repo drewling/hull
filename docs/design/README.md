@@ -38,6 +38,8 @@ Open [product.figcraft](product.figcraft) or [website.figcraft](website.figcraft
 | Skill updates | Detail: [Available](previews/skill-update-available-light.png) · [Dark](previews/skill-update-available-dark.png) · [Changes](previews/skill-update-changes-light.png) · [Local changes](previews/skill-update-local-changes-light.png) · [Up to date](previews/skill-update-up-to-date-light.png) · [Check failed](previews/skill-update-check-failed-light.png) · [List row](previews/skills-list-update-available-light.png) |
 | Transcript > Grouped tool calls | Working: [Light](previews/tool-group-working-light.png) · [Dark](previews/tool-group-working-dark.png) · Finished: [Light](previews/tool-group-finished-light.png) · [Dark](previews/tool-group-finished-dark.png) · Expanded with live shell output: [Light](previews/tool-group-expanded-light.png) · [Dark](previews/tool-group-expanded-dark.png) |
 | Transcript > Quiet shell command running | [Light mode](previews/shell-running-quiet-light.png) · [Dark mode](previews/shell-running-quiet-dark.png) |
+| Settings > Shortcuts > Global Quick Entry shortcut (on, recording, off, registration failed) | [Light mode](previews/shortcuts-global-quick-entry-light.png) · [Dark mode](previews/shortcuts-global-quick-entry-dark.png) |
+| Quick Entry > Nothing selected | [Light mode](previews/quick-entry-nothing-selected-light.png) |
 | Website | [Desktop](previews/website-desktop.png) · [Mobile](previews/website-mobile.png) · Changelog: [Desktop](previews/changelog-desktop.png) · [Mobile](previews/changelog-mobile.png) |
 
 ## Edit a branch copy

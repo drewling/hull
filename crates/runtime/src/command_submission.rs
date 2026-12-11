@@ -122,10 +122,12 @@ impl Runtime {
 
     /// Creates a project rooted at an existing directory.
     ///
-    /// Returns whether the project was created or the canonical root already existed.
+    /// Returns whether the project was created or the canonical root already existed. A new
+    /// project gets its designated lead before it is announced.
     ///
     /// # Errors
-    /// Returns an error if the root is invalid or the project cannot be saved.
+    /// Returns an error if the root is invalid, the project cannot be saved or its lead cannot be
+    /// provisioned.
     pub async fn create_project(
         &self,
         project: ProjectId,
@@ -149,7 +151,11 @@ impl Runtime {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .entry(id)
             .or_insert(Some(bound_root));
-        if matches!(outcome, hull_core::ProjectCreationOutcome::Created(_)) {
+        // A failed attempt can persist the project before it provisions its lead. Run the
+        // idempotent provisioner on retry too, so an existing root cannot stay half-created.
+        if self.provision_project_lead(id, None).await?.created {
+            // The provisioner announces this change after the team definition is current, so the
+            // first listing, roster and sidebar agree on the project lead.
             drop(inner.changes.send(crate::RuntimeChange::Data {
                 project: None,
                 decision: None,

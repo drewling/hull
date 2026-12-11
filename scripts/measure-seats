@@ -5,6 +5,10 @@
   scripts/measure-seats --check    fail if memory or idle CPU exceeds scripts/measure-seats.baseline.json
   scripts/measure-seats --app      also open the seeded store in the signed Dev hull-app and sample it
 
+With --periods N above 1 each runtime run repeats work and idle periods in the same process and
+reports, per period, peak and settled RSS next to the live heap bytes from a counting allocator,
+so retained allocations are told apart from allocator high-water RSS, plus the completed work.
+
 The runtime rows run one Runtime with N seats against a scripted provider that never waits, so the
 work phase is Hull's own cost per turn, not model latency. The app rows launch hull-app on a scratch
 data directory; they open a real window. Nothing touches Application Support/Hull.
@@ -47,15 +51,18 @@ def window(samples, start, end):
     }
 
 
-def measure_runtime(binary, seats, idle, rounds, scratch):
-    proc = subprocess.Popen([binary, scratch, str(seats), str(idle), str(rounds)], stdout=subprocess.PIPE, text=True)
-    marks, samples = {}, []
+def measure_runtime(binary, seats, idle, rounds, periods, scratch):
+    proc = subprocess.Popen([binary, scratch, str(seats), str(idle), str(rounds), str(periods)], stdout=subprocess.PIPE, text=True)
+    marks, samples, reports = {}, [], []
     import threading
 
     def reader():
         for line in proc.stdout:
             if line.startswith("PHASE "):
                 marks[line.split()[1]] = time.monotonic()
+            elif line.startswith("PERIOD "):
+                kind, number, *fields = line.split()[1:]
+                reports.append((kind, int(number), {k: int(v) for k, v in (f.split("=") for f in fields)}))
 
     threading.Thread(target=reader, daemon=True).start()
     while proc.poll() is None:
@@ -64,17 +71,40 @@ def measure_runtime(binary, seats, idle, rounds, scratch):
         time.sleep(0.1)
     if proc.returncode != 0:
         sys.exit(f"measure_seats failed for {seats} seats")
-    missing = {"idle", "work", "done"}.difference(marks)
+    missing = {"idle", "work-1", "rest-1", "done"}.difference(marks)
     if missing:
         sys.exit(f"measure_seats did not report {', '.join(sorted(missing))} for {seats} seats")
-    if not marks["idle"] < marks["work"] < marks["done"]:
+    if not marks["idle"] < marks["work-1"] < marks["rest-1"] < marks["done"]:
         sys.exit(f"measure_seats reported invalid phase order for {seats} seats")
-    settle = (marks["work"] - marks["idle"]) * 0.3
-    idle_window = window(samples, marks["idle"] + settle, marks["work"])
-    work_window = window(samples, marks["work"], marks["done"])
+    settle = (marks["work-1"] - marks["idle"]) * 0.3
+    idle_window = window(samples, marks["idle"] + settle, marks["work-1"])
+    work_window = window(samples, marks["work-1"], marks["rest-1"])
     if idle_window is None or work_window is None:
         sys.exit(f"measure_seats captured insufficient samples for {seats} seats")
-    return {"idle": idle_window, "work": work_window}
+    result = {"idle": idle_window, "work": work_window}
+    if periods > 1:
+        result["periods"] = []
+        for number in range(1, periods + 1):
+            work_end = marks[f"rest-{number}"]
+            rest_end = marks.get(f"work-{number + 1}", marks["done"])
+            rest = window(samples, work_end + 0.7 * (rest_end - work_end), rest_end)
+            work = window(samples, marks[f"work-{number}"], work_end)
+            after_work = {k: v for kind, n, f in reports if n == number and kind == "work" for k, v in f.items()}
+            after_rest = {k: v for kind, n, f in reports if n == number and kind == "rest" for k, v in f.items()}
+            if work is None or rest is None or not after_work or not after_rest:
+                sys.exit(f"measure_seats captured insufficient data for period {number} with {seats} seats")
+            result["periods"].append({
+                "period": number,
+                "tasks": after_rest["tasks"],
+                "runs": after_rest["runs"],
+                "tool_calls": after_rest["tool_calls"],
+                "peak_rss_mb": work["peak_rss_mb"],
+                "settled_rss_mb": rest["rss_mb"],
+                "peak_live_mb": round(after_work["peak_live_bytes"] / 2**20, 1),
+                "live_after_work_mb": round(after_work["live_bytes"] / 2**20, 1),
+                "live_settled_mb": round(after_rest["live_bytes"] / 2**20, 1),
+            })
+    return result
 
 
 def measure_app(app, seats, binary, settle, duration, scratch):
@@ -113,6 +143,7 @@ def main():
     parser.add_argument("--seats", default="1,5,20")
     parser.add_argument("--idle", type=int, default=20, help="idle seconds per runtime run")
     parser.add_argument("--rounds", type=int, default=600, help="tool calls per seat in the work phase")
+    parser.add_argument("--periods", type=int, default=1, help="work periods per runtime run, each followed by an idle period")
     parser.add_argument("--app", action="store_true", help="also sample the signed Dev hull-app")
     parser.add_argument("--app-settle", type=int, default=15)
     parser.add_argument("--app-seconds", type=int, default=30)
@@ -120,6 +151,8 @@ def main():
     parser.add_argument("--write-baseline", action="store_true")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
+    if args.periods < 1:
+        parser.error("--periods needs a positive integer")
     if args.check and args.write_baseline:
         parser.error("--check and --write-baseline cannot be used together")
     try:
@@ -141,7 +174,7 @@ def main():
     for seats in counts:
         with tempfile.TemporaryDirectory(prefix="hull-measure-") as scratch:
             assert OWNER not in Path(scratch).resolve().parents and Path(scratch).resolve() != OWNER
-            row = {"runtime": measure_runtime(binary, seats, args.idle, args.rounds, scratch)}
+            row = {"runtime": measure_runtime(binary, seats, args.idle, args.rounds, args.periods, scratch)}
         if args.app:
             with tempfile.TemporaryDirectory(prefix="hull-measure-") as scratch:
                 row["app_idle"] = measure_app(app, seats, binary, args.app_settle, args.app_seconds, scratch)
@@ -152,7 +185,8 @@ def main():
         "commit": command_output("git", "-C", str(ROOT), "rev-parse", "--short", "HEAD"),
         "load_average_at_start": load_average_at_start,
         "idle_seconds": args.idle,
-        "tool_calls_per_seat": args.rounds,
+        "tool_calls_per_seat_per_period": args.rounds,
+        "periods": args.periods,
         "seats": rows,
     }
     if args.json:
@@ -167,6 +201,12 @@ def main():
                 a = row["app_idle"]
                 line += f" | {a['rss_mb']:>11} | {a['cpu_percent']:>13}"
             print(line)
+        for seats, row in rows.items():
+            if "periods" in row["runtime"]:
+                print(f"\n{seats} seat(s), same process, {args.rounds} tool calls per seat per period")
+                print("period | tasks | runs | tool calls | peak RSS MB | settled RSS MB | peak live MB | live after work MB | live settled MB")
+                for p in row["runtime"]["periods"]:
+                    print(f"{p['period']:>6} | {p['tasks']:>5} | {p['runs']:>4} | {p['tool_calls']:>10} | {p['peak_rss_mb']:>11} | {p['settled_rss_mb']:>14} | {p['peak_live_mb']:>12} | {p['live_after_work_mb']:>18} | {p['live_settled_mb']:>15}")
 
     if args.write_baseline:
         try:
