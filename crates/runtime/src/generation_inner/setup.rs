@@ -70,6 +70,9 @@ pub(super) async fn prepare_tool_schemas(
             false
         }
     };
+    if let Err(error) = runtime.start_host_mcp().await {
+        tracing::warn!(%error, "local MCP servers did not start; their tools are unavailable");
+    }
     let mut tools = runtime.scope_tools(project)?;
     if !github_skill_install_enabled {
         tools.remove("github_skill_install");
