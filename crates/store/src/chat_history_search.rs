@@ -49,7 +49,7 @@ impl Store {
                      WHERE w.input_json IS NOT NULL AND NOT r.rewound
                        AND (?1 IS NULL OR r.project_id=?1) AND (?2 IS NULL OR r.seat_id=?2)
                        AND NOT EXISTS (SELECT 1 FROM runs prior WHERE prior.task_id=r.task_id
-                           AND prior.seat_id=r.seat_id AND prior.rowid<r.rowid)
+                           AND prior.seat_id=r.seat_id AND prior.rowid<r.rowid AND NOT prior.rewound)
                  ), page AS MATERIALIZED (
                     SELECT * FROM sources WHERE ?3 IS NULL OR (at,transcript,source_row)<=(?3,?4,?5)
                      ORDER BY at DESC,transcript DESC,source_row DESC LIMIT ?6

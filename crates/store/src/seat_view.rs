@@ -361,7 +361,7 @@ fn idle_projection(
     seat: SeatId,
 ) -> Result<RunProjection, StoreError> {
     let mut statement = transaction.prepare(
-        "SELECT id,task_id,state FROM runs WHERE project_id=?1 AND seat_id=?2 ORDER BY id DESC LIMIT 1",
+        "SELECT id,task_id,state FROM runs WHERE project_id=?1 AND seat_id=?2 AND NOT rewound ORDER BY id DESC LIMIT 1",
     )?;
     let latest = statement
         .query_row(params![project.to_string(), seat.to_string()], |row| {

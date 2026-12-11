@@ -1,6 +1,6 @@
 use super::*;
 use crate::{AttemptId, CreateTaskWithInput, RunState};
-use hull_core::{ContentBlock, Message, MessageId, Role, TaskId};
+use hull_core::{ContentBlock, Message, MessageId, Role, SeatAttention, TaskId};
 use tempfile::TempDir;
 
 struct SourceFixture {
@@ -8,6 +8,7 @@ struct SourceFixture {
     store: Store,
     project: ProjectId,
     seat: SeatId,
+    task: TaskId,
     run: RunId,
     messages: Vec<Message>,
 }
@@ -89,9 +90,84 @@ fn source_fixture(completed: bool) -> SourceFixture {
         store,
         project,
         seat,
+        task,
         run,
         messages,
     }
+}
+
+#[test]
+fn rewound_runs_do_not_drive_seat_attention_or_hide_a_rerun_task_input() {
+    let fixture = source_fixture(true);
+    let failed = RunId::new();
+    fixture
+        .store
+        .begin_run(&crate::NewRun {
+            id: failed,
+            target: hull_core::RunTarget::Project {
+                project: fixture.project,
+                task: fixture.task,
+            },
+            seat: fixture.seat,
+            route_id: "route".to_owned(),
+            model: "model".to_owned(),
+        })
+        .unwrap();
+    fixture
+        .store
+        .finish_run(
+            failed,
+            RunState::Failed,
+            fixture.seat,
+            Some("failed branch"),
+        )
+        .unwrap();
+
+    fixture
+        .store
+        .rewind_chat(
+            Some(fixture.project),
+            fixture.seat,
+            fixture.messages[0].id(),
+        )
+        .unwrap();
+    assert_eq!(
+        fixture
+            .store
+            .seat_view_snapshot(fixture.project, 100)
+            .unwrap()
+            .seats[0]
+            .attention,
+        SeatAttention::None
+    );
+
+    let rerun = RunId::new();
+    fixture
+        .store
+        .begin_run(&crate::NewRun {
+            id: rerun,
+            target: hull_core::RunTarget::Project {
+                project: fixture.project,
+                task: fixture.task,
+            },
+            seat: fixture.seat,
+            route_id: "route".to_owned(),
+            model: "model".to_owned(),
+        })
+        .unwrap();
+    fixture
+        .store
+        .finish_run(rerun, RunState::Completed, fixture.seat, None)
+        .unwrap();
+    assert!(
+        fixture
+            .store
+            .chat_history_candidates(Some(fixture.project), Some(fixture.seat), None, 100)
+            .unwrap()
+            .iter()
+            .any(|candidate| candidate.run == rerun
+                && matches!(candidate.source, crate::ChatHistorySource::TaskInput(_)))
+    );
 }
 
 #[test]
