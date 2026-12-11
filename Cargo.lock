@@ -3982,6 +3982,7 @@ dependencies = [
  "regex",
  "reqwest 0.13.5",
  "ring",
+ "roxmltree 0.21.2",
  "rquickjs",
  "rusqlite",
  "semver",

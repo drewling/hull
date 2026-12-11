@@ -289,9 +289,26 @@ pub(super) fn unsafe_character(character: char) -> bool {
 /// Scrub the provider's message before applying the display limit.
 fn provider_message(body: &[u8], secret: Option<&str>) -> Option<String> {
     let value: Value = serde_json::from_slice(body).ok()?;
-    let message: String = value
-        .pointer("/error/message")?
-        .as_str()?
+    scrub_message(value.pointer("/error/message")?.as_str()?, secret)
+}
+
+/// Attaches the provider's scrubbed message from a stream error event to its category.
+pub(super) fn stream_error(
+    category: ProviderError,
+    message: Option<&str>,
+    secret: Option<&str>,
+) -> ProviderError {
+    match message.and_then(|message| scrub_message(message, secret)) {
+        Some(message) => ProviderError::Reported {
+            message,
+            source: Box::new(category),
+        },
+        None => category,
+    }
+}
+
+fn scrub_message(message: &str, secret: Option<&str>) -> Option<String> {
+    let message: String = message
         .chars()
         .filter_map(|character| {
             if character.is_whitespace() {

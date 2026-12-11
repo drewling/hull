@@ -1,3 +1,4 @@
+use crate::adapters::Secret;
 use crate::adapters::shared::WireToolNames;
 use crate::{FailureKind, ProviderError, ProviderEvent, ProviderRateLimitWindow};
 use hull_core::{ProviderCallId, TokenUsage};
@@ -26,6 +27,8 @@ pub(super) struct AnthropicStreamState {
     stop_seen: bool,
     http_status: u16,
     max_output_tokens: u32,
+    /// The request credential, so an error event that echoes it is dropped.
+    secret: Secret,
     usage: TokenUsage,
     done: bool,
 }
@@ -38,6 +41,7 @@ impl AnthropicStreamState {
         http_status: u16,
         rate_limits: Vec<ProviderRateLimitWindow>,
         max_output_tokens: u32,
+        secret: Secret,
     ) -> Self {
         let pending = rate_limits
             .into_iter()
@@ -55,6 +59,7 @@ impl AnthropicStreamState {
             stop_reason: None,
             stop_seen: false,
             http_status,
+            secret,
             usage: TokenUsage::default(),
             done: false,
         }
@@ -235,13 +240,18 @@ impl AnthropicStreamState {
                     .pointer("/error/type")
                     .and_then(Value::as_str)
                     .unwrap_or_default();
-                return Err(match error_type {
+                let category = match error_type {
                     "authentication_error" | "permission_error" => ProviderError::Authentication,
                     "rate_limit_error" => ProviderError::RateLimited { retry_after: None },
                     "overloaded_error" | "api_error" => ProviderError::Transient,
                     "invalid_request_error" => ProviderError::InvalidRequest,
                     _ => ProviderError::Protocol,
-                });
+                };
+                return Err(crate::adapters::shared::stream_error(
+                    category,
+                    event.pointer("/error/message").and_then(Value::as_str),
+                    Some(self.secret.expose()),
+                ));
             }
             _ => {}
         }

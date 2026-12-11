@@ -1,7 +1,7 @@
 //! A seat's own Git worktree (GOAL 19), for seats that work apart from the shared checkout.
 //! Git does the work and its own checks protect the user's files: `worktree add` never touches
-//! the user's checkout, `worktree remove` refuses uncommitted files and `branch -d` refuses
-//! unmerged commits.
+//! the user's checkout and `worktree remove` refuses uncommitted files. Worktrees are detached:
+//! the team decides when a seat needs a branch.
 
 use crate::bounded_process::{ProcessAuthority, ProcessScope, spawn_sanitized_process};
 use hull_core::{ProjectId, RunContext, SeatId};
@@ -20,7 +20,7 @@ pub(crate) enum CheckoutKind {
     /// The project folder, shared with the user and other seats.
     #[default]
     Shared,
-    /// Its own Git worktree and branch.
+    /// Its own detached Git worktree.
     Worktree,
 }
 
@@ -30,16 +30,16 @@ pub(crate) struct Git<'a> {
 }
 
 impl Git<'_> {
-    /// Creates a worktree and branch for a seat from the project's current commit, under
+    /// Creates a detached worktree for a seat at the project's current commit, under
     /// `worktrees/<project>/` in Hull's data folder. Returns the folder matching the project root
-    /// inside it and the branch, or `None` when the project folder is not in a Git repository.
+    /// inside it, or `None` when the project folder is not in a Git repository.
     pub(crate) async fn create_worktree(
         &self,
         project_root: &Path,
         data_dir: &Path,
         (project, seat, name): (ProjectId, SeatId, &str),
         cancellation: &CancellationToken,
-    ) -> Result<Option<(PathBuf, String)>, String> {
+    ) -> Result<Option<PathBuf>, String> {
         let prefix = match self
             .run(project_root, &["rev-parse", "--show-prefix"], cancellation)
             .await
@@ -48,18 +48,22 @@ impl Git<'_> {
             Err(error) if error.contains("not a git repository") => return Ok(None),
             Err(error) => return Err(error),
         };
-        let slug = branch_slug(name, seat);
-        let branch = format!("hull/{slug}");
+        let slug = folder_slug(name, seat);
         let worktree = data_dir
             .join("worktrees")
             .join(project.to_string())
             .join(&slug);
-        let mut arguments = vec![OsString::from("worktree"), "add".into(), "-b".into()];
-        arguments.extend([(&branch).into(), worktree.clone().into(), "HEAD".into()]);
+        let arguments = [
+            OsString::from("worktree"),
+            "add".into(),
+            "--detach".into(),
+            worktree.clone().into(),
+            "HEAD".into(),
+        ];
         self.run(project_root, &arguments, cancellation).await?;
         let checkout = worktree.join(prefix);
         match tokio::fs::canonicalize(&checkout).await {
-            Ok(checkout) => Ok(Some((checkout, branch))),
+            Ok(checkout) => Ok(Some(checkout)),
             Err(error) => {
                 // Git does not recreate an untracked project subdirectory in a new checkout.
                 let cleanup = self
@@ -73,8 +77,7 @@ impl Git<'_> {
         }
     }
 
-    /// Removes a seat's worktree and its branch only when Git finds nothing to lose, and says
-    /// what it kept.
+    /// Removes a seat's worktree only when Git finds nothing to lose, and says what it kept.
     pub(crate) async fn remove_worktree(
         &self,
         project_root: &Path,
@@ -90,55 +93,42 @@ impl Git<'_> {
                 return format!("Its checkout at {} was kept: {error}", checkout.display());
             }
         };
-        // A switched branch belongs to its owner. A detached HEAD may be the only
-        // reference to the seat's commits. Leave both worktrees available for handoff.
-        let branch = current_branch(&worktree).await;
-        let expected = worktree.file_name().and_then(|name| name.to_str());
-        let Some(branch) = branch.filter(|branch| {
-            branch
-                .strip_prefix("hull/")
-                .is_some_and(|name| Some(name) == expected)
-        }) else {
+        // A branch belongs to whoever made it. Leave it checked out for handoff.
+        if let Some(branch) = current_branch(&worktree).await {
             return format!(
-                "Its worktree at {} was kept because its original branch is no longer checked out.",
+                "Its worktree at {} was kept because branch {branch} is checked out in it.",
                 worktree.display()
             );
+        }
+        // A detached HEAD may be the only reference to the seat's commits.
+        let merged = match self
+            .run(&worktree, &["rev-parse", "HEAD"], cancellation)
+            .await
+        {
+            Ok(head) => self
+                .run(
+                    project_root,
+                    &["merge-base", "--is-ancestor", &head, "HEAD"],
+                    cancellation,
+                )
+                .await
+                .is_ok(),
+            Err(_) => false,
         };
+        if !merged {
+            return format!(
+                "Its worktree at {} was kept because it has commits the project's current commit lacks.",
+                worktree.display()
+            );
+        }
         let remove = [
             OsString::from("worktree"),
             "remove".into(),
             worktree.clone().into(),
         ];
-        if let Err(error) = self.run(project_root, &remove, cancellation).await {
-            return format!("Its worktree at {} was kept: {error}", worktree.display());
-        }
-        // Git's branch -d can use the branch's upstream instead of the project HEAD.
-        if self
-            .run(
-                project_root,
-                &["merge-base", "--is-ancestor", &branch, "HEAD"],
-                cancellation,
-            )
-            .await
-            .is_err()
-        {
-            return format!(
-                "Its worktree at {} was removed; branch {branch} was kept.",
-                worktree.display()
-            );
-        }
-        match self
-            .run(project_root, &["branch", "-d", &branch], cancellation)
-            .await
-        {
-            Ok(_) => format!(
-                "Its worktree at {} and merged branch {branch} were removed.",
-                worktree.display()
-            ),
-            Err(error) => format!(
-                "Its worktree at {} was removed; branch {branch} was kept: {error}",
-                worktree.display()
-            ),
+        match self.run(project_root, &remove, cancellation).await {
+            Ok(_) => format!("Its worktree at {} was removed.", worktree.display()),
+            Err(error) => format!("Its worktree at {} was kept: {error}", worktree.display()),
         }
     }
 
@@ -204,9 +194,9 @@ pub(crate) async fn current_branch(checkout: &Path) -> Option<String> {
     None
 }
 
-/// A readable, unique branch and folder name: the seat's name plus the end of its ID, so a
-/// branch kept from a removed seat never blocks a new seat with the same name.
-fn branch_slug(name: &str, seat: SeatId) -> String {
+/// A readable, unique folder name: the seat's name plus the end of its ID, so a worktree kept
+/// from a removed seat never blocks a new seat with the same name.
+fn folder_slug(name: &str, seat: SeatId) -> String {
     let mut slug = String::new();
     for character in name.chars() {
         if character.is_ascii_alphanumeric() {
@@ -230,12 +220,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn branch_names_are_readable_and_unique_per_seat() {
+    fn folder_names_are_readable_and_unique_per_seat() {
         let seat = SeatId::from_uuid(uuid::Uuid::from_u128(0x1234_5678_9abc_def0));
         assert_eq!(
-            branch_slug("Kit the Fixer!", seat),
+            folder_slug("Kit the Fixer!", seat),
             "kit-the-fixer-9abcdef0"
         );
-        assert_eq!(branch_slug("日本", seat), "seat-9abcdef0");
+        assert_eq!(folder_slug("日本", seat), "seat-9abcdef0");
     }
 }

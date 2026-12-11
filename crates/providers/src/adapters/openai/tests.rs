@@ -781,3 +781,49 @@ async fn asks_for_a_reasoning_summary_and_streams_its_parts_apart() {
     let body = captured_body(&received.recv().expect("request captured"));
     assert_eq!(body["reasoning"], json!({"effort":"high","summary":"auto"}));
 }
+
+#[tokio::test]
+async fn failed_responses_keep_the_provider_message_without_echoing_the_credential() {
+    for (error, shown) in [
+        (
+            json!({"code":"invalid_request_error","message":"Unsupported parameter: reasoning.effort"}),
+            Some("Unsupported parameter: reasoning.effort"),
+        ),
+        (
+            json!({"code":"server_error","message":"key fixture-key rejected"}),
+            None,
+        ),
+    ] {
+        let body = sse(&json!({"type":"response.failed","response":{"error":error}}));
+        let (endpoint, _received, server) = fixture("200 OK", "", &body);
+        let adapter = OpenAiAdapter::new(
+            ProviderId::from("openai"),
+            endpoint.clone(),
+            Arc::new(FixtureCredentials),
+        );
+        let events = adapter
+            .stream(
+                request(endpoint, "openai", vec![text(Role::User, "hi")]),
+                CancellationToken::new(),
+            )
+            .await
+            .expect("stream opens")
+            .collect::<Vec<_>>()
+            .await;
+        server.join().expect("fixture joins");
+        let Some(Err(error)) = events.into_iter().last() else {
+            panic!("expected a stream error");
+        };
+        let rendered = error.to_string();
+        match shown {
+            Some(message) => {
+                assert_eq!(error.failure_kind(), crate::FailureKind::InvalidRequest);
+                assert!(rendered.contains(message), "{rendered}");
+            }
+            None => {
+                assert_eq!(error.failure_kind(), crate::FailureKind::Transient);
+                assert!(!rendered.contains("fixture-key"), "{rendered}");
+            }
+        }
+    }
+}

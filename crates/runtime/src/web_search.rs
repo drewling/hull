@@ -804,7 +804,9 @@ fn retry_after(headers: &reqwest::header::HeaderMap) -> Duration {
 fn provider_rate_limit_delay(error: &ProviderError) -> Option<Duration> {
     match error {
         ProviderError::RateLimited { retry_after } => Some(retry_after.unwrap_or(DEFAULT_COOLDOWN)),
-        ProviderError::HttpResponse { source, .. } => provider_rate_limit_delay(source),
+        ProviderError::HttpResponse { source, .. } | ProviderError::Reported { source, .. } => {
+            provider_rate_limit_delay(source)
+        }
         _ if error.failure_kind() == hull_providers::FailureKind::RateLimited => {
             Some(DEFAULT_COOLDOWN)
         }

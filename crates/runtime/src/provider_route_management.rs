@@ -140,6 +140,36 @@ impl Runtime {
         Ok(())
     }
 
+    /// How much reasoning new seats start with.
+    #[must_use]
+    pub fn seat_preference(&self, data_dir: &Path) -> crate::SeatPreference {
+        crate::SeatPreference::from_name(
+            crate::host_config::seat_preference_name(data_dir).as_deref(),
+        )
+    }
+
+    /// Saves how much reasoning new seats start with. Seats that already exist keep theirs.
+    ///
+    /// # Errors
+    /// Returns an error if the configuration cannot be read or saved.
+    pub fn set_seat_preference(
+        &self,
+        data_dir: &Path,
+        preference: crate::SeatPreference,
+    ) -> Result<(), HostProviderConfigError> {
+        let _operation = self
+            .begin_public_operation()
+            .map_err(HostProviderConfigError::Runtime)?;
+        let _writes = self
+            .inner
+            .provider_config_writes
+            .lock()
+            .map_err(|_| HostProviderConfigError::Runtime(RuntimeError::StoreWorkerFailed))?;
+        let mut editor = RouteEditor::open(data_dir)?;
+        editor.document["seat_preference"] = preference.as_str().into();
+        editor.save()
+    }
+
     /// Saves a single route's effort default and refreshes the active settings.
     ///
     /// # Errors
