@@ -225,6 +225,7 @@ fn outcome_page_is_consistent(
         && page.source_task == binding.task
         && page.kind == WorkOutcomeKind::Completion
         && page.outcome_revision == binding.revision
+        // Reject a duplicate response after the accumulated result has advanced.
         && state.text.len() as u64 == expected_text_offset
         && state.evidence.len() as u64 == expected_evidence_offset
         && page.text_offset == expected_text_offset
