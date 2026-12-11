@@ -2,6 +2,12 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-alpha.25 (2026-12-11)
+
+### Improved
+
+- Export setup and Import setup at the bottom of Settings now look like the pages above them, with icons, matching spacing and a divider.
+
 ## v0.1.0-alpha.24 (2026-12-11)
 
 ### New
