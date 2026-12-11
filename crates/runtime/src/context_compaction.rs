@@ -69,7 +69,7 @@ pub(super) struct CountRequest {
     pub adapter: Arc<dyn Provider>,
     pub route: Route,
     pub messages: Vec<Message>,
-    pub tools: Vec<ToolSchema>,
+    pub tools: Arc<[ToolSchema]>,
     pub max_output_tokens: Option<u32>,
     pub effort: Option<ProviderEffort>,
     pub images: Vec<(hull_core::ArtifactRef, Arc<[u8]>)>,
@@ -183,11 +183,14 @@ pub(super) fn complete_projection(
         .iter()
         .map(Message::id)
         .collect::<HashSet<_>>();
-    let mut messages = protected_context
-        .iter()
-        .filter(|message| !request_ids.contains(&message.id()))
-        .cloned()
-        .collect::<Vec<_>>();
+    let mut messages =
+        Vec::with_capacity(protected_context.len() + history.len() + request_messages.len() + 1);
+    messages.extend(
+        protected_context
+            .iter()
+            .filter(|message| !request_ids.contains(&message.id()))
+            .cloned(),
+    );
     let current_history_start = history
         .iter()
         .position(|message| {
@@ -218,7 +221,7 @@ pub(super) fn complete_projection(
 
 /// Replaces the covered prefix with the newest summary that still points into this history.
 /// A missing marker means the summary cannot be applied, so the original messages remain intact.
-pub(super) fn covered_summary_projection(history: &[Message]) -> Vec<Message> {
+pub(super) fn covered_summary_projection(history: &[Message]) -> std::borrow::Cow<'_, [Message]> {
     let valid_summaries = history
         .iter()
         .enumerate()
@@ -232,7 +235,7 @@ pub(super) fn covered_summary_projection(history: &[Message]) -> Vec<Message> {
         .collect::<Vec<_>>();
 
     let Some((summary_index, covered_index, summary)) = valid_summaries.last().copied() else {
-        return history.to_vec();
+        return std::borrow::Cow::Borrowed(history);
     };
 
     let mut projected = Vec::with_capacity(history.len().saturating_sub(covered_index));
@@ -250,7 +253,7 @@ pub(super) fn covered_summary_projection(history: &[Message]) -> Vec<Message> {
             })
             .map(|(_, message)| message.clone()),
     );
-    projected
+    std::borrow::Cow::Owned(projected)
 }
 
 fn include_complete_tool_groups(messages: &[Message], mut split: usize) -> usize {
@@ -351,7 +354,7 @@ impl Runtime {
                 adapter: adapter.clone(),
                 route: route.clone(),
                 messages: request_messages.clone(),
-                tools: Vec::new(),
+                tools: Arc::default(),
                 max_output_tokens: Some(limits.summary_output.min(limits.max_output)),
                 effort: effort.clone(),
                 images: images.clone(),
@@ -381,7 +384,7 @@ impl Runtime {
                 route,
                 adapter,
                 request_messages,
-                Vec::new(),
+                Arc::default(),
                 Some(summary_output_limit),
                 effort,
                 cancellation.child_token(),

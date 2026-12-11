@@ -157,7 +157,7 @@ impl Runtime {
             if summary_projection_resolves(&history, summary_id, covered_up_to) {
                 let projected = crate::context_compaction::covered_summary_projection(&history);
                 if projected.iter().any(|message| message.id() == summary_id) {
-                    return Ok(projected);
+                    return Ok(projected.into_owned());
                 }
             }
         }
