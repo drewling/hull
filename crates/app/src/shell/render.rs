@@ -245,12 +245,17 @@ impl Render for AppShell {
             let new_work_shortcut = cx
                 .try_global::<KeymapState>()
                 .is_some_and(|state| keymap::matches_state(event, ActionId::NewWork, state));
+            let team_chats_shortcut = cx.try_global::<KeymapState>().is_some_and(|state| {
+                keymap::matches_state(event, ActionId::ToggleTeamChats, state)
+            });
             if this.palette_is_open(cx) {
                 if this.handle_palette_shortcut(event, window, cx) {
                     cx.stop_propagation();
                 }
             } else if palette_shortcut || new_work_shortcut {
                 this.handle_key_down(event, window, cx);
+                cx.stop_propagation();
+            } else if team_chats_shortcut && this.handle_named_shortcut(event, window, cx) {
                 cx.stop_propagation();
             }
         }))
