@@ -2,6 +2,16 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-alpha.27 (2026-12-11)
+
+### Improved
+
+- The rewind button uses an icon beside Copy, with a tooltip explaining its action.
+
+### Fixed
+
+- ⇧⌘T now toggles tiled chats when the message composer has focus.
+
 ## v0.1.0-alpha.26 (2026-12-11)
 
 ### Fixed
