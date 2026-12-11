@@ -1,7 +1,7 @@
 use super::*;
 use hull_runtime::{HostMcpRecordedStatus, open_project_free_host_runtime};
 
-fn write_private_registry(data: &Path, registry: &serde_json::Value) {
+pub(super) fn write_private_registry(data: &Path, registry: &serde_json::Value) {
     let guard = hull_store::prepare_data_root(data).unwrap();
     let directory = guard.try_clone_directory().unwrap();
     let file = hull_store::PrivateDataFile::new(&directory, "mcp.json").unwrap();

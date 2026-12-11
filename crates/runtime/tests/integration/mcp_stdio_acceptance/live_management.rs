@@ -215,16 +215,14 @@ async fn a_server_that_never_answers_does_not_block_saving_it() {
 #[tokio::test]
 async fn startup_with_saved_servers_that_never_answer_does_not_wait_for_them() {
     let root = private_test_root();
-    fs::write(
-        root.path().join("mcp.json"),
-        serde_json::json!({"mcpServers": {"silent": {
+    super::diagnostics::write_private_registry(
+        root.path(),
+        &serde_json::json!({"mcpServers": {"silent": {
             "command": "sleep", "args": ["600"], "cwd": root.path(),
         }, "also_silent": {
             "command": "sleep", "args": ["600"], "cwd": root.path(),
-        }}})
-        .to_string(),
-    )
-    .unwrap();
+        }}}),
+    );
     let runtime = tokio::time::timeout(
         Duration::from_secs(30),
         open_project_free_host_runtime(root.path(), shell_environment(root.path()).await),
