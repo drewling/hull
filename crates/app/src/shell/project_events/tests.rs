@@ -1176,7 +1176,10 @@ async fn tiled_team_keeps_the_selected_recipient_offscreen_and_each_seat_draft(
         "Team",
         root.path().to_owned(),
     );
-    test_cx.update(crate::theme::init_test_app);
+    test_cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_global(crate::keymap::KeymapState::default());
+    });
     let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
     let capture = slot.clone();
     let (_, window) = test_cx.add_window_view(move |window, cx| {
@@ -1244,8 +1247,8 @@ async fn tiled_team_keeps_the_selected_recipient_offscreen_and_each_seat_draft(
     let (_, chat) = recipient(window).expect("the first seat opens");
     window.update(|window, cx| chat.update(cx, |chat, cx| chat.focus_composer(window, cx)));
     window.simulate_input("Draft for the first seat");
-    let toggle = label_center(window, "Show team chats").expect("the team toggle shows");
-    window.simulate_click(toggle, Modifiers::default());
+    assert!(label_center(window, "Show team chats").is_some());
+    window.simulate_keystrokes("cmd-shift-t");
     draw(window);
     draw(window);
     assert!(
