@@ -12,6 +12,9 @@ pub(crate) struct VoicePreferences {
     pub keep_awake: bool,
     /// The global shortcut that opens Quick Entry from any app. On until the user turns it off.
     pub quick_entry_shortcut: bool,
+    /// Lets other local apps use the running team through `hull mcp`. Off until the user opts in;
+    /// `hull mcp` reads the same key from this file.
+    pub hull_mcp_server: bool,
     /// The Away interval whose briefing the user cleared; the next interval shows its own.
     pub dismissed_away_briefing: Option<String>,
     path: PathBuf,
@@ -43,6 +46,7 @@ impl VoicePreferences {
             appearance,
             keep_awake: flag("keep_awake", false),
             quick_entry_shortcut: flag("quick_entry_shortcut", true),
+            hull_mcp_server: flag("hull_mcp_server", false),
             dismissed_away_briefing: preferences
                 .get("dismissed_away_briefing")
                 .and_then(|value| value.as_str())
@@ -66,6 +70,15 @@ impl VoicePreferences {
             Ok(())
         })?;
         self.quick_entry_shortcut = enabled;
+        Ok(())
+    }
+
+    pub(crate) fn set_hull_mcp_server(&mut self, enabled: bool) -> Result<(), String> {
+        update_preferences(&self.path, |preferences| {
+            preferences.insert("hull_mcp_server".to_owned(), enabled.into());
+            Ok(())
+        })?;
+        self.hull_mcp_server = enabled;
         Ok(())
     }
 

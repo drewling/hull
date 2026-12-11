@@ -43,6 +43,8 @@ pub(super) struct McpSettingsView {
     testing: Option<(String, Task<()>)>,
     /// Last test line per server name, and whether it is a failure.
     test_results: HashMap<String, actions::TestOutcome>,
+    /// The client configuration was just copied.
+    config_copied: bool,
 }
 
 impl McpSettingsView {
@@ -72,6 +74,7 @@ impl McpSettingsView {
             editor: None,
             testing: None,
             test_results: HashMap::new(),
+            config_copied: false,
         };
         view.set_context(data, runtime_starting, cx);
         view
@@ -230,6 +233,103 @@ impl McpSettingsView {
                 }),
             cx,
         );
+    }
+
+    /// The "Hull MCP server" switch and, when on, the configuration another app pastes in.
+    fn render_hull_server(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let theme = cx.hull_theme();
+        let on = cx
+            .try_global::<crate::voice_preferences::VoicePreferences>()
+            .is_some_and(|preferences| preferences.hull_mcp_server);
+        let weak = cx.weak_entity();
+        let switch = crate::components::toggle("mcp-hull-server", on, false, cx)
+            .accessibility_label("Hull MCP server")
+            .on_change(move |checked, _, _, cx| {
+                // The view or window may already be closed.
+                weak.update(cx, |view, cx| {
+                    view.config_copied = false;
+                    view.notice = cx
+                        .has_global::<crate::voice_preferences::VoicePreferences>()
+                        .then(|| {
+                            cx.global_mut::<crate::voice_preferences::VoicePreferences>()
+                                .set_hull_mcp_server(checked)
+                                .err()
+                        })
+                        .flatten()
+                        .map(|error| {
+                            format!("Could not save the Hull MCP server setting: {error}")
+                        });
+                    cx.notify();
+                })
+                .ok();
+            });
+        let config = hull_client_config();
+        let copy_text = config.clone();
+        let row = super::tools::settings_row_shell(SERVER_ROW_MIN_HEIGHT, cx)
+            .border_b_0()
+            .child(
+                super::tools::settings_row_stack()
+                    .child(super::tools::settings_row_title("Hull MCP server", cx))
+                    .child(super::tools::settings_row_meta(
+                        "Lets other apps on this Mac work with your running Hull team.",
+                        cx,
+                    )),
+            )
+            .child(switch);
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .child(row)
+            .when(on, |column| {
+                column
+                    .child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .gap(px(spacing::MD))
+                            .child(
+                                super::tools::settings_row_stack().child(
+                                    super::tools::settings_row_meta(
+                                        "Add this to the other app’s MCP settings. It starts the installed Hull app, so no shell PATH is needed. Hull must be open for the other app to connect.",
+                                        cx,
+                                    ),
+                                ),
+                            )
+                            .child(
+                                action_button(
+                                    "mcp-hull-copy",
+                                    ActionVariant::Default,
+                                    ActionSize::Small,
+                                )
+                                .label(if self.config_copied { "Copied" } else { "Copy" })
+                                .flex_shrink_0()
+                                .accessibility_label("Copy Hull MCP server configuration")
+                                .on_click(cx.listener(move |view, _, _, cx| {
+                                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                        copy_text.clone(),
+                                    ));
+                                    view.config_copied = true;
+                                    cx.notify();
+                                })),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("mcp-hull-config")
+                            .w_full()
+                            .mt(px(spacing::XS))
+                            .p(px(spacing::MD))
+                            .rounded(px(crate::theme::CONTROL_RADIUS))
+                            .bg(theme.surface)
+                            .font_family(gpui_component::ActiveTheme::theme(&**cx).mono_font_family.clone())
+                            .text_size(px(crate::theme::META_SIZE))
+                            .text_color(theme.text)
+                            .child(config),
+                    )
+            })
+            .into_any_element()
     }
 
     fn render_servers(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -435,6 +535,7 @@ impl Render for McpSettingsView {
                         .aria_label(message.clone()),
                 )
             })
+            .child(self.render_hull_server(cx))
             .child(self.render_servers(cx))
             .when(self.read_error.is_some() && self.read_dismissed, |body| {
                 body.child(
@@ -491,6 +592,18 @@ impl Render for McpSettingsView {
             cx,
         )
     }
+}
+
+// The installed app's bundled `hull`, so a client with no shell PATH can start it.
+fn hull_client_config() -> String {
+    let command = std::env::current_exe()
+        .ok()
+        .and_then(|app| Some(app.parent()?.join("hull")))
+        .unwrap_or_else(|| "hull".into());
+    let config = serde_json::json!({
+        "mcpServers": { "hull": { "command": command, "args": ["mcp"] } }
+    });
+    serde_json::to_string_pretty(&config).unwrap_or_default()
 }
 
 fn strip_unsafe(text: &str) -> String {
