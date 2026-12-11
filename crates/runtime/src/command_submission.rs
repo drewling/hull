@@ -122,10 +122,12 @@ impl Runtime {
 
     /// Creates a project rooted at an existing directory.
     ///
-    /// Returns whether the project was created or the canonical root already existed.
+    /// Returns whether the project was created or the canonical root already existed. A new
+    /// project gets its designated lead before it is announced.
     ///
     /// # Errors
-    /// Returns an error if the root is invalid or the project cannot be saved.
+    /// Returns an error if the root is invalid, the project cannot be saved or its lead cannot be
+    /// provisioned.
     pub async fn create_project(
         &self,
         project: ProjectId,
@@ -150,6 +152,9 @@ impl Runtime {
             .entry(id)
             .or_insert(Some(bound_root));
         if matches!(outcome, hull_core::ProjectCreationOutcome::Created(_)) {
+            // Provision the designated lead before anything announces the project, so the first
+            // listing, roster and sidebar agree on it and project-level handoffs reach it.
+            self.provision_project_lead(id, None).await?;
             drop(inner.changes.send(crate::RuntimeChange::Data {
                 project: None,
                 decision: None,

@@ -128,44 +128,41 @@ impl Runtime {
 
     pub(super) async fn load_completed_chat_history(
         &self,
-        project: ProjectId,
+        project: Option<ProjectId>,
         seat: hull_core::SeatId,
     ) -> Result<Vec<Message>, RuntimeError> {
         let entries = self
-            .store_call(move |store| store.completed_chat_history(project, seat))
+            .store_call(move |store| match project {
+                Some(project) => store.completed_chat_history(project, seat),
+                None => store.host_chat_history(),
+            })
             .await?;
         Ok(Self::chat_history_messages(entries))
     }
 
-    /// Uses a Store summary projection only when its coverage marker survives Runtime filtering.
+    /// Loads the prior chat for a generation: a project seat's, or the Hull lead's when `project`
+    /// is `None`. It starts at the newest valid summary's coverage target, across run boundaries.
     ///
-    /// If the marker is missing or changed after filtering, the exhaustive history preserves the
-    /// existing behavior rather than silently dropping uncovered messages.
+    /// If no summary qualifies, or the marker is missing or changed after prompt filtering, the
+    /// full history is used rather than silently dropping uncovered messages.
     pub(super) async fn load_generation_chat_history(
         &self,
-        project: ProjectId,
+        project: Option<ProjectId>,
         seat: hull_core::SeatId,
     ) -> Result<Vec<Message>, RuntimeError> {
         let candidate = self
-            .store_call(move |store| store.completed_chat_history_projection(project, seat))
+            .store_call(move |store| store.chat_history_from_summary(project, seat))
             .await?;
-        let Some((summary_id, covered_up_to, history)) = candidate else {
-            return self.load_completed_chat_history(project, seat).await;
-        };
-        let history = Self::chat_history_messages(history);
-        if summary_projection_resolves(&history, summary_id, covered_up_to) {
-            let projected = crate::context_compaction::covered_summary_projection(&history);
-            if projected.iter().any(|message| message.id() == summary_id) {
-                return Ok(projected);
+        if let Some((summary_id, covered_up_to, history)) = candidate {
+            let history = Self::chat_history_messages(history);
+            if summary_projection_resolves(&history, summary_id, covered_up_to) {
+                let projected = crate::context_compaction::covered_summary_projection(&history);
+                if projected.iter().any(|message| message.id() == summary_id) {
+                    return Ok(projected);
+                }
             }
         }
         self.load_completed_chat_history(project, seat).await
-    }
-
-    /// The Hull lead's earlier completed turns, which form one continuous conversation.
-    pub(super) async fn load_host_chat_history(&self) -> Result<Vec<Message>, RuntimeError> {
-        let entries = self.store_call(|store| store.host_chat_history()).await?;
-        Ok(Self::chat_history_messages(entries))
     }
 
     pub(super) fn chat_history_messages(entries: Vec<ChatHistory>) -> Vec<Message> {
