@@ -52,6 +52,7 @@ Open [product.figcraft](product.figcraft) or [website.figcraft](website.figcraft
 | Quick Entry > Dictation error with draft kept | [Light mode](previews/quick-entry-dictation-error-light.png) · [Dark mode](previews/quick-entry-dictation-error-dark.png) |
 | Settings > Providers > New seats default (Prefer speed, Balanced, Prefer deeper reasoning) | [Light mode](previews/settings-providers-new-seats-light.png) · [Dark mode](previews/settings-providers-new-seats-dark.png) |
 | Menu bar status item and Quit hint | [Seats working, all idle, first ⌘Q](previews/menu-bar-and-quit-hint-light.png) |
+| App menu bar > Hull and View menus (Zoom, Install Command Line Tool) | [Hull menu](previews/app-menu-hull-light.png) · [View menu](previews/app-menu-view-light.png) |
 | Website | [Desktop](previews/website-desktop.png) · [Mobile](previews/website-mobile.png) · Changelog: [Desktop](previews/changelog-desktop.png) · [Mobile](previews/changelog-mobile.png) |
 
 ## Edit a branch copy
