@@ -499,6 +499,19 @@ impl Runtime {
             &registration.backend,
             ToolBackend::Mcp { project: None, .. }
         ) {
+            let (approved_session, approved_catalog, approved_schema) = match &registration.backend
+            {
+                ToolBackend::Mcp {
+                    project: None,
+                    session,
+                    catalog_revision,
+                } => (
+                    session.key().clone(),
+                    catalog_revision.clone(),
+                    registration.schema().schema_hash.clone(),
+                ),
+                _ => return self.unavailable_tool(scope, call),
+            };
             let latest = {
                 let _permit = self
                     .inner
@@ -522,6 +535,21 @@ impl Runtime {
                 self.scope_tool(scope, call.name())?
                     .ok_or(RuntimeError::UnknownTool)?
             };
+            if !matches!(
+                &registration.backend,
+                ToolBackend::Mcp { project: None, session, catalog_revision }
+                    if session.key() == &approved_session
+                        && catalog_revision == &approved_catalog
+                        && registration.schema().schema_hash == approved_schema
+            ) {
+                return finish_tool_call(
+                    call,
+                    crate::tools::tool_error(
+                        "tool_changed",
+                        "The tool changed while its approval was being checked; no tool was run.",
+                    ),
+                );
+            }
         }
         if let ToolBackend::Mcp {
             project: Some(project),
