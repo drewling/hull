@@ -1,4 +1,5 @@
 #import <AppKit/AppKit.h>
+#import <ApplicationServices/ApplicationServices.h>
 #import <Carbon/Carbon.h>
 
 // The "Send to Hull" item in the Services menu (NSServices in Info.plist) calls this provider with
@@ -69,16 +70,48 @@ void hull_quick_entry_return(void) {
 }
 
 // The global shortcut. Carbon's hot key registration needs no Accessibility permission and fires in
-// any app. A press opens the composer with nothing selected, remembering the frontmost app so
-// closing the panel hands focus back to it.
+// any app. A press opens the composer with the frontmost app's selected text, remembering that app
+// so closing the panel hands focus back to it.
 static EventHotKeyRef hull_hot_key;
 static EventHandlerRef hull_hot_key_handler;
+
+// The text selected in `app`, read through Accessibility so the clipboard is untouched. Nil without
+// Accessibility access, when nothing is selected, or when the app does not expose its selection.
+static NSString *hull_selected_text(NSRunningApplication *app) {
+    if (!app || !AXIsProcessTrusted()) return nil;
+    AXUIElementRef element = AXUIElementCreateApplication(app.processIdentifier);
+    AXUIElementSetMessagingTimeout(element, 0.2);
+    // Chromium and Electron build their accessibility tree only when asked.
+    AXUIElementSetAttributeValue(element, CFSTR("AXManualAccessibility"), kCFBooleanTrue);
+    NSString *text = nil;
+    CFTypeRef focused = NULL;
+    if (AXUIElementCopyAttributeValue(element, kAXFocusedUIElementAttribute, &focused) == kAXErrorSuccess) {
+        CFTypeRef selected = NULL;
+        // Text fields answer AXSelectedText; web content (WebKit, Chromium) answers with a text marker range.
+        if (AXUIElementCopyAttributeValue(focused, kAXSelectedTextAttribute, &selected) != kAXErrorSuccess || !selected) {
+            CFTypeRef range = NULL;
+            if (AXUIElementCopyAttributeValue(focused, CFSTR("AXSelectedTextMarkerRange"), &range) == kAXErrorSuccess) {
+                AXUIElementCopyParameterizedAttributeValue(focused, CFSTR("AXStringForTextMarkerRange"), range, &selected);
+                CFRelease(range);
+            }
+        }
+        if (selected) {
+            if (CFGetTypeID(selected) == CFStringGetTypeID()) text = [(__bridge NSString *)selected copy];
+            CFRelease(selected);
+        }
+        CFRelease(focused);
+    }
+    CFRelease(element);
+    return text.length > 0 ? text : nil;
+}
 
 static OSStatus hull_hot_key_pressed(EventHandlerCallRef __unused next, EventRef __unused event, void *__unused data) {
     HullQuickEntryService *service = hull_quick_entry_service;
     NSRunningApplication *front = NSWorkspace.sharedWorkspace.frontmostApplication;
-    if (![front isEqual:NSRunningApplication.currentApplication]) service.source = front;
-    service.callback(service.context, NULL, NULL, NULL, 0);
+    BOOL elsewhere = ![front isEqual:NSRunningApplication.currentApplication];
+    if (elsewhere) service.source = front;
+    NSString *text = elsewhere ? hull_selected_text(front) : nil;
+    service.callback(service.context, text ? front.localizedName.UTF8String : NULL, text.UTF8String, NULL, 0);
     return noErr;
 }
 
