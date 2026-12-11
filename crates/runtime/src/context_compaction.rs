@@ -72,7 +72,7 @@ pub(super) struct CountRequest {
     pub tools: Vec<ToolSchema>,
     pub max_output_tokens: Option<u32>,
     pub effort: Option<ProviderEffort>,
-    pub images: Vec<(hull_core::ArtifactRef, Vec<u8>)>,
+    pub images: Vec<(hull_core::ArtifactRef, Arc<[u8]>)>,
 }
 
 /// Uses the adapter's provider-side counter for the exact submitted request shape. Unsupported or
@@ -343,7 +343,7 @@ impl Runtime {
         let request_messages = build_summary_request(&older, what_to_keep.as_deref())
             .map_err(|error| Box::new(SummaryFailure { error, usage: None }))?;
         let images = self
-            .load_image_attachments(&request_messages)
+            .load_image_attachments(&request_messages, &[])
             .await
             .map_err(|error| Box::new(SummaryFailure { error, usage: None }))?;
         let Some(request_tokens) = count_request_input(
@@ -354,7 +354,7 @@ impl Runtime {
                 tools: Vec::new(),
                 max_output_tokens: Some(limits.summary_output.min(limits.max_output)),
                 effort: effort.clone(),
-                images,
+                images: images.clone(),
             },
             cancellation.clone(),
         )
@@ -389,6 +389,7 @@ impl Runtime {
                 dispatch_context,
                 false,
                 Some(16 * 1024),
+                &images,
             )
             .await;
         let turn = match turn {

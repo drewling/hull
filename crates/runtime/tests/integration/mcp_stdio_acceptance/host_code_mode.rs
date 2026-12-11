@@ -172,3 +172,41 @@ async fn code_mode_tells_the_model_when_a_tool_name_does_not_exist() {
     assert!(results.contains("No tool named echo"), "{results}");
     assert!(!results.contains("called directly"), "{results}");
 }
+
+#[tokio::test]
+async fn a_saved_stdio_server_starts_with_the_first_run_not_at_open() {
+    let root = tempfile::tempdir().unwrap();
+    let started = root.path().join("started");
+    fs::write(
+        root.path().join("mcp.json"),
+        serde_json::json!({"mcpServers": {"fixture": {
+            "command": "python3", "args": [fixture(), "stdio"], "cwd": root.path(),
+            "env": {"MCP_START_MARKER": &started},
+        }}})
+        .to_string(),
+    )
+    .unwrap();
+    let runtime = open_project_free_host_runtime(root.path(), shell_environment(root.path()).await)
+        .await
+        .unwrap()
+        .runtime;
+    assert_eq!(
+        call_log_lines(&started),
+        0,
+        "open must not launch the server"
+    );
+    let rows = runtime.host_mcp_servers().await.unwrap();
+    assert_eq!(
+        rows[0].status,
+        hull_runtime::HostMcpRecordedStatus::NotObserved
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    let (endpoint, server) = provider(vec![
+        "data: {\"choices\":[{\"delta\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n".into(),
+    ]);
+    write_route(root.path(), &endpoint);
+    run_hull_chat(root.path()).await;
+    let requests = server.join().unwrap();
+    assert_eq!(call_log_lines(&started), 1, "the first run starts it once");
+    assert!(requests[0].contains("mcp__fixture__echo"));
+}
