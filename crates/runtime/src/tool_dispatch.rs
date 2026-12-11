@@ -405,25 +405,29 @@ impl Runtime {
         } else {
             context.project()
         };
-        // An idle reaper can retire host registrations. Take its gate while looking one up so a
-        // registration cannot be retired between this lookup and the MCP call starting.
-        let mut registration = if scope.is_none() {
+        // Project-seat lookup falls through to host MCP tools. Take the reaper gate for every
+        // lookup so a host registration cannot retire between selection and its call starting.
+        let mut registration = {
             let _permit = self
                 .inner
                 .host_mcp_mutation_gate
                 .acquire()
                 .await
                 .map_err(|_| RuntimeError::ShuttingDown)?;
-            self.touch_host_mcp();
-            self.scope_tool(scope, call.name())?
-        } else {
-            self.scope_tool(scope, call.name())?
+            let registration = self.scope_tool(scope, call.name())?;
+            if matches!(
+                registration.as_ref().map(|tool| &tool.backend),
+                Some(ToolBackend::Mcp { project: None, .. })
+            ) {
+                self.touch_host_mcp();
+            }
+            registration
         };
         // An idle host server was stopped; a run that prepared its tools earlier starts it again.
         if registration.is_none() && self.start_host_mcp().await.is_ok() {
             registration = self.scope_tool(scope, call.name())?;
         }
-        let Some(registration) = registration else {
+        let Some(mut registration) = registration else {
             return self.unavailable_tool(scope, call);
         };
         if matches!(registration.backend, ToolBackend::ProjectRequired) {
@@ -490,6 +494,34 @@ impl Runtime {
                 Ok(transformed) => call = transformed,
                 Err(outcome) => return finish_tool_call(call, outcome),
             }
+        }
+        if matches!(
+            &registration.backend,
+            ToolBackend::Mcp { project: None, .. }
+        ) {
+            let latest = {
+                let _permit = self
+                    .inner
+                    .host_mcp_mutation_gate
+                    .acquire()
+                    .await
+                    .map_err(|_| RuntimeError::ShuttingDown)?;
+                let latest = self.scope_tool(scope, call.name())?;
+                if matches!(
+                    latest.as_ref().map(|tool| &tool.backend),
+                    Some(ToolBackend::Mcp { project: None, .. })
+                ) {
+                    self.touch_host_mcp();
+                }
+                latest
+            };
+            registration = if let Some(latest) = latest {
+                latest
+            } else {
+                self.start_host_mcp().await?;
+                self.scope_tool(scope, call.name())?
+                    .ok_or(RuntimeError::UnknownTool)?
+            };
         }
         if let ToolBackend::Mcp {
             project: Some(project),

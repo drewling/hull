@@ -25,6 +25,10 @@ impl Runtime {
 
     /// Starts the one idle reaper after at least one local host session connected.
     pub(crate) fn start_idle_host_mcp_reaper(&self) {
+        // Only configured host servers can be recreated from the host registry after reaping.
+        if self.inner.data_dir.is_none() {
+            return;
+        }
         if let Ok(mut context) = self.inner.host_mcp.write()
             && !context.idle_sessions.is_empty()
             && !context.reaper_running
