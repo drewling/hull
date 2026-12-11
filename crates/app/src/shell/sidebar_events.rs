@@ -67,6 +67,12 @@ impl AppShell {
             SidebarEvent::OpenHullChat => self.open_hull_conversation(window, cx),
             SidebarEvent::OpenSettings => self.open_settings(window, cx),
             SidebarEvent::ShowAwayBriefing => self.open_away_briefing(window, cx),
+            SidebarEvent::ClearAwayBriefing => {
+                self.away.update(cx, |view, cx| view.dismiss_briefing(cx));
+                if self.destination == AppDestination::AwayBriefing {
+                    self.dismiss_away_briefing(window, cx);
+                }
+            }
             SidebarEvent::SetAway(away) => {
                 self.away
                     .update(cx, |view, cx| view.request_mode(*away, cx));

@@ -12,6 +12,8 @@ pub(crate) struct VoicePreferences {
     pub keep_awake: bool,
     /// The global shortcut that opens Quick Entry from any app. On until the user turns it off.
     pub quick_entry_shortcut: bool,
+    /// The Away interval whose briefing the user cleared; the next interval shows its own.
+    pub dismissed_away_briefing: Option<String>,
     path: PathBuf,
 }
 
@@ -41,8 +43,21 @@ impl VoicePreferences {
             appearance,
             keep_awake: flag("keep_awake", false),
             quick_entry_shortcut: flag("quick_entry_shortcut", true),
+            dismissed_away_briefing: preferences
+                .get("dismissed_away_briefing")
+                .and_then(|value| value.as_str())
+                .map(str::to_owned),
             path,
         }
+    }
+
+    /// Hides the briefing for this session even when saving it fails.
+    pub(crate) fn dismiss_away_briefing(&mut self, interval: String) -> Result<(), String> {
+        self.dismissed_away_briefing = Some(interval.clone());
+        update_preferences(&self.path, |preferences| {
+            preferences.insert("dismissed_away_briefing".to_owned(), interval.into());
+            Ok(())
+        })
     }
 
     pub(crate) fn set_quick_entry_shortcut(&mut self, enabled: bool) -> Result<(), String> {
