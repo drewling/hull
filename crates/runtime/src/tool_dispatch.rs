@@ -104,31 +104,106 @@ async fn dispatch_host_tool(
     finish_tool_call(call, outcome)
 }
 
+/// Built-in registrations, built once: `.0` runs in every scope and `.1` only in Hull chat.
+fn builtin_tools() -> &'static (
+    BTreeMap<String, ToolRegistration>,
+    BTreeMap<String, ToolRegistration>,
+) {
+    static BUILTIN: std::sync::OnceLock<(
+        BTreeMap<String, ToolRegistration>,
+        BTreeMap<String, ToolRegistration>,
+    )> = std::sync::OnceLock::new();
+    BUILTIN.get_or_init(|| {
+        let by_name = |registrations: Vec<ToolRegistration>| {
+            registrations
+                .into_iter()
+                .map(|registration| (registration.schema().name.clone(), registration))
+                .collect()
+        };
+        let everywhere = crate::tools::host::tool_schemas()
+            .into_iter()
+            .chain([crate::tools::skill_install::schema()])
+            .map(ToolRegistration::lead)
+            .collect();
+        // Hull chat shares the seats' catalog: it aims a targetable project tool at a project
+        // by ID, and a seat uses its own project's registrations.
+        let chat_only = crate::tools::targetable_tool_schemas()
+            .into_iter()
+            .chain(crate::tools::project_run_tool_schemas())
+            .map(ToolRegistration::project_required)
+            .chain([ToolRegistration::host_shell()])
+            .collect();
+        (by_name(everywhere), by_name(chat_only))
+    })
+}
+
 impl Runtime {
-    /// Every tool a run in this scope can execute, by name. A run's tool list and its dispatch
-    /// both read this, so the model is offered exactly what can run.
+    /// The one tool a run in this scope can execute under `name`, or none. Precedence matches
+    /// `scope_tools`, so discovery and execution agree, without copying the catalog.
+    pub(crate) fn scope_tool(
+        &self,
+        project: Option<ProjectId>,
+        name: &str,
+    ) -> Result<Option<ToolRegistration>, RuntimeError> {
+        if let Some(project) = project
+            && let Some(registration) = self
+                .inner
+                .project_host_contexts
+                .read()
+                .map_err(|_| RuntimeError::StoreWorkerFailed)?
+                .get(&project)
+                .and_then(|context| context.tools.get(name))
+        {
+            return Ok(Some(registration.clone()));
+        }
+        let key = |scope| (scope, name.to_owned());
+        if let Some(registration) = project
+            .and_then(|project| self.inner.tools.get(&key(Some(project))))
+            .or_else(|| self.inner.tools.get(&key(None)))
+        {
+            return Ok(Some(registration.clone()));
+        }
+        if let Some(registration) = self
+            .inner
+            .host_mcp
+            .read()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?
+            .tools
+            .get(name)
+        {
+            return Ok(Some(registration.clone()));
+        }
+        let (everywhere, chat_only) = builtin_tools();
+        let builtin = if project.is_none() {
+            chat_only.get(name).or_else(|| everywhere.get(name))
+        } else {
+            everywhere.get(name).filter(|_| name != "send_message")
+        };
+        Ok(builtin.cloned())
+    }
+
+    /// Every tool a run in this scope can execute, by name. A run's tool list reads this and
+    /// dispatch reads `scope_tool`, so the model is offered exactly what can run.
     pub(crate) fn scope_tools(
         &self,
         project: Option<ProjectId>,
     ) -> Result<BTreeMap<String, ToolRegistration>, RuntimeError> {
-        let mut tools = BTreeMap::new();
+        let (everywhere, chat_only) = builtin_tools();
+        let mut tools: BTreeMap<String, ToolRegistration> = everywhere
+            .iter()
+            .filter(|(name, _)| project.is_none() || *name != "send_message")
+            .map(|(name, tool)| (name.clone(), tool.clone()))
+            .collect();
+        if project.is_none() {
+            tools.extend(
+                chat_only
+                    .iter()
+                    .map(|(name, tool)| (name.clone(), tool.clone())),
+            );
+        }
         let mut add = |registration: ToolRegistration| {
             tools.insert(registration.schema().name.clone(), registration);
         };
-        crate::tools::host::tool_schemas()
-            .into_iter()
-            .filter(|schema| project.is_none() || schema.name != "send_message")
-            .chain([crate::tools::skill_install::schema()])
-            .for_each(|schema| add(ToolRegistration::lead(schema)));
-        // Hull chat shares the seats' catalog: it aims a targetable project tool at a project
-        // by ID, and a seat uses its own project's registrations.
-        if project.is_none() {
-            crate::tools::targetable_tool_schemas()
-                .into_iter()
-                .chain(crate::tools::project_run_tool_schemas())
-                .for_each(|schema| add(ToolRegistration::project_required(schema)));
-            add(ToolRegistration::host_shell());
-        }
         self.inner
             .host_mcp
             .read()
@@ -330,7 +405,7 @@ impl Runtime {
         } else {
             context.project()
         };
-        let Some(registration) = self.scope_tools(scope)?.remove(call.name()) else {
+        let Some(registration) = self.scope_tool(scope, call.name())? else {
             return self.unavailable_tool(scope, call);
         };
         if matches!(registration.backend, ToolBackend::ProjectRequired) {

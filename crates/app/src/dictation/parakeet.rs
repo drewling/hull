@@ -6,9 +6,9 @@
 //! Drop that fallback if upstream splits capture from recognition.
 
 use std::{
-    cell::RefCell,
+    collections::HashMap,
     path::{Path, PathBuf},
-    rc::Rc,
+    sync::{Arc, LazyLock, Mutex},
     time::Duration,
 };
 
@@ -17,11 +17,44 @@ use gpui_component::speech::{
     RecognitionSession, SpeechError, SpeechRecognizer, SpeechSink, SpeechState,
 };
 use hull_voice::{ParakeetTranscriber, VoiceError, transcribe};
-use tokio::runtime::Handle;
+use tokio::{
+    runtime::Handle,
+    sync::{Mutex as AsyncMutex, OnceCell},
+};
 
 /// Transcribing a full minute can take a while, and the default wait would cut it off.
 const TRANSCRIPTION_WAIT: Duration = Duration::from_secs(120);
 const SAMPLE_RATE: u32 = 16_000;
+
+/// One loaded model per installed model directory, shared by every composer. Recordings stay in
+/// each session; only recognition goes through here, one decode at a time.
+#[derive(Default)]
+struct SharedModel {
+    transcriber: OnceCell<ParakeetTranscriber>,
+    decoding: AsyncMutex<()>,
+}
+
+impl SharedModel {
+    fn for_root(root: &Path) -> Arc<Self> {
+        static MODELS: LazyLock<Mutex<HashMap<PathBuf, Arc<SharedModel>>>> =
+            LazyLock::new(Mutex::default);
+        let mut models = MODELS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        Arc::clone(models.entry(root.to_owned()).or_default())
+    }
+
+    /// Loads the model on first use; a failed load is retried by the next recording.
+    async fn transcribe(&self, root: &Path, samples: Vec<i16>) -> Result<String, VoiceError> {
+        let transcriber = self
+            .transcriber
+            .get_or_try_init(|| ParakeetTranscriber::load(root))
+            .await?;
+        let _decoding = self.decoding.lock().await;
+        let text = transcribe(transcriber, samples, SAMPLE_RATE).await?;
+        Ok(text.as_str().to_owned())
+    }
+}
 
 pub(super) fn speech_state(
     root: Option<PathBuf>,
@@ -33,9 +66,9 @@ pub(super) fn speech_state(
         .stop_timeout(TRANSCRIPTION_WAIT);
     match root {
         Some(root) => state.recognizer(Parakeet {
+            model: SharedModel::for_root(&root),
             root,
             executor,
-            loaded: Rc::default(),
         }),
         None => state,
     }
@@ -48,7 +81,7 @@ pub(super) fn model_installed(root: &Path) -> bool {
 struct Parakeet {
     root: PathBuf,
     executor: Handle,
-    loaded: Rc<RefCell<Option<ParakeetTranscriber>>>,
+    model: Arc<SharedModel>,
 }
 
 impl SpeechRecognizer for Parakeet {
@@ -63,7 +96,7 @@ impl SpeechRecognizer for Parakeet {
             sink,
             root: self.root.clone(),
             executor: self.executor.clone(),
-            loaded: Rc::clone(&self.loaded),
+            model: Arc::clone(&self.model),
         }))
     }
 }
@@ -73,7 +106,7 @@ struct Session {
     sink: SpeechSink,
     root: PathBuf,
     executor: Handle,
-    loaded: Rc<RefCell<Option<ParakeetTranscriber>>>,
+    model: Arc<SharedModel>,
 }
 
 impl RecognitionSession for Session {
@@ -84,22 +117,16 @@ impl RecognitionSession for Session {
     /// Loads the model on first use, then transcribes everything recorded in one pass.
     fn finish(&mut self, cx: &mut App) {
         let samples = std::mem::take(&mut self.samples);
-        let (root, cached) = (self.root.clone(), self.loaded.borrow().clone());
-        let job = self.executor.spawn(async move {
-            let transcriber = match cached {
-                Some(transcriber) => transcriber,
-                None => ParakeetTranscriber::load(&root).await?,
-            };
-            let text = transcribe(&transcriber, samples, SAMPLE_RATE).await?;
-            Ok::<_, VoiceError>((transcriber, text))
-        });
-        let (sink, loaded) = (self.sink.clone(), Rc::clone(&self.loaded));
+        let (root, model) = (self.root.clone(), Arc::clone(&self.model));
+        let job = self
+            .executor
+            .spawn(async move { model.transcribe(&root, samples).await });
+        let sink = self.sink.clone();
         cx.spawn(async move |cx| {
             let outcome = job.await;
             cx.update(|cx| match outcome {
-                Ok(Ok((transcriber, text))) => {
-                    *loaded.borrow_mut() = Some(transcriber);
-                    sink.phrase(text.as_str().to_owned(), cx);
+                Ok(Ok(text)) => {
+                    sink.phrase(text, cx);
                     sink.finish(cx);
                 }
                 Ok(Err(error)) => sink.error(SpeechError::recognizer(error), cx),

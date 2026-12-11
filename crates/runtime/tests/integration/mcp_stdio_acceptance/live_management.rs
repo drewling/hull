@@ -209,7 +209,7 @@ async fn a_server_that_never_answers_does_not_block_saving_it() {
 }
 
 #[tokio::test]
-async fn startup_with_saved_servers_that_never_answer_waits_once_and_marks_them_failed() {
+async fn startup_with_saved_servers_that_never_answer_does_not_wait_for_them() {
     let root = tempfile::tempdir().unwrap();
     fs::write(
         root.path().join("mcp.json"),
@@ -233,7 +233,7 @@ async fn startup_with_saved_servers_that_never_answer_waits_once_and_marks_them_
     assert_eq!(rows.len(), 2);
     assert!(
         rows.iter()
-            .all(|row| row.status == HostMcpRecordedStatus::Skipped)
+            .all(|row| row.status == HostMcpRecordedStatus::NotObserved)
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
@@ -257,7 +257,7 @@ async fn a_passing_test_brings_a_failed_server_live() {
         .unwrap()
         .runtime;
     let rows = runtime.host_mcp_servers().await.unwrap();
-    assert_eq!(rows[0].status, HostMcpRecordedStatus::Skipped);
+    assert_eq!(rows[0].status, HostMcpRecordedStatus::NotObserved);
     fs::write(
         &script,
         format!("#!/bin/sh\nexec python3 '{}' stdio\n", fixture().display()),

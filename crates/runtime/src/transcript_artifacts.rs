@@ -11,6 +11,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     path::Path,
+    sync::Arc,
 };
 
 impl Runtime {
@@ -57,14 +58,18 @@ impl Runtime {
         })
     }
 
-    /// Reads back the files and images a user message cites.
+    /// Reads back the files and images the messages cite, validating each against its hash.
+    ///
+    /// Attachments already in `loaded` are reused instead of read again, so one provider request
+    /// reads each artifact once; ones the messages no longer cite are dropped.
     ///
     /// # Errors
     /// Returns an error if an attachment is missing, changed or cannot be read.
     pub async fn load_image_attachments(
         &self,
         messages: &[Message],
-    ) -> Result<Vec<(ArtifactRef, Vec<u8>)>, RuntimeError> {
+        loaded: &[(ArtifactRef, Arc<[u8]>)],
+    ) -> Result<Vec<(ArtifactRef, Arc<[u8]>)>, RuntimeError> {
         let mut artifacts = image_artifacts(messages);
         for message in messages
             .iter()
@@ -78,35 +83,47 @@ impl Runtime {
                 }
             }
         }
+        let mut attachments = Vec::new();
+        let mut artifacts = artifacts;
+        artifacts.retain(|artifact| {
+            let reused = loaded.iter().find(|(candidate, _)| candidate == artifact);
+            if let Some(attachment) = reused {
+                attachments.push(attachment.clone());
+            }
+            reused.is_none()
+        });
         if artifacts.is_empty() {
-            return Ok(Vec::new());
+            return Ok(attachments);
         }
         let root = self.inner.artifact_root.clone();
-        self.blocking_call(move || {
-            artifacts
-                .into_iter()
-                .map(|artifact| {
-                    if !matches!(
-                        artifact.media_type.as_deref(),
-                        Some("image/png" | "image/jpeg" | "application/octet-stream")
-                    ) {
-                        return Err(RuntimeError::ArtifactWrite);
-                    }
-                    let file = crate::workflows::open_artifact_file(&root, &artifact)?;
-                    let mut bytes = Vec::new();
-                    file.take((5 * 1024 * 1024 + 1) as u64)
-                        .read_to_end(&mut bytes)
-                        .map_err(artifact_write_cause)?;
-                    if bytes.len() > 5 * 1024 * 1024
-                        || ContentHash::sha256(&bytes) != artifact.content_hash
-                    {
-                        return Err(RuntimeError::ArtifactWrite);
-                    }
-                    Ok((artifact, bytes))
-                })
-                .collect()
-        })
-        .await
+        attachments.extend(
+            self.blocking_call(move || {
+                artifacts
+                    .into_iter()
+                    .map(|artifact| {
+                        if !matches!(
+                            artifact.media_type.as_deref(),
+                            Some("image/png" | "image/jpeg" | "application/octet-stream")
+                        ) {
+                            return Err(RuntimeError::ArtifactWrite);
+                        }
+                        let file = crate::workflows::open_artifact_file(&root, &artifact)?;
+                        let mut bytes = Vec::new();
+                        file.take((5 * 1024 * 1024 + 1) as u64)
+                            .read_to_end(&mut bytes)
+                            .map_err(artifact_write_cause)?;
+                        if bytes.len() > 5 * 1024 * 1024
+                            || ContentHash::sha256(&bytes) != artifact.content_hash
+                        {
+                            return Err(RuntimeError::ArtifactWrite);
+                        }
+                        Ok((artifact, Arc::from(bytes)))
+                    })
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .await?,
+        );
+        Ok(attachments)
     }
 
     pub(super) async fn load_completed_chat_history(

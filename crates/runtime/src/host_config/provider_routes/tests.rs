@@ -51,10 +51,20 @@ async fn concurrent_project_registration_reuses_one_host_mcp_child() {
         serde_json::to_vec(&config).unwrap(),
     )
     .unwrap();
-    let startup_dir = data_dir.clone();
     let env = environment(directory.path()).await;
-    let startup =
-        tokio::spawn(async move { super::open_project_free_host_runtime(&startup_dir, env).await });
+    let runtime = super::open_project_free_host_runtime(&data_dir, env)
+        .await
+        .unwrap()
+        .runtime;
+    assert!(
+        !start_marker.exists(),
+        "open must not launch the host child"
+    );
+    // Two first callers share one connection attempt.
+    let starts = tokio::spawn({
+        let runtime = runtime.clone();
+        async move { tokio::join!(runtime.start_host_mcp(), runtime.start_host_mcp()) }
+    });
     let mut gate = tokio::time::timeout(Duration::from_secs(60), listener.accept())
         .await
         .expect("host MCP must reach the request gate")
@@ -69,8 +79,9 @@ async fn concurrent_project_registration_reuses_one_host_mcp_child() {
     );
     gate.write_all(b"1").await.unwrap();
     drop(gate);
-    let opened = startup.await.unwrap().unwrap();
-    let runtime = opened.runtime;
+    let (first, second) = starts.await.unwrap();
+    first.unwrap();
+    second.unwrap();
     let project = ProjectId::new();
     runtime
         .create_project(project, "Concurrent MCP registration".into(), project_root)
