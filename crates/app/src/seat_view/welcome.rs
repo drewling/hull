@@ -139,6 +139,16 @@ pub(crate) fn welcome_scroll(
         )
 }
 
+/// Records the top of the composer's box each frame.
+fn composer_top_probe(top: std::rc::Rc<std::cell::Cell<Option<gpui::Pixels>>>) -> impl IntoElement {
+    gpui::canvas(
+        move |bounds, _, _| top.set(Some(bounds.top())),
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .size_full()
+}
+
 impl SeatView {
     fn fill_welcome_prompt(&mut self, prompt: &str, window: &mut Window, cx: &mut Context<Self>) {
         if !self.editor.read(cx).value().is_empty() {
@@ -166,18 +176,14 @@ impl SeatView {
                     .flex_col()
                     .gap(px(spacing::XS))
                     .child(
-                        div()
-                            .relative()
-                            .w_full()
-                            .child(self.composer_with_suggestions(true, window, cx))
-                            .child(
-                                gpui::canvas(
-                                    move |bounds, _, _| top.set(Some(bounds.top())),
-                                    |_, _, _, _| {},
-                                )
-                                .absolute()
-                                .size_full(),
-                            ),
+                        self.glide_composer(
+                            div()
+                                .relative()
+                                .w_full()
+                                .child(self.composer_with_suggestions(true, window, cx))
+                                .child(composer_top_probe(top)),
+                            cx,
+                        ),
                     )
                     .children(self.render_model_save_recovery(window, cx)),
                 cx,
@@ -324,14 +330,16 @@ impl Render for SeatView {
         let welcome = transcript.is_empty_hull_chat() && !transcript.is_find_open();
         let initial_history_pending = transcript.is_initial_hull_history_pending();
         self.sync_composer(welcome, window, cx);
-        if welcome {
-            self.composer_glide = None;
-        } else if self.was_welcome
-            && !cx.reduce_motion()
-            && let Some(from) = self.welcome_composer_top.get()
-        {
-            self.glides += 1;
-            self.composer_glide = Some((self.glides, from));
+        if welcome != self.was_welcome {
+            let from = if welcome {
+                self.docked_composer_top.take()
+            } else {
+                self.welcome_composer_top.get()
+            };
+            self.composer_glide = from.filter(|_| !cx.reduce_motion()).map(|from| {
+                self.glides += 1;
+                (self.glides, from)
+            });
         }
         self.was_welcome = welcome;
         let chat = div()
@@ -590,8 +598,9 @@ impl SeatView {
             .when_some(suggestions, |popup, panel| popup.content(panel))
     }
 
-    /// The first send from the welcome screen glides the composer from where it sat to its docked
-    /// place on a short ease-out; every other time it is just there.
+    /// Leaving the welcome with the first send glides the composer from where it sat to its
+    /// docked place, and clearing the chat glides it back, on a short ease-out; every other time
+    /// it is just there.
     fn glide_composer(&self, composer: gpui::Div, cx: &gpui::App) -> gpui::AnyElement {
         use gpui::AnimationExt as _;
         use gpui_component::ActiveTheme as _;
@@ -720,11 +729,16 @@ impl SeatView {
                             .max_w(px(CHAT_COLUMN_MAX_WIDTH))
                             .when(menu_open, |composer| composer.min_h_0().flex_shrink_1())
                             .when(!menu_open, |composer| composer.flex_shrink_0())
+                            .relative()
                             .child(self.composer_with_suggestions(
                                 !initial_history_pending,
                                 window,
                                 cx,
-                            )),
+                            ))
+                            .when(!initial_history_pending, |composer| {
+                                // Only a settled chat can be cleared back to the welcome.
+                                composer.child(composer_top_probe(self.docked_composer_top.clone()))
+                            }),
                         cx,
                     ),
                 )

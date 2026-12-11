@@ -65,7 +65,21 @@ use launch::{AppLaunch, usage};
 use quit_warning::QuitWarningState;
 use shell::AppShell;
 
-actions!(hull_app, [ShowAbout, CheckForUpdates, InstallCli, Quit]);
+actions!(
+    hull_app,
+    [
+        ShowAbout,
+        CheckForUpdates,
+        InstallCli,
+        Quit,
+        HideApp,
+        HideOtherApps,
+        ShowAllApps,
+        MinimizeWindow,
+        ZoomWindow,
+        ToggleFullScreen
+    ]
+);
 
 /// Release tag the release workflow bakes in; a development build has none and never updates.
 const RELEASE_VERSION: Option<&str> = option_env!("HULL_VERSION");
@@ -413,7 +427,19 @@ fn install_app_commands(cx: &mut App, data_dir: Option<&std::path::Path>) {
     cx.on_action(check_for_updates);
     cx.on_action(install_cli);
     cx.on_action(quit);
-    cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
+    cx.on_action(|_: &HideApp, cx| cx.hide());
+    cx.on_action(|_: &HideOtherApps, cx| cx.hide_other_apps());
+    cx.on_action(|_: &ShowAllApps, cx| cx.unhide_other_apps());
+    cx.on_action(|_: &MinimizeWindow, cx| active_window_do(cx, Window::minimize_window));
+    cx.on_action(|_: &ZoomWindow, cx| active_window_do(cx, Window::zoom_window));
+    cx.on_action(|_: &ToggleFullScreen, cx| active_window_do(cx, Window::toggle_fullscreen));
+    cx.bind_keys([
+        KeyBinding::new("cmd-q", Quit, None),
+        KeyBinding::new("cmd-h", HideApp, None),
+        KeyBinding::new("cmd-alt-h", HideOtherApps, None),
+        KeyBinding::new("cmd-m", MinimizeWindow, None),
+        KeyBinding::new("ctrl-cmd-f", ToggleFullScreen, None),
+    ]);
     menus::install(cx);
     cx.on_window_closed(|cx, _window_id| {
         if cx.windows().is_empty() {
@@ -424,6 +450,12 @@ fn install_app_commands(cx: &mut App, data_dir: Option<&std::path::Path>) {
 }
 
 const ABOUT_WINDOW_SIZE: (f32, f32) = (440.0, 520.0);
+
+fn active_window_do(cx: &mut App, action: fn(&Window)) {
+    if let Some(window) = cx.active_window() {
+        window.update(cx, |_, window, _| action(window)).ok(); // the window may be closing
+    }
+}
 
 fn show_about(_: &ShowAbout, cx: &mut App) {
     open_about(cx).detach();

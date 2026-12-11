@@ -28,6 +28,7 @@ pub enum PaletteCommandId {
     ToggleAway,
     BrowseProjectFiles,
     OpenTerminal,
+    ToggleTeamChats,
     Dictate,
     OpenRoutines,
     OpenUserModel,
@@ -111,6 +112,7 @@ pub(crate) fn apply_keymap_shortcuts(results: &mut [PaletteResult], keymap: &Key
             PaletteCommandId::StopTeam => Some(ActionId::StopTeam),
             PaletteCommandId::OpenAwayBriefing => Some(ActionId::OpenAwayBriefing),
             PaletteCommandId::FindInChat => Some(ActionId::FindInChat),
+            PaletteCommandId::ToggleTeamChats => Some(ActionId::ToggleTeamChats),
             PaletteCommandId::Dictate => Some(ActionId::Dictate),
             _ => None,
         };
@@ -193,6 +195,15 @@ pub fn app_palette_results(
                 runtime_availability.clone(),
             ),
         );
+        results.push(PaletteResult::new(
+            PaletteResultId::Command(PaletteCommandId::ToggleTeamChats),
+            "Actions",
+            "Toggle tiled chats".to_owned(),
+            "Show every seat's chat in a grid, or return to one chat".to_owned(),
+            &["tile", "tiled", "grid", "team", "chats", "layout"],
+            keymap::chord(ActionId::ToggleTeamChats).map(str::to_owned),
+            runtime_availability.clone(),
+        ));
     }
     results.extend(project_actions());
     results.extend(navigation_actions(

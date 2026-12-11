@@ -226,6 +226,16 @@ impl AppShell {
         }
         if cx
             .try_global::<KeymapState>()
+            .is_some_and(|state| keymap::matches_state(event, ActionId::ToggleTeamChats, state))
+            && !event.is_held
+            && self.active_seat_view(cx).is_some()
+        {
+            self.toggle_team_chats(window, cx);
+            window.prevent_default();
+            return true;
+        }
+        if cx
+            .try_global::<KeymapState>()
             .is_some_and(|state| keymap::matches_state(event, ActionId::OpenSettings, state))
             && !event.is_held
         {

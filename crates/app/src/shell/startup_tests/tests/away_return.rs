@@ -75,6 +75,8 @@ async fn away_switch_recovers_when_foreground_reads_are_busy(cx: &mut gpui::Test
             away.footer_state().status == AwayFooterStatus::Present && !away.footer_state().busy
         })
         .await;
+    // The badge remains mounted while its exit animation runs.
+    window.executor().advance_clock(Duration::from_secs(1));
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         assert!(

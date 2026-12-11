@@ -7,7 +7,7 @@ use gpui::{
     AnyElement, App, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
     Styled as _, div, px,
 };
-use gpui_component::{Disableable as _, h_flex, v_flex};
+use gpui_component::{Disableable as _, v_flex};
 use hull_runtime::{
     SetupChange, SetupFolderUse, SetupImportChoices, SetupImportPlan, SetupMcpNeed, SetupSignIn,
     SetupValueKind, auth::AuthProvider,
@@ -500,34 +500,15 @@ fn summary_row(
     trailing: Option<AnyElement>,
     cx: &App,
 ) -> AnyElement {
-    let theme = cx.hull_theme();
-    h_flex()
+    use super::tools::{
+        settings_row_meta, settings_row_shell, settings_row_stack, settings_row_title,
+    };
+    settings_row_shell(0., cx)
         .id(id)
-        .w_full()
-        .min_w_0()
-        .items_center()
-        .gap(px(spacing::SM))
-        .py(px(spacing::XS))
-        .border_b_1()
-        .border_color(theme.border)
         .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .gap(px(crate::theme::SETTINGS_ROW_TEXT_GAP))
-                .child(
-                    div()
-                        .text_size(px(BODY_SIZE))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(theme.text)
-                        .child(title),
-                )
-                .child(
-                    div()
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.text_muted)
-                        .child(detail),
-                ),
+            settings_row_stack()
+                .child(settings_row_title(title, cx))
+                .child(settings_row_meta(detail, cx)),
         )
         .children(trailing)
         .into_any_element()

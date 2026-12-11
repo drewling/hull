@@ -140,6 +140,10 @@ pub struct AppShell {
     project_files_focus: FocusHandle,
     sidebar_region_focus: FocusHandle,
     sidebar_switcher_focus: FocusHandle,
+    /// Whether Away was on at the last change, and the pending exit that keeps its badge on screen
+    /// while it fades out.
+    away_badge_on: bool,
+    away_badge_leaving: Option<Task<()>>,
     away_return_destination: Option<AppDestination>,
     away_return_focus: Option<FocusHandle>,
     runtime_data_dir: Option<std::path::PathBuf>,
@@ -178,14 +182,11 @@ pub struct AppShell {
     project_notice: Option<String>,
     started_seat_to_select: Option<hull_core::SeatId>,
     seat_view: Option<gpui::Entity<SeatViewEntity>>,
-    /// Each seat's open Terminal, kept while Hull runs so switching seats leaves the shell running.
-    /// The subscription drops the session when its shell exits.
+    /// Each seat's open Terminal tabs, kept while Hull runs so switching seats leaves the shells
+    /// running. The subscription drops them when the last shell exits.
     seat_terminals: std::collections::HashMap<
         SeatViewTarget,
-        (
-            gpui::Entity<crate::seat_view::TerminalSession>,
-            Subscription,
-        ),
+        (gpui::Entity<crate::seat_view::TerminalTabs>, Subscription),
     >,
     /// The previous seat's view, drawn over `seat_view` until its first history load settles so a
     /// switch changes the screen in one frame instead of showing a loading skeleton.
@@ -463,7 +464,12 @@ impl AppShell {
         cx.observe(&sidebar, |_, _, cx| cx.notify()).detach();
         let away = cx.new(|_| crate::away::AwayView::default());
         cx.subscribe_in(&away, window, Self::on_away_event).detach();
-        cx.observe(&away, |_, _, cx| cx.notify()).detach();
+        cx.observe(&away, |shell, away, cx| {
+            let on = away.read(cx).is_away();
+            shell.sync_away_badge(on, cx);
+            cx.notify();
+        })
+        .detach();
         if let Some(updater) = cx
             .try_global::<UpdaterGlobal>()
             .map(|global| global.0.clone())
@@ -497,6 +503,8 @@ impl AppShell {
             settings_return: None,
             snapshot,
             away,
+            away_badge_on: false,
+            away_badge_leaving: None,
             away_return_destination: None,
             away_return_focus: None,
             runtime_data_dir: launch.data_dir,

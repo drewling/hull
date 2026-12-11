@@ -42,7 +42,6 @@ pub struct AppAssets;
 impl AssetSource for AppAssets {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
         let asset = match path {
-            "icons/list-todo.svg" => include_bytes!("../assets/icons/list-todo.svg").as_slice(),
             "icons/recording-stop.svg" => {
                 include_bytes!("../assets/icons/recording-stop.svg").as_slice()
             }
@@ -88,7 +87,7 @@ impl AssetSource for AppAssets {
         if path == "icons" {
             let mut icons = gpui_kit::assets::Assets.list(path)?;
             icons.extend(HullIcons.list(path)?);
-            icons.extend(["list-todo.svg", "recording-stop.svg"].map(SharedString::from));
+            icons.extend(["recording-stop.svg"].map(SharedString::from));
             Ok(icons)
         } else if path == "status" {
             Ok([

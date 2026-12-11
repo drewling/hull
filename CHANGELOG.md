@@ -2,6 +2,26 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-alpha.23 (2026-12-11)
+
+### New
+
+- The terminal in a seat has tabs. Press ⌘T for a new terminal, ⌘W to close the current one and ⇧⌘[ or ⇧⌘] to move between them.
+- Resize any tile in tiled chats: drag its right edge, bottom edge or corner to make it wider or taller, or press Shift with an arrow key while it has focus. Tiles snap to whole cells and the others move out of the way.
+- Show or hide tiled chats from the keyboard with ⇧⌘T, or from the command palette ("Toggle tiled chats").
+- The menu bar has more of Hull: New Chat, Open Folder, Switch Project, Stop Team, Inbox, Toggle Sidebar, Find in Chat, Hide, Minimize, Zoom and Enter Full Screen, each with its shortcut.
+
+### Improved
+
+- The Away notice eases in and out, and the composer glides back up when you clear a chat. Both follow Reduce Motion.
+- Seat icons in the sidebar rail slide into place as the sidebar opens and closes.
+- The work-plan icon matches the rest of the icon set.
+- Settings rows for MCP servers and for setup export and import share one two-line layout.
+
+### Fixed
+
+- The terminal no longer draws a second line above it when a seat's chat is split with it.
+
 ## v0.1.0-alpha.22 (2026-12-11)
 
 ### New

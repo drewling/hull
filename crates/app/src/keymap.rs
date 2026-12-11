@@ -17,7 +17,12 @@ gpui::actions!(
         OpenSettings,
         OpenVoiceSettings,
         FindInChat,
-        OpenCommandPalette
+        OpenCommandPalette,
+        ToggleSidebar,
+        SwitchProject,
+        NewWork,
+        StopTeam,
+        ToggleTeamChats
     ]
 );
 
@@ -40,6 +45,7 @@ pub(crate) enum ActionId {
     OpenInbox,
     OpenAwayBriefing,
     FindInChat,
+    ToggleTeamChats,
     NextProjectHomeRow,
     PreviousProjectHomeRow,
     OpenProjectHomeRow,
@@ -65,6 +71,7 @@ impl ActionId {
             Self::OpenInbox => "open_inbox",
             Self::OpenAwayBriefing => "open_away_briefing",
             Self::FindInChat => "find_in_chat",
+            Self::ToggleTeamChats => "toggle_team_chats",
             Self::NextProjectHomeRow => "next_project_home_row",
             Self::PreviousProjectHomeRow => "previous_project_home_row",
             Self::OpenProjectHomeRow => "open_project_home_row",
@@ -203,6 +210,13 @@ pub(crate) const ACTION_BINDINGS: &[ActionBinding] = &[
         section: "Chat",
         chord: "secondary-f",
         context: "In a chat",
+    },
+    ActionBinding {
+        id: ActionId::ToggleTeamChats,
+        label: "Toggle tiled chats",
+        section: "Chat",
+        chord: "secondary-shift-t",
+        context: "In a project seat",
     },
     ActionBinding {
         id: ActionId::NextProjectHomeRow,
