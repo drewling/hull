@@ -347,7 +347,7 @@ fn user_image_is_sent_as_a_data_url() {
             }],
         );
         let request = request("http://127.0.0.1:1".into(), "openai", vec![message])
-            .with_images(vec![(artifact, bytes.clone())]);
+            .with_images(vec![(artifact, bytes.clone().into())]);
         let body = super::request_body(&request, false).unwrap();
         assert_eq!(
             body["input"][0]["content"][0]["image_url"],
@@ -373,7 +373,7 @@ fn user_file_keeps_name_and_bytes_in_responses_input() {
         }],
     );
     let request = request("http://127.0.0.1:1".into(), "openai", vec![message])
-        .with_images(vec![(artifact, bytes)]);
+        .with_images(vec![(artifact, bytes.into())]);
     let body = super::request_body(&request, false).unwrap();
     assert_eq!(body["input"][0]["content"][0]["type"], "input_file");
     assert_eq!(body["input"][0]["content"][0]["filename"], "notes.bin");
@@ -417,7 +417,7 @@ fn text_and_pdf_files_reach_responses_input_as_text_and_pdf() {
             }],
         );
         let request = request("http://127.0.0.1:1".into(), "openai", vec![message])
-            .with_images(vec![(artifact, bytes.to_vec())]);
+            .with_images(vec![(artifact, bytes.to_vec().into())]);
         let body = super::request_body(&request, false).unwrap();
         let part = &body["input"][0]["content"][0];
         assert_eq!(part["type"], expected.0);

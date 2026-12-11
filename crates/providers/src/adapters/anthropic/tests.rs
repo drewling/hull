@@ -62,7 +62,7 @@ fn user_image_is_sent_with_native_base64_source() {
         None,
     );
     let request = ProviderRequest::new(route, vec![message], vec![], None)
-        .with_images(vec![(artifact, bytes)]);
+        .with_images(vec![(artifact, bytes.into())]);
     let body = super::request_body(&request).unwrap();
     assert_eq!(
         body["messages"][0]["content"][0]["source"]["media_type"],
@@ -135,7 +135,7 @@ fn files_use_pdf_document_only_when_bytes_are_pdf() {
             None,
         );
         ProviderRequest::new(route, vec![message], vec![], None)
-            .with_images(vec![(artifact, bytes.to_vec())])
+            .with_images(vec![(artifact, bytes.to_vec().into())])
     };
     let body = super::request_body(&make_request(b"%PDF-bytes")).unwrap();
     assert_eq!(body["messages"][0]["content"][0]["title"], "document.pdf");
