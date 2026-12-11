@@ -99,7 +99,7 @@ impl WebFetchTool {
             "description": "Fetch a public web page and return its text. Long pages come back in sections: when next_offset is present, call again with it as offset to read on. RSS and Atom feeds return a list of entries.",
             "properties": {
                 "url": {"type": "string", "minLength": 1},
-                "offset": {"type": "integer", "minimum": 0, "description": "Byte offset into the page text, from a previous next_offset."}
+                "offset": {"type": "integer", "description": "Nonnegative byte offset into the page text, from a previous next_offset."}
             },
             "required": ["url"],
             "additionalProperties": false
