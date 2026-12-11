@@ -1,19 +1,22 @@
 //! Updates a skill installed from GitHub only while its files still match the installed revision.
 
 #[cfg(unix)]
+use super::super::storage::current_definition_revision;
+#[cfg(unix)]
 use super::super::storage::write_configuration;
 use super::super::{
-    Runtime, RuntimeError, SkillConfiguration, configuration_path,
-    storage::{current_definition_revision, read_configuration},
+    Runtime, RuntimeError, SkillConfiguration, configuration_path, storage::read_configuration,
 };
+#[cfg(unix)]
 use super::install::{candidate_target_name, package_install_issue};
+#[cfg(unix)]
+use crate::skills::discovery::install::InstallTarget;
 use crate::skills::{
     SkillDefinitionIdentity,
     discovery::{
         self, GitHubSkillCandidate, GitHubSkillInstallIssue, GitHubSkillInstallation,
         GitHubSkillUpdate, GitHubSkillUpdateCheck, GitHubSkillUpdateOutcome,
         github::{LatestRevision, VerifiedSkillPackage},
-        install::InstallTarget,
     },
 };
 #[cfg(unix)]
@@ -21,9 +24,12 @@ use std::os::unix::{
     ffi::OsStrExt,
     fs::{OpenOptionsExt, PermissionsExt},
 };
+#[cfg(unix)]
 use std::{
     fs::{self, OpenOptions},
     io::{self, Read},
+};
+use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
@@ -38,6 +44,8 @@ pub(super) struct UpdateCommit {
     pub(super) installed_commit_sha: String,
     pub(super) candidate: GitHubSkillCandidate,
     pub(super) package: VerifiedSkillPackage,
+    #[cfg(windows)]
+    pub(super) old_package: VerifiedSkillPackage,
 }
 
 impl Runtime {
@@ -61,8 +69,25 @@ impl Runtime {
             Ok(LatestRevision::Changed(latest)) => latest,
         };
         let installed_commit_sha = candidate.commit_sha.clone();
+        #[cfg(windows)]
+        let old_package =
+            match discovery::github::prepare_candidate(installed.candidate.clone()).await {
+                Ok(package) => package,
+                Err(issue) => return Ok(GitHubSkillUpdateCheck::Failed(issue)),
+            };
+        #[cfg(windows)]
+        let old_tree_sha = installed.candidate.directory_tree_sha.clone();
         let edited = self
-            .blocking_call(move || edited(&installed.path, &installed.candidate))
+            .blocking_call(move || {
+                #[cfg(windows)]
+                {
+                    edited_windows(&installed.path, &old_package, &old_tree_sha)
+                }
+                #[cfg(unix)]
+                {
+                    edited(&installed.path, &installed.candidate)
+                }
+            })
             .await?;
         Ok(GitHubSkillUpdateCheck::Available(Box::new(
             GitHubSkillUpdate {
@@ -92,6 +117,12 @@ impl Runtime {
             Ok(package) => package,
             Err(issue) => return Ok(GitHubSkillUpdateOutcome::Rejected(issue)),
         };
+        #[cfg(windows)]
+        let old_package =
+            match discovery::github::prepare_candidate(installed.candidate.clone()).await {
+                Ok(package) => package,
+                Err(issue) => return Ok(GitHubSkillUpdateOutcome::Rejected(issue)),
+            };
         let commit = UpdateCommit {
             config_path: configuration_path(&self.inner.artifact_root),
             lock: Arc::clone(&self.inner.skill_config_lock),
@@ -99,6 +130,8 @@ impl Runtime {
             installed_commit_sha: update.installed_commit_sha,
             candidate: update.candidate,
             package,
+            #[cfg(windows)]
+            old_package,
         };
         self.blocking_call(move || commit_update(commit)).await
     }
@@ -115,6 +148,8 @@ impl Runtime {
         let lock = Arc::clone(&self.inner.skill_config_lock);
         self.blocking_call(move || {
             let _guard = lock.lock().map_err(|_| RuntimeError::StoreWorkerFailed)?;
+            #[cfg(windows)]
+            windows_transaction::recover_locked(&config_path)?;
             let configuration: SkillConfiguration = read_configuration(&config_path)?;
             configuration
                 .github_installs
@@ -168,6 +203,16 @@ pub(super) fn record_install(
     )
 }
 
+#[cfg(windows)]
+pub(super) fn commit_update(
+    commit: UpdateCommit,
+) -> Result<GitHubSkillUpdateOutcome, RuntimeError> {
+    let lock = Arc::clone(&commit.lock);
+    let _guard = lock.lock().map_err(|_| RuntimeError::StoreWorkerFailed)?;
+    windows_transaction::commit(commit)
+}
+
+#[cfg(unix)]
 pub(super) fn commit_update(
     commit: UpdateCommit,
 ) -> Result<GitHubSkillUpdateOutcome, RuntimeError> {
@@ -188,7 +233,15 @@ pub(super) fn commit_update(
             GitHubSkillInstallIssue::CandidateChanged,
         ));
     }
-    if edited(&commit.directory, &installed.candidate)? {
+    #[cfg(windows)]
+    let has_edits = edited_windows(
+        &commit.directory,
+        &commit.old_package,
+        &installed.candidate.directory_tree_sha,
+    )?;
+    #[cfg(unix)]
+    let has_edits = edited(&commit.directory, &installed.candidate)?;
+    if has_edits {
         return Ok(GitHubSkillUpdateOutcome::LocalChanges);
     }
     let (Some(root), Ok(name)) = (
@@ -238,6 +291,7 @@ pub(super) fn commit_update(
 }
 
 /// Whether the installed files differ from the installed revision's Git tree.
+#[cfg(unix)]
 fn edited(directory: &Path, installed: &GitHubSkillCandidate) -> Result<bool, RuntimeError> {
     let tree = git_tree_sha(directory)
         .map_err(|_| RuntimeError::SkillDefinitionChanged(directory.to_path_buf()))?;
@@ -301,12 +355,13 @@ fn git_tree_sha(directory: &Path) -> io::Result<Option<sha1_smol::Digest>> {
 }
 
 #[cfg(windows)]
-fn git_tree_sha(_directory: &Path) -> io::Result<Option<sha1_smol::Digest>> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "Git tree verification for skill updates is unavailable on Windows",
-    ))
-}
+#[path = "update/windows_manifest.rs"]
+mod windows_manifest;
+#[cfg(windows)]
+use windows_manifest::edited_windows;
+#[cfg(windows)]
+#[path = "update/windows_transaction.rs"]
+mod windows_transaction;
 
 fn git_object_sha(kind: &str, body: &[u8]) -> sha1_smol::Digest {
     let mut hasher = sha1_smol::Sha1::new();
@@ -315,5 +370,5 @@ fn git_object_sha(kind: &str, body: &[u8]) -> sha1_smol::Digest {
     hasher.digest()
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests;

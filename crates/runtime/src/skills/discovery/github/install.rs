@@ -155,7 +155,6 @@ async fn fetch_package_files(
         files.push(PackageFile {
             relative_path: relative_path.to_owned(),
             bytes,
-            #[cfg(unix)]
             executable: entry.mode == "100755",
         });
     }

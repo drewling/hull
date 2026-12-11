@@ -496,6 +496,7 @@ pub(crate) use unix_impl::{
 pub(crate) struct PackageFile {
     pub(crate) relative_path: String,
     pub(crate) bytes: Vec<u8>,
+    pub(crate) executable: bool,
 }
 
 #[cfg(windows)]
@@ -519,4 +520,8 @@ pub(crate) enum InstallTarget {
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub(crate) use windows::{DirectoryIdentity, inspect_install_target, install_package};
+pub(crate) use windows::{
+    Destination, DirectoryIdentity, delete_matching_empty_private_directory, identity_of_directory,
+    inspect_install_target, install_package, prepare_replacement, rename_matching_directory,
+    valid_private_transaction_name,
+};
