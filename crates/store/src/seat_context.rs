@@ -2,7 +2,7 @@ use super::{
     ProjectId, RUN_COLUMNS, RunId, RunRecord, SeatId, Store, StoreError, TranscriptRecord,
     parse_id, parse_run, raw_run, validate_project_seat,
 };
-use hull_core::{Message, MessageId};
+use hull_core::{Message, MessageId, Role};
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 
 #[cfg(test)]
@@ -39,6 +39,74 @@ impl Store {
             )?;
             transaction.commit()?;
             Ok(())
+        })
+    }
+
+    /// Ends the seat's chat at `message`: an agent reply is kept and everything after it is left
+    /// out, a user message is left out with everything after it and returned so the caller can
+    /// put it back for editing. Rows stay stored for usage and work records, and files or other
+    /// actions already taken are untouched. `None` selects the project-free Hull lead.
+    ///
+    /// # Errors
+    /// Returns `InvalidTransition` when the seat has an active run and `RunNotFound` when
+    /// `message` is not a user message or agent reply in the seat's chat.
+    pub fn rewind_chat(
+        &self,
+        project: Option<ProjectId>,
+        seat: SeatId,
+        message: MessageId,
+    ) -> Result<Option<Message>, StoreError> {
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            crate::seat_view::validate_seat_scope(&transaction, project, seat)?;
+            if seat_has_active_run(&transaction, project, seat)? {
+                return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
+            }
+            let found = find_rewind_target(&transaction, project, seat, message)?
+                .filter(|found| matches!(found.message.role(), Role::User | Role::Assistant))
+                .ok_or(StoreError::Run(crate::RunErrorKind::NotFound))?;
+            let is_user = found.message.role() == Role::User;
+            transaction.execute(
+                "UPDATE transcripts SET rewound=1 WHERE run_id=?1 AND sequence>?2",
+                params![found.run, found.sequence - i64::from(is_user)],
+            )?;
+            transaction.execute(
+                "UPDATE runs SET rewound=1
+                  WHERE project_id IS ?1 AND seat_id=?2
+                    AND (rowid>?3 OR (id=?4 AND NOT EXISTS(
+                          SELECT 1 FROM transcripts WHERE run_id=?4 AND NOT rewound)))",
+                params![
+                    project.map(|project| project.to_string()),
+                    seat.to_string(),
+                    found.run_rowid,
+                    found.run,
+                ],
+            )?;
+            if is_user {
+                // A task's saved input replays on its next run, so the rewound message and the
+                // input after it go too.
+                let input: Option<(String, String)> = transaction
+                    .query_row(
+                        "SELECT t.id,t.input_json FROM runs r JOIN tasks t ON t.id=r.task_id
+                          WHERE r.id=?1 AND t.input_json IS NOT NULL",
+                        [&found.run],
+                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    )
+                    .optional()?;
+                if let Some((task, input)) = input {
+                    let mut input: Vec<Message> = serde_json::from_str(&input)?;
+                    if let Some(index) = input.iter().position(|saved| saved.id() == message) {
+                        input.truncate(index);
+                        transaction.execute(
+                            "UPDATE tasks SET input_json=?2 WHERE id=?1",
+                            params![task, serde_json::to_string(&input)?],
+                        )?;
+                    }
+                }
+            }
+            transaction.commit()?;
+            Ok(is_user.then_some(found.message))
         })
     }
 
@@ -134,7 +202,7 @@ impl Store {
                 .query_row(
                     &format!(
                         "SELECT {RUN_COLUMNS} FROM runs
-                          WHERE project_id=?1 AND seat_id=?2 AND state='completed'
+                          WHERE project_id=?1 AND seat_id=?2 AND state='completed' AND NOT rewound
                           ORDER BY rowid DESC LIMIT 1"
                     ),
                     params![project.to_string(), seat.to_string()],
@@ -197,6 +265,83 @@ fn seat_has_active_run(
         .map_err(StoreError::from)
 }
 
+/// The message a rewind ends the chat at, and the run holding it. A user message that only
+/// exists in a task's saved input sits before every row of the task's first run.
+struct RewindTarget {
+    run: String,
+    run_rowid: i64,
+    sequence: i64,
+    message: Message,
+}
+
+fn find_rewind_target(
+    transaction: &Transaction<'_>,
+    project: Option<ProjectId>,
+    seat: SeatId,
+    message: MessageId,
+) -> Result<Option<RewindTarget>, StoreError> {
+    let project = project.map(|project| project.to_string());
+    let start = context_start(transaction, seat)?;
+    let (seat, message_text) = (seat.to_string(), message.to_string());
+    let in_transcript = transaction
+        .query_row(
+            "SELECT r.id,r.rowid,t.sequence,t.message_json FROM transcripts t
+               JOIN runs r ON r.id=t.run_id
+              WHERE r.project_id IS ?1 AND r.seat_id=?2 AND NOT r.rewound AND NOT t.rewound
+                AND (?3 >= 0 OR r.rowid >= -?3) AND t.id>=?4 AND t.message_id=?5",
+            params![project, seat, start, start.max(0), message_text],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, String>(3)?,
+                ))
+            },
+        )
+        .optional()?;
+    if let Some((run, run_rowid, sequence, json)) = in_transcript {
+        return Ok(Some(RewindTarget {
+            run,
+            run_rowid,
+            sequence,
+            message: serde_json::from_str(&json)?,
+        }));
+    }
+    let in_input = transaction
+        .query_row(
+            "SELECT r.id,r.rowid,t.input_json FROM runs r JOIN tasks t ON t.id=r.task_id
+              WHERE r.project_id IS ?1 AND r.seat_id=?2 AND NOT r.rewound
+                AND (?3 >= 0 OR r.rowid >= -?3) AND instr(t.input_json,?4)>0
+                AND NOT EXISTS(SELECT 1 FROM runs earlier
+                                WHERE earlier.task_id=r.task_id AND earlier.seat_id=r.seat_id
+                                  AND earlier.rowid<r.rowid AND NOT earlier.rewound
+                                  AND (?3 >= 0 OR earlier.rowid >= -?3))",
+            params![project, seat, start, message_text],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            },
+        )
+        .optional()?;
+    let Some((run, run_rowid, input)) = in_input else {
+        return Ok(None);
+    };
+    let input: Vec<Message> = serde_json::from_str(&input)?;
+    Ok(input
+        .into_iter()
+        .find(|saved| saved.id() == message && saved.role() == Role::User)
+        .map(|message| RewindTarget {
+            run,
+            run_rowid,
+            sequence: 0,
+            message,
+        }))
+}
+
 /// Where a summary-bounded read starts: the run holding the coverage target and its sequence.
 struct Resume {
     run: String,
@@ -224,6 +369,7 @@ fn find_summary_target(
         "SELECT r.rowid,t.sequence,t.message_json FROM transcripts t
            JOIN runs r ON r.id=t.run_id
           WHERE r.project_id IS ?1 AND r.seat_id=?2 AND r.state='completed'
+            AND NOT r.rewound AND NOT t.rewound
             AND (?3 >= 0 OR r.rowid >= -?3) AND t.id>=?4
             AND instr(t.message_json, '\"covered_up_to\":')>0
           ORDER BY r.rowid DESC, t.sequence DESC",
@@ -232,6 +378,7 @@ fn find_summary_target(
         "SELECT r.id,r.rowid,t.sequence FROM transcripts t
            JOIN runs r ON r.id=t.run_id
           WHERE r.project_id IS ?1 AND r.seat_id=?2 AND r.state='completed'
+            AND NOT r.rewound AND NOT t.rewound
             AND (?3 >= 0 OR r.rowid >= -?3) AND t.id>=?4
             AND t.message_id=?5 AND (r.rowid,t.sequence) < (?6,?7)
           ORDER BY r.rowid DESC, t.sequence DESC LIMIT 1",
@@ -294,19 +441,19 @@ fn read_chat_history(
                                       WHERE earlier.task_id=r.task_id
                                         AND earlier.project_id IS r.project_id
                                         AND earlier.seat_id=r.seat_id
-                                        AND earlier.state='completed'
+                                        AND earlier.state='completed' AND NOT earlier.rewound
                                         AND earlier.rowid<r.rowid
                                         AND (?3 >= 0 OR earlier.rowid >= -?3))
                      THEN t.input_json END
            FROM runs r
            LEFT JOIN tasks t ON t.id=r.task_id AND t.project_id=r.project_id
-          WHERE r.project_id IS ?1 AND r.seat_id=?2 AND r.state='completed'
+          WHERE r.project_id IS ?1 AND r.seat_id=?2 AND r.state='completed' AND NOT r.rewound
             AND (?3 >= 0 OR r.rowid >= -?3) AND r.rowid >= ?4
           ORDER BY r.rowid",
     )?;
     let mut transcripts = transaction.prepare(
         "SELECT sequence,message_json FROM transcripts
-          WHERE run_id=?1 AND id>=?2 AND sequence>=?3 ORDER BY sequence",
+          WHERE run_id=?1 AND NOT rewound AND id>=?2 AND sequence>=?3 ORDER BY sequence",
     )?;
     let first_rowid = resume.map_or(0, |resume| resume.run_rowid);
     let mut history = Vec::new();

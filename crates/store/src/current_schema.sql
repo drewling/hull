@@ -155,6 +155,8 @@ CREATE TABLE runs(
     ended_at TEXT,
     error TEXT,
     source_task_id TEXT REFERENCES tasks(id),
+    -- Left out of its seat's chat after a rewind to an earlier message; kept for usage and work records.
+    rewound INTEGER NOT NULL DEFAULT 0 CHECK(rewound IN (0,1)),
     UNIQUE(project_id,id),
     CHECK((project_id IS NULL)=(task_id IS NULL))
 );
@@ -249,9 +251,11 @@ CREATE TABLE transcripts(
     message_id TEXT NOT NULL,
     created_at TEXT NOT NULL,
     message_json TEXT NOT NULL,
-    UNIQUE(run_id,sequence),
+    -- Left out of the chat after a rewind; its sequence may be reused by a later message.
+    rewound INTEGER NOT NULL DEFAULT 0 CHECK(rewound IN (0,1)),
     UNIQUE(run_id,message_id)
 );
+CREATE UNIQUE INDEX transcripts_visible_sequence ON transcripts(run_id,sequence) WHERE rewound=0;
 -- GOAL 3, 14: one row per provider response, summed per seat and per mission.
 CREATE TABLE usage(
     id INTEGER PRIMARY KEY,

@@ -221,50 +221,40 @@ impl super::RuntimeHostData {
         let runtime = self.runtime.clone();
         self.executor
             .spawn(async move {
-                let Some(message) = runtime.take_back_seat_message(run)? else {
-                    return Ok(None);
-                };
-                let files = runtime
-                    .load_image_attachments(std::slice::from_ref(&message), &[])
-                    .await?;
-                let attachments = message
-                    .content()
-                    .iter()
-                    .filter_map(|block| {
-                        let (artifact, name) = match block {
-                            hull_core::ContentBlock::Image { artifact } => (artifact, None),
-                            hull_core::ContentBlock::File { artifact, name } => {
-                                (artifact, Some(name))
-                            }
-                            _ => return None,
-                        };
-                        let bytes = files.iter().find(|(file, _)| file == artifact)?.1.to_vec();
-                        Some(std::sync::Arc::new(match name {
-                            Some(name) => super::PendingAttachment {
-                                display_name: name.clone(),
-                                contents: super::AttachmentContent::File(bytes),
-                            },
-                            None => super::PendingAttachment {
-                                display_name: "image".to_owned(),
-                                contents: super::AttachmentContent::Image {
-                                    media_type: artifact
-                                        .media_type
-                                        .clone()
-                                        .unwrap_or_else(|| "image/png".to_owned()),
-                                    bytes,
-                                },
-                            },
-                        }))
-                    })
-                    .collect();
-                Ok::<_, hull_runtime::RuntimeError>(Some(TakenBackMessage {
-                    text: user_text(&message),
-                    attachments,
-                }))
+                match runtime.take_back_seat_message(run)? {
+                    Some(message) => composer_message(&runtime, &message).await.map(Some),
+                    None => Ok(None),
+                }
             })
             .await
             .map_err(|_| "Hull stopped before the message could be taken back.".to_owned())?
             .map_err(|error| error.to_string())
+    }
+
+    /// Ends the seat's chat at `message`. A rewound user message comes back for the composer; a
+    /// kept agent reply returns None.
+    pub(crate) async fn rewind_chat(
+        &self,
+        target: crate::seat_view::SeatViewTarget,
+        message: MessageId,
+    ) -> Result<Option<TakenBackMessage>, String> {
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move {
+                match runtime
+                    .rewind_chat(target.project, target.seat, message)
+                    .await?
+                {
+                    Some(message) => composer_message(&runtime, &message).await.map(Some),
+                    None => Ok(None),
+                }
+            })
+            .await
+            .map_err(|_| "Hull stopped before the chat could be rewound.".to_owned())?
+            .map_err(|error| match error {
+                hull_runtime::RuntimeError::RewindWhileRunActive => error.to_string(),
+                error => format!("The chat could not be rewound: {error}"),
+            })
     }
 
     pub(crate) async fn seat_run_state(
@@ -479,6 +469,48 @@ fn user_text(message: &Message) -> String {
                 })
         })
         .unwrap_or_default()
+}
+
+/// A user message as the composer takes it back: its text and the files it cited.
+async fn composer_message(
+    runtime: &hull_runtime::Runtime,
+    message: &Message,
+) -> Result<TakenBackMessage, hull_runtime::RuntimeError> {
+    let files = runtime
+        .load_image_attachments(std::slice::from_ref(message), &[])
+        .await?;
+    let attachments = message
+        .content()
+        .iter()
+        .filter_map(|block| {
+            let (artifact, name) = match block {
+                hull_core::ContentBlock::Image { artifact } => (artifact, None),
+                hull_core::ContentBlock::File { artifact, name } => (artifact, Some(name)),
+                _ => return None,
+            };
+            let bytes = files.iter().find(|(file, _)| file == artifact)?.1.to_vec();
+            Some(std::sync::Arc::new(match name {
+                Some(name) => super::PendingAttachment {
+                    display_name: name.clone(),
+                    contents: super::AttachmentContent::File(bytes),
+                },
+                None => super::PendingAttachment {
+                    display_name: "image".to_owned(),
+                    contents: super::AttachmentContent::Image {
+                        media_type: artifact
+                            .media_type
+                            .clone()
+                            .unwrap_or_else(|| "image/png".to_owned()),
+                        bytes,
+                    },
+                },
+            }))
+        })
+        .collect();
+    Ok(TakenBackMessage {
+        text: user_text(message),
+        attachments,
+    })
 }
 
 #[cfg(test)]

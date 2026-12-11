@@ -276,3 +276,50 @@ fn click(window: &mut gpui::VisualTestContext, label: &str) {
     });
     window.simulate_click(bounds.center(), gpui::Modifiers::default());
 }
+
+#[gpui::test]
+async fn hull_mcp_server_switch_saves_and_offers_the_client_configuration(
+    cx: &mut gpui::TestAppContext,
+) {
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    cx.update(|cx| {
+        cx.set_global(crate::voice_preferences::VoicePreferences::load(Some(
+            root.path(),
+        )));
+    });
+    let host = crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
+    let data = host.data();
+    let (view, window) = cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| McpSettingsView::new(Some(data), false, window, cx));
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    drop(view);
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(!window.update(|_, cx| {
+        cx.global::<crate::voice_preferences::VoicePreferences>()
+            .hull_mcp_server
+    }));
+    click(window, "Hull MCP server");
+    let saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(root.path().join("preferences.json")).unwrap())
+            .unwrap();
+    assert_eq!(saved["hull_mcp_server"], true);
+    click(window, "Copy Hull MCP server configuration");
+    let copied = window
+        .update(|_, cx| cx.read_from_clipboard())
+        .and_then(|item| item.text())
+        .unwrap();
+    let config: serde_json::Value = serde_json::from_str(&copied).unwrap();
+    assert_eq!(
+        config["mcpServers"]["hull"]["args"],
+        serde_json::json!(["mcp"])
+    );
+    assert!(
+        config["mcpServers"]["hull"]["command"]
+            .as_str()
+            .unwrap()
+            .ends_with("/hull")
+    );
+}

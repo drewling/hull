@@ -1,6 +1,6 @@
 use super::*;
 use crate::{AttemptId, CreateTaskWithInput, RunState};
-use hull_core::{ContentBlock, Message, MessageId, Role, TaskId};
+use hull_core::{ContentBlock, Message, MessageId, Role, SeatAttention, TaskId};
 use tempfile::TempDir;
 
 struct SourceFixture {
@@ -8,6 +8,7 @@ struct SourceFixture {
     store: Store,
     project: ProjectId,
     seat: SeatId,
+    task: TaskId,
     run: RunId,
     messages: Vec<Message>,
 }
@@ -89,9 +90,84 @@ fn source_fixture(completed: bool) -> SourceFixture {
         store,
         project,
         seat,
+        task,
         run,
         messages,
     }
+}
+
+#[test]
+fn rewound_runs_do_not_drive_seat_attention_or_hide_a_rerun_task_input() {
+    let fixture = source_fixture(true);
+    let failed = RunId::new();
+    fixture
+        .store
+        .begin_run(&crate::NewRun {
+            id: failed,
+            target: hull_core::RunTarget::Project {
+                project: fixture.project,
+                task: fixture.task,
+            },
+            seat: fixture.seat,
+            route_id: "route".to_owned(),
+            model: "model".to_owned(),
+        })
+        .unwrap();
+    fixture
+        .store
+        .finish_run(
+            failed,
+            RunState::Failed,
+            fixture.seat,
+            Some("failed branch"),
+        )
+        .unwrap();
+
+    fixture
+        .store
+        .rewind_chat(
+            Some(fixture.project),
+            fixture.seat,
+            fixture.messages[0].id(),
+        )
+        .unwrap();
+    assert_eq!(
+        fixture
+            .store
+            .seat_view_snapshot(fixture.project, 100)
+            .unwrap()
+            .seats[0]
+            .attention,
+        SeatAttention::None
+    );
+
+    let rerun = RunId::new();
+    fixture
+        .store
+        .begin_run(&crate::NewRun {
+            id: rerun,
+            target: hull_core::RunTarget::Project {
+                project: fixture.project,
+                task: fixture.task,
+            },
+            seat: fixture.seat,
+            route_id: "route".to_owned(),
+            model: "model".to_owned(),
+        })
+        .unwrap();
+    fixture
+        .store
+        .finish_run(rerun, RunState::Completed, fixture.seat, None)
+        .unwrap();
+    assert!(
+        fixture
+            .store
+            .chat_history_candidates(Some(fixture.project), Some(fixture.seat), None, 100)
+            .unwrap()
+            .iter()
+            .any(|candidate| candidate.run == rerun
+                && matches!(candidate.source, crate::ChatHistorySource::TaskInput(_)))
+    );
 }
 
 #[test]
@@ -492,4 +568,95 @@ fn project_history_resumes_without_the_covered_task_input() {
     assert_eq!(history[0].1[0].message, covered);
     assert_eq!(history[1].0.as_ref().unwrap().len(), 1);
     assert_eq!(history[1].1[0].message, summary);
+}
+
+#[test]
+fn rewinding_ends_the_chat_at_a_message_and_a_later_summary_stays_contiguous() {
+    let directory = TempDir::new().unwrap();
+    let store = Store::open(directory.path().join("store.sqlite3")).unwrap();
+    let (first, reply, wrong, wrong_reply) = (
+        text(Role::User, "first"),
+        text(Role::Assistant, "reply"),
+        text(Role::User, "wrong"),
+        text(Role::Assistant, "wrong reply"),
+    );
+    host_run(&store, &[&first, &reply, &wrong, &wrong_reply]);
+    let later = text(Role::User, "later");
+    host_run(&store, &[&later]);
+    let ids = |store: &Store| -> Vec<MessageId> {
+        history_messages(store.host_chat_history().unwrap())
+            .iter()
+            .map(Message::id)
+            .collect()
+    };
+
+    assert_eq!(
+        store
+            .rewind_chat(None, SeatId::HULL_LEAD, wrong.id())
+            .unwrap(),
+        Some(wrong.clone())
+    );
+    assert_eq!(ids(&store), [first.id(), reply.id()]);
+    assert_eq!(
+        store
+            .seat_transcript_run_sources(None, SeatId::HULL_LEAD)
+            .unwrap()
+            .len(),
+        1,
+        "the later run is out of the chat"
+    );
+
+    // A manual compaction summary lands on the run holding the kept rows, with no sequence gap.
+    let summary = text(Role::Assistant, "summary").with_covered_up_to(reply.id());
+    let run = store
+        .seat_transcript_run_sources(None, SeatId::HULL_LEAD)
+        .unwrap()[0]
+        .run;
+    store
+        .append_transcript(run, AttemptId::FIRST, &summary)
+        .unwrap();
+    let sequences: Vec<u64> = store
+        .context_transcripts(SeatId::HULL_LEAD, run)
+        .unwrap()
+        .iter()
+        .map(|record| record.sequence)
+        .collect();
+    assert_eq!(sequences, [0, 1, 2]);
+
+    assert!(matches!(
+        store.rewind_chat(None, SeatId::HULL_LEAD, wrong.id()),
+        Err(StoreError::Run(crate::RunErrorKind::NotFound))
+    ));
+}
+
+#[test]
+fn rewinding_a_task_input_message_removes_it_from_the_next_run() {
+    let fixture = source_fixture(true);
+    let SourceFixture {
+        store,
+        project,
+        seat,
+        run,
+        ..
+    } = &fixture;
+    let source = store
+        .seat_transcript_run_sources(Some(*project), *seat)
+        .unwrap()
+        .remove(0);
+    let input = source.input.unwrap().remove(0);
+
+    let returned = store
+        .rewind_chat(Some(*project), *seat, input.id())
+        .unwrap();
+
+    assert_eq!(returned, Some(input));
+    assert!(
+        store
+            .seat_transcript_run_sources(Some(*project), *seat)
+            .unwrap()
+            .is_empty()
+    );
+    let task = source.task.unwrap();
+    assert_eq!(store.task_input(*project, task).unwrap(), Some(Vec::new()));
+    assert!(store.run_record(Some(*project), *run).unwrap().is_some());
 }

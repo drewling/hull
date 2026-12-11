@@ -417,6 +417,7 @@ impl TranscriptView {
             })
             .collect();
         let question_answers = self.question_answers.clone();
+        let rewind_boundary = self.rewind_boundary();
         let visibility_owner = weak.clone();
         let find_results = self.find.as_ref().map(|find| find.results.clone());
         div().flex_1().min_h_0().w_full().flex().flex_col().child(
@@ -550,6 +551,7 @@ impl TranscriptView {
                                     } else {
                                         rendered
                                     };
+                                    let rewound = rewind_boundary.is_some_and(|end| index >= end);
                                     div()
                                         .w_full()
                                         .flex()
@@ -559,13 +561,32 @@ impl TranscriptView {
                                             row.pt(px(crate::theme::spacing::XL
                                                 + crate::theme::spacing::XXS))
                                         })
-                                        .child(message)
-                                        .child(super::questions::render_question_answers(
-                                            row,
-                                            &tool_pairs,
-                                            &question_answers,
-                                            render_context.cx,
-                                        ))
+                                        .when(rewind_boundary == Some(index), |row| {
+                                            row.child(render_rewind_divider(render_context.cx))
+                                        })
+                                        .child(
+                                            div()
+                                                .w_full()
+                                                .flex()
+                                                .flex_col()
+                                                .when(rewound, |row| {
+                                                    row.opacity(crate::theme::REWOUND_ROW_OPACITY)
+                                                })
+                                                .child(message)
+                                                .child(super::questions::render_question_answers(
+                                                    row,
+                                                    &tool_pairs,
+                                                    &question_answers,
+                                                    render_context.cx,
+                                                )),
+                                        )
+                                        .when(
+                                            index + 1 == rows.len()
+                                                && rewind_boundary == Some(rows.len()),
+                                            |row| {
+                                                row.child(render_rewind_divider(render_context.cx))
+                                            },
+                                        )
                                         .into_any()
                                 },
                             );
@@ -763,6 +784,7 @@ impl Render for TranscriptView {
                     .children(follow_latest)
                     .children(floating_toolbar),
             )
+            .children(self.render_rewind_confirmation(cx))
     }
 }
 
@@ -937,6 +959,35 @@ fn render_plain_message_row(
     .opacity(0.)
     .group_hover("transcript-message", |style| style.opacity(1.))
     .focus(|style| style.opacity(1.));
+    // A typed message or an agent reply; relayed seat messages and tool rows are not rewind points.
+    let message_id = message.id();
+    let rewind = (message.role() == Role::Assistant
+        || (message.role() == Role::User && sender.is_none()))
+    .then(|| {
+        let is_user = message.role() == Role::User;
+        let weak = weak.clone();
+        crate::components::action_button(
+            format!("transcript-message-rewind-{suffix}"),
+            crate::components::ActionVariant::Quiet,
+            crate::components::ActionSize::Small,
+        )
+        .h(px(20.0))
+        .label("Rewind to here")
+        .accessibility_label(format!(
+            "Rewind to this {}",
+            if is_user { "message" } else { "reply" }
+        ))
+        .opacity(0.)
+        .group_hover("transcript-message", |style| style.opacity(1.))
+        .focus(|style| style.opacity(1.))
+        .on_click(move |_, window, cx| {
+            // The view or window may already be closed.
+            weak.update(cx, |this, cx| {
+                this.ask_rewind(message_id, is_user, window, cx)
+            })
+            .ok();
+        })
+    });
     let row = div()
         .group("transcript-message")
         .w_full()
@@ -950,7 +1001,7 @@ fn render_plain_message_row(
             .w_full()
             .flex()
             .items_center()
-            .justify_between()
+            .gap(px(crate::theme::spacing::XS))
             .child(render_message_row_labels(
                 (
                     display_role,
@@ -969,7 +1020,11 @@ fn render_plain_message_row(
                     render_context.copy_focus,
                     render_context.copy_was_focused,
                 )
-                .child(message_copy),
+                .flex()
+                .items_center()
+                .gap(px(crate::theme::spacing::XS))
+                .child(message_copy)
+                .children(rewind),
             ),
     )
     .child(rendered_message)
@@ -1092,6 +1147,41 @@ fn render_compaction_divider(
                     .child(label),
             )
             .child(div().flex_1().border_t_1().border_color(theme.border)),
+    )
+}
+
+/// Where the conversation will end if the pending rewind is confirmed.
+fn render_rewind_divider(cx: &gpui::App) -> gpui::Div {
+    let theme = cx.hull_theme();
+    div().w_full().child(
+        div()
+            .id("transcript-rewind-divider")
+            .role(gpui::Role::Label)
+            .aria_label("Conversation will end here")
+            .test_support()
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(crate::theme::spacing::MD))
+            .py(px(crate::theme::spacing::XS))
+            .child(
+                div()
+                    .flex_1()
+                    .border_t_1()
+                    .border_color(theme.border_strong),
+            )
+            .child(
+                div()
+                    .text_size(px(crate::theme::META_SIZE))
+                    .text_color(theme.accent)
+                    .child("Conversation will end here"),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .border_t_1()
+                    .border_color(theme.border_strong),
+            ),
     )
 }
 

@@ -108,7 +108,7 @@ impl Store {
             super::validate_seat_scope(&transaction, project, parse_id(&seat)?)?;
 
             let latest_sequence: Option<i64> = transaction.query_row(
-                "SELECT MAX(sequence) FROM transcripts WHERE run_id=?1",
+                "SELECT MAX(sequence) FROM transcripts WHERE run_id=?1 AND NOT rewound",
                 [run.to_string()],
                 |row| row.get(0),
             )?;
@@ -155,7 +155,7 @@ impl Store {
                 "SELECT t.id,t.sequence,t.message_id,octet_length(t.message_json),
                         CASE WHEN octet_length(t.message_json)<=?5 THEN t.message_json END,t.created_at
                  FROM transcripts t
-                 WHERE t.run_id=?1 AND (?2 IS NULL OR t.sequence>?2) AND t.sequence<=?3
+                 WHERE t.run_id=?1 AND NOT t.rewound AND (?2 IS NULL OR t.sequence>?2) AND t.sequence<=?3
                  ORDER BY t.sequence LIMIT ?4",
             )?;
             let rows = statement.query_map(

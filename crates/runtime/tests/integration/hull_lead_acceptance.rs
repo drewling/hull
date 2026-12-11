@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 pub(crate) mod host_away;
 mod project_chat;
+mod rewind;
 mod sender_frame;
 
 fn route(id: &str) -> (Route, ProviderId) {

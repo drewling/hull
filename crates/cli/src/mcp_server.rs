@@ -60,6 +60,10 @@ async fn answer(data_dir: &Path, line: &str) -> Option<Value> {
         "ping" => json!({}),
         "tools/list" => json!({ "tools": tools() }),
         "tools/call" => match command(params) {
+            Ok(_) if !access_enabled(data_dir) => tool_result(Err(CliError(
+                "Hull MCP access is off. Turn on \"Hull MCP server\" in Hull's Settings under MCP servers."
+                    .into(),
+            ))),
             Ok(args) => {
                 let submitted = params["name"] == "submit_work";
                 let answer = execute_in_app(data_dir, &args).await;
@@ -70,6 +74,15 @@ async fn answer(data_dir: &Path, line: &str) -> Option<Value> {
         _ => return Some(rpc_error(&id, -32601, "method not found")),
     };
     Some(json!({ "jsonrpc": "2.0", "id": id, "result": result }))
+}
+
+// The Settings switch lives in the app's preferences file; read it per call so a change applies
+// to the next tool call without restarting the client.
+fn access_enabled(data_dir: &Path) -> bool {
+    std::fs::read(data_dir.join("preferences.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .is_some_and(|preferences| preferences["hull_mcp_server"] == true)
 }
 
 fn tools() -> Value {

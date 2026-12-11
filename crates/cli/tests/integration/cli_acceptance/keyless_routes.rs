@@ -373,6 +373,18 @@ async fn mcp_client_submits_work_to_the_open_app_and_reads_the_answer() {
     };
     let tool = |name: &str, arguments: serde_json::Value| serde_json::json!({"name": name, "arguments": arguments});
 
+    let off = io
+        .call("tools/call", tool("list_projects", serde_json::json!({})))
+        .await;
+    assert_eq!(off["result"]["isError"], true);
+    assert!(
+        off["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Hull MCP access is off")
+    );
+    fs::write(data.join("preferences.json"), r#"{"hull_mcp_server":true}"#).unwrap();
+
     let closed = io
         .call("tools/call", tool("list_projects", serde_json::json!({})))
         .await;

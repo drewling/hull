@@ -134,6 +134,34 @@ impl Runtime {
         })
     }
 
+    /// Ends a seat's chat at `message`. The next turn reads the chat as it stood there, also
+    /// after a restart, and other seats are untouched. A user message is left out of the chat
+    /// and returned so the caller can put it back in the composer; an agent reply is kept.
+    /// Nothing is sent or run, and files or other actions already taken stay in effect.
+    /// `None` selects the project-free Hull lead.
+    ///
+    /// # Errors
+    /// Returns [`RuntimeError::RewindWhileRunActive`] while the seat has an active run, and a
+    /// Store error when `message` is not a user message or agent reply in the seat's chat.
+    pub async fn rewind_chat(
+        &self,
+        project: Option<ProjectId>,
+        seat: SeatId,
+        message: hull_core::MessageId,
+    ) -> Result<Option<Message>, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        self.store_change(project, None, move |store| {
+            store.rewind_chat(project, seat, message)
+        })
+        .await
+        .map_err(|error| match error {
+            RuntimeError::Store(RuntimeStoreFailure(hull_store::StoreError::Run(
+                hull_store::RunErrorKind::InvalidTransition,
+            ))) => RuntimeError::RewindWhileRunActive,
+            error => error,
+        })
+    }
+
     /// Lists a seat's runs newest first. `None` selects the project-free Hull lead.
     ///
     /// Each task input is attached only to its oldest run, so retries do not duplicate the prompt
