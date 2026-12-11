@@ -153,7 +153,7 @@ impl Runtime {
         &self,
         input: CompactionPrefixInput<'_>,
     ) -> Result<Vec<Message>, RuntimeError> {
-        let images = self.load_image_attachments(&input.history).await?;
+        let images = self.load_image_attachments(&input.history, &[]).await?;
         let (older, _) = split_for_compaction(
             SplitRequest {
                 count: CountRequest {

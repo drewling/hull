@@ -99,7 +99,7 @@ fn shutdown_cancels_an_admitted_active_seat_message_without_reporting_success() 
             .expect("the running task seat loads")
             .seats
             .into_iter()
-            .find(|seat| seat.seat == fixture.owner)
+            .find(|seat| seat.seat == initial.owner)
             .expect("the running task seat remains available");
         assert!(
             matches!(&seat.current_task, Ok(Some(_))),

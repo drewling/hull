@@ -14,7 +14,8 @@ pub(super) fn clamped_sidebar_width(width: f32, window_width: f32) -> f32 {
     width.clamp(
         crate::sidebar::SIDEBAR_MIN_WIDTH,
         crate::sidebar::SIDEBAR_MAX_WIDTH.min(
-            (window_width - crate::shell::MAIN_MIN_WIDTH).max(crate::sidebar::SIDEBAR_MIN_WIDTH),
+            (window_width - crate::components::CHAT_PANE_MIN_WIDTH)
+                .max(crate::sidebar::SIDEBAR_MIN_WIDTH),
         ),
     )
 }
@@ -119,7 +120,7 @@ pub(super) fn render_titlebar(
         .when_some(
             shell
                 .active_seat_view(cx)
-                .filter(|view| !view.read(cx).file_browser_visible())
+                .filter(|view| !view.read(cx).file_preview.read(cx).file_browser_visible())
                 .map(gpui::Entity::entity_id),
             |row, seat| row.child(project_files_button(shell, seat, window, cx)),
         );
@@ -183,14 +184,14 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(view) = self
-            .active_seat_view(cx)
-            .filter(|view| view.entity_id() == seat && !view.read(cx).file_browser_visible())
-        else {
+        let Some(view) = self.active_seat_view(cx).filter(|view| {
+            view.entity_id() == seat && !view.read(cx).file_preview.read(cx).file_browser_visible()
+        }) else {
             return false;
         };
         self.project_files_focus.focus(window, cx);
-        view.update(cx, |view, cx| view.open_project_files(window, cx));
+        let preview = view.read(cx).file_preview.clone();
+        preview.update(cx, |preview, cx| preview.open_project_files(window, cx));
         true
     }
 

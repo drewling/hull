@@ -174,6 +174,28 @@ pub(crate) fn glow(
     .inset_0()
 }
 
+/// Distance the glass's own shadow reaches past the surface.
+const GLASS_SHADOW_REACH: f32 = 24.;
+
+/// Mask for the native glass host. Every edge gets the rim's 2pt, and an edge the content mask does
+/// not cut also gets room for the glass shadow, so it fades out under rounded corners instead of
+/// stopping at the host's rectangle.
+fn glass_clip(
+    bounds: gpui::Bounds<gpui::Pixels>,
+    clip: gpui::Bounds<gpui::Pixels>,
+    mask: gpui::Bounds<gpui::Pixels>,
+) -> gpui::Bounds<gpui::Pixels> {
+    let reach = |cut: bool| gpui::px(if cut { 2. } else { GLASS_SHADOW_REACH });
+    let left = reach(mask.left() > bounds.left());
+    let top = reach(mask.top() > bounds.top());
+    let right = reach(mask.right() < bounds.right());
+    let bottom = reach(mask.bottom() < bounds.bottom());
+    gpui::Bounds::from_corners(
+        gpui::point(clip.left() - left, clip.top() - top),
+        gpui::point(clip.right() + right, clip.bottom() + bottom),
+    )
+}
+
 pub(crate) fn underlay(
     id: String,
     radius: f32,
@@ -198,11 +220,12 @@ pub(crate) fn underlay(
                 // The glass rim draws a couple of points outside the control, so the
                 // overlay mask is outset or it cuts the circle's left and right edges.
                 let dark = crate::theme::ActiveHullTheme::hull_theme(&*cx).dark;
-                let clip = bounds.intersect(&window.content_mask().bounds);
+                let mask = window.content_mask().bounds;
+                let clip = bounds.intersect(&mask);
                 let visible = opacity > 0.
                     && clip.size.width > gpui::px(0.)
                     && clip.size.height > gpui::px(0.);
-                let clip = clip.dilate(gpui::px(2.));
+                let clip = glass_clip(bounds, clip, mask);
                 // SAFETY: Both pointers refer to live AppKit views on the UI thread.
                 unsafe {
                     hull_control_glass_tint(
@@ -289,4 +312,24 @@ pub(crate) fn entrance_blur(id: String, amount: f32) -> impl IntoElement {
     )
     .absolute()
     .inset_0()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{Bounds, point, px, size};
+
+    #[test]
+    fn glass_clip_leaves_room_for_the_shadow_except_where_the_content_mask_cuts() {
+        let bounds = Bounds::new(point(px(100.), px(100.)), size(px(200.), px(100.)));
+        let open = Bounds::new(point(px(0.), px(0.)), size(px(1000.), px(1000.)));
+        let clip = glass_clip(bounds, bounds, open);
+        assert_eq!(clip.left(), px(100. - GLASS_SHADOW_REACH));
+        assert_eq!(clip.bottom(), px(200. + GLASS_SHADOW_REACH));
+
+        let cut_bottom = Bounds::new(point(px(0.), px(0.)), size(px(1000.), px(150.)));
+        let clip = glass_clip(bounds, bounds.intersect(&cut_bottom), cut_bottom);
+        assert_eq!(clip.bottom(), px(152.));
+        assert_eq!(clip.top(), px(100. - GLASS_SHADOW_REACH));
+    }
 }

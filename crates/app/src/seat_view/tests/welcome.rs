@@ -76,7 +76,7 @@ async fn welcome_examples_fill_a_draft_without_sending_or_overwriting(
         assert!(
             gpui_kit::base::test_support::snapshots(window)
                 .iter()
-                .any(|item| item.label() == Some("Find in loaded messages")),
+                .any(|item| item.label() == Some("Find in this chat")),
             "find remains reachable in an empty chat"
         );
         view.update(cx, |view, cx| {

@@ -69,4 +69,19 @@ impl RuntimeProjectData {
             .discover_commands_for_project(Some(self.project))
             .await
     }
+
+    /// The project's files as root-relative paths, for `@` mentions in the composer, and the root
+    /// when the seat works in another folder.
+    pub(crate) async fn project_files(
+        &self,
+        seat: hull_core::SeatId,
+    ) -> Result<hull_runtime::ProjectFileSuggestions, String> {
+        let runtime = self.runtime.clone();
+        let project = self.project;
+        self.executor
+            .spawn(async move { runtime.project_files(project, seat).await })
+            .await
+            .map_err(|error| error.to_string())?
+            .map_err(|error| error.to_string())
+    }
 }

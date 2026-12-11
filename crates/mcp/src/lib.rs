@@ -16,19 +16,6 @@ mod oauth {
     use std::{io, path::Path};
     const CREDENTIAL_STORAGE_UNAVAILABLE: &str =
         "private MCP credential storage is unavailable on this platform";
-    pub struct OAuthClient {
-        pub id: String,
-        pub secret: Option<String>,
-    }
-    impl std::fmt::Debug for OAuthClient {
-        fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            formatter
-                .debug_struct("OAuthClient")
-                .field("id", &self.id)
-                .field("secret", &self.secret.as_ref().map(|_| "[REDACTED]"))
-                .finish()
-        }
-    }
     pub(crate) async fn stored_manager(
         _endpoint: &str,
         auth_directory: &Path,
@@ -41,14 +28,13 @@ mod oauth {
     pub async fn sign_in(
         _endpoint: &str,
         _auth_directory: &Path,
-        _client: Option<OAuthClient>,
         _open_url: impl FnOnce(&str) -> io::Result<bool> + Send + 'static,
     ) -> Result<(), McpError> {
         Err(McpError::SignIn(CREDENTIAL_STORAGE_UNAVAILABLE.into()))
     }
 }
 
-pub use oauth::{OAuthClient, sign_in};
+pub use oauth::sign_in;
 
 use std::{
     collections::HashMap,
@@ -290,6 +276,15 @@ impl McpError {
                         .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound)
             }
             _ => false,
+        }
+    }
+
+    /// The wrapped transport or protocol failure's text, for the caller to scrub before showing it.
+    #[must_use]
+    pub fn cause_text(&self) -> Option<String> {
+        match self {
+            Self::Caused { source, .. } => Some(source.0.to_string()),
+            _ => None,
         }
     }
 

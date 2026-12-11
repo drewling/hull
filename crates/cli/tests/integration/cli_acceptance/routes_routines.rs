@@ -160,6 +160,21 @@ fn pin_route_b_then_change_default(
     write_routes(data, Some("route-a"), &provider.endpoint);
 }
 
+/// The seat `hull -p` queues work on: the first seat of the project, which is its lead.
+async fn default_pipe_seat(data: &Path, project: ProjectId) -> SeatId {
+    let runtime = open_test_runtime(data).await;
+    let seat = runtime
+        .seat_view_snapshot(project, 10)
+        .await
+        .unwrap()
+        .seats
+        .first()
+        .unwrap()
+        .seat;
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    seat
+}
+
 async fn seed_workspace(data: &Path, home: &Path, root: &Path) -> (ProjectId, SeatId) {
     fs::create_dir_all(data).unwrap();
     fs::create_dir_all(home).unwrap();
@@ -317,7 +332,8 @@ async fn pipe_prompt_combines_explicit_prompt_and_piped_context() {
     let home = root.path().join("home");
     let project_root = root.path().join("project");
     let mut provider = local_provider().await;
-    let (_, seat) = seed_workspace(&data, &home, &project_root).await;
+    let (project, _) = seed_workspace(&data, &home, &project_root).await;
+    let seat = default_pipe_seat(&data, project).await;
     pin_route_b_then_change_default(&data, &home, seat, &provider);
 
     let direct = hull_command(&data, &home)

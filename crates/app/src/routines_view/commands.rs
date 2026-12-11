@@ -79,6 +79,12 @@ impl RoutinesView {
         self.submit_command(PendingCommand::Pause(input), cx);
     }
 
+    pub(super) fn skip_next(&mut self, routine: &RoutineDefinition, cx: &mut Context<Self>) {
+        if let Some(due) = routine.next_due.clone() {
+            self.submit_command(PendingCommand::SkipNext(due), cx);
+        }
+    }
+
     pub(super) fn delete(&mut self, routine: &RoutineDefinition, cx: &mut Context<Self>) {
         let input = DeleteRoutineInput {
             routine: routine.id,
@@ -362,6 +368,7 @@ impl RoutinesView {
                 PendingCommand::RunNow(input) => {
                     data.run_routine_now(selection, input).await.map(|_| ())
                 }
+                PendingCommand::SkipNext(due) => data.skip_next_routine_run(selection, due).await,
                 PendingCommand::Create(input) => data.create_routine(selection, input).await,
                 PendingCommand::Edit(input) => data.edit_routine(selection, input).await,
             };

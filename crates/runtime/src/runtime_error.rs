@@ -53,6 +53,8 @@ pub enum RuntimeStoreErrorKind {
     InvalidContinuationCursor,
     RevisionConflict,
     ProjectArchived,
+    ProjectRootInUse,
+    ProjectFolderNameTaken,
     InvalidTransition,
     LimitExceeded,
     WorkNotAuthorized,
@@ -105,6 +107,12 @@ impl RuntimeStoreFailure {
             }
             StoreError::Project(hull_store::ProjectErrorKind::Archived) => {
                 RuntimeStoreErrorKind::ProjectArchived
+            }
+            StoreError::Project(hull_store::ProjectErrorKind::RootInUse) => {
+                RuntimeStoreErrorKind::ProjectRootInUse
+            }
+            StoreError::Project(hull_store::ProjectErrorKind::FolderNameTaken) => {
+                RuntimeStoreErrorKind::ProjectFolderNameTaken
             }
             StoreError::Run(hull_store::RunErrorKind::InvalidTransition) => {
                 RuntimeStoreErrorKind::InvalidTransition
@@ -265,6 +273,8 @@ pub enum RuntimeError {
     ProjectRootChanged,
     #[error("command is not a project-list mutation")]
     InvalidProjectCommand,
+    #[error("chat history query is invalid: {0}")]
+    InvalidChatHistoryQuery(String),
     #[error("task input is missing or does not match its message")]
     InvalidWorkExecutionInput,
     #[error("user-model rewrite has no eligible evidence or another rewrite is already active")]
@@ -291,6 +301,12 @@ pub enum RuntimeError {
     SkillDefinitionUnavailable,
     #[error("the exact skill file could not be changed")]
     SkillDefinitionIo(#[source] std::io::Error),
+    #[error("This isn’t a Hull setup file, or a newer Hull made it.")]
+    SetupFileInvalid,
+    #[error("Couldn’t read or write the setup file: {0}")]
+    SetupFileIo(#[source] std::io::Error),
+    #[error("{} isn’t valid. Fix it, then try again.", .0.display())]
+    SetupConfigurationInvalid(std::path::PathBuf),
 }
 
 impl RuntimeError {

@@ -1,6 +1,13 @@
 mod fragments;
 
 use super::*;
+use std::{collections::HashSet, ops::Range};
+
+/// Rows the view may hold before it drops runs, then pages, away from the reading position.
+pub(super) const MAX_LOADED_ROWS: usize = 200;
+/// Runs and pages with a row this close to the top visible row stay loaded, and pages this close
+/// to the reading position load again.
+const NEARBY_ROWS: usize = 50;
 
 impl TranscriptView {
     pub(super) fn load_history(&mut self, cx: &mut Context<Self>) {
@@ -196,16 +203,123 @@ impl TranscriptView {
         self.recalculate_loaded_run_count();
     }
 
+    /// Older history continues past the oldest loaded run; runs dropped between it and the newest
+    /// load again when scrolled back to.
     pub(super) fn recalculate_loaded_run_count(&mut self) {
         self.next_older_run_index = self
-            .run_descriptors
+            .loaded_runs
             .iter()
-            .take_while(|descriptor| {
-                self.loaded_runs
-                    .iter()
-                    .any(|loaded| loaded.metadata.run == descriptor.run)
+            .map(|loaded| loaded.descriptor_index)
+            .filter(|index| *index < self.run_descriptors.len())
+            .max()
+            .map_or(0, |index| index + 1);
+    }
+
+    /// Keeps the loaded rows near the reading position. Past `MAX_LOADED_ROWS`, runs with no row
+    /// near the top visible row are dropped, farthest first; the newest run, the active run and
+    /// `keep` stay, but lose their far pages. Then a page or run missing beside the reading
+    /// position loads from the saved transcript, so the conversation reads in order.
+    pub(super) fn settle_working_set(&mut self, keep: Option<RunId>, cx: &mut Context<Self>) {
+        if self.history_load_state != TranscriptHistoryLoadState::Loaded
+            || self.scroll_motion.is_active()
+            || self
+                .loaded_runs
+                .iter()
+                .any(|loaded| loaded.page_load_state.is_loading())
+        {
+            return;
+        }
+        if self.rows.len() > MAX_LOADED_ROWS {
+            let top = self.list.logical_scroll_top().item_ix;
+            let near = top.saturating_sub(NEARBY_ROWS)..top.saturating_add(NEARBY_ROWS);
+            let mut far: Vec<_> = self
+                .loaded_runs
+                .iter()
+                .filter(|loaded| {
+                    let run = Some(loaded.metadata.run);
+                    loaded.descriptor_index != 0 && run != self.run && run != keep
+                })
+                .filter_map(|loaded| {
+                    let run = loaded.metadata.run;
+                    let start = self.rows.iter().position(|row| row.run == run)?;
+                    let end = self.rows.iter().rposition(|row| row.run == run)? + 1;
+                    let distance = if end <= near.start {
+                        near.start - end
+                    } else if start >= near.end {
+                        start - near.end
+                    } else {
+                        return None;
+                    };
+                    Some((distance, run))
+                })
+                .collect();
+            far.sort_by_key(|(distance, _)| std::cmp::Reverse(*distance));
+            let mut dropped = false;
+            for (_, run) in far {
+                if self.rows.len() <= MAX_LOADED_ROWS {
+                    break;
+                }
+                self.unload_run(run);
+                dropped = true;
+            }
+            if dropped {
+                self.rebuild_find(cx);
+                cx.notify();
+            }
+            // A Find jump is walking pages to reach its match, so none may drop under it.
+            if self.find.as_ref().is_none_or(|find| find.jump.is_none()) {
+                self.drop_far_pages(cx);
+            }
+        }
+        if self.find.as_ref().is_some_and(|find| find.jump.is_some()) {
+            return;
+        }
+        // Dropping shifts the rows above the reading position, so read it again.
+        let top = self.list.logical_scroll_top().item_ix;
+        let reload = self.loaded_runs.iter().find_map(|loaded| {
+            let first = self.page_rows(loaded, loaded.resident.start)?.start;
+            let last = self
+                .page_rows(loaded, loaded.resident.end.checked_sub(1)?)?
+                .end;
+            let earlier = loaded
+                .earlier_page()
+                .filter(|_| first.abs_diff(top) < NEARBY_ROWS);
+            let later = (loaded.resident.end < loaded.pages.len()
+                && last.abs_diff(top) < NEARBY_ROWS)
+                .then(|| loaded.next_page())
+                .flatten();
+            earlier
+                .or(later.map(Some))
+                .map(|cursor| (loaded.metadata.run, cursor))
+        });
+        if let Some((run, cursor)) = reload {
+            self.load_run_page(run, cursor, cx);
+            return;
+        }
+        let missing = self.loaded_runs.windows(2).find_map(|pair| {
+            let [newer, older] = pair else {
+                return None;
+            };
+            if older.descriptor_index >= self.run_descriptors.len()
+                || older.descriptor_index <= newer.descriptor_index + 1
+            {
+                return None;
+            }
+            // The newer run's rows start where the older run's end.
+            let boundary = self.row_end_for_run(older.metadata.run);
+            (boundary.abs_diff(top) < NEARBY_ROWS).then(|| {
+                if top < boundary {
+                    older.descriptor_index - 1
+                } else {
+                    newer.descriptor_index + 1
+                }
             })
-            .count();
+        });
+        if let Some(metadata) = missing.and_then(|index| self.run_descriptors.get(index).cloned()) {
+            let run = metadata.run;
+            self.insert_loaded_run(metadata, 0, cx);
+            self.load_run_page(run, None, cx);
+        }
     }
 
     pub(super) fn insert_loaded_run(
@@ -232,22 +346,15 @@ impl TranscriptView {
             .iter()
             .position(|loaded| loaded.descriptor_index > descriptor_index)
             .unwrap_or(self.loaded_runs.len());
-        self.loaded_runs.insert(
-            index,
-            LoadedTranscriptRun {
-                metadata,
-                descriptor_index,
-                next_cursor: None,
-                fragment_cursor: None,
-                fragment_assembly: None,
-                page_load_state: TranscriptPageLoadState::NotLoaded,
-            },
-        );
+        self.loaded_runs
+            .insert(index, LoadedTranscriptRun::new(metadata, descriptor_index));
         self.prepare_prompt_code_controls(run, cx);
         let insertion = self.row_insertion_for_run_index(index);
         let prompts = self.prompt_rows(run);
         let count = prompts.len();
-        self.rows.splice(insertion..insertion, prompts);
+        self.edit_rows(|rows| {
+            rows.splice(insertion..insertion, prompts);
+        });
         if count > 0 {
             self.list.splice(insertion..insertion, count);
         }
@@ -256,25 +363,62 @@ impl TranscriptView {
         cx.notify();
     }
 
-    pub(super) fn reorder_run_rows(&mut self) {
-        let mut rows = Vec::with_capacity(self.rows.len());
-        for loaded in self.loaded_runs.iter().rev() {
-            rows.extend(
-                self.rows
-                    .iter()
-                    .filter(|row| row.run == loaded.metadata.run)
-                    .cloned(),
-            );
+    /// Swaps the rows in `range` for `replacement`, telling the list only about rows that really
+    /// change. Unchanged rows keep their measured height, a changed row keeps its place and the
+    /// row being read keeps its screen position; only a row that comes or goes resets it.
+    pub(super) fn replace_rows(&mut self, range: Range<usize>, replacement: Vec<TranscriptRow>) {
+        let old = &self.rows[range.clone()];
+        let prefix = old
+            .iter()
+            .zip(&replacement)
+            .take_while(|(a, b)| a == b)
+            .count();
+        let suffix = old[prefix..]
+            .iter()
+            .rev()
+            .zip(replacement[prefix..].iter().rev())
+            .take_while(|(a, b)| a == b)
+            .count();
+        let (old_len, new_len) = (
+            old.len() - prefix - suffix,
+            replacement.len() - prefix - suffix,
+        );
+        let start = range.start + prefix;
+        // Rows that keep their key but change are measured again where they are.
+        let paired = old[prefix..prefix + old_len]
+            .iter()
+            .zip(&replacement[prefix..prefix + new_len])
+            .take_while(|(a, b)| a.key() == b.key())
+            .count();
+        self.edit_rows(|rows| {
+            rows.splice(range, replacement);
+        });
+        if paired > 0 {
+            self.list.remeasure_items(start..start + paired);
         }
-        let old_count = self.rows.len();
-        let new_count = rows.len();
-        self.rows = rows;
-        self.list.splice(0..old_count, new_count);
+        if old_len > paired || new_len > paired {
+            self.list
+                .splice(start + paired..start + old_len, new_len - paired);
+        }
+    }
+
+    pub(super) fn reorder_run_rows(&mut self) {
+        let order: HashMap<_, _> = self
+            .loaded_runs
+            .iter()
+            .rev()
+            .enumerate()
+            .map(|(position, loaded)| (loaded.metadata.run, position))
+            .collect();
+        let mut ordered = self.rows.to_vec();
+        ordered.retain(|row| order.contains_key(&row.run));
+        ordered.sort_by_key(|row| order.get(&row.run).copied());
+        self.replace_rows(0..self.rows.len(), ordered);
     }
 
     fn row_run_order(&self) -> Vec<RunId> {
         let mut order = Vec::new();
-        for row in &self.rows {
+        for row in self.rows.iter() {
             if order.last() != Some(&row.run) {
                 order.push(row.run);
             }
@@ -315,6 +459,7 @@ impl TranscriptView {
         let Some(task) = loaded.metadata.task else {
             return Vec::new();
         };
+        let started_at = loaded.metadata.started_at;
         loaded
             .metadata
             .user_messages
@@ -326,6 +471,7 @@ impl TranscriptView {
                     task,
                     index,
                     message: message.clone(),
+                    started_at,
                 },
             })
             .collect()
@@ -360,10 +506,7 @@ impl TranscriptView {
             .cloned()
             .collect::<Vec<_>>();
         replacement.extend(old_blocks);
-        let new_count = replacement.len();
-        self.rows.retain(|row| row.run != run);
-        self.rows.splice(start..start, replacement);
-        self.list.splice(start..start + old_count, new_count);
+        self.replace_rows(start..start + old_count, replacement);
         self.rebuild_find(cx);
         cx.notify();
     }
@@ -390,19 +533,126 @@ impl TranscriptView {
     }
 
     pub(super) fn remove_run(&mut self, run: RunId) {
-        let start = self.rows.iter().position(|row| row.run == run);
-        let old_count = self.rows.iter().filter(|row| row.run == run).count();
-        if let Some(start) = start {
-            self.rows.retain(|row| row.run != run);
-            self.list.splice(start..start + old_count, 0);
-        }
-        self.loaded_runs.retain(|loaded| loaded.metadata.run != run);
-        self.code_scroll_controls
-            .retain(|target, _| target.run() != run);
+        self.unload_run(run);
         self.expanded_message_details.retain(|key| key.run() != run);
         self.expanded_tool_calls
             .retain(|(key, _), _| key.run() != run);
+        self.expanded_tool_groups.retain(|key| key.run() != run);
+        self.expanded_thinking.retain(|key| key.run() != run);
+    }
+
+    /// Drops a run's rows; what the user opened in it stays open when it loads again.
+    fn unload_run(&mut self, run: RunId) {
+        if let Some(start) = self.rows.iter().position(|row| row.run == run) {
+            let end = self.rows.iter().rposition(|row| row.run == run);
+            self.drop_rows(start..end.map_or(start, |end| end + 1));
+        }
+        self.loaded_runs.retain(|loaded| loaded.metadata.run != run);
         self.recalculate_loaded_run_count();
+    }
+
+    fn drop_rows(&mut self, range: std::ops::Range<usize>) {
+        let dropped: HashSet<_> = self.rows[range.clone()]
+            .iter()
+            .map(TranscriptRow::key)
+            .collect();
+        self.edit_rows(|rows| {
+            rows.drain(range.clone());
+        });
+        self.list.splice(range, 0);
+        Rc::make_mut(&mut self.code_scroll_controls)
+            .retain(|target, _| !dropped.contains(&target.message()));
+    }
+
+    /// The rows a page holds, which are next to each other. The page after one is told by where
+    /// it starts, so a page needs no row count of its own.
+    fn page_rows(
+        &self,
+        loaded: &LoadedTranscriptRun,
+        page: usize,
+    ) -> Option<std::ops::Range<usize>> {
+        let after = loaded
+            .pages
+            .get(page)
+            .copied()
+            .flatten()
+            .and_then(TranscriptCursor::after_sequence);
+        let through = loaded
+            .pages
+            .get(page + 1)
+            .copied()
+            .flatten()
+            .and_then(TranscriptCursor::after_sequence);
+        let in_page = |row: &TranscriptRow| {
+            row.run == loaded.metadata.run
+                && matches!(&row.kind, TranscriptRowKind::Block(block)
+                    if after.is_none_or(|after| block.sequence > after)
+                        && through.is_none_or(|through| block.sequence <= through))
+        };
+        let start = self.rows.iter().position(in_page)?;
+        let end = self.rows.iter().rposition(in_page)?;
+        Some(start..end + 1)
+    }
+
+    /// While a run holds more than `MAX_LOADED_ROWS`, drops its first or last page in memory when
+    /// that page is the farthest from the reading position. Pages beside the reading position and
+    /// the page holding the shown Find match stay, as does one page of every run.
+    fn drop_far_pages(&mut self, cx: &mut Context<Self>) -> bool {
+        let mut dropped = false;
+        while self.rows.len() > MAX_LOADED_ROWS {
+            let top = self.list.logical_scroll_top().item_ix;
+            let near = top.saturating_sub(NEARBY_ROWS)..top.saturating_add(NEARBY_ROWS);
+            let shown = self.find.as_ref().and_then(|find| {
+                let results = &find.results;
+                results.matches.get(results.selected).map(|item| item.row)
+            });
+            let farthest = self
+                .loaded_runs
+                .iter()
+                .filter(|loaded| loaded.resident.len() > 1)
+                .flat_map(|loaded| {
+                    let (first, last) = (loaded.resident.start, loaded.resident.end - 1);
+                    [(loaded, first, true), (loaded, last, false)]
+                })
+                .filter_map(|(loaded, page, first)| {
+                    let rows = self.page_rows(loaded, page)?;
+                    let distance = if rows.end <= near.start {
+                        near.start - rows.end
+                    } else if rows.start >= near.end {
+                        rows.start - near.end
+                    } else {
+                        return None;
+                    };
+                    (!shown.is_some_and(|row| rows.contains(&row))).then_some((
+                        distance,
+                        loaded.metadata.run,
+                        first,
+                        rows,
+                    ))
+                })
+                .max_by_key(|(distance, ..)| *distance);
+            let Some((_, run, first, rows)) = farthest else {
+                break;
+            };
+            self.drop_rows(rows);
+            if let Some(loaded) = self
+                .loaded_runs
+                .iter_mut()
+                .find(|loaded| loaded.metadata.run == run)
+            {
+                if first {
+                    loaded.resident.start += 1;
+                } else {
+                    loaded.resident.end -= 1;
+                }
+            }
+            dropped = true;
+        }
+        if dropped {
+            self.rebuild_find(cx);
+            cx.notify();
+        }
+        dropped
     }
 
     pub(super) fn request_older_run(&mut self, cx: &mut Context<Self>) {
@@ -427,8 +677,9 @@ impl TranscriptView {
         }
         let metadata = self.run_descriptors[self.next_older_run_index].clone();
         let run = metadata.run;
-        self.insert_loaded_run(metadata, 0, cx);
+        // Set first: inserting rebuilds Find, which may request the next older run.
         self.older_run_load_state = OlderRunLoadState::Loading(run);
+        self.insert_loaded_run(metadata, 0, cx);
         self.load_run_page(run, None, cx);
     }
 
@@ -442,7 +693,11 @@ impl TranscriptView {
         cursor: Option<TranscriptCursor>,
         error: &'static str,
     ) {
-        let loading_next_page = cursor.is_some();
+        let loading_next_page = cursor.is_some()
+            || self
+                .loaded_runs
+                .iter()
+                .any(|loaded| loaded.metadata.run == run && loaded.resident.start > 0);
         if !loading_next_page
             && self.initial_history != InitialHistory::Loaded
             && self
@@ -474,7 +729,7 @@ impl TranscriptView {
         self.drop_armed_provisional();
     }
 
-    fn load_run_page(
+    pub(super) fn load_run_page(
         &mut self,
         run: RunId,
         cursor: Option<TranscriptCursor>,
@@ -488,7 +743,9 @@ impl TranscriptView {
             return;
         };
         if loaded.page_load_state.is_loading()
-            || (loaded.page_load_state.first_page_loaded() && cursor.is_none())
+            || (loaded.page_load_state.first_page_loaded()
+                && cursor.is_none()
+                && loaded.resident.start == 0)
         {
             return;
         }
@@ -540,6 +797,9 @@ impl TranscriptView {
                 this.restore_older_retry();
                 this.sync_error_toast(cx);
                 this.rebuild_find(cx);
+                if this.error.is_none() {
+                    this.settle_working_set(Some(run), cx);
+                }
                 cx.notify();
             })
             .ok();
@@ -584,6 +844,8 @@ impl TranscriptView {
             loaded.next_cursor = None;
             loaded.fragment_cursor = None;
             loaded.fragment_assembly = None;
+            loaded.pages.clear();
+            loaded.resident = 0..0;
             loaded.page_load_state = TranscriptPageLoadState::NotLoaded;
         } else if let Some(metadata) = self
             .run_descriptors
@@ -608,6 +870,7 @@ impl TranscriptView {
     fn drop_armed_provisional(&mut self) {
         if std::mem::take(&mut self.provisional_drop_armed) {
             self.provisional_text.clear();
+            self.provisional_reasoning.clear();
             self.provisional_attempt = None;
             self.provisional_sequence = 0;
             self.remeasure_provisional_row();
@@ -623,7 +886,7 @@ impl TranscriptView {
             return;
         };
         let run = loaded.metadata.run;
-        let cursor = loaded.fragment_cursor.or(loaded.next_cursor);
+        let cursor = loaded.next_page();
         if cursor.is_some() {
             self.load_run_page(run, cursor, cx);
         }
@@ -632,8 +895,7 @@ impl TranscriptView {
     pub(super) fn load_next_reveal_page(&mut self, cx: &mut Context<Self>) {
         let page = self.pageable_run().and_then(|loaded| {
             loaded
-                .fragment_cursor
-                .or(loaded.next_cursor)
+                .next_page()
                 .map(|cursor| (loaded.metadata.run, cursor))
         });
         if let Some((run, cursor)) = page {
@@ -689,6 +951,8 @@ impl TranscriptView {
             return false;
         };
         let next_cursor = page.next_cursor;
+        let earlier = loaded.is_earlier_page(next_cursor);
+        let replace = replace && !earlier;
         let blocks: Vec<_> = page
             .blocks
             .into_iter()
@@ -700,7 +964,6 @@ impl TranscriptView {
                     && !loaded.metadata.user_messages.iter().any(|prompt| prompt.id() == block.message.id())
             })
             .collect();
-        let count = blocks.len();
         self.prepare_code_scroll_controls(run, &blocks, cx);
         let rows = blocks
             .into_iter()
@@ -709,40 +972,45 @@ impl TranscriptView {
                 kind: TranscriptRowKind::Block(block),
             })
             .collect::<Vec<_>>();
-        let range =
-            if replace {
-                let start = self.rows.iter().position(|row| {
-                    row.run == run && matches!(row.kind, TranscriptRowKind::Block(_))
-                });
-                let end = self.rows.iter().rposition(|row| {
-                    row.run == run && matches!(row.kind, TranscriptRowKind::Block(_))
-                });
-                match (start, end) {
-                    (Some(start), Some(end)) => start..end + 1,
-                    _ => self.row_end_for_run(run)..self.row_end_for_run(run),
-                }
-            } else {
-                self.row_end_for_run(run)..self.row_end_for_run(run)
-            };
-        // Keep unchanged leading rows so their measured height and scroll position stay put.
-        let kept = self.rows[range.clone()]
+        let first_block = self
+            .rows
             .iter()
-            .zip(&rows)
-            .take_while(|(old, new)| match (&old.kind, &new.kind) {
-                (TranscriptRowKind::Block(old), TranscriptRowKind::Block(new)) => old == new,
-                _ => false,
-            })
-            .count();
-        let range = range.start + kept..range.end;
-        self.rows.splice(range.clone(), rows.into_iter().skip(kept));
-        self.list.splice(range, count - kept);
+            .position(|row| row.run == run && matches!(row.kind, TranscriptRowKind::Block(_)));
+        let range = if replace {
+            let end = self
+                .rows
+                .iter()
+                .rposition(|row| row.run == run && matches!(row.kind, TranscriptRowKind::Block(_)));
+            match (first_block, end) {
+                (Some(start), Some(end)) => start..end + 1,
+                _ => self.row_end_for_run(run)..self.row_end_for_run(run),
+            }
+        } else if earlier {
+            let start = first_block.unwrap_or_else(|| self.row_end_for_run(run));
+            start..start
+        } else {
+            self.row_end_for_run(run)..self.row_end_for_run(run)
+        };
+        self.replace_rows(range, rows);
         self.drop_armed_provisional();
         if let Some(loaded) = self
             .loaded_runs
             .iter_mut()
             .find(|loaded| loaded.metadata.run == run)
         {
-            loaded.next_cursor = next_cursor;
+            if earlier {
+                loaded.resident.start -= 1;
+            } else if replace {
+                loaded.pages = vec![None];
+                loaded.resident = 0..1;
+                loaded.next_cursor = next_cursor;
+            } else {
+                if loaded.resident.end == loaded.pages.len() {
+                    loaded.pages.push(loaded.next_cursor);
+                    loaded.next_cursor = next_cursor;
+                }
+                loaded.resident.end += 1;
+            }
             loaded.page_load_state = TranscriptPageLoadState::Loaded;
         }
         self.prepare_question_answers(cx);
@@ -777,16 +1045,15 @@ impl TranscriptView {
             })
             .or_else(|| {
                 self.run.and_then(|run| {
-                    self.loaded_runs.iter().find(|loaded| {
-                        loaded.metadata.run == run
-                            && (loaded.fragment_cursor.is_some() || loaded.next_cursor.is_some())
-                    })
+                    self.loaded_runs
+                        .iter()
+                        .find(|loaded| loaded.metadata.run == run && loaded.next_page().is_some())
                 })
             })
             .or_else(|| {
                 self.loaded_runs
                     .iter()
-                    .find(|loaded| loaded.fragment_cursor.is_some() || loaded.next_cursor.is_some())
+                    .find(|loaded| loaded.next_page().is_some())
             })
     }
 
@@ -798,8 +1065,7 @@ impl TranscriptView {
     }
 
     pub(super) fn current_cursor(&self) -> Option<TranscriptCursor> {
-        self.pageable_run()
-            .and_then(|loaded| loaded.fragment_cursor.or(loaded.next_cursor))
+        self.pageable_run().and_then(LoadedTranscriptRun::next_page)
     }
 
     pub(super) fn follow_latest(&mut self, cx: &mut Context<Self>) {

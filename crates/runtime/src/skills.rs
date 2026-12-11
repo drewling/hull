@@ -20,11 +20,10 @@ use thiserror::Error;
 const MAX_DISCOVERED_DIRECTORIES: usize = 512;
 const RESERVED_STAGING_DIRECTORY_PREFIX: &str = ".hull-skill-install-";
 const MAX_SKILL_LIST_ENTRIES: usize = 50;
-const MAX_INDEX_BYTES: usize = 12 * 1024;
 const BUILTIN_SKILLS: &[(&str, &str, &str)] = &[
     (
         "hull-app",
-        "How Hull's app features work (seat model, Inbox, Away, routines, settings, getting a seat's answer back) and when to use an app control or another seat. Load when asked how Hull works or when a feature could help.",
+        "How Hull's app features work (seat model, Inbox, Away, routines, settings, getting a seat's answer back) and when to use an app control or another seat. Load when the user asks how Hull works.",
         include_str!("skills/hull-app.txt"),
     ),
     (
@@ -34,17 +33,17 @@ const BUILTIN_SKILLS: &[(&str, &str, &str)] = &[
     ),
     (
         "hull-team",
-        "Coordinate projects, leads and seats in Hull.",
+        "Hull's rules for delegating project work to leads and seats. Load only when staffing or delegating project work.",
         include_str!("skills/hull-team.txt"),
     ),
     (
         "hull-work",
-        "Carry out, report and finish an assignment in Hull.",
+        "Hull's rules for reporting and closing an assignment a lead or seat delegated to you.",
         include_str!("skills/hull-work.txt"),
     ),
     (
         "hull-questions",
-        "Handle questions, Away decisions and interrupted work in Hull.",
+        "Hull's rules for project.ask_user, Away decisions and interrupted runs. Load only when using one of them.",
         include_str!("skills/hull-questions.txt"),
     ),
 ];

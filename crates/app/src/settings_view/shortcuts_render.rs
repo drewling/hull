@@ -199,6 +199,12 @@ pub(super) fn render_shortcut_groups(
     } else {
         None
     };
+    let quick_entry_off = cx
+        .try_global::<crate::voice_preferences::VoicePreferences>()
+        .is_some_and(|preferences| !preferences.quick_entry_shortcut);
+    let hotkey_error = cx
+        .try_global::<crate::quick_entry::HotkeyStatus>()
+        .and_then(|status| status.error.clone());
     let mut groups = Vec::new();
     for (section, bindings) in ordered_shortcut_sections() {
         let mut rows: Vec<gpui::AnyElement> = Vec::new();
@@ -230,7 +236,11 @@ pub(super) fn render_shortcut_groups(
                             .notice
                             .as_ref()
                             .filter(|(notice_id, _)| *notice_id == Some(binding.id))
-                            .map(|(_, notice)| notice.as_str()),
+                            .map(|(_, notice)| notice.as_str())
+                            .or(hotkey_error
+                                .as_deref()
+                                .filter(|_| binding.id == ActionId::QuickEntry)),
+                        off: quick_entry_off && binding.id == ActionId::QuickEntry,
                         first: rows.is_empty(),
                         last: visible.peek().is_none(),
                     },
@@ -390,6 +400,8 @@ struct ShortcutRow<'a> {
     selected: bool,
     keyboard_focus: Option<ActionId>,
     notice: Option<&'a str>,
+    /// The global shortcut is turned off: the row stays, dimmed, with its switch.
+    off: bool,
     first: bool,
     last: bool,
 }
@@ -412,6 +424,7 @@ fn render_row(
         selected,
         keyboard_focus,
         notice,
+        off,
         first,
         last,
     } = row;
@@ -480,17 +493,22 @@ fn render_row(
                 ),
         );
     }
-    controls = controls.child(render_shortcut_chip(
-        &ShortcutChip {
-            binding,
-            display: &display,
-            keystroke: keystroke.as_ref(),
-            recording,
-            weak,
-            focus,
-        },
-        cx,
+    controls = controls.child(div().when(off, |chip| chip.opacity(OFF_OPACITY)).child(
+        render_shortcut_chip(
+            &ShortcutChip {
+                binding,
+                display: &display,
+                keystroke: keystroke.as_ref(),
+                recording,
+                weak,
+                focus,
+            },
+            cx,
+        ),
     ));
+    if id == ActionId::QuickEntry {
+        controls = controls.child(quick_entry_switch(!off, weak, cx));
+    }
     if conflict.is_some() {
         controls = controls.child(div().text_color(theme.status_error).child("Conflict"));
     }
@@ -516,6 +534,11 @@ fn render_row_description(row: &ShortcutRow<'_>, cx: &gpui::App) -> impl IntoEle
         .collect::<Vec<_>>();
     let has_detail = !details.is_empty();
     let status = format!("{}: {}", binding.label, details.join(" "));
+    let context = if row.off {
+        "Off. Turn on to open Quick Entry from any app."
+    } else {
+        binding.context
+    };
     let label = div()
         .flex()
         .flex_col()
@@ -532,7 +555,7 @@ fn render_row_description(row: &ShortcutRow<'_>, cx: &gpui::App) -> impl IntoEle
                     .text_size(px(META_SIZE))
                     .line_height(px(crate::theme::SETTINGS_ROW_META_LINE_HEIGHT))
                     .text_color(theme.text_muted)
-                    .child(binding.context),
+                    .child(context),
             )
         });
     div()
@@ -541,6 +564,7 @@ fn render_row_description(row: &ShortcutRow<'_>, cx: &gpui::App) -> impl IntoEle
             this.role(gpui::Role::Status).aria_label(status)
         })
         .flex_1()
+        .when(row.off, |this| this.opacity(OFF_OPACITY))
         .flex()
         .flex_col()
         .gap(px(if has_detail {
@@ -572,6 +596,45 @@ fn render_row_description(row: &ShortcutRow<'_>, cx: &gpui::App) -> impl IntoEle
             )
         })
         .test_support()
+}
+
+/// Dimming for a shortcut that is turned off.
+const OFF_OPACITY: f32 = 0.55;
+
+fn quick_entry_switch(
+    on: bool,
+    weak: &gpui::WeakEntity<SettingsView>,
+    cx: &gpui::App,
+) -> impl IntoElement + use<> {
+    let weak = weak.clone();
+    crate::components::toggle("shortcut-quick-entry-switch", on, false, cx)
+        .accessibility_label("Open Quick Entry from any app")
+        .tooltip(move |window, cx| {
+            let text = if on {
+                "Turn off the global shortcut"
+            } else {
+                "Turn on the global shortcut"
+            };
+            gpui_component::tooltip::Tooltip::new(text).build(window, cx)
+        })
+        .on_change(move |checked, _, _, cx| {
+            // The view or window may already be closed.
+            weak.update(cx, |view, cx| {
+                view.notice = cx
+                    .global_mut::<crate::voice_preferences::VoicePreferences>()
+                    .set_quick_entry_shortcut(checked)
+                    .err()
+                    .map(|error| {
+                        (
+                            Some(ActionId::QuickEntry),
+                            format!("Could not save the shortcut setting: {error}"),
+                        )
+                    });
+                crate::quick_entry::sync_hotkey(cx);
+                cx.notify();
+            })
+            .ok();
+        })
 }
 
 struct ChipFocus<'a> {
@@ -663,7 +726,9 @@ fn render_shortcut_button(chip: &ShortcutChip<'_, '_>, cx: &gpui::App) -> gpui::
         } else {
             format!(
                 "Change shortcut for {}: {}",
-                chip.binding.label, chip.display
+                chip.binding.label,
+                chip.keystroke
+                    .map_or_else(|| chip.display.to_owned(), keymap::spoken_chord)
             )
         })
         .tooltip(format!("Change shortcut for {}", chip.binding.label))

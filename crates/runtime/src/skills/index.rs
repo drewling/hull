@@ -1,8 +1,8 @@
 use std::fmt::Write as _;
 
 use super::{
-    MAX_INDEX_BYTES, MAX_SKILL_LIST_ENTRIES, SkillDiagnosticKind, SkillListEntry, SkillListPage,
-    SkillRegistry, SkillScope,
+    MAX_SKILL_LIST_ENTRIES, SkillDiagnosticKind, SkillListEntry, SkillListPage, SkillRegistry,
+    SkillScope,
 };
 
 impl SkillRegistry {
@@ -50,13 +50,13 @@ impl SkillRegistry {
         }
     }
 
-    /// Returns the bounded metadata-only index supplied to the model.
+    /// Returns the metadata-only index supplied to the model: every skill's name and description,
+    /// so a skill the user names can always be matched.
     #[must_use]
     pub fn model_index(&self) -> String {
         let mut index = String::from(
-            "Available skills. Use skill without a name to list metadata or pass a name to load one explicitly:\n",
+            "Available skills. When the user names one, as `/name` or in words, load it with the skill tool first and follow it. Use skill without a name to list metadata:\n",
         );
-        let mut omitted = 0;
         for entry in self
             .entries
             .iter()
@@ -66,55 +66,26 @@ impl SkillRegistry {
                     .iter()
                     .filter(|entry| entry.scope != SkillScope::BuiltIn),
             )
+            .filter(|entry| !entry.disable_model_invocation)
         {
-            if entry.disable_model_invocation {
-                continue;
-            }
-            let line = format!("- {}: {}\n", entry.name, entry.description);
-            if index.len().saturating_add(line.len()) > MAX_INDEX_BYTES {
-                omitted += 1;
-                continue;
-            }
-            index.push_str(&line);
-        }
-        if omitted > 0 {
             // Formatting into a String cannot fail.
-            let _format_result = writeln!(
-                index,
-                "- {omitted} additional skills omitted from this index."
-            );
+            let _format_result = writeln!(index, "- {}: {}", entry.name, entry.description);
         }
-        let mut diagnostics_omitted = 0;
-        let mut wrote_diagnostic_heading = false;
-        for diagnostic in self
+        let mut definition_issues = self
             .diagnostics
             .iter()
             .filter(|diagnostic| diagnostic.kind == SkillDiagnosticKind::Definition)
-        {
-            let line = format!(
-                "- Skill definition at {}: {}\n",
+            .peekable();
+        if definition_issues.peek().is_some() {
+            index.push_str("\nSkill definition issues:\n");
+        }
+        for diagnostic in definition_issues {
+            let _format_result = writeln!(
+                index,
+                "- Skill definition at {}: {}",
                 diagnostic.source.display(),
                 diagnostic.message
             );
-            let heading = if wrote_diagnostic_heading {
-                ""
-            } else {
-                "\nSkill definition issues:\n"
-            };
-            if index.len().saturating_add(heading.len() + line.len()) > MAX_INDEX_BYTES {
-                diagnostics_omitted += 1;
-                continue;
-            }
-            index.push_str(heading);
-            index.push_str(&line);
-            wrote_diagnostic_heading = true;
-        }
-        if diagnostics_omitted > 0 {
-            let line =
-                format!("- {diagnostics_omitted} additional skill definition issues omitted.\n");
-            if index.len().saturating_add(line.len()) <= MAX_INDEX_BYTES {
-                index.push_str(&line);
-            }
         }
         if self
             .diagnostics

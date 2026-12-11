@@ -1,7 +1,7 @@
 use super::{AnswerDecisionInput, ProjectId, Runtime, RuntimeError, TaskId};
 use crate::runtime_error::RuntimeStoreFailure;
 use hull_core::{Message, SeatId};
-use std::{fs, path::PathBuf};
+use std::path::PathBuf;
 
 /// Result of applying a project lifecycle change to the displayed state.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -122,10 +122,12 @@ impl Runtime {
 
     /// Creates a project rooted at an existing directory.
     ///
-    /// Returns whether the project was created or the canonical root already existed.
+    /// Returns whether the project was created or the canonical root already existed. A new
+    /// project gets its designated lead before it is announced.
     ///
     /// # Errors
-    /// Returns an error if the root is invalid or the project cannot be saved.
+    /// Returns an error if the root is invalid, the project cannot be saved or its lead cannot be
+    /// provisioned.
     pub async fn create_project(
         &self,
         project: ProjectId,
@@ -133,41 +135,34 @@ impl Runtime {
         root: PathBuf,
     ) -> Result<hull_core::ProjectCreationOutcome, RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        let root = self
-            .blocking_call(move || {
-                let canonical =
-                    fs::canonicalize(root).map_err(|_| RuntimeError::InvalidProjectRoot)?;
-                if !canonical.is_dir() || canonical.to_str().is_none() {
-                    return Err(RuntimeError::InvalidProjectRoot);
-                }
-                let bound =
-                    std::sync::Arc::new(crate::project_root::BoundProjectRoot::open(canonical)?);
-                Ok(bound)
+        let root = self.bind_project_root(root).await?;
+        let inner = self.inner.clone();
+        let (outcome, bound_root) = self
+            .store_call(move |store| {
+                let outcome = store.create_project(project, &name, root.path())?;
+                Ok((outcome, root))
             })
             .await?;
-        let inner = self.inner.clone();
-        self.store_call(move |store| {
-            let outcome = store.create_project(project, &name, root.path())?;
-            let bound_project = match outcome {
-                hull_core::ProjectCreationOutcome::Created(id)
-                | hull_core::ProjectCreationOutcome::AlreadyExists(id) => id,
-            };
-            inner
-                .project_roots
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .entry(bound_project)
-                .or_insert(Some(root));
-            if matches!(outcome, hull_core::ProjectCreationOutcome::Created(_)) {
-                drop(inner.changes.send(crate::RuntimeChange::Data {
-                    project: None,
-                    decision: None,
-                }));
-                inner.routine_scheduler_changed.notify_one();
-            }
-            Ok(outcome)
-        })
-        .await
+        let (hull_core::ProjectCreationOutcome::Created(id)
+        | hull_core::ProjectCreationOutcome::AlreadyExists(id)) = outcome;
+        inner
+            .project_roots
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entry(id)
+            .or_insert(Some(bound_root));
+        // A failed attempt can persist the project before it provisions its lead. Run the
+        // idempotent provisioner on retry too, so an existing root cannot stay half-created.
+        if self.provision_project_lead(id, None).await?.created {
+            // The provisioner announces this change after the team definition is current, so the
+            // first listing, roster and sidebar agree on the project lead.
+            drop(inner.changes.send(crate::RuntimeChange::Data {
+                project: None,
+                decision: None,
+            }));
+            inner.routine_scheduler_changed.notify_one();
+        }
+        Ok(outcome)
     }
 
     /// Renames a project.
@@ -281,6 +276,7 @@ impl Runtime {
                 role_prompt: None,
                 actor: hull_core::Actor::User,
                 initial_model: None,
+                checkout: None,
             })
         })
         .await

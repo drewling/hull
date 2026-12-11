@@ -35,6 +35,7 @@ mod private_data_file;
 mod project_active_work;
 mod project_completed_work;
 mod project_definition;
+mod project_folders;
 mod project_lead;
 mod project_paths;
 mod project_reads;
@@ -119,7 +120,7 @@ pub(crate) use work_validation::{
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 104;
+pub const CURRENT_SCHEMA_VERSION: i64 = 109;
 /// SQLite `application_id` stamped on every Hull database ("HULL" in ASCII).
 const HULL_APPLICATION_ID: i64 = 0x4855_4C4C;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -362,6 +363,8 @@ pub enum ProjectErrorKind {
     SourceRevisionChanged,
     NotFound,
     Archived,
+    RootInUse,
+    FolderNameTaken,
 }
 
 impl ProjectErrorKind {
@@ -381,6 +384,8 @@ impl ProjectErrorKind {
             Self::SourceRevisionChanged => "portable source reference changed since it was read",
             Self::NotFound => "project does not exist",
             Self::Archived => "project is archived",
+            Self::RootInUse => "another project already uses this folder",
+            Self::FolderNameTaken => "this project already has a folder with that name",
         }
     }
 }

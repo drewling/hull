@@ -11,9 +11,10 @@ async fn runtime_seat_view_facade_reopens_without_waking() {
 
     let before = runtime.seat_view_snapshot(project, 10).await.unwrap();
     assert_eq!(before.availability, Ok(()));
-    assert_eq!(before.seats.len(), 1);
-    assert_eq!(before.seats[0].seat, seat);
-    assert_eq!(before.seats[0].execution, ExecutionState::Idle);
+    // The project's designated lead is provisioned with the project, beside the added seat.
+    assert_eq!(before.seats.len(), 2);
+    let added = before.seats.iter().find(|view| view.seat == seat).unwrap();
+    assert_eq!(added.execution, ExecutionState::Idle);
     assert!(matches!(
         runtime.seat_view_snapshot(project, 0).await,
         Err(hull_runtime::RuntimeError::Store(failure)) if failure.direct_kind() == hull_runtime::RuntimeStoreErrorKind::LimitExceeded
@@ -29,7 +30,12 @@ async fn runtime_seat_view_facade_reopens_without_waking() {
     let reopened = Runtime::open_local(directory.path()).await.unwrap();
     let reopened_view = reopened.seat_view_snapshot(project, 10).await.unwrap();
     assert_eq!(reopened_view.project, before.project);
-    assert_eq!(reopened_view.seats[0].seat, before.seats[0].seat);
-    assert_eq!(reopened_view.seats[0].execution, ExecutionState::Idle);
+    assert_eq!(reopened_view.seats.len(), before.seats.len());
+    assert!(
+        reopened_view
+            .seats
+            .iter()
+            .all(|view| view.execution == ExecutionState::Idle)
+    );
     reopened.shutdown(ShutdownMode::Drain).await.unwrap();
 }

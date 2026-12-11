@@ -207,6 +207,10 @@ impl AppShell {
                 task,
             } => shell.open_handoff(*project, *seat, *task, window, cx),
             crate::seat_view::SeatViewEvent::Back => shell.return_from_handoff(window, cx),
+            // Hull chat has no project folder or team, so it never opens a Terminal or tiles.
+            crate::seat_view::SeatViewEvent::TerminalOpened(_)
+            | crate::seat_view::SeatViewEvent::TerminalClosed
+            | crate::seat_view::SeatViewEvent::ToggleTeamChats => {}
         })
         .detach();
         let active = self.destination == AppDestination::HullConversation;
@@ -395,7 +399,10 @@ impl AppShell {
             self.persist_current_destination();
         }
         if let Some(view) = &self.settings_view {
-            let selected_project = self.runtime_data.as_ref().map(|data| data.project());
+            let selected_project = self
+                .runtime_data
+                .as_ref()
+                .map(|data| (data.project(), data.project_name().to_owned()));
             view.update(cx, |view, cx| {
                 view.enter(cx);
                 view.set_project_context(selected_project, cx);
@@ -512,11 +519,16 @@ impl AppShell {
             let view =
                 cx.new(|cx| RoutinesView::new(data, seat_names.unwrap_or_default(), window, cx));
             self.routines_subscription =
-                Some(cx.subscribe(&view, |shell, _, event, cx| match event {
-                    crate::routines_view::RoutinesEvent::ShowProjectHome => {
-                        shell.show_project_home(cx);
-                    }
-                }));
+                Some(
+                    cx.subscribe_in(&view, window, |shell, _, event, window, cx| match event {
+                        crate::routines_view::RoutinesEvent::ShowProjectHome => {
+                            shell.show_project_home(cx);
+                        }
+                        crate::routines_view::RoutinesEvent::OpenConversation { seat, task } => {
+                            shell.open_seat(*seat, Some(*task), window, cx);
+                        }
+                    }),
+                );
             self.routines_view = Some(view);
         }
         self.sync_routines_roster(cx);

@@ -107,7 +107,7 @@ async fn global_hull_instructions_precede_project_fallback_with_conflict_notice(
     let canonical_root = tokio::fs::canonicalize(root.path()).await.unwrap();
     let loaded = load_prompt_instructions(
         Some(&canonical_root),
-        Some(&canonical_root),
+        Some((&canonical_root, &canonical_root)),
         Some(data.path()),
         None,
     )
@@ -160,9 +160,10 @@ async fn pinned_seat_instruction_cannot_escape_project_root_through_symlink() {
 async fn working_directory_resolution_rejects_invalid_saved_paths() {
     let root = tempfile::tempdir().unwrap();
     let outside = tempfile::tempdir().unwrap();
+    let folders = hull_core::ProjectFolders::new(root.path().canonicalize().unwrap(), Vec::new());
     let missing = ProjectRelativePath::new("missing-directory").unwrap();
     assert!(matches!(
-        resolve_working_directory(Some(root.path()), Some(&missing)).await,
+        resolve_working_directory(&folders, Some(&missing)).await,
         Err(RuntimeError::ContextSourceUnavailableCause(_) | RuntimeError::ContextSourceUnavailable)
     ));
 
@@ -171,7 +172,7 @@ async fn working_directory_resolution_rejects_invalid_saved_paths() {
     let relative = ProjectRelativePath::new("linked").unwrap();
 
     assert!(matches!(
-        resolve_working_directory(Some(root.path()), Some(&relative)).await,
+        resolve_working_directory(&folders, Some(&relative)).await,
         Err(RuntimeError::ContextSourceUnavailable)
     ));
 }

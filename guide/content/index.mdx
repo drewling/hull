@@ -1,0 +1,36 @@
+---
+title: Get started
+description: Install Hull, connect a provider, open a project, give the lead a task and find the team's answer.
+---
+
+Hull is alpha software. It runs a team of AI agents on your Mac: you talk to one lead, watch every seat work and answer the team's questions in one inbox.
+
+## Download and start
+
+Each release on the [Releases page](https://github.com/drewling/hull/releases) is an Apple Silicon app for macOS 26 or later. Its changes are in the [changelog](https://drewling.github.io/hull/changelog.html).
+
+The Windows x64 preview is available separately. Follow the [Windows download notes](https://github.com/drewling/hull/blob/main/docs/windows-download.md) for the supported version, installation and update behavior.
+
+Builds use an Apple Development certificate and are not notarized. Use macOS Privacy & Security only for a build you trust.
+
+To install by hand, download the zip and `SHA256SUMS.txt`, verify the checksum, then extract. Quit Hull and back up your data before replacing it.
+
+Hull checks for a newer release at launch and from **About > Check for updates**. It downloads the update, verifies the checksum and signature, and restarts into it once agents are idle. This applies to release builds only: a build from source never updates, and an app opened straight from Downloads must be moved to Applications first.
+
+When a release changes how Hull stores data, its notes say so. On first launch Hull saves the old data as a backup and starts with a fresh database.
+
+## Connect a provider
+
+Open **Settings** and sign in to a provider. For OpenRouter and web search keys, see [Providers and search](/providers).
+
+## Open a project
+
+Choose **Open folder** (⌘O) and pick a project folder, then select the project in the sidebar. Press ⌘K to find seats, app actions, commands and skills.
+
+## Give the lead a task
+
+Press ⌘N or choose **Message lead**, describe the task, choose **Run now** or **Schedule**, then send. With no project selected, ⌘N opens Hull chat. The lead delegates the work to its seats. See [Work with seats](/seats).
+
+## Find the answer
+
+Select a seat to watch it work and read its reply. When a seat needs a decision from you, it lands in **Inbox** (⌘I). See [Inbox and Away](/inbox-and-away).

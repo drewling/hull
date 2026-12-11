@@ -310,11 +310,9 @@ impl Render for SeatView {
         let welcome = transcript.is_empty_hull_chat() && !transcript.is_find_open();
         let initial_history_pending = transcript.is_initial_hull_history_pending();
         self.sync_composer(welcome, window, cx);
-        let viewer_open = self.file_viewer.is_some();
-        let narrow = window.viewport_size().width < px(crate::theme::FILE_VIEWER_NARROW_WINDOW);
-        let chat_visible = !narrow || !viewer_open;
         let chat = div()
             .key_context("SeatChat")
+            .debug_selector(|| "seat-chat-pane".into())
             .on_action(
                 cx.listener(|this, event: &gpui_component::input::Enter, window, cx| {
                     if !event.secondary
@@ -343,23 +341,21 @@ impl Render for SeatView {
             .when(welcome, |view| view.child(self.render_welcome(window, cx)))
             .when(!welcome, |view| {
                 view.child(self.render_header(window, cx))
-                    .child(self.transcript.clone())
+                    .map(|view| match &self.team_tiles {
+                        Some(tiles) => view.child(tiles.clone()),
+                        None => view.child(self.transcript.clone()),
+                    })
                     .children(self.render_queued_messages(cx))
                     .child(self.render_composer_area(initial_history_pending, window, cx))
             });
-        self.track_file_resize(div().relative().size_full().flex(), cx)
+        let panes = self
+            .file_preview
+            .update(cx, |preview, cx| {
+                preview.render_split(chat.into_any_element(), window, cx)
+            })
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                if this.file_viewer.is_some()
-                    && event.keystroke.key.eq_ignore_ascii_case("escape")
-                    && event.keystroke.modifiers == gpui::Modifiers::default()
-                {
-                    this.close_file_viewer(window, cx);
-                    cx.stop_propagation();
-                    return;
-                }
-                if this.file_viewer.is_some()
-                    && window.viewport_size().width < px(crate::theme::FILE_VIEWER_NARROW_WINDOW)
-                {
+                let preview = this.file_preview.read(cx);
+                if preview.is_open() && preview.viewer_replaces_host() {
                     return;
                 }
                 if cx
@@ -394,59 +390,13 @@ impl Render for SeatView {
                     this.stop_run(target, run, cx);
                     cx.stop_propagation();
                 }
-            }))
-            .when(chat_visible, |view| view.child(chat))
-            .when(narrow && viewer_open, |view| {
-                view.child(self.render_file_viewer(true, window, cx))
-            })
-            .when(!narrow, |view| {
-                let progress = crate::interaction_motion::panel_progress(
-                    "file-viewer-split",
-                    viewer_open,
-                    window,
-                    cx,
-                );
-                let divider = super::file_resize::FileDivider::Viewer;
-                let width = self.file_panel_width(divider, window);
-                view.when(viewer_open || progress > 0., |view| {
-                    view.child(
-                        div()
-                            .w(px(width * progress))
-                            .min_w_0()
-                            .h_full()
-                            .flex_none()
-                            .flex()
-                            .justify_end()
-                            .overflow_hidden()
-                            .when(viewer_open, |clip| {
-                                clip.child(self.render_file_viewer(false, window, cx))
-                            }),
-                    )
-                    .when(viewer_open, |view| {
-                        view.child(
-                            div()
-                                .absolute()
-                                .right_0()
-                                .top_0()
-                                .w(px(
-                                    width * progress + crate::theme::FILE_DIVIDER_HIT_WIDTH / 2.
-                                ))
-                                .h_full()
-                                .overflow_hidden()
-                                .child(
-                                    div()
-                                        .absolute()
-                                        .right(
-                                            px(width - crate::theme::FILE_DIVIDER_HIT_WIDTH / 2.),
-                                        )
-                                        .top_0()
-                                        .h_full()
-                                        .child(self.file_resize_handle(divider, window, cx)),
-                                ),
-                        )
-                    })
-                })
-            })
+            }));
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(panes)
+            .children(self.render_terminal(window, cx))
     }
 }
 
@@ -511,6 +461,44 @@ impl SeatView {
                     cx.stop_propagation();
                 }
             }))
+    }
+
+    /// Names the recipient above the shared composer while the team chats are tiled.
+    fn render_replying_to(&self, cx: &Context<Self>) -> Option<impl IntoElement> {
+        self.team_tiles.as_ref()?;
+        let seat = self.seat()?;
+        let theme = cx.hull_theme();
+        let (path, tone) = crate::seat_symbol::seat_icon(seat.seat, seat.icon.as_deref());
+        Some(
+            div()
+                .debug_selector(|| "seat-replying-to".into())
+                .w_full()
+                .max_w(px(CHAT_COLUMN_MAX_WIDTH))
+                .flex()
+                .items_center()
+                .gap(px(spacing::ICON_GAP))
+                .text_size(px(crate::theme::META_SIZE))
+                .text_color(theme.text_muted)
+                .child("Replying to")
+                .child(
+                    gpui::svg()
+                        .path(path)
+                        .flex_none()
+                        .ml(px(spacing::XS))
+                        .size(px(crate::theme::INLINE_ICON_SIZE))
+                        .text_color(crate::seat_symbol::seat_tone(&theme, tone)),
+                )
+                .child(
+                    div()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .whitespace_nowrap()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(theme.text)
+                        .child(seat.display_name.clone()),
+                ),
+        )
     }
 
     fn render_model_save_recovery(
@@ -680,6 +668,7 @@ impl SeatView {
                             .child(menu),
                     )
                 })
+                .children(self.render_replying_to(cx))
                 .child(
                     div()
                         .w_full()

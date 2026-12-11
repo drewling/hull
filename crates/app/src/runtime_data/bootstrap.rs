@@ -23,8 +23,8 @@ pub(crate) use decisions::{AnswerSubmissionError, InboxQuery};
 use hull_core::CreateWorkInput;
 use hull_core::ProjectListPage;
 use hull_core::{
-    AttemptId, Message, ProjectId, RunId, RunState, Scope, SeatId, SeatView as RuntimeSeatView,
-    TaskId,
+    AttemptId, Message, MessageId, ProjectId, Role, RunId, RunState, Scope, SeatId,
+    SeatView as RuntimeSeatView, TaskId,
 };
 #[cfg(test)]
 use hull_runtime::MAX_ACTIVE_READS;
@@ -112,6 +112,18 @@ pub(crate) struct QueuedSeatMessage {
         std::pin::Pin<Box<dyn std::future::Future<Output = Result<StartedRun, String>> + Send>>,
 }
 
+/// A message waiting for its busy seat, as the seat will read it.
+pub(crate) struct QueuedMessage {
+    pub run: RunId,
+    pub text: String,
+}
+
+/// A queued message returned to its sender, with the files it cited.
+pub(crate) struct TakenBackMessage {
+    pub text: String,
+    pub attachments: Vec<std::sync::Arc<PendingAttachment>>,
+}
+
 pub(crate) enum SeatMessageResult {
     Started(StartedRun),
     Queued(QueuedSeatMessage),
@@ -126,6 +138,7 @@ pub struct RuntimeHostData {
     executor: Handle,
     tracker: Arc<ReadTracker>,
     user_root: Option<PathBuf>,
+    shell_environment: Option<hull_runtime::ShellEnvironment>,
     route_settings: HostProviderRouteSettings,
     composer_attachments: ComposerAttachments,
 }
@@ -180,6 +193,64 @@ impl RuntimeHostData {
         let runtime = self.runtime.clone();
         self.executor
             .spawn(async move { runtime.resolve_user_file_path(project, path).await })
+            .await
+            .map_err(|error| error.to_string())?
+            .map_err(|error| error.to_string())
+    }
+
+    pub(crate) async fn seat_folders(
+        &self,
+        (project, seat): (ProjectId, SeatId),
+    ) -> Result<hull_core::ProjectFolders, String> {
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move {
+                runtime
+                    .seat_folders(project, seat)
+                    .await
+                    .map(|(folders, _)| folders)
+            })
+            .await
+            .map_err(|error| error.to_string())?
+            .map_err(|error| error.to_string())
+    }
+
+    pub(crate) async fn remove_project_folder(
+        &self,
+        project: ProjectId,
+        name: String,
+    ) -> Result<(), String> {
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move { runtime.remove_project_folder(project, name).await })
+            .await
+            .map_err(|error| error.to_string())?
+            .map_err(|error| error.to_string())
+    }
+
+    /// The login shell's variables, which a Terminal starts with like an agent's shell does.
+    pub(crate) fn terminal_environment(
+        &self,
+    ) -> Result<std::collections::HashMap<String, String>, String> {
+        let environment = self
+            .shell_environment
+            .as_ref()
+            .ok_or("the login shell environment is unavailable")?;
+        Ok(environment
+            .values()
+            .iter()
+            .filter_map(|(key, value)| Some((key.to_str()?.to_owned(), value.to_str()?.to_owned())))
+            .collect())
+    }
+
+    pub(crate) async fn seat_working_directory(
+        &self,
+        project: ProjectId,
+        seat: SeatId,
+    ) -> Result<PathBuf, String> {
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move { runtime.seat_working_directory(project, seat).await })
             .await
             .map_err(|error| error.to_string())?
             .map_err(|error| error.to_string())
@@ -263,8 +334,25 @@ impl RuntimeHostData {
             .map_err(|error| format!("Could not read built-in tools: {error}"))
     }
 
+    pub(crate) async fn project_hooks(
+        &self,
+        project: ProjectId,
+    ) -> Result<hull_runtime::ProjectHooks, String> {
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move { runtime.project_hooks(project).await })
+            .await
+            .map_err(|error| format!("Couldn’t read hooks: {error}"))?
+            .map_err(|error| format!("Couldn’t read hooks: {error}"))
+    }
+
     pub(crate) fn hull_seat_id(&self) -> SeatId {
         self.runtime.hull_seat_id()
+    }
+
+    /// The home folder from the login shell, where save and open panels start.
+    pub(crate) fn user_root(&self) -> Option<&std::path::Path> {
+        self.user_root.as_deref()
     }
 
     pub(crate) fn data_dir(&self) -> Option<&std::path::Path> {
@@ -313,38 +401,20 @@ impl RuntimeProjectData {
         run: RunId,
         attachments: Vec<hull_core::ContentBlock>,
     ) -> Result<SeatMessageResult, String> {
-        let instruction = if attachments.is_empty() && text.trim_start().starts_with('/') {
+        let expanded = if attachments.is_empty() && text.trim_start().starts_with('/') {
             let registry = self.discover_commands().await?;
             let original = text.clone();
-            let (result, invalid_invocation) = self
+            let result = self
                 .executor
-                .spawn_blocking(move || {
-                    let result = registry.expand_message(&original);
-                    let invalid_invocation = matches!(
-                        result,
-                        Err(hull_runtime::commands::CommandError::InvalidArguments)
-                    ) && matches!(
-                        registry.parse(&original),
-                        Err(hull_runtime::commands::CommandError::InvalidArguments)
-                    );
-                    let result = if invalid_invocation
-                        && registry.matching_entry(&original).is_some_and(|entry| {
-                            entry.kind == hull_runtime::commands::CommandKind::BuiltIn
-                        }) {
-                        Err(hull_runtime::commands::CommandError::BuiltIn)
-                    } else {
-                        result
-                    };
-                    (result, invalid_invocation)
-                })
+                .spawn_blocking(move || registry.expand_message(&original))
                 .await
                 .map_err(|_| {
                     "Commands could not be loaded. Reopen Hull and try again.".to_owned()
                 })?;
             match result {
-                Ok(command) => command.map(|command| command.instruction_layer),
+                Ok(command) => command,
                 Err(hull_runtime::commands::CommandError::NotFound | hull_runtime::commands::CommandError::BuiltIn) => None,
-                Err(hull_runtime::commands::CommandError::InvalidArguments) if invalid_invocation => {
+                Err(hull_runtime::commands::CommandError::InvalidArguments) => {
                     return Err("Command arguments could not be read. Check the quoting and required arguments.".to_owned());
                 }
                 Err(_) => return Err("The command could not be loaded. Check its file and any referenced project files, then try again.".to_owned()),
@@ -352,9 +422,17 @@ impl RuntimeProjectData {
         } else {
             None
         };
-        let authored_text = text.trim().to_owned();
-        let display_text = instruction.as_ref().map(|_| authored_text.clone());
-        let message = user_message(instruction, authored_text, display_text, attachments);
+        let message = if let Some(expanded) = expanded {
+            expanded.into_message(MessageId::new())
+        } else {
+            let mut blocks = if text.trim().is_empty() && !attachments.is_empty() {
+                Vec::new()
+            } else {
+                prompt_commands::message_blocks(None, text.trim().to_owned())
+            };
+            blocks.extend(attachments);
+            Message::new(MessageId::new(), Role::User, blocks)
+        };
         self.send_seat_message_with_instruction_inner(seat, text, message, run)
             .await
     }
@@ -402,6 +480,26 @@ impl RuntimeProjectData {
             .send_seat_message_with_instruction_inner(seat, text, message, run)
             .await?;
         Ok((lead, result))
+    }
+
+    /// Sends `text` to the seat that delivered `follow_up`, with that result as context.
+    pub(crate) async fn send_follow_up(
+        &self,
+        seat: RuntimeSeatView,
+        text: String,
+        follow_up: &crate::seat_view::ResultFollowUp,
+        run: RunId,
+        attachments: Vec<hull_core::ContentBlock>,
+    ) -> Result<SeatMessageResult, String> {
+        let display_text = format!("Follow-up on {}: {}", follow_up.title, text.trim());
+        let message = user_message(
+            Some(follow_up.instruction()),
+            text.trim().to_owned(),
+            Some(display_text),
+            attachments,
+        );
+        self.send_seat_message_with_instruction_inner(seat, text, message, run)
+            .await
     }
 
     /// The project's designated lead, and the requested seat's ID and name when one was asked for.

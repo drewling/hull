@@ -75,7 +75,16 @@ CREATE TABLE projects(
     archived_at TEXT,
     lead_state TEXT NOT NULL DEFAULT 'uninitialized' CHECK(lead_state IN ('uninitialized','designated')),
     lead_seat_id TEXT REFERENCES seats(id),
+    team_file_hash TEXT,
     CHECK((lead_state='designated' AND lead_seat_id IS NOT NULL) OR (lead_state='uninitialized' AND lead_seat_id IS NULL))
+);
+-- GOAL 14: folders a project spans besides its registered root, named by their last component.
+CREATE TABLE project_folders(
+    project_id TEXT NOT NULL REFERENCES projects(id),
+    name TEXT NOT NULL,
+    root TEXT NOT NULL,
+    sort_order INTEGER NOT NULL CHECK(sort_order >= 0),
+    PRIMARY KEY(project_id,name)
 );
 CREATE TABLE settings(
     singleton INTEGER PRIMARY KEY CHECK(singleton=1),
@@ -161,6 +170,8 @@ CREATE TABLE seats(
     pod_id TEXT REFERENCES pods(id),
     model_route_current_json TEXT,
     working_directory_path TEXT,
+    -- GOAL 19: the seat's own Git worktree (absolute path); NULL works in the project root.
+    checkout_path TEXT,
     context_start_id INTEGER NOT NULL DEFAULT 0,
     max_rounds INTEGER CHECK(max_rounds IS NULL OR max_rounds >= 0),
     todo_revision INTEGER NOT NULL DEFAULT 0 CHECK(todo_revision >= 0),
@@ -181,6 +192,13 @@ CREATE TABLE tasks(
     title TEXT NOT NULL,
     accepted_at TEXT,
     owner TEXT,
+    -- The seat whose message created this task; its final answer goes back to it.
+    requester_seat TEXT,
+    -- The request this task serves for its requester: an answer coming back to that request's
+    -- owner continues it, so a delegated request stays open until its result returns.
+    origin_task TEXT,
+    -- The one automatic reply that settled this request, if it has returned.
+    reply_message_id TEXT,
     state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','completed','cancelled')),
     blocked_reason TEXT,
     mission_id TEXT,
@@ -203,8 +221,6 @@ CREATE TABLE tasks(
     cancellation_reason TEXT,
     cancellation_actor_json TEXT,
     cancellation_declared_at TEXT,
-    -- The seat whose message created this task; its final answer goes back to it.
-    requester_seat TEXT,
     FOREIGN KEY(project_id,mission_id) REFERENCES missions(project_id,id),
     FOREIGN KEY(project_id,mission_id,slice_id) REFERENCES slices(project_id,mission_id,id),
     CHECK((outcome IS NULL)=(done_condition IS NULL)),

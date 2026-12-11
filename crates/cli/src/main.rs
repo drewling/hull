@@ -114,6 +114,11 @@ async fn run(request: cli::CliRequest, args: Vec<String>) -> Result<(), (String,
     {
         return run_pipe(&data_dir, prompt.as_deref(), *output_format, *verbose).await;
     }
+    if request.command == CliCommand::Mcp {
+        return cli::serve_mcp(&data_dir, tokio::io::stdin(), tokio::io::stdout())
+            .await
+            .map_err(|error| (error.to_string(), json_output));
+    }
     if cli::is_remote_command(&request.command)
         && let Some(value) = cli::execute_in_app(&data_dir, &args)
             .await
@@ -125,6 +130,12 @@ async fn run(request: cli::CliRequest, args: Vec<String>) -> Result<(), (String,
                 .map_err(|error| (error.to_string(), json_output))?
         );
         return Ok(());
+    }
+    if matches!(request.command, CliCommand::WorkCreate { detach: true, .. }) {
+        return Err((
+            "work create --detach needs Hull open to finish the work".into(),
+            json_output,
+        ));
     }
     let artifact_root = data_dir.join("artifacts");
     let (runtime, project) = open_command_runtime(&data_dir, &request.command)

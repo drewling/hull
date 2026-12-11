@@ -366,7 +366,6 @@ impl Runtime {
                 store.work_snapshot(project, task, workflows::WORK_SNAPSHOT_LIMIT)
             })
             .await;
-        let mut request_text = None;
         let (scope, mut messages) = match work_snapshot {
             Ok(snapshot) => {
                 if snapshot.owner != seat || snapshot.state != TaskState::Pending {
@@ -385,7 +384,6 @@ impl Runtime {
                         },
                     ));
                 };
-                request_text = snapshot.outcome;
                 (snapshot.scope, messages)
             }
             Err(RuntimeError::Store(RuntimeStoreFailure(StoreError::Work(
@@ -425,20 +423,13 @@ impl Runtime {
         }
 
         // The requester is remembered across the Inbox pause, so the resumed run answers it.
-        let requester = self
-            .store_call(move |store| store.task_requester(task))
-            .await?;
         let run = RunId::new();
-        let reply = requester
-            .zip(request_text)
-            .map(|(to, request)| FinalAnswer {
-                run,
-                project,
-                task,
-                seat,
-                to,
-                request,
-            });
+        let reply = Some(FinalAnswer {
+            run,
+            project,
+            task,
+            seat,
+        });
         let request = crate::generation_payload::GenerateInnerInput {
             run,
             work: Some((scope, task)),
@@ -470,10 +461,11 @@ impl Runtime {
     ) -> Result<WakeDispatchExecution, RuntimeError> {
         if wait_for_completion {
             let _operation = operation;
-            self.generate_operation(request).await?;
+            let result = self.generate_operation(request).await;
             if let Some(reply) = reply {
                 self.send_final_answer(reply).await;
             }
+            result?;
             return Ok(WakeDispatchExecution::Finished(
                 WakeDispatchOutcome::Dispatched { wake },
             ));
@@ -486,7 +478,7 @@ impl Runtime {
         drop(tokio::spawn(async move {
             let _operation = operation;
             let result = runtime.generate_operation(request).await;
-            if let (Ok(()), Some(reply)) = (&result, reply) {
+            if let Some(reply) = reply {
                 runtime.send_final_answer(reply).await;
             }
             drop(completion_sender.send(result));

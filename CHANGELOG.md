@@ -2,6 +2,154 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-alpha.20 (2026-12-11)
+
+### New
+
+- Expand "Thinking" in a chat to read the summary a model shares for that turn. It stays collapsed by default, fills in as the summary arrives and is still there when you reopen the chat. Claude 5 models and OpenAI models show it, with an API key or a subscription sign-in; OpenRouter and compatible endpoints show it when the model returns one.
+- Hover a message to see the time it was sent beside the sender, with the date for older messages.
+- The user guide is now a searchable site with pages for getting started, seats, Inbox and Away, skills, hooks, MCP, providers and the CLI. Use the new Docs link on the website.
+
+### Improved
+
+- Seats do short, straightforward tasks directly instead of saving a plan first. They still keep a plan for longer work, for work shared across seats, or when you ask for one.
+- Hull uses less memory when many seats read files. With 20 seats working, peak memory in a long test fell from about 314 MB to 232 MB.
+- The seat header's team chats, actions and work plan buttons are round glass buttons that match the composer's controls.
+- The file viewer, terminal and tiled chats use the same divider as the sidebar, with the same hover and drag feedback.
+
+### Fixed
+
+- The model and effort pickers' shadows fade out under the rounded corners instead of ending in a hard edge.
+- The chat keeps your reading position when saved runs refresh while you are reading earlier messages.
+
+## v0.1.0-alpha.19 (2026-12-11)
+
+### New
+
+- Open Quick Entry from any app with ✦ H (Shift, Control, Option and Command with H), even with nothing selected. Turn the shortcut off or record a different one in Settings → Shortcuts. Hull says in that row if macOS can't register it. A shortcut needs Command, Control or Option so it can't take over a plain key.
+- Shortcuts that use all four modifiers read as ✦ in Keyboard Shortcuts, the command palette and tooltips. VoiceOver still reads each modifier name.
+
+### Improved
+
+- Hull uses less memory with many seats at work. A run no longer keeps several copies of the conversation, a screenshot is read once per request, and a tool call no longer copies every configured tool. In a 20-seat test with long tool-heavy runs, peak memory while working fell from about 229 MB to 117 MB.
+- Configured host stdio MCP servers start with the first run's tool preparation. Project and HTTP MCP servers still start when Hull opens. Until then, deferred servers show as not yet checked in Settings.
+- Dictation loads its speech model once and shares it between chat, Quick Entry and decision replies.
+- Reopening a long chat reads only what its latest summary leaves out, instead of every earlier run.
+- Reading one very long run keeps only the pages near you in memory and reloads the others as you scroll or search. Find still reaches messages on pages that were unloaded.
+
+### Fixed
+
+- A new project has its lead as soon as it is created, so the sidebar, the roster and a handoff from Hull chat all agree on it.
+
+## v0.1.0-alpha.18 (2026-12-10)
+
+### New
+
+- A run's back-to-back tool calls now share one row in the chat. While the seat works it shows what is running; when it finishes it sums up, such as "Ran 6 commands". Click it to see each call in order and click a call for its output. Failed calls and questions for you stay visible when the row is closed, and a reopened chat groups the same way.
+- A running shell command shows a short summary of what it is running and how long it has taken. Open it while it runs to see its latest output. Credentials stay out of the summary.
+
+### Improved
+
+- When you ask Hull to wait for a result and the work passes through a lead to another seat, the answer comes back to your chat once, instead of a note that the work was handed on.
+- When delegated work fails, the seat that asked is told why, so it can tell you what blocked it or carry on from what was done.
+- When a model reaches its output limit after doing the work, it gets one short turn without tools to give you the answer or say what is still missing, instead of the run ending with no reply.
+- Seats get clearer errors to fix their own mistakes: a seat created with a pod name instead of its ID is told which argument is wrong, an unreadable project file names the path and the reason, such as file not found, and a failed MCP tool call says why when the server gave a reason.
+- Streaming a reply no longer copies the loaded transcript on every update. When you browse a long chat, Hull can unload distant runs and reopen them from saved history. Find can still reach messages in those runs.
+
+## v0.1.0-alpha.17 (2026-12-10)
+
+### Improved
+
+- The README demo now also shows moving between Inbox questions with J and K, answering from the keyboard and the briefing waiting for you when you come back from Away.
+
+### Fixed
+
+- About Hull scrolls when release notes, the backup notice and download progress don't fit, so Install hull command is always within reach.
+
+## v0.1.0-alpha.16 (2026-12-10)
+
+### New
+
+- Give a project several folders. Add an existing folder from the project's menu, and the file tree shows each one by name. Seats name the folder in a path, so `api/README.md` and `app/README.md` open the right file, and commands run in the folder they meant.
+- Seats that work in parallel on one Git repository can each get their own worktree and branch, so they can edit the same file and run tests without stepping on each other. Your own checkout and edits stay as they were, and the handoff names each seat's branch and folder.
+- Ask your Hull team for work from an editor or any local MCP client with `hull mcp`: list projects, submit work and fetch its status and answer. The work shows up in Hull too.
+- Export your setup to a file and import it on another Mac: provider and model choices, shortcuts, skill sources, hooks and MCP servers. Before anything changes you see what is added or replaced, which folders to choose and which services to sign in to again. Credentials and chat history stay behind, and imported hooks and MCP commands stay off until you turn them on.
+- Follow up on a delivered result from its card in Project Home. The seat that delivered it opens with the result attached to your next message, and the result keeps its acceptance state.
+- Open a project file linked in an Inbox question beside the question. Closing it keeps the question and your draft answer.
+- Skip next run in a recurring routine's menu skips one run and shows the following time straight away. The skip holds after Hull restarts.
+- Install Hull with Homebrew: `brew install --cask drewling/tap/hull`.
+
+### Improved
+
+- Tiled seat chats line up with the design: text sits at the tile's edge and dividers show an accent line and grip when you hover or drag them. Every resize divider in Hull now looks the same.
+- Project import results show in the usual toast instead of a separate notice.
+- The README shows Hull at work, explains why Hull and what leaves your Mac, and lists every supported provider.
+
+### Fixed
+
+- The message box no longer turns black in the Dev build or with Reduce Transparency on.
+- The project link in the Routines breadcrumb has room around its highlight.
+
+## v0.1.0-alpha.15 (2026-12-10)
+
+### New
+
+- Type `@` in a project chat to mention a file by name or path. Suggestions show each file's folder so two files with the same name read apart, and the seat gets the path to read. Escape closes the list and keeps what you typed.
+- Show the team's chats side by side: the lead fills the first column and the other seats sit two to a column, all in one sideways-scrolling grid. Drag a divider to resize every tile, and click a chat to reply to that seat from the one shared message box. Each seat keeps its own draft.
+- Settings > Hooks lists the hooks Hull loaded for the current project, grouped by event, with each hook's matcher, command and file. Open goes straight to the file, and an invalid file or a skipped duplicate is explained there.
+- A skill installed from GitHub shows its installed revision. Check for updates, review which files changed, and update. If you edited the installed files, Hull keeps your copy and says how to take the update.
+- Open conversation in a routine's menu opens the seat's chat at that run, even after the seat has moved on.
+
+### Improved
+
+- Project Home lists missions under one Missions heading. The mission name is the link, and a count shows when something is waiting on you. The mission page puts the way back, what's waiting and its slices first, and keeps usage to one line.
+- In text fields, Control-K deletes to the end of the line, as elsewhere on macOS.
+
+### Fixed
+
+- A team change is no longer lost when writing `.hull/team.toml` failed before Hull restarted. Hull rewrites the file the next time the project opens.
+- Paths that start with a hidden folder, such as `.claude/skills/…`, open from a message like any other path.
+
+## v0.1.0-alpha.14 (2026-12-10)
+
+### New
+
+- Open a terminal in the current seat's working folder. Each seat keeps its own shell running when you switch seats, at the height you left it, and archiving or deleting a project ends its seats' shells.
+- PDFs open in the file viewer beside the chat. Page through them with the buttons or the arrow keys, or open one in your default app.
+- Press ⌘F in a seat's chat to search its whole history, including earlier messages not yet loaded.
+- If a project's folder moves, choose Locate Folder… from the project's menu to point Hull at its new place. The project, its seats and its history stay as they were.
+- Send selected text or files from Finder to Hull from the Services menu.
+- A file reference with a line number in an agent's message opens the file viewer at that line.
+
+### Improved
+
+- Hull chat, leads and seats act on your request first instead of surveying Hull, and a failed MCP call no longer ends the whole run.
+- Hull chat can run shell commands without a project.
+- Relative paths in file tools and the shell resolve from the seat's working folder in the same way.
+- Attached text files reach the model as text, and PDFs go to OpenAI models as PDFs.
+- MCP servers are set up the standard way: a command line such as `npx -y <package>`, or a URL with headers, with sign-in found automatically. The client ID and secret fields are gone, and the command or URL shows as plain text.
+- Test on an MCP server that needs a sign-in shows Sign in.
+- MCP server rows in the transcript say what happened, and shell output shows real line breaks with the exit code when a command fails.
+- The Edit menu enables only the commands the focused field can perform.
+- The file viewer shows the file's folder within the project under its title.
+- The quick entry picker lines up with its field and names Hull chat apart from projects.
+- A skill you invoke shows only the message you typed.
+- The terminal starts with your login shell's environment, and Control-Tab moves focus from it back to the message box.
+- MCP tools are named after their server, so two servers, or a server and Hull, can offer tools with the same name.
+- Agents can add an MCP server and use its tools in the same request, and a passing Test brings a failed server back.
+- Shells and MCP servers get the same PATH as your terminal, including tools set up in `.zshrc` such as nvm.
+- MCP servers start together, so a slow server no longer holds up the others.
+
+### Fixed
+
+- Chats with Claude models no longer fail with HTTP 400 when a tool has no description.
+- A failed model request shows the provider's own error message. When you hit a rate limit, Hull says when you can try again instead of asking you to check your connection.
+- About Hull in the update notice opens the About window.
+- Take back works after you switch to another seat and back while the message is still queued.
+- The chat pane keeps a usable width when the window is narrow. When the chat and an open file no longer both fit, the file takes the pane until you widen the window.
+- A `/skill-name` in the middle of a message loads that skill, as it already did at the start.
+- Long shell output always says when more output was not shown.
+
 ## v0.1.0-alpha.13 (2026-12-09)
 
 ### New

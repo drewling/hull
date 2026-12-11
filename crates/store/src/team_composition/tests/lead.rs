@@ -133,6 +133,7 @@ fn live_run_cannot_mutate_an_archived_target() {
         role_prompt: None,
         actor: Actor::Seat(f.owner),
         initial_model: None,
+        checkout: None,
     };
     let operations = [
         (
@@ -346,6 +347,7 @@ fn seat_creation_requires_a_live_project_member_run() {
         role_prompt: Some("Review evidence carefully.".into()),
         actor: Actor::Seat(worker),
         initial_model: None,
+        checkout: None,
     };
     assert!(matches!(
         store.create_seat_for_run(

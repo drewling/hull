@@ -1,7 +1,7 @@
-# Hull patch to gpui-component 0.12.0
+# Hull patch to gpui-component 0.13.0
 
-Published `gpui-component` 0.12.0 plus `Button::underlay` (about 30 lines) and the dialog surface overlay below. `Button::underlay` is in
-`src/button/button.rs`. `Cargo.lock` and `.cargo-ok` are dropped.
+`gpui-component` 0.13.0 from GPUI Kit at `87be3e5d4378743fe1880587c22800a93be1d9f6` (the pinned git revision, built on standalone `gpui` 0.3.0) plus `Button::underlay` (about 30 lines) and the dialog surface overlay below. `Button::underlay` is in
+`src/button/button.rs`. The manifest is the normalized one `cargo vendor` writes, with `gpui-base` pointed at `../gpui-base` and `gpui-component-macros` / `gpui-kit-assets` at the same GPUI Kit revision.
 
 Hull draws native glass behind a button. A glass layer added with `Button::child` lands inside the
 clipped, padded `content` row, so it shrinks to the label, and it makes `children.is_empty()` false,
@@ -24,6 +24,7 @@ Drop this patch when upstream offers an equivalent.
 `dialog::DialogSurfaceOverlay(fn(String, f32) -> AnyElement)`, a global the app may set. Dialog and
 AlertDialog share one render, which adds the returned element as the last child of the surface with
 the entrance progress (1 at the start, 0 once settled) so Hull can blur the surface while it enters.
+Upstream now paints the backdrop inside the fading dialog layer, so the old backdrop opacity hunk is gone.
 The patch is about 12 lines in `src/dialog/dialog.rs`. Drop it when upstream offers an equivalent.
 
 ## Input placeholder tone
@@ -44,3 +45,15 @@ Under Reduce Motion, `root.rs` crossfades dialogs over `duration_fast` with no t
 ## Dialog close action width
 
 `DialogClose` wraps its trigger in a `flex_none` div instead of `size_full`, so a lone Done or Cancel button keeps its size and sits at the footer's end edge.
+
+## Menu radius
+
+`styled::MENU_RADIUS` (14 px) rounds popup menus, selects and comboboxes; menu rows are 28 px with a 2 px gap and 4 px padding, their radius concentric with the surface (`src/menu/popup_menu.rs`, `src/select.rs`, `src/combobox.rs`).
+
+## Dialog footer Enter
+
+`lib.rs` binds Enter to `NoAction` in `DialogFooter > Button` (the footer gains that key context and `Button` a `Button` context), so Enter on a focused footer button activates that button instead of the dialog's default action.
+
+## Hyper key symbol
+
+`Kbd::format` shows Shift, Control, Option and Command together as `✦` on macOS, so every shortcut hint Hull draws (`Kbd` tags, palette, tooltips) agrees. Other combinations are unchanged. Drop it when upstream offers an equivalent.

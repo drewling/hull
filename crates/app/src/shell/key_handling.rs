@@ -81,10 +81,6 @@ impl AppShell {
         if content_enter {
             return;
         }
-        let can_dismiss_import_notice = normalized_key == "escape"
-            && !event.is_held
-            && self.portable_import_notice.is_some()
-            && !self.ui.roster.sidebar_overlay;
         if self.destination == AppDestination::HullConversation
             && matches!(normalized_key.as_str(), "up" | "down")
             && !event.keystroke.modifiers.modified()
@@ -114,25 +110,10 @@ impl AppShell {
                 }
                 window.prevent_default();
             }
-            let inbox_handles_escape = self.destination.is_inbox()
-                && self
-                    .inbox
-                    .as_ref()
-                    .is_some_and(|inbox| inbox.read(cx).shell_should_defer_escape());
-            if can_dismiss_import_notice && !inbox_handles_escape {
-                self.portable_import_notice = None;
-                window.prevent_default();
-                cx.notify();
-            }
             return;
         }
         if !shell_should_defer_enter {
             self.handle_roster_key_down(event, window, cx);
-        }
-        if can_dismiss_import_notice {
-            self.portable_import_notice = None;
-            window.prevent_default();
-            cx.notify();
         }
     }
 
@@ -296,11 +277,9 @@ impl AppShell {
                 .project_home
                 .as_mut()
                 .and_then(|home| home.move_selected_row(direction));
-            if let Some(selected) = selected {
-                let focus_handle = window
-                    .use_keyed_state(selected.focus_key(), cx, |_, cx| cx.focus_handle())
-                    .read(cx)
-                    .clone();
+            if let Some(focus_handle) =
+                selected.and_then(|row| self.project_home_row_focus.get(&row).cloned())
+            {
                 focus_handle.focus(window, cx);
                 window.prevent_default();
                 cx.notify();
@@ -321,20 +300,24 @@ impl AppShell {
         else {
             return false;
         };
-        let focus_handle = window
-            .use_keyed_state(selected.focus_key(), cx, |_, cx| cx.focus_handle())
-            .read(cx)
-            .clone();
-        if !focus_handle.is_focused(window) {
+        if !self
+            .project_home_row_focus
+            .get(&selected)
+            .is_some_and(|focus| focus.is_focused(window))
+        {
             return false;
         }
+        let Some(project) = self.project_home.as_ref().map(|home| home.project) else {
+            return false;
+        };
         match selected {
-            ProjectHomeRow::Inbox => {
-                let Some(project) = self.project_home.as_ref().map(|home| home.project) else {
+            ProjectHomeRow::Mission(mission) => {
+                let Ok(scope) = hull_core::Scope::new(project, Some(mission), None) else {
                     return false;
                 };
-                self.enter_project_inbox(project, window, cx);
+                self.open_project_scope(scope, window, cx);
             }
+            ProjectHomeRow::Inbox => self.enter_project_inbox(project, window, cx),
         }
         window.prevent_default();
         true

@@ -177,6 +177,8 @@ pub(super) struct ProjectMenu {
     pub(super) host: Option<crate::runtime_data::RuntimeHostData>,
     /// Some while a seat in this project is running; true once a stop is under way.
     pub(super) stop_team: Option<bool>,
+    /// The project's folder is missing and can be located again.
+    pub(super) locate_folder: bool,
 }
 
 pub(super) fn project_actions_button(
@@ -246,6 +248,7 @@ pub(super) fn project_actions_menu(
         busy,
         host,
         stop_team,
+        locate_folder,
         ..
     } = menu;
     let active = expected.is_none();
@@ -293,6 +296,15 @@ pub(super) fn project_actions_menu(
             .item(PopupMenuItem::separator()),
         None => popup,
     };
+    let popup = if locate_folder {
+        popup
+            .item(item("Locate Folder…", |id, _, _, _| {
+                SidebarEvent::LocateProjectFolder(id)
+            }))
+            .item(PopupMenuItem::separator())
+    } else {
+        popup
+    };
     popup
         .item(
             item("Routines", |id, _, _, _| SidebarEvent::OpenRoutines(id))
@@ -301,6 +313,12 @@ pub(super) fn project_actions_menu(
         .item(item("Rename", |id, _, _, _| {
             SidebarEvent::RenameProject(id)
         }))
+        .item(
+            item("Add Folder…", |id, _, _, _| {
+                SidebarEvent::AddProjectFolder(id)
+            })
+            .disabled(busy || !active),
+        )
         .item(PopupMenuItem::separator())
         .item(item(
             if active { "Archive" } else { "Restore" },

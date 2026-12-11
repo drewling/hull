@@ -441,7 +441,12 @@ pub const WELCOME_CARD_HEIGHT: f32 = 59.0;
 pub const WELCOME_CARD_PADDING: f32 = 14.0;
 
 pub const FILE_DIVIDER_HIT_WIDTH: f32 = 8.0;
-pub const FILE_VIEWER_NARROW_WINDOW: f32 = 840.0;
+
+/// The Terminal panel: header bar, one grid row, the caret inside it, and dim (faint) text.
+pub(crate) const TERMINAL_HEADER_HEIGHT: f32 = 36.0;
+pub(crate) const TERMINAL_LINE_HEIGHT: f32 = 20.0;
+pub(crate) const TERMINAL_CARET_HEIGHT: f32 = 15.0;
+pub(crate) const TERMINAL_DIM_OPACITY: f32 = 0.6;
 
 /// Standard button and input height.
 pub const CONTROL_HEIGHT: f32 = 28.0;
@@ -450,6 +455,9 @@ pub const CONTROL_HEIGHT_SM: f32 = 24.0;
 
 /// Single-line list rows (palette, menus, compact lists).
 pub const LIST_ROW_HEIGHT: f32 = 32.0;
+
+/// Label column of a detail sheet's label and value rows.
+pub(crate) const DETAIL_LABEL_WIDTH: f32 = 112.0;
 
 /// Menu drop shadow: black at 7.84%, 2 px down, 6 px blur.
 pub(crate) fn menu_shadow() -> gpui::BoxShadow {
@@ -513,8 +521,11 @@ pub(crate) fn init_test_app(cx: &mut gpui::App) {
     cx.bind_keys(crate::decisions_view::tab_bindings());
     cx.bind_keys(crate::settings_view::tab_bindings());
     cx.bind_keys(crate::seat_view::command_footer_bindings());
-    cx.bind_keys(crate::seat_view::file_divider_bindings());
-    cx.bind_keys(crate::seat_view::file_tree_bindings());
+    cx.bind_keys(crate::seat_view::file_preview::file_divider_bindings());
+    cx.bind_keys(crate::seat_view::team_tile_bindings());
+    cx.bind_keys(crate::seat_view::terminal_bindings());
+    cx.bind_keys(crate::seat_view::file_preview::file_tree_bindings());
+    cx.bind_keys(crate::seat_view::file_preview::pdf_viewer_bindings());
     cx.bind_keys(crate::components::error_row_bindings());
     Theme::set_active(WindowAppearance::Light, false, cx);
 }

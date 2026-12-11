@@ -51,6 +51,42 @@ pub(crate) fn read_attachment(path: &Path) -> Result<PendingAttachment, Attachme
     classify(safe_basename(path), bytes)
 }
 
+/// The file picker every attach control opens.
+pub(crate) fn attachment_prompt_options() -> PathPromptOptions {
+    PathPromptOptions {
+        files: true,
+        directories: false,
+        multiple: true,
+        prompt: Some(
+            if cfg!(windows) {
+                "Attach"
+            } else {
+                "Files up to 5 MiB."
+            }
+            .into(),
+        ),
+    }
+}
+
+/// Reads `paths` off the UI thread and returns them after the already-read `results`.
+pub(crate) async fn read_attachments(
+    background: gpui::BackgroundExecutor,
+    paths: Vec<PathBuf>,
+    mut results: Vec<Result<PendingAttachment, AttachmentError>>,
+) -> Vec<Result<PendingAttachment, AttachmentError>> {
+    results.extend(
+        background
+            .spawn(async move {
+                paths
+                    .iter()
+                    .map(|path| read_attachment(path))
+                    .collect::<Vec<_>>()
+            })
+            .await,
+    );
+    results
+}
+
 /// An image when the bytes are a PNG or JPEG, otherwise a file; both stop at 5 MiB.
 fn classify(display_name: String, bytes: Vec<u8>) -> Result<PendingAttachment, AttachmentError> {
     let media_type = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
@@ -144,20 +180,7 @@ impl SeatView {
         }
         window.remove_toast1::<Self>(("attachment", cx.entity_id()), cx);
         let window_handle = window.window_handle();
-        let options = PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: true,
-            // The Windows chooser uses this string for its confirmation button.
-            prompt: Some(
-                if cfg!(windows) {
-                    "Attach"
-                } else {
-                    "Files up to 5 MiB."
-                }
-                .into(),
-            ),
-        };
+        let options = attachment_prompt_options();
         #[cfg(feature = "offscreen-capture")]
         let capture_path = self
             .data
@@ -240,20 +263,12 @@ impl SeatView {
             return;
         }
         window.remove_toast1::<Self>(("attachment", cx.entity_id()), cx);
-        let (mut results, paths) = pasted_attachments(item);
+        let (results, paths) = pasted_attachments(item);
         let background = cx.background_executor().clone();
         let window_handle = window.window_handle();
         let target = self.target;
         self.attachment_task = Some(cx.spawn(async move |this, cx| {
-            let read = background
-                .spawn(async move {
-                    paths
-                        .iter()
-                        .map(|path| read_attachment(path))
-                        .collect::<Vec<_>>()
-                })
-                .await;
-            results.extend(read);
+            let results = read_attachments(background, paths, results).await;
             cx.update_window(window_handle, |_, window, cx| {
                 this.update(cx, |view, cx| {
                     if view.target == target {

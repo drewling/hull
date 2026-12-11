@@ -34,8 +34,6 @@ use crate::project_home::{
 
 const PROJECT_RENAME_SAVE_ERROR: &str = "Couldn’t rename project.";
 
-pub(crate) const MAIN_MIN_WIDTH: f32 = 480.0;
-
 mod away_events;
 mod chrome;
 #[cfg(test)]
@@ -67,7 +65,7 @@ use helpers::{
     sidebar_is_visible, step_roster_index, step_wide_focus_target, toggle_sidebar_state,
     watch_contrast_preference,
 };
-pub(crate) use widgets::{OpenFolder, open_folder_bindings, overlay_bindings};
+pub(crate) use widgets::{OpenFolder, empty_state, open_folder_bindings, overlay_bindings};
 mod completed_results;
 mod destination_navigation;
 mod destination_persistence;
@@ -106,11 +104,6 @@ enum ProjectCommandOutcome {
 pub(crate) struct RuntimeHostGlobal(pub(crate) Arc<RuntimeHost>);
 
 impl gpui::Global for RuntimeHostGlobal {}
-
-struct PortableImportNotice {
-    message: String,
-    choose_folder: bool,
-}
 
 struct SettingsReturnState {
     destination: AppDestination,
@@ -185,12 +178,22 @@ pub struct AppShell {
     rename_input: Entity<InputState>,
     _rename_subscription: Subscription,
     project_notice: Option<String>,
-    portable_import_notice: Option<std::rc::Rc<PortableImportNotice>>,
     started_seat_to_select: Option<hull_core::SeatId>,
     seat_view: Option<gpui::Entity<SeatViewEntity>>,
+    /// Each seat's open Terminal, kept while Hull runs so switching seats leaves the shell running.
+    /// The subscription drops the session when its shell exits.
+    seat_terminals: std::collections::HashMap<
+        SeatViewTarget,
+        (
+            gpui::Entity<crate::seat_view::TerminalSession>,
+            Subscription,
+        ),
+    >,
     /// The previous seat's view, drawn over `seat_view` until its first history load settles so a
     /// switch changes the screen in one frame instead of showing a loading skeleton.
     outgoing_seat_view: Option<gpui::Entity<SeatViewEntity>>,
+    /// The project's seat chats tiled beside the lead, while the seat header's toggle is on.
+    team_tiles: Option<gpui::Entity<crate::seat_view::TeamTiles>>,
     /// The chat a handoff was opened from, kept alive so Back restores its scroll and draft.
     handoff_return: Option<HandoffReturn>,
     runtime_bootstrap_task: Option<Task<()>>,
@@ -204,6 +207,7 @@ pub struct AppShell {
     project_mission_tree_task: Option<(ProjectSelection, Task<()>)>,
     project_seats_task: Option<(ProjectSelection, Task<()>)>,
     completed_results: Option<gpui::Entity<completed_results::CompletedResults>>,
+    completed_results_subscription: Option<gpui::Subscription>,
     mission_usage_task: Option<Task<()>>,
     mission_usage_failure: Option<Rc<()>>,
     mission_usage_refresh: crate::project_home::MissionUsageRefresh,
@@ -223,6 +227,8 @@ pub struct AppShell {
     no_project_open_folder_focus: FocusHandle,
     no_project_open_folder_focus_pending: bool,
     project_home_title_focus: FocusHandle,
+    /// J/K stops on Project Home; key handlers focus them outside render.
+    project_home_row_focus: std::collections::HashMap<ProjectHomeRow, FocusHandle>,
     project_home_scroll: gpui::ScrollHandle,
     overlay_focus_handle: FocusHandle,
     rail_index: usize,
@@ -536,10 +542,11 @@ impl AppShell {
             _rename_subscription: rename_subscription,
             project_notice: None,
             project_picker_failure: None,
-            portable_import_notice: None,
             started_seat_to_select: None,
             seat_view: None,
+            seat_terminals: std::collections::HashMap::new(),
             outgoing_seat_view: None,
+            team_tiles: None,
             handoff_return: None,
             runtime_bootstrap_task: None,
             selection_epochs: ProjectSelectionEpoch::default(),
@@ -552,6 +559,7 @@ impl AppShell {
             project_mission_tree_task: None,
             project_seats_task: None,
             completed_results: None,
+            completed_results_subscription: None,
             mission_usage_task: None,
             mission_usage_failure: None,
             mission_usage_refresh: crate::project_home::MissionUsageRefresh::default(),
@@ -574,6 +582,7 @@ impl AppShell {
             no_project_open_folder_focus,
             no_project_open_folder_focus_pending,
             project_home_title_focus,
+            project_home_row_focus: std::collections::HashMap::new(),
             project_home_scroll: gpui::ScrollHandle::new(),
             overlay_focus_handle,
             rail_index: 0,
@@ -581,16 +590,6 @@ impl AppShell {
             palette: None,
             palette_return_focus: None,
         };
-        #[cfg(feature = "offscreen-capture")]
-        if cx
-            .try_global::<crate::offscreen_capture::CaptureScenario>()
-            .is_some_and(|scenario| scenario.project_open_busy)
-        {
-            shell.portable_import_notice = Some(std::rc::Rc::new(PortableImportNotice {
-                message: "A project change is still in progress. Try opening this folder again when it finishes.".to_owned(),
-                choose_folder: false,
-            }));
-        }
         #[cfg(feature = "offscreen-capture")]
         if cx
             .try_global::<crate::offscreen_capture::CaptureScenario>()

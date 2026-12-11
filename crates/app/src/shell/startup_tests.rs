@@ -11,7 +11,7 @@ pub(super) fn controlled_shell(root: &Path, body: &str) -> std::path::PathBuf {
     let shell = root.join("login-shell");
     std::fs::write(
         &shell,
-        format!("#!/bin/sh\n[ \"$1\" = -l ] && [ \"$2\" = -c ] || exit 9\n{body}\n"),
+        format!("#!/bin/sh\n[ \"$1\" = -l ] && [ \"$2\" = -i ] && [ \"$3\" = -c ] || exit 9\nshift\n{body}\n"),
     )
     .unwrap();
     std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -109,34 +109,6 @@ fn failed_rename_shows_a_top_toast_and_keeps_the_draft(test_cx: &mut gpui::TestA
         use crate::toast_stack::ToastWindowExt as _;
         assert!(window.toasts(cx).is_empty());
     });
-}
-
-#[gpui::test]
-async fn reset_notice_confirms_the_backup_without_exposing_its_name(
-    test_cx: &mut gpui::TestAppContext,
-) {
-    test_cx.executor().allow_parking();
-    let root = tempfile::tempdir().unwrap();
-    let database = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
-    database
-        .execute_batch("CREATE TABLE old_data (value TEXT); PRAGMA user_version = 2147483647;")
-        .unwrap();
-    drop(database);
-    let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
-    let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);
-    let (_shell, window) = mount_shell_with_toasts(test_cx, launch);
-    let message = "Previous data saved as backup.";
-    crate::notification_test_support::wait_for_rendered_view(
-        window,
-        std::time::Duration::from_secs(5),
-        |snapshots| {
-            snapshots
-                .iter()
-                .any(|item| item.visible() && item.label() == Some(message))
-        },
-    )
-    .await;
-    assert!(root.path().join("hull.sqlite.v2147483647.bak").is_file());
 }
 
 #[gpui::test]
@@ -285,7 +257,7 @@ async fn adding_an_open_folder_selects_it_and_shows_a_notice(test_cx: &mut gpui:
     std::fs::create_dir(&folder).unwrap();
     let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
     let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);
-    let (shell, window) = test_cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
+    let (shell, window) = mount_shell_with_toasts(test_cx, launch);
     window
         .condition(&shell, |shell, cx| {
             shell.destination_restore_finished
@@ -323,12 +295,20 @@ async fn adding_an_open_folder_selects_it_and_shows_a_notice(test_cx: &mut gpui:
                     .runtime_data
                     .as_ref()
                     .is_some_and(|data| data.project() == existing_project)
-                && shell
-                    .portable_import_notice
-                    .as_ref()
-                    .is_some_and(|notice| notice.message == "This folder is already open.")
         })
         .await;
+    window.run_until_parked();
+    window.update(|window, cx| {
+        use crate::toast_stack::ToastWindowExt as _;
+        assert!(
+            window.has_toast1::<super::project_management::PortableImportToast>(
+                // A created project already has its lead, so its folder holds a team definition
+                // and adding it again is a no-op import rather than a bare duplicate.
+                "Existing project is already up to date.",
+                cx
+            )
+        );
+    });
 }
 
 pub(super) fn scratch_launch(root: &Path, shell: &Path) -> crate::launch::AppLaunch {

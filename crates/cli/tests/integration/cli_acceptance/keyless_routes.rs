@@ -1,7 +1,7 @@
 use super::*;
 use std::time::Duration;
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::TcpListener,
     sync::mpsc,
 };
@@ -70,6 +70,12 @@ async fn serve(listener: TcpListener, sender: mpsc::UnboundedSender<serde_json::
                 return;
             }
             sender.send(serde_json::from_slice(&body).unwrap()).unwrap();
+            if String::from_utf8_lossy(&body).contains("Fail this work") {
+                let refusal =
+                    "HTTP/1.1 400 Bad Request\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
+                socket.write_all(refusal.as_bytes()).await.unwrap();
+                return;
+            }
             let payload = concat!(
                 "data: {\"choices\":[{\"delta\":{\"content\":\"local reply\"},\"finish_reason\":null}]}\n\n",
                 "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
@@ -335,4 +341,196 @@ async fn configured_missing_environment_key_never_sends_pipe_request() {
         received.try_recv(),
         Err(mpsc::error::TryRecvError::Empty)
     ));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "One MCP client journey: closed app, handshake, submit, then status until the answer."
+)]
+async fn mcp_client_submits_work_to_the_open_app_and_reads_the_answer() {
+    let (root, project, _, endpoint, mut received) = fixture().await;
+    configured(&root, &endpoint, None);
+    let data = root.path().join("data");
+    let detached = command(&root, &["work", "create", "--detach", "Needs the app"]).await;
+    assert!(!detached.status.success());
+    assert!(String::from_utf8_lossy(&detached.stderr).contains("needs Hull open"));
+
+    let mut client = tokio::process::Command::new(env!("CARGO_BIN_EXE_hull"))
+        .arg("mcp")
+        .current_dir(root.path().join("project"))
+        .env("HULL_DATA_DIR", &data)
+        .env("HOME", root.path().join("home"))
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut io = McpClient {
+        stdin: client.stdin.take().unwrap(),
+        stdout: BufReader::new(client.stdout.take().unwrap()).lines(),
+        next_id: 0,
+    };
+    let tool = |name: &str, arguments: serde_json::Value| serde_json::json!({"name": name, "arguments": arguments});
+
+    let closed = io
+        .call("tools/call", tool("list_projects", serde_json::json!({})))
+        .await;
+    assert_eq!(closed["result"]["isError"], true);
+    assert!(
+        closed["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Hull is not open")
+    );
+
+    let (runtime, _) = cli::open_runtime(&data).await.unwrap();
+    let contexts = Arc::new(hull_runtime::ProjectRuntimeContexts::new(
+        Some(data.clone()),
+        runtime.clone(),
+    ));
+    let stop = tokio_util::sync::CancellationToken::new();
+    let app = tokio::spawn(cli::serve_cli(
+        runtime.clone(),
+        contexts,
+        data.clone(),
+        stop.clone(),
+    ));
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !data.join("hull.sock").exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+
+    let initialized = io.call(
+        "initialize",
+        serde_json::json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}}),
+    )
+    .await;
+    assert_eq!(initialized["result"]["protocolVersion"], "2025-06-18");
+    io.stdin
+        .write_all(b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n")
+        .await
+        .unwrap();
+    let listed = io.call("tools/list", serde_json::json!({})).await;
+    let names = listed["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["list_projects", "submit_work", "work_status"]);
+
+    let text = |answer: &serde_json::Value| -> serde_json::Value {
+        assert_eq!(answer["result"]["isError"], false, "{answer}");
+        serde_json::from_str(answer["result"]["content"][0]["text"].as_str().unwrap()).unwrap()
+    };
+    let projects = text(
+        &io.call("tools/call", tool("list_projects", serde_json::json!({})))
+            .await,
+    );
+    assert!(projects.to_string().contains(&project.to_string()));
+    let submitted = text(
+        &io.call(
+            "tools/call",
+            tool(
+                "submit_work",
+                serde_json::json!({"project": project.to_string(), "prompt": "Summarize the project"}),
+            ),
+        )
+        .await,
+    );
+    let task = submitted["task"].as_str().unwrap().to_owned();
+    let work_id = submitted["work_id"].as_str().unwrap().to_owned();
+    let request = tokio::time::timeout(Duration::from_secs(20), received.recv())
+        .await
+        .expect("the app started the work")
+        .unwrap();
+    assert!(request.to_string().contains("Summarize the project"));
+
+    let status = io.wait_for_status(&work_id, "completed").await;
+    assert!(status["result"].as_str().unwrap().contains("local reply"));
+    let task_id = hull_core::TaskId::from_uuid(uuid::Uuid::parse_str(&task).unwrap());
+    assert_eq!(
+        runtime
+            .work_snapshot(project, task_id, 10)
+            .await
+            .unwrap()
+            .state,
+        hull_core::TaskState::Completed
+    );
+
+    // A run the provider refuses leaves the work blocked with the error.
+    let failing = text(
+        &io.call(
+            "tools/call",
+            tool(
+                "submit_work",
+                serde_json::json!({"project": project.to_string(), "prompt": "Fail this work"}),
+            ),
+        )
+        .await,
+    );
+    let blocked = io
+        .wait_for_status(failing["work_id"].as_str().unwrap(), "blocked")
+        .await;
+    assert!(
+        blocked["blocked_reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("Could not run this work: "),
+        "{blocked}"
+    );
+
+    drop(io);
+    assert!(client.wait().await.unwrap().success());
+    stop.cancel();
+    app.await.unwrap().unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+struct McpClient {
+    stdin: tokio::process::ChildStdin,
+    stdout: tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
+    next_id: u64,
+}
+
+impl McpClient {
+    async fn call(&mut self, method: &str, params: serde_json::Value) -> serde_json::Value {
+        self.next_id += 1;
+        let request = serde_json::json!({"jsonrpc": "2.0", "id": self.next_id, "method": method, "params": params});
+        self.stdin
+            .write_all(format!("{request}\n").as_bytes())
+            .await
+            .unwrap();
+        let line = tokio::time::timeout(Duration::from_secs(20), self.stdout.next_line())
+            .await
+            .expect("MCP answer")
+            .unwrap()
+            .unwrap();
+        let answer: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(answer["id"], self.next_id);
+        answer
+    }
+
+    async fn wait_for_status(&mut self, work_id: &str, wanted: &str) -> serde_json::Value {
+        let arguments =
+            serde_json::json!({"name": "work_status", "arguments": {"work_id": work_id}});
+        tokio::time::timeout(Duration::from_secs(30), async {
+            loop {
+                let answer = self.call("tools/call", arguments.clone()).await;
+                assert_eq!(answer["result"]["isError"], false, "{answer}");
+                let text = answer["result"]["content"][0]["text"].as_str().unwrap();
+                let status: serde_json::Value = serde_json::from_str(text).unwrap();
+                if status["status"] == wanted {
+                    return status;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("work did not become {wanted}"))
+    }
 }

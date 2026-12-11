@@ -1,10 +1,12 @@
 use crate::runtime_error::RuntimeStoreFailure;
+use crate::seat_checkout::{CheckoutKind, Git};
 use crate::tools::{tool_error, tool_success as success};
 use crate::{
     Actor, CreateMissionInput, CreatePodInput, CreateSliceInput, CreateWorkInput, PodId, ProjectId,
     RenamePodInput, RenameSeatInput, RunId, Runtime, RuntimeError, SeatId, SetSeatPodInput,
     ToolCall, ToolOutcome,
 };
+use hull_core::RunContext;
 use hull_core::{
     ContentBlock, Message, MessageId, MissionId, ProjectRelativePath, Role, Scope, SliceId, TaskId,
     WakeId,
@@ -59,6 +61,8 @@ struct CreateSeatArguments {
     model: Option<String>,
     source: Option<String>,
     effort: Option<String>,
+    #[serde(default)]
+    checkout: crate::seat_checkout::CheckoutKind,
 }
 
 pub(super) async fn create_mission(
@@ -158,12 +162,15 @@ pub(super) async fn create_slice(
 pub(super) async fn create_seat(
     runtime: &Runtime,
     project: ProjectId,
-    creator: (Option<ProjectId>, SeatId),
-    run: RunId,
-    owner: SeatId,
+    context: &RunContext,
     call: &ToolCall,
     cancellation: CancellationToken,
 ) -> ToolOutcome {
+    let (creator, run, owner) = (
+        (context.project(), context.owner),
+        context.run,
+        context.owner,
+    );
     if cancellation.is_cancelled() {
         return ToolOutcome::Cancelled;
     }
@@ -222,6 +229,24 @@ pub(super) async fn create_seat(
         Err(outcome) => return outcome,
     };
     let task = work.work.task;
+    let checkout = match arguments.checkout {
+        CheckoutKind::Shared => None,
+        CheckoutKind::Worktree => {
+            match seat_worktree(
+                runtime,
+                project,
+                (seat, &arguments.name),
+                context,
+                &cancellation,
+            )
+            .await
+            {
+                Ok(checkout) => Some(checkout),
+                Err(outcome) => return outcome,
+            }
+        }
+    };
+    let worktree = checkout.clone().flatten().map(|(worktree, _)| worktree);
     let created = runtime
         .store_change_with_team_definition(project, Some(project), None, move |store| {
             store.create_seat_for_run(
@@ -234,6 +259,7 @@ pub(super) async fn create_seat(
                     role_prompt: arguments.role_prompt,
                     actor: Actor::Seat(creator.1),
                     initial_model,
+                    checkout: worktree,
                 },
                 arguments.pod,
                 &work,
@@ -241,12 +267,76 @@ pub(super) async fn create_seat(
         })
         .await;
     if let Err(error) = created {
+        if let Some(Some((worktree, _))) = &checkout
+            && let Ok((git, root)) = seat_git(runtime, project, context).await
+        {
+            let removed = git.remove_worktree(&root, worktree, &cancellation).await;
+            tracing::warn!(%removed, "seat creation failed after its worktree was created");
+        }
         return team_failure(error, "seat_creation_failed");
     }
 
+    let checkout = match checkout {
+        None => String::new(),
+        Some(None) => " The project folder is not in a Git repository, so the seat works in the project folder.".to_owned(),
+        Some(Some((worktree, branch))) => format!(
+            " It works in its own Git worktree at {} on branch {branch}, made from the project's current commit; uncommitted changes in the project folder are not in it.",
+            worktree.display()
+        ),
+    };
     success(format!(
-        "Created seat {seat} and sent its instructions as the first message in work {task}. The role prompt, if provided, is retained separately."
+        "Created seat {seat} and sent its instructions as the first message in work {task}. The role prompt, if provided, is retained separately.{checkout}"
     ))
+}
+
+/// Git for a seat's worktree, and the project folder it belongs to.
+async fn seat_git<'a>(
+    runtime: &'a Runtime,
+    project: ProjectId,
+    context: &'a RunContext,
+) -> Result<(Git<'a>, std::path::PathBuf), ToolOutcome> {
+    let Some(environment) = runtime.inner.shell_environment.as_ref() else {
+        return Err(tool_error(
+            "shell_environment_unavailable",
+            "Login shell environment is unavailable, so Git cannot run.",
+        ));
+    };
+    let root = runtime
+        .store_call(move |store| store.project_root(project))
+        .await
+        .map_err(|error| tool_error("project_root_unavailable", error.to_string()))?;
+    Ok((
+        Git {
+            environment: environment.values(),
+            context,
+        },
+        root,
+    ))
+}
+
+/// Creates a new seat's Git worktree. `None` when the project folder is not in a Git repository.
+async fn seat_worktree(
+    runtime: &Runtime,
+    project: ProjectId,
+    seat: (SeatId, &str),
+    context: &RunContext,
+    cancellation: &CancellationToken,
+) -> Result<Option<(std::path::PathBuf, String)>, ToolOutcome> {
+    let Some(data_dir) = runtime.inner.data_dir.as_deref() else {
+        return Err(tool_error(
+            "worktree_unavailable",
+            "Hull has no data folder to hold the seat's worktree.",
+        ));
+    };
+    let (git, root) = seat_git(runtime, project, context).await?;
+    git.create_worktree(&root, data_dir, (project, seat.0, seat.1), cancellation)
+        .await
+        .map_err(|error| {
+            tool_error(
+                "worktree_failed",
+                format!("Git could not create the seat's worktree: {error}"),
+            )
+        })
 }
 
 async fn project_root_for_seat_creation(
@@ -545,11 +635,11 @@ pub(super) async fn rename_seat(
 pub(super) async fn remove_seat(
     runtime: &Runtime,
     project: ProjectId,
-    run: RunId,
-    owner: SeatId,
+    context: &RunContext,
     call: &ToolCall,
     cancellation: CancellationToken,
 ) -> ToolOutcome {
+    let (run, owner) = (context.run, context.owner);
     if cancellation.is_cancelled() {
         return ToolOutcome::Cancelled;
     }
@@ -558,17 +648,38 @@ pub(super) async fn remove_seat(
         return invalid_arguments();
     };
     let seat = arguments.seat;
-    match runtime
+    let checkout = runtime
+        .store_call(move |store| store.seat_working_directory(project, seat))
+        .await
+        .map(|folder| folder.checkout);
+    if let Err(error) = runtime
         .store_change_with_team_definition(project, Some(project), None, move |store| {
             store.remove_seat_for_run_owner(project, seat, run, owner)
         })
         .await
     {
-        Ok(()) => success(format!(
-            "Removed seat {seat}. Its pending work was cancelled and its queued messages were dropped."
-        )),
-        Err(error) => command_failure(error),
+        return command_failure(error);
     }
+    let removed = format!(
+        "Removed seat {seat}. Its pending work was cancelled and its queued messages were dropped."
+    );
+    let worktree = match checkout {
+        Ok(Some(worktree)) => worktree,
+        Ok(None) => return success(removed),
+        Err(error) => {
+            return success(format!(
+                "{removed} Its checkout could not be read, so any worktree was kept: {error}"
+            ));
+        }
+    };
+    let cleanup = match seat_git(runtime, project, context).await {
+        Ok((git, root)) => git.remove_worktree(&root, &worktree, &cancellation).await,
+        Err(_) => format!(
+            "Its worktree at {} and its branch were kept because Git could not run.",
+            worktree.display()
+        ),
+    };
+    success(format!("{removed} {cleanup}"))
 }
 
 fn invalid_arguments() -> ToolOutcome {
@@ -587,7 +698,17 @@ fn parse_create_seat_arguments(
             "seat creation is missing the required `name` field",
         ));
     }
-    serde_json::from_value(arguments.clone()).map_err(|_| invalid_seat_arguments())
+    serde_json::from_value(arguments.clone()).map_err(|_| {
+        match arguments.get("pod") {
+            Some(pod) if !pod.is_null() && serde_json::from_value::<PodId>(pod.clone()).is_err() => {
+                tool_error(
+                    "invalid_seat_command",
+                    "`pod` must be the pod ID returned by project.create_pod or listed in the project roster, not the pod name",
+                )
+            }
+            _ => invalid_seat_arguments(),
+        }
+    })
 }
 
 fn invalid_seat_arguments() -> ToolOutcome {
@@ -695,5 +816,22 @@ fn slice_command_failure(error: RuntimeError) -> ToolOutcome {
             "slices cannot be created in an archived project",
         ),
         error => tool_error("slice_creation_failed", error.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_create_seat_arguments;
+    use hull_core::ToolOutcome;
+
+    #[test]
+    fn a_pod_name_instead_of_an_id_is_named_in_the_seat_error() {
+        let arguments =
+            serde_json::json!({"name": "Alpha", "instructions": "go", "pod": "Frontend"});
+        let Err(ToolOutcome::Error { message, .. }) = parse_create_seat_arguments(&arguments)
+        else {
+            panic!("a pod name is not a pod ID");
+        };
+        assert!(message.contains("`pod`") && message.contains("project.create_pod"));
     }
 }

@@ -285,7 +285,7 @@ impl AppShell {
                 results.refresh(cx);
             });
         }
-        self.apply_project_event_seat_snapshot(snapshot);
+        self.apply_project_event_seat_snapshot(snapshot, cx);
         self.sync_routines_roster(cx);
         self.sync_seat_view(window, cx);
         if let Some(view) = &self.seat_view {

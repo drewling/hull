@@ -28,6 +28,7 @@ use hull_runtime::{RuntimeError, SeatTranscriptRun};
 use std::{
     borrow::Cow,
     collections::{HashMap, HashSet},
+    rc::Rc,
     time::Duration,
 };
 
@@ -44,6 +45,8 @@ use crate::{
 };
 
 const LIST_OVERDRAW: f32 = 180.0;
+/// How often a running shell call's elapsed time and latest output refresh.
+const LIVE_SHELL_TICK: Duration = Duration::from_secs(1);
 
 /// The centred chat column every transcript renders into.
 pub(crate) fn chat_column() -> gpui::Div {
@@ -62,7 +65,12 @@ pub(crate) struct TranscriptView {
     run_descriptors: Vec<SeatTranscriptRun>,
     pub(crate) live_failure: Option<RunId>,
     loaded_runs: Vec<LoadedTranscriptRun>,
-    rows: Vec<TranscriptRow>,
+    /// Shared with the list renderer so a frame borrows rows instead of copying them; change it
+    /// only through `edit_rows`, which keeps `tool_pairs` in step.
+    rows: Rc<Vec<TranscriptRow>>,
+    tool_pairs: Rc<TranscriptToolPairs>,
+    navigation_turns: Vec<navigator::Turn>,
+    tool_groups: Rc<presentation::ToolGroups>,
     next_older_run_index: usize,
     history_load_state: TranscriptHistoryLoadState,
     // Reloads reuse history_load_state, but must not withdraw an already available composer.
@@ -87,11 +95,20 @@ pub(crate) struct TranscriptView {
     failed_page: Option<(RunId, Option<TranscriptCursor>)>,
     copied_target: Option<TranscriptCopyTarget>,
     copy_task: Option<Task<()>>,
-    code_scroll_controls: HashMap<TranscriptCopyTarget, TranscriptCodeScrollControl>,
+    code_scroll_controls: Rc<HashMap<TranscriptCopyTarget, TranscriptCodeScrollControl>>,
     expanded_message_details: HashSet<TranscriptMessageKey>,
     /// Open tool rows map to `true`; a row still animating closed maps to `false`.
     expanded_tool_calls: HashMap<(TranscriptMessageKey, ToolCallId), bool>,
+    /// Open tool-call groups, by the row that starts the group.
+    expanded_tool_groups: HashSet<TranscriptMessageKey>,
+    /// What the active run's running shell calls have printed so far.
+    live_shell: Rc<HashMap<ToolCallId, hull_runtime::LiveShellOutput>>,
     provisional_text: String,
+    /// The reasoning summary of the response still streaming, shown as a Thinking row.
+    provisional_reasoning: String,
+    /// Whether the live Thinking row is open; saved rows open by message.
+    live_thinking_open: bool,
+    expanded_thinking: HashSet<TranscriptMessageKey>,
     context_usage: hull_runtime::ContextUsageState,
     provisional_attempt: Option<AttemptId>,
     provisional_sequence: u64,
@@ -113,6 +130,7 @@ pub(crate) enum TranscriptEvent {
     OpenFileRequested {
         target: SeatViewTarget,
         path: std::path::PathBuf,
+        lines: Option<links::CitedLines>,
     },
     ContextUsageChanged {
         target: SeatViewTarget,
@@ -170,24 +188,83 @@ enum OlderRunLoadState {
 struct LoadedTranscriptRun {
     metadata: SeatTranscriptRun,
     descriptor_index: usize,
+    /// Cursor past the last page ever loaded; the page after it needs the Load next page button.
     next_cursor: Option<TranscriptCursor>,
     fragment_cursor: Option<TranscriptCursor>,
     fragment_assembly: Option<TranscriptFragmentAssembly>,
     page_load_state: TranscriptPageLoadState,
+    /// The cursor each loaded page started after, so a page dropped from memory can load again.
+    pages: Vec<Option<TranscriptCursor>>,
+    /// The pages whose rows are in memory: always one run of neighbours.
+    resident: std::ops::Range<usize>,
 }
 
-#[derive(Clone)]
+impl LoadedTranscriptRun {
+    fn new(metadata: SeatTranscriptRun, descriptor_index: usize) -> Self {
+        Self {
+            metadata,
+            descriptor_index,
+            next_cursor: None,
+            fragment_cursor: None,
+            fragment_assembly: None,
+            page_load_state: TranscriptPageLoadState::NotLoaded,
+            pages: Vec::new(),
+            resident: 0..0,
+        }
+    }
+
+    /// Where the page loading next begins: past the last page in memory.
+    fn next_page_start(&self) -> Option<TranscriptCursor> {
+        self.pages
+            .get(self.resident.end)
+            .copied()
+            .unwrap_or(self.next_cursor)
+    }
+
+    /// The cursor that loads the page after the ones in memory, or after the one being assembled.
+    fn next_page(&self) -> Option<TranscriptCursor> {
+        if self.resident.end < self.pages.len() {
+            self.next_page_start()
+        } else {
+            self.fragment_cursor.or(self.next_cursor)
+        }
+    }
+
+    /// The page that ends where the pages in memory begin.
+    fn is_earlier_page(&self, ends_at: Option<TranscriptCursor>) -> bool {
+        ends_at.is_some()
+            && self
+                .pages
+                .get(self.resident.start)
+                .is_some_and(|start| self.resident.start > 0 && *start == ends_at)
+    }
+
+    /// A page before the ones in memory; its cursor is None for the run's first page.
+    fn earlier_page(&self) -> Option<Option<TranscriptCursor>> {
+        let page = self.resident.start.checked_sub(1)?;
+        self.pages.get(page).copied()
+    }
+
+    /// The run has saved pages that are not in memory.
+    fn has_unloaded_pages(&self) -> bool {
+        self.earlier_page().is_some() || self.next_page().is_some()
+    }
+}
+
+#[derive(Clone, PartialEq)]
 struct TranscriptRow {
     run: RunId,
     kind: TranscriptRowKind,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 enum TranscriptRowKind {
     Prompt {
         task: TaskId,
         index: usize,
         message: Message,
+        /// When the run began, the saved time of its task input.
+        started_at: hull_core::Timestamp,
     },
     Block(TranscriptMessageBlock),
 }
@@ -323,6 +400,9 @@ fn transcript_message_without_paired_results(
         return None;
     }
     let mut visible = Message::new(message.id(), message.role(), content);
+    if let Some(summary) = message.reasoning_summary() {
+        visible = visible.with_reasoning_summary(summary);
+    }
     if let Some(label) = message.sender_label() {
         visible = visible.with_sender_label(label.to_owned());
     }
@@ -422,11 +502,11 @@ impl TranscriptMessageKey {
 }
 
 impl TranscriptCopyTarget {
-    fn run(self) -> RunId {
+    fn message(self) -> TranscriptMessageKey {
         match self {
             Self::Message(message)
             | Self::ToolResult { message, .. }
-            | Self::Code { message, .. } => message.run(),
+            | Self::Code { message, .. } => message,
         }
     }
 }
@@ -531,7 +611,10 @@ impl TranscriptView {
             run_descriptors: Vec::new(),
             live_failure: None,
             loaded_runs: Vec::new(),
-            rows: Vec::new(),
+            rows: Rc::default(),
+            tool_pairs: Rc::default(),
+            navigation_turns: Vec::new(),
+            tool_groups: Rc::default(),
             next_older_run_index: 0,
             history_load_state: TranscriptHistoryLoadState::NotLoaded,
             initial_history: InitialHistory::Pending,
@@ -555,10 +638,15 @@ impl TranscriptView {
             failed_page: None,
             copied_target: None,
             copy_task: None,
-            code_scroll_controls: HashMap::new(),
+            code_scroll_controls: Rc::default(),
             expanded_message_details: HashSet::new(),
             expanded_tool_calls: HashMap::new(),
+            expanded_tool_groups: HashSet::new(),
+            live_shell: Rc::default(),
             provisional_text: String::new(),
+            provisional_reasoning: String::new(),
+            live_thinking_open: false,
+            expanded_thinking: HashSet::new(),
             context_usage: hull_runtime::ContextUsageState::Unknown,
             provisional_attempt: None,
             provisional_sequence: 0,
@@ -594,6 +682,9 @@ impl TranscriptView {
                 weak.update(cx, |view, cx| {
                     if view.list.logical_scroll_top().item_ix == 0 {
                         view.request_older_run(cx);
+                    }
+                    if view.error.is_none() {
+                        view.settle_working_set(None, cx);
                     }
                     let viewport = view.navigator_viewport();
                     if viewport != view.navigator.viewport {
@@ -676,15 +767,16 @@ impl TranscriptView {
         self.load_task = None;
         self.copied_target = None;
         self.copy_task = None;
-        self.code_scroll_controls.clear();
+        self.code_scroll_controls = Rc::default();
         self.expanded_message_details.clear();
         self.expanded_tool_calls.clear();
+        self.expanded_tool_groups.clear();
         self.question_answers.clear();
         self.set_context_usage(hull_runtime::ContextUsageState::Unknown, cx);
         self.run_descriptors.clear();
         self.live_failure = None;
         self.loaded_runs.clear();
-        self.rows.clear();
+        self.edit_rows(Vec::clear);
         self.navigator.selection = None;
         self.navigator.selected_index = None;
         self.navigator.hover = None;
@@ -701,6 +793,8 @@ impl TranscriptView {
         self.error_owner = std::sync::Arc::new(());
         self.failed_page = None;
         self.provisional_text.clear();
+        self.provisional_reasoning.clear();
+        self.expanded_thinking.clear();
         self.provisional_attempt = None;
         self.provisional_sequence = 0;
         self.stream_task = None;
@@ -784,18 +878,12 @@ impl TranscriptView {
             state: Some(hull_core::RunState::Running),
             task: started.task,
             user_messages: Vec::new(),
+            started_at: hull_core::Timestamp::now(),
         };
         self.run_descriptors
             .retain(|descriptor| descriptor.run != started.run);
         self.run_descriptors.insert(0, metadata.clone());
-        self.loaded_runs.push(LoadedTranscriptRun {
-            metadata,
-            descriptor_index: 0,
-            next_cursor: None,
-            fragment_cursor: None,
-            fragment_assembly: None,
-            page_load_state: TranscriptPageLoadState::NotLoaded,
-        });
+        self.loaded_runs.push(LoadedTranscriptRun::new(metadata, 0));
         for loaded in &mut self.loaded_runs {
             if loaded.metadata.run != started.run {
                 loaded.descriptor_index = loaded.descriptor_index.saturating_add(1);
@@ -810,12 +898,14 @@ impl TranscriptView {
         self.copied_target = None;
         self.copy_task = None;
         self.provisional_text.clear();
+        self.provisional_reasoning.clear();
         self.remeasure_provisional_row();
         self.provisional_attempt = Some(initial_attempt);
         self.provisional_sequence = 0;
         self.tool_activity_task = None;
         self.skill_install_presenter = None;
         self.skill_install_presentation_task = None;
+        self.live_shell = Rc::default();
         self.tool_activity = initial_activity;
         self.active_run_waiting = self
             .tool_activity
@@ -845,6 +935,8 @@ impl TranscriptView {
                 .ok();
             }
             let mut provisional_closed = false;
+            // One tick per second however often the reply streams, so elapsed time keeps moving.
+            let mut shell_tick = cx.background_executor().timer(LIVE_SHELL_TICK);
             loop {
                 // Completion is terminal; settle published provisional state before refreshing rows.
                 tokio::select! {
@@ -882,6 +974,10 @@ impl TranscriptView {
                             provisional_closed = true;
                         },
                     },
+                    () = &mut shell_tick => {
+                        shell_tick = cx.background_executor().timer(LIVE_SHELL_TICK);
+                        Self::refresh_live_shell(&this, cx, target, run).await;
+                    }
                 }
             }
         }));
@@ -960,6 +1056,7 @@ impl TranscriptView {
         if self.target != target || self.run != Some(run) {
             return;
         }
+        let previous_attempt = self.provisional_attempt;
         if !append_provisional_output(
             &mut self.provisional_text,
             &mut self.provisional_attempt,
@@ -974,6 +1071,10 @@ impl TranscriptView {
         ) {
             return;
         }
+        if previous_attempt != Some(event.attempt) {
+            self.provisional_reasoning.clear();
+        }
+        self.provisional_reasoning.push_str(&event.reasoning);
         if let Some(usage) = event.context_usage {
             self.set_context_usage(usage, cx);
         }
@@ -999,6 +1100,7 @@ impl TranscriptView {
         }
         self.set_context_usage(hull_runtime::ContextUsageState::Unknown, cx);
         self.provisional_text.clear();
+        self.provisional_reasoning.clear();
         self.remeasure_provisional_row();
         self.provisional_attempt = None;
         self.provisional_sequence = 0;
@@ -1053,6 +1155,7 @@ impl TranscriptView {
         self.provisional_sequence = snapshot.sequence;
         self.active_run_waiting = snapshot.text.is_empty();
         self.provisional_text = snapshot.text;
+        self.provisional_reasoning = snapshot.reasoning;
         self.set_context_usage(snapshot.context_usage.unwrap_or_default(), cx);
         self.remeasure_provisional_row();
         cx.notify();
@@ -1068,6 +1171,7 @@ impl TranscriptView {
         self.tool_activity_task = None;
         self.skill_install_presenter = None;
         self.skill_install_presentation_task = None;
+        self.live_shell = Rc::default();
         self.provisional_drop_requested = true;
         self.refresh_run_content(run, cx);
     }
@@ -1084,6 +1188,15 @@ impl TranscriptView {
                 usage,
             });
         }
+    }
+
+    /// Copies the rows only if a frame still holds them, then re-pairs tool calls with results.
+    fn edit_rows<R>(&mut self, edit: impl FnOnce(&mut Vec<TranscriptRow>) -> R) -> R {
+        let edited = edit(Rc::make_mut(&mut self.rows));
+        self.navigation_turns = navigator::turns(&self.rows);
+        self.tool_pairs = Rc::new(transcript_tool_pairs(&self.rows));
+        self.tool_groups = Rc::new(presentation::ToolGroups::new(&self.rows, &self.tool_pairs));
+        edited
     }
 
     fn remeasure_provisional_row(&self) {

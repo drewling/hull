@@ -21,7 +21,7 @@ Build with `crates/app/src/components/` and `theme.rs` tokens. Use the gpui-comp
 - **Messages:** user turns in bordered raised cards, assistant text on the background, tool and system detail compact and expandable.
 - **Buttons:** one high-contrast primary per screen, bordered secondary, ghost icons with tooltips, danger style for destructive.
 - **Radius:** `CONTROL_RADIUS` for controls, `SURFACE_RADIUS` for cards and dialogs, `COMPOSER_RADIUS` (12) for the composer only, square full-width interactive rows, full round pills. No one-off radii or raw colours.
-- **Portable import notice:** one bordered raised notice in the screen's centred column with the result, "Choose another folder" when available and "Dismiss" (Esc); only Dismiss while another project change runs.
+- **Portable import notice:** the shared toast with the result; a failed import adds "Choose another folder".
 - **Wording:** the user's work and next action. No scheduler, store or runtime internals in labels. The only nouns are project, seat, work, question and model: never route, scope, queue, driver or executor.
 
 ## Screens
@@ -42,6 +42,7 @@ Build with `crates/app/src/components/` and `theme.rs` tokens. Use the gpui-comp
 | Settings | Providers, learned profile, shortcuts, voice | [settings-shortcuts](screens/settings-shortcuts.md) | edit in place | Gorgias overview |
 | Settings > Providers | Subscription sign-in and status, and the target list for adding providers | [settings-providers-current](screens/settings-providers-current.md) | connect, disconnect, add provider (target) | Gorgias overview |
 | Settings > MCP | Manage app-wide servers; status is last recorded, not live health | [settings-mcp](screens/settings-mcp.md) | add, edit, enable, remove | Gorgias overview |
+| Settings > Hooks | Which hooks are active in this project and where they come from | [settings-hooks](screens/settings-hooks.md) | open source file | Gorgias overview |
 | Palette | Find a command from the keyboard | [palette](screens/palette.md) | Cmd-K, arrows, Esc | Perplexity home |
 | No project | Open a folder | [no-project](screens/no-project.md) | Cmd-O | Gemini home |
 

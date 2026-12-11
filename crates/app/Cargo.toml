@@ -7,16 +7,21 @@ license.workspace = true
 
 [dependencies]
 libc.workspace = true
+alacritty_terminal.workspace = true
 percent-encoding = "2"
-gpui = { package = "gpui-pre", version = "=0.3.15" }
+gpui = "=0.3.0"
 futures-util.workspace = true
+# Holds rendered PDF pages as the BGRA frames gpui draws.
+image = { version = "=0.25.10", default-features = false }
 # Only for the shared offscreen UI-capture build, which needs the platform's renderer readback.
-gpui-platform = { package = "gpui-pre-platform", version = "=0.3.15", optional = true }
-gpui-component = { version = "=0.12.0", default-features = false, features = ["gpui-pre"] }
-gpui-kit = { version = "=0.12.0", default-features = false, features = ["gpui-pre", "component", "assets", "tree-sitter-bash", "tree-sitter-c", "tree-sitter-cmake", "tree-sitter-cpp", "tree-sitter-css", "tree-sitter-diff", "tree-sitter-go", "tree-sitter-graphql", "tree-sitter-html", "tree-sitter-java", "tree-sitter-javascript", "tree-sitter-lua", "tree-sitter-make", "tree-sitter-proto", "tree-sitter-python", "tree-sitter-ruby", "tree-sitter-rust", "tree-sitter-swift", "tree-sitter-toml", "tree-sitter-tsx", "tree-sitter-typescript", "tree-sitter-yaml", "tree-sitter-zig"] }
+gpui-platform = { package = "gpui_platform", version = "=0.3.0", optional = true }
+# GPUI Kit still calls its official-GPUI engine feature `gpui-pre`.
+gpui-component = { git = "https://github.com/longbridge/gpui-kit", rev = "87be3e5d4378743fe1880587c22800a93be1d9f6", default-features = false, features = ["gpui-pre"] }
+gpui-kit = { git = "https://github.com/longbridge/gpui-kit", rev = "87be3e5d4378743fe1880587c22800a93be1d9f6", default-features = false, features = ["gpui-pre", "component", "assets", "tree-sitter-bash", "tree-sitter-c", "tree-sitter-cmake", "tree-sitter-cpp", "tree-sitter-css", "tree-sitter-diff", "tree-sitter-go", "tree-sitter-graphql", "tree-sitter-html", "tree-sitter-java", "tree-sitter-javascript", "tree-sitter-lua", "tree-sitter-make", "tree-sitter-proto", "tree-sitter-python", "tree-sitter-ruby", "tree-sitter-rust", "tree-sitter-swift", "tree-sitter-toml", "tree-sitter-tsx", "tree-sitter-typescript", "tree-sitter-yaml", "tree-sitter-zig"] }
 jiff.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+shlex.workspace = true
 tempfile.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
@@ -32,8 +37,8 @@ uuid.workspace = true
 [dev-dependencies]
 rusqlite.workspace = true
 hull-runtime = { path = "../runtime", features = ["test-support"] }
-gpui = { package = "gpui-pre", version = "=0.3.15", features = ["test-support"] }
-gpui-component = { version = "=0.12.0", default-features = false, features = ["gpui-pre", "test-support"] }
+gpui = { version = "=0.3.0", features = ["test-support"] }
+gpui-component = { git = "https://github.com/longbridge/gpui-kit", rev = "87be3e5d4378743fe1880587c22800a93be1d9f6", default-features = false, features = ["gpui-pre", "test-support"] }
 tokio-util.workspace = true
 
 [features]
@@ -59,6 +64,9 @@ raw-window-handle = "=0.6.2"
 core-foundation = "=0.10.1"
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSWorkspace", "NSAccessibility", "NSApplication", "NSOpenPanel", "NSPanel", "NSResponder", "NSSavePanel", "NSWindow"] }
 objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSProcessInfo", "NSString"] }
+# Renders PDF pages for the file viewer.
+objc2-core-foundation = { version = "=0.3.2", default-features = false, features = ["std", "CFCGTypes", "CFData"] }
+objc2-core-graphics = { version = "=0.3.2", default-features = false, features = ["std", "CGBitmapContext", "CGColorSpace", "CGContext", "CGDataProvider", "CGImage", "CGPDFDocument", "CGPDFPage"] }
 
 [lints]
 workspace = true

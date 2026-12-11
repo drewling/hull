@@ -7,7 +7,7 @@ use tokio_util::sync::CancellationToken;
 pub(super) struct ProviderResponseInput<'a> {
     pub(super) turn: ProviderTurn,
     pub(super) call_kind: turn_loop::CallKind,
-    pub(super) completed_work_landing_turn: bool,
+    pub(super) final_landing_turn: bool,
     pub(super) attempt: AttemptId,
     pub(super) context: &'a RunContext,
     pub(super) cancellation: &'a CancellationToken,
@@ -17,6 +17,7 @@ pub(super) struct ProviderResponseState<'a> {
     pub(super) transcript_sequence: &'a mut u64,
     pub(super) conversation: &'a mut Vec<Message>,
     pub(super) final_text: &'a mut String,
+    pub(super) final_reasoning: &'a mut String,
     pub(super) max_turns_stop_requested: &'a mut bool,
     pub(super) provider_error: &'a mut Option<RuntimeError>,
     pub(super) protected_context: &'a mut Vec<Message>,
@@ -41,7 +42,7 @@ pub(super) async fn run(
     let ProviderResponseInput {
         turn,
         call_kind,
-        completed_work_landing_turn,
+        final_landing_turn,
         attempt,
         context,
         cancellation,
@@ -50,6 +51,7 @@ pub(super) async fn run(
         transcript_sequence,
         conversation,
         final_text,
+        final_reasoning,
         max_turns_stop_requested,
         provider_error,
         protected_context,
@@ -60,9 +62,9 @@ pub(super) async fn run(
     let run = context.run;
     if call_kind == turn_loop::CallKind::Landing {
         if !turn.tool_calls.is_empty() {
-            let notice = if completed_work_landing_turn {
+            let notice = if final_landing_turn {
                 format!(
-                    "Work was completed before this final landing turn. The response proposed {} tool call(s), but tools were unavailable and none were dispatched. Start a new turn if more work is needed.",
+                    "Tools were unavailable in this final text-only turn. The response proposed {} tool call(s) and none were dispatched. Start a new turn if more work is needed.",
                     turn.tool_calls.len()
                 )
             } else {
@@ -80,7 +82,8 @@ pub(super) async fn run(
             runtime.persist_transcript(run, attempt, note).await?;
         }
         *final_text = turn.text;
-        if !completed_work_landing_turn {
+        *final_reasoning = turn.reasoning;
+        if !final_landing_turn {
             *max_turns_stop_requested = true;
             *provider_error = Some(RuntimeError::ToolRoundLimit);
         } else if !turn.tool_calls.is_empty() {
@@ -90,6 +93,7 @@ pub(super) async fn run(
     }
 
     *final_text = turn.text;
+    *final_reasoning = turn.reasoning;
     if call_kind == turn_loop::CallKind::ToolEnabled
         && let Some(paths) = runtime.hook_paths_for_run(context.project())
         && let Some(reason) = runtime

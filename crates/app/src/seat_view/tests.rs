@@ -135,7 +135,6 @@ pub(super) fn add_rooted_seat(
 pub(crate) mod catalog;
 mod commands;
 mod drafts;
-mod file_tree;
 mod first_page;
 mod initial_layout;
 mod live_failure;
@@ -144,5 +143,6 @@ mod queued_failure;
 mod queued_take_back;
 mod schedule_transcript;
 mod send;
+mod terminal;
 mod two_failures;
 mod welcome;

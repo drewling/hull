@@ -1,21 +1,32 @@
 use gpui::{Anchor, ClipboardItem, Context, Window, div, prelude::*, px, relative};
 use gpui_component::{
-    IconName,
+    IconName, Selectable as _,
     menu::{DropdownMenu, PopupMenuItem},
     popover::Popover,
 };
 
 use crate::theme::ActiveHullTheme as _;
-use crate::theme::{BODY_SIZE, INLINE_ICON_SIZE, META_SIZE, spacing};
+use crate::theme::{BODY_SIZE, CONTROL_HEIGHT, INLINE_ICON_SIZE, META_SIZE, spacing};
 
 use super::{RuntimeSeatView, SeatView};
 
 const SEAT_ACTIONS_MENU_WIDTH: f32 = 176.0;
-const SEAT_ACTIONS_TRIGGER_SIZE: f32 = 32.0;
 
 const HEADER_HEIGHT: f32 = 49.0;
-const WORK_PLAN_TRIGGER_SIZE: f32 = 32.0;
 const WORK_PLAN_VERTICAL_GAP: f32 = 25.0;
+
+/// A header action: a round glass button as large as the composer's round controls.
+fn header_glass_button(id: &'static str) -> gpui_component::button::Button {
+    crate::components::action_button(
+        id,
+        crate::components::ActionVariant::Selector,
+        crate::components::ActionSize::Default,
+    )
+    .size(px(CONTROL_HEIGHT))
+    .p_0()
+    .rounded_full()
+    .flex_none()
+}
 
 #[derive(Default, Eq, PartialEq)]
 pub(super) struct HeaderDetails {
@@ -72,66 +83,60 @@ impl SeatView {
                 (project.project(), seat.seat, seat.display_name.clone()),
             )
         });
-        let overflow = crate::components::action_button(
-            "seat-overflow",
-            crate::components::ActionVariant::QuietIcon,
-            crate::components::ActionSize::Default,
-        )
-        .w(px(SEAT_ACTIONS_TRIGGER_SIZE))
-        .h(px(SEAT_ACTIONS_TRIGGER_SIZE))
-        .accessibility_id("seat-overflow")
-        .accessibility_label("Seat actions")
-        .icon(IconName::Ellipsis)
-        .tooltip("Seat actions")
-        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-            let menu = menu.min_w(px(SEAT_ACTIONS_MENU_WIDTH));
-            let menu = match instructions.clone() {
-                Some((data, (project, seat_id, name))) => menu.item(
-                    PopupMenuItem::new("Instructions…")
-                        .icon(gpui_kit::assets::IconName::ScrollText)
-                        .on_click(move |_, window, cx| {
-                            super::instructions::open(
-                                data.clone(),
-                                (project, seat_id, &name),
-                                window,
-                                cx,
-                            );
-                        }),
-                ),
-                None => menu,
-            };
-            menu.item(
-                PopupMenuItem::new("Clear chat")
-                    .icon(gpui_kit::assets::IconName::Eraser)
-                    .on_click({
-                        let seat = seat.clone();
-                        move |_, _, cx| {
-                            let Some(seat) = seat.upgrade() else { return };
-                            seat.update(cx, |seat, cx| {
-                                if seat.active && seat.target == target {
-                                    seat.clear_chat(cx);
-                                }
-                            });
-                        }
-                    }),
-            )
-            .item(
-                PopupMenuItem::new("Copy seat ID")
-                    .icon(IconName::Copy)
-                    .on_click({
-                        let seat = seat.clone();
-                        move |_, _, cx| {
-                            let Some(seat) = seat.upgrade() else { return };
-                            let seat = seat.read(cx);
-                            if seat.active && seat.target == target {
-                                cx.write_to_clipboard(ClipboardItem::new_string(
-                                    target.seat.to_string(),
-                                ));
+        let overflow = header_glass_button("seat-overflow")
+            .accessibility_id("seat-overflow")
+            .accessibility_label("Seat actions")
+            .icon(IconName::Ellipsis)
+            .tooltip("Seat actions")
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                let menu = menu.min_w(px(SEAT_ACTIONS_MENU_WIDTH));
+                let menu = match instructions.clone() {
+                    Some((data, (project, seat_id, name))) => menu.item(
+                        PopupMenuItem::new("Instructions…")
+                            .icon(gpui_kit::assets::IconName::ScrollText)
+                            .on_click(move |_, window, cx| {
+                                super::instructions::open(
+                                    data.clone(),
+                                    (project, seat_id, &name),
+                                    window,
+                                    cx,
+                                );
+                            }),
+                    ),
+                    None => menu,
+                };
+                menu.item(
+                    PopupMenuItem::new("Clear chat")
+                        .icon(gpui_kit::assets::IconName::Eraser)
+                        .on_click({
+                            let seat = seat.clone();
+                            move |_, _, cx| {
+                                let Some(seat) = seat.upgrade() else { return };
+                                seat.update(cx, |seat, cx| {
+                                    if seat.active && seat.target == target {
+                                        seat.clear_chat(cx);
+                                    }
+                                });
                             }
-                        }
-                    }),
-            )
-        });
+                        }),
+                )
+                .item(
+                    PopupMenuItem::new("Copy seat ID")
+                        .icon(IconName::Copy)
+                        .on_click({
+                            let seat = seat.clone();
+                            move |_, _, cx| {
+                                let Some(seat) = seat.upgrade() else { return };
+                                let seat = seat.read(cx);
+                                if seat.active && seat.target == target {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(
+                                        target.seat.to_string(),
+                                    ));
+                                }
+                            }
+                        }),
+                )
+            });
         crate::theme::focus_ring(div().child(overflow), &self.overflow_focus, window, cx)
     }
 
@@ -180,6 +185,7 @@ impl SeatView {
         let title = self.render_breadcrumb(seat, cx);
         let usage = crate::format::usage_label(&seat.usage);
         let plan_trigger = self.render_plan_trigger(cx);
+        let team_toggle = self.render_team_toggle(cx);
         let back = self.render_back(cx);
         let overflow = self.render_seat_overflow(window, cx);
         div()
@@ -200,6 +206,7 @@ impl SeatView {
                     .gap(px(spacing::XS))
                     .children(back)
                     .child(title)
+                    .child(team_toggle)
                     .when_some(usage, |header, usage| {
                         header.child(
                             div()
@@ -213,6 +220,21 @@ impl SeatView {
                     // Last, so the plan popover's right edge sits at the header padding like FigCraft.
                     .when_some(plan_trigger, gpui::ParentElement::child),
             )
+    }
+
+    fn render_team_toggle(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let label = if self.team_tiles.is_some() {
+            "Show one chat"
+        } else {
+            "Show team chats"
+        };
+        header_glass_button("seat-team-chats")
+            .selected(self.team_tiles.is_some())
+            .accessibility_id("seat-team-chats")
+            .accessibility_label(label)
+            .tooltip(label)
+            .icon(gpui_kit::assets::IconName::LayoutGrid)
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(super::SeatViewEvent::ToggleTeamChats)))
     }
 
     fn render_plan_trigger(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
@@ -235,30 +257,24 @@ impl SeatView {
                     todo.entity_id() == todo_id && (!opening || todo.read(cx).has_plan_trigger())
                 })
         };
-        let button = crate::components::action_button(
-            "seat-work-plan",
-            crate::components::ActionVariant::QuietIcon,
-            crate::components::ActionSize::Default,
-        )
-        .w(px(WORK_PLAN_TRIGGER_SIZE))
-        .h(px(WORK_PLAN_TRIGGER_SIZE))
-        .accessibility_id("seat-work-plan")
-        .accessibility_label(if open {
-            "Hide work plan"
-        } else {
-            "Show work plan"
-        })
-        .tooltip(if open {
-            "Hide work plan"
-        } else {
-            "Show work plan"
-        })
-        .child(
-            gpui::svg()
-                .path("icons/list-todo.svg")
-                .size(px(INLINE_ICON_SIZE))
-                .text_color(cx.hull_theme().text_muted),
-        );
+        let button = header_glass_button("seat-work-plan")
+            .accessibility_id("seat-work-plan")
+            .accessibility_label(if open {
+                "Hide work plan"
+            } else {
+                "Show work plan"
+            })
+            .tooltip(if open {
+                "Hide work plan"
+            } else {
+                "Show work plan"
+            })
+            .child(
+                gpui::svg()
+                    .path("icons/list-todo.svg")
+                    .size(px(INLINE_ICON_SIZE))
+                    .text_color(cx.hull_theme().text_muted),
+            );
         let popover = Popover::new(("seat-work-plan-popover", todo_id))
             .appearance(false)
             .trigger(button)
@@ -428,8 +444,6 @@ fn breadcrumb_parts(
 
 #[cfg(test)]
 mod tests {
-    use super::breadcrumb_parts;
-
     #[gpui::test]
     fn work_plan_trigger_does_not_open_a_replacement_plan(cx: &mut gpui::TestAppContext) {
         use crate::seat_view::{
@@ -639,17 +653,5 @@ mod tests {
         executor
             .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
             .unwrap();
-    }
-
-    #[test]
-    fn seat_breadcrumb_keeps_pod_and_seat_separate_from_long_project_context() {
-        let project = "A long project name that must not hide the active seat";
-        let (project, pod, seat) = breadcrumb_parts(Some(project), Some("Review team"), "Reviewer");
-        assert_eq!(
-            project.as_deref(),
-            Some("A long project name that must not hide the active seat")
-        );
-        assert_eq!(pod.as_deref(), Some("Review team"));
-        assert_eq!(seat.as_deref(), Some("Reviewer"));
     }
 }

@@ -101,3 +101,32 @@ async fn work_accept_requires_completion_and_reports_acceptance() {
         .await
         .expect("drain Runtime");
 }
+
+#[tokio::test]
+async fn detached_work_without_a_route_reports_why_it_cannot_start() {
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, project) = crate::open_runtime(directory.path()).await.unwrap();
+    let seat = hull_core::SeatId::new();
+    runtime
+        .create_seat(project, seat, "Reviewer".into(), "reviewer".into())
+        .await
+        .unwrap();
+    let created = super::work_create(
+        &runtime,
+        project,
+        None,
+        Some(&seat.to_string()),
+        "Review",
+        true,
+        &directory.path().join("artifacts"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(created["status"], "blocked");
+    let status = super::work_status(&runtime, project, None, created["task"].as_str().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(status["status"], "blocked");
+    assert_eq!(status["blocked_reason"], created["start_reason"]);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}

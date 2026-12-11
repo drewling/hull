@@ -1,4 +1,4 @@
-use super::{PackageFile, PackageInstallError};
+use super::{InstallTarget, PackageFile, PackageInstallError};
 use crate::{
     project_root::windows::{
         discard_unpublished_entry, file_identity, open_directory, open_project_path,
@@ -37,7 +37,12 @@ pub(crate) fn install_package(
     candidate: &GitHubSkillCandidate,
     package: VerifiedSkillPackage,
     expected_root: DirectoryIdentity,
+    install_target: InstallTarget,
 ) -> Result<PathBuf, PackageInstallError> {
+    if install_target == InstallTarget::Replace {
+        // Windows has no atomic directory swap here. Preserve the installed copy.
+        return Err(PackageInstallError::AtomicNoReplaceUnsupported);
+    }
     let target_name = candidate.skill_path.rsplit('/').next().unwrap_or_default();
     validate_target_name(target_name)?;
     if package.files.iter().any(|file| {

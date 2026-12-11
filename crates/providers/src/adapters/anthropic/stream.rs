@@ -19,6 +19,8 @@ pub(super) struct AnthropicStreamState {
     pending: VecDeque<Result<ProviderEvent, ProviderError>>,
     tools: BTreeMap<u32, ActiveTool>,
     ignored_blocks: HashSet<u32>,
+    /// A thinking block has started, so the next one needs a paragraph break.
+    thinking_started: bool,
     tool_names: WireToolNames,
     stop_reason: Option<&'static str>,
     stop_seen: bool,
@@ -47,6 +49,7 @@ impl AnthropicStreamState {
             pending,
             tools: BTreeMap::new(),
             ignored_blocks: HashSet::new(),
+            thinking_started: false,
             tool_names,
             max_output_tokens,
             stop_reason: None,
@@ -301,6 +304,11 @@ impl AnthropicStreamState {
                 self.pending
                     .push_back(Ok(ProviderEvent::ToolCallNotRequested { index }));
             }
+        } else if block_type == "thinking" {
+            if std::mem::replace(&mut self.thinking_started, true) {
+                self.pending
+                    .push_back(Ok(ProviderEvent::ReasoningSummaryDelta("\n\n".to_owned())));
+            }
         } else if block_type != "text" {
             self.ignored_blocks.insert(index);
         }
@@ -321,6 +329,17 @@ impl AnthropicStreamState {
                     .ok_or(ProviderError::Protocol)?
                     .to_owned(),
             ))),
+            // The signature and any encrypted continuation data stay out of the display.
+            Some("thinking_delta") => {
+                if let Some(text) = delta
+                    .get("thinking")
+                    .and_then(Value::as_str)
+                    .filter(|text| !text.is_empty())
+                {
+                    self.pending
+                        .push_back(Ok(ProviderEvent::ReasoningSummaryDelta(text.to_owned())));
+                }
+            }
             Some("input_json_delta") => {
                 let fragment = delta
                     .get("partial_json")

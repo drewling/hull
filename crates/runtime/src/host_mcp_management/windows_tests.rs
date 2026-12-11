@@ -29,8 +29,6 @@ async fn managed_registry_changes_survive_reopening_a_private_windows_profile() 
             "local-fixture-only".into(),
         )])),
         headers: McpFieldChange::Preserve,
-        client_id: McpFieldChange::Preserve,
-        client_secret: McpFieldChange::Preserve,
         enabled: false,
     };
     runtime

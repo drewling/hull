@@ -27,11 +27,12 @@ pub(crate) enum SettingsPage {
     Shortcuts,
     Voice,
     Mcp,
+    Hooks,
     Tools,
 }
 
 impl SettingsPage {
-    pub(super) const ALL: [Self; 9] = [
+    pub(super) const ALL: [Self; 10] = [
         Self::Providers,
         Self::Learned,
         Self::Instructions,
@@ -39,6 +40,7 @@ impl SettingsPage {
         Self::Voice,
         Self::Skills,
         Self::Mcp,
+        Self::Hooks,
         Self::Tools,
         Self::Appearance,
     ];
@@ -53,6 +55,7 @@ impl SettingsPage {
             Self::Shortcuts => "Shortcuts",
             Self::Voice => "Voice",
             Self::Mcp => "MCP",
+            Self::Hooks => "Hooks",
             Self::Tools => "Tools",
         }
     }
@@ -67,6 +70,7 @@ impl SettingsPage {
             Self::Shortcuts => Icon::new(gpui_kit::assets::IconName::Keyboard),
             Self::Voice => Icon::new(IconName::Mic),
             Self::Mcp => Icon::new(gpui_kit::assets::IconName::Server),
+            Self::Hooks => Icon::new(gpui_kit::assets::IconName::Webhook),
             Self::Tools => Icon::new(gpui_kit::assets::IconName::Hammer),
         }
     }
@@ -120,7 +124,7 @@ impl SettingsView {
         if let Some(request) = self.filter_focus_request.take() {
             request.cancel();
         }
-        self.recording = None;
+        self.stop_recording(cx);
         self.provider_profiles.clear_add_retry(cx);
         #[cfg(feature = "voice")]
         if let Some(card) = &self.voice_install {
@@ -138,6 +142,7 @@ impl SettingsView {
             self.notice = None;
             self.scroll.set_offset(gpui::Point::default());
             self.sync_learned_active(cx);
+            self.reload_hooks(cx);
             cx.notify();
         }
     }
@@ -266,6 +271,7 @@ impl SettingsView {
                     .pt(px(nav_top))
                     .children(items),
             )
+            .child(self.render_setup_actions(cx))
             .into_any_element()
     }
 

@@ -14,7 +14,7 @@ impl TranscriptView {
     }
 
     pub(super) fn update_question_visibility(&self, cx: &mut Context<Self>) {
-        let pairs = transcript_tool_pairs(&self.rows);
+        let pairs = &self.tool_pairs;
         let viewport = self.list.viewport_bounds();
         let visible: HashSet<_> = self
             .rows
@@ -25,7 +25,7 @@ impl TranscriptView {
                     .bounds_for_item(*index)
                     .is_some_and(|bounds| bounds.intersects(&viewport))
             })
-            .flat_map(|(_, row)| row_question_decisions(row, &pairs))
+            .flat_map(|(_, row)| row_question_decisions(row, pairs))
             .collect();
         for (decision, answer) in &self.question_answers {
             answer.update(cx, |answer, cx| {
@@ -35,12 +35,11 @@ impl TranscriptView {
     }
 
     pub(super) fn prepare_question_answers(&self, cx: &mut Context<Self>) {
-        let pairs = transcript_tool_pairs(&self.rows);
         let decisions: HashSet<_> = self
             .rows
             .iter()
             .flat_map(|row| {
-                row_question_decisions(row, &pairs)
+                row_question_decisions(row, &self.tool_pairs)
                     .into_iter()
                     .map(move |decision| (decision, row.run, row.message().id()))
             })
@@ -95,10 +94,9 @@ impl TranscriptView {
                 )
             });
             cx.observe(&answer, move |this, _, cx| {
-                let pairs = transcript_tool_pairs(&this.rows);
                 for (index, row) in this.rows.iter().enumerate() {
-                    if row_question_decisions(row, &pairs).contains(&decision) {
-                        this.list.splice(index..index + 1, 1);
+                    if row_question_decisions(row, &this.tool_pairs).contains(&decision) {
+                        this.list.remeasure_items(index..index + 1);
                     }
                 }
                 cx.notify();

@@ -7,6 +7,7 @@ mod credential_redaction;
 pub(crate) mod message_content;
 pub(crate) use message_content::code_scroll_bindings;
 mod research;
+mod thinking;
 mod tool_calls;
 
 use message_content::{
@@ -24,11 +25,15 @@ use research::{
     render_inbox_question_details, render_research_result_details, research_result_from_content,
     result_details_button,
 };
+use thinking::{ThinkingRow, render_thinking_row};
+pub(super) use tool_calls::ToolGroups;
 #[cfg(test)]
 pub(super) use tool_calls::decode_provider_tool_name;
 use tool_calls::render_tool_call_row;
 #[cfg(test)]
-pub(super) use tool_calls::{tool_file_card_details, tool_name_display, tool_result_details_text};
+pub(super) use tool_calls::{
+    shell_result_text, tool_file_card_details, tool_name_display, tool_result_details_text,
+};
 
 pub(super) const MAX_HOOK_TOOL_RESULT_CHARS: usize = 1_200;
 pub(super) const MAX_FETCH_PREVIEW_CHARS: usize = 1_200;
@@ -127,7 +132,10 @@ impl TranscriptView {
         if self.run.is_none() && self.rows.is_empty() {
             return self.render_no_run_content(cx);
         }
-        if self.rows.is_empty() && self.provisional_text.is_empty() {
+        if self.rows.is_empty()
+            && self.provisional_text.is_empty()
+            && self.provisional_reasoning.is_empty()
+        {
             let page_state = self.current_page_state();
             if self.history_load_state == TranscriptHistoryLoadState::Loading
                 || page_state == TranscriptPageLoadState::LoadingFirstPage
@@ -250,7 +258,6 @@ impl TranscriptView {
 
     fn render_initial_loading_content(cx: &gpui::App) -> gpui::Div {
         let mut column = chat_column()
-            .debug_selector(|| "transcript-loading-column".to_owned())
             .flex()
             .flex_col()
             .gap(px(crate::theme::spacing::LG))
@@ -314,6 +321,8 @@ impl TranscriptView {
     fn render_transcript_rows(&self, weak: &gpui::WeakEntity<Self>, cx: &gpui::App) -> gpui::Div {
         let rows = self.rows.clone();
         let provisional_text = self.provisional_text.clone();
+        let provisional_reasoning = self.provisional_reasoning.clone();
+        let live_thinking_open = self.live_thinking_open;
         let activity = self
             .tool_activity
             .as_ref()
@@ -341,7 +350,7 @@ impl TranscriptView {
                     name
                 }
             };
-        if rows.is_empty() && !provisional_text.is_empty() {
+        if rows.is_empty() && !(provisional_text.is_empty() && provisional_reasoning.is_empty()) {
             return div()
                 .flex_1()
                 .min_h_0()
@@ -352,12 +361,18 @@ impl TranscriptView {
                     chat_column()
                         .flex()
                         .flex_col()
-                        .child(render_provisional(
-                            &provisional_text,
-                            &assistant_name,
-                            weak,
-                            cx,
-                        ))
+                        .children((!provisional_reasoning.is_empty()).then(|| {
+                            render_thinking_row(
+                                ThinkingRow::Live,
+                                &provisional_reasoning,
+                                live_thinking_open,
+                                weak,
+                                cx,
+                            )
+                        }))
+                        .children((!provisional_text.is_empty()).then(|| {
+                            render_provisional(&provisional_text, &assistant_name, weak, cx)
+                        }))
                         .when(activity_visible, |column| {
                             column.child(render_inline_activity(activity_description.clone(), cx))
                         }),
@@ -369,7 +384,11 @@ impl TranscriptView {
         let list_state = self.list.clone();
         let expanded_message_details = self.expanded_message_details.clone();
         let expanded_tool_calls = self.expanded_tool_calls.clone();
-        let tool_pairs = transcript_tool_pairs(&rows);
+        let tool_pairs = self.tool_pairs.clone();
+        let tool_groups = self.tool_groups.clone();
+        let expanded_tool_groups = self.expanded_tool_groups.clone();
+        let expanded_thinking = self.expanded_thinking.clone();
+        let live_shell = self.live_shell.clone();
         // A running tool row already shows a spinner; the status line repeats it only to say
         // what the tool is doing.
         let activity_visible = activity_visible
@@ -444,8 +463,14 @@ impl TranscriptView {
                                 expanded_message_details: &expanded_message_details,
                                 expanded_tool_calls: &expanded_tool_calls,
                                 tool_pairs: &tool_pairs,
+                                tool_groups: &tool_groups,
+                                expanded_tool_groups: &expanded_tool_groups,
+                                expanded_thinking: &expanded_thinking,
+                                live_shell: &live_shell,
+                                rows: &rows,
+                                row_index: index,
                                 assistant_name: &assistant_name,
-                                find: find_results.as_ref(),
+                                find: find_results.as_deref(),
                                 window,
                             };
                             let rendered = rows.get(index).map_or_else(
@@ -458,17 +483,17 @@ impl TranscriptView {
                                     };
                                     let display_message = display_message.as_ref();
                                     let rendered = match &row.kind {
-                                        TranscriptRowKind::Prompt { index, .. } => {
-                                            render_message_row(
-                                                display_message,
-                                                row.key(),
-                                                (*index + 1) as u64,
-                                                None,
-                                                CompactionDivider::First,
-                                                &render_context,
-                                            )
-                                            .into_any()
-                                        }
+                                        TranscriptRowKind::Prompt {
+                                            index, started_at, ..
+                                        } => render_message_row(
+                                            display_message,
+                                            row.key(),
+                                            (*index + 1) as u64,
+                                            Some(*started_at),
+                                            CompactionDivider::First,
+                                            &render_context,
+                                        )
+                                        .into_any(),
                                         TranscriptRowKind::Block(block) => render_message_row(
                                             display_message,
                                             row.key(),
@@ -548,6 +573,15 @@ impl TranscriptView {
                                 div()
                                     .w_full()
                                     .child(rendered)
+                                    .when(!provisional_reasoning.is_empty(), |row| {
+                                        row.child(render_thinking_row(
+                                            ThinkingRow::Live,
+                                            &provisional_reasoning,
+                                            live_thinking_open,
+                                            render_context.weak,
+                                            render_context.cx,
+                                        ))
+                                    })
                                     .when(!provisional_text.is_empty(), |row| {
                                         row.child(render_provisional(
                                             &provisional_text,
@@ -628,13 +662,14 @@ impl TranscriptView {
                         numbers.push_str(&number.to_string());
                     }
                 }
-                if let Some(control) = self.code_scroll_controls.get_mut(&target) {
+                let controls = Rc::make_mut(&mut self.code_scroll_controls);
+                if let Some(control) = controls.get_mut(&target) {
                     control.block = block;
                     control.syntax.take();
                     control.line_numbers = numbers.into();
                     control.large = large;
                 } else {
-                    self.code_scroll_controls.insert(
+                    controls.insert(
                         target,
                         TranscriptCodeScrollControl {
                             scroll: ScrollHandle::new(),
@@ -687,6 +722,13 @@ impl Render for TranscriptView {
         let weak = cx.entity().downgrade();
         let navigator = self.turn_navigator(window, cx);
         let follow_latest = self.follow_latest_overlay(cx);
+        // Over visible messages the status row floats, so it never moves the reading position.
+        let toolbar = self.render_toolbar(cx);
+        let (toolbar, floating_toolbar) = if self.rows.is_empty() {
+            (Some(toolbar), None)
+        } else {
+            (None, Some(toolbar.absolute().top_0().left_0().bg(theme.bg)))
+        };
         div()
             .id("transcript-view")
             .debug_selector(|| "transcript-view".to_owned())
@@ -697,7 +739,7 @@ impl Render for TranscriptView {
             .flex_col()
             .bg(theme.bg)
             .child(self.render_find(cx))
-            .child(self.render_toolbar(cx))
+            .children(toolbar)
             .child(
                 div()
                     .relative()
@@ -718,7 +760,8 @@ impl Render for TranscriptView {
                             .tab_stop(false),
                     )
                     .children(navigator)
-                    .children(follow_latest),
+                    .children(follow_latest)
+                    .children(floating_toolbar),
             )
             .children(self.render_pending_notice(cx))
     }
@@ -806,21 +849,43 @@ fn render_message_row(
     else {
         return div();
     };
-    if message
+    let body = if message
         .content()
         .iter()
         .any(|block| matches!(block, ContentBlock::ToolCall(_)))
     {
-        return render_tool_call_row(&message, key, display_sequence, render_context);
+        render_tool_call_row(
+            &message,
+            key,
+            display_sequence,
+            committed_at,
+            render_context,
+        )
+    } else {
+        render_plain_message_row(
+            &message,
+            key,
+            display_sequence,
+            committed_at,
+            compaction_divider,
+            render_context,
+        )
+    };
+    match message.reasoning_summary() {
+        Some(summary) => div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .child(render_thinking_row(
+                ThinkingRow::Saved(key),
+                summary,
+                render_context.expanded_thinking.contains(&key),
+                render_context.weak,
+                render_context.cx,
+            ))
+            .child(body),
+        None => body,
     }
-    render_plain_message_row(
-        &message,
-        key,
-        display_sequence,
-        committed_at,
-        compaction_divider,
-        render_context,
-    )
 }
 
 fn render_plain_message_row(
@@ -929,6 +994,7 @@ fn render_plain_message_row(
                     display_role,
                     message.role() == Role::User && sender.is_none(),
                 ),
+                committed_at,
                 key,
                 expanded,
                 research_result.as_ref(),
@@ -949,6 +1015,7 @@ fn render_plain_message_row(
 
 fn render_message_row_labels(
     (role, is_user): (&str, bool),
+    committed_at: Option<hull_core::Timestamp>,
     key: TranscriptMessageKey,
     expanded: bool,
     research_result: Option<&ResearchTranscript>,
@@ -978,6 +1045,22 @@ fn render_message_row_labels(
                 })
                 .child(role.to_owned()),
         )
+        // Shown while the pointer is over the message or an action on it has keyboard focus.
+        .children(committed_at.map(|at| {
+            let shown = render_context
+                .copy_focus
+                .contains_focused(render_context.window, cx);
+            div()
+                .text_size(px(crate::theme::META_SIZE))
+                .text_color(theme.text_muted)
+                .opacity(if shown { 1. } else { 0. })
+                .group_hover("transcript-message", |style| style.opacity(1.))
+                .child(crate::format::message_time(
+                    at,
+                    hull_core::Timestamp::now(),
+                    &jiff::tz::TimeZone::system(),
+                ))
+        }))
         .children(research_result.map(|result| {
             result_details_button(
                 key,
@@ -1212,20 +1295,7 @@ pub(super) fn transcript_truncation_notice(has_more: bool) -> Option<&'static st
 
 pub(super) fn message_text(message: &Message) -> String {
     let mut parts = Vec::new();
-    // A saved or custom-command message may carry its instruction layer ahead of what the user
-    // typed; the person sees only their own words.
-    let content = match message.content() {
-        [ContentBlock::Text { text }, rest @ ..]
-            if message.role() == Role::User
-                && !rest.is_empty()
-                && text.starts_with("<hull-command ")
-                && text.ends_with("</hull-command>") =>
-        {
-            rest
-        }
-        content => content,
-    };
-    append_content(&mut parts, content);
+    append_content(&mut parts, message.content());
     let text = if parts.is_empty() {
         "No text content".to_owned()
     } else {

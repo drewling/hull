@@ -1,7 +1,7 @@
 use super::*;
 use hull_core::{AttemptId, Message, MessageId, RunId, RunState, RunTarget, TaskId, ToolCallId};
 use hull_store::{CreateTaskWithInput, NewRun};
-use serde_json::json;
+use serde_json::{Value, json};
 
 async fn page(runtime: &Runtime, project: Option<ProjectId>, arguments: Value) -> Value {
     let call = ToolCall::new(ToolCallId::new(), "search_chat_history", arguments).unwrap();

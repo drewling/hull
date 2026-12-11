@@ -122,12 +122,13 @@ impl Runtime {
             };
             let mut turn_loop = turn_loop::TurnLoop::new(turn_limit);
             let mut final_text = String::new();
+            let mut final_reasoning = String::new();
             let mut provider_error = None;
             let mut context_window_retry_used = false;
             let mut context_window_retry_pending = false;
             let mut context_window_retry_original = None;
             let mut retry_call_kind = None;
-            let mut completed_work_landing = false;
+            let mut final_landing = false;
             let mut generation_activity_started = false;
             let mut stop_continuation_used = false;
             let mut awaiting_user_answer = false;
@@ -147,6 +148,21 @@ impl Runtime {
                 // Later tool rows belong after this turn's input, not before it as prior history.
                 let mut current_transcript_ids = raw_projected_transcript.iter().map(hull_core::Message::id).collect();
                 let mut todo_nudge = None;
+                // A `/skill` word loads that skill once, as a tool call of its own, before the
+                // model's first call. The user's message stays exactly as typed.
+                let mut invoked_skill_turn = match messages
+                    .iter()
+                    .rev()
+                    .find(|message| message.role() == Role::User)
+                    .map(Message::content)
+                {
+                    Some([ContentBlock::Text { text }])
+                        if tool_schemas.iter().any(|tool| tool.name == "skill") =>
+                    {
+                        self.invoked_skill(project, text).await.and_then(skill_load_turn)
+                    }
+                    _ => None,
+                };
                 if let Some(reason) = &prompt_veto {
                     final_text = format!("Prompt blocked by configured hook: {reason}");
                     return Ok(());
@@ -160,8 +176,8 @@ impl Runtime {
                         provider: &provider.name,
                         model: &route.model,
                     };
-                    let completed_work_landing_turn = std::mem::take(&mut completed_work_landing);
-                    let call_kind = if completed_work_landing_turn {
+                    let final_landing_turn = std::mem::take(&mut final_landing);
+                    let call_kind = if final_landing_turn {
                         turn_loop::CallKind::Landing
                     } else {
                         retry_call_kind
@@ -203,8 +219,10 @@ impl Runtime {
                         max_output_tokens
                     };
                     let mut compaction_applied = false;
+                    // Read once for this request: counting and dispatch share these validated bytes.
+                    let mut images = Vec::new();
                     'prepare_compaction: {
-                    if completed_work_landing_turn {
+                    if final_landing_turn {
                         break 'prepare_compaction;
                     }
                     let compaction_limits = context_compaction::CompactionLimits::for_model(
@@ -222,7 +240,7 @@ impl Runtime {
                         todo_nudge.as_ref().map(|(nudge, anchor)| (nudge, *anchor)),
                     );
                     conversation.clone_from(&full_projection);
-                    let images = self.load_image_attachments(&conversation).await?;
+                    images = self.load_image_attachments(&conversation, &[]).await?;
                     let has_existing_summary = prompt_history
                         .iter()
                         .any(|message| message.covered_up_to().is_some());
@@ -385,7 +403,7 @@ impl Runtime {
                             compaction_applied = true;
                     }
                     }
-                    if completed_work_landing_turn {
+                    if final_landing_turn {
                         context_window_retry_pending = false;
                     }
                     if context_window_retry_pending {
@@ -403,7 +421,13 @@ impl Runtime {
                         .iter()
                         .map(|tool| tool.name.clone())
                         .collect::<Vec<_>>();
-                    let turn = match model_call::run(
+                    let invoked_skill_turn = invoked_skill_turn
+                        .take()
+                        .filter(|_| call_kind == turn_loop::CallKind::ToolEnabled);
+                    let turn = if let Some(turn) = invoked_skill_turn {
+                        generation_activity_started = true;
+                        turn
+                    } else { match model_call::run(
                         self,
                         model_call::ProviderCallInput {
                             context: &context,
@@ -412,15 +436,17 @@ impl Runtime {
                             adapter: &provider.adapter,
                             conversation: &conversation,
                             tools: &call_tools,
+                            images: &images,
                             max_output_tokens: call_output_tokens,
                             effort: effort.clone(),
                             cancellation: &cancellation,
                             call_kind,
-                            completed_landing: completed_work_landing_turn,
+                            completed_landing: final_landing_turn,
                             usage_source,
                         },
                         model_call::ProviderCallState {
                             final_text: &mut final_text,
+ final_reasoning: &mut final_reasoning,
                             generation_activity_started: &mut generation_activity_started,
                             context_window_retry_used: &mut context_window_retry_used,
                             context_window_retry_pending: &mut context_window_retry_pending,
@@ -459,20 +485,40 @@ impl Runtime {
                                 context_window_retry_pending = false;
                                 context_window_retry_original = None;
                                 retry_call_kind = Some(call_kind);
-                                completed_work_landing = completed_work_landing_turn;
+                                final_landing = final_landing_turn;
+                                continue 'generation_turns;
+                            }
+                            // Out of output tokens after tool work: one text-only turn over the
+                            // saved results. The cut-off tool call never completed, so it is dropped.
+                            if call_kind == turn_loop::CallKind::ToolEnabled
+                                && turn_loop.current_tool_round() > 1
+                                && !cancellation.is_cancelled()
+                                && matches!(&error, RuntimeError::Provider(ProviderError::MaxTokens { .. }))
+                            {
+                                let note = Message::new(
+                                    MessageId::new(),
+                                    Role::System,
+                                    vec![ContentBlock::Text {
+                                        text: "Your last response stopped at the output limit, and no tool call in it ran. Tools are now unavailable. Using the tool results above, reply briefly: give the answer if the evidence supports it, otherwise say what finished and what is still missing.".into(),
+                                    }],
+                                );
+                                transcript_sequence = transcript_sequence.saturating_add(1);
+                                self.persist_transcript(run, attempt, note.clone()).await?;
+                                conversation.push(note);
+                                final_landing = true;
                                 continue 'generation_turns;
                             }
                             provider_error = Some(error);
                             break;
                         }
-                    };
+                    } };
                     if call_kind == turn_loop::CallKind::Landing || turn.tool_calls.is_empty() {
                         match response::run(
                             self,
                             response::ProviderResponseInput {
                                 turn,
                                 call_kind,
-                                completed_work_landing_turn,
+                                final_landing_turn,
                                 attempt,
                                 context: &context,
                                 cancellation: &cancellation,
@@ -481,6 +527,7 @@ impl Runtime {
                                 transcript_sequence: &mut transcript_sequence,
                                 conversation: &mut conversation,
                                 final_text: &mut final_text,
+ final_reasoning: &mut final_reasoning,
                                 max_turns_stop_requested: &mut max_turns_stop_requested,
                                 provider_error: &mut provider_error,
                                 protected_context: &mut protected_context,
@@ -496,7 +543,11 @@ impl Runtime {
                             response::ProviderResponseAction::Stop => break,
                         }
                     }
-                    let refresh_tools = turn.tool_calls.iter().any(|call| call.name() == "code_mode");
+                    // Both can add, remove or toggle MCP servers, so the next request must list the new tools.
+                    let refresh_tools = turn
+                        .tool_calls
+                        .iter()
+                        .any(|call| matches!(call.name(), "code_mode" | "mcp_servers"));
                     let should_stop_generation = tool_turn::run(
                         self,
                         tool_turn::ToolTurnInput {
@@ -514,10 +565,11 @@ impl Runtime {
                             compaction_history: &mut compaction_history,
                             current_transcript_ids: &mut current_transcript_ids,
                             conversation: &mut conversation,
-                            completed_work_landing: &mut completed_work_landing,
+                            final_landing: &mut final_landing,
                             provider_error: &mut provider_error,
                             awaiting_user_answer: &mut awaiting_user_answer,
                             final_text: &mut final_text,
+ final_reasoning: &mut final_reasoning,
                             protected_context: &mut protected_context,
                             turn_loop: &mut turn_loop,
                         },
@@ -558,7 +610,8 @@ impl Runtime {
                     vec![ContentBlock::Text {
                         text: final_text.clone(),
                     }],
-                );
+                )
+                .with_reasoning_summary(&final_reasoning);
                 match self.persist_transcript(run, attempt, message.clone()).await {
                     Ok(()) => final_assistant_message = Some(message),
                     Err(error) => {
@@ -688,4 +741,21 @@ impl Runtime {
             Ok(())
         }
     }
+}
+
+fn skill_load_turn(name: String) -> Option<crate::provider_stream::ProviderTurn> {
+    let id = hull_core::ToolCallId::new();
+    let provider_id =
+        hull_core::ProviderCallId::new(format!("call_{}", id.as_uuid().simple())).ok()?;
+    let call = hull_core::ToolCall::new(id, "skill", serde_json::json!({ "name": name }))
+        .ok()?
+        .with_provider_call_id(provider_id);
+    Some(crate::provider_stream::ProviderTurn {
+        text: String::new(),
+        reasoning: String::new(),
+        tokens: None,
+        tool_calls: vec![call],
+        unrequested_tool_calls: Vec::new(),
+        activity_started: true,
+    })
 }

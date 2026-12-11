@@ -805,14 +805,16 @@ fn open_provider_settings(
     test_cx: &mut TestAppContext,
     data: crate::runtime_data::RuntimeHostData,
 ) -> (gpui::Entity<SettingsView>, VisualTestContext) {
-    let (window_handle, settings) = test_cx
-        .update(|cx| {
-            gpui_kit::open_window(gpui::WindowOptions::default(), cx, move |window, cx| {
-                let settings = cx.new(|cx| SettingsView::new(window, cx));
-                settings.update(cx, |view, cx| view.set_runtime_state(Some(data), false, cx));
-                settings
-            })
+    let opening = test_cx.update(|cx| {
+        gpui_kit::open_window(gpui::WindowOptions::default(), cx, move |window, cx| {
+            let settings = cx.new(|cx| SettingsView::new(window, cx));
+            settings.update(cx, |view, cx| view.set_runtime_state(Some(data), false, cx));
+            settings
         })
+    });
+    let (window_handle, settings) = test_cx
+        .foreground_executor()
+        .block_test(opening)
         .expect("Providers Settings window opens");
     let window = VisualTestContext::from_window(window_handle, test_cx);
     (settings, window)

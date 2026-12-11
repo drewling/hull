@@ -15,3 +15,4 @@ __pycache__/
 .hull/
 website/changelog.html
 website/downloads.json
+website/docs/

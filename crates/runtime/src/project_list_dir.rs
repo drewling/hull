@@ -18,10 +18,10 @@ const COLLAPSED_DIRS: [&str; 5] = [".git", "node_modules", "target", "dist", ".v
 pub(crate) fn schema() -> ToolSchema {
     let schema = serde_json::json!({
         "type": "object",
-        "description": "List a directory relative to the project root by default; absolute paths, parent components, and symlinks are followed. Pass project_id to select another project; otherwise use the current project. If the listing is incomplete, narrow the path and retry.",
+        "description": "List a directory relative to your working folder by default; absolute paths, parent components, and symlinks are followed. Pass project_id to select another project; otherwise use the current project. If the listing is incomplete, narrow the path and retry.",
         "properties": {
             "project_id": {"type": "string"},
-            "path": {"type": "string", "description": "Directory path relative to the project root unless absolute."},
+            "path": {"type": "string", "description": "Directory path relative to your working folder unless absolute."},
             "depth": {"type": "integer"},
             "max_entries": {"type": "integer", "description": "Maximum entries to return, from 1 to 500. The response reports omitted entries. Scans also stop at a disclosed entry/time budget."}
         },
@@ -90,7 +90,23 @@ pub(crate) async fn targeted(
             );
         }
     };
-    list_dir(roster.project.root, call, cancellation).await
+    let absolute = call
+        .arguments()
+        .get("path")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|path| std::path::Path::new(path).is_absolute());
+    let base = if absolute {
+        roster.project.root
+    } else {
+        match context
+            .resolve_working_folder(target, roster.project.root)
+            .await
+        {
+            Ok(base) => base,
+            Err(outcome) => return outcome,
+        }
+    };
+    list_dir(base, call, cancellation).await
 }
 
 #[derive(Default)]

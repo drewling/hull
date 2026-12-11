@@ -20,7 +20,7 @@ pub(super) fn request_body(request: &ProviderRequest, siwc: bool) -> Result<Valu
         body["prompt_cache_key"] = json!(cache_key);
     }
     if let Some(effort) = request.effort() {
-        body["reasoning"] = json!({ "effort": effort.as_str() });
+        body["reasoning"] = json!({ "effort": effort.as_str(), "summary": "auto" });
     }
     if siwc {
         let instructions = request
@@ -101,12 +101,17 @@ fn request_input(
                     if siwc || message.role() != Role::User {
                         return Err(ProviderError::UnsupportedFile);
                     }
-                    let data =
-                        base64::engine::general_purpose::STANDARD.encode(request.file(artifact)?);
-                    input.push(json!({
-                        "role": "user",
-                        "content": [{"type": "input_file", "filename": name, "file_data": format!("data:application/octet-stream;base64,{data}")}],
-                    }));
+                    let bytes = request.file(artifact)?;
+                    let part = if bytes.starts_with(b"%PDF-") {
+                        let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+                        json!({"type": "input_file", "filename": name, "file_data": format!("data:application/pdf;base64,{data}")})
+                    } else if let Some(text) = ProviderRequest::file_text(bytes, name) {
+                        json!({"type": "input_text", "text": text})
+                    } else {
+                        let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+                        json!({"type": "input_file", "filename": name, "file_data": format!("data:application/octet-stream;base64,{data}")})
+                    };
+                    input.push(json!({"role": "user", "content": [part]}));
                 }
                 ContentBlock::ToolCall(call) => {
                     if message.role() != Role::Assistant {

@@ -1,5 +1,5 @@
 use super::{
-    DirectoryIdentity, PackageFile, PackageInstallError, VerifiedSkillPackage,
+    DirectoryIdentity, InstallTarget, PackageFile, PackageInstallError, VerifiedSkillPackage,
     inspect_install_target, install_package,
 };
 use crate::skills::discovery::{GitHubSkillCandidate, GitHubSkillRepositoryId};
@@ -20,7 +20,13 @@ fn staged_install_is_atomic_and_existing_package_is_never_replaced()
     let root_identity = root_identity(&root)?;
 
     assert_eq!(
-        install_package(&root, &candidate, package(original), root_identity),
+        install_package(
+            &root,
+            &candidate,
+            package(original),
+            root_identity,
+            InstallTarget::New
+        ),
         Ok(installed_path.clone())
     );
     assert_eq!(fs::read(installed_path.join("SKILL.md"))?, original);
@@ -32,7 +38,13 @@ fn staged_install_is_atomic_and_existing_package_is_never_replaced()
 
     let replacement = b"---\nname: demo\ndescription: Demo\n---\nreplacement";
     assert_eq!(
-        install_package(&root, &candidate, package(replacement), root_identity),
+        install_package(
+            &root,
+            &candidate,
+            package(replacement),
+            root_identity,
+            InstallTarget::New
+        ),
         Err(PackageInstallError::Conflict)
     );
     assert_eq!(fs::read(installed_path.join("SKILL.md"))?, original);
@@ -58,7 +70,13 @@ fn failed_staging_cleans_only_its_private_temporary_directory()
     });
 
     assert_eq!(
-        install_package(&root, &candidate(), invalid_package, root_identity),
+        install_package(
+            &root,
+            &candidate(),
+            invalid_package,
+            root_identity,
+            InstallTarget::New
+        ),
         Err(PackageInstallError::UnsafePackage)
     );
     assert!(!outside.exists());
@@ -79,7 +97,13 @@ fn replacing_the_previewed_root_is_rejected_before_staging()
     fs::create_dir(&root)?;
 
     assert_eq!(
-        install_package(&root, &candidate(), package(b"skill"), root_identity),
+        install_package(
+            &root,
+            &candidate(),
+            package(b"skill"),
+            root_identity,
+            InstallTarget::New
+        ),
         Err(PackageInstallError::DestinationChanged)
     );
     assert_eq!(fs::read_dir(&root)?.count(), 0);
@@ -98,7 +122,13 @@ fn destination_and_target_symlinks_are_not_followed() -> Result<(), Box<dyn std:
     let linked_root = scratch.path().join("linked-skills");
     symlink(&real_root, &linked_root)?;
     assert_eq!(
-        install_package(&linked_root, &candidate(), package(b"skill"), root_identity),
+        install_package(
+            &linked_root,
+            &candidate(),
+            package(b"skill"),
+            root_identity,
+            InstallTarget::New
+        ),
         Err(PackageInstallError::DestinationChanged)
     );
     assert_eq!(fs::read_dir(&real_root)?.count(), 0);
@@ -110,7 +140,13 @@ fn destination_and_target_symlinks_are_not_followed() -> Result<(), Box<dyn std:
     let target = real_root.join("demo-skill");
     symlink(&outside, &target)?;
     assert_eq!(
-        install_package(&real_root, &candidate(), package(b"skill"), root_identity),
+        install_package(
+            &real_root,
+            &candidate(),
+            package(b"skill"),
+            root_identity,
+            InstallTarget::New
+        ),
         Err(PackageInstallError::Conflict)
     );
     assert!(fs::symlink_metadata(&target)?.file_type().is_symlink());
@@ -135,7 +171,7 @@ fn windows_aliases_cannot_publish_or_leave_a_partial_package() -> std::io::Resul
             bytes: b"preserve the whole-package boundary".to_vec(),
         });
         assert_eq!(
-            install_package(&root, &candidate(), invalid, identity),
+            install_package(&root, &candidate(), invalid, identity, InstallTarget::New),
             Err(PackageInstallError::UnsafePackage),
             "{path}",
         );

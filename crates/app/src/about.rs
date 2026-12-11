@@ -1,4 +1,6 @@
-use crate::components::{ActionSize, ActionVariant, action_button, scroll_region_y_with};
+use crate::components::{
+    ActionSize, ActionVariant, action_button, scroll_region_y, scroll_region_y_with,
+};
 use crate::theme::ActiveHullTheme as _;
 use crate::transcript::without_control_and_bidi;
 use crate::updater::{Phase, Updater, UpdaterGlobal, display_version};
@@ -31,6 +33,7 @@ pub(crate) struct AboutWindow {
     icon: Arc<Image>,
     updater: Entity<Updater>,
     notes_scroll: ScrollHandle,
+    window_scroll: ScrollHandle,
     /// The last Install hull command result: where it went, or why it failed.
     cli_install: Option<Result<SharedString, SharedString>>,
     cli_task: Option<gpui::Task<()>>,
@@ -47,6 +50,7 @@ impl AboutWindow {
             )),
             updater,
             notes_scroll: ScrollHandle::new(),
+            window_scroll: ScrollHandle::new(),
             cli_install: None,
             cli_task: None,
         }
@@ -108,6 +112,7 @@ impl AboutWindow {
             Err(text) => (text, theme.status_error),
         });
         div()
+            .debug_selector(|| "about-cli".into())
             .w(px(UPDATE_COLUMN_WIDTH))
             .flex()
             .flex_col()
@@ -390,9 +395,11 @@ fn plain_notes(notes: &str) -> Vec<SharedString> {
 impl Render for AboutWindow {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let release = self.updater.read(cx).current();
-        div()
+        // Centered while everything fits; scrolls when release notes, the backup notice and
+        // download progress outgrow the window.
+        let column = div()
             .size_full()
-            .bg(cx.hull_theme().bg)
+            .py(px(spacing::LG))
             .flex()
             .flex_col()
             .items_center()
@@ -425,7 +432,11 @@ impl Render for AboutWindow {
                     )),
             )
             .children(release.map(|current| self.render_updates(current, cx)))
-            .child(self.render_cli(cx))
+            .child(self.render_cli(cx));
+        div()
+            .size_full()
+            .bg(cx.hull_theme().bg)
+            .child(scroll_region_y("about", &self.window_scroll, column))
     }
 }
 
@@ -463,10 +474,12 @@ mod tests {
             let updater = cx.new(|_| Updater::new(release));
             cx.set_global(UpdaterGlobal(updater));
         });
-        let window = cx.update(|cx| {
-            cx.open_window(Default::default(), |_, cx| cx.new(AboutWindow::new))
-                .expect("About window opens")
-        });
+        let opening =
+            cx.update(|cx| cx.open_window(Default::default(), |_, cx| cx.new(AboutWindow::new)));
+        let window = cx
+            .foreground_executor()
+            .block_test(opening)
+            .expect("About window opens");
         let window = VisualTestContext::from_window(window.into(), cx);
         window.run_until_parked();
         window
@@ -512,5 +525,28 @@ mod tests {
         assert!(release.debug_bounds("about-updates").is_some());
         let mut development = open_about(None, cx);
         assert!(development.debug_bounds("about-updates").is_none());
+    }
+
+    #[gpui::test]
+    fn a_short_window_scrolls_to_the_command_line_with_padding_beneath(cx: &mut TestAppContext) {
+        use gpui::{Modifiers, ScrollDelta, ScrollEvent, point, size};
+        let mut window = open_about(Some("v0.1.0-alpha.5"), cx);
+        let height = px(260.);
+        window.simulate_resize(size(px(440.), height));
+        window.run_until_parked();
+        let before = window.debug_bounds("about-cli").expect("command line row");
+        assert!(
+            before.bottom() > height,
+            "the column overflows a short window"
+        );
+        window.simulate_event(ScrollEvent {
+            position: point(px(220.), px(130.)),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-10000.))),
+            modifiers: Modifiers::default(),
+            ..Default::default()
+        });
+        window.run_until_parked();
+        let after = window.debug_bounds("about-cli").expect("command line row");
+        assert_eq!(after.bottom(), height - px(spacing::LG));
     }
 }

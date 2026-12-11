@@ -62,6 +62,7 @@ struct InitializedRuntime {
     selected_project: Option<(ProjectId, String)>,
     data_reset: Option<String>,
     user_root: Option<PathBuf>,
+    shell_environment: hull_runtime::ShellEnvironment,
 }
 
 impl RuntimeHost {
@@ -111,6 +112,7 @@ impl RuntimeHost {
                     selected_project,
                     data_reset,
                     user_root,
+                    shell_environment,
                 } = match initialize_runtime(
                     &tokio,
                     &root,
@@ -133,6 +135,7 @@ impl RuntimeHost {
                     executor: tokio.handle().clone(),
                     tracker: tracker.clone(),
                     user_root,
+                    shell_environment: Some(shell_environment),
                     route_settings,
                     composer_attachments: ComposerAttachments::default(),
                 };
@@ -326,6 +329,7 @@ fn initialize_runtime(
             HostStartupIssue::LoginShellFailed
         })?;
     let user_root = shell_environment.user_root().map(Path::to_owned);
+    let terminal_environment = shell_environment.clone();
     let open_host = || {
         eprintln!("hull: opening host runtime");
         tokio
@@ -397,6 +401,7 @@ fn initialize_runtime(
         selected_project,
         data_reset: opened.data_reset,
         user_root,
+        shell_environment: terminal_environment,
     })
 }
 

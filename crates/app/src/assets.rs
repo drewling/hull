@@ -31,7 +31,9 @@ gpui_kit::assets::icon_assets!(
         Eraser,
         Trash,
         ArrowUpRight,
-        ScrollText
+        ScrollText,
+        Webhook,
+        LayoutGrid
     ]
 );
 

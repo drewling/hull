@@ -1,4 +1,6 @@
-use crate::{OpenHostRuntimeError, RootHealth, Runtime, ShutdownMode};
+use crate::{
+    OpenHostRuntimeError, RootHealth, Runtime, RuntimeError, RuntimeStoreErrorKind, ShutdownMode,
+};
 use hull_core::ProjectId;
 use std::{
     collections::HashMap,
@@ -21,6 +23,10 @@ pub enum ProjectRootRecoveryOutcome {
     StillUnavailable,
     CouldNotCheck,
     CouldNotFinishRecovery,
+    /// The chosen folder cannot become this project's folder.
+    FolderRejected,
+    /// Another project already uses the chosen folder.
+    FolderInUse,
 }
 
 impl ProjectRecoveryIssue {
@@ -222,6 +228,36 @@ impl ProjectRuntimeContexts {
         ProjectRootRecoveryOutcome::Recovered
     }
 
+    /// Points the project at a folder the user chose, then reopens it there.
+    pub async fn locate_project_root(
+        &self,
+        project: ProjectId,
+        folder: PathBuf,
+    ) -> ProjectRootRecoveryOutcome {
+        if let Err(error) = self
+            .root_runtime
+            .relocate_project_root(project, folder)
+            .await
+        {
+            tracing::warn!(%project, %error, "could not locate the project folder");
+            return match error {
+                RuntimeError::InvalidProjectRoot => ProjectRootRecoveryOutcome::FolderRejected,
+                RuntimeError::Store(failure)
+                    if failure.direct_kind() == RuntimeStoreErrorKind::ProjectFolderNameTaken =>
+                {
+                    ProjectRootRecoveryOutcome::FolderRejected
+                }
+                RuntimeError::Store(failure)
+                    if failure.direct_kind() == RuntimeStoreErrorKind::ProjectRootInUse =>
+                {
+                    ProjectRootRecoveryOutcome::FolderInUse
+                }
+                _ => ProjectRootRecoveryOutcome::CouldNotCheck,
+            };
+        }
+        self.retry_project_root_recovery(project).await
+    }
+
     /// Whether the project's tools and hooks are registered with the host Runtime.
     pub fn is_open(&self, project: ProjectId) -> bool {
         self.root_runtime.has_project_context(project)
@@ -325,6 +361,78 @@ mod tests {
         ));
         assert_eq!(contexts.recovery_issue(project).await, None);
         assert!(contexts.is_open(project));
+        contexts.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn locating_a_moved_folder_keeps_the_project_and_opens_files_there() {
+        let temp = tempfile::tempdir().unwrap();
+        let data_dir = temp.path().join("data");
+        // Canonical, so the saved roots compare equal on macOS where /var links to /private/var.
+        let base = std::fs::canonicalize(temp.path()).unwrap();
+        let project_root = base.join("project");
+        let other_root = base.join("other");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        std::fs::create_dir_all(&project_root).unwrap();
+        std::fs::create_dir_all(&other_root).unwrap();
+        let (project, other) = (ProjectId::new(), ProjectId::new());
+        let runtime =
+            open_project_free_host_runtime(&data_dir, scratch_shell_environment(&data_dir))
+                .await
+                .unwrap()
+                .runtime;
+        runtime
+            .create_project(project, "Moved".to_owned(), project_root.clone())
+            .await
+            .unwrap();
+        runtime
+            .create_project(other, "Other".to_owned(), other_root.clone())
+            .await
+            .unwrap();
+        runtime.pin_project_roots().await.unwrap();
+        let moved_root = base.join("renamed");
+        std::fs::rename(&project_root, &moved_root).unwrap();
+        std::fs::write(moved_root.join("notes.txt"), "found").unwrap();
+        let contexts = ProjectRuntimeContexts::new(Some(data_dir), runtime.clone());
+
+        assert!(matches!(
+            contexts
+                .locate_project_root(project, other_root.clone())
+                .await,
+            ProjectRootRecoveryOutcome::FolderInUse
+        ));
+        assert!(matches!(
+            contexts
+                .locate_project_root(project, temp.path().join("missing"))
+                .await,
+            ProjectRootRecoveryOutcome::FolderRejected
+        ));
+        let roster = runtime.project_roster(project, 1).await.unwrap();
+        assert_eq!(roster.project.root, project_root);
+
+        assert!(matches!(
+            contexts
+                .locate_project_root(project, moved_root.clone())
+                .await,
+            ProjectRootRecoveryOutcome::Recovered
+        ));
+        let roster = runtime.project_roster(project, 1).await.unwrap();
+        assert_eq!(roster.project.id, project);
+        assert_eq!(roster.project.root, moved_root);
+        assert!(contexts.is_open(project));
+        let bound = runtime.bound_project_root(project).await.unwrap();
+        #[cfg(unix)]
+        {
+            let relative = hull_core::ProjectRelativePath::new("notes.txt".to_owned()).unwrap();
+            let (_, name) = bound.open_parent(&relative, false).unwrap();
+            assert_eq!(name.to_str().unwrap(), "notes.txt");
+        }
+        #[cfg(windows)]
+        assert_eq!(
+            std::fs::read(bound.path().join("notes.txt")).unwrap(),
+            b"found"
+        );
+        assert_eq!(bound.path(), moved_root);
         contexts.shutdown().await;
     }
 

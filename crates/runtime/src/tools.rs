@@ -17,6 +17,7 @@ use tokio_util::sync::CancellationToken;
 
 mod away_decision;
 mod chat_history;
+pub use chat_history::{ChatHistoryMatch, ChatHistoryPage};
 pub(crate) mod code_mode;
 pub(crate) mod host;
 mod mcp;
@@ -128,13 +129,9 @@ pub(crate) fn project_run_tool_schemas() -> [ToolSchema; 9] {
 }
 
 /// Names an MCP server may not use because a Hull tool owns them in some scope.
-pub(crate) fn reserved_tool_name(name: &str) -> bool {
-    name.starts_with("project.")
-        || matches!(name, "github_skill_install" | "todo")
-        || host::tool_schemas()
-            .iter()
-            .chain(&targetable_tool_schemas())
-            .any(|schema| schema.name == name)
+/// The Hull name of a server's MCP tool.
+pub(crate) fn mcp_tool_name(server: &str, tool: &str) -> String {
+    format!("mcp__{server}__{tool}")
 }
 
 impl crate::Runtime {
@@ -212,6 +209,43 @@ pub struct ToolExecutionContext {
 }
 
 impl ToolExecutionContext {
+    /// The folder relative paths mean in file tools and shell: the seat's working folder in its
+    /// own project, else the project's root. Containment and claims use canonical paths.
+    pub(crate) async fn resolve_working_folder(
+        &self,
+        project: ProjectId,
+        root: PathBuf,
+    ) -> Result<PathBuf, ToolOutcome> {
+        if self.run.project() != Some(project) {
+            return Ok(root);
+        }
+        let (_, folder) = self
+            .runtime
+            .resolved_seat_working_directory(project, self.run.owner)
+            .await
+            .map_err(|_| {
+                tool_error(
+                    "working_folder_unavailable",
+                    "Your working folder or the project folder is missing. Use absolute paths, or call project.set_working_directory with null to return to the project root.",
+                )
+            })?;
+        Ok(folder)
+    }
+
+    /// The base for a file tool call. Absolute paths need no working folder, so they keep working
+    /// when it is gone.
+    async fn file_working_folder(
+        &self,
+        project: ProjectId,
+        call: &ToolCall,
+    ) -> Result<Result<PathBuf, ToolOutcome>, ToolFailure> {
+        let root = self.project_root.clone().ok_or(ToolFailure)?;
+        if call_paths_are_absolute(call) {
+            return Ok(Ok(root));
+        }
+        Ok(self.resolve_working_folder(project, root).await)
+    }
+
     pub(crate) fn decision_source(&self, call: hull_core::ToolCallId) -> hull_core::DecisionSource {
         hull_core::DecisionSource::ToolCall {
             run: self.run.run,
@@ -652,6 +686,21 @@ impl RuntimeTool for UpdateInstructionsTool {
     }
 }
 
+/// True when every path the call names is absolute, so no working folder is needed.
+fn call_paths_are_absolute(call: &ToolCall) -> bool {
+    let arguments = call.arguments();
+    if call.name() == "project.apply_patch" {
+        return arguments
+            .get("patch")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(crate::project_apply_patch::patch_targets_are_absolute);
+    }
+    arguments
+        .get("path")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|path| Path::new(path).is_absolute())
+}
+
 struct ShellTool {
     project: Option<ProjectId>,
     schema: ToolSchema,
@@ -692,21 +741,15 @@ impl RuntimeTool for ShellTool {
                 .get("action")
                 .and_then(serde_json::Value::as_str);
             let working_root = if matches!(action, None | Some("run" | "start")) {
-                let working_directory = match (self.project, &root) {
-                    (Some(project), Some(root)) if context.run.project() == Some(project) => {
-                        context
-                            .runtime
-                            .resolved_seat_working_directory(
-                                project,
-                                context.run.owner,
-                                Some(root.as_path()),
-                            )
-                            .await
-                            .map_err(|_| ToolFailure)?
+                match (self.project, root) {
+                    (Some(project), Some(root)) => {
+                        match context.resolve_working_folder(project, root).await {
+                            Ok(folder) => Some(folder),
+                            Err(outcome) => return Ok(outcome),
+                        }
                     }
-                    _ => None,
-                };
-                working_directory.or(root)
+                    (_, root) => root,
+                }
             } else {
                 None
             };
@@ -840,7 +883,10 @@ impl RuntimeTool for FileReadTool {
         cancellation: CancellationToken,
     ) -> ToolFuture<'_> {
         Box::pin(async move {
-            let root = context.project_root.clone().ok_or(ToolFailure)?;
+            let root = match context.file_working_folder(self.project, &call).await? {
+                Ok(root) => root,
+                Err(outcome) => return Ok(outcome),
+            };
             Ok(context
                 .runtime
                 .project_file_read(
@@ -852,11 +898,40 @@ impl RuntimeTool for FileReadTool {
                     cancellation,
                 )
                 .await
-                .unwrap_or_else(|_| {
-                    tool_error("file_read_failed", "project file could not be read")
+                .unwrap_or_else(|error| {
+                    let path = call.arguments()["path"].as_str().unwrap_or_default();
+                    tool_error(
+                        "file_read_failed",
+                        format!(
+                            "project file {path:?} could not be read: {}. Paths are relative to the project folder; list the directory to find the right one.",
+                            file_read_reason(&error)
+                        ),
+                    )
                 }))
         })
     }
+}
+
+fn file_read_reason(error: &crate::RuntimeError) -> &'static str {
+    let mut source = std::error::Error::source(error);
+    while let Some(cause) = source {
+        if let Some(io) = cause.downcast_ref::<std::io::Error>() {
+            return match io.kind() {
+                std::io::ErrorKind::NotFound => "file not found",
+                std::io::ErrorKind::PermissionDenied => "permission denied",
+                std::io::ErrorKind::NotADirectory => "a parent of the path is not a directory",
+                _ => "the file could not be opened",
+            };
+        }
+        if cause.is::<std::string::FromUtf8Error>() {
+            return "the file is not valid UTF-8 text";
+        }
+        source = cause.source();
+    }
+    if matches!(error, crate::RuntimeError::ArtifactWrite) {
+        return "the path is not a regular file (it may be a directory)";
+    }
+    "the file could not be read"
 }
 
 struct FileEditTool {
@@ -899,7 +974,10 @@ impl RuntimeTool for FileEditTool {
         cancellation: CancellationToken,
     ) -> ToolFuture<'_> {
         Box::pin(async move {
-            let root = context.project_root.clone().ok_or(ToolFailure)?;
+            let root = match context.file_working_folder(self.project, &call).await? {
+                Ok(root) => root,
+                Err(outcome) => return Ok(outcome),
+            };
             Ok(crate::project_edit::edit(
                 &context.runtime,
                 (self.project, call.arguments().get("project_id").is_some()),
@@ -947,7 +1025,10 @@ impl RuntimeTool for FileClaimTool {
         cancellation: CancellationToken,
     ) -> ToolFuture<'_> {
         Box::pin(async move {
-            let root = context.project_root.clone().ok_or(ToolFailure)?;
+            let root = match context.file_working_folder(self.project, &call).await? {
+                Ok(root) => root,
+                Err(outcome) => return Ok(outcome),
+            };
             let path = call.arguments()["path"]
                 .as_str()
                 .unwrap_or_default()
@@ -1041,7 +1122,10 @@ impl RuntimeTool for PatchTool {
         cancellation: CancellationToken,
     ) -> ToolFuture<'_> {
         Box::pin(async move {
-            let root = context.project_root.clone().ok_or(ToolFailure)?;
+            let root = match context.file_working_folder(self.project, &call).await? {
+                Ok(root) => root,
+                Err(outcome) => return Ok(outcome),
+            };
             if !root.is_dir() {
                 return Ok(invalid_tool_arguments());
             }
@@ -1103,7 +1187,10 @@ impl RuntimeTool for FileWriteTool {
         cancellation: CancellationToken,
     ) -> ToolFuture<'_> {
         Box::pin(async move {
-            let root = context.project_root.clone().ok_or(ToolFailure)?;
+            let root = match context.file_working_folder(self.project, &call).await? {
+                Ok(root) => root,
+                Err(outcome) => return Ok(outcome),
+            };
             Ok(context
                 .runtime
                 .project_file_write(self.project, root, &context.run, &call, cancellation)
@@ -1166,6 +1253,15 @@ impl RuntimeTool for SearchTool {
                 .bound_project_root(self.project)
                 .await
                 .map_err(|_| ToolFailure)?;
+            let root = root.path().to_path_buf();
+            let root = if call_paths_are_absolute(&call) {
+                root
+            } else {
+                match context.resolve_working_folder(self.project, root).await {
+                    Ok(root) => root,
+                    Err(outcome) => return Ok(outcome),
+                }
+            };
             let target = call
                 .arguments()
                 .get("project_id")
@@ -1210,10 +1306,8 @@ impl RuntimeTool for SetWorkingDirectoryTool {
         cancellation: CancellationToken,
     ) -> ToolFuture<'_> {
         Box::pin(async move {
-            let root = context.project_root.clone().ok_or(ToolFailure)?;
             Ok(crate::seat_working_directory_tool::set_working_directory(
                 &context.runtime,
-                root,
                 &context.run,
                 context.attempt,
                 &call,
@@ -1521,12 +1615,15 @@ impl ToolRegistration {
         }
     }
 
+    /// Registers an MCP tool as `mcp__<server>__<tool>`, so it never collides with a built-in
+    /// tool or another server's tool. Calls reach the server under the server's own name.
     pub(crate) fn mcp(
         project: Option<ProjectId>,
         session: Arc<McpSession>,
         catalog_revision: ContentHash,
-        schema: ToolSchema,
+        mut schema: ToolSchema,
     ) -> Self {
+        schema.name = mcp_tool_name(session.key().server(), &schema.name);
         Self {
             backend: ToolBackend::Mcp {
                 project,
@@ -1579,6 +1676,7 @@ impl ToolRegistration {
             "skill",
             serde_json::json!({
                 "type": "object",
+                "description": "Load an installed skill's instructions by name, then follow them to do the task. Omit name to list the installed skills.",
                 "properties": {
                     "name": {
                         "type": "string",
@@ -1713,6 +1811,7 @@ pub(crate) fn project_shell_schema() -> hull_core::ToolSchema {
         "shell",
         serde_json::json!({
             "type": "object",
+            "description": "Run a command in the user's login shell on their Mac. Use it for builds, tests, git and installed command-line tools.",
             "properties": {
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project. Hull chat runs in the user's home folder when omitted."},
                 "action": {

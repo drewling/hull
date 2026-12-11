@@ -45,7 +45,7 @@ fn message_and_code_copy_keep_the_latest_feedback(test_cx: &mut gpui::TestAppCon
         .unwrap()
         .seats
         .into_iter()
-        .next()
+        .find(|seat| seat.seat == seat_id)
         .unwrap();
     let data =
         RuntimeProjectData::for_test(runtime, executor.handle().clone(), project, "Copy test");
@@ -69,18 +69,20 @@ fn message_and_code_copy_keep_the_latest_feedback(test_cx: &mut gpui::TestAppCon
         );
         view.error = None;
         view.run = Some(run);
-        view.rows = vec![TranscriptRow {
-            run,
-            kind: TranscriptRowKind::Block(TranscriptMessageBlock {
-                sequence: 1,
-                message: Message::new(
-                    MessageId::new(),
-                    Role::Assistant,
-                    vec![ContentBlock::Text { text: body.into() }],
-                ),
-                committed_at: None,
-            }),
-        }];
+        view.edit_rows(|rows| {
+            *rows = vec![TranscriptRow {
+                run,
+                kind: TranscriptRowKind::Block(TranscriptMessageBlock {
+                    sequence: 1,
+                    message: Message::new(
+                        MessageId::new(),
+                        Role::Assistant,
+                        vec![ContentBlock::Text { text: body.into() }],
+                    ),
+                    committed_at: None,
+                }),
+            }]
+        });
         view.list.reset(view.rows.len());
         view
     });
@@ -153,7 +155,7 @@ fn message_and_code_copy_keep_the_latest_feedback(test_cx: &mut gpui::TestAppCon
     let tool_key = TranscriptMessageKey::Block { run, sequence: 2 };
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
-            view.rows = vec![TranscriptRow {
+            view.edit_rows(|rows| *rows = vec![TranscriptRow {
                 run,
                 kind: TranscriptRowKind::Block(TranscriptMessageBlock {
                     sequence: 2,
@@ -171,7 +173,7 @@ fn message_and_code_copy_keep_the_latest_feedback(test_cx: &mut gpui::TestAppCon
                     ),
                     committed_at: None,
                 }),
-            }];
+            }]);
             view.list.reset(view.rows.len());
             cx.notify();
         });
@@ -236,7 +238,8 @@ fn message_and_code_copy_keep_the_latest_feedback(test_cx: &mut gpui::TestAppCon
                         },
                     )),
                 ),
-            ];
+            ]
+            .into();
             view.list.reset(view.rows.len());
             cx.notify();
         });

@@ -410,29 +410,18 @@ pub(super) async fn message_for_send(
         error => CliError(error.to_string()),
     })?;
     // A skill stays as typed; the model loads it through the skill tool.
-    let Some(expanded) = expanded else {
-        return Ok(Message::new(
-            MessageId::new(),
-            Role::User,
-            vec![ContentBlock::Text {
-                text: text.to_owned(),
-            }],
-        ));
-    };
-    let display_text = expanded.original_message.clone();
-    Ok(Message::new(
-        MessageId::new(),
-        Role::User,
-        vec![
-            ContentBlock::Text {
-                text: expanded.instruction_layer,
-            },
-            ContentBlock::Text {
-                text: expanded.original_message,
-            },
-        ],
-    )
-    .with_display_text(display_text))
+    Ok(expanded.map_or_else(
+        || {
+            Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: text.to_owned(),
+                }],
+            )
+        },
+        |expanded| expanded.into_message(MessageId::new()),
+    ))
 }
 
 fn matching_command_diagnostic<'a>(

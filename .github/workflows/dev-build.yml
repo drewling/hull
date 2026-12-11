@@ -9,6 +9,7 @@ on:
     paths-ignore:
       - "**/*.md"
       - "docs/**"
+      - "guide/**"
       - ".config/**"
       - ".github/**"
       - "scripts/check.baseline"
@@ -24,6 +25,8 @@ concurrency:
 jobs:
   build:
     name: build shared dev app and CLI
+    # A release merge builds the production app in Rust CI on this runner; the next push rebuilds dev.
+    if: ${{ github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'chore(release):') }}
     runs-on: [self-hosted, macOS, ARM64, hull-integrate]
     timeout-minutes: 90
     steps:

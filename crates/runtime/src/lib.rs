@@ -80,11 +80,20 @@ mod runtime_read;
 pub use read_admission::{
     MAX_ACTIVE_READS, ReadAdmission, ReadExecutionError, ReadGuard, ReadTracker,
 };
+pub use runtime_read::ProjectFileSuggestions;
+mod seat_checkout;
 mod seat_messages;
 pub mod seat_model;
 mod seat_view;
 mod seat_working_directory_tool;
+mod setup_transfer;
 mod shell;
+pub use setup_transfer::{
+    SetupChange, SetupExportSummary, SetupFolder, SetupFolderUse, SetupHook, SetupHookPreview,
+    SetupImportChoices, SetupImportPlan, SetupItem, SetupMcpNeed, SetupMcpPreview, SetupSignIn,
+    SetupValueKind,
+};
+pub use shell::LiveShellOutput;
 mod shell_environment;
 mod skill_management;
 mod skill_preparation;
@@ -132,6 +141,9 @@ pub use hull_providers::ModelListCompleteness;
 pub use hull_store::{DataRootGuard, prepare_data_root};
 #[cfg(feature = "test-support")]
 pub mod testing;
+pub use hooks::{
+    HookDiagnostic, HookEvent, HookFile, HookHandler, HookIssue, HookSource, ProjectHooks,
+};
 pub use hull_providers::{
     CredentialRef, FailureKind, Provider, ProviderEffort, ProviderError, ProviderEvent,
     ProviderFuture, ProviderId, ProviderModel, ProviderModelPricing, ProviderRequest,
@@ -172,8 +184,8 @@ pub use seat_model::{
     SeatModelUnavailableReason, catalog_models,
 };
 pub use seat_view::{
-    DeliverSeatMessageInput, EnsureNativeSeatForStart, RunHandle, SeatMessageExecution,
-    SeatTranscriptRun,
+    DeliverSeatMessageInput, EnsureNativeSeatForStart, QueuedSeatMessageInfo, RunHandle,
+    SeatMessageExecution, SeatTranscriptRun,
 };
 pub use shell_environment::{
     ShellEnvironment, capture_login_shell_environment, startup_shell_inputs,
@@ -197,9 +209,9 @@ pub use hull_core::{DecisionInboxFilter, DecisionInboxPage};
 use hull_store::{Store, StoreError};
 pub use manual_compaction::CompactContextInput;
 pub use tools::{
-    McpServerFailure, McpServerRegistration, McpTransportConfig, NativeSearchContext,
-    ProcessLimits, RuntimeTool, ToolExecutionContext, ToolFailure, ToolFuture, ToolRegistration,
-    ToolRegistrationError,
+    ChatHistoryMatch, ChatHistoryPage, McpServerFailure, McpServerRegistration, McpTransportConfig,
+    NativeSearchContext, ProcessLimits, RuntimeTool, ToolExecutionContext, ToolFailure, ToolFuture,
+    ToolRegistration, ToolRegistrationError,
 };
 pub use wake_runtime::{
     WakeDispatchDelivery, WakeDispatchInput, WakeDispatchOutcome, WakeDispatchStart,
@@ -236,7 +248,7 @@ use tokio_util::sync::CancellationToken;
 use tools::ToolBackend;
 
 const PROVISIONAL_CAPACITY: usize = 128;
-const DEFAULT_SEAT_SYSTEM_PROMPT: &str = "Act on the material you were given first, and after a tool returns keep going until the outcome is verified or a specific decision, permission or missing fact blocks it. When you deliver the requested outcome, or an independently useful part of it, declare it with project.complete_work. Avoid irreversible harm outside the project and think twice before anything that cannot be undone. For work with several steps, keep a work plan with the todo tool: save it with replace before you start, keep exactly one item in_progress, and mark items completed as you finish them. When asked how Hull works, or when a Hull feature could help, load the hull-app skill; for how messages, runs, file claims, Away triage or completion work, load hull-internals.";
+const DEFAULT_SEAT_SYSTEM_PROMPT: &str = "Act on the material you were given first, and after a tool returns keep going until the outcome is verified or a specific decision, permission or missing fact blocks it. When you deliver the requested outcome, or an independently useful part of it, declare it with project.complete_work. Avoid irreversible harm outside the project and think twice before anything that cannot be undone. For work that is long, spans seats or benefits from tracking, or when asked for a plan, keep a work plan with the todo tool: save it with replace before you start, keep exactly one item in_progress, and mark items completed as you finish them. Do short, straightforward tasks directly without a plan. When asked how Hull works, load the hull-app skill; for how messages, runs, file claims, Away triage or completion work, load hull-internals.";
 
 const MAX_PROJECT_FILE_BYTES: usize = 1_048_576;
 
@@ -339,6 +351,8 @@ pub struct ProvisionalOutput {
     pub attempt: AttemptId,
     pub sequence: u64,
     pub text: String,
+    /// Readable reasoning summary, in the same replaceable form as `text`.
+    pub reasoning: String,
     /// `Some(Unknown)` resets a response-boundary or stale value; `None` leaves it unchanged.
     pub context_usage: Option<ContextUsageState>,
 }
@@ -410,6 +424,8 @@ struct HostMcpContext {
     sessions: Vec<Arc<McpSession>>,
     retired: Vec<Arc<McpSession>>,
     refresh_failed: bool,
+    /// Local servers left unstarted at open; the first run that lists tools starts them.
+    start_pending: bool,
 }
 
 struct PreToolUseSpec<'a> {

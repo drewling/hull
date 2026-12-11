@@ -27,6 +27,7 @@ impl AppShell {
             }
             SidebarEvent::AddProject => self.create_project_from_picker(cx),
             SidebarEvent::RenameProject(id) => self.rename_project(*id, window, cx),
+            SidebarEvent::AddProjectFolder(id) => self.add_project_folder(*id, cx),
             SidebarEvent::ArchiveProject {
                 id,
                 archived,
@@ -48,6 +49,12 @@ impl AppShell {
                     self.stop_project_team(*id, window, cx);
                 }
             }
+            SidebarEvent::LocateProjectFolder(id) => {
+                // The menu only offers this for the open project; a stale menu does nothing.
+                if self.runtime_data.as_ref().map(|data| data.project()) == Some(*id) {
+                    self.locate_project_folder(cx);
+                }
+            }
             SidebarEvent::OpenRoutines(id) => {
                 let current = self.runtime_data.as_ref().map(|data| data.project());
                 if current != Some(*id) {
@@ -56,19 +63,7 @@ impl AppShell {
                 }
                 self.open_routines(window, cx);
             }
-            SidebarEvent::OpenSeat(id) => {
-                let Some(index) = self.snapshot.seats.iter().position(|seat| seat.seat == *id)
-                else {
-                    return;
-                };
-                self.ui.roster.sidebar_overlay = false;
-                self.selected_index = Some(index);
-                self.started_seat_to_select = None;
-                self.rail_index = index;
-                self.set_destination(AppDestination::Seats, cx);
-                self.sync_seat_view(window, cx);
-                cx.notify();
-            }
+            SidebarEvent::OpenSeat(id) => self.open_seat(*id, None, window, cx),
             SidebarEvent::OpenHullChat => self.open_hull_conversation(window, cx),
             SidebarEvent::OpenSettings => self.open_settings(window, cx),
             SidebarEvent::ShowAwayBriefing => self.open_away_briefing(window, cx),
@@ -256,6 +251,7 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.end_project_terminals(project, cx);
         if self.runtime_data.as_ref().map(|data| data.project()) == Some(project) {
             self.reset_project_event_consumer();
             self.runtime_data = None;
@@ -342,7 +338,12 @@ impl AppShell {
     ) {
         self.project_command_task = None;
         match outcome {
-            Some(hull_runtime::ArchiveProjectOutcome::Applied) => self.request_project_list(cx),
+            Some(hull_runtime::ArchiveProjectOutcome::Applied) => {
+                if archived {
+                    self.end_project_terminals(project, cx);
+                }
+                self.request_project_list(cx);
+            }
             Some(hull_runtime::ArchiveProjectOutcome::Stale) => {
                 self.project_notice = Some("Project changed. Review it and try again.".to_owned());
                 self.request_project_list(cx);
@@ -467,6 +468,7 @@ impl AppShell {
                         || !home.shows_unavailable_folder_recovery()
                 })
                 .and_then(root_issue_copy),
+            locate_folder: home.is_some_and(ProjectHomeModel::shows_missing_folder_recovery),
             needs_you: home.and_then(ProjectHomeModel::exact_visible_needs_you_count),
             inbox: self.workspace_inbox_count.read(cx).state,
             chat_unread: self

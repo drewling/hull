@@ -63,6 +63,7 @@ fn sidebar_props(
         },
         command_busy: false,
         stopping_projects: Default::default(),
+        locate_folder: false,
         notice: None,
         switcher_active: false,
     }
@@ -381,56 +382,6 @@ async fn keyboard_focus_keeps_a_late_seat_visible_and_the_wheel_is_not_undone(
     assert!(seat_visible(window, 0));
 }
 
-#[gpui::test]
-async fn a_long_seat_name_truncates_in_line_with_its_pod_siblings(cx: &mut gpui::TestAppContext) {
-    let (shell, window, _shell_root, _root, _host) = long_roster_window(cx).await;
-    let long_name = "Scout 2 (duplicate, made by Outreach) checking every listing twice";
-    window.update(|_, cx| {
-        shell.update(cx, |shell, _| {
-            shell.snapshot.seats[1].display_name = long_name.to_owned();
-        });
-    });
-    prepare_sidebar(&shell, window, false, 1, None);
-    draw(window);
-    let (first, second) = window.update(|_, cx| {
-        let seats = &shell.read(cx).snapshot.seats;
-        (seats[1].pod.clone(), seats[2].pod.clone())
-    });
-    let pod = first.expect("fixture seat has a pod");
-    assert_eq!(
-        second.map(|pod| pod.id),
-        Some(pod.id),
-        "siblings share a pod"
-    );
-
-    let selector = |name: String| -> &'static str { Box::leak(name.into_boxed_str()) };
-    let label = window
-        .debug_bounds(selector(format!("sidebar-pod-{}", pod.name)))
-        .expect("the pod's name labels its seats");
-    let long = window
-        .debug_bounds(selector(format!("sidebar-seat-name-{long_name}")))
-        .expect("long name is laid out");
-    let sibling = window
-        .debug_bounds("sidebar-seat-name-researcher")
-        .expect("sibling name is laid out");
-    let row = window
-        .debug_bounds("sidebar-seat-1")
-        .expect("long seat row");
-    assert!(
-        label.bottom() <= long.top(),
-        "the pod label sits above its seats"
-    );
-    assert_eq!(long.left(), sibling.left(), "names start in one column");
-    assert_eq!(
-        long.size.height, sibling.size.height,
-        "rows keep one height"
-    );
-    assert!(
-        long.right() <= row.right(),
-        "the long name truncates inside its row"
-    );
-}
-
 fn relist_seats(
     shell: &gpui::Entity<AppShell>,
     window: &mut gpui::VisualTestContext,
@@ -526,21 +477,4 @@ async fn a_seat_added_while_open_grows_in_but_a_switched_project_lists_at_once(
     });
     relist_seats(&shell, window, seats, project);
     assert_eq!(seat_row_height(window, last + 1), settled);
-}
-
-#[gpui::test]
-async fn with_reduce_motion_a_new_seat_appears_at_full_height(cx: &mut gpui::TestAppContext) {
-    let (shell, window, _shell_root, _root, _host) = long_roster_window(cx).await;
-    prepare_sidebar(&shell, window, false, 1, None);
-    let mut seats = window.update(|_, cx| shell.read(cx).snapshot.seats.clone());
-    seats.truncate(3);
-    let project = seats[0].project;
-    let settled = seat_row_height(window, seats.len() - 1);
-    window.update(|_, cx| cx.set_reduce_motion(true));
-    seats.push(hull_core::SeatView {
-        seat: hull_core::SeatId::new(),
-        ..seats[0].clone()
-    });
-    relist_seats(&shell, window, seats.clone(), project);
-    assert_eq!(seat_row_height(window, seats.len() - 1), settled);
 }

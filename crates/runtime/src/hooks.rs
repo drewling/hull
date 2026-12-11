@@ -1,7 +1,7 @@
 use hull_core::{ContentBlock, ToolOutcome};
 use serde_json::Value;
 use std::{
-    collections::HashSet,
+    collections::{HashMap, hash_map::Entry},
     fs,
     path::{Path, PathBuf},
     time::Duration,
@@ -10,8 +10,9 @@ use std::{
 pub(crate) const DEFAULT_HOOK_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_HOOK_TIMEOUT_SECONDS: u64 = 24 * 60 * 60;
 
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub(crate) enum HookEvent {
+/// Declared in the order Settings lists events.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub enum HookEvent {
     SessionStart,
     UserPromptSubmit,
     PreToolUse,
@@ -21,7 +22,8 @@ pub(crate) enum HookEvent {
 }
 
 impl HookEvent {
-    pub(crate) fn as_str(self) -> &'static str {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::SessionStart => "SessionStart",
             Self::UserPromptSubmit => "UserPromptSubmit",
@@ -32,7 +34,7 @@ impl HookEvent {
         }
     }
 
-    fn parse(value: &str) -> Option<Self> {
+    pub(crate) fn parse(value: &str) -> Option<Self> {
         match value {
             "SessionStart" => Some(Self::SessionStart),
             "UserPromptSubmit" => Some(Self::UserPromptSubmit),
@@ -45,26 +47,89 @@ impl HookEvent {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct HookHandler {
-    pub(crate) event: HookEvent,
-    pub(crate) matcher: Option<String>,
-    pub(crate) command: String,
-    pub(crate) source: &'static str,
-    pub(crate) order: usize,
-    pub(crate) timeout: Duration,
+/// A file Hull reads hooks from, in load order: user files first, then the project's.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum HookSource {
+    /// `hooks.json` in Hull's data folder.
+    UserHooks,
+    /// `~/.claude/settings.json`.
+    UserClaudeSettings,
+    /// `hooks.json` in the project folder.
+    ProjectHooks,
+    /// `.claude/settings.json` in the project folder.
+    ProjectClaudeSettings,
+}
+
+impl std::fmt::Display for HookSource {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::UserHooks => "user hooks.json",
+            Self::UserClaudeSettings => "user .claude/settings.json",
+            Self::ProjectHooks => "project hooks.json",
+            Self::ProjectClaudeSettings => "project .claude/settings.json",
+        })
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct HookDiagnostic {
-    pub(crate) source: &'static str,
-    pub(crate) message: &'static str,
+pub struct HookHandler {
+    pub event: HookEvent,
+    pub matcher: Option<String>,
+    pub command: String,
+    pub source: HookSource,
+    pub(crate) order: usize,
+    pub timeout: Duration,
+    /// Later files that held the same event, matcher and command; only this handler runs.
+    pub skipped_duplicates: Vec<HookSource>,
+}
+
+/// Why a hook file, or an entry in it, was not loaded.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HookIssue {
+    Unreadable,
+    InvalidJson,
+    NoHooksObject,
+    /// One entry was ignored; the text says which and why.
+    Entry(&'static str),
+}
+
+impl HookIssue {
+    pub(crate) fn message(self) -> &'static str {
+        match self {
+            Self::Unreadable => "could not read hook configuration",
+            Self::InvalidJson => "hook configuration is not valid JSON",
+            Self::NoHooksObject => "hook configuration must contain a hooks object",
+            Self::Entry(message) => message,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct HookDiagnostic {
+    pub source: HookSource,
+    pub issue: HookIssue,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct HookConfig {
     pub(crate) handlers: Vec<HookHandler>,
     pub(crate) diagnostics: Vec<HookDiagnostic>,
+}
+
+/// One file Hull reads hooks from for a project, and whether it exists now.
+#[derive(Clone, Debug)]
+pub struct HookFile {
+    pub source: HookSource,
+    pub path: PathBuf,
+    pub exists: bool,
+}
+
+/// The hooks Hull would load for a project's next run, as Settings shows them.
+#[derive(Clone, Debug)]
+pub struct ProjectHooks {
+    pub files: Vec<HookFile>,
+    pub handlers: Vec<HookHandler>,
+    pub diagnostics: Vec<HookDiagnostic>,
 }
 
 #[derive(Clone, Debug)]
@@ -89,45 +154,71 @@ impl HookConfigPaths {
     }
 }
 
-pub(crate) fn load_hook_config(paths: &HookConfigPaths) -> HookConfig {
-    let mut files = vec![("user hooks.json", paths.user_data_dir.join("hooks.json"))];
+fn hook_files(paths: &HookConfigPaths) -> Vec<(HookSource, PathBuf)> {
+    let mut files = vec![(
+        HookSource::UserHooks,
+        paths.user_data_dir.join("hooks.json"),
+    )];
     if let Some(home) = &paths.user_root {
         files.push((
-            "user .claude/settings.json",
+            HookSource::UserClaudeSettings,
             home.join(".claude/settings.json"),
         ));
     }
     if let HookScope::Project { root } = &paths.scope {
-        files.push(("project hooks.json", root.join("hooks.json")));
+        files.push((HookSource::ProjectHooks, root.join("hooks.json")));
         files.push((
-            "project .claude/settings.json",
+            HookSource::ProjectClaudeSettings,
             root.join(".claude/settings.json"),
         ));
     }
-    load_hook_files(files)
+    files
 }
 
-fn load_hook_files(files: Vec<(&'static str, PathBuf)>) -> HookConfig {
+pub(crate) fn load_hook_config(paths: &HookConfigPaths) -> HookConfig {
+    load_hook_files(hook_files(paths))
+}
+
+pub(crate) fn project_hooks(paths: &HookConfigPaths) -> ProjectHooks {
+    let files = hook_files(paths);
+    let mut config = load_hook_files(files.clone());
+    // A file can repeat one bad entry many times; Settings lists each problem once.
+    let mut unique = Vec::new();
+    config.diagnostics.retain(|diagnostic| {
+        let new = !unique.contains(diagnostic);
+        if new {
+            unique.push(diagnostic.clone());
+        }
+        new
+    });
+    ProjectHooks {
+        files: files
+            .into_iter()
+            .map(|(source, path)| HookFile {
+                exists: path.is_file(),
+                source,
+                path,
+            })
+            .collect(),
+        handlers: config.handlers,
+        diagnostics: config.diagnostics,
+    }
+}
+
+pub(crate) fn load_hook_files(files: Vec<(HookSource, PathBuf)>) -> HookConfig {
     let mut config = HookConfig::default();
-    let mut seen = HashSet::new();
-    for (label, path) in files {
-        let source = label;
+    let mut seen = HashMap::new();
+    for (source, path) in files {
         let contents = match fs::read(&path) {
             Ok(contents) => contents,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
             Err(_) => {
-                config.diagnostics.push(HookDiagnostic {
-                    source,
-                    message: "could not read hook configuration",
-                });
+                push_diagnostic(&mut config, source, HookIssue::Unreadable);
                 continue;
             }
         };
         let Ok(parsed) = serde_json::from_slice::<Value>(&contents) else {
-            config.diagnostics.push(HookDiagnostic {
-                source,
-                message: "hook configuration is not valid JSON",
-            });
+            push_diagnostic(&mut config, source, HookIssue::InvalidJson);
             continue;
         };
         append_hook_value(&mut config, &mut seen, source, &parsed);
@@ -135,22 +226,26 @@ fn load_hook_files(files: Vec<(&'static str, PathBuf)>) -> HookConfig {
     config
 }
 
+/// Each loaded handler's event, matcher and command, mapped to its index in the config.
+type SeenHandlers = HashMap<(HookEvent, Option<String>, String), usize>;
+
 fn append_hook_value(
     config: &mut HookConfig,
-    seen: &mut HashSet<(HookEvent, Option<String>, String)>,
-    source: &'static str,
+    seen: &mut SeenHandlers,
+    source: HookSource,
     parsed: &Value,
 ) {
     let Some(hooks) = parsed.get("hooks").and_then(Value::as_object) else {
-        config.diagnostics.push(HookDiagnostic {
-            source,
-            message: "hook configuration must contain a hooks object",
-        });
+        push_diagnostic(config, source, HookIssue::NoHooksObject);
         return;
     };
     for (event_name, groups) in hooks {
         let Some(event) = HookEvent::parse(event_name) else {
-            push_diagnostic(config, source, "unsupported hook event was ignored");
+            push_diagnostic(
+                config,
+                source,
+                HookIssue::Entry("unsupported hook event was ignored"),
+            );
             continue;
         };
         append_event_groups(config, seen, source, event, groups);
@@ -159,13 +254,17 @@ fn append_hook_value(
 
 fn append_event_groups(
     config: &mut HookConfig,
-    seen: &mut HashSet<(HookEvent, Option<String>, String)>,
-    source: &'static str,
+    seen: &mut SeenHandlers,
+    source: HookSource,
     event: HookEvent,
     groups: &Value,
 ) {
     let Some(groups) = groups.as_array() else {
-        push_diagnostic(config, source, "hook event must contain matcher groups");
+        push_diagnostic(
+            config,
+            source,
+            HookIssue::Entry("hook event must contain matcher groups"),
+        );
         return;
     };
     for group in groups {
@@ -181,7 +280,11 @@ fn append_event_groups(
             continue;
         }
         let Some(handlers) = group.get("hooks").and_then(Value::as_array) else {
-            push_diagnostic(config, source, "matcher group must contain a hooks array");
+            push_diagnostic(
+                config,
+                source,
+                HookIssue::Entry("matcher group must contain a hooks array"),
+            );
             continue;
         };
         for handler in handlers {
@@ -195,14 +298,18 @@ enum MatcherParse {
     Invalid,
 }
 
-fn parse_matcher(config: &mut HookConfig, source: &'static str, group: &Value) -> MatcherParse {
+fn parse_matcher(config: &mut HookConfig, source: HookSource, group: &Value) -> MatcherParse {
     match group.get("matcher") {
         None | Some(Value::Null) => MatcherParse::Valid(None),
         Some(Value::String(value)) if !value.trim().is_empty() => {
             MatcherParse::Valid(Some(value.clone()))
         }
         _ => {
-            push_diagnostic(config, source, "invalid hook matcher was ignored");
+            push_diagnostic(
+                config,
+                source,
+                HookIssue::Entry("invalid hook matcher was ignored"),
+            );
             MatcherParse::Invalid
         }
     }
@@ -210,8 +317,8 @@ fn parse_matcher(config: &mut HookConfig, source: &'static str, group: &Value) -
 
 fn append_handler(
     config: &mut HookConfig,
-    seen: &mut HashSet<(HookEvent, Option<String>, String)>,
-    source: &'static str,
+    seen: &mut SeenHandlers,
+    source: HookSource,
     event: HookEvent,
     matcher: Option<String>,
     handler: &Value,
@@ -220,16 +327,24 @@ fn append_handler(
         push_diagnostic(
             config,
             source,
-            "unsupported non-command hook handler was ignored",
+            HookIssue::Entry("unsupported non-command hook handler was ignored"),
         );
         return;
     }
     let Some(command) = handler.get("command").and_then(Value::as_str) else {
-        push_diagnostic(config, source, "command hook handler has no command");
+        push_diagnostic(
+            config,
+            source,
+            HookIssue::Entry("command hook handler has no command"),
+        );
         return;
     };
     if command.trim().is_empty() || command.contains('\0') {
-        push_diagnostic(config, source, "invalid command hook handler was ignored");
+        push_diagnostic(
+            config,
+            source,
+            HookIssue::Entry("invalid command hook handler was ignored"),
+        );
         return;
     }
     let timeout = match handler.get("timeout") {
@@ -239,27 +354,39 @@ fn append_handler(
                 Duration::from_secs(seconds)
             }
             _ => {
-                push_diagnostic(config, source, "invalid command hook timeout was ignored");
+                push_diagnostic(
+                    config,
+                    source,
+                    HookIssue::Entry("invalid command hook timeout was ignored"),
+                );
                 return;
             }
         },
     };
-    if !seen.insert((event, matcher.clone(), command.to_owned())) {
-        return;
-    }
     let order = config.handlers.len();
-    config.handlers.push(HookHandler {
-        event,
-        matcher,
-        command: command.to_owned(),
-        source,
-        order,
-        timeout,
-    });
+    match seen.entry((event, matcher.clone(), command.to_owned())) {
+        Entry::Occupied(kept) => {
+            if let Some(kept) = config.handlers.get_mut(*kept.get()) {
+                kept.skipped_duplicates.push(source);
+            }
+        }
+        Entry::Vacant(slot) => {
+            slot.insert(order);
+            config.handlers.push(HookHandler {
+                event,
+                matcher,
+                command: command.to_owned(),
+                source,
+                order,
+                timeout,
+                skipped_duplicates: Vec::new(),
+            });
+        }
+    }
 }
 
-fn push_diagnostic(config: &mut HookConfig, source: &'static str, message: &'static str) {
-    config.diagnostics.push(HookDiagnostic { source, message });
+fn push_diagnostic(config: &mut HookConfig, source: HookSource, issue: HookIssue) {
+    config.diagnostics.push(HookDiagnostic { source, issue });
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

@@ -1,7 +1,35 @@
 mod diagnostics;
+mod host_code_mode;
 mod interrupted;
 mod live_management;
 mod startup_snapshot;
+
+struct PrivateTestRoot {
+    _scratch: tempfile::TempDir,
+    path: PathBuf,
+}
+
+impl PrivateTestRoot {
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+fn private_test_root() -> PrivateTestRoot {
+    let scratch = tempfile::tempdir().unwrap();
+    #[cfg(windows)]
+    let path = {
+        let path = scratch.path().join("profile");
+        hull_store::prepare_data_root(&path).unwrap();
+        path
+    };
+    #[cfg(not(windows))]
+    let path = scratch.path().to_path_buf();
+    PrivateTestRoot {
+        _scratch: scratch,
+        path,
+    }
+}
 
 #[cfg(windows)]
 const FIXTURE_PYTHON: &str = "python.exe";
@@ -49,7 +77,7 @@ async fn replaced_project_root_rejects_mcp_before_server_invocation() {
     let release = Arc::new(tokio::sync::Notify::new());
     let provider = Arc::new(
         ScriptedProvider::new(vec![
-            tool_turn("call", "echo", serde_json::json!({"text":"must not run"})),
+            tool_turn("call", ECHO, serde_json::json!({"text":"must not run"})),
             text_turn("done"),
         ])
         .with_gate(started.clone(), release.clone()),
@@ -92,6 +120,8 @@ async fn replaced_project_root_rejects_mcp_before_server_invocation() {
 const PROVIDER_CALL_ID: &str = "qa-mcp-call-1";
 const ROUTE: &str = "qa-mcp-route";
 const TOOL_TEXT: &str = "fixture round trip";
+/// The fixture server's `echo` tool as Hull offers it: `mcp__<server>__<tool>`.
+const ECHO: &str = "mcp__fixture__echo";
 
 struct NextRequestObservation {
     saw_tool_schema: bool,
@@ -101,11 +131,16 @@ struct NextRequestObservation {
 
 /// Proposes an `echo` call on every other request and answers once it sees the result.
 fn mcp_provider(call_text: &str) -> Arc<ScriptedProvider> {
+    calling_provider(ECHO, call_text)
+}
+
+/// Proposes a call to `tool` on every other request and answers once it sees the result.
+fn calling_provider(tool: &str, call_text: &str) -> Arc<ScriptedProvider> {
     let call = || {
         with_usage(
             tool_turn(
                 PROVIDER_CALL_ID,
-                "echo",
+                tool,
                 serde_json::json!({"text": call_text}),
             ),
             7,
@@ -152,7 +187,7 @@ fn observe_second_request(provider: &ScriptedProvider) -> NextRequestObservation
             })
             .collect::<Vec<_>>();
         NextRequestObservation {
-            saw_tool_schema: offers_in_code_mode(request, "echo"),
+            saw_tool_schema: offers_in_code_mode(request, ECHO),
             saw_correlated_success: calls.iter().any(|call| {
                 call.provider_call_id()
                     .is_some_and(|id| id.as_str() == PROVIDER_CALL_ID)
@@ -490,7 +525,7 @@ async fn runtime_excludes_foreign_schema_and_denies_forced_call_without_server_i
     assert_eq!(provider.request_count(), 2);
     assert!(observe_second_request(&provider).saw_denied_result);
     assert!(
-        provider.requests(|requests| !offers_in_code_mode(&requests[0], "echo")),
+        provider.requests(|requests| !offers_in_code_mode(&requests[0], ECHO)),
         "foreign-project tool schema must not be sent to the provider"
     );
     assert_eq!(
@@ -677,7 +712,7 @@ async fn seat_code_mode_runs_project_mcp_and_file_tools() {
         tool_turn(
             "code",
             "code_mode",
-            serde_json::json!({"code": "const echo = await tools.echo({text: 'via code'}); const note = await tools['project.read_file']({path: 'note.txt'}); return JSON.stringify([echo, note, Object.keys(tools)]);"}),
+            serde_json::json!({"code": "const echo = await tools.mcp__fixture__echo({text: 'via code'}); const note = await tools['project.read_file']({path: 'note.txt'}); return JSON.stringify([echo, note, Object.keys(tools)]);"}),
         ),
         text_turn("done"),
     ]));
@@ -698,7 +733,7 @@ async fn seat_code_mode_runs_project_mcp_and_file_tools() {
         .unwrap();
 
     provider.requests(|requests| {
-        assert!(offers_in_code_mode(&requests[0], "echo"));
+        assert!(offers_in_code_mode(&requests[0], ECHO));
         let result = requests[1]
             .messages
             .iter()
@@ -721,7 +756,7 @@ async fn seat_code_mode_runs_project_mcp_and_file_tools() {
         assert!(text.contains("via code"), "{text}");
         assert!(text.contains("project note"), "{text}");
         // `Object.keys(tools)` lists what code can call, not tools that need a direct call.
-        assert!(text.contains(r#""echo""#), "{text}");
+        assert!(text.contains(&format!(r#""{ECHO}""#)), "{text}");
         assert!(text.contains(r#""project.read_file""#), "{text}");
         for direct in ["code_mode", "project.ask_user", "project.complete_work"] {
             assert!(!text.contains(&format!(r#""{direct}""#)), "{text}");
@@ -729,4 +764,57 @@ async fn seat_code_mode_runs_project_mcp_and_file_tools() {
     });
     assert_eq!(call_log_lines(&calls), 1);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+/// #6742: a server that lists its tools but refuses the call (Google Drive without sign-in) used
+/// to fail the whole run. The model now gets the failure as the call's result and keeps going.
+#[tokio::test]
+async fn a_failed_mcp_call_is_returned_to_the_model_and_the_run_continues() {
+    let root = tempfile::tempdir().unwrap();
+    let http_log = root.path().join("http-calls.jsonl");
+    let (mut http_child, endpoint) =
+        start_http_fixture(&http_log, None, &[("MCP_EXPIRE_ON_CALL", Path::new("1"))]).await;
+    let project = ProjectId::new();
+    let registration = McpServerRegistration::streamable_http(
+        project,
+        "fixture",
+        auth_hash(b"qa credential revision http"),
+        endpoint,
+        hull_mcp::HttpHeaders::default(),
+    );
+    let provider = mcp_provider(TOOL_TEXT);
+    let (route, provider_registration, _) = route_and_provider(provider.clone());
+    let runtime = Runtime::open_with_mcp_servers(
+        root.path(),
+        vec![route],
+        vec![provider_registration],
+        vec![],
+        vec![registration],
+        Some(shell_environment(root.path()).await),
+    )
+    .await
+    .unwrap();
+    let (task, owner) =
+        create_project_and_task_at_root(&runtime, project, root.path().join("project")).await;
+
+    generate_command(&runtime, project, task, owner)
+        .await
+        .unwrap();
+
+    provider.requests(|requests| {
+        assert_eq!(requests.len(), 2, "the run continues after the failed call");
+        let failed = requests[1]
+            .messages
+            .iter()
+            .flat_map(Message::content)
+            .any(|block| {
+                matches!(block, ContentBlock::ToolResult(result)
+                    if matches!(result.outcome(), ToolOutcome::Error { code, message }
+                        if code == "mcp_call_failed" && message.contains("cause:") && message.contains("It may still have acted")))
+            });
+        assert!(failed, "the model sees why the call failed");
+    });
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    http_child.kill().await.unwrap();
+    let _test_result = http_child.wait().await;
 }

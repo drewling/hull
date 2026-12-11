@@ -27,6 +27,24 @@ const UPDATE: &str = "*** Update File: ";
 const DELETE: &str = "*** Delete File: ";
 const END_OF_FILE: &str = "*** End of File";
 
+/// Rewrites each file header's path with `resolve`, leaving the rest of the patch unchanged.
+pub(crate) fn map_patch_targets(patch: &str, resolve: impl Fn(&str) -> String) -> String {
+    patch
+        .split_inclusive('\n')
+        .map(|line| {
+            let header = [ADD, UPDATE, DELETE]
+                .into_iter()
+                .find_map(|header| Some((header, line.strip_prefix(header)?)));
+            let Some((header, rest)) = header else {
+                return line.to_owned();
+            };
+            let path = rest.trim_end_matches(['\r', '\n']);
+            let ending = rest.strip_prefix(path).unwrap_or_default();
+            format!("{header}{}{ending}", resolve(path))
+        })
+        .collect()
+}
+
 pub(crate) fn patch_targets_are_absolute(patch: &str) -> bool {
     parse::parse_patch(patch).is_ok_and(|operations| {
         !operations.is_empty()
@@ -162,8 +180,8 @@ impl Runtime {
         #[cfg(unix)]
         let root = _root;
         #[cfg(windows)]
-        let root = match self.bound_project_root(project).await {
-            Ok(root) => root,
+        let root = match self.patch_roots(project).await {
+            Ok(roots) => roots,
             Err(_) => {
                 return patch_error(
                     "invalid_project_root",
@@ -288,10 +306,36 @@ impl Runtime {
     }
 }
 
+#[cfg(windows)]
+impl Runtime {
+    async fn patch_roots(&self, project: ProjectId) -> Result<PatchRoot, crate::RuntimeError> {
+        let primary = self.bound_project_root(project).await?;
+        let folders = self.project_folders(project).await?;
+        if primary.path() != folders.root() {
+            return Err(crate::RuntimeError::ProjectRootChanged);
+        }
+        let added = folders
+            .folders()
+            .skip(1)
+            .map(|folder| folder.root.clone())
+            .collect::<Vec<_>>();
+        let mut roots = self
+            .blocking_call(move || {
+                added
+                    .into_iter()
+                    .map(|path| BoundProjectRoot::open(path).map(std::sync::Arc::new))
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .await?;
+        roots.insert(0, primary);
+        Ok(roots)
+    }
+}
+
 #[cfg(not(windows))]
 type PatchRoot = PathBuf;
 #[cfg(windows)]
-type PatchRoot = std::sync::Arc<BoundProjectRoot>;
+type PatchRoot = Vec<std::sync::Arc<BoundProjectRoot>>;
 
 #[cfg(not(windows))]
 fn target_identity(
@@ -335,7 +379,16 @@ async fn validate_project_patch(
         let mut seen_targets = std::collections::HashSet::new();
         plan_patch_with_after(
             &patch,
-            |path| read_project_file(&root, path),
+            |path| {
+                #[cfg(windows)]
+                {
+                    read_project_file_in_roots(&root, path)
+                }
+                #[cfg(not(windows))]
+                {
+                    read_project_file(&root, path)
+                }
+            },
             |operation, target, before| {
                 match operation {
                     Operation::Update { path, hunks } => {
@@ -592,6 +645,34 @@ fn read_project_file(
         })?;
     let before = read_project_target(&target)?;
     Ok((target, before))
+}
+
+#[cfg(windows)]
+fn read_project_file_in_roots(
+    roots: &[std::sync::Arc<BoundProjectRoot>],
+    path: &str,
+) -> Result<(PatchEntry, Option<Vec<u8>>), ApplyPatchError> {
+    let requested = Path::new(path);
+    let (root, relative) = if requested.is_absolute() {
+        roots
+            .iter()
+            .filter_map(|root| {
+                requested
+                    .strip_prefix(root.path())
+                    .ok()
+                    .map(|relative| (root, relative))
+            })
+            .max_by_key(|(root, _)| root.path().components().count())
+            .ok_or(ApplyPatchError::InvalidPath)?
+    } else {
+        (
+            roots.first().ok_or(ApplyPatchError::InvalidPath)?,
+            requested,
+        )
+    };
+    let relative = relative.to_str().ok_or(ApplyPatchError::InvalidPath)?;
+    let portable = relative.replace('\\', "/");
+    read_project_file(root, &portable)
 }
 
 #[cfg(windows)]

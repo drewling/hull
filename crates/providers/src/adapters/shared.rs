@@ -5,6 +5,7 @@ use std::{
     time::SystemTime,
 };
 
+use base64::Engine as _;
 use futures_util::{
     StreamExt,
     future::{Either, select},
@@ -117,8 +118,12 @@ fn push_hex_byte(output: &mut String, byte: u8) {
 }
 
 /// The tool's own description, lifted out of its schema for the provider's description field.
-pub(super) fn tool_description(tool: &ToolSchema) -> Option<&str> {
-    tool.schema.get("description").and_then(Value::as_str)
+/// Providers require a string here, and an MCP tool may have no description.
+pub(super) fn tool_description(tool: &ToolSchema) -> &str {
+    tool.schema
+        .get("description")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
 }
 
 /// The input schema without the description that moved to the provider's description field.
@@ -182,11 +187,12 @@ pub(crate) async fn send_cancellable(
     }
 }
 
-/// Checks HTTP status and retry semantics. Provider text is displayed only for keyless requests.
+/// Checks HTTP status and retry semantics. The provider's own error text is shown unless it
+/// echoes the request's secret.
 pub(crate) async fn checked_response(
     response: Response,
     cancellation: &CancellationToken,
-    keyless: bool,
+    secret: Option<&str>,
 ) -> Result<Response, ProviderError> {
     let status = response.status();
     if status.is_success() {
@@ -200,12 +206,25 @@ pub(crate) async fn checked_response(
         .headers()
         .get("retry-after")
         .and_then(|value| value.to_str().ok())
-        .and_then(|value| crate::parse_retry_after(value, SystemTime::now()));
+        .and_then(|value| crate::parse_retry_after(value, SystemTime::now()))
+        .or_else(|| subscription_limit_reset(response.headers(), SystemTime::now()));
     let mut response = response;
     let body = consume_error_body_prefix(&mut response, cancellation).await?;
+    let mut message = provider_message(&body, secret);
     let source = match status {
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => ProviderError::Authentication,
-        StatusCode::TOO_MANY_REQUESTS => ProviderError::RateLimited { retry_after },
+        StatusCode::TOO_MANY_REQUESTS => {
+            // ponytail: say when to retry; Hull never retries a rate limit by itself.
+            let wait = retry_after.map_or_else(
+                || "Wait a moment, then try again.".to_owned(),
+                |wait| format!("Try again in {}.", wait_text(wait)),
+            );
+            message = Some(match message {
+                Some(text) => format!("{text} {wait}"),
+                None => format!("Rate limited. {wait}"),
+            });
+            ProviderError::RateLimited { retry_after }
+        }
         StatusCode::BAD_REQUEST | StatusCode::NOT_FOUND | StatusCode::UNPROCESSABLE_ENTITY => {
             ProviderError::InvalidRequest
         }
@@ -215,17 +234,51 @@ pub(crate) async fn checked_response(
         status if status.is_server_error() => ProviderError::Transient,
         _ => ProviderError::Protocol,
     };
+    if status == StatusCode::PAYMENT_REQUIRED && message.is_none() {
+        message = Some("Payment or credits may be required.".to_owned());
+    }
     Err(ProviderError::HttpResponse {
         status: status.as_u16(),
-        message: if keyless {
-            provider_message(&body)
-        } else if status == StatusCode::PAYMENT_REQUIRED {
-            Some("Payment or credits may be required.".to_owned())
-        } else {
-            None
-        },
+        message,
         source: Box::new(source),
     })
+}
+
+/// When an exhausted Claude subscription window (5-hour or 7-day) resets.
+fn subscription_limit_reset(
+    headers: &reqwest::header::HeaderMap,
+    now: SystemTime,
+) -> Option<std::time::Duration> {
+    ["5h", "7d"]
+        .into_iter()
+        .filter(|window| {
+            headers
+                .get(format!("anthropic-ratelimit-unified-{window}-utilization"))
+                .and_then(|value| value.to_str().ok()?.parse::<f64>().ok())
+                .is_some_and(|used| used >= 1.0)
+        })
+        .filter_map(|window| {
+            let reset = headers
+                .get(format!("anthropic-ratelimit-unified-{window}-reset"))?
+                .to_str()
+                .ok()?
+                .parse::<u64>()
+                .ok()?;
+            (SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(reset))
+                .duration_since(now)
+                .ok()
+        })
+        .max()
+}
+
+fn wait_text(wait: std::time::Duration) -> String {
+    let minutes = wait.as_secs().div_ceil(60);
+    match minutes {
+        0 | 1 if wait.as_secs() < 60 => format!("{} seconds", wait.as_secs().max(1)),
+        1 => "1 minute".to_owned(),
+        2..=119 => format!("{minutes} minutes"),
+        _ => format!("{} hours", minutes.div_ceil(60)),
+    }
 }
 
 pub(super) fn unsafe_character(character: char) -> bool {
@@ -233,8 +286,8 @@ pub(super) fn unsafe_character(character: char) -> bool {
         || matches!(character, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
-/// A keyless provider's error message, cut to 300 characters and scrubbed of obvious secrets.
-pub(crate) fn provider_message(body: &[u8]) -> Option<String> {
+/// Scrub the provider's message before applying the display limit.
+fn provider_message(body: &[u8], secret: Option<&str>) -> Option<String> {
     let value: Value = serde_json::from_slice(body).ok()?;
     let message: String = value
         .pointer("/error/message")?
@@ -296,8 +349,16 @@ pub(crate) fn provider_message(body: &[u8]) -> Option<String> {
             word.to_owned()
         });
     }
-    let text: String = words.join(" ").chars().take(300).collect();
-    (!text.is_empty()).then_some(text)
+    let text = words.join(" ");
+    if text.is_empty()
+        || secret.is_some_and(|secret| {
+            text.contains(secret)
+                || text.contains(&base64::engine::general_purpose::STANDARD.encode(secret))
+        })
+    {
+        return None;
+    }
+    Some(text.chars().take(300).collect())
 }
 
 fn credential_assignment(word: &str) -> Option<(&str, &str)> {
@@ -567,7 +628,32 @@ pub(super) fn wire_name_replay_fixture() -> (
 mod tests {
     use std::error::Error as _;
 
-    use super::{map_transport_error, provider_message};
+    use super::{map_transport_error, provider_message, subscription_limit_reset, wait_text};
+
+    #[test]
+    fn a_used_up_subscription_window_says_when_it_resets() {
+        use std::time::{Duration, SystemTime};
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+        let mut headers = reqwest::header::HeaderMap::new();
+        for (name, value) in [
+            ("anthropic-ratelimit-unified-5h-utilization", "1.0"),
+            ("anthropic-ratelimit-unified-5h-reset", "1003600"),
+            ("anthropic-ratelimit-unified-7d-utilization", "0.4"),
+            ("anthropic-ratelimit-unified-7d-reset", "1500000"),
+        ] {
+            headers.insert(name, value.parse().unwrap());
+        }
+        let wait = subscription_limit_reset(&headers, now).unwrap();
+        assert_eq!(wait, Duration::from_secs(3600));
+        assert_eq!(wait_text(wait), "60 minutes");
+        assert_eq!(wait_text(Duration::from_secs(12)), "12 seconds");
+        assert_eq!(wait_text(Duration::from_secs(5 * 3600)), "5 hours");
+        headers.insert(
+            "anthropic-ratelimit-unified-5h-utilization",
+            "0.9".parse().unwrap(),
+        );
+        assert_eq!(subscription_limit_reset(&headers, now), None);
+    }
 
     #[test]
     fn transport_classification_keeps_a_redacted_reqwest_source() {
@@ -601,7 +687,7 @@ mod tests {
         }})
         .to_string();
 
-        let message = provider_message(body.as_bytes()).expect("message");
+        let message = provider_message(body.as_bytes(), None).expect("message");
 
         assert!(!message.contains("secret-value"));
         assert!(!message.contains("another-secret"));
@@ -619,7 +705,7 @@ mod tests {
     #[test]
     fn provider_message_strips_controls_before_detecting_credentials() {
         let body = serde_json::json!({"error": {"message": "Credit\u{0} low\napi_\u{202e}key=synthetic-secret\u{7} See https://example.test/path?token=private#fragment"}}).to_string();
-        let message = provider_message(body.as_bytes()).unwrap();
+        let message = provider_message(body.as_bytes(), None).unwrap();
         assert!(message.contains("Credit low"));
         assert!(!message.contains("synthetic-secret"));
         assert!(!message.contains("private"));
@@ -633,7 +719,7 @@ mod tests {
         }})
         .to_string();
 
-        let message = provider_message(body.as_bytes()).expect("message");
+        let message = provider_message(body.as_bytes(), None).expect("message");
 
         assert_eq!(
             message,
@@ -641,9 +727,13 @@ mod tests {
         );
         let long = serde_json::json!({"error": {"message": "x".repeat(900)}}).to_string();
         assert_eq!(
-            provider_message(long.as_bytes()).map(|m| m.len()),
+            provider_message(long.as_bytes(), None).map(|m| m.len()),
             Some(300)
         );
-        assert_eq!(provider_message(b"not json"), None);
+        let boundary =
+            serde_json::json!({"error": {"message": format!("{} sample", "x".repeat(297))}})
+                .to_string();
+        assert_eq!(provider_message(boundary.as_bytes(), Some("sample")), None);
+        assert_eq!(provider_message(b"not json", None), None);
     }
 }

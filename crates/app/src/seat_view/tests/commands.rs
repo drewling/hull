@@ -247,7 +247,8 @@ async fn project_command_failure_keeps_draft_then_user_can_send_once(
         .block_on(runtime.seat_view_snapshot(project, 10))
         .unwrap()
         .seats
-        .remove(0);
+        .pop()
+        .unwrap();
     let data = RuntimeProjectData::for_test(
         runtime.clone(),
         executor.handle().clone(),
@@ -354,6 +355,92 @@ async fn project_command_failure_keeps_draft_then_user_can_send_once(
             !view.composer_sending && view.editor.read(cx).value().is_empty()
         })
         .await;
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[cfg(unix)]
+#[gpui::test]
+async fn file_mention_tells_same_named_files_apart_and_escape_keeps_the_draft(
+    cx: &mut gpui::TestAppContext,
+) {
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    for path in [
+        "docs/release.md",
+        ".claude/skills/release/release.md",
+        "scripts/release.sh",
+        "build/release.md",
+        "notes.md",
+    ] {
+        let path = root.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "x").unwrap();
+    }
+    std::fs::write(root.path().join(".gitignore"), "build/\n").unwrap();
+    std::os::unix::fs::symlink(root.path(), root.path().join("parent")).unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![]));
+    let (runtime, data, target, seat, _) =
+        super::catalog::scripted_model_fixture(root.path(), &executor, provider);
+    let (view, window) = super::catalog::mount_catalog_view(cx, data, target, seat);
+    window.update(|window, cx| view.update(cx, |view, cx| view.focus_composer(window, cx)));
+    window.simulate_input("Update from @rele");
+    window
+        .condition(&view, |view, _| view.project_files.is_some())
+        .await;
+    assert!(
+        window.update(|_, cx| view
+            .read(cx)
+            .project_files
+            .as_ref()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .incomplete),
+        "following a directory loop leaves the scan incomplete"
+    );
+    let rows = |window: &mut gpui::VisualTestContext| {
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let mut rows = gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .filter_map(|item| Some((item.bounds().top(), item.label()?.to_owned())))
+                .filter(|(_, label)| label.contains("release."))
+                .collect::<Vec<_>>();
+            rows.sort_by(|left, right| left.0.partial_cmp(&right.0).unwrap());
+            rows.into_iter().map(|(_, label)| label).collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(
+        rows(window),
+        [
+            "docs/release.md, selected",
+            "scripts/release.sh",
+            ".claude/skills/release/release.md",
+        ],
+        "ignored build/release.md stays out and the shallow file leads"
+    );
+
+    window.simulate_keystrokes("escape");
+    assert!(rows(window).is_empty());
+    window.update(|window, cx| {
+        let editor = view.read(cx).editor.read(cx);
+        assert_eq!(editor.value(), "Update from @rele");
+        assert!(editor.focus_handle(cx).is_focused(window));
+    });
+
+    window.simulate_input("a");
+    window.simulate_keystrokes("up enter");
+    window.update(|_, cx| {
+        assert_eq!(
+            view.read(cx).editor.read(cx).value(),
+            "Update from .claude/skills/release/release.md "
+        );
+    });
+    assert!(rows(window).is_empty());
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))
         .unwrap();

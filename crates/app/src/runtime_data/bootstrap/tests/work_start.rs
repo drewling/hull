@@ -6,7 +6,8 @@ fn admitted_work_keeps_its_receipt_when_change_notifications_lag() {
     fixture.executor.block_on(async {
         let mut lagging = hull_runtime::testing::run_starts(&fixture.runtime);
         let seed = fixture.plan("Start the seat");
-        fixture
+        // The project's lead is the first idle seat, so it owns the work, not the candidate.
+        let owner = fixture
             .runtime
             .ensure_native_seat_for_start(hull_runtime::EnsureNativeSeatForStart {
                 project: fixture.project,
@@ -18,6 +19,7 @@ fn admitted_work_keeps_its_receipt_when_change_notifications_lag() {
         for _ in 0..129 {
             let mut plan = fixture.plan("Complete this request");
             plan.create.task = TaskId::new();
+            plan.create.owner = owner;
             plan.run = RunId::new();
             generate_prepared_work(&fixture, plan).await;
         }
@@ -27,6 +29,7 @@ fn admitted_work_keeps_its_receipt_when_change_notifications_lag() {
         ));
         let mut plan = fixture.plan("Complete after lag");
         plan.create.task = TaskId::new();
+        plan.create.owner = owner;
         plan.run = RunId::new();
         generate_prepared_work(&fixture, plan).await;
 
@@ -35,7 +38,7 @@ fn admitted_work_keeps_its_receipt_when_change_notifications_lag() {
         plan.run = RunId::new();
         let expected_task = plan.create.task;
         let expected_run = plan.run;
-        let expected_owner = plan.create.owner;
+        let expected_owner = owner;
         let started = fixture
             .data
             .start_work_with_progress(plan, None)

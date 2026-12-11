@@ -11,11 +11,13 @@ fn loaded_work_prompt_survives_an_empty_history_refresh() {
             text: "Write the requested file".to_owned(),
         }],
     );
+    let started_at = hull_core::Timestamp::now();
     let loaded = SeatTranscriptRun {
         run,
         state: Some(hull_core::RunState::Running),
         task: Some(task),
         user_messages: vec![prompt],
+        started_at,
     };
 
     let refreshed = SeatTranscriptRun {
@@ -23,6 +25,7 @@ fn loaded_work_prompt_survives_an_empty_history_refresh() {
         state: Some(hull_core::RunState::Running),
         task: Some(task),
         user_messages: Vec::new(),
+        started_at,
     };
     assert_eq!(merge_run_descriptor(&loaded, &refreshed), loaded);
 }
@@ -82,7 +85,7 @@ fn saved_instruction_layer_is_hidden_and_the_typed_message_is_shown() {
             },
         ],
     );
-    assert_eq!(message_text(&message), "/aside check the site");
+    let message = message.with_display_text("/aside check the site".to_owned());
     assert_eq!(
         transcript_display_message(&message).map(|(_, text)| text),
         Some("/aside check the site".to_owned())

@@ -43,7 +43,7 @@ fn user_image_is_sent_in_multimodal_content() {
         None,
     );
     let request = ProviderRequest::new(route, vec![message], vec![], None)
-        .with_images(vec![(artifact, bytes)]);
+        .with_images(vec![(artifact, bytes.into())]);
     let body = super::request_body(&request).unwrap();
     assert_eq!(body["messages"][0]["content"][0]["text"], "Look");
     assert_eq!(
@@ -54,7 +54,7 @@ fn user_image_is_sent_in_multimodal_content() {
 
 #[test]
 fn unsupported_file_is_rejected_before_request() {
-    let bytes = b"file bytes".to_vec();
+    let bytes = vec![0xff, 0xfe];
     let artifact = hull_core::ArtifactRef {
         path: hull_core::ProjectRelativePath::new("attachments/file").unwrap(),
         content_hash: ContentHash::sha256(&bytes),
@@ -76,12 +76,41 @@ fn unsupported_file_is_rejected_before_request() {
         None,
     );
     let request = ProviderRequest::new(route, vec![message], vec![], None)
-        .with_images(vec![(artifact, bytes)]);
+        .with_images(vec![(artifact, bytes.into())]);
     let error = super::request_body(&request).unwrap_err();
     assert!(matches!(error, crate::ProviderError::UnsupportedFile));
     assert_eq!(
         error.to_string(),
         "This provider can’t accept this file. Choose another provider or file."
+    );
+
+    let text = b"plain notes".to_vec();
+    let text_artifact = hull_core::ArtifactRef {
+        path: hull_core::ProjectRelativePath::new("attachments/text").unwrap(),
+        content_hash: ContentHash::sha256(&text),
+        media_type: Some("application/octet-stream".into()),
+    };
+    let text_message = Message::new(
+        MessageId::new(),
+        Role::User,
+        vec![ContentBlock::File {
+            artifact: text_artifact.clone(),
+            name: "notes.txt".into(),
+        }],
+    );
+    let text_route = Route::new(
+        RouteId::from("test"),
+        ProviderId::from("compatible"),
+        "https://example.com",
+        "model",
+        None,
+    );
+    let text_request = ProviderRequest::new(text_route, vec![text_message], vec![], None)
+        .with_images(vec![(text_artifact, text.into())]);
+    let body = super::request_body(&text_request).unwrap();
+    assert_eq!(
+        body["messages"][0]["content"],
+        "Attached file notes.txt:\nplain notes"
     );
 
     let bytes = b"%PDF-bytes".to_vec();
@@ -106,7 +135,7 @@ fn unsupported_file_is_rejected_before_request() {
         None,
     );
     let request = ProviderRequest::new(route, vec![message], vec![], None)
-        .with_images(vec![(artifact, bytes)]);
+        .with_images(vec![(artifact, bytes.into())]);
     let body = super::request_body(&request).unwrap();
     assert_eq!(
         body["messages"][0]["content"][0]["file"]["filename"],
@@ -361,6 +390,45 @@ async fn streams_a_tool_call_whose_arguments_arrive_in_fragments() {
         )
     );
     assert!(matches!(events.last(), Some(ProviderEvent::Completed)));
+}
+
+#[tokio::test]
+async fn a_truncated_tool_call_reports_the_stop_reason_without_completing_the_call() {
+    for reason in ["length", "content_filter"] {
+        let body = sse(&[
+            json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"read_file","arguments":"{"}}]}}]}),
+            json!({"choices":[{"delta":{},"finish_reason":reason}]}),
+        ]);
+        let (endpoint, _received, server) = fixture(body);
+        let tool = ToolSchema {
+            name: "read_file".to_owned(),
+            version: 1,
+            schema: json!({"type":"object"}),
+            schema_hash: ContentHash::sha256(b"read_file"),
+        };
+        let events = adapter(&endpoint, false)
+            .stream(
+                request(&endpoint, false, vec![tool]),
+                CancellationToken::new(),
+            )
+            .await
+            .expect("stream opens")
+            .collect::<Vec<_>>()
+            .await;
+        server.join().expect("fixture joins");
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, Ok(ProviderEvent::ToolCallComplete { .. })))
+        );
+        match reason {
+            "length" => assert!(matches!(
+                events.last(),
+                Some(Err(crate::ProviderError::MaxTokens { .. }))
+            )),
+            _ => assert!(matches!(events.last(), Some(Ok(ProviderEvent::Incomplete)))),
+        }
+    }
 }
 
 #[test]

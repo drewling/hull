@@ -225,3 +225,88 @@ async fn changed_hook_config_warnings_are_not_repeated_and_failures_remain_visib
     );
     fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
+
+#[tokio::test]
+async fn settings_lists_loaded_hooks_with_skipped_duplicates_and_invalid_files() {
+    use hull_runtime::{HookEvent, HookIssue, HookSource};
+    let fixture = fixture().await;
+    let project_root = fixture.settings.parent().unwrap().parent().unwrap();
+    std::fs::write(
+        project_root.join("hooks.json"),
+        serde_json::to_vec(&serde_json::json!({"hooks": {
+            "PostToolUse": [{"matcher":"project.read_file", "hooks":[{"type":"command", "command":"exit 1"}]}],
+            "Stop": [{"hooks":[{"type":"command", "command":"true", "timeout": 120}, {"type":"prompt"}]}]
+        }}))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let hooks = fixture
+        .runtime
+        .project_hooks(fixture.project)
+        .await
+        .unwrap();
+
+    let loaded: Vec<_> = hooks
+        .handlers
+        .iter()
+        .map(|hook| {
+            (
+                hook.event,
+                hook.command.as_str(),
+                hook.source,
+                hook.timeout.as_secs(),
+                hook.skipped_duplicates.clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        loaded,
+        [
+            (
+                HookEvent::PostToolUse,
+                "exit 1",
+                HookSource::UserHooks,
+                60,
+                vec![HookSource::ProjectHooks]
+            ),
+            (
+                HookEvent::Stop,
+                "true",
+                HookSource::ProjectHooks,
+                120,
+                vec![]
+            ),
+        ]
+    );
+    let problems: Vec<_> = hooks
+        .diagnostics
+        .iter()
+        .map(|diagnostic| (diagnostic.source, diagnostic.issue))
+        .collect();
+    assert_eq!(
+        problems,
+        [
+            (
+                HookSource::ProjectHooks,
+                HookIssue::Entry("unsupported non-command hook handler was ignored")
+            ),
+            (HookSource::ProjectClaudeSettings, HookIssue::InvalidJson),
+        ]
+    );
+    let present: Vec<_> = hooks
+        .files
+        .iter()
+        .filter(|file| file.exists)
+        .map(|file| file.source)
+        .collect();
+    assert_eq!(
+        present,
+        [
+            HookSource::UserHooks,
+            HookSource::ProjectHooks,
+            HookSource::ProjectClaudeSettings
+        ]
+    );
+    fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}

@@ -235,3 +235,38 @@ fn tool_aliases_show_the_original_host_and_action_name() {
         ("Unknown tool".to_owned(), None)
     );
 }
+
+#[test]
+fn shell_results_show_the_command_output_with_real_line_breaks() {
+    let show = |tool: &str, envelope: serde_json::Value| {
+        let call =
+            hull_core::ToolCall::new(ToolCallId::new(), tool, serde_json::json!({})).unwrap();
+        let result = ToolResult::new(
+            call.id(),
+            ToolOutcome::Success {
+                content: vec![ContentBlock::Text {
+                    text: envelope.to_string(),
+                }],
+            },
+        );
+        shell_result_text(&call, Some(&result))
+    };
+    let envelope = |code, output| serde_json::json!({"task_id": "t", "status": "completed", "exit_code": code, "output": output});
+    assert_eq!(
+        show("shell", envelope(0, "---\nname: demo\n")).as_deref(),
+        Some("---\nname: demo\n")
+    );
+    assert_eq!(
+        show("shell", envelope(2, "boom\n")).as_deref(),
+        Some("Exit code 2\nboom\n")
+    );
+    let cut = serde_json::json!({"task_id": "t", "status": "timed_out", "exit_code": null, "detail": "Timed out after 30s", "output": "partial", "has_more": true});
+    assert_eq!(
+        show("shell", cut.clone()).as_deref(),
+        Some("Status timed_out\nTimed out after 30s\npartial\nMore output not shown.")
+    );
+    assert_eq!(show("other_tool", cut), None);
+    // Long cut output keeps the note after the row's own length limit.
+    let long = serde_json::json!({"task_id": "t", "status": "completed", "exit_code": 0, "output": "1\n".repeat(20_000), "has_more": true});
+    assert!(show("shell", long).is_some_and(|text| text.ends_with("…\nMore output not shown.")));
+}

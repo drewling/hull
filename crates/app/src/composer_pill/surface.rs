@@ -5,7 +5,7 @@ use crate::theme::{
 };
 use gpui::AnyElement;
 use gpui_component::{
-    Disableable, FocusableExt as _, Icon, IconName, Sizable,
+    Disableable, Icon, IconName, Sizable,
     input::{InputToken, Textarea},
     tooltip::Tooltip,
 };
@@ -14,8 +14,7 @@ use gpui_kit::TestSupportExt;
 const COMPOSER_SHADOW_OFFSET: f32 = 2.0;
 const COMPOSER_SHADOW_BLUR: f32 = 8.0;
 const COMPOSER_SHADOW_OPACITY: f32 = 0.06;
-// Below this window width, the sidebar rail and composer insets leave too little
-// room for two first-run cards with their full titles and descriptions.
+// At this width the sidebar rail and composer insets leave room for one first-run card.
 const FIRST_RUN_SINGLE_COLUMN_WIDTH: f32 = 560.0;
 /// Each attached file's chip in a composer draft; chips wrap onto more rows.
 const COMPOSER_ATTACHMENT_CHIP_WIDTH: f32 = 184.0;
@@ -120,17 +119,43 @@ impl Composer {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if self.status.attachments.is_empty() {
+        if self.status.attachments.is_empty() && self.status.context.is_none() {
             return None;
         }
-        let chips = self
+        let context = self.status.context.clone().map(|context| {
+            self.tray_chip(
+                TrayChip {
+                    id: "context".to_owned(),
+                    name: context.clone(),
+                    label: format!("Follow-up context: {context}"),
+                    remove: ("Remove result".to_owned(), "Remove result"),
+                    event: ComposerEvent::RemoveContext,
+                },
+                &self.focus.remove_context,
+                window,
+                cx,
+            )
+        });
+        let files = self
             .status
             .attachments
             .iter()
             .zip(&self.focus.remove_attachments)
             .enumerate()
             .map(|(index, (attachment, focus))| {
-                self.attachment_chip(index, attachment.clone(), focus, window, cx)
+                let name = attachment.display_name.clone();
+                self.tray_chip(
+                    TrayChip {
+                        id: index.to_string(),
+                        label: format!("Attached file: {name}"),
+                        remove: (format!("Remove {name}"), "Remove file"),
+                        name,
+                        event: ComposerEvent::RemoveAttachment(attachment.clone()),
+                    },
+                    focus,
+                    window,
+                    cx,
+                )
             })
             .collect::<Vec<_>>();
         Some(
@@ -138,23 +163,30 @@ impl Composer {
                 .flex()
                 .flex_wrap()
                 .gap(px(spacing::XS))
-                .children(chips)
+                .children(context)
+                .children(files)
                 .into_any_element(),
         )
     }
 
-    fn attachment_chip(
+    fn tray_chip(
         &self,
-        index: usize,
-        attachment: std::sync::Arc<crate::runtime_data::PendingAttachment>,
+        chip: TrayChip,
         focus: &FocusHandle,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = cx.hull_theme();
-        let name = attachment.display_name.clone();
-        let id = format!("{}.attachment-remove-{index}", self.config.id_prefix);
-        let click_handler = Self::emit(cx, ComposerEvent::RemoveAttachment(attachment));
+        let TrayChip {
+            id: suffix,
+            name,
+            label: chip_label,
+            remove: (remove_label, remove_tooltip),
+            event,
+        } = chip;
+        let id = format!("{}.attachment-remove-{suffix}", self.config.id_prefix);
+        let listener = Self::emit(cx, event);
+        let click_handler = listener.clone();
         let disabled = self.status.attachment_busy || self.status.sending;
         let button = crate::components::action_button(
             id.clone(),
@@ -162,17 +194,14 @@ impl Composer {
             crate::components::ActionSize::Default,
         )
         .accessibility_id(id.clone())
-        .accessibility_label(format!("Remove {name}"))
-        .tooltip("Remove file")
+        .accessibility_label(remove_label)
+        .tooltip(remove_tooltip)
         .icon(IconName::Close)
         .disabled(disabled)
-        .track_focus(focus)
         .tab_stop(!disabled)
-        .focus_ring(false)
-        .when(!disabled, |button| {
-            button.on_click(move |event, window, cx| click_handler(event, window, cx))
-        });
-        let remove_control = crate::theme::round_focus_frame(
+        .on_click(move |event, window, cx| click_handler(event, window, cx))
+        .into_any_element();
+        let remove_control = crate::theme::round_focus_ring(
             button,
             focus,
             window,
@@ -187,7 +216,10 @@ impl Composer {
             .into_any_element();
         let tooltip_name = name.clone();
         let label = div()
-            .id(format!("{}.attachment-name-{index}", self.config.id_prefix))
+            .id(format!(
+                "{}.attachment-name-{suffix}",
+                self.config.id_prefix
+            ))
             .min_w_0()
             .max_w(px(COMPOSER_ATTACHMENT_NAME_WIDTH))
             .flex_1()
@@ -196,10 +228,13 @@ impl Composer {
             .font_weight(gpui::FontWeight::MEDIUM)
             .text_color(theme.text)
             .tooltip(move |window, cx| Tooltip::new(tooltip_name.clone()).build(window, cx))
-            .child(name.clone())
+            .child(name)
             .test_support();
         let chip = crate::components::outlined_surface(
-            div().id(format!("{}.attachment-chip-{index}", self.config.id_prefix)),
+            div().id(format!(
+                "{}.attachment-chip-{suffix}",
+                self.config.id_prefix
+            )),
             theme,
         )
         .relative()
@@ -212,7 +247,7 @@ impl Composer {
         .pr(px(spacing::XXS))
         .rounded(px(CONTROL_RADIUS))
         .bg(theme.surface)
-        .aria_label(format!("Attached file: {name}"))
+        .aria_label(chip_label)
         .child(
             Icon::new(IconName::FileText)
                 .with_size(px(INLINE_ICON_SIZE))
@@ -242,7 +277,6 @@ impl Composer {
         };
         div()
             .id(format!("{}.surface", self.config.id_prefix))
-            .debug_selector(|| "composer-surface".into())
             .relative()
             .w_full()
             .max_w(px(self.config.max_width))
@@ -344,4 +378,15 @@ impl Composer {
             .child(pill)
             .when_some(open_folder, gpui::ParentElement::child)
     }
+}
+
+/// One removable chip in the composer tray: a file, or the context the next message carries.
+struct TrayChip {
+    id: String,
+    name: String,
+    /// The chip's accessible label.
+    label: String,
+    /// The remove button's accessible label and tooltip.
+    remove: (String, &'static str),
+    event: ComposerEvent,
 }

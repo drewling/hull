@@ -303,6 +303,20 @@ pub(super) fn tool_group(
     rows: Vec<(String, &'static str)>,
     cx: &gpui::App,
 ) -> gpui::Div {
+    settings_group(
+        title,
+        rows.into_iter()
+            .map(|(title, summary)| settings_row(title, summary, cx)),
+        cx,
+    )
+}
+
+/// A small muted heading over a list of settings rows.
+pub(super) fn settings_group(
+    title: impl IntoElement,
+    rows: impl IntoIterator<Item = gpui::Div>,
+    cx: &gpui::App,
+) -> gpui::Div {
     let theme = cx.hull_theme();
     div()
         .w_full()
@@ -317,14 +331,15 @@ pub(super) fn tool_group(
                 .text_color(theme.text_muted)
                 .child(title),
         )
-        .children(
-            rows.into_iter()
-                .map(|(title, summary)| settings_row(title, summary, cx)),
-        )
+        .children(rows)
 }
 
 /// One settings list row: a title over a muted line, with optional trailing controls.
-fn settings_row(title: impl IntoElement, meta: impl IntoElement, cx: &gpui::App) -> gpui::Div {
+pub(super) fn settings_row(
+    title: impl IntoElement,
+    meta: impl IntoElement,
+    cx: &gpui::App,
+) -> gpui::Div {
     let theme = cx.hull_theme();
     div()
         .w_full()
