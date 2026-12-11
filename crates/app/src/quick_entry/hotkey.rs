@@ -18,8 +18,8 @@ pub(crate) struct HotkeyStatus {
 impl gpui::Global for HotkeyStatus {}
 
 /// Registers the saved shortcut when it is on and has a key, and releases it otherwise. Call after
-/// the keymap or the setting changes.
-pub(crate) fn sync(cx: &mut App) {
+/// the keymap or the setting changes. Says whether macOS now holds the shortcut.
+pub(crate) fn sync(cx: &mut App) -> bool {
     let enabled = cx
         .try_global::<VoicePreferences>()
         .is_none_or(|preferences| preferences.quick_entry_shortcut);
@@ -28,14 +28,16 @@ pub(crate) fn sync(cx: &mut App) {
         .and_then(|keymap| keymap.chord(ActionId::QuickEntry))
         .filter(|_| enabled)
         .map(str::to_owned);
-    let error = match chord {
-        Some(chord) => register(&chord).err(),
+    let error = match &chord {
+        Some(chord) => register(chord).err(),
         None => {
             service::clear_hotkey();
             None
         }
     };
+    let held = chord.is_some() && error.is_none();
     cx.set_global(HotkeyStatus { error });
+    held
 }
 
 /// Releases the shortcut while the user records a new one, so the recorder sees the keys.
@@ -44,7 +46,8 @@ pub(crate) fn suspend(cx: &mut App) {
     cx.set_global(HotkeyStatus::default());
 }
 
-fn register(chord: &str) -> Result<(), String> {
+/// Registers `chord` in place of the current shortcut, or says why macOS will not.
+pub(crate) fn register(chord: &str) -> Result<(), String> {
     let shown = keymap::format_chord(chord).unwrap_or_else(|| chord.to_owned());
     let (key_code, modifiers) = carbon_hotkey(chord).ok_or_else(|| {
         format!("{shown} can’t be used as a global shortcut. Record a different one.")
@@ -77,80 +80,7 @@ fn carbon_hotkey(chord: &str) -> Option<(u32, u32)> {
     .into_iter()
     .filter_map(|(on, flag)| on.then_some(flag))
     .sum();
-    Some((key_code(&stroke.key)?, modifiers))
-}
-
-/// US keyboard virtual key codes (`Carbon/HIToolbox/Events.h`), which follow the physical key.
-fn key_code(key: &str) -> Option<u32> {
-    Some(match key {
-        "a" => 0,
-        "s" => 1,
-        "d" => 2,
-        "f" => 3,
-        "h" => 4,
-        "g" => 5,
-        "z" => 6,
-        "x" => 7,
-        "c" => 8,
-        "v" => 9,
-        "b" => 11,
-        "q" => 12,
-        "w" => 13,
-        "e" => 14,
-        "r" => 15,
-        "y" => 16,
-        "t" => 17,
-        "1" => 18,
-        "2" => 19,
-        "3" => 20,
-        "4" => 21,
-        "6" => 22,
-        "5" => 23,
-        "=" => 24,
-        "9" => 25,
-        "7" => 26,
-        "-" => 27,
-        "8" => 28,
-        "0" => 29,
-        "]" => 30,
-        "o" => 31,
-        "u" => 32,
-        "[" => 33,
-        "i" => 34,
-        "p" => 35,
-        "enter" => 36,
-        "l" => 37,
-        "j" => 38,
-        "'" => 39,
-        "k" => 40,
-        ";" => 41,
-        "\\" => 42,
-        "," => 43,
-        "/" => 44,
-        "n" => 45,
-        "m" => 46,
-        "." => 47,
-        "tab" => 48,
-        "space" => 49,
-        "`" => 50,
-        "f1" => 122,
-        "f2" => 120,
-        "f3" => 99,
-        "f4" => 118,
-        "f5" => 96,
-        "f6" => 97,
-        "f7" => 98,
-        "f8" => 100,
-        "f9" => 101,
-        "f10" => 109,
-        "f11" => 103,
-        "f12" => 111,
-        "left" => 123,
-        "right" => 124,
-        "down" => 125,
-        "up" => 126,
-        _ => return None,
-    })
+    Some((service::key_code(&stroke.key, held.platform)?, modifiers))
 }
 
 #[cfg(test)]
@@ -158,12 +88,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_default_hyper_chord_maps_to_h_with_all_four_modifiers() {
+    fn the_default_hyper_chord_registers_with_all_four_modifiers() {
         let default = keymap::chord(ActionId::QuickEntry).unwrap();
-        assert_eq!(
-            carbon_hotkey(default),
-            Some((4, COMMAND | SHIFT | OPTION | CONTROL))
-        );
+        let (_, modifiers) = carbon_hotkey(default).unwrap();
+        assert_eq!(modifiers, COMMAND | SHIFT | OPTION | CONTROL);
     }
 
     #[test]

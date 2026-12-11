@@ -226,21 +226,8 @@ impl SettingsView {
         ) {
             return;
         }
-        let mut parts = Vec::new();
-        if modifiers.platform {
-            parts.push("secondary".to_owned());
-        }
-        if modifiers.control {
-            parts.push("ctrl".to_owned());
-        }
-        if modifiers.alt {
-            parts.push("alt".to_owned());
-        }
-        if modifiers.shift {
-            parts.push("shift".to_owned());
-        }
-        parts.push(key.to_ascii_lowercase());
-        self.set_shortcut(recording, Some(parts.join("-")), window, cx);
+        let chord = event.keystroke.unparse(gpui::OperatingSystem::Mac);
+        self.set_shortcut(recording, Some(chord), window, cx);
     }
 
     /// Save a new chord (or clear it). A chord another action already uses is
@@ -265,6 +252,21 @@ impl SettingsView {
             None => cx.global::<KeymapState>().validate(id, chord.as_deref()),
         };
         self.stop_recording(cx);
+        // macOS has the last say on the system-wide shortcut. If it refuses the new one, the old one
+        // stays saved and registered, and the row says so.
+        let validation = validation.and_then(|()| match (id, chord.as_deref()) {
+            (ActionId::QuickEntry, Some(chord)) => crate::quick_entry::register_hotkey(chord)
+                .map_err(|error| {
+                    let held = crate::quick_entry::sync_hotkey(cx);
+                    match keymap::display_state_chord(id, cx.global::<KeymapState>()) {
+                        Some(current) if held => {
+                            format!("{error} {current} still opens Quick Entry.")
+                        }
+                        _ => error,
+                    }
+                }),
+            _ => Ok(()),
+        });
         if let Err(error) = validation {
             self.notice = Some((Some(id), error));
             cx.notify();
@@ -303,9 +305,10 @@ impl SettingsView {
                 cx.global_mut::<KeymapState>().restore_defaults()
             }
         };
+        // Registered either way, so macOS never holds a chord the keymap did not save.
+        crate::quick_entry::sync_hotkey(cx);
         if result.is_ok() {
             crate::menus::install(cx);
-            crate::quick_entry::sync_hotkey(cx);
         } else {
             let failure = Rc::new(ShortcutSaveFailure {
                 intent,

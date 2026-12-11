@@ -59,7 +59,9 @@ struct QuickEntryState {
 
 impl gpui::Global for QuickEntryState {}
 
-pub(crate) use hotkey::{HotkeyStatus, suspend as suspend_hotkey, sync as sync_hotkey};
+pub(crate) use hotkey::{
+    HotkeyStatus, register as register_hotkey, suspend as suspend_hotkey, sync as sync_hotkey,
+};
 
 pub(crate) fn install(cx: &mut App) {
     cx.set_global(QuickEntryState::default());
