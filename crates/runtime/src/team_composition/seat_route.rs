@@ -141,8 +141,8 @@ impl Runtime {
             .collect())
     }
 
-    /// The route a new seat starts on. Omitted `model` and `effort` default to the creating
-    /// seat's own, so a new seat never silently lands on the host default route.
+    /// The route a new seat starts on. An omitted model follows the creating seat; an omitted
+    /// effort follows the saved new-seat preference.
     pub(super) async fn new_seat_route(
         &self,
         creator: (Option<ProjectId>, SeatId),

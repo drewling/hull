@@ -1,3 +1,4 @@
+use crate::adapters::Secret;
 use crate::adapters::shared::WireToolNames;
 use crate::{FailureKind, ProviderError, ProviderEvent, ProviderRateLimitWindow};
 use hull_core::{ProviderCallId, TokenUsage};
@@ -75,7 +76,7 @@ pub(super) struct OpenAiStreamState {
     events: crate::adapters::shared::SseResponseStream,
     http_status: u16,
     /// The request credential, so an error event that echoes it is dropped.
-    secret: String,
+    secret: Secret,
     cancellation: CancellationToken,
     pending: VecDeque<Result<ProviderEvent, ProviderError>>,
     tools: BTreeMap<u32, ActiveTool>,
@@ -94,7 +95,7 @@ impl OpenAiStreamState {
         cancellation: CancellationToken,
         tool_names: WireToolNames,
         rate_limits: Vec<ProviderRateLimitWindow>,
-        secret: String,
+        secret: Secret,
     ) -> Self {
         let http_status = response.status().as_u16();
         let pending = rate_limits
@@ -271,7 +272,7 @@ impl OpenAiStreamState {
                     return Err(crate::adapters::shared::stream_error(
                         map_api_error(&event),
                         api_error_message(&event),
-                        Some(&self.secret),
+                        Some(self.secret.expose()),
                     ));
                 }
                 Some(_) => {}

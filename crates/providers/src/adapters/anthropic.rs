@@ -1,5 +1,5 @@
 use super::{
-    AnthropicOAuthSessionManager, AuthError, CredentialSource,
+    AnthropicOAuthSessionManager, AuthError, CredentialSource, Secret,
     anthropic_oauth::{API_BASE_URL, HULL_USER_AGENT},
     shared::{
         WireToolNames, tool_description, tool_parameters, tool_result_images, tool_result_text,
@@ -163,7 +163,7 @@ impl AnthropicAdapter {
         credential_ref: &CredentialRef,
         mut body: Value,
         cancellation: &CancellationToken,
-    ) -> Result<(Response, bool, String), ProviderError> {
+    ) -> Result<(Response, bool, Secret), ProviderError> {
         let client = self.client.as_ref().map_err(ProviderError::clone)?;
         let (secret, oauth) = match &self.credentials {
             AnthropicCredentials::ApiKey(source) => (
@@ -199,7 +199,7 @@ impl AnthropicAdapter {
         let response = super::shared::send_cancellable(request.json(&body), cancellation).await?;
         let response =
             super::shared::checked_response(response, cancellation, Some(secret.expose())).await?;
-        Ok((response, oauth, secret.expose().to_owned()))
+        Ok((response, oauth, secret))
     }
 
     fn endpoint_url(base_url: &str, path: &str, oauth: bool) -> String {

@@ -541,7 +541,7 @@ impl ProviderProfiles {
                     .text_size(px(crate::theme::META_SIZE))
                     .text_color(theme.text_muted)
                     .child(
-                        "Used when Hull picks a model and effort for a new seat. Your own choice always wins.",
+                        "Used when Hull picks an effort for a new seat. Your own choice always wins.",
                     ),
             )
     }
