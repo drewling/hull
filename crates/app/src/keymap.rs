@@ -8,6 +8,8 @@ use std::{
 };
 
 const MAX_KEYMAP_CHORD_CHARS: usize = 64;
+/// The global Quick Entry shortcut works outside Hull, so any key it takes is lost in Hull too.
+const ANY_APP_CONTEXT: &str = "Works in any app while Hull is running";
 
 gpui::actions!(
     hull_keymap,
@@ -25,6 +27,7 @@ pub(crate) enum ActionId {
     ToggleSidebar,
     OpenSettings,
     OpenProjectFolder,
+    QuickEntry,
     SwitchProject,
     NewWork,
     StopTeam,
@@ -49,6 +52,7 @@ impl ActionId {
             Self::ToggleSidebar => "toggle_sidebar",
             Self::OpenSettings => "open_settings",
             Self::OpenProjectFolder => "open_project_folder",
+            Self::QuickEntry => "quick_entry",
             Self::SwitchProject => "switch_project",
             Self::NewWork => "new_work",
             Self::StopTeam => "stop_team",
@@ -108,6 +112,13 @@ pub(crate) const ACTION_BINDINGS: &[ActionBinding] = &[
         section: "General",
         chord: "secondary-o",
         context: "Anywhere",
+    },
+    ActionBinding {
+        id: ActionId::QuickEntry,
+        label: "Quick Entry from any app",
+        section: "Anywhere on your Mac",
+        chord: "secondary-ctrl-alt-shift-h",
+        context: ANY_APP_CONTEXT,
     },
     ActionBinding {
         id: ActionId::NewWork,
@@ -459,7 +470,7 @@ fn context_has_composer(context: &str) -> bool {
 }
 
 fn context_is_global(context: &str) -> bool {
-    context == "Anywhere" || context.starts_with("Anywhere except ")
+    context == "Anywhere" || context == ANY_APP_CONTEXT || context.starts_with("Anywhere except ")
 }
 
 fn context_contains(parent: &str, child: &str) -> bool {
@@ -548,6 +559,29 @@ pub(crate) fn parse_chord(chord: &str) -> Result<Keystroke, gpui::InvalidKeystro
 
 pub(crate) fn format_chord(chord: &str) -> Option<String> {
     parse_chord(chord).ok().map(|stroke| Kbd::format(&stroke))
+}
+
+/// A chord spelled out for screen readers, which would otherwise read the modifier symbols
+/// (including Hyper's ✦) unreliably: "Control Option Shift Command H".
+pub(crate) fn spoken_chord(stroke: &Keystroke) -> String {
+    let held = stroke.modifiers;
+    let mut words = Vec::new();
+    for (on, name) in [
+        (held.control, "Control"),
+        (held.alt, "Option"),
+        (held.shift, "Shift"),
+        (held.platform, "Command"),
+    ] {
+        if on {
+            words.push(name.to_owned());
+        }
+    }
+    let key = Kbd::format(&Keystroke {
+        modifiers: gpui::Modifiers::default(),
+        ..stroke.clone()
+    });
+    words.push(key);
+    words.join(" ")
 }
 
 #[cfg(test)]

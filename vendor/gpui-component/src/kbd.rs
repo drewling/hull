@@ -139,10 +139,22 @@ impl Kbd {
 
         let mut parts = vec![];
 
+        // Shift, Control, Option and Command together are the Hyper key, shown as one symbol.
+        #[cfg(target_os = "macos")]
+        let hyper = key.modifiers.control
+            && key.modifiers.alt
+            && key.modifiers.shift
+            && key.modifiers.platform;
+        #[cfg(not(target_os = "macos"))]
+        let hyper = false;
+        if hyper {
+            parts.push("✦");
+        }
+
         // The key map order in macOS is: ⌃⌥⇧⌘
         // And in Windows is: Ctrl+Alt+Shift+Win
 
-        if key.modifiers.control {
+        if key.modifiers.control && !hyper {
             #[cfg(target_os = "macos")]
             parts.push("⌃");
 
@@ -150,7 +162,7 @@ impl Kbd {
             parts.push("Ctrl");
         }
 
-        if key.modifiers.alt {
+        if key.modifiers.alt && !hyper {
             #[cfg(target_os = "macos")]
             parts.push("⌥");
 
@@ -158,7 +170,7 @@ impl Kbd {
             parts.push("Alt");
         }
 
-        if key.modifiers.shift {
+        if key.modifiers.shift && !hyper {
             #[cfg(target_os = "macos")]
             parts.push("⇧");
 
@@ -166,7 +178,7 @@ impl Kbd {
             parts.push("Shift");
         }
 
-        if key.modifiers.platform {
+        if key.modifiers.platform && !hyper {
             #[cfg(target_os = "macos")]
             parts.push("⌘");
 
@@ -335,7 +347,7 @@ mod tests {
             );
             assert_eq!(
                 Kbd::format(&Keystroke::parse("cmd-ctrl-shift-alt-a").unwrap()),
-                "⌃⌥⇧⌘A"
+                "✦A"
             );
         } else {
             assert_eq!(Kbd::format(&Keystroke::parse("a").unwrap()), "A");
