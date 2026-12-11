@@ -12,8 +12,17 @@ pub struct AppLaunch {
     pub install_managed: bool,
     #[cfg(windows)]
     pub quick_entry: Option<hull_cli::QuickEntryRequest>,
+    #[cfg(windows)]
+    pub sendto_action: Option<SendToAction>,
     pub shell_path: Option<PathBuf>,
     pub inherited_shell_environment: Vec<(OsString, OsString)>,
+}
+
+#[cfg(windows)]
+#[derive(Clone, Copy)]
+pub enum SendToAction {
+    Register,
+    Unregister,
 }
 
 impl AppLaunch {
@@ -28,6 +37,8 @@ impl AppLaunch {
         let mut quick_entry_text = None::<String>;
         #[cfg(windows)]
         let mut source_app = None::<String>;
+        #[cfg(windows)]
+        let mut sendto_action = None;
 
         while let Some(argument) = args.next() {
             let argument = argument
@@ -47,6 +58,18 @@ impl AppLaunch {
                         return Err("--quick-entry may be specified only once".to_owned());
                     }
                     quick_entry = Some(hull_cli::QuickEntryRequest::default());
+                }
+                #[cfg(windows)]
+                "--register-sendto" => {
+                    if sendto_action.replace(SendToAction::Register).is_some() {
+                        return Err("only one Send to action may be specified".to_owned());
+                    }
+                }
+                #[cfg(windows)]
+                "--unregister-sendto" => {
+                    if sendto_action.replace(SendToAction::Unregister).is_some() {
+                        return Err("only one Send to action may be specified".to_owned());
+                    }
                 }
                 #[cfg(windows)]
                 "--text" => {
@@ -94,6 +117,9 @@ impl AppLaunch {
             if install_managed && quick_entry.is_some() {
                 return Err("--install-managed and --quick-entry cannot be combined".to_owned());
             }
+            if sendto_action.is_some() && (install_managed || quick_entry.is_some()) {
+                return Err("Send to registration must run on its own".to_owned());
+            }
             if (quick_entry_text.is_some() || source_app.is_some()) && quick_entry.is_none() {
                 return Err("--text and --source-app require --quick-entry".to_owned());
             }
@@ -108,6 +134,8 @@ impl AppLaunch {
             install_managed,
             #[cfg(windows)]
             quick_entry,
+            #[cfg(windows)]
+            sendto_action,
             shell_path: None,
             inherited_shell_environment: Vec::new(),
         })
@@ -199,7 +227,7 @@ fn resolve_path(path: &Path) -> Result<PathBuf, String> {
 
 pub fn usage() -> &'static str {
     if cfg!(windows) {
-        "Usage: hull-app [--data-dir PATH] [--install-managed] [--quick-entry [--text TEXT] [--source-app APP] [FILE...]]"
+        "Usage: hull-app [--data-dir PATH] [--install-managed | --register-sendto | --unregister-sendto | --quick-entry [--text TEXT] [--source-app APP] [FILE...]]"
     } else {
         "Usage: hull [--data-dir PATH]"
     }
@@ -252,5 +280,6 @@ mod tests {
         );
         assert!(parse(&["--text", "selection"]).is_err());
         assert!(parse(&["--install-managed", "--quick-entry"]).is_err());
+        assert!(parse(&["--register-sendto", "--quick-entry"]).is_err());
     }
 }

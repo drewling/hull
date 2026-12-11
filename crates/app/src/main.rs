@@ -66,6 +66,8 @@ mod voice_controls;
 mod voice_preferences;
 #[cfg(windows)]
 mod window_placement;
+#[cfg(windows)]
+mod windows_sendto;
 
 use about::AboutWindow;
 use gpui::{
@@ -168,12 +170,34 @@ fn main() {
                 std::process::exit(2);
             }
         };
+        if let Err(error) = windows_sendto::register(&installed, None) {
+            eprintln!(
+                "Hull installed, but the Explorer Send to action was not registered: {error}"
+            );
+        }
         let mut command = std::process::Command::new(installed);
         if let Some(data_dir) = &launch.data_dir {
             command.arg("--data-dir").arg(data_dir);
         }
         if let Err(error) = command.spawn() {
             eprintln!("Hull could not start after installation: {error}");
+            std::process::exit(2);
+        }
+        return;
+    }
+    #[cfg(windows)]
+    if let Some(action) = launch.sendto_action {
+        let executable = std::env::current_exe().expect("Hull executable path");
+        let result = match action {
+            launch::SendToAction::Register => {
+                windows_sendto::register(&executable, launch.data_dir.as_deref())
+            }
+            launch::SendToAction::Unregister => {
+                windows_sendto::unregister(&executable, launch.data_dir.as_deref())
+            }
+        };
+        if let Err(error) = result {
+            eprintln!("Hull Explorer Send to action: {error}");
             std::process::exit(2);
         }
         return;
