@@ -53,6 +53,9 @@ pub struct RuntimeHost {
     stop: Mutex<Option<oneshot::Sender<()>>>,
     driver: Option<thread::JoinHandle<()>>,
     shutdown_complete: Mutex<Option<oneshot::Receiver<()>>>,
+    #[cfg(windows)]
+    quick_entry_requests:
+        Mutex<Option<tokio::sync::mpsc::UnboundedReceiver<hull_cli::QuickEntryIntent>>>,
 }
 
 struct InitializedRuntime {
@@ -88,6 +91,8 @@ impl RuntimeHost {
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
         let (stop_tx, stop_rx) = oneshot::channel();
         let (shutdown_complete_tx, shutdown_complete_rx) = oneshot::channel();
+        #[cfg(windows)]
+        let (quick_entry_sender, quick_entry_requests) = tokio::sync::mpsc::unbounded_channel();
         let driver = thread::Builder::new()
             .name("hull-runtime".to_owned())
             .spawn(move || {
@@ -148,7 +153,13 @@ impl RuntimeHost {
                         cli_stop.clone(),
                     );
                     async move {
-                        if let Err(error) = hull_cli::serve_cli(runtime, contexts, root, stop).await {
+                        #[cfg(windows)]
+                        let result = hull_cli::serve_cli_with_quick_entry(
+                            runtime, contexts, root, stop, quick_entry_sender,
+                        ).await;
+                        #[cfg(not(windows))]
+                        let result = hull_cli::serve_cli(runtime, contexts, root, stop).await;
+                        if let Err(error) = result {
                             tracing::error!(%error, "CLI socket stopped; the hull command runs standalone");
                         }
                     }
@@ -185,7 +196,19 @@ impl RuntimeHost {
             stop: Mutex::new(Some(stop_tx)),
             driver: Some(driver),
             shutdown_complete: Mutex::new(Some(shutdown_complete_rx)),
+            #[cfg(windows)]
+            quick_entry_requests: Mutex::new(Some(quick_entry_requests)),
         })
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn take_quick_entry_requests(
+        &self,
+    ) -> Option<tokio::sync::mpsc::UnboundedReceiver<hull_cli::QuickEntryIntent>> {
+        self.quick_entry_requests
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
     }
 
     pub(crate) fn data_reset(&self) -> Option<&str> {

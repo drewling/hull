@@ -231,7 +231,14 @@ fn the_global_quick_entry_shortcut_conflicts_with_a_saved_in_app_chord_on_actual
     assert_eq!(
         state.set(
             ActionId::OpenSettings,
-            Some("shift-ctrl-alt-cmd-h".to_owned())
+            Some(
+                if cfg!(windows) {
+                    "ctrl-alt-shift-h"
+                } else {
+                    "shift-ctrl-alt-cmd-h"
+                }
+                .to_owned()
+            )
         ),
         Err("Quick Entry from any app".to_owned())
     );

@@ -1,7 +1,7 @@
 //! Current-user-only Windows named-pipe transport for the in-app CLI.
 
 use super::super::{CliError, Runtime};
-use super::{MAX_REQUEST_BYTES, Request, Response, respond};
+use super::{MAX_REQUEST_BYTES, QuickEntryIntent, QuickEntryRequest, Request, Response, respond};
 use hull_runtime::ProjectRuntimeContexts;
 use serde_json::json;
 use std::{
@@ -20,6 +20,7 @@ use std::{
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::windows::named_pipe::{NamedPipeClient, NamedPipeServer, ServerOptions},
+    sync::mpsc::UnboundedSender,
 };
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 use windows_sys::Win32::{
@@ -410,6 +411,22 @@ pub(super) async fn execute_in_app(
     args: &[String],
     prompt: Option<String>,
 ) -> Result<Option<serde_json::Value>, CliError> {
+    request_in_app(data_dir, args, prompt, None).await
+}
+
+pub(super) async fn execute_quick_entry_in_app(
+    data_dir: &std::path::Path,
+    quick_entry: QuickEntryRequest,
+) -> Result<Option<serde_json::Value>, CliError> {
+    request_in_app(data_dir, &[], None, Some(quick_entry)).await
+}
+
+async fn request_in_app(
+    data_dir: &std::path::Path,
+    args: &[String],
+    prompt: Option<String>,
+    quick_entry: Option<QuickEntryRequest>,
+) -> Result<Option<serde_json::Value>, CliError> {
     let Ok(name) = endpoint_name(data_dir) else {
         return Ok(None);
     };
@@ -423,6 +440,7 @@ pub(super) async fn execute_in_app(
         args: args.to_vec(),
         cwd,
         prompt,
+        quick_entry,
     })
     .map_err(|error| super::super::json_error(&error))?;
     if request.len() + 1 > MAX_REQUEST_BYTES as usize {
@@ -465,6 +483,7 @@ pub(super) async fn serve_cli(
     contexts: Arc<ProjectRuntimeContexts>,
     data_dir: PathBuf,
     cancellation: CancellationToken,
+    quick_entry: Option<UnboundedSender<QuickEntryIntent>>,
 ) -> std::io::Result<()> {
     let name = endpoint_name(&data_dir)?;
     let mut listener = create_server(&name, true)?;
@@ -490,15 +509,23 @@ pub(super) async fn serve_cli(
             }
         };
         let connected = std::mem::replace(&mut listener, next_listener);
-        let (runtime, contexts, data_dir, cancellation) = (
+        let (runtime, contexts, data_dir, cancellation, quick_entry) = (
             runtime.clone(),
             contexts.clone(),
             data_dir.clone(),
             cancellation.clone(),
+            quick_entry.clone(),
         );
         connections.spawn(async move {
-            if let Err(error) =
-                handle_client(connected, &runtime, &contexts, &data_dir, cancellation).await
+            if let Err(error) = handle_client(
+                connected,
+                &runtime,
+                &contexts,
+                &data_dir,
+                cancellation,
+                quick_entry.as_ref(),
+            )
+            .await
             {
                 tracing::warn!(%error, "CLI pipe connection failed");
             }
@@ -520,6 +547,7 @@ async fn handle_client(
     contexts: &ProjectRuntimeContexts,
     data_dir: &std::path::Path,
     cancellation: CancellationToken,
+    quick_entry: Option<&UnboundedSender<QuickEntryIntent>>,
 ) -> std::io::Result<()> {
     verify_client(&server)?;
     let (read, mut write) = tokio::io::split(server);
@@ -543,6 +571,7 @@ async fn handle_client(
         contexts,
         data_dir,
         cancellation.clone(),
+        quick_entry,
     )
     .await;
     let response = match response {

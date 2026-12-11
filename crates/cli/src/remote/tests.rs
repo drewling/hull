@@ -152,6 +152,7 @@ async fn a_request_finishes_after_its_client_disconnects() {
         args: words(&["seat", &seat.to_string(), "turn-limit", "9"]),
         cwd: data_dir.clone(),
         prompt: None,
+        quick_entry: None,
     })
     .unwrap();
     request.push(b'\n');

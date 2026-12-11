@@ -15,6 +15,7 @@ use gpui_component::{
     searchable_list::SearchableListItem,
     select::{Select, SelectEvent, SelectState},
 };
+use hull_cli::QuickEntryRequest;
 use hull_core::{ProjectId, RunId};
 
 use crate::{
@@ -26,10 +27,21 @@ use crate::{
     theme::{ActiveHullTheme as _, COMPOSER_RADIUS, LABEL_SIZE, META_SIZE, spacing},
 };
 
+#[cfg(target_os = "macos")]
 mod hotkey;
+#[cfg(target_os = "macos")]
 mod service;
 #[cfg(test)]
 mod tests;
+#[cfg(windows)]
+mod windows;
+
+#[cfg(target_os = "macos")]
+pub(crate) use hotkey::{
+    HotkeyStatus, register as register_hotkey, suspend as suspend_hotkey, sync as sync_hotkey,
+};
+#[cfg(windows)]
+pub(crate) use windows::{HotkeyStatus, suspend_hotkey, sync_hotkey};
 
 actions!(quick_entry, [Dismiss]);
 
@@ -42,52 +54,63 @@ const PICKER_WIDTH: f32 = 200.0;
 const PICKER_MENU_CLEARANCE: f32 = 6.0 + 8.0 + 2.0 * (4.0 + 1.0);
 const QUOTE_MAX_HEIGHT: f32 = 120.0;
 
-/// What the Services menu handed over.
-#[derive(Debug, Default, PartialEq)]
-pub(crate) struct QuickEntryRequest {
-    pub source_app: Option<String>,
-    pub text: Option<String>,
-    pub paths: Vec<PathBuf>,
-}
-
-/// The open Services panel.
+/// The open panel and a request received before the runtime starts.
 #[derive(Default)]
 struct QuickEntryState {
     window: Option<gpui::WindowHandle<gpui_kit::base::Root>>,
     entry: Option<Entity<QuickEntry>>,
+    pending: Option<QuickEntryRequest>,
 }
 
 impl gpui::Global for QuickEntryState {}
 
-pub(crate) use hotkey::{
-    HotkeyStatus, register as register_hotkey, suspend as suspend_hotkey, sync as sync_hotkey,
-};
-
-pub(crate) fn install(cx: &mut App) {
-    cx.set_global(QuickEntryState::default());
+pub(crate) fn install(cx: &mut App, initial: Option<QuickEntryRequest>) {
+    cx.set_global(QuickEntryState {
+        pending: initial,
+        ..Default::default()
+    });
     cx.bind_keys([KeyBinding::new("escape", Dismiss, Some("QuickEntry"))]);
-    // The Services channel holds requests during startup and while the preceding panel opens.
-    let mut requests = Some(service::register());
-    cx.observe_global::<RuntimeHostGlobal>(move |cx| {
-        let Some(mut requests) = requests.take() else {
-            return;
-        };
+    cx.observe_global::<RuntimeHostGlobal>(|cx| {
+        #[cfg(windows)]
+        if let Some(host) = cx.try_global::<RuntimeHostGlobal>()
+            && let Some(mut requests) = host.0.take_quick_entry_requests()
+        {
+            cx.spawn(async move |cx| {
+                while let Some(intent) = requests.recv().await {
+                    let shown = cx.update(|cx| open(intent.request.clone(), cx)).await;
+                    intent.confirm(shown);
+                }
+            })
+            .detach();
+        }
+        if let Some(request) = cx.global_mut::<QuickEntryState>().pending.take() {
+            open(request, cx).detach();
+        }
+    })
+    .detach();
+    #[cfg(target_os = "macos")]
+    {
+        let mut requests = service::register();
         cx.spawn(async move |cx| {
             while let Some(request) = requests.recv().await {
                 cx.update(|cx| open(request, cx)).await;
             }
         })
         .detach();
-    })
-    .detach();
+    }
 }
 
-fn open(request: QuickEntryRequest, cx: &mut App) -> Task<()> {
-    let host = cx.global::<RuntimeHostGlobal>().0.data();
-    // A second request joins an open panel that holds a draft; otherwise it replaces the panel
-    // rather than stacking another one.
+fn open(request: QuickEntryRequest, cx: &mut App) -> Task<bool> {
+    let Some(host) = cx
+        .try_global::<RuntimeHostGlobal>()
+        .map(|host| host.0.data())
+    else {
+        cx.global_mut::<QuickEntryState>().pending = Some(request);
+        return Task::ready(false);
+    };
+    // Keep the user's draft when a second request arrives.
     let request = match join_open_draft(request, cx) {
-        Ok(()) => return Task::ready(()),
+        Ok(()) => return Task::ready(true),
         Err(request) => request,
     };
     dismiss(cx);
@@ -124,11 +147,14 @@ fn open(request: QuickEntryRequest, cx: &mut App) -> Task<()> {
             let state = cx.global_mut::<QuickEntryState>();
             state.window = window.downcast();
             state.entry = Some(entry);
+            true
         }),
-        Err(error) => tracing::error!(%error, "failed to open quick entry"),
+        Err(error) => {
+            tracing::error!(%error, "failed to open quick entry");
+            false
+        }
     })
 }
-
 #[derive(Clone, Debug, PartialEq)]
 struct Destination {
     name: SharedString,
@@ -533,6 +559,7 @@ fn dismiss(cx: &mut App) {
 /// Closes the panel and returns the user to the app they sent from.
 fn finish(cx: &mut App) {
     dismiss(cx);
+    #[cfg(target_os = "macos")]
     service::return_to_source();
 }
 

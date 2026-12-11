@@ -143,7 +143,11 @@ pub use install::{CliInstall, install_cli};
 mod mcp_server;
 pub use mcp_server::serve_mcp;
 mod remote;
-pub use remote::{execute_in_app, execute_pipe_in_app, is_remote_command, serve_cli};
+#[cfg(windows)]
+pub use remote::{QuickEntryIntent, open_quick_entry_in_app, serve_cli_with_quick_entry};
+pub use remote::{
+    QuickEntryRequest, execute_in_app, execute_pipe_in_app, is_remote_command, serve_cli,
+};
 #[cfg(test)]
 use std::fs;
 mod pipe;
