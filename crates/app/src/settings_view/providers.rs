@@ -517,10 +517,13 @@ impl ProviderProfiles {
                     .child(
                         h_flex()
                             .w(px(SETTINGS_DEFAULT_MODEL_WIDTH))
-                            .justify_between()
                             .text_size(px(crate::theme::META_SIZE))
                             .children(STOPS.iter().enumerate().map(|(index, (_, label))| {
                                 div()
+                                    .flex_1()
+                                    .when(index == 0, |label| label.text_left())
+                                    .when(index == 1, |label| label.text_center())
+                                    .when(index == 2, |label| label.text_right())
                                     .text_color(if index == selected {
                                         theme.text
                                     } else {
