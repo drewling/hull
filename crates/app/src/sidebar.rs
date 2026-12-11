@@ -447,19 +447,14 @@ impl Sidebar {
             ));
         self.seat_focus_handles.clear();
         let body_top = self.body_top.clone();
-        let mut body = div()
-            .relative()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .child(
-                gpui::canvas(
-                    move |bounds, _, _| body_top.set(Some(bounds.top())),
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .size_full(),
-            );
+        let mut body = div().relative().flex_1().min_h_0().w_full().child(
+            gpui::canvas(
+                move |bounds, _, _| body_top.set(Some(bounds.top())),
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_full(),
+        );
         if progress > 0. || !morph.rail {
             body = body.child(
                 div()

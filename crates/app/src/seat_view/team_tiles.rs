@@ -333,7 +333,9 @@ impl TeamTiles {
     }
 
     fn position(&self, seat: SeatId) -> Option<Placed> {
-        self.layout().into_iter().find(|placed| placed.seat.seat == seat)
+        self.layout()
+            .into_iter()
+            .find(|placed| placed.seat.seat == seat)
     }
 
     /// The tiles that touch any of `columns`.
@@ -610,10 +612,18 @@ impl TeamTiles {
             .overflow_hidden()
             .capture_any_mouse_down(cx.listener(move |tiles, _, _, cx| tiles.select(id, cx)))
             .on_action(cx.listener(move |tiles, _: &SelectTile, _, cx| tiles.select(id, cx)))
-            .on_action(cx.listener(move |tiles, _: &WidenTile, _, cx| tiles.step_span(id, 1, 0, cx)))
-            .on_action(cx.listener(move |tiles, _: &NarrowTile, _, cx| tiles.step_span(id, -1, 0, cx)))
-            .on_action(cx.listener(move |tiles, _: &TallenTile, _, cx| tiles.step_span(id, 0, 1, cx)))
-            .on_action(cx.listener(move |tiles, _: &ShortenTile, _, cx| tiles.step_span(id, 0, -1, cx)))
+            .on_action(
+                cx.listener(move |tiles, _: &WidenTile, _, cx| tiles.step_span(id, 1, 0, cx)),
+            )
+            .on_action(
+                cx.listener(move |tiles, _: &NarrowTile, _, cx| tiles.step_span(id, -1, 0, cx)),
+            )
+            .on_action(
+                cx.listener(move |tiles, _: &TallenTile, _, cx| tiles.step_span(id, 0, 1, cx)),
+            )
+            .on_action(
+                cx.listener(move |tiles, _: &ShortenTile, _, cx| tiles.step_span(id, 0, -1, cx)),
+            )
             .child(
                 div()
                     .h(px(TILE_HEADER_HEIGHT))
@@ -789,10 +799,18 @@ impl TeamTiles {
                 - FILE_DIVIDER_HIT_WIDTH / 2.
                 - 1.))
             .on_action(cx.listener(move |tiles, _: &ResizeLeft, _, cx| {
-                tiles.resize(column, tiles.tile_width() - spacing::SM / columns as f32, cx);
+                tiles.resize(
+                    column,
+                    tiles.tile_width() - spacing::SM / columns as f32,
+                    cx,
+                );
             }))
             .on_action(cx.listener(move |tiles, _: &ResizeRight, _, cx| {
-                tiles.resize(column, tiles.tile_width() + spacing::SM / columns as f32, cx);
+                tiles.resize(
+                    column,
+                    tiles.tile_width() + spacing::SM / columns as f32,
+                    cx,
+                );
             })),
         )
     }
@@ -803,8 +821,11 @@ impl Render for TeamTiles {
         let visible = self.visible_columns(window);
         let rendered = visible.start.saturating_sub(1)..(visible.end + 1).min(self.column_count());
         let placed = self.tiles_in(&rendered);
-        let wanted: Vec<RuntimeSeatView> = placed.iter().map(|placed| placed.seat.clone()).collect();
-        let missing = wanted.iter().any(|seat| !self.tiles.contains_key(&seat.seat));
+        let wanted: Vec<RuntimeSeatView> =
+            placed.iter().map(|placed| placed.seat.clone()).collect();
+        let missing = wanted
+            .iter()
+            .any(|seat| !self.tiles.contains_key(&seat.seat));
         let stale = self
             .tiles
             .keys()
@@ -839,7 +860,9 @@ impl Render for TeamTiles {
             .map(|placed| {
                 let tile = self.render_tile(&placed.seat, window, cx);
                 div()
-                    .id(gpui::ElementId::Name(format!("team-cell-{}", placed.seat.seat).into()))
+                    .id(gpui::ElementId::Name(
+                        format!("team-cell-{}", placed.seat.seat).into(),
+                    ))
                     .absolute()
                     .left(px(placed.column as f32 * width))
                     .top(gpui::relative(placed.row as f32 / rows))
@@ -860,7 +883,9 @@ impl Render for TeamTiles {
                 let divider = self.render_divider(placed, window, cx)?;
                 Some(
                     div()
-                        .id(gpui::ElementId::Name(format!("team-divider-{}", placed.seat.seat).into()))
+                        .id(gpui::ElementId::Name(
+                            format!("team-divider-{}", placed.seat.seat).into(),
+                        ))
                         .absolute()
                         .inset_0()
                         .child(divider),
@@ -898,7 +923,9 @@ impl Render for TeamTiles {
                     };
                     let rows = if drag.rows {
                         let cell = f32::from(tiles.scroll.bounds().size.height) / GRID_ROWS as f32;
-                        (drag.base.rows as f32 + f32::from(moved.y) / cell).round().max(1.) as usize
+                        (drag.base.rows as f32 + f32::from(moved.y) / cell)
+                            .round()
+                            .max(1.) as usize
                     } else {
                         drag.base.rows
                     };

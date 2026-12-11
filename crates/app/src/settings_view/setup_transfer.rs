@@ -500,7 +500,9 @@ fn summary_row(
     trailing: Option<AnyElement>,
     cx: &App,
 ) -> AnyElement {
-    use super::tools::{settings_row_meta, settings_row_shell, settings_row_stack, settings_row_title};
+    use super::tools::{
+        settings_row_meta, settings_row_shell, settings_row_stack, settings_row_title,
+    };
     settings_row_shell(0., cx)
         .id(id)
         .child(

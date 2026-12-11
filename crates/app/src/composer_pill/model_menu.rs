@@ -639,14 +639,17 @@ fn provider_heading(heading: String, cx: &App) -> impl IntoElement {
         .gap(px(6.))
         .pb(px(spacing::XXS))
         .pl(px(MODEL_HEADING_INSET))
-        .child(div().size(px(crate::theme::ICON_SIZE)).flex_shrink_0().children(
-            provider_mark(&heading, theme).map(|(path, color)| {
-                gpui::svg()
-                    .path(path)
-                    .size(px(crate::theme::ICON_SIZE))
-                    .text_color(color)
-            }),
-        ))
+        .child(
+            div()
+                .size(px(crate::theme::ICON_SIZE))
+                .flex_shrink_0()
+                .children(provider_mark(&heading, theme).map(|(path, color)| {
+                    gpui::svg()
+                        .path(path)
+                        .size(px(crate::theme::ICON_SIZE))
+                        .text_color(color)
+                })),
+        )
         .text_size(px(LABEL_SIZE))
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(theme.text_faint)

@@ -177,9 +177,7 @@ impl AppShell {
                                     shell.seat_terminals.remove(&target);
                                 },
                             );
-                            shell
-                                .seat_terminals
-                                .insert(target, (tabs.clone(), exited));
+                            shell.seat_terminals.insert(target, (tabs.clone(), exited));
                         }
                         crate::seat_view::SeatViewEvent::TerminalClosed => {
                             shell.seat_terminals.remove(&target);

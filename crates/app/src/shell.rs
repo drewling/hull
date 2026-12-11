@@ -186,10 +186,7 @@ pub struct AppShell {
     /// running. The subscription drops them when the last shell exits.
     seat_terminals: std::collections::HashMap<
         SeatViewTarget,
-        (
-            gpui::Entity<crate::seat_view::TerminalTabs>,
-            Subscription,
-        ),
+        (gpui::Entity<crate::seat_view::TerminalTabs>, Subscription),
     >,
     /// The previous seat's view, drawn over `seat_view` until its first history load settles so a
     /// switch changes the screen in one frame instead of showing a loading skeleton.

@@ -363,7 +363,12 @@ impl TerminalPanel {
                 }),
             ],
         };
-        let sessions: Vec<_> = tabs.read(cx).tabs.iter().map(|tab| tab.session.clone()).collect();
+        let sessions: Vec<_> = tabs
+            .read(cx)
+            .tabs
+            .iter()
+            .map(|tab| tab.session.clone())
+            .collect();
         for session in sessions {
             panel.add_grid(session, window, cx);
         }
@@ -587,7 +592,9 @@ impl SeatView {
         cx: &mut Context<Self>,
     ) {
         if let Some(terminal) = &mut self.terminal {
-            terminal.tabs.update(cx, |tabs, cx| tabs.add(session.clone(), cx));
+            terminal
+                .tabs
+                .update(cx, |tabs, cx| tabs.add(session.clone(), cx));
             terminal.add_grid(session, window, cx);
             terminal.focus(window, cx);
             return;
@@ -796,9 +803,11 @@ impl SeatView {
                             .accessibility_label(format!("Close Terminal {}", tab.number))
                             .child(Icon::new(IconName::Close).size(px(INLINE_ICON_SIZE)))
                             .tooltip("Close tab")
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.close_terminal_tab(index, window, cx);
-                            })),
+                            .on_click(cx.listener(
+                                move |this, _, window, cx| {
+                                    this.close_terminal_tab(index, window, cx);
+                                },
+                            )),
                         )
                     })
             }));

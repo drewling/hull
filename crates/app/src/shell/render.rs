@@ -148,24 +148,30 @@ impl Render for AppShell {
                 this.toggle_palette(window, cx);
             }),
         )
-        .on_action(cx.listener(|this, _: &crate::keymap::ToggleSidebar, window, cx| {
-            this.toggle_roster_sidebar(window, cx);
-        }))
-        .on_action(cx.listener(|this, _: &crate::keymap::SwitchProject, _, cx| {
-            this.sidebar.update(cx, Sidebar::toggle_switcher);
-            cx.notify();
-        }))
+        .on_action(
+            cx.listener(|this, _: &crate::keymap::ToggleSidebar, window, cx| {
+                this.toggle_roster_sidebar(window, cx);
+            }),
+        )
+        .on_action(
+            cx.listener(|this, _: &crate::keymap::SwitchProject, _, cx| {
+                this.sidebar.update(cx, Sidebar::toggle_switcher);
+                cx.notify();
+            }),
+        )
         .on_action(cx.listener(|this, _: &crate::keymap::NewWork, window, cx| {
             this.open_lead_chat(window, cx);
         }))
-        .on_action(cx.listener(|this, _: &crate::keymap::StopTeam, window, cx| {
-            if matches!(
-                this.stop_team_state(),
-                super::stop_team::StopTeamState::Ready(_)
-            ) {
-                this.stop_team(window, cx);
-            }
-        }))
+        .on_action(
+            cx.listener(|this, _: &crate::keymap::StopTeam, window, cx| {
+                if matches!(
+                    this.stop_team_state(),
+                    super::stop_team::StopTeamState::Ready(_)
+                ) {
+                    this.stop_team(window, cx);
+                }
+            }),
+        )
         .on_action(
             cx.listener(|this, _: &crate::keymap::ToggleTeamChats, window, cx| {
                 if this.active_seat_view(cx).is_some() {

@@ -532,7 +532,8 @@ fn project_tree(
                 let focused = ring && props.rail_index == index;
                 let handle = (focused && !props.overlay).then_some(&props.roster_focus);
                 let probe = (index == 0).then(|| first_icon.clone());
-                let content = div().child(seat_row(seat, selected, focused, handle, probe, weak, cx));
+                let content =
+                    div().child(seat_row(seat, selected, focused, handle, probe, weak, cx));
                 let row = div()
                     .w_full()
                     .when(index + 1 < seats.len(), |row| row.mb(px(spacing::XXXS)))

@@ -55,7 +55,11 @@ pub(crate) fn status_badge(leaving: bool, cx: &gpui::App) -> impl IntoElement {
         .child("Away is on")
         .test_support()
         .with_animation(
-            if leaving { "away-badge-exit" } else { "away-badge-enter" },
+            if leaving {
+                "away-badge-exit"
+            } else {
+                "away-badge-enter"
+            },
             gpui::Animation::new(duration).with_easing(move |t| easing.sample(t)),
             move |badge, delta| {
                 let shown = if leaving { 1. - delta } else { delta };
