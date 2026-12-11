@@ -527,18 +527,25 @@ impl SeatView {
                         this.resize_terminal_by(delta, window, cx);
                     },
                 ))
-                .child(self.terminal_divider(&resize_focus, cx))
+                .child(self.terminal_divider(&resize_focus, window, cx))
                 .child(self.terminal_header(label, &theme, cx))
                 .child(grid),
         )
     }
 
-    fn terminal_divider(&self, focus: &FocusHandle, cx: &mut Context<Self>) -> impl IntoElement {
+    fn terminal_divider(
+        &self,
+        focus: &FocusHandle,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         resize_divider(
             "resize-terminal",
             "Resize terminal",
             gpui::Axis::Vertical,
             focus,
+            window,
+            cx,
             |handle| {
                 handle.on_drag(TerminalResize(Rc::default()), |drag, _, window, cx| {
                     drag.0.set(window.mouse_position().y);
