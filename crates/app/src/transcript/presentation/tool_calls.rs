@@ -111,6 +111,7 @@ pub(super) fn render_tool_call_row(
     message: &Message,
     key: TranscriptMessageKey,
     display_sequence: u64,
+    committed_at: Option<hull_core::Timestamp>,
     render_context: &TranscriptRenderContext<'_>,
 ) -> gpui::Div {
     let plain_content = message
@@ -126,7 +127,7 @@ pub(super) fn render_tool_call_row(
             &plain,
             key,
             display_sequence,
-            None,
+            committed_at,
             CompactionDivider::First,
             render_context,
         ));

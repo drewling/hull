@@ -816,7 +816,13 @@ fn render_message_row(
         .iter()
         .any(|block| matches!(block, ContentBlock::ToolCall(_)))
     {
-        render_tool_call_row(&message, key, display_sequence, render_context)
+        render_tool_call_row(
+            &message,
+            key,
+            display_sequence,
+            committed_at,
+            render_context,
+        )
     } else {
         render_plain_message_row(
             &message,
