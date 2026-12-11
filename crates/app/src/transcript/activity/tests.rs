@@ -193,6 +193,7 @@ fn live_activity_is_inline_and_preserves_tail_follow(cx: &mut gpui::TestAppConte
                         kind: TranscriptRowKind::Prompt {
                             task: TaskId::new(),
                             index,
+                            started_at: hull_core::Timestamp::now(),
                             message: Message::new(
                                 MessageId::new(),
                                 Role::User,

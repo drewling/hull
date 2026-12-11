@@ -853,3 +853,46 @@ fn running_shell_row_shows_a_safe_summary_elapsed_time_and_latest_output(
         .expect("latest output while running");
     assert!(output.starts_with("Compiling hull-app"), "{output:?}");
 }
+
+#[gpui::test]
+fn thinking_row_stays_closed_until_opened_and_keeps_its_place_before_the_tools(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let (_, mut messages) = shell_round(
+        "git status --short",
+        Some(ToolOutcome::Success {
+            content: vec![ContentBlock::Text {
+                text: shell_page(0, "clean"),
+            }],
+        }),
+    );
+    messages[0] = messages[0]
+        .clone()
+        .with_reasoning_summary("**Checking the tree**\n\nLooking at what changed first.");
+    let (_executor, _view, window) = mount_tool_history(test_cx, root.path(), messages);
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(600.)));
+
+    let labels = visible_labels(window);
+    let top = |prefix: &str| {
+        labels
+            .iter()
+            .find(|(label, _)| label.starts_with(prefix))
+            .unwrap_or_else(|| panic!("no {prefix:?} in {labels:?}"))
+            .1
+            .top()
+    };
+    assert!(top("Show thinking summary") < top("Show details for Ran git status"));
+    assert!(window.debug_bounds("transcript-thinking-summary").is_none());
+
+    click_label(window, "Show thinking summary");
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(window.debug_bounds("transcript-thinking-summary").is_some());
+    assert!(
+        visible_labels(window)
+            .iter()
+            .any(|(label, _)| label.starts_with("Hide thinking summary"))
+    );
+}

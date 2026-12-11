@@ -82,6 +82,8 @@ pub(super) struct OpenAiStreamState {
     usage: TokenUsage,
     done: bool,
     completed: bool,
+    /// A reasoning summary part has started, so the next one needs a paragraph break.
+    summary_started: bool,
 }
 
 impl OpenAiStreamState {
@@ -107,6 +109,7 @@ impl OpenAiStreamState {
             usage: TokenUsage::default(),
             done: false,
             completed: false,
+            summary_started: false,
         }
     }
 
@@ -174,6 +177,21 @@ impl OpenAiStreamState {
                         .ok_or(ProviderError::Protocol)?;
                     self.pending
                         .push_back(Ok(ProviderEvent::TextDelta(delta.to_owned())));
+                }
+                Some("response.reasoning_summary_part.added") => {
+                    if std::mem::replace(&mut self.summary_started, true) {
+                        self.pending
+                            .push_back(Ok(ProviderEvent::ReasoningSummaryDelta("\n\n".to_owned())));
+                    }
+                }
+                Some("response.reasoning_summary_text.delta") => {
+                    let delta = event
+                        .get("delta")
+                        .and_then(Value::as_str)
+                        .ok_or(ProviderError::Protocol)?;
+                    self.summary_started = true;
+                    self.pending
+                        .push_back(Ok(ProviderEvent::ReasoningSummaryDelta(delta.to_owned())));
                 }
                 Some("response.output_item.added") => self.output_item_added(&event)?,
                 Some("response.function_call_arguments.delta") => {

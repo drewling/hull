@@ -104,6 +104,11 @@ pub(crate) struct TranscriptView {
     /// What the active run's running shell calls have printed so far.
     live_shell: Rc<HashMap<ToolCallId, hull_runtime::LiveShellOutput>>,
     provisional_text: String,
+    /// The reasoning summary of the response still streaming, shown as a Thinking row.
+    provisional_reasoning: String,
+    /// Whether the live Thinking row is open; saved rows open by message.
+    live_thinking_open: bool,
+    expanded_thinking: HashSet<TranscriptMessageKey>,
     context_usage: hull_runtime::ContextUsageState,
     provisional_attempt: Option<AttemptId>,
     provisional_sequence: u64,
@@ -244,18 +249,20 @@ impl LoadedTranscriptRun {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct TranscriptRow {
     run: RunId,
     kind: TranscriptRowKind,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 enum TranscriptRowKind {
     Prompt {
         task: TaskId,
         index: usize,
         message: Message,
+        /// When the run began, the saved time of its task input.
+        started_at: hull_core::Timestamp,
     },
     Block(TranscriptMessageBlock),
 }
@@ -391,6 +398,9 @@ fn transcript_message_without_paired_results(
         return None;
     }
     let mut visible = Message::new(message.id(), message.role(), content);
+    if let Some(summary) = message.reasoning_summary() {
+        visible = visible.with_reasoning_summary(summary);
+    }
     if let Some(label) = message.sender_label() {
         visible = visible.with_sender_label(label.to_owned());
     }
@@ -626,6 +636,9 @@ impl TranscriptView {
             expanded_tool_groups: HashSet::new(),
             live_shell: Rc::default(),
             provisional_text: String::new(),
+            provisional_reasoning: String::new(),
+            live_thinking_open: false,
+            expanded_thinking: HashSet::new(),
             context_usage: hull_runtime::ContextUsageState::Unknown,
             provisional_attempt: None,
             provisional_sequence: 0,
@@ -743,6 +756,8 @@ impl TranscriptView {
         self.error_owner = std::sync::Arc::new(());
         self.failed_page = None;
         self.provisional_text.clear();
+        self.provisional_reasoning.clear();
+        self.expanded_thinking.clear();
         self.provisional_attempt = None;
         self.provisional_sequence = 0;
         self.stream_task = None;
@@ -826,6 +841,7 @@ impl TranscriptView {
             state: Some(hull_core::RunState::Running),
             task: started.task,
             user_messages: Vec::new(),
+            started_at: hull_core::Timestamp::now(),
         };
         self.run_descriptors
             .retain(|descriptor| descriptor.run != started.run);
@@ -845,6 +861,7 @@ impl TranscriptView {
         self.copied_target = None;
         self.copy_task = None;
         self.provisional_text.clear();
+        self.provisional_reasoning.clear();
         self.remeasure_provisional_row();
         self.provisional_attempt = Some(initial_attempt);
         self.provisional_sequence = 0;
@@ -1002,6 +1019,7 @@ impl TranscriptView {
         if self.target != target || self.run != Some(run) {
             return;
         }
+        let previous_attempt = self.provisional_attempt;
         if !append_provisional_output(
             &mut self.provisional_text,
             &mut self.provisional_attempt,
@@ -1016,6 +1034,10 @@ impl TranscriptView {
         ) {
             return;
         }
+        if previous_attempt != Some(event.attempt) {
+            self.provisional_reasoning.clear();
+        }
+        self.provisional_reasoning.push_str(&event.reasoning);
         if let Some(usage) = event.context_usage {
             self.set_context_usage(usage, cx);
         }
@@ -1041,6 +1063,7 @@ impl TranscriptView {
         }
         self.set_context_usage(hull_runtime::ContextUsageState::Unknown, cx);
         self.provisional_text.clear();
+        self.provisional_reasoning.clear();
         self.remeasure_provisional_row();
         self.provisional_attempt = None;
         self.provisional_sequence = 0;
@@ -1095,6 +1118,7 @@ impl TranscriptView {
         self.provisional_sequence = snapshot.sequence;
         self.active_run_waiting = snapshot.text.is_empty();
         self.provisional_text = snapshot.text;
+        self.provisional_reasoning = snapshot.reasoning;
         self.set_context_usage(snapshot.context_usage.unwrap_or_default(), cx);
         self.remeasure_provisional_row();
         cx.notify();

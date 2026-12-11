@@ -1,0 +1,41 @@
+---
+title: MCP servers
+description: Add MCP servers in Settings, how seats call their tools and Hull's built-in computer use and browser use.
+---
+
+## Add a server
+
+In **Settings > MCP servers**, add a name and choose Stdio or Streamable HTTP.
+
+- **Stdio** needs a command and an existing absolute working directory. Arguments are a JSON array and environment variables a JSON object.
+- **HTTP** needs an endpoint and optional JSON headers.
+
+Enable the server for all seats if appropriate, then Save. Enabled servers may start immediately. Use the switch, Edit or Remove to manage a server.
+
+Stored values are not displayed. Deliberately keep, replace or clear them, and clear incompatible fields when you change transport.
+
+If a saved change cannot refresh, restart before making further changes and do not repeat the saved change. If a change was not saved, restart first.
+
+Hull does not read or run a project's `.mcp.json`; add its servers here.
+
+## How seats use MCP tools
+
+MCP tools are not offered to the model directly. `code_mode` lists each one as a short signature, and the model calls them from JavaScript as `await tools.get_screen_size({})`. That lets it chain calls and keep only what it needs from the results.
+
+An `mcp.json` server can limit the tools it offers with `"tools": ["name", "prefix*", "!left_out*"]`.
+
+## Computer use and browser use
+
+Hull has two built-in MCP servers: `computer-use` for native apps and `browser-use` for its `browser_*`, `get_browser_state` and `page` tools. Both run the [Cua Driver](https://github.com/trycua/cua/tree/main/libs/cua-driver) that ships inside Hull.app, in embedded mode with Cua's telemetry off. macOS asks for Accessibility and Screen Recording in Hull's name and lists only Hull in System Settings.
+
+Hull asks when computer use is on. Turn it off in **Settings > MCP** to stop asking.
+
+Hull also downloads Cua Perception once, in the background. It is the driver's signed, AGPL-licensed screenshot parser behind `parse_visual_regions`, and the driver verifies its signature before installing it.
+
+An `mcp.json` entry with the same name and its own `command` or `url` replaces a built-in. The Settings switch saves only `{"enabled": false}`.
+
+Development builds get the driver with `scripts/macos/fetch-cua-driver target/debug`.
+
+## Use Hull from another MCP client
+
+`hull mcp` serves your Hull team to a local MCP client. See [the CLI](/cli).

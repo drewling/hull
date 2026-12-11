@@ -609,6 +609,9 @@ pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderE
         "stream":true,
     });
     body["cache_control"] = json!({ "type": "ephemeral" });
+    if shares_thinking_summary(&request.route().model) {
+        body["thinking"] = json!({ "type": "adaptive", "display": "summarized" });
+    }
     if let Some(effort) = request.effort() {
         body["output_config"] = json!({ "effort": effort.as_str() });
     }
@@ -639,6 +642,16 @@ pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderE
         body["tools"] = Value::Array(tools);
     }
     Ok(body)
+}
+
+/// Claude 5 models think by default but return no readable summary unless asked. Older models
+/// need a token budget for thinking and are left as they are.
+fn shares_thinking_summary(model: &str) -> bool {
+    model
+        .strip_prefix("claude-")
+        .and_then(|rest| rest.split('-').find(|part| part.parse::<u32>().is_ok()))
+        .and_then(|major| major.parse::<u32>().ok())
+        .is_some_and(|major| major >= 5)
 }
 
 fn effective_max_output_tokens(request: &ProviderRequest) -> u32 {

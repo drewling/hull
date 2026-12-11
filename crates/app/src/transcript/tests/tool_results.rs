@@ -516,6 +516,7 @@ fn paired_tool_results_collapse_only_within_their_run() {
             kind: TranscriptRowKind::Prompt {
                 task: TaskId::new(),
                 index: 0,
+                started_at: hull_core::Timestamp::now(),
                 message: call_message,
             },
         },
@@ -524,6 +525,7 @@ fn paired_tool_results_collapse_only_within_their_run() {
             kind: TranscriptRowKind::Prompt {
                 task: TaskId::new(),
                 index: 1,
+                started_at: hull_core::Timestamp::now(),
                 message: result_message.clone(),
             },
         },
@@ -532,6 +534,7 @@ fn paired_tool_results_collapse_only_within_their_run() {
             kind: TranscriptRowKind::Prompt {
                 task: TaskId::new(),
                 index: 0,
+                started_at: hull_core::Timestamp::now(),
                 message: result_message.clone(),
             },
         },

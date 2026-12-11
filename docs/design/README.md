@@ -22,6 +22,7 @@ Open [product.figcraft](product.figcraft) or [website.figcraft](website.figcraft
 | Project menu > Delete project, archived project | [Light mode](previews/project-menu-archived-delete-light.png) · [Dark mode](previews/project-menu-archived-delete-dark.png) |
 | Project > Delete from Hull confirmation | [Light mode](previews/project-delete-confirm-light.png) · [Dark mode](previews/project-delete-confirm-dark.png) |
 | Composer > Pasted image | [Light mode](previews/composer-pasted-image-light.png) · [Dark mode](previews/composer-pasted-image-dark.png) |
+| Transcript > Message time on hover | [Light mode](previews/message-hover-timestamp-light.png) · [Dark mode](previews/message-hover-timestamp-dark.png) |
 | Seat chat > Queued message with Take back | [Light mode](previews/seat-queued-take-back-light.png) · [Dark mode](previews/seat-queued-take-back-dark.png) |
 | Seat chat > Message taken back, draft kept | [Light mode](previews/seat-take-back-draft-light.png) · [Dark mode](previews/seat-take-back-draft-dark.png) |
 | Seat chat > Queued message already picked up | [Light mode](previews/seat-queued-picked-up-light.png) · [Dark mode](previews/seat-queued-picked-up-dark.png) |
@@ -37,6 +38,7 @@ Open [product.figcraft](product.figcraft) or [website.figcraft](website.figcraft
 | Settings > Hooks | [Light mode](previews/settings-hooks-light.png) · [Dark mode](previews/settings-hooks-dark.png) · Invalid file: [Light](previews/settings-hooks-invalid-file-light.png) · Empty: [Light](previews/settings-hooks-empty-light.png) |
 | Skill updates | Detail: [Available](previews/skill-update-available-light.png) · [Dark](previews/skill-update-available-dark.png) · [Changes](previews/skill-update-changes-light.png) · [Local changes](previews/skill-update-local-changes-light.png) · [Up to date](previews/skill-update-up-to-date-light.png) · [Check failed](previews/skill-update-check-failed-light.png) · [List row](previews/skills-list-update-available-light.png) |
 | Transcript > Grouped tool calls | Working: [Light](previews/tool-group-working-light.png) · [Dark](previews/tool-group-working-dark.png) · Finished: [Light](previews/tool-group-finished-light.png) · [Dark](previews/tool-group-finished-dark.png) · Expanded with live shell output: [Light](previews/tool-group-expanded-light.png) · [Dark](previews/tool-group-expanded-dark.png) |
+| Transcript > Thinking row | Collapsed: [Light](previews/thinking-collapsed-light.png) · [Dark](previews/thinking-collapsed-dark.png) · Expanded: [Light](previews/thinking-expanded-light.png) · [Dark](previews/thinking-expanded-dark.png) |
 | Transcript > Quiet shell command running | [Light mode](previews/shell-running-quiet-light.png) · [Dark mode](previews/shell-running-quiet-dark.png) |
 | Settings > Shortcuts > Global Quick Entry shortcut (on, recording, off, registration failed) | [Light mode](previews/shortcuts-global-quick-entry-light.png) · [Dark mode](previews/shortcuts-global-quick-entry-dark.png) |
 | Quick Entry > Nothing selected | [Light mode](previews/quick-entry-nothing-selected-light.png) |

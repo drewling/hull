@@ -742,3 +742,42 @@ async fn reasoning_items_are_replayed_in_order_with_the_matching_tool_result() {
     assert_eq!(body["input"][3]["type"], "function_call_output");
     assert_eq!(body["input"][3]["call_id"], "call-1");
 }
+
+#[tokio::test]
+async fn asks_for_a_reasoning_summary_and_streams_its_parts_apart() {
+    let body = format!(
+        "{}{}{}{}{}",
+        sse(&json!({"type":"response.reasoning_summary_part.added","summary_index":0})),
+        sse(&json!({"type":"response.reasoning_summary_text.delta","delta":"Check the parser."})),
+        sse(&json!({"type":"response.reasoning_summary_part.added","summary_index":1})),
+        sse(&json!({"type":"response.reasoning_summary_text.delta","delta":"Then the tests."})),
+        sse(
+            &json!({"type":"response.completed","response":{"usage":{"input_tokens":1,"output_tokens":1}}})
+        )
+    );
+    let (endpoint, received, server) = fixture("200 OK", "", &body);
+    let adapter = OpenAiAdapter::new(
+        ProviderId::from("openai"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    );
+    let request = request(endpoint, "openai", vec![text(Role::User, "hi")])
+        .with_effort(Some("high".to_owned()));
+    let events = adapter
+        .stream(request, CancellationToken::new())
+        .await
+        .expect("stream opens")
+        .collect::<Vec<_>>()
+        .await;
+    server.join().expect("fixture joins");
+    let summary: String = events
+        .iter()
+        .filter_map(|event| match event {
+            Ok(ProviderEvent::ReasoningSummaryDelta(delta)) => Some(delta.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(summary, "Check the parser.\n\nThen the tests.");
+    let body = captured_body(&received.recv().expect("request captured"));
+    assert_eq!(body["reasoning"], json!({"effort":"high","summary":"auto"}));
+}

@@ -223,6 +223,8 @@ impl ProviderRequest {
 #[non_exhaustive]
 pub enum ProviderEvent {
     TextDelta(String),
+    /// A readable piece of the reasoning summary the model shares; never signatures or encrypted data.
+    ReasoningSummaryDelta(String),
     /// An opaque reasoning item the provider needs back, in order, with the next tool results.
     ReasoningItem(serde_json::Value),
     ToolCallStarted {

@@ -5,12 +5,11 @@ use gpui::{
     Window, div, prelude::*, px,
 };
 use gpui_component::{ElementExt as _, resizable::ResizeHandle};
-use gpui_kit::base::ResizeHandleState;
 
 use gpui_kit::TestSupportExt;
 
 use super::FilePreview;
-use crate::theme::{FILE_DIVIDER_HIT_WIDTH, spacing};
+use crate::theme::{ActiveHullTheme as _, FILE_DIVIDER_HIT_WIDTH, spacing};
 
 pub(super) const FILE_VIEWER_MIN_WIDTH: f32 = 240.0;
 const FILE_TREE_MIN_WIDTH: f32 = 96.0;
@@ -43,114 +42,55 @@ impl Render for FileResize {
     }
 }
 
-/// A divider's focusable hit area around a resize handle, shared by the file panels, the
-/// Terminal and the team tiles. It rests as a hairline; hovered it shows the accent line and
-/// grip, and held or dragged the tinted grab band as well. `handle` adds the caller's drag and
-/// pointer behavior.
+/// A divider's focusable hit area around the stock resize handle, shared by the file panels, the
+/// Terminal and the team tiles. It draws the sidebar divider's line, rotated for horizontal
+/// splits, plus a keyboard focus ring. `handle` adds the caller's drag and pointer behavior.
 pub(crate) fn resize_divider<T: Clone + Render + 'static, F>(
     id: &'static str,
     label: &'static str,
     axis: gpui::Axis,
     focus: &FocusHandle,
+    window: &Window,
+    cx: &gpui::App,
     handle: F,
 ) -> impl InteractiveElement + Styled + IntoElement + use<T, F>
 where
     F: FnOnce(ResizeHandle<T, T>) -> ResizeHandle<T, T>,
 {
     let hit = px(FILE_DIVIDER_HIT_WIDTH);
-    let focused = focus.clone();
-    let line = gpui_component::resizable::resize_handle::<T, T>(id, axis)
-        .with_appearance(Rc::new(move |handle, window, cx| {
-            let keyboard_focused = focused.is_focused(window) && window.last_input_was_keyboard();
-            let theme = crate::theme::ActiveHullTheme::hull_theme(cx);
-            let ring = theme.focus;
-            // Offsets across the divider from its one-pixel resting line, and lengths along it.
-            let stripe = |offset: f32, thickness: f32, length: Option<f32>, color: gpui::Rgba| {
-                let stripe = div().absolute().bg(color);
-                match axis {
-                    gpui::Axis::Horizontal => stripe
-                        .left(px(offset))
-                        .w(px(thickness))
-                        .when_some(length, |stripe, length| {
-                            stripe
-                                .top(gpui::relative(0.5))
-                                .mt(px(-length / 2.))
-                                .h(px(length))
-                                .rounded(px(thickness / 2.))
-                        })
-                        .when(length.is_none(), |stripe| stripe.top_0().h_full()),
-                    _ => stripe
-                        .top(px(offset))
-                        .h(px(thickness))
-                        .when_some(length, |stripe, length| {
-                            stripe
-                                .left(gpui::relative(0.5))
-                                .ml(px(-length / 2.))
-                                .w(px(length))
-                                .rounded(px(thickness / 2.))
-                        })
-                        .when(length.is_none(), |stripe| stripe.left_0().w_full()),
-                }
-            };
-            let state = handle.state();
-            let engaged = state != ResizeHandleState::Idle;
-            Some(
-                div()
-                    .relative()
-                    .flex_none()
-                    .when(axis == gpui::Axis::Horizontal, |line| {
-                        line.h_full().w(px(1.))
-                    })
-                    .when(axis == gpui::Axis::Vertical, |line| line.w_full().h(px(1.)))
-                    .when(!engaged, |line| line.bg(theme.border))
-                    // Held or dragged, a tinted band marks the whole grab area.
-                    .when(state.is_active(), |line| {
-                        line.child(stripe(
-                            -3.,
-                            FILE_DIVIDER_HIT_WIDTH,
-                            None,
-                            gpui::Rgba {
-                                a: 0.12,
-                                ..theme.accent
-                            },
-                        ))
-                    })
-                    .when(engaged, |line| {
-                        line.child(stripe(0., 2., None, theme.accent)).child(stripe(
-                            -1.,
-                            4.,
-                            Some(28.),
-                            theme.accent,
-                        ))
-                    })
-                    .when(keyboard_focused, |handle| {
-                        handle.child(
-                            crate::theme::focus_outline(3., -3., ring)
-                                .debug_selector(|| "resize-keyboard-focus".into()),
-                        )
-                    })
-                    .into_any_element(),
+    let horizontal = axis == gpui::Axis::Horizontal;
+    let ring = (focus.is_focused(window) && window.last_input_was_keyboard()).then(|| {
+        // The ring wraps the one-pixel line the handle draws at the center of the hit area.
+        div()
+            .absolute()
+            .when(horizontal, |anchor| {
+                anchor.left(hit / 2.).top_0().w(px(1.)).h_full()
+            })
+            .when(!horizontal, |anchor| {
+                anchor.top(hit / 2.).left_0().h(px(1.)).w_full()
+            })
+            .child(
+                crate::theme::focus_outline(3., -3., cx.hull_theme().focus)
+                    .debug_selector(|| "resize-keyboard-focus".into()),
             )
-        }))
+    });
+    let line = gpui_component::resizable::resize_handle::<T, T>(id, axis)
         .debug_selector(move || id.to_owned());
     let line = div()
         .absolute()
         .child(handle(line))
-        .when(axis == gpui::Axis::Horizontal, |line| {
-            line.left(hit / 2.).top_0().h_full()
-        })
-        .when(axis == gpui::Axis::Vertical, |line| {
-            line.top(hit / 2.).left_0().w_full()
-        });
+        .when(horizontal, |line| line.left(hit / 2.).top_0().h_full())
+        .when(!horizontal, |line| line.top(hit / 2.).left_0().w_full());
     div()
         .id(id)
         .test_support()
         .track_focus(focus)
         .role(gpui::Role::Splitter)
         .aria_label(label)
-        .when(axis == gpui::Axis::Horizontal, |area| area.w(hit).h_full())
-        .when(axis == gpui::Axis::Vertical, |area| area.h(hit).w_full())
+        .when(horizontal, |area| area.w(hit).h_full())
+        .when(!horizontal, |area| area.h(hit).w_full())
         .child(line)
+        .children(ring)
 }
 
 impl FilePreview {
@@ -277,24 +217,32 @@ impl FilePreview {
                 handle_focus.focus(window, cx);
             }
         });
-        resize_divider(id, label, gpui::Axis::Horizontal, &focus, move |handle| {
-            handle
-                .on_mouse_down(gpui::MouseButton::Left, press)
-                .on_drag(
-                    FileResize {
-                        divider,
-                        owner,
-                        start,
-                    },
-                    |drag, offset, window, cx| {
-                        drag.start.set(
-                            window.mouse_position().x - offset.x
-                                + px((FILE_DIVIDER_HIT_WIDTH + 1.) / 2.),
-                        );
-                        cx.new(|_| drag.clone())
-                    },
-                )
-        })
+        resize_divider(
+            id,
+            label,
+            gpui::Axis::Horizontal,
+            &focus,
+            window,
+            cx,
+            move |handle| {
+                handle
+                    .on_mouse_down(gpui::MouseButton::Left, press)
+                    .on_drag(
+                        FileResize {
+                            divider,
+                            owner,
+                            start,
+                        },
+                        |drag, offset, window, cx| {
+                            drag.start.set(
+                                window.mouse_position().x - offset.x
+                                    + px((FILE_DIVIDER_HIT_WIDTH + 1.) / 2.),
+                            );
+                            cx.new(|_| drag.clone())
+                        },
+                    )
+            },
+        )
         .key_context("FileDivider")
         .relative()
         .flex_none()

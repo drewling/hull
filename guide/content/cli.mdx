@@ -1,0 +1,32 @@
+---
+title: The Hull CLI
+description: Commands for auth, prompts, seats, work, Inbox and serving your team over MCP.
+---
+
+The app and CLI share data. The app bundles the command at `Hull.app/Contents/MacOS/hull`.
+
+With Hull open, status, seat, work, inbox and project commands run inside the app through `hull.sock` in the data directory, so changes appear in the app at once. With Hull closed they run standalone.
+
+`hull -p` sends its prompt (stdin included) to the app's CLI seat and prints the answer in the terminal. Once the app has it, a lost connection never resubmits it, and Ctrl-C stops that run only. `hull run`, `auth` and `voice install` always run in the terminal and need Hull closed or another `HULL_DATA_DIR`.
+
+## Commands
+
+- `hull auth login openai|anthropic [--route ID]`, `hull auth logout PROVIDER`, `hull auth status [--check]`: the check reads the saved session and sends no model request.
+- `hull -p PROMPT` runs and saves a prompt. `-v` shows tools and `--output-format stream-json` streams JSON. `hull run` starts the headless runtime; Ctrl-C stops it, or use `--idle-after-seconds N`.
+- `hull status`, `hull seats` and `hull projects` list state; add `--json`. Seat projection fields use `{"Ok": value}` or `{"Err": "unknown"|"unavailable"|"unsupported"}`.
+- `hull seat SEAT_ID transcript` reads one page; pass `next_cursor` to `--cursor`. `hull seat SEAT_ID send TEXT [--route ID] [--effort LEVEL] [--max-output-tokens N]` sends.
+- `hull work create [--seat ID] [--project ID] [--detach] PROMPT`, `hull work list [--project ID] [--after TASK_ID]`, `hull work status TASK_ID` and `hull work accept TASK_ID` manage work. The list is paged. `--detach` returns the task ID once work starts and needs Hull open.
+- `hull inbox` lists decisions; `hull inbox answer DECISION OPTION [RESPONSE]` answers.
+- **Settings > Voice** or `hull voice install` downloads the Parakeet v3 int8 dictation model (CC BY 4.0). It is never installed automatically.
+
+## Serve your team over MCP
+
+`hull mcp` serves your Hull team to a local MCP client over stdio, with tools to list projects, submit work and read its status and final answer by the returned work ID. Hull must be open. Submitted work appears there, and work that cannot run shows as blocked with the error.
+
+In Claude Code:
+
+```sh
+claude mcp add hull -- ~/.local/bin/hull mcp
+```
+
+Other clients take the same command and the `mcp` argument.

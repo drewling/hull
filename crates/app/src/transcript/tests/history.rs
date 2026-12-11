@@ -147,6 +147,7 @@ async fn internal_system_messages_in_history_are_not_displayed(test_cx: &mut gpu
                     state: None,
                     task: None,
                     user_messages: vec![],
+                    started_at: hull_core::Timestamp::now(),
                 },
                 0,
             );
@@ -1417,6 +1418,7 @@ fn terminal_history_displays_failed_interrupted_and_stopped_runs(
                         state: Some(state),
                         task: None,
                         user_messages: Vec::new(),
+                        started_at: hull_core::Timestamp::now(),
                     },
                     index,
                     cx,
@@ -1636,6 +1638,7 @@ fn mount_fragment_history(
                 state: None,
                 task: None,
                 user_messages: vec![],
+                started_at: hull_core::Timestamp::now(),
             },
             0,
             cx,
@@ -2151,6 +2154,7 @@ async fn refresh_keeps_open_tool_card_scroll_position_and_live_reply(
                     attempt: AttemptId::FIRST,
                     sequence,
                     text: format!("chunk {sequence} "),
+                    reasoning: String::new(),
                     context_usage: None,
                 };
                 view.apply_provisional_event(target, run, true, None, &chunk, cx);

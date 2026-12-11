@@ -20,7 +20,7 @@ pub(super) fn request_body(request: &ProviderRequest, siwc: bool) -> Result<Valu
         body["prompt_cache_key"] = json!(cache_key);
     }
     if let Some(effort) = request.effort() {
-        body["reasoning"] = json!({ "effort": effort.as_str() });
+        body["reasoning"] = json!({ "effort": effort.as_str(), "summary": "auto" });
     }
     if siwc {
         let instructions = request

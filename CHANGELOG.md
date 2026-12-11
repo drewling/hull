@@ -2,6 +2,26 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-alpha.20 (2026-12-11)
+
+### New
+
+- Expand "Thinking" in a chat to read the summary a model shares for that turn. It stays collapsed by default, fills in as the summary arrives and is still there when you reopen the chat. Claude 5 models and OpenAI models show it, with an API key or a subscription sign-in; OpenRouter and compatible endpoints show it when the model returns one.
+- Hover a message to see the time it was sent beside the sender, with the date for older messages.
+- The user guide is now a searchable site with pages for getting started, seats, Inbox and Away, skills, hooks, MCP, providers and the CLI. Use the new Docs link on the website.
+
+### Improved
+
+- Seats do short, straightforward tasks directly instead of saving a plan first. They still keep a plan for longer work, for work shared across seats, or when you ask for one.
+- Hull uses less memory when many seats read files. With 20 seats working, peak memory in a long test fell from about 314 MB to 232 MB.
+- The seat header's team chats, actions and work plan buttons are round glass buttons that match the composer's controls.
+- The file viewer, terminal and tiled chats use the same divider as the sidebar, with the same hover and drag feedback.
+
+### Fixed
+
+- The model and effort pickers' shadows fade out under the rounded corners instead of ending in a hard edge.
+- The chat keeps your reading position when saved runs refresh while you are reading earlier messages.
+
 ## v0.1.0-alpha.19 (2026-12-11)
 
 ### New

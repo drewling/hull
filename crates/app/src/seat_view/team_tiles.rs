@@ -469,7 +469,12 @@ impl TeamTiles {
             })
     }
 
-    fn render_divider(&self, column: usize, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+    fn render_divider(
+        &self,
+        column: usize,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
         let focus = self
             .column(column)
             .first()
@@ -483,6 +488,8 @@ impl TeamTiles {
                 "Resize team chats",
                 gpui::Axis::Horizontal,
                 &focus,
+                window,
+                cx,
                 move |handle| {
                     handle
                         .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
@@ -578,7 +585,7 @@ impl Render for TeamTiles {
         let dividers: Vec<_> = rendered
             .clone()
             .filter_map(|column| {
-                let divider = self.render_divider(column, cx)?;
+                let divider = self.render_divider(column, window, cx)?;
                 Some(
                     div()
                         .id(("team-divider", column))

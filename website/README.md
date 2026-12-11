@@ -4,9 +4,11 @@ The landing hero plays a short muted loop (`img/demo.webm` and `img/demo.mp4`, p
 
 The three feature illustrations (`img/feature-*.webp`) are drawn in the `Illustration ·` frames of the [website FigCraft file](../docs/design/website.figcraft). Export each frame at 2.4x and encode it with `cwebp -q 88`.
 
-One landing page (`index.html`), two comparison pages in `compare/` and a generated changelog (`changelog.html`), sharing `styles.css` and `img/`. No build step. The comparison pages use no JavaScript. Each claim about another tool cites its public docs with the date it was checked; recheck them when you edit. The [website FigCraft file](../docs/design/website.figcraft) contains the desktop and mobile designs. See [editing and reviewing designs](../docs/design/README.md) for frame exports.
+One landing page (`index.html`), the user guide, two comparison pages in `compare/` and a generated changelog (`changelog.html`), sharing `styles.css` and `img/`. No build step. The comparison pages use no JavaScript. Each claim about another tool cites its public docs with the date it was checked; recheck them when you edit. The [website FigCraft file](../docs/design/website.figcraft) contains the desktop and mobile designs. See [editing and reviewing designs](../docs/design/README.md) for frame exports.
 
 `changelog.html` is not checked in. `scripts/build-changelog` writes it from `CHANGELOG.md`, keeping only versions that have a git tag, and the Pages workflow runs it on every deploy. The Release workflow finishing triggers a deploy, so publishing a release adds its notes to the page. Run the script before previewing (`--all` includes untagged sections).
+
+The user guide is a [Fumadocs](https://fumadocs.dev) static export of `guide/` (pages are MDX in `guide/content/`, one per topic). The Pages workflow builds it into `website/docs/` (not checked in), served at `/hull/docs/`. To preview it with search, run `npm ci && npm run build` in `guide/`, copy `guide/out` to `<dir>/hull/docs` and serve `<dir>`; `npm run dev` in `guide/` serves it at http://localhost:3000/hull/docs.
 
 Preview: `python3 -m http.server 4321 -d website`, then open http://127.0.0.1:4321.
 

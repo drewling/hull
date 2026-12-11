@@ -142,6 +142,7 @@ pub(super) struct TranscriptRenderContext<'a> {
     pub(super) tool_pairs: &'a TranscriptToolPairs,
     pub(super) tool_groups: &'a super::tool_calls::ToolGroups,
     pub(super) expanded_tool_groups: &'a HashSet<TranscriptMessageKey>,
+    pub(super) expanded_thinking: &'a HashSet<TranscriptMessageKey>,
     pub(super) live_shell: &'a HashMap<ToolCallId, hull_runtime::LiveShellOutput>,
     pub(super) rows: &'a [super::TranscriptRow],
     pub(super) row_index: usize,

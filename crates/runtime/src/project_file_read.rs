@@ -181,10 +181,12 @@ fn read_project_text_or_first_page(
     cancellation: &CancellationToken,
 ) -> Result<DefaultProjectRead, RuntimeError> {
     let mut file = open::open_path(path)?;
-    if file.metadata().map_err(project_read_cause)?.len() > MAX_INLINE_PROJECT_READ_BYTES {
+    let length = file.metadata().map_err(project_read_cause)?.len();
+    if length > MAX_INLINE_PROJECT_READ_BYTES {
         return Ok(read_first_page(file, cancellation));
     }
-    let mut bytes = Vec::new();
+    // Sized to the file (plus the probe byte) so the retained tool result carries no spare capacity.
+    let mut bytes = Vec::with_capacity(usize::try_from(length + 1).unwrap_or_default());
     (&mut file)
         .take(MAX_INLINE_PROJECT_READ_BYTES + 1)
         .read_to_end(&mut bytes)

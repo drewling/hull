@@ -96,7 +96,7 @@ impl TranscriptView {
             cx.observe(&answer, move |this, _, cx| {
                 for (index, row) in this.rows.iter().enumerate() {
                     if row_question_decisions(row, &this.tool_pairs).contains(&decision) {
-                        this.list.splice(index..index + 1, 1);
+                        this.list.remeasure_items(index..index + 1);
                     }
                 }
                 cx.notify();

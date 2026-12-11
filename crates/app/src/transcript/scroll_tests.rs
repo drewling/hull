@@ -48,6 +48,7 @@ fn mount_turn_page(
                 state: None,
                 task: None,
                 user_messages: Vec::new(),
+                started_at: hull_core::Timestamp::now(),
             },
             0,
             cx,
@@ -569,6 +570,7 @@ fn assert_selected_turn_survives_older_history(
                     state: None,
                     task: None,
                     user_messages: vec![],
+                    started_at: hull_core::Timestamp::now(),
                 },
                 1,
                 cx,
@@ -745,4 +747,44 @@ fn turn_navigator_updates_at_once_with_reduce_motion(test_cx: &mut gpui::TestApp
     window.update(|window, cx| window.draw(cx).clear(cx));
     let width = window.debug_bounds("turn-mark-bar-1").expect("mark");
     assert!((width.size.width.as_f32() - 18.0).abs() < 0.5);
+}
+
+#[gpui::test]
+fn replacing_loaded_rows_keeps_the_line_being_read_in_place(test_cx: &mut gpui::TestAppContext) {
+    use gpui::{ListOffset, px};
+    test_cx.update(crate::theme::init_test_app);
+    let (_root, _executor, view, window) = mount_turn_page(
+        test_cx,
+        (1..=60).map(|turn| (Role::User, format!("Turn {turn}"))),
+    );
+    let reading = ListOffset {
+        item_ix: 12,
+        offset_in_item: px(5.),
+    };
+    window.update(|window, cx| {
+        view.read(cx).list.scroll_to(reading);
+        window.draw(cx).clear(cx);
+    });
+    // A refresh saves the last turn again and adds one after it, as a finished reply does.
+    window.update(|window, cx| {
+        view.update(cx, |view, _| {
+            let mut rows = view.rows.to_vec();
+            let mut last = rows[59].clone();
+            if let super::TranscriptRowKind::Block(block) = &mut last.kind {
+                block.committed_at = Some(hull_core::Timestamp::now());
+                let mut next = block.clone();
+                next.sequence += 1;
+                rows[59] = last;
+                rows.push(super::TranscriptRow {
+                    run: rows[59].run,
+                    kind: super::TranscriptRowKind::Block(next),
+                });
+            }
+            view.replace_rows(0..60, rows);
+        });
+        window.draw(cx).clear(cx);
+        let top = view.read(cx).list.logical_scroll_top();
+        assert_eq!(top.item_ix, reading.item_ix);
+        assert_eq!(top.offset_in_item, reading.offset_in_item);
+    });
 }

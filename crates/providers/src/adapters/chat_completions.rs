@@ -439,6 +439,15 @@ impl StreamState {
             self.pending
                 .push_back(Ok(ProviderEvent::TextDelta(text.to_owned())));
         }
+        // OpenRouter sends `reasoning`; DeepSeek-style endpoints send `reasoning_content`.
+        if let Some(text) = ["/delta/reasoning", "/delta/reasoning_content"]
+            .into_iter()
+            .find_map(|path| choice.pointer(path).and_then(Value::as_str))
+            .filter(|text| !text.is_empty())
+        {
+            self.pending
+                .push_back(Ok(ProviderEvent::ReasoningSummaryDelta(text.to_owned())));
+        }
         for call in choice
             .pointer("/delta/tool_calls")
             .and_then(Value::as_array)

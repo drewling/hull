@@ -17,6 +17,7 @@ pub(super) struct ProviderResponseState<'a> {
     pub(super) transcript_sequence: &'a mut u64,
     pub(super) conversation: &'a mut Vec<Message>,
     pub(super) final_text: &'a mut String,
+    pub(super) final_reasoning: &'a mut String,
     pub(super) max_turns_stop_requested: &'a mut bool,
     pub(super) provider_error: &'a mut Option<RuntimeError>,
     pub(super) protected_context: &'a mut Vec<Message>,
@@ -50,6 +51,7 @@ pub(super) async fn run(
         transcript_sequence,
         conversation,
         final_text,
+        final_reasoning,
         max_turns_stop_requested,
         provider_error,
         protected_context,
@@ -80,6 +82,7 @@ pub(super) async fn run(
             runtime.persist_transcript(run, attempt, note).await?;
         }
         *final_text = turn.text;
+        *final_reasoning = turn.reasoning;
         if !final_landing_turn {
             *max_turns_stop_requested = true;
             *provider_error = Some(RuntimeError::ToolRoundLimit);
@@ -90,6 +93,7 @@ pub(super) async fn run(
     }
 
     *final_text = turn.text;
+    *final_reasoning = turn.reasoning;
     if call_kind == turn_loop::CallKind::ToolEnabled
         && let Some(paths) = runtime.hook_paths_for_run(context.project())
         && let Some(reason) = runtime
