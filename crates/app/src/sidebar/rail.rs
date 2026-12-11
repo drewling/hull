@@ -11,7 +11,7 @@ use crate::hull_row::HullRow;
 use crate::theme::{ActiveHullTheme as _, CONTROL_RADIUS, INLINE_ICON_SIZE, spacing};
 use crate::view_model::AppSeatStatus;
 
-const SIDEBAR_RAIL_BUTTON: f32 = 32.0;
+pub(super) const SIDEBAR_RAIL_BUTTON: f32 = 32.0;
 const SIDEBAR_RAIL_AVATAR_SIZE: f32 = 24.0;
 
 pub(super) fn rail_item(

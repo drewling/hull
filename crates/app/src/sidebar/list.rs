@@ -26,7 +26,7 @@ use crate::theme::{
 const SIDEBAR_DETAIL_ROW_HEIGHT: f32 = 28.0;
 const SIDEBAR_POD_LABEL_HEIGHT: f32 = 24.0;
 const SIDEBAR_GROUP_PAD_X: f32 = 12.0;
-const SIDEBAR_SEAT_AVATAR_SIZE: f32 = 20.0;
+pub(super) const SIDEBAR_SEAT_AVATAR_SIZE: f32 = 20.0;
 /// Where seat text and its status lines start, measured inside the inset row highlight.
 const SIDEBAR_TREE_PAD_LEFT: f32 =
     SIDEBAR_ROW_PAD_X + spacing::MD + SIDEBAR_STATUS_GAP - crate::sidebar::SIDEBAR_ROW_INSET;
@@ -121,8 +121,14 @@ impl Sidebar {
                     )
                 });
                 let now = cx.background_executor().now();
-                let tree =
-                    project_tree(props, ring, |seat| self.seat_entering(seat, now), &weak, cx);
+                let tree = project_tree(
+                    props,
+                    ring,
+                    |seat| self.seat_entering(seat, now),
+                    &self.list_seat_icon,
+                    &weak,
+                    cx,
+                );
                 before += tree.len();
                 rows = rows.children(tree);
             }
@@ -485,6 +491,7 @@ fn project_tree(
     props: &SidebarProps,
     ring: bool,
     entering: impl Fn(hull_core::SeatId) -> bool,
+    first_icon: &std::rc::Rc<std::cell::Cell<Option<gpui::Point<gpui::Pixels>>>>,
     weak: &WeakEntity<Sidebar>,
     cx: &gpui::App,
 ) -> Vec<AnyElement> {
@@ -524,7 +531,8 @@ fn project_tree(
                 let selected = props.selected_seat == Some(seat.seat);
                 let focused = ring && props.rail_index == index;
                 let handle = (focused && !props.overlay).then_some(&props.roster_focus);
-                let content = div().child(seat_row(seat, selected, focused, handle, weak, cx));
+                let probe = (index == 0).then(|| first_icon.clone());
+                let content = div().child(seat_row(seat, selected, focused, handle, probe, weak, cx));
                 let row = div()
                     .w_full()
                     .when(index + 1 < seats.len(), |row| row.mb(px(spacing::XXXS)))
@@ -561,6 +569,7 @@ fn seat_row(
     selected: bool,
     keyboard_focused: bool,
     focus: Option<&FocusHandle>,
+    icon_probe: Option<std::rc::Rc<std::cell::Cell<Option<gpui::Point<gpui::Pixels>>>>>,
     weak: &WeakEntity<Sidebar>,
     cx: &gpui::App,
 ) -> impl IntoElement {
@@ -600,7 +609,20 @@ fn seat_row(
                 .min_w_0()
                 .items_center()
                 .gap(px(spacing::XS))
-                .child(seat_avatar(seat, SIDEBAR_SEAT_AVATAR_SIZE, cx))
+                .child(
+                    div()
+                        .relative()
+                        .flex_none()
+                        .child(seat_avatar(seat, SIDEBAR_SEAT_AVATAR_SIZE, cx))
+                        .children(icon_probe.map(|probe| {
+                            gpui::canvas(
+                                move |bounds, _, _| probe.set(Some(bounds.origin)),
+                                |_, _, _, _| {},
+                            )
+                            .absolute()
+                            .size_full()
+                        })),
+                )
                 .child(
                     div()
                         .min_w_0()
