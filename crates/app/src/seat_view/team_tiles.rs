@@ -556,7 +556,18 @@ impl TeamTiles {
     }
 
     fn resize(&mut self, column: usize, width: f32, cx: &mut Context<Self>) {
-        let width = width.clamp(MIN_TILE_WIDTH, crate::components::CHAT_COLUMN_MAX_WIDTH);
+        let view = f32::from(self.scroll.bounds().size.width);
+        let width = if view > 0. {
+            // Snap to a whole number of columns across the grid, so no tile is ever cut off by
+            // the window's edge at rest.
+            let most = (view / MIN_TILE_WIDTH).floor().max(1.);
+            let fewest = (view / crate::components::CHAT_COLUMN_MAX_WIDTH)
+                .ceil()
+                .clamp(1., most);
+            view / (view / width).round().clamp(fewest, most)
+        } else {
+            width.clamp(MIN_TILE_WIDTH, crate::components::CHAT_COLUMN_MAX_WIDTH)
+        };
         // Keep the dragged column's left edge still, so the divider follows the pointer.
         let left = column as f32 * self.tile_width() + f32::from(self.scroll.offset().x);
         self.manual_width = Some(width);
@@ -669,15 +680,6 @@ impl TeamTiles {
                     .flex_col()
                     .children(tile.map(|tile| tile.transcript.clone())),
             )
-            .when(selected, |tile| {
-                tile.child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .border_2()
-                        .border_color(theme.accent),
-                )
-            })
             .when(keyboard_focused && !selected, |tile| {
                 tile.child(crate::theme::focus_outline(0., 2., theme.focus))
             })
@@ -892,6 +894,22 @@ impl Render for TeamTiles {
                 )
             })
             .collect();
+        // The selection ring paints last and spans the whole cell, so neither the divider on the
+        // tile's right edge nor the line under it cuts into the ring.
+        let ring: Vec<_> = placed
+            .iter()
+            .filter(|placed| placed.seat.seat == self.selected)
+            .map(|placed| {
+                div()
+                    .absolute()
+                    .left(px(placed.column as f32 * width))
+                    .top(gpui::relative(placed.row as f32 / rows))
+                    .w(px(placed.span.columns as f32 * width))
+                    .h(gpui::relative(placed.span.rows as f32 / rows))
+                    .border_2()
+                    .border_color(theme.accent)
+            })
+            .collect();
         div()
             .id("team-tiles")
             .debug_selector(|| "team-tiles".into())
@@ -950,7 +968,8 @@ impl Render for TeamTiles {
                     .h_full()
                     .w(px(width * self.column_count() as f32))
                     .children(tiles)
-                    .children(dividers),
+                    .children(dividers)
+                    .children(ring),
             )
     }
 }
