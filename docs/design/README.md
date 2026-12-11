@@ -51,6 +51,7 @@ Open [product.figcraft](product.figcraft) or [website.figcraft](website.figcraft
 | File viewer > Circular header controls, Project files selected | [Light mode](previews/file-viewer-circular-controls-light.png) · [Dark mode](previews/file-viewer-circular-controls-dark.png) · Top bar, viewer closed (folder button shown): [Light](previews/file-viewer-top-bar-folder-shown-light.png) · [Dark](previews/file-viewer-top-bar-folder-shown-dark.png) · Viewer open (folder button hidden): [Light](previews/file-viewer-top-bar-folder-hidden-light.png) · [Dark](previews/file-viewer-top-bar-folder-hidden-dark.png) |
 | Quick Entry > Dictation error with draft kept | [Light mode](previews/quick-entry-dictation-error-light.png) · [Dark mode](previews/quick-entry-dictation-error-dark.png) |
 | Settings > Providers > New seats default (Prefer speed, Balanced, Prefer deeper reasoning) | [Light mode](previews/settings-providers-new-seats-light.png) · [Dark mode](previews/settings-providers-new-seats-dark.png) |
+| Menu bar status item and Quit hint | [Seats working, all idle, first ⌘Q](previews/menu-bar-and-quit-hint-light.png) |
 | Website | [Desktop](previews/website-desktop.png) · [Mobile](previews/website-mobile.png) · Changelog: [Desktop](previews/changelog-desktop.png) · [Mobile](previews/changelog-mobile.png) |
 
 ## Edit a branch copy

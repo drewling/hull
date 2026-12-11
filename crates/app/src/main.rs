@@ -22,6 +22,8 @@ mod keep_awake;
 mod keymap;
 mod launch;
 mod list_nav;
+#[cfg(target_os = "macos")]
+mod menu_bar;
 mod menus;
 mod model_catalog;
 mod model_display;
@@ -255,7 +257,10 @@ fn main() {
                 launch.data_dir.as_deref(),
             ));
             #[cfg(target_os = "macos")]
-            keep_awake::start(cx);
+            {
+                keep_awake::start(cx);
+                menu_bar::start(cx);
+            }
             quick_entry::sync_hotkey(cx);
             cx.set_global(appearance_overrides);
             #[cfg(feature = "offscreen-capture")]
@@ -504,7 +509,9 @@ fn check_for_updates(_: &CheckForUpdates, cx: &mut App) {
 }
 
 fn quit(_: &Quit, cx: &mut App) {
-    if !cx.global::<QuitWarningState>().response_active() {
+    let state = cx.global::<QuitWarningState>().clone();
+    let active_response = state.response_active();
+    if !active_response && state.is_second_press() {
         begin_graceful_quit(cx);
         return;
     }
@@ -513,7 +520,19 @@ fn quit(_: &Quit, cx: &mut App) {
         .active_window()
         .or_else(|| cx.windows().into_iter().next());
     if let Some(window) = window
-        && let Err(error) = window.update(cx, |_, window, cx| show_quit_warning(window, cx))
+        && let Err(error) = window.update(cx, |_, window, cx| {
+            if active_response {
+                show_quit_warning(window, cx);
+            } else {
+                use crate::toast_stack::ToastWindowExt as _;
+                window.push_toast(
+                    toast_stack::Notice::default()
+                        .id::<QuitWarningState>()
+                        .message("Press ⌘Q again to quit Hull"),
+                    cx,
+                );
+            }
+        })
     {
         tracing::warn!(%error, "could not show quit confirmation");
     }

@@ -2,6 +2,17 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-alpha.28 (2026-12-11)
+
+### New
+
+- A Hull icon in the macOS menu bar shows how many seats are working. Its menu lists the working seats by project, has the Keep Mac awake toggle (kept in step with Settings) and brings Hull forward.
+
+### Improved
+
+- ⌘Q now asks you to press it again within a few seconds, so an accidental press no longer quits Hull. The warning for an active chat response is unchanged.
+- The README and website show sharper captures and a smoother, seamlessly looping hero demo.
+
 ## v0.1.0-alpha.27 (2026-12-11)
 
 ### Improved
