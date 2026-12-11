@@ -1,4 +1,4 @@
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use crate::{McpServerFailure, McpSession, Runtime, RuntimeError, ToolRegistration};
 
@@ -7,7 +7,18 @@ pub(crate) fn auth_directory(data_dir: &std::path::Path) -> std::path::PathBuf {
     data_dir.join("mcp-auth")
 }
 
+/// How long host MCP servers may go unused before their processes are stopped to save memory.
+/// The next run or call starts them again.
+const IDLE_SHUTDOWN: Duration = Duration::from_secs(5 * 60);
+
 impl Runtime {
+    /// Records that a run or call needs the host servers, postponing idle shutdown.
+    pub(crate) fn touch_host_mcp(&self) {
+        if let Ok(mut context) = self.inner.host_mcp.write() {
+            context.last_used = tokio::time::Instant::now();
+        }
+    }
+
     pub(super) fn ensure_host_mcp_refresh_available(&self) -> Result<(), RuntimeError> {
         let context = self
             .inner
@@ -24,6 +35,7 @@ impl Runtime {
     /// Connects the local servers left unstarted at open. Concurrent first callers queue on the
     /// mutation gate, so one of them connects and the rest find the servers live.
     pub(crate) async fn start_host_mcp(&self) -> Result<(), RuntimeError> {
+        self.touch_host_mcp();
         let pending = || {
             self.inner
                 .host_mcp
@@ -130,6 +142,11 @@ impl Runtime {
             context.tools = tools;
             context.sessions = sessions;
             context.start_pending = false;
+            if !context.sessions.is_empty() && !context.reaper_running {
+                context.reaper_running = true;
+                let runtime = Arc::downgrade(&self.inner);
+                tokio::spawn(stop_idle_host_mcp(runtime));
+            }
         }
         self.inner
             .mcp_failures
@@ -178,6 +195,45 @@ impl Runtime {
                 .extend(failed);
             Err(RuntimeError::StoreWorkerFailed)
         }
+    }
+}
+
+/// Stops the host servers once nothing has used them for [`IDLE_SHUTDOWN`]; the next
+/// `start_host_mcp` connects them again. Ends with its Runtime or after the stop.
+async fn stop_idle_host_mcp(weak: std::sync::Weak<crate::RuntimeInner>) {
+    let idle_since = |weak: &std::sync::Weak<crate::RuntimeInner>| {
+        let inner = weak.upgrade()?;
+        let last_used = inner.host_mcp.read().ok()?.last_used;
+        Some(last_used + IDLE_SHUTDOWN)
+    };
+    while let Some(deadline) = idle_since(&weak) {
+        tokio::time::sleep_until(deadline).await;
+        let Some(inner) = weak.upgrade() else {
+            return;
+        };
+        let runtime = Runtime { inner };
+        let Ok(_permit) = runtime.inner.host_mcp_mutation_gate.acquire().await else {
+            return;
+        };
+        // A run or call may have touched the servers while this waited for the gate.
+        if idle_since(&weak).is_some_and(|deadline| deadline > tokio::time::Instant::now()) {
+            continue;
+        }
+        let sessions = runtime
+            .inner
+            .host_mcp
+            .read()
+            .map(|context| context.sessions.clone())
+            .unwrap_or_default();
+        // Pending first, so a run starting meanwhile waits for the gate and then reconnects.
+        if let Ok(mut context) = runtime.inner.host_mcp.write() {
+            context.start_pending = true;
+            context.reaper_running = false;
+        }
+        if let Err(error) = runtime.retire_host_mcp_sessions(&sessions).await {
+            tracing::warn!(%error, "stopping idle MCP servers failed");
+        }
+        return;
     }
 }
 

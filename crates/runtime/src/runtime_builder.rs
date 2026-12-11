@@ -308,17 +308,16 @@ impl Runtime {
             shell_environment,
         ) {
             Ok(runtime) => {
-                *runtime
-                    .inner
-                    .host_mcp
-                    .write()
-                    .map_err(|_| RuntimeError::StoreWorkerFailed)? = crate::HostMcpContext {
-                    tools: host_tools,
-                    sessions: host_sessions,
-                    retired: Vec::new(),
-                    refresh_failed: false,
-                    start_pending,
-                };
+                {
+                    let mut context = runtime
+                        .inner
+                        .host_mcp
+                        .write()
+                        .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+                    context.tools = host_tools;
+                    context.sessions = host_sessions;
+                    context.start_pending = start_pending;
+                }
                 if let Err(error) = runtime.pin_project_roots().await {
                     if let Err(shutdown_error) = runtime.shutdown(crate::ShutdownMode::Drain).await
                     {
@@ -435,7 +434,15 @@ impl Runtime {
                 skill_config_lock: Arc::new(Mutex::new(())),
                 provider_rate_limits: Mutex::new(HashMap::new()),
                 tools: tool_map,
-                host_mcp: RwLock::new(crate::HostMcpContext::default()),
+                host_mcp: RwLock::new(crate::HostMcpContext {
+                    tools: HashMap::new(),
+                    sessions: Vec::new(),
+                    retired: Vec::new(),
+                    refresh_failed: false,
+                    start_pending: false,
+                    last_used: tokio::time::Instant::now(),
+                    reaper_running: false,
+                }),
                 host_mcp_mutation_gate: tokio::sync::Semaphore::new(1),
                 project_host_contexts: RwLock::new(HashMap::new()),
                 mcp_failures: RwLock::new(HashMap::new()),

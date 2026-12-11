@@ -16,6 +16,7 @@ pub(super) async fn invoke_registered_mcp(
     else {
         return Err(RuntimeError::UnknownTool);
     };
+    runtime.touch_host_mcp();
     // Launching a browser or parsing a screenshot can take most of a minute; Stop ends it sooner.
     let deadline = Timestamp::now()
         .as_utc()

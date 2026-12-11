@@ -105,6 +105,72 @@ async fn concurrent_project_registration_reuses_one_host_mcp_child() {
     assert!(exit_marker.exists(), "shutdown closes the host child");
 }
 
+#[tokio::test]
+async fn idle_host_mcp_child_stops_and_the_next_run_starts_it_again() {
+    let directory = tempfile::tempdir().unwrap();
+    let data_dir = directory.path().join("data");
+    fs::create_dir_all(&data_dir).unwrap();
+    let start_marker = directory.path().join("mcp-started");
+    let exit_marker = directory.path().join("mcp-exited");
+    let fixture = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../mcp/tests/fixtures/server.py");
+    let config = serde_json::json!({
+        "mcpServers": {
+            "fixture": {
+                "command": "python3",
+                "cwd": directory.path(),
+                "args": [fixture.to_string_lossy(), "stdio"],
+                "env": {
+                    "MCP_START_MARKER": start_marker,
+                    "MCP_EXIT_MARKER": exit_marker
+                }
+            }
+        }
+    });
+    fs::write(
+        data_dir.join("mcp.json"),
+        serde_json::to_vec(&config).unwrap(),
+    )
+    .unwrap();
+    let env = environment(directory.path()).await;
+    let runtime = super::open_project_free_host_runtime(&data_dir, env)
+        .await
+        .unwrap()
+        .runtime;
+    runtime.start_host_mcp().await.unwrap();
+    let starts = || {
+        fs::read_to_string(&start_marker)
+            .unwrap_or_default()
+            .lines()
+            .count()
+    };
+    assert_eq!(starts(), 1);
+
+    // Servers stay up while recently used, then stop; the connection is already made, so only
+    // the idle timer is on the paused clock.
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(4 * 60)).await;
+    runtime.start_host_mcp().await.unwrap();
+    tokio::time::advance(Duration::from_secs(4 * 60)).await;
+    assert!(!exit_marker.exists(), "a used server keeps running");
+    tokio::time::advance(Duration::from_secs(2 * 60)).await;
+    while !exit_marker.exists() {
+        tokio::task::yield_now().await;
+    }
+    tokio::time::resume();
+
+    runtime.start_host_mcp().await.unwrap();
+    assert_eq!(starts(), 2, "the next run starts the server again");
+    assert!(
+        runtime
+            .scope_tools(None)
+            .unwrap()
+            .keys()
+            .any(|name| name.starts_with("mcp__fixture__"))
+    );
+    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+}
+
 #[test]
 fn default_route_write_rejects_near_limit_rewrite_without_corrupting_config() {
     let directory = tempfile::tempdir().unwrap();

@@ -405,7 +405,12 @@ impl Runtime {
         } else {
             context.project()
         };
-        let Some(registration) = self.scope_tool(scope, call.name())? else {
+        // An idle host server was stopped; a run that prepared its tools earlier starts it again.
+        let mut registration = self.scope_tool(scope, call.name())?;
+        if registration.is_none() && self.start_host_mcp().await.is_ok() {
+            registration = self.scope_tool(scope, call.name())?;
+        }
+        let Some(registration) = registration else {
             return self.unavailable_tool(scope, call);
         };
         if matches!(registration.backend, ToolBackend::ProjectRequired) {
