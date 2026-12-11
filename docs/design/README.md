@@ -22,6 +22,7 @@ Open [product.figcraft](product.figcraft) or [website.figcraft](website.figcraft
 | Project menu > Delete project, archived project | [Light mode](previews/project-menu-archived-delete-light.png) · [Dark mode](previews/project-menu-archived-delete-dark.png) |
 | Project > Delete from Hull confirmation | [Light mode](previews/project-delete-confirm-light.png) · [Dark mode](previews/project-delete-confirm-dark.png) |
 | Composer > Pasted image | [Light mode](previews/composer-pasted-image-light.png) · [Dark mode](previews/composer-pasted-image-dark.png) |
+| Transcript > Message time on hover | [Light mode](previews/message-hover-timestamp-light.png) · [Dark mode](previews/message-hover-timestamp-dark.png) |
 | Seat chat > Queued message with Take back | [Light mode](previews/seat-queued-take-back-light.png) · [Dark mode](previews/seat-queued-take-back-dark.png) |
 | Seat chat > Message taken back, draft kept | [Light mode](previews/seat-take-back-draft-light.png) · [Dark mode](previews/seat-take-back-draft-dark.png) |
 | Seat chat > Queued message already picked up | [Light mode](previews/seat-queued-picked-up-light.png) · [Dark mode](previews/seat-queued-picked-up-dark.png) |
