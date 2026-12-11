@@ -218,6 +218,8 @@ impl Runtime {
                         max_output_tokens
                     };
                     let mut compaction_applied = false;
+                    // Read once for this request: counting and dispatch share these validated bytes.
+                    let mut images = Vec::new();
                     'prepare_compaction: {
                     if final_landing_turn {
                         break 'prepare_compaction;
@@ -237,7 +239,7 @@ impl Runtime {
                         todo_nudge.as_ref().map(|(nudge, anchor)| (nudge, *anchor)),
                     );
                     conversation.clone_from(&full_projection);
-                    let images = self.load_image_attachments(&conversation).await?;
+                    images = self.load_image_attachments(&conversation, &[]).await?;
                     let has_existing_summary = prompt_history
                         .iter()
                         .any(|message| message.covered_up_to().is_some());
@@ -433,6 +435,7 @@ impl Runtime {
                             adapter: &provider.adapter,
                             conversation: &conversation,
                             tools: &call_tools,
+                            images: &images,
                             max_output_tokens: call_output_tokens,
                             effort: effort.clone(),
                             cancellation: &cancellation,

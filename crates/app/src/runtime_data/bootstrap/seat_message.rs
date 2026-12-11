@@ -225,7 +225,7 @@ impl super::RuntimeHostData {
                     return Ok(None);
                 };
                 let files = runtime
-                    .load_image_attachments(std::slice::from_ref(&message))
+                    .load_image_attachments(std::slice::from_ref(&message), &[])
                     .await?;
                 let attachments = message
                     .content()
@@ -238,7 +238,7 @@ impl super::RuntimeHostData {
                             }
                             _ => return None,
                         };
-                        let bytes = files.iter().find(|(file, _)| file == artifact)?.1.clone();
+                        let bytes = files.iter().find(|(file, _)| file == artifact)?.1.to_vec();
                         Some(std::sync::Arc::new(match name {
                             Some(name) => super::PendingAttachment {
                                 display_name: name.clone(),
