@@ -22,7 +22,8 @@ mod target;
 use target::{TargetError, TargetScope};
 
 const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
-const MAX_OUTPUT_BYTES: usize = 80 * 1024;
+const PAGE_BYTES: usize = 24 * 1024;
+const MAX_FEED_ENTRIES: usize = 25;
 const MAX_HTML_NESTING_DEPTH: usize = 200;
 const MAX_REDIRECTS: usize = 10;
 const FETCH_DEADLINE: Duration = Duration::from_secs(30);
@@ -32,6 +33,8 @@ const SAFETY_NOTE: &str =
 #[serde(deny_unknown_fields)]
 struct FetchArguments {
     url: String,
+    #[serde(default)]
+    offset: usize,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -43,6 +46,9 @@ struct FetchOutput {
     content_type: String,
     markdown: String,
     truncated: bool,
+    /// Pass as `offset` to read the next section of a long page.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    next_offset: Option<usize>,
 }
 
 #[derive(Clone, Debug)]
@@ -90,9 +96,10 @@ impl WebFetchTool {
     fn new(resolver: Arc<dyn AddressResolver>) -> Self {
         let schema_value: Value = serde_json::json!({
             "type": "object",
-            "description": "Fetch a public web page and return its text.",
+            "description": "Fetch a public web page and return its text. Long pages come back in sections: when next_offset is present, call again with it as offset to read on. RSS and Atom feeds return a list of entries.",
             "properties": {
-                "url": {"type": "string", "minLength": 1}
+                "url": {"type": "string", "minLength": 1},
+                "offset": {"type": "integer", "minimum": 0, "description": "Byte offset into the page text, from a previous next_offset."}
             },
             "required": ["url"],
             "additionalProperties": false
@@ -135,8 +142,14 @@ impl RuntimeTool for WebFetchTool {
                     "web_fetch accepts only HTTP or HTTPS URLs without embedded credentials.",
                 ));
             };
-            match fetch_with_deadline(&url, self.resolver.as_ref(), &cancellation, FETCH_DEADLINE)
-                .await
+            match fetch_with_deadline(
+                &url,
+                arguments.offset,
+                self.resolver.as_ref(),
+                &cancellation,
+                FETCH_DEADLINE,
+            )
+            .await
             {
                 Ok(output) => match serde_json::to_string(&output) {
                     Ok(text) => Ok(crate::tools::tool_success(text)),
@@ -155,13 +168,14 @@ pub(crate) fn registration() -> ToolRegistration {
 
 async fn fetch_with_deadline(
     url: &Url,
+    offset: usize,
     resolver: &dyn AddressResolver,
     cancellation: &CancellationToken,
     deadline: Duration,
 ) -> Result<FetchOutput, FetchFailure> {
     tokio::select! {
         () = cancellation.cancelled() => Err(FetchFailure::cancelled()),
-        result = tokio::time::timeout(deadline, fetch(url, resolver, cancellation)) => {
+        result = tokio::time::timeout(deadline, fetch(url, offset, resolver, cancellation)) => {
             result.unwrap_or(Err(FetchFailure::deadline()))
         }
     }
@@ -169,11 +183,13 @@ async fn fetch_with_deadline(
 
 async fn fetch(
     original: &Url,
+    offset: usize,
     resolver: &dyn AddressResolver,
     cancellation: &CancellationToken,
 ) -> Result<FetchOutput, FetchFailure> {
     fetch_with_sender(
         original,
+        offset,
         resolver,
         cancellation,
         |client, url, cancellation| {
@@ -190,6 +206,7 @@ type SendFuture = Pin<Box<dyn Future<Output = Result<reqwest::Response, FetchFai
 
 async fn fetch_with_sender<F>(
     original: &Url,
+    offset: usize,
     resolver: &dyn AddressResolver,
     cancellation: &CancellationToken,
     send: F,
@@ -208,8 +225,7 @@ where
         () = cancellation.cancelled() => return Err(FetchFailure::cancelled()),
         result = render => result.map_err(|_| FetchFailure::conversion_failed())??,
     };
-    let content_budget = MAX_OUTPUT_BYTES.saturating_sub(SAFETY_NOTE.len());
-    let (markdown, truncated) = truncate_utf8(&rendered, content_budget);
+    let (markdown, next_offset) = page_utf8(&rendered, offset, PAGE_BYTES);
     Ok(FetchOutput {
         status: "ok",
         original_url: redact_url(original),
@@ -217,7 +233,8 @@ where
         retrieved_at: Timestamp::now().as_utc().to_string(),
         content_type,
         markdown: format!("{SAFETY_NOTE}{markdown}"),
-        truncated: truncated || body_truncated,
+        truncated: next_offset.is_some() || body_truncated,
+        next_offset,
     })
 }
 
@@ -249,7 +266,7 @@ where
         let status = response.status();
         if !is_redirect(status) {
             if !status.is_success() {
-                return Err(FetchFailure::http_status());
+                return Err(FetchFailure::http_status(status));
             }
             return Ok(FetchedPage {
                 final_url: current,
@@ -278,7 +295,7 @@ async fn send_get(
     tokio::select! {
         () = cancellation.cancelled() => Err(FetchFailure::cancelled()),
         response = client.get(url.clone())
-            .header(reqwest::header::ACCEPT, "text/html, application/xhtml+xml, text/plain, application/json;q=0.9, text/*;q=0.8")
+            .header(reqwest::header::ACCEPT, "text/html, application/xhtml+xml, text/plain, application/json;q=0.9, text/*;q=0.8, application/rss+xml, application/atom+xml, application/xml;q=0.8")
             .send() => response.map_err(|_| FetchFailure::request_failed()),
     }
 }
@@ -336,6 +353,8 @@ fn is_supported_content_type(content_type: &str) -> bool {
         || content_type.starts_with("text/")
         || content_type == "application/json"
         || content_type.ends_with("+json")
+        || content_type == "application/xml"
+        || content_type.ends_with("+xml")
 }
 
 fn is_html(content_type: &str) -> bool {
@@ -347,7 +366,7 @@ fn is_html(content_type: &str) -> bool {
 fn render_content(content_type: &str, body: &[u8], base: &Url) -> Result<String, FetchFailure> {
     let source = String::from_utf8_lossy(body);
     if !is_html(content_type) {
-        return Ok(source.into_owned());
+        return Ok(render_feed(&source).unwrap_or_else(|| source.into_owned()));
     }
     validate_html_nesting(&source)?;
     let config = dom_smoothie::Config {
@@ -364,6 +383,70 @@ fn render_content(content_type: &str, body: &[u8], base: &Url) -> Result<String,
     } else {
         format!("# {title}\n\n{}", article.text_content)
     })
+}
+
+/// Lists the entries of an RSS or Atom feed in the publisher's order, or `None`
+/// when the text is not a feed.
+fn render_feed(source: &str) -> Option<String> {
+    let document = roxmltree::Document::parse(source).ok()?;
+    let root = document.root_element();
+    if !matches!(root.tag_name().name(), "rss" | "feed" | "RDF") {
+        return None;
+    }
+    let child_text = |node: roxmltree::Node, names: &[&str]| {
+        node.children()
+            .find(|child| names.contains(&child.tag_name().name()))
+            .and_then(|child| child.text())
+            .map(|text| text.trim().to_owned())
+            .filter(|text| !text.is_empty())
+    };
+    let entries = root
+        .descendants()
+        .filter(|node| matches!(node.tag_name().name(), "item" | "entry"))
+        .collect::<Vec<_>>();
+    let mut out = String::new();
+    let feed_title = root
+        .descendants()
+        .find(|node| {
+            node.tag_name().name() == "title"
+                && node
+                    .parent()
+                    .is_some_and(|parent| !matches!(parent.tag_name().name(), "item" | "entry"))
+        })
+        .and_then(|node| node.text())
+        .map(str::trim)
+        .filter(|title| !title.is_empty());
+    if let Some(title) = feed_title {
+        out.push_str(&format!("# {title}\n\n"));
+    }
+    for entry in entries.iter().take(MAX_FEED_ENTRIES) {
+        let title = child_text(*entry, &["title"]).unwrap_or_else(|| "(untitled)".to_owned());
+        let link = entry
+            .children()
+            .filter(|child| child.tag_name().name() == "link")
+            .find_map(|link| {
+                link.attribute("href")
+                    .map(str::to_owned)
+                    .or_else(|| link.text().map(|text| text.trim().to_owned()))
+            })
+            .filter(|link| !link.is_empty());
+        let date = child_text(*entry, &["pubDate", "published", "updated", "date"]);
+        out.push_str(&format!("- {title}"));
+        if let Some(link) = link {
+            out.push_str(&format!(" ({link})"));
+        }
+        if let Some(date) = date {
+            out.push_str(&format!(", {date}"));
+        }
+        out.push('\n');
+    }
+    if entries.len() > MAX_FEED_ENTRIES {
+        out.push_str(&format!(
+            "\nShowing the first {MAX_FEED_ENTRIES} of {} entries.\n",
+            entries.len()
+        ));
+    }
+    Some(out)
 }
 
 /// Rejects pages nested deeply enough to overflow the converter's stack.
@@ -441,15 +524,22 @@ fn redact_url(url: &Url) -> String {
     redacted.to_string()
 }
 
-fn truncate_utf8(value: &str, max_bytes: usize) -> (String, bool) {
-    if value.len() <= max_bytes {
-        return (value.to_owned(), false);
-    }
-    let mut end = max_bytes;
-    while !value.is_char_boundary(end) {
-        end -= 1;
-    }
-    (value[..end].to_owned(), true)
+/// One section of `value` starting at the UTF-8 boundary at or below `offset`,
+/// and the offset of the next section when text remains.
+fn page_utf8(value: &str, offset: usize, max_bytes: usize) -> (String, Option<usize>) {
+    let boundary = |mut at: usize| {
+        at = at.min(value.len());
+        while !value.is_char_boundary(at) {
+            at -= 1;
+        }
+        at
+    };
+    let start = boundary(offset);
+    let end = boundary(start + max_bytes);
+    (
+        value[start..end].to_owned(),
+        (end < value.len()).then_some(end),
+    )
 }
 
 fn is_redirect(status: reqwest::StatusCode) -> bool {
@@ -532,10 +622,10 @@ impl FetchFailure {
             message: "The page is not HTML, text or JSON.".to_owned(),
         }
     }
-    fn http_status() -> Self {
+    fn http_status(status: reqwest::StatusCode) -> Self {
         Self {
             code: "http_error",
-            message: "The page returned an unsuccessful HTTP status.".to_owned(),
+            message: format!("The page returned HTTP {status}."),
         }
     }
     fn invalid_redirect() -> Self {
