@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::theme::{ActiveHullTheme as _, INLINE_ICON_SIZE, META_SIZE};
+use crate::theme::{ActiveHullTheme as _, INLINE_ICON_SIZE, META_SIZE, spacing};
 use gpui::{Context, div, prelude::*, px};
 use gpui_component::{FocusableExt as _, Icon, IconName, Sizable as _};
 use gpui_kit::TestSupportExt as _;
@@ -203,7 +203,8 @@ impl TranscriptView {
         Some(
             div()
                 .absolute()
-                .bottom_0()
+                // Inside the tile, so the pill and its shadow clear a divider below.
+                .bottom(px(spacing::MD))
                 .left_0()
                 .right_0()
                 .flex()
