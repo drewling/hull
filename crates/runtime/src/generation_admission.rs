@@ -126,14 +126,13 @@ pub(super) async fn prepare(
             .ok_or(RuntimeError::SeatModelRouteUnavailable)?,
     )?;
 
-    let prior_chat_history = match input.work {
-        Some((scope, _)) => {
-            runtime
-                .load_generation_chat_history(scope.project(), input.owner)
-                .await?
-        }
-        None => runtime.load_host_chat_history().await?,
+    let (history_project, history_seat) = match input.work {
+        Some((scope, _)) => (Some(scope.project()), input.owner),
+        None => (None, hull_core::SeatId::HULL_LEAD),
     };
+    let prior_chat_history = runtime
+        .load_generation_chat_history(history_project, history_seat)
+        .await?;
 
     let (admission, transcript_history, prior_transcript_sequence) =
         prepare_first_admission(runtime, &input, &routes, wake_admission).await?;
