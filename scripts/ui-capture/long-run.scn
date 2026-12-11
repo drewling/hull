@@ -1,0 +1,33 @@
+# 1280x1000 with HULL_CAPTURE_LONG_RUN=1. One long run: latest reply, far back with Find, then back to the latest reply.
+click:75,186
+wait-for-button Show work plan
+sleep:6000
+shot latest
+scroll 0 40000
+sleep:1500
+scroll 0 40000
+sleep:1500
+scroll 0 40000
+sleep:1500
+scroll 0 40000
+sleep:4000
+cmd+f
+text:saffron-lantern
+sleep:300
+enter
+sleep:8000
+shot far-back-find
+scroll 0 -40000
+sleep:1500
+scroll 0 -40000
+sleep:1500
+scroll 0 -40000
+sleep:1500
+scroll 0 -40000
+sleep:1500
+scroll 0 -40000
+sleep:1500
+scroll 0 -40000
+sleep:6000
+shot returned
+sleep:3000
