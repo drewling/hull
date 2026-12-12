@@ -683,42 +683,43 @@ fn stop_team_button(
 pub(super) fn project_seat_state_counts(
     model: &ProjectHomeModel,
     seats: &[crate::project_home::ProjectHomeSeat],
-) -> Option<(usize, usize, usize, usize)> {
+) -> Option<Vec<(usize, &'static str)>> {
     if model.folder_issue.is_some() || model.recovery_issue.is_some() {
         return None;
     }
     use crate::project_home::ProjectSeatStatus;
-    let (mut working, mut waiting, mut idle, mut unknown) = (0, 0, 0, 0);
+    let mut counts = [
+        (0, "working"),
+        (0, "waiting"),
+        (0, "failed"),
+        (0, "interrupted"),
+        (0, "idle"),
+        (0, "status unknown"),
+    ];
     for seat in seats {
-        match model.seat_status(seat) {
-            ProjectSeatStatus::Running => working += 1,
-            ProjectSeatStatus::Queued | ProjectSeatStatus::Waiting => waiting += 1,
-            ProjectSeatStatus::Idle => idle += 1,
-            ProjectSeatStatus::Unknown => unknown += 1,
-        }
+        let slot = match model.seat_status(seat) {
+            ProjectSeatStatus::Running => 0,
+            ProjectSeatStatus::Queued | ProjectSeatStatus::Waiting => 1,
+            ProjectSeatStatus::Failed => 2,
+            ProjectSeatStatus::Interrupted => 3,
+            ProjectSeatStatus::Idle => 4,
+            ProjectSeatStatus::Unknown => 5,
+        };
+        counts[slot].0 += 1;
     }
-    Some((working, waiting, idle, unknown))
+    Some(counts.into_iter().filter(|(count, _)| *count > 0).collect())
 }
 
 pub(super) fn seat_state_summary(
-    working: usize,
-    waiting: usize,
-    idle: usize,
-    unknown: usize,
+    counts: &[(usize, &'static str)],
     cx: &gpui::App,
 ) -> impl IntoElement + use<> {
     let theme = cx.hull_theme();
-    let labels = [
-        (working, "working"),
-        (waiting, "waiting"),
-        (idle, "idle"),
-        (unknown, "status unknown"),
-    ]
-    .into_iter()
-    .filter(|(count, _)| *count > 0)
-    .map(|(count, label)| format!("{count} {label}"))
-    .collect::<Vec<_>>()
-    .join(" · ");
+    let labels = counts
+        .iter()
+        .map(|(count, label)| format!("{count} {label}"))
+        .collect::<Vec<_>>()
+        .join(" · ");
     div()
         .text_size(px(META_SIZE))
         .text_color(theme.text_muted)

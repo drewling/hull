@@ -26,7 +26,7 @@ impl AppSeatStatus {
             Self::Waiting => "Waiting",
             Self::Idle => "Idle",
             Self::Failed => "Failed",
-            Self::Stale => "Stale",
+            Self::Stale => "Interrupted",
             Self::Unknown => "Unknown",
         }
     }

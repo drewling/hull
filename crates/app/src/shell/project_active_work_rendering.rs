@@ -406,6 +406,10 @@ pub(super) fn project_home_active_work_row(
         "Status unknown".to_owned()
     } else if seat_statuses.contains(&ProjectSeatStatus::Waiting) {
         "Waiting on you".to_owned()
+    } else if seat_statuses.contains(&ProjectSeatStatus::Failed) {
+        "Failed".to_owned()
+    } else if seat_statuses.contains(&ProjectSeatStatus::Interrupted) {
+        "Interrupted".to_owned()
     } else if !seat_statuses.is_empty() {
         "Status unknown".to_owned()
     } else {
@@ -419,7 +423,8 @@ pub(super) fn project_home_active_work_row(
     let cancellation_declaration = cancellation_declaration_label(item.cancellation.as_ref());
     let status_color = match status.as_str() {
         "Running" => theme.status_running,
-        "Waiting on you" | "Queued" | "Paused" => theme.status_waiting,
+        "Waiting on you" | "Queued" | "Paused" | "Interrupted" => theme.status_waiting,
+        "Failed" => theme.status_error,
         _ => theme.text_muted,
     };
     let title = item.title.clone();

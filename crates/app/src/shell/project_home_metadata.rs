@@ -83,13 +83,13 @@ pub(super) fn project_home_metadata(
                 let mut seat_summary = h_flex()
                     .gap(px(spacing::XXS))
                     .child(format!("{seat_count} seat{seat_suffix}"));
-                if let Some((working, waiting, idle, unknown)) =
+                if let Some(counts) =
                     project_seat_state_counts(model, seats)
                 {
-                    if working + waiting + idle + unknown > 0 {
+                    if !counts.is_empty() {
                         seat_summary = seat_summary
                             .child("·")
-                            .child(seat_state_summary(working, waiting, idle, unknown, cx));
+                            .child(seat_state_summary(&counts, cx));
                     }
                 } else {
                     live_status_note = Some("Live status is unconfirmed.".to_owned());
