@@ -6,9 +6,9 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 
 ### Improved
 
-- Seat instructions can be retried in place after a failed load, and share their editor with Hull instructions in Settings.
-- A Stop hook that asks for another attempt now sees the rejected draft in the next request, before the feedback.
-- Code mode keeps the list of finished calls when a script times out or its worker is lost; calls that may not have finished are marked unknown. An empty "Tool calls" heading is no longer shown.
+- If seat instructions fail to load, you can retry without closing the dialog.
+- When a Stop hook asks for a revision, the agent now receives its draft followed by the feedback. Only the revised answer appears in chat.
+- If a code mode script times out or its worker stops, you can see which tool calls finished and which have an unknown outcome.
 - Long tool-heavy runs reuse already loaded screenshots and avoid copying large tool results for post-tool hooks.
 
 ### Fixed
