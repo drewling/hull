@@ -1,27 +1,16 @@
 use std::{cell::Cell, rc::Rc};
 
 use gpui::{
-    Context, FocusHandle, InteractiveElement, IntoElement, KeyBinding, Pixels, Render, Styled,
-    Window, div, prelude::*, px,
+    Context, InteractiveElement, IntoElement, Pixels, Render, Styled, Window, div, prelude::*, px,
 };
-use gpui_component::{ElementExt as _, resizable::ResizeHandle};
-
-use gpui_kit::TestSupportExt;
+use gpui_component::ElementExt as _;
 
 use super::FilePreview;
-use crate::theme::{ActiveHullTheme as _, FILE_DIVIDER_HIT_WIDTH, spacing};
+use crate::components::{ResizeLeft, ResizeRight, resize_divider};
+use crate::theme::{FILE_DIVIDER_HIT_WIDTH, spacing};
 
 pub(super) const FILE_VIEWER_MIN_WIDTH: f32 = 240.0;
 const FILE_TREE_MIN_WIDTH: f32 = 96.0;
-
-gpui::actions!(hull_file_divider, [ResizeLeft, ResizeRight]);
-
-pub(crate) fn file_divider_bindings() -> [KeyBinding; 2] {
-    [
-        KeyBinding::new("left", ResizeLeft, Some("FileDivider")),
-        KeyBinding::new("right", ResizeRight, Some("FileDivider")),
-    ]
-}
 
 #[derive(Clone, Copy)]
 pub(super) enum FileDivider {
@@ -40,57 +29,6 @@ impl Render for FileResize {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
     }
-}
-
-/// A divider's focusable hit area around the stock resize handle, shared by the file panels, the
-/// Terminal and the team tiles. It draws the sidebar divider's line, rotated for horizontal
-/// splits, plus a keyboard focus ring. `handle` adds the caller's drag and pointer behavior.
-pub(crate) fn resize_divider<T: Clone + Render + 'static, F>(
-    id: &'static str,
-    label: &'static str,
-    axis: gpui::Axis,
-    focus: &FocusHandle,
-    window: &Window,
-    cx: &gpui::App,
-    handle: F,
-) -> impl InteractiveElement + Styled + IntoElement + use<T, F>
-where
-    F: FnOnce(ResizeHandle<T, T>) -> ResizeHandle<T, T>,
-{
-    let hit = px(FILE_DIVIDER_HIT_WIDTH);
-    let horizontal = axis == gpui::Axis::Horizontal;
-    let ring = (focus.is_focused(window) && window.last_input_was_keyboard()).then(|| {
-        // The ring wraps the one-pixel line the handle draws at the center of the hit area.
-        div()
-            .absolute()
-            .when(horizontal, |anchor| {
-                anchor.left(hit / 2.).top_0().w(px(1.)).h_full()
-            })
-            .when(!horizontal, |anchor| {
-                anchor.top(hit / 2.).left_0().h(px(1.)).w_full()
-            })
-            .child(
-                crate::theme::focus_outline(3., -3., cx.hull_theme().focus)
-                    .debug_selector(|| "resize-keyboard-focus".into()),
-            )
-    });
-    let line = gpui_component::resizable::resize_handle::<T, T>(id, axis)
-        .debug_selector(move || id.to_owned());
-    let line = div()
-        .absolute()
-        .child(handle(line))
-        .when(horizontal, |line| line.left(hit / 2.).top_0().h_full())
-        .when(!horizontal, |line| line.top(hit / 2.).left_0().w_full());
-    div()
-        .id(id)
-        .test_support()
-        .track_focus(focus)
-        .role(gpui::Role::Splitter)
-        .aria_label(label)
-        .when(horizontal, |area| area.w(hit).h_full())
-        .when(!horizontal, |area| area.h(hit).w_full())
-        .child(line)
-        .children(ring)
 }
 
 impl FilePreview {

@@ -368,7 +368,11 @@ impl AppShell {
                         .tab_stop(false)
                         .child(self.sidebar.clone())
                         .when(!layout.sidebar_collapsed, |sidebar| {
-                            sidebar.child(sidebar_resize_handle(cx))
+                            sidebar.child(sidebar_resize_handle(
+                                &self.sidebar_resize_focus,
+                                window,
+                                cx,
+                            ))
                         }),
                 );
             }

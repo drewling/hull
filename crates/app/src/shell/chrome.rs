@@ -193,6 +193,16 @@ impl AppShell {
             .update(cx, |sidebar, cx| sidebar.set_width(width, cx));
     }
 
+    /// A key press on the focused divider, held to the same limits as a drag.
+    fn resize_sidebar_by(&mut self, delta: f32, window: &mut Window, cx: &mut Context<Self>) {
+        let width = clamped_sidebar_width(
+            self.sidebar.read(cx).width() + delta,
+            f32::from(window.bounds().size.width),
+        );
+        self.sidebar
+            .update(cx, |sidebar, cx| sidebar.set_width(width, cx));
+    }
+
     pub(super) fn close_sidebar_overlay_after_resize(
         &mut self,
         window: &mut Window,
@@ -215,19 +225,47 @@ impl AppShell {
     }
 }
 
-pub(super) fn sidebar_resize_handle(cx: &mut Context<AppShell>) -> impl IntoElement {
-    gpui_component::resizable::resize_handle::<SidebarResize, SidebarResize>(
+pub(super) fn sidebar_resize_handle(
+    focus: &gpui::FocusHandle,
+    window: &Window,
+    cx: &mut Context<AppShell>,
+) -> impl IntoElement {
+    let hit = crate::theme::FILE_DIVIDER_HIT_WIDTH;
+    let press_focus = focus.clone();
+    crate::components::resize_divider::<SidebarResize, _>(
         "sidebar-resize",
+        "Resize sidebar",
         gpui::Axis::Horizontal,
+        focus,
+        window,
+        cx,
+        |handle| {
+            handle
+                .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
+                    press_focus.focus(window, cx)
+                })
+                .on_drag(SidebarResize, |drag, _, _, cx| cx.new(|_| drag.clone()))
+                .on_click(cx.listener(|shell, event: &gpui::ClickEvent, _, cx| {
+                    if event.click_count() == 2 {
+                        shell
+                            .sidebar
+                            .update(cx, |sidebar, cx| sidebar.set_width(SIDEBAR_WIDTH, cx));
+                    }
+                }))
+        },
     )
-    .debug_selector(|| "sidebar-resize".to_owned())
-    .inside(gpui_component::resizable::HandleEdge::Trailing)
-    .on_drag(SidebarResize, |drag, _, _, cx| cx.new(|_| drag.clone()))
-    .on_click(cx.listener(|shell, event: &gpui::ClickEvent, _, cx| {
-        if event.click_count() == 2 {
-            shell
-                .sidebar
-                .update(cx, |sidebar, cx| sidebar.set_width(SIDEBAR_WIDTH, cx));
-        }
-    }))
+    .key_context("SidebarDivider")
+    .absolute()
+    .top_0()
+    .right(px(-hit / 2.))
+    .on_action(
+        cx.listener(|shell, _: &crate::components::ResizeLeft, window, cx| {
+            shell.resize_sidebar_by(-crate::theme::spacing::SM, window, cx);
+        }),
+    )
+    .on_action(
+        cx.listener(|shell, _: &crate::components::ResizeRight, window, cx| {
+            shell.resize_sidebar_by(crate::theme::spacing::SM, window, cx);
+        }),
+    )
 }

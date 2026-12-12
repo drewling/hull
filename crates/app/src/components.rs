@@ -421,6 +421,7 @@ mod copy_button;
 mod disclosure;
 mod list_state;
 mod menu_style;
+mod resize_divider;
 mod toggle;
 pub(crate) use disclosure::{DisclosureChevron, DisclosureReveal, enter_progress};
 pub(crate) use toggle::{checkbox, toggle};
@@ -432,6 +433,9 @@ pub(crate) use list_state::{
     error_state_with_button, loading_state, loading_status,
 };
 pub(crate) use menu_style::MenuStyle;
+pub(crate) use resize_divider::{
+    ResizeLeft, ResizeRight, horizontal_divider_bindings, resize_divider,
+};
 
 pub(crate) fn text_input_state(
     input: Input,

@@ -147,6 +147,7 @@ pub struct AppShell {
     sidebar_toggle_focus: FocusHandle,
     project_files_focus: FocusHandle,
     sidebar_region_focus: FocusHandle,
+    sidebar_resize_focus: FocusHandle,
     sidebar_switcher_focus: FocusHandle,
     /// Whether Away was on at the last change, and the pending exit that keeps its badge on screen
     /// while it fades out.
@@ -446,6 +447,7 @@ impl AppShell {
         let main_content_focus = cx.focus_handle();
         let sidebar_toggle_focus = cx.focus_handle().tab_stop(true);
         let sidebar_region_focus = cx.focus_handle();
+        let sidebar_resize_focus = cx.focus_handle().tab_stop(true);
         let sidebar_switcher_focus = cx.focus_handle();
         let no_project_open_folder_focus = cx.focus_handle().tab_stop(true);
         let no_project_open_folder_focus_pending = snapshot.project_name.is_none();
@@ -542,6 +544,7 @@ impl AppShell {
             sidebar_toggle_focus,
             project_files_focus: cx.focus_handle().tab_stop(true),
             sidebar_region_focus,
+            sidebar_resize_focus,
             sidebar_switcher_focus,
             project_picker_task: None,
             workspace_inbox_count,
