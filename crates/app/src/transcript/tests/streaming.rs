@@ -111,14 +111,14 @@ async fn streamed_response_stays_visible_until_durable_completion(
     });
     window
         .condition(&view, |view, _| {
-            view.provisional_text == "streamed answer" && !view.rows.is_empty()
+            *view.provisional_text == "streamed answer" && !view.rows.is_empty()
         })
         .await;
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
-            view.provisional_text.clear();
+            view.provisional_text = std::rc::Rc::default();
             view.recover_after_stream_lag(target, run, cx);
-            assert_eq!(view.provisional_text, "streamed answer");
+            assert_eq!(*view.provisional_text, "streamed answer");
             let sequence = view.provisional_sequence;
             let attempt = view.provisional_attempt.unwrap();
             let queued = ProvisionalOutput {
@@ -130,11 +130,11 @@ async fn streamed_response_stays_visible_until_durable_completion(
                 context_usage: None,
             };
             view.apply_provisional_event(target, run, true, Some(attempt), &queued, cx);
-            assert_eq!(view.provisional_text, "streamed answer");
+            assert_eq!(*view.provisional_text, "streamed answer");
             let newer_attempt = attempt.next().unwrap();
             view.provisional_attempt = Some(newer_attempt);
             view.apply_provisional_event(target, run, true, None, &queued, cx);
-            assert_eq!(view.provisional_text, "streamed answer");
+            assert_eq!(*view.provisional_text, "streamed answer");
             assert_eq!(view.provisional_attempt, Some(newer_attempt));
             view.provisional_attempt = Some(attempt);
             let next = ProvisionalOutput {
@@ -144,7 +144,7 @@ async fn streamed_response_stays_visible_until_durable_completion(
                 ..queued
             };
             view.apply_provisional_event(target, run, true, Some(attempt), &next, cx);
-            assert_eq!(view.provisional_text, "streamed answer next response");
+            assert_eq!(*view.provisional_text, "streamed answer next response");
             view.recover_after_stream_lag(target, run, cx);
         })
     });
@@ -404,10 +404,10 @@ async fn per_run_stream_close_keeps_completion_listener_for_transcript_finalizat
         .await
         .unwrap();
     window.run_until_parked();
-    window.update(|_, cx| assert_eq!(view.read(cx).provisional_text, "partial answer"));
+    window.update(|_, cx| assert_eq!(*view.read(cx).provisional_text, "partial answer"));
     drop(provisional_sender);
     window.run_until_parked();
-    window.update(|_, cx| assert_eq!(view.read(cx).provisional_text, "partial answer"));
+    window.update(|_, cx| assert_eq!(*view.read(cx).provisional_text, "partial answer"));
 
     completion_sender
         .send(Ok(hull_core::RunState::Completed))
@@ -426,7 +426,7 @@ fn provisional_output_resets_text_and_sequence_on_attempt_change() {
     let earlier = AttemptId::FIRST;
     let current = earlier.next().unwrap();
 
-    let mut text = "superseded output".to_owned();
+    let mut text = std::rc::Rc::new("superseded output".to_owned());
     let mut displayed_attempt = Some(earlier);
     let mut last_sequence = 4;
     assert!(append_provisional_output(
@@ -441,7 +441,7 @@ fn provisional_output_resets_text_and_sequence_on_attempt_change() {
             delta: "new attempt",
         },
     ));
-    assert_eq!(text, "new attempt");
+    assert_eq!(*text, "new attempt");
     assert_eq!(displayed_attempt, Some(current));
     assert_eq!(last_sequence, 5);
     assert!(!append_provisional_output(
@@ -456,7 +456,7 @@ fn provisional_output_resets_text_and_sequence_on_attempt_change() {
             delta: "stale output",
         },
     ));
-    assert_eq!(text, "new attempt");
+    assert_eq!(*text, "new attempt");
     assert!(!append_provisional_output(
         &mut text,
         &mut displayed_attempt,
@@ -469,13 +469,13 @@ fn provisional_output_resets_text_and_sequence_on_attempt_change() {
             delta: "wrong run",
         },
     ));
-    assert_eq!(text, "new attempt");
+    assert_eq!(*text, "new attempt");
 
-    let mut activity_text = "superseded output".to_owned();
+    let mut activity_text = std::rc::Rc::new("superseded output".to_owned());
     let mut activity_attempt = Some(earlier);
     let mut activity_sequence = 4;
     apply_activity_attempt_change(&mut activity_text, &mut activity_attempt, current);
-    assert_eq!(activity_text, "");
+    assert_eq!(*activity_text, "");
     assert_eq!(activity_attempt, Some(current));
     assert_eq!(activity_sequence, 4);
     assert!(append_provisional_output(
@@ -490,7 +490,7 @@ fn provisional_output_resets_text_and_sequence_on_attempt_change() {
             delta: "current output",
         },
     ));
-    assert_eq!(activity_text, "current output");
+    assert_eq!(*activity_text, "current output");
     assert_eq!(activity_sequence, 5);
 }
 
@@ -498,7 +498,7 @@ fn provisional_output_resets_text_and_sequence_on_attempt_change() {
 fn provisional_output_ignores_buffered_deltas_and_accepts_later_response() {
     let attempt = AttemptId::FIRST;
 
-    let mut text = "first call".to_owned();
+    let mut text = std::rc::Rc::new("first call".to_owned());
     let mut displayed_attempt = Some(attempt);
     let mut last_sequence = 3;
     assert!(!append_provisional_output(
@@ -513,7 +513,7 @@ fn provisional_output_ignores_buffered_deltas_and_accepts_later_response() {
             delta: " stale",
         },
     ));
-    assert_eq!(text, "first call");
+    assert_eq!(*text, "first call");
     assert_eq!(last_sequence, 3);
     assert!(append_provisional_output(
         &mut text,
@@ -527,6 +527,6 @@ fn provisional_output_ignores_buffered_deltas_and_accepts_later_response() {
             delta: " then second call",
         },
     ));
-    assert_eq!(text, "first call then second call");
+    assert_eq!(*text, "first call then second call");
     assert_eq!(last_sequence, 4);
 }

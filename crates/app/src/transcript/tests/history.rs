@@ -2174,15 +2174,15 @@ async fn refresh_keeps_open_tool_card_scroll_position_and_live_reply(
             view.read(cx).list.scroll_px_offset_for_scrollbar().y,
             offset
         );
-        view.update(cx, |view, _| view.provisional_text.clear());
+        view.update(cx, |view, _| view.provisional_text = std::rc::Rc::default());
     });
 
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
-            view.provisional_text = "Live reply".into();
+            view.provisional_text = std::rc::Rc::new("Live reply".into());
             view.refresh_committed_response(target, run, cx);
             assert_eq!(
-                view.provisional_text, "Live reply",
+                *view.provisional_text, "Live reply",
                 "reply stays until saved"
             );
         })

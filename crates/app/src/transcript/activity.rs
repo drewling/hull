@@ -149,7 +149,7 @@ impl TranscriptView {
             .is_some_and(|current| current.attempt != snapshot.attempt)
         {
             if self.provisional_attempt != Some(snapshot.attempt) {
-                self.provisional_reasoning.clear();
+                self.provisional_reasoning = Rc::default();
             }
             apply_activity_attempt_change(
                 &mut self.provisional_text,

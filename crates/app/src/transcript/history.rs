@@ -900,8 +900,8 @@ impl TranscriptView {
 
     fn drop_armed_provisional(&mut self) {
         if std::mem::take(&mut self.provisional_drop_armed) {
-            self.provisional_text.clear();
-            self.provisional_reasoning.clear();
+            self.provisional_text = Rc::default();
+            self.provisional_reasoning = Rc::default();
             self.provisional_attempt = None;
             self.provisional_sequence = 0;
             self.remeasure_provisional_row();
