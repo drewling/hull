@@ -20,6 +20,7 @@ use objc2_app_kit::{
     NSVariableStatusItemLength,
 };
 use objc2_foundation::{MainThreadMarker, NSString, ns_string};
+use tokio::sync::broadcast::error::TryRecvError;
 
 use crate::{
     shell::RuntimeHostGlobal, sidebar::PROJECT_PAGE_SIZE, voice_preferences::VoicePreferences,
@@ -62,6 +63,7 @@ struct Snapshot {
     /// Working seats per project, `None` for Hull chat.
     working: BTreeMap<Option<ProjectId>, usize>,
     keep_awake: bool,
+    keep_awake_error: Option<String>,
 }
 
 pub(crate) fn start(cx: &mut App) {
@@ -88,8 +90,32 @@ pub(crate) fn start(cx: &mut App) {
     cx.spawn(async move |cx| {
         let mut shown = None;
         let mut names = BTreeMap::new();
+        let mut changes = None;
         loop {
             let snapshot = cx.update(|cx| snapshot(cx));
+            // Only an unscoped change can rename a project, so seat activity never reloads names.
+            let data = cx.update(|cx| {
+                cx.try_global::<RuntimeHostGlobal>()
+                    .map(|host| host.0.data())
+            });
+            let receiver =
+                changes.get_or_insert_with(|| data.as_ref().map(|d| d.subscribe_changes()));
+            let mut renamed = false;
+            while let Some(received) = receiver.as_mut().map(|r| r.try_recv()) {
+                match received {
+                    Ok(hull_runtime::RuntimeChange::Data {
+                        project: None,
+                        decision: None,
+                    })
+                    | Err(TryRecvError::Lagged(_)) => renamed = true,
+                    Ok(_) => {}
+                    Err(_) => break,
+                }
+            }
+            if renamed {
+                names.clear();
+                shown = None;
+            }
             if shown.as_ref() != Some(&snapshot) {
                 if snapshot
                     .working
@@ -97,12 +123,8 @@ pub(crate) fn start(cx: &mut App) {
                     .flatten()
                     .any(|id| !names.contains_key(id))
                 {
-                    let data = cx.update(|cx| {
-                        cx.try_global::<RuntimeHostGlobal>()
-                            .map(|host| host.0.data())
-                    });
-                    let loaded = if let Some(data) = data {
-                        project_names(&data, &snapshot.working).await
+                    let loaded = if let Some(data) = &data {
+                        project_names(data, &snapshot.working).await
                     } else {
                         Ok(BTreeMap::new())
                     };
@@ -134,6 +156,9 @@ fn snapshot(cx: &App) -> Snapshot {
         keep_awake: cx
             .try_global::<VoicePreferences>()
             .is_some_and(|preferences| preferences.keep_awake),
+        keep_awake_error: cx
+            .try_global::<VoicePreferences>()
+            .and_then(|preferences| preferences.keep_awake_error.clone()),
     }
 }
 
@@ -169,9 +194,8 @@ fn choose(choice: Choice, cx: &mut App) {
             if cx.has_global::<VoicePreferences>() {
                 let preferences = cx.global_mut::<VoicePreferences>();
                 let enabled = !preferences.keep_awake;
-                if let Err(error) = preferences.set_keep_awake(enabled) {
-                    tracing::warn!(%error, "could not save keep awake from the menu bar");
-                }
+                // A failure stays on the preference, where the menu and Settings both show it.
+                drop(preferences.set_keep_awake(enabled));
             }
             // The Settings toggle reads the preference when it renders.
             cx.refresh_windows();
@@ -250,6 +274,15 @@ fn render(
         awake.setState(NSControlStateValueOn);
     }
     menu.addItem(&awake);
+    if let Some(error) = &snapshot.keep_awake_error {
+        menu.addItem(&row(
+            mtm,
+            &format!("Couldn’t save: {error}"),
+            None,
+            target,
+            false,
+        ));
+    }
     menu.addItem(&NSMenuItem::separatorItem(mtm));
     menu.addItem(&row(mtm, "Open Hull", Some(sel!(openHull:)), target, true));
     item.setMenu(Some(&menu));
