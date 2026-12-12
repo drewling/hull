@@ -169,6 +169,8 @@ impl Runtime {
     /// # Errors
     /// Returns an error if cancellation cannot be persisted or queue bookkeeping fails.
     pub async fn cancel_seat_message(&self, run: RunId) -> Result<bool, RuntimeError> {
+        // This also keeps the queue from claiming the message while its durable copy is removed.
+        let _submission = self.inner.seat_submission_gate.lock().await;
         let queued = {
             let active = self
                 .inner
@@ -178,13 +180,20 @@ impl Runtime {
             if active.contains_key(&run) {
                 None
             } else {
-                let Some(queued) = self.remove_queued_seat_message(run, false)? else {
+                let Some(saved) = self.queued_pending_message_id(run, false)? else {
                     return Ok(false);
                 };
-                Some(queued)
+                Some(saved)
             }
         };
-        if let Some(queued) = queued {
+        if let Some(saved) = queued {
+            if let Some(id) = saved {
+                self.store_call(move |store| store.delete_pending_message(id))
+                    .await?;
+            }
+            let queued = self
+                .remove_queued_seat_message(run, false)?
+                .ok_or(RuntimeError::StoreWorkerFailed)?;
             withdraw(queued);
             return Ok(true);
         }
@@ -234,17 +243,41 @@ impl Runtime {
     ) -> Result<Option<Message>, RuntimeError> {
         // The queue's lock is also what the seat holds to claim its next message, so exactly one
         // of the two wins.
-        let Some(queued) = self.remove_queued_seat_message(run, true)? else {
+        let _submission = self.inner.seat_submission_gate.lock().await;
+        let Some(saved) = self.queued_pending_message_id(run, true)? else {
             return Ok(None);
         };
-        let message = queued.input.message.clone();
-        let saved = queued.pending_message.as_ref().map(|pending| pending.id);
-        withdraw(queued);
         if let Some(id) = saved {
             self.store_call(move |store| store.delete_pending_message(id))
                 .await?;
         }
+        let queued = self
+            .remove_queued_seat_message(run, true)?
+            .ok_or(RuntimeError::StoreWorkerFailed)?;
+        let message = queued.input.message.clone();
+        withdraw(queued);
         Ok(Some(message))
+    }
+
+    fn queued_pending_message_id(
+        &self,
+        run: RunId,
+        user_only: bool,
+    ) -> Result<Option<Option<hull_core::MessageId>>, RuntimeError> {
+        let queues = self
+            .inner
+            .queued_seat_messages
+            .lock()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+        Ok(queues.values().find_map(|queue| {
+            queue
+                .messages
+                .iter()
+                .find(|message| {
+                    message.input.execution.run == run && (!user_only || from_user(message))
+                })
+                .map(|message| message.pending_message.as_ref().map(|pending| pending.id))
+        }))
     }
 
     fn remove_queued_seat_message(

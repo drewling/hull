@@ -638,6 +638,29 @@ async fn only_the_users_queued_message_can_be_taken_back() {
         .await
         .unwrap();
     assert_eq!(saved.len(), 2);
+    let connection = rusqlite::Connection::open(root.path().join("store.sqlite")).unwrap();
+    connection
+        .execute_batch(
+            "CREATE TRIGGER reject_take_back BEFORE DELETE ON pending_messages BEGIN SELECT RAISE(ABORT, 'injected delete failure'); END;",
+        )
+        .unwrap();
+    assert!(
+        runtime
+            .take_back_seat_message(correction_run)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        runtime
+            .queued_seat_messages(Some(ids.project), ids.bravo)
+            .unwrap()
+            .len(),
+        2,
+        "a failed durable delete leaves the message queued"
+    );
+    connection
+        .execute_batch("DROP TRIGGER reject_take_back;")
+        .unwrap();
     let taken = runtime
         .take_back_seat_message(correction_run)
         .await
@@ -650,6 +673,32 @@ async fn only_the_users_queued_message_can_be_taken_back() {
         .unwrap();
     assert_eq!(saved.len(), 1, "only the teammate's request stays saved");
     assert_eq!(saved[0].from_seat, ids.alpha);
+
+    let cancellation = CancellationToken::new();
+    let cancellation_run = RunId::new();
+    let mut cancellation_input = user_input(ids, text("cancel this correction"));
+    cancellation_input.execution.run = cancellation_run;
+    let cancelled = runtime
+        .send_to_seat_with_cancellation(cancellation_input, cancellation.clone())
+        .await
+        .unwrap();
+    cancellation.cancel();
+    assert!(matches!(
+        tokio::time::timeout(std::time::Duration::from_secs(10), cancelled.admitted)
+            .await
+            .unwrap()
+            .unwrap(),
+        Err(RuntimeError::RunNotActive)
+    ));
+    let saved = runtime
+        .store_call(move |store| store.pending_messages(Some(ids.project)))
+        .await
+        .unwrap();
+    assert_eq!(
+        saved.len(),
+        1,
+        "a cancelled user message is not replayed after restart"
+    );
 
     release.notify_one();
     first.wait_for_completion().await.unwrap();
