@@ -485,17 +485,14 @@ impl SeatView {
                     seat: *seat,
                     task: *task,
                 }),
-                crate::transcript::TranscriptEvent::Rewound { target, restored }
-                    if view.target == *target =>
-                {
-                    match restored {
-                        Some(taken) => view.restore_message(
-                            taken.text.clone(),
-                            taken.attachments.clone(),
-                            window,
-                            cx,
-                        ),
-                        None => view.focus_composer(window, cx),
+                crate::transcript::TranscriptEvent::Rewound { target, restored } => {
+                    match (view.target == *target, restored) {
+                        (true, Some(taken)) => view.restore_taken_back(taken.clone(), window, cx),
+                        (true, None) => view.focus_composer(window, cx),
+                        (false, Some(taken)) => {
+                            view.restore_to_saved_draft(*target, taken.clone(), window, cx);
+                        }
+                        (false, None) => {}
                     }
                 }
                 _ => {}

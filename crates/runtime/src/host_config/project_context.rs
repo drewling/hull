@@ -123,7 +123,7 @@ impl Runtime {
         contexts.insert(project, context);
         drop(contexts);
         self.inner.routine_scheduler_changed.notify_one();
-        self.deliver_pending_messages(Some(project));
+        self.deliver_pending_messages(project);
         Ok(())
     }
 

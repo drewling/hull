@@ -129,6 +129,7 @@ fn message(store: &Store) -> PendingMessage {
         text: "Review this question".into(),
         display_text: None,
         created_at: Timestamp::now(),
+        user_message: None,
     }
 }
 
@@ -733,6 +734,7 @@ fn project_pending(store: &Store, project: ProjectId, id: MessageId) -> PendingM
         text: "changed scope".into(),
         display_text: None,
         created_at: Timestamp::now(),
+        user_message: None,
     }
 }
 

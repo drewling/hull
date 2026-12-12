@@ -356,7 +356,7 @@ impl Runtime {
                 (text, Some(format!("Shell command finished ({status})"))),
                 None,
                 None,
-                None,
+                crate::tools::messaging::Settle::No,
             )
             .await
         {

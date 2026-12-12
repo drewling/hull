@@ -46,6 +46,7 @@ fn pending_message_is_consumed_with_run_admission_and_cannot_be_replayed_after_r
         text: "do work once".into(),
         display_text: None,
         created_at: Timestamp::now(),
+        user_message: None,
     };
     let work = CreateWorkInput {
         task,
@@ -268,6 +269,7 @@ fn host_pending_message_is_consumed_only_by_its_host_run() {
         text: "host reply".into(),
         display_text: Some("Away: reviewing a question from Sender in Source.".into()),
         created_at: Timestamp::now(),
+        user_message: None,
     };
     store.insert_pending_message(&pending, None).unwrap();
     drop(store);
@@ -327,6 +329,7 @@ fn concurrent_final_replies_settle_a_request_once() {
         text: "finish this once".into(),
         display_text: None,
         created_at: Timestamp::now(),
+        user_message: None,
     };
     let work = CreateWorkInput {
         task: request,
@@ -348,6 +351,7 @@ fn concurrent_final_replies_settle_a_request_once() {
         text: text.into(),
         display_text: None,
         created_at: Timestamp::now(),
+        user_message: None,
     });
     let barrier = Arc::new(Barrier::new(3));
     let results = std::thread::scope(|scope| {
