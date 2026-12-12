@@ -1,0 +1,10 @@
+[
+{"command":"instance.setProperties","params":{"ids":[9972914095628],"properties":{"Content":"Icon only","Label":"Take back"}}},
+{"command":"node.set","params":{"id":9972914095628,"visible":false}},
+{"command":"vector.create","params":{"parent":9972914094393,"name":"Lucide undo-2 · Take back","x":990,"y":269,"width":14,"height":14,"path":"M9 14 4 9l5-5 M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11","props":{"fill":"none","stroke":"#5f6470","strokeWeight":1.2,"strokeCap":"round","strokeJoin":"round"}}},
+{"command":"text.create","params":{"parent":9972914094393,"name":"Interrupt hint","text":"⌃↩ Interrupt","x":900,"y":270,"props":{"fontSize":11,"fontFamily":".AppleSystemUIFont","fontWeight":400,"fills":[{"type":"solid","color":"#5F5F68"}]}}},
+{"command":"instance.setProperties","params":{"ids":[9972914095639],"properties":{"Content":"Icon only","Label":"Take back"}}},
+{"command":"node.set","params":{"id":9972914095639,"visible":false}},
+{"command":"vector.create","params":{"parent":9972914094598,"name":"Lucide undo-2 · Take back","x":990,"y":269,"width":14,"height":14,"path":"M9 14 4 9l5-5 M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11","props":{"fill":"none","stroke":"#a6a8b2","strokeWeight":1.2,"strokeCap":"round","strokeJoin":"round"}}},
+{"command":"text.create","params":{"parent":9972914094598,"name":"Interrupt hint","text":"⌃↩ Interrupt","x":900,"y":270,"props":{"fontSize":11,"fontFamily":".AppleSystemUIFont","fontWeight":400,"fills":[{"type":"solid","color":"#A6A8B2"}]}}}
+]
