@@ -204,6 +204,7 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = cx.hull_theme();
+        let surface = crate::sidebar::sidebar_surface(compact, cx);
         let back = self.settings_back_button(compact, cx);
         // Compact keeps its own rhythm; the wide sidebar follows FigCraft: back, heading and nav rows 20 pt apart.
         let (top, gap, heading_top, heading_bottom, nav_top) = if compact {
@@ -230,13 +231,7 @@ impl SettingsView {
             .flex_col()
             .gap(px(gap))
             .pt(px(top))
-            .bg(if theme.dark && crate::sidebar_material_enabled() {
-                theme
-                    .surface
-                    .opacity(crate::theme::SIDEBAR_MATERIAL_OPACITY)
-            } else {
-                theme.surface
-            })
+            .bg(surface)
             .border_r_1()
             .border_color(theme.border)
             .child(
