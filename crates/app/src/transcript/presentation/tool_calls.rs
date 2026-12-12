@@ -392,6 +392,9 @@ fn shell_call_title(
     Some(match (result, live) {
         (None, Some(live)) => format!("Running {summary} · {}", elapsed_label(live.elapsed)),
         (None, None) => format!("Running {summary}"),
+        (Some(result), _) if matches!(result.outcome(), hull_core::ToolOutcome::Cancelled) => {
+            format!("Stopped {summary}")
+        }
         (Some(_), _) if action == "start" => format!("Started {summary}"),
         (Some(_), _) => format!("Ran {summary}"),
     })

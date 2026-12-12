@@ -65,7 +65,7 @@ fn paired_pre_tool_use_failure_remains_visible_as_safe_diagnostic() {
             kind: TranscriptRowKind::Block(result_block),
         },
     ];
-    let pairs = transcript_tool_pairs(&rows);
+    let pairs = transcript_tool_pairs(&rows, &Default::default());
     let display_message = transcript_message_for_display(&result)
         .expect("failed result remains in the transcript projection");
     let visible_message =

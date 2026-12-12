@@ -540,9 +540,86 @@ fn paired_tool_results_collapse_only_within_their_run() {
         },
     ];
 
-    let pairs = transcript_tool_pairs(&rows);
+    let pairs = transcript_tool_pairs(&rows, &Default::default());
     assert!(transcript_message_without_paired_results(&result_message, run, &pairs).is_none());
     assert!(
         transcript_message_without_paired_results(&result_message, other_run, &pairs).is_some()
     );
+}
+
+#[test]
+fn calls_stay_running_only_while_the_run_can_still_be_running_them() {
+    let run = RunId::new();
+    let ids = [ToolCallId::new(), ToolCallId::new(), ToolCallId::new()];
+    let row = |sequence, message: Message| {
+        let mut block = transcript_block(sequence, "");
+        block.message = message;
+        TranscriptRow {
+            run,
+            kind: TranscriptRowKind::Block(block),
+        }
+    };
+    let calls = row(
+        1,
+        Message::new(
+            MessageId::new(),
+            Role::Assistant,
+            ids.iter()
+                .map(|id| {
+                    ContentBlock::ToolCall(
+                        ToolCall::new(*id, "shell", serde_json::json!({"command": "pwd"}))
+                            .expect("test tool name is valid"),
+                    )
+                })
+                .collect(),
+        ),
+    );
+    let result = |id| {
+        row(
+            2,
+            Message::new(
+                MessageId::new(),
+                Role::Tool,
+                vec![ContentBlock::ToolResult(ToolResult::new(
+                    id,
+                    ToolOutcome::Success { content: vec![] },
+                ))],
+            ),
+        )
+    };
+    let cancelled = |pairs: &super::super::TranscriptToolPairs, id| {
+        pairs
+            .results
+            .get(&(run, id))
+            .map(|result| matches!(result.outcome(), ToolOutcome::Cancelled))
+    };
+    let live = std::collections::HashSet::new();
+
+    // The first call is running; the others wait their turn.
+    let pairs = transcript_tool_pairs(&[calls.clone()], &live);
+    assert!(ids.iter().all(|id| cancelled(&pairs, *id).is_none()));
+
+    // A result for the second call means the first was passed over; the third still runs.
+    let pairs = transcript_tool_pairs(&[calls.clone(), result(ids[1])], &live);
+    assert_eq!(cancelled(&pairs, ids[0]), Some(true));
+    assert_eq!(cancelled(&pairs, ids[1]), Some(false));
+    assert_eq!(cancelled(&pairs, ids[2]), None);
+
+    // A saved later response, or the end of the run, settles whatever is left.
+    let next = row(
+        3,
+        Message::new(
+            MessageId::new(),
+            Role::Assistant,
+            vec![ContentBlock::Text {
+                text: "next".to_owned(),
+            }],
+        ),
+    );
+    let pairs = transcript_tool_pairs(&[calls.clone(), result(ids[0]), next], &live);
+    assert_eq!(cancelled(&pairs, ids[0]), Some(false));
+    assert_eq!(cancelled(&pairs, ids[1]), Some(true));
+    assert_eq!(cancelled(&pairs, ids[2]), Some(true));
+    let pairs = transcript_tool_pairs(&[calls], &std::collections::HashSet::from([run]));
+    assert!(ids.iter().all(|id| cancelled(&pairs, *id) == Some(true)));
 }
