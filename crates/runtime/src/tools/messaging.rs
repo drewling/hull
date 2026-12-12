@@ -266,91 +266,111 @@ fn failure_text(error: Option<&str>) -> String {
     )
 }
 
-/// Whether the run sent `requester` its final answer itself, and whether it passed work to a
-/// project seat, whose answer comes back and continues the request. An update or question to the
-/// requester, or a message to Hull chat, is neither.
-fn deliveries(records: &[hull_core::TranscriptRecord], requester: SeatId) -> (bool, bool) {
-    let calls: std::collections::HashMap<_, _> = records
-        .iter()
-        .flat_map(|record| record.message.content())
-        .filter_map(|block| match block {
-            ContentBlock::ToolCall(call) if call.name() == "send_message" => {
-                Some((call.id(), call))
-            }
-            _ => None,
-        })
-        .collect();
-    let (mut replied, mut delegated) = (false, false);
-    for block in records.iter().flat_map(|record| record.message.content()) {
-        let ContentBlock::ToolResult(result) = block else {
-            continue;
-        };
-        let ToolOutcome::Success { content } = result.outcome() else {
-            continue;
-        };
-        let Some(call) = calls.get(&result.call_id()) else {
-            continue;
-        };
-        for block in content {
-            let ContentBlock::Text { text } = block else {
-                continue;
-            };
-            let sent: serde_json::Value = serde_json::from_str(text).unwrap_or_default();
-            if sent["seat"].as_str() == Some(requester.to_string().as_str()) {
-                replied |= call.arguments()["final"].as_bool() == Some(true);
-            } else if !sent["task"].is_null() {
-                delegated = true;
-            }
-        }
-    }
-    (replied, delegated)
+/// What a run's final answer needs from its transcript, folded one message at a time so a long
+/// history is never held: whether the run answered `requester` itself or passed work to a project
+/// seat (whose answer comes back and continues the request), whether it is waiting for the user,
+/// and its last reply. An update or question to the requester, or a message to Hull chat, is
+/// neither a reply nor a delegation.
+struct RunEvidence {
+    requester: SeatId,
+    calls: std::collections::HashMap<hull_core::ToolCallId, TrackedCall>,
+    replied: bool,
+    delegated: bool,
+    asked: bool,
+    completed: Option<String>,
+    last_assistant_text: Option<String>,
 }
 
-/// The run's final answer, or its completed work's result when it ended without one. None when
-/// the run is waiting for the user's answer.
-fn final_answer(records: &[hull_core::TranscriptRecord]) -> Option<String> {
-    let mut calls = std::collections::HashMap::new();
-    let mut completed = None;
-    for block in records.iter().flat_map(|record| record.message.content()) {
-        match block {
-            ContentBlock::ToolCall(call) => {
-                calls.insert(call.id(), call);
-            }
-            ContentBlock::ToolResult(result)
-                if matches!(result.outcome(), ToolOutcome::Success { .. }) =>
-            {
-                match calls.get(&result.call_id()) {
-                    Some(call) if call.name() == "project.ask_user" => return None,
-                    Some(call) if call.name() == "project.complete_work" => {
-                        completed = call.arguments()["result"].as_str();
-                    }
-                    _ => {}
-                }
-            }
-            _ => {}
+enum TrackedCall {
+    /// A `send_message` call and whether it was marked final.
+    Send(bool),
+    AskUser,
+    CompleteWork(Option<String>),
+}
+
+impl RunEvidence {
+    fn new(requester: SeatId) -> Self {
+        Self {
+            requester,
+            calls: std::collections::HashMap::new(),
+            replied: false,
+            delegated: false,
+            asked: false,
+            completed: None,
+            last_assistant_text: None,
         }
     }
-    let Some(last) = records
-        .iter()
-        .rev()
-        .find(|record| record.message.role() == Role::Assistant)
-    else {
-        return completed.map(str::to_owned);
-    };
-    let text = last
-        .message
-        .content()
-        .iter()
-        .filter_map(|block| match block {
-            ContentBlock::Text { text } => Some(text.as_str()),
-            _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join("\n\n");
-    if text.trim().is_empty() {
-        completed.map(str::to_owned)
-    } else {
-        Some(text)
+
+    fn absorb(&mut self, message: &hull_core::Message) {
+        for block in message.content() {
+            match block {
+                ContentBlock::ToolCall(call) => {
+                    let tracked = match call.name() {
+                        "send_message" => {
+                            TrackedCall::Send(call.arguments()["final"].as_bool() == Some(true))
+                        }
+                        "project.ask_user" => TrackedCall::AskUser,
+                        "project.complete_work" => TrackedCall::CompleteWork(
+                            call.arguments()["result"].as_str().map(str::to_owned),
+                        ),
+                        _ => continue,
+                    };
+                    self.calls.insert(call.id(), tracked);
+                }
+                ContentBlock::ToolResult(result) => {
+                    if let ToolOutcome::Success { content } = result.outcome() {
+                        self.absorb_result(result.call_id(), content);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if message.role() == Role::Assistant {
+            self.last_assistant_text = Some(
+                message
+                    .content()
+                    .iter()
+                    .filter_map(|block| match block {
+                        ContentBlock::Text { text } => Some(text.as_str()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n\n"),
+            );
+        }
+    }
+
+    fn absorb_result(&mut self, call: hull_core::ToolCallId, content: &[ContentBlock]) {
+        match self.calls.get(&call) {
+            Some(TrackedCall::Send(is_final)) => {
+                for block in content {
+                    let ContentBlock::Text { text } = block else {
+                        continue;
+                    };
+                    let sent: serde_json::Value = serde_json::from_str(text).unwrap_or_default();
+                    if sent["seat"].as_str() == Some(self.requester.to_string().as_str()) {
+                        self.replied |= *is_final;
+                    } else if !sent["task"].is_null() {
+                        self.delegated = true;
+                    }
+                }
+            }
+            Some(TrackedCall::AskUser) => self.asked = true,
+            Some(TrackedCall::CompleteWork(result)) => self.completed.clone_from(result),
+            None => {}
+        }
+    }
+
+    /// The run's final answer, or its completed work's result when it ended without one. None when
+    /// the run is waiting for the user's answer.
+    fn final_answer(self) -> Option<String> {
+        if self.asked {
+            return None;
+        }
+        match self.last_assistant_text {
+            Some(text) if !text.trim().is_empty() => Some(text),
+            _ => self.completed,
+        }
     }
 }
 
@@ -701,14 +721,12 @@ impl Runtime {
                 let Some((request_task, to, request)) = store.open_request(task, seat)? else {
                     return Ok(None);
                 };
-                Ok(Some((
-                    record,
-                    (request_task, to, request),
-                    store.transcripts_for_run(run)?,
-                )))
+                let mut evidence = RunEvidence::new(to);
+                store.visit_run_messages(run, |message| evidence.absorb(&message))?;
+                Ok(Some((record, (request_task, to, request), evidence)))
             })
             .await;
-        let (record, (task, to, request), records) = match read {
+        let (record, (task, to, request), evidence) = match read {
             Ok(Some(read)) => read,
             Ok(None) => return,
             Err(error) => {
@@ -723,10 +741,9 @@ impl Runtime {
         // A seat that answered its requester itself is done. One that passed the work on keeps
         // the request open until that result comes back. Interrupted and cancelled runs stay
         // stopped: the user or a restart ended them.
-        let (replied, delegated) = deliveries(&records, to);
         let answer = match record.state {
-            _ if replied => None,
-            RunState::Completed if !delegated => final_answer(&records),
+            _ if evidence.replied => None,
+            RunState::Completed if !evidence.delegated => evidence.final_answer(),
             RunState::Failed => Some(failure_text(record.error.as_deref())),
             _ => None,
         };

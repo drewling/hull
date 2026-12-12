@@ -576,6 +576,7 @@ impl TranscriptView {
                                                 .child(message)
                                                 .child(super::questions::render_question_answers(
                                                     row,
+                                                    &rows,
                                                     &tool_pairs,
                                                     &question_answers,
                                                     render_context.cx,

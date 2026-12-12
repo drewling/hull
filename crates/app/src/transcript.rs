@@ -357,16 +357,47 @@ fn is_duplicate_compaction_divider(rows: &[TranscriptRow], index: usize) -> bool
         && previous_block.committed_at == current_block.committed_at
 }
 
+/// Where each call's result is, so the pairing points into the rows instead of copying outputs.
 #[derive(Default)]
 struct TranscriptToolPairs {
-    results: HashMap<(RunId, ToolCallId), ToolResult>,
-    paired_results: HashSet<(RunId, ToolCallId)>,
+    results: HashMap<(RunId, ToolCallId), Pairing>,
+}
+
+enum Pairing {
+    /// The result block at this row and block index.
+    Result { row: usize, block: usize },
+    /// A call that was cut short, given a cancelled result.
+    Cancelled(ToolResult),
+}
+
+impl TranscriptToolPairs {
+    fn result<'a>(
+        &'a self,
+        rows: &'a [TranscriptRow],
+        run: RunId,
+        call: ToolCallId,
+    ) -> Option<&'a ToolResult> {
+        match self.results.get(&(run, call))? {
+            Pairing::Result { row, block } => {
+                match rows.get(*row)?.message().content().get(*block)? {
+                    ContentBlock::ToolResult(result) => Some(result),
+                    _ => None,
+                }
+            }
+            Pairing::Cancelled(result) => Some(result),
+        }
+    }
+
+    /// Whether the call has a result row that the call card replaces.
+    fn is_paired(&self, run: RunId, call: ToolCallId) -> bool {
+        matches!(self.results.get(&(run, call)), Some(Pairing::Result { .. }))
+    }
 }
 
 fn give_up(pairs: &mut TranscriptToolPairs, key: (RunId, ToolCallId)) {
     pairs.results.insert(
         key,
-        ToolResult::new(key.1, hull_core::ToolOutcome::Cancelled),
+        Pairing::Cancelled(ToolResult::new(key.1, hull_core::ToolOutcome::Cancelled)),
     );
 }
 
@@ -378,7 +409,7 @@ fn transcript_tool_pairs(rows: &[TranscriptRow], ended: &HashSet<RunId>) -> Tran
     let mut calls = HashSet::new();
     let mut waiting: Vec<(RunId, ToolCallId)> = Vec::new();
     let mut pairs = TranscriptToolPairs::default();
-    for row in rows {
+    for (row_index, row) in rows.iter().enumerate() {
         let message = row.message();
         if message.role() == Role::Assistant {
             for key in std::mem::take(&mut waiting) {
@@ -389,7 +420,7 @@ fn transcript_tool_pairs(rows: &[TranscriptRow], ended: &HashSet<RunId>) -> Tran
                 }
             }
         }
-        for block in message.content() {
+        for (block_index, block) in message.content().iter().enumerate() {
             match block {
                 ContentBlock::ToolCall(call) => {
                     calls.insert((row.run, call.id()));
@@ -399,8 +430,13 @@ fn transcript_tool_pairs(rows: &[TranscriptRow], ended: &HashSet<RunId>) -> Tran
                     if calls.contains(&(row.run, result.call_id())) =>
                 {
                     let key = (row.run, result.call_id());
-                    pairs.paired_results.insert(key);
-                    pairs.results.insert(key, result.clone());
+                    pairs.results.insert(
+                        key,
+                        Pairing::Result {
+                            row: row_index,
+                            block: block_index,
+                        },
+                    );
                     if let Some(position) = waiting.iter().position(|waiting| *waiting == key) {
                         // Calls before this one in the batch were passed over.
                         waiting.remove(position);
@@ -428,33 +464,36 @@ fn transcript_tool_pairs(rows: &[TranscriptRow], ended: &HashSet<RunId>) -> Tran
     pairs
 }
 
-fn transcript_message_without_paired_results(
-    message: &Message,
+fn transcript_message_without_paired_results<'a>(
+    message: &'a Message,
     run: RunId,
     pairs: &TranscriptToolPairs,
-) -> Option<Message> {
+) -> Option<Cow<'a, Message>> {
+    let paired = |block: &ContentBlock| matches!(block, ContentBlock::ToolResult(result) if pairs.is_paired(run, result.call_id()));
     if message.role() == Role::Tool
-        && let [ContentBlock::ToolResult(result)] = message.content()
-        && pairs.paired_results.contains(&(run, result.call_id()))
+        && let [block] = message.content()
+        && paired(block)
         && presentation::transcript_display_message(message).is_some_and(|(role, _)| role == "Hook")
     {
-        return Some(message.clone());
+        return Some(Cow::Borrowed(message));
+    }
+    let remaining = message
+        .content()
+        .iter()
+        .filter(|block| !paired(block))
+        .count();
+    if remaining == message.content().len() {
+        return Some(Cow::Borrowed(message));
+    }
+    if remaining == 0 {
+        return None;
     }
     let content = message
         .content()
         .iter()
-        .filter(|block| {
-            !matches!(block, ContentBlock::ToolResult(result)
-                if pairs.paired_results.contains(&(run, result.call_id())))
-        })
+        .filter(|block| !paired(block))
         .cloned()
         .collect::<Vec<_>>();
-    if content.len() == message.content().len() {
-        return Some(message.clone());
-    }
-    if content.is_empty() {
-        return None;
-    }
     let mut visible = Message::new(message.id(), message.role(), content);
     if let Some(summary) = message.reasoning_summary() {
         visible = visible.with_reasoning_summary(summary);
@@ -465,10 +504,10 @@ fn transcript_message_without_paired_results(
     if let Some(display) = message.display_text() {
         visible = visible.with_display_text(display.to_owned());
     }
-    Some(match message.covered_up_to() {
+    Some(Cow::Owned(match message.covered_up_to() {
         Some(message_id) => visible.with_covered_up_to(message_id),
         None => visible,
-    })
+    }))
 }
 
 fn transcript_message_for_display(message: &Message) -> Option<Cow<'_, Message>> {

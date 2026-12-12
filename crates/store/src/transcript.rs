@@ -50,6 +50,29 @@ impl Store {
     pub fn transcripts_for_run(&self, run: RunId) -> Result<Vec<TranscriptRecord>, StoreError> {
         self.with_connection(|connection| load_transcripts(connection, run, 0))
     }
+
+    /// Decodes a run's committed messages one at a time, in sequence order, so a caller that needs
+    /// only some of what they hold never keeps the whole history.
+    ///
+    /// # Errors
+    /// Returns a database or serialization error if a persisted row cannot be read.
+    pub fn visit_run_messages(
+        &self,
+        run: RunId,
+        mut visit: impl FnMut(hull_core::Message),
+    ) -> Result<(), StoreError> {
+        self.with_connection(|connection| {
+            let mut statement = connection.prepare(
+                "SELECT message_json FROM transcripts
+                  WHERE run_id=?1 AND NOT rewound ORDER BY sequence",
+            )?;
+            let mut rows = statement.query(params![run.to_string()])?;
+            while let Some(row) = rows.next()? {
+                visit(serde_json::from_str(&row.get::<_, String>(0)?)?);
+            }
+            Ok(())
+        })
+    }
 }
 
 /// Reads a run's messages with `id >= from_id`, in sequence order.

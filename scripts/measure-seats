@@ -4,6 +4,10 @@
   scripts/measure-seats            print a table (also as JSON with --json)
   scripts/measure-seats --check    fail if memory or idle CPU exceeds scripts/measure-seats.baseline.json
   scripts/measure-seats --app      also open the seeded store in the signed Dev hull-app and sample it
+  scripts/measure-seats --app --app-rounds 200
+                                   seed each seat with a finished run of 200 tool replies first, so the
+                                   app opens, renders and retains that history; the peak while it opens
+                                   and the settled size after are reported apart, with child processes
 
 With --periods N above 1 each runtime run repeats work and idle periods in the same process and
 reports, per period, peak and settled RSS next to the live heap bytes from a counting allocator,
@@ -107,8 +111,17 @@ def measure_runtime(binary, seats, idle, rounds, periods, scratch):
     return result
 
 
-def measure_app(app, seats, binary, settle, duration, scratch):
-    subprocess.run([binary, scratch, str(seats), "0", "0", "seed-only"], check=True)
+def children_rss(pid):
+    """Resident MB of the app's child processes, kept apart from the app's own."""
+    pids = subprocess.run(["pgrep", "-P", str(pid)], capture_output=True, text=True).stdout.split()
+    return sum(s[0] for child in pids if (s := sample(int(child))) is not None)
+
+
+def measure_app(app, seats, binary, settle, duration, rounds, scratch):
+    # Without rounds the seats are empty; with them each seat finishes one run of `rounds` tool replies
+    # first, so the app has a real history to open. The seed run's own memory is not measured.
+    seed = ["seed-only"] if rounds == 0 else ["1"]
+    subprocess.run([binary, scratch, str(seats), "0", str(rounds), *seed], check=True, stdout=subprocess.DEVNULL)
     # A private copy keeps other agents' name-based `pkill hull-app` from ending the measurement.
     private = f"{scratch}/hull-measure"
     shutil.copy2(app, private)
@@ -122,17 +135,24 @@ def measure_app(app, seats, binary, settle, duration, scratch):
         sys.exit(f"could not find the launched hull-app for {seats} seats")
     pid = int(pids[0])
     try:
-        time.sleep(settle)
-        start = time.monotonic()
-        samples = []
-        while time.monotonic() - start < duration:
+        opened = time.monotonic()
+        samples, children = [], []
+        deadline = opened + settle + duration
+        while time.monotonic() < deadline:
             if (s := sample(pid)) is None:
                 sys.exit(f"hull-app exited while idle with {seats} seats")
             samples.append((time.monotonic(), *s))
+            children.append((time.monotonic(), children_rss(pid)))
             time.sleep(0.1)
+        start = opened + settle
         result = window(samples, start, time.monotonic())
         if result is None:
             sys.exit(f"hull-app captured insufficient samples for {seats} seats")
+        # Peak from launch on, which includes loading and drawing the history; rss_mb is the median
+        # once settled. Child processes are reported separately and are not in either figure.
+        result["open_peak_rss_mb"] = max(s[1] for s in samples)
+        result["children_peak_rss_mb"] = round(max(c[1] for c in children), 1)
+        result["children_settled_rss_mb"] = round(statistics.median(c[1] for c in children if c[0] >= start), 1)
         return result
     finally:
         os.kill(pid, signal.SIGTERM)
@@ -147,6 +167,7 @@ def main():
     parser.add_argument("--app", action="store_true", help="also sample the signed Dev hull-app")
     parser.add_argument("--app-settle", type=int, default=15)
     parser.add_argument("--app-seconds", type=int, default=30)
+    parser.add_argument("--app-rounds", type=int, default=0, help="tool replies per seat already in the history the app opens")
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--write-baseline", action="store_true")
     parser.add_argument("--json", action="store_true")
@@ -177,7 +198,7 @@ def main():
             row = {"runtime": measure_runtime(binary, seats, args.idle, args.rounds, args.periods, scratch)}
         if args.app:
             with tempfile.TemporaryDirectory(prefix="hull-measure-") as scratch:
-                row["app_idle"] = measure_app(app, seats, binary, args.app_settle, args.app_seconds, scratch)
+                row["app_idle"] = measure_app(app, seats, binary, args.app_settle, args.app_seconds, args.app_rounds, scratch)
         rows[str(seats)] = row
 
     report = {
@@ -193,13 +214,13 @@ def main():
         print(json.dumps(report, indent=2))
     else:
         print(f"{report['machine']} | commit {report['commit']} | load {report['load_average_at_start']}")
-        print("seats | idle MB | idle CPU% | work peak MB | work CPU% | work s | CPU s/seat" + (" | app idle MB | app idle CPU%" if args.app else ""))
+        print("seats | idle MB | idle CPU% | work peak MB | work CPU% | work s | CPU s/seat" + (" | app peak MB | app settled MB | app CPU% | children peak/settled MB" if args.app else ""))
         for seats, row in rows.items():
             i, w = row["runtime"]["idle"], row["runtime"]["work"]
             line = f"{seats:>5} | {i['rss_mb']:>7} | {i['cpu_percent']:>9} | {w['peak_rss_mb']:>12} | {w['cpu_percent']:>9} | {w['wall_seconds']:>6} | {round(w['cpu_seconds'] / int(seats), 2):>10}"
             if args.app:
                 a = row["app_idle"]
-                line += f" | {a['rss_mb']:>11} | {a['cpu_percent']:>13}"
+                line += f" | {round(a['open_peak_rss_mb'], 1):>11} | {a['rss_mb']:>14} | {a['cpu_percent']:>8} | {a['children_peak_rss_mb']}/{a['children_settled_rss_mb']}"
             print(line)
         for seats, row in rows.items():
             if "periods" in row["runtime"]:
