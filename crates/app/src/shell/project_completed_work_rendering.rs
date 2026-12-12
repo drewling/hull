@@ -273,17 +273,35 @@ fn render_result(
         result_text.clone()
     };
     let theme = cx.hull_theme();
+    let results = shell.clone();
+    let delivered_by = item.delivered_by;
     let markdown = gpui_kit::base::text::TextView::markdown(
         format!("completed-result-markdown-{}", item.task),
-        result_text,
+        // A cut-off preview may end inside a path, so only a complete one is linked.
+        if incomplete {
+            result_text
+        } else {
+            crate::transcript::links::linkify_paths(&result_text).into_owned()
+        },
     )
     .image_source(crate::transcript::links::suppress_image)
     .link(move |link, _| (!incomplete).then(|| link.clone()))
-    .on_link_click(move |url, _, _, cx| {
-        if !incomplete
-            && let Some(destination) = crate::transcript::links::review_web_destination(url)
-        {
-            crate::transcript::links::open_browser(destination, cx);
+    .on_link_click(move |url, _, window, cx| {
+        if incomplete {
+            return;
+        }
+        match crate::transcript::links::resolve_link(url, None) {
+            Some(crate::transcript::links::OpenLink::Web(destination)) => {
+                crate::transcript::links::open_browser(destination, cx);
+            }
+            Some(crate::transcript::links::OpenLink::File(path, _)) => {
+                results
+                    .update(cx, |results, cx| {
+                        results.open_result_file(delivered_by, path, window, cx);
+                    })
+                    .ok();
+            }
+            None => {}
         }
     })
     .selectable(true)

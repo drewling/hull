@@ -291,3 +291,81 @@ pub struct ProjectActiveWorkPage {
     pub items: Vec<ProjectActiveWorkCandidate>,
     pub has_more: bool,
 }
+
+/// Opens an automatic reply to a delegated request; the quoted excerpt names that request.
+pub const REPLY_ENVELOPE: &str = "Reply to your message";
+
+/// Longest title a task is saved with.
+const WORK_TITLE_CHARACTERS: usize = 96;
+
+/// A title a person can read for the work a message starts: its first line, or for an automatic
+/// reply the request it answers, cut at a word instead of mid-word. The routing envelope stays in
+/// the saved message.
+pub fn work_title(text: &str) -> String {
+    let line = text.lines().next().unwrap_or(text);
+    let quoted = line
+        .strip_prefix(REPLY_ENVELOPE)
+        .and_then(|rest| rest.strip_prefix(" (work "))
+        .and_then(|rest| rest.split_once(", \"").map(|(_, quoted)| quoted));
+    let Some(quoted) = quoted else {
+        return shorten(line, false);
+    };
+    // The excerpt is a Debug-quoted string: newlines read as `\n` and the closing `"):` ends the
+    // line unless the line itself was cut.
+    let (body, closed) = quoted
+        .strip_suffix("\"):")
+        .map_or((quoted, false), |body| (body, true));
+    let mut text = String::new();
+    let mut chars = body.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            text.push(c);
+        } else if let Some(escaped) = chars.next() {
+            text.push(if escaped == 'n' { '\n' } else { escaped });
+        }
+    }
+    let first = text.lines().next().unwrap_or_default();
+    let ellipsis = text.lines().nth(1).is_none() && first.ends_with("...");
+    shorten(first.trim_end_matches("..."), !closed || ellipsis)
+}
+
+/// Cuts `text` before a partial last word, marking the cut, when it is `cut` or too long.
+fn shorten(text: &str, cut: bool) -> String {
+    let text = text.trim();
+    if !cut && text.chars().count() <= WORK_TITLE_CHARACTERS {
+        return text.to_owned();
+    }
+    let head: String = text.chars().take(WORK_TITLE_CHARACTERS - 1).collect();
+    let head = head
+        .rsplit_once(char::is_whitespace)
+        .map_or(&*head, |(head, _)| head);
+    format!(
+        "{}…",
+        head.trim_end_matches(|c: char| c.is_whitespace() || ",;:.".contains(c))
+    )
+}
+
+#[cfg(test)]
+mod title_tests {
+    use super::work_title;
+
+    #[test]
+    fn titles_read_as_the_request_not_the_routing_envelope() {
+        assert_eq!(work_title("Write the plan\nwith details"), "Write the plan");
+        let reply = "Reply to your message (work 0198aaaa-0000-7000-8000-000000000000, \"Draft campaigns/02-phase1-quiet-start.md\"):\n\nDone.";
+        assert_eq!(
+            work_title(reply),
+            "Draft campaigns/02-phase1-quiet-start.md"
+        );
+        let cut = "Reply to your message (work 0198aaaa-0000-7000-8000-000000000000, \"Research the phase one tar...\"):\n\nDone.";
+        assert_eq!(work_title(cut), "Research the phase one…");
+        let long = "Summarise every campaign brief and list the open questions for each phase before Friday's review with the team";
+        assert_eq!(
+            work_title(long),
+            "Summarise every campaign brief and list the open questions for each phase before Friday's…"
+        );
+        let line =
+            "Reply to your message (work 0198aaaa-0000-7000-8000-000000000000, \"Research the ph";
+        assert_eq!(work_title(line), "Research the…");
+    }
+}

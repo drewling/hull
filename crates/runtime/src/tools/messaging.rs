@@ -226,7 +226,7 @@ pub(crate) async fn send_message(
 }
 
 /// Starts an automatic reply, whose delivery never sends an automatic reply back.
-const REPLY: &str = "Reply to your message";
+const REPLY: &str = hull_core::work::REPLY_ENVELOPE;
 
 /// A message handed to its seat, whose turn may still be waiting behind another.
 pub(crate) struct StartedDelivery {
@@ -813,14 +813,7 @@ fn message_work(
     Ok(Some(CreateWorkInput {
         task,
         scope: Scope::new(project, None, None).map_err(|_| RuntimeError::InvalidSeatMessage)?,
-        title: message
-            .text
-            .lines()
-            .next()
-            .unwrap_or(&message.text)
-            .chars()
-            .take(96)
-            .collect(),
+        title: hull_core::work::work_title(&message.text),
         outcome: message.text.clone(),
         done_condition: "The message is handled and any reply it needs has been sent.".into(),
         owner: message.seat,

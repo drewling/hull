@@ -257,6 +257,34 @@ impl CompletedResults {
             }), cx);
     }
 
+    /// Opens a file a delivered result names, resolved against the delivering seat's folders like
+    /// a path in its chat, with the same restrictions and failure notice.
+    pub(super) fn open_result_file(
+        &mut self,
+        seat: Option<hull_core::SeatId>,
+        path: std::path::PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let data = self.data.clone();
+        let project = self.selection.project();
+        cx.spawn_in(window, async move |_, cx| {
+            let resolved = match seat {
+                Some(seat) if !path.is_absolute() && !path.starts_with("~") => data
+                    .seat_folders((project, seat))
+                    .await
+                    .map(|folders| folders.resolve(folders.root(), &path)),
+                _ => data.resolve_user_file_path(Some(project), path).await,
+            };
+            cx.update(|window, cx| match resolved {
+                Ok(path) => crate::transcript::links::open_external_file(path, window, cx),
+                Err(_) => crate::transcript::links::notify_file_unavailable(window, cx),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// Opens the delivering seat at `item` without changing whether it is accepted.
     pub(super) fn follow_up(
         &mut self,
