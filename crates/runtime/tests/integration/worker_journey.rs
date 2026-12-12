@@ -41,7 +41,7 @@ async fn worker_answer_continues_once_through_project_lead_to_hull() {
         tool_turn(
             "lead-report",
             "send_message",
-            serde_json::json!({"to":"hull", "text":"The worker planted tomatoes"}),
+            serde_json::json!({"to":"hull", "text":"The worker planted tomatoes", "final": true}),
         ),
         text_turn("Reported to Hull"),
     ]));
@@ -54,7 +54,7 @@ async fn worker_answer_continues_once_through_project_lead_to_hull() {
         tool_turn(
             "worker-report",
             "send_message",
-            serde_json::json!({"to":"Lead", "text":"Planted tomatoes after Yes"}),
+            serde_json::json!({"to":"Lead", "text":"Planted tomatoes after Yes", "final": true}),
         ),
         text_turn("Reported to the project lead"),
     ]));

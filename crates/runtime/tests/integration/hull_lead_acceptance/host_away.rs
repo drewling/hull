@@ -414,6 +414,7 @@ async fn competing_automatic_claims_for_one_question_produce_one_continuation() 
         text: text.into(),
         display_text: None,
         created_at: Timestamp::now(),
+        user_message: None,
     };
     let first_message = message("first competing Away claim");
     let second_message = message("second competing Away claim");

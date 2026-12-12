@@ -56,6 +56,7 @@ async fn seed_legacy_pending(
         text: "do work".into(),
         display_text: None,
         created_at: hull_core::Timestamp::now(),
+        user_message: None,
     };
     let old_frame = Message::new(
         pending.id,
@@ -204,6 +205,7 @@ async fn pending_message_delivers_its_original_sender_label_after_rename() {
         text: "do work".into(),
         display_text: None,
         created_at: hull_core::Timestamp::now(),
+        user_message: None,
     };
     let framed = Message::new(
         pending.id,
@@ -335,6 +337,7 @@ async fn project_message_without_a_valid_saved_input_never_starts_a_turn() {
             text: "do work".into(),
             display_text: None,
             created_at: hull_core::Timestamp::now(),
+            user_message: None,
         };
         runtime
             .create_work(hull_core::CreateWorkInput {

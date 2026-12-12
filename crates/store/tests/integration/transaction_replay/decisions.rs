@@ -171,6 +171,7 @@ fn explicit_retry_wins_over_late_hook_completion() {
         text: "Review again".into(),
         display_text: None,
         created_at: Timestamp::now(),
+        user_message: None,
     };
     let id = message.id;
     let retry = hull_core::AwayTriageRetry {
@@ -247,6 +248,7 @@ fn away_claim_waits_for_the_exact_successful_question_and_hook_completion() {
         text: "Review the question".into(),
         display_text: None,
         created_at: Timestamp::now(),
+        user_message: None,
     };
     let claim = || hull_store::AwayTriageClaim {
         project: Some(project),

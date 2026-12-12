@@ -143,7 +143,7 @@ impl Provider for MessagingProvider {
             ),
             Some(text) if text.ends_with("ping") => tool_call(
                 "send_message",
-                serde_json::json!({"to": "alpha", "text": "pong"}),
+                serde_json::json!({"to": "alpha", "text": "pong", "final": true}),
             ),
             Some(text) if text.ends_with("pong") => {
                 self.reply_seen.send(()).unwrap();
@@ -286,6 +286,7 @@ async fn admitted_pending_message_is_consumed_before_provider_turn() {
         text: "handle once".into(),
         display_text: None,
         created_at: Timestamp::now(),
+        user_message: None,
     };
     let input = saved_input(
         message.id,
@@ -377,6 +378,7 @@ async fn saved_message_is_delivered_after_restart_without_opening_the_project() 
                 text: "ping".into(),
                 display_text: None,
                 created_at: Timestamp::now(),
+                user_message: None,
             },
             Some((
                 &hull_core::CreateWorkInput {
@@ -478,4 +480,445 @@ async fn retrying_an_existing_project_finishes_lead_provisioning() {
         Some(roster.seats[0].id)
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+/// One project whose seat Bravo is mid-task, for tests of what waits behind a running turn.
+#[derive(Clone, Copy)]
+struct BusySeat {
+    project: ProjectId,
+    alpha: SeatId,
+    bravo: SeatId,
+    task: TaskId,
+}
+
+async fn busy_seat_runtime(
+    root: &std::path::Path,
+    provider: Arc<ScriptedProvider>,
+    ids: BusySeat,
+) -> Runtime {
+    let runtime = test_runtime_with_tools(root, provider, Vec::new());
+    runtime
+        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
+            default_route: Some(RouteId::from("scripted-route")),
+            configured_routes: vec![RouteId::from("scripted-route")],
+            ..HostProviderRouteSettings::default()
+        })
+        .unwrap();
+    runtime
+        .create_project(ids.project, "Queue".into(), root.to_path_buf())
+        .await
+        .unwrap();
+    for (seat, name) in [(ids.alpha, "Alpha"), (ids.bravo, "Bravo")] {
+        runtime
+            .create_seat(ids.project, seat, name.into(), "worker".into())
+            .await
+            .unwrap();
+    }
+    runtime
+        .create_work(hull_core::CreateWorkInput {
+            task: ids.task,
+            scope: Scope::of_project(ids.project),
+            title: "Busy".into(),
+            outcome: "Keep working".into(),
+            done_condition: "Done".into(),
+            owner: ids.bravo,
+            input: vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Start".into(),
+                }],
+            )],
+        })
+        .await
+        .unwrap();
+    runtime
+}
+
+fn user_input(ids: BusySeat, blocks: Vec<ContentBlock>) -> crate::DeliverSeatMessageInput {
+    crate::DeliverSeatMessageInput {
+        seat: ids.bravo,
+        message: Message::new(MessageId::new(), Role::User, blocks),
+        execution: crate::SeatMessageExecution {
+            run: RunId::new(),
+            work: Some((Scope::of_project(ids.project), ids.task)),
+            route: RouteId::from("scripted-route"),
+            max_output_tokens: None,
+        },
+    }
+}
+
+async fn until_queued(runtime: &Runtime, ids: BusySeat, count: usize) {
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while runtime
+            .queued_seat_messages(Some(ids.project), ids.bravo)
+            .unwrap()
+            .len()
+            != count
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the messages should be waiting for the seat");
+}
+
+/// A busy seat holds a correction from the user and a request from a teammate. Only the user's
+/// can be taken back, whose saved copy goes with it, and the request still arrives once.
+#[tokio::test]
+async fn only_the_users_queued_message_can_be_taken_back() {
+    let root = tempfile::tempdir().unwrap();
+    let (started, release) = (
+        Arc::new(tokio::sync::Notify::new()),
+        Arc::new(tokio::sync::Notify::new()),
+    );
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![text_turn("one"), text_turn("two")]).with_gate_at_call(
+            0,
+            started.clone(),
+            release.clone(),
+        ),
+    );
+    let ids = BusySeat {
+        project: ProjectId::new(),
+        alpha: SeatId::new(),
+        bravo: SeatId::new(),
+        task: TaskId::new(),
+    };
+    let runtime = busy_seat_runtime(root.path(), provider.clone(), ids).await;
+    let text = |text: &str| vec![ContentBlock::Text { text: text.into() }];
+    let first = runtime
+        .send_to_seat_with_cancellation(user_input(ids, text("first")), CancellationToken::new())
+        .await
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
+        .await
+        .unwrap();
+    let correction = user_input(ids, text("use the staging database"));
+    let correction_run = correction.execution.run;
+    runtime
+        .send_to_seat_with_cancellation(correction, CancellationToken::new())
+        .await
+        .unwrap();
+    runtime
+        .queue_seat_message(
+            (Some(ids.project), ids.bravo),
+            ids.alpha,
+            ("check the logs".into(), None),
+            None,
+            None,
+            crate::tools::messaging::Settle::No,
+        )
+        .await
+        .unwrap();
+    until_queued(&runtime, ids, 2).await;
+
+    let waiting = runtime
+        .queued_seat_messages(Some(ids.project), ids.bravo)
+        .unwrap();
+    assert_eq!(
+        waiting
+            .iter()
+            .map(|queued| queued.from_user)
+            .collect::<Vec<_>>(),
+        [true, false]
+    );
+    assert_eq!(waiting[1].message.sender_label(), Some("Alpha"));
+    let request_run = waiting[1].run;
+    assert!(
+        runtime
+            .take_back_seat_message(request_run)
+            .await
+            .unwrap()
+            .is_none(),
+        "a teammate's request is not the user's to take back"
+    );
+    let saved = runtime
+        .store_call(move |store| store.pending_messages(Some(ids.project)))
+        .await
+        .unwrap();
+    assert_eq!(saved.len(), 2);
+    let taken = runtime
+        .take_back_seat_message(correction_run)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(taken, waiting[0].message);
+    let saved = runtime
+        .store_call(move |store| store.pending_messages(Some(ids.project)))
+        .await
+        .unwrap();
+    assert_eq!(saved.len(), 1, "only the teammate's request stays saved");
+    assert_eq!(saved[0].from_seat, ids.alpha);
+
+    release.notify_one();
+    first.wait_for_completion().await.unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    let seen = provider.requests(|requests| {
+        requests
+            .iter()
+            .map(|request| format!("{:?}", request.messages))
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(seen.len(), 2);
+    assert_eq!(seen[1].matches("check the logs").count(), 1);
+    assert!(!seen.concat().contains("staging database"));
+}
+
+/// The user's waiting messages and their files are saved when they queue, and a relaunch reads
+/// them to the seat in the order they were sent.
+#[tokio::test]
+async fn queued_user_messages_and_files_are_delivered_in_order_after_a_crash() {
+    let root = tempfile::tempdir().unwrap();
+    let (started, release) = (
+        Arc::new(tokio::sync::Notify::new()),
+        Arc::new(tokio::sync::Notify::new()),
+    );
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![text_turn("one")]).with_gate_at_call(
+            0,
+            started.clone(),
+            release.clone(),
+        ),
+    );
+    let ids = BusySeat {
+        project: ProjectId::new(),
+        alpha: SeatId::new(),
+        bravo: SeatId::new(),
+        task: TaskId::new(),
+    };
+    let runtime = busy_seat_runtime(root.path(), provider, ids).await;
+    runtime
+        .send_to_seat_with_cancellation(
+            user_input(
+                ids,
+                vec![ContentBlock::Text {
+                    text: "first".into(),
+                }],
+            ),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
+        .await
+        .unwrap();
+    let file = runtime
+        .write_file_attachment(b"notes".to_vec())
+        .await
+        .unwrap();
+    for text in ["second", "third"] {
+        runtime
+            .send_to_seat_with_cancellation(
+                user_input(
+                    ids,
+                    vec![
+                        ContentBlock::Text { text: text.into() },
+                        ContentBlock::File {
+                            artifact: file.clone(),
+                            name: format!("{text}.txt"),
+                        },
+                    ],
+                ),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+    }
+    let saved = runtime
+        .store_call(move |store| store.pending_messages(Some(ids.project)))
+        .await
+        .unwrap();
+    let queued = runtime
+        .queued_seat_messages(Some(ids.project), ids.bravo)
+        .unwrap();
+    assert_eq!(
+        saved
+            .iter()
+            .map(|row| row.user_message.clone().unwrap())
+            .collect::<Vec<_>>(),
+        queued
+            .iter()
+            .map(|queued| queued.message.clone())
+            .collect::<Vec<_>>(),
+        "what is saved is exactly what waits, in order"
+    );
+
+    // The crash: nothing after this point of the first launch survives but its saved rows.
+    let artifacts = root.path().join("artifacts");
+    let relaunch = tempfile::tempdir().unwrap();
+    copy_dir(&artifacts, &relaunch.path().join("artifacts"));
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        text_turn("two"),
+        text_turn("three"),
+    ]));
+    let runtime = busy_seat_runtime(relaunch.path(), provider.clone(), ids).await;
+    for row in saved {
+        runtime
+            .store_call(move |store| store.insert_pending_message(&row, None))
+            .await
+            .unwrap();
+    }
+    runtime
+        .open_projects_with_pending_messages(relaunch.path())
+        .await
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while provider.request_count() < 2 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    let seen = provider.requests(|requests| {
+        requests
+            .iter()
+            .map(|request| format!("{:?}", request.messages.last().unwrap()))
+            .collect::<Vec<_>>()
+    });
+    assert!(
+        seen[0].contains("second") && seen[0].contains("second.txt"),
+        "{seen:?}"
+    );
+    assert!(
+        seen[1].contains("third") && seen[1].contains("third.txt"),
+        "{seen:?}"
+    );
+    let store = Store::open(relaunch.path().join("store.sqlite")).unwrap();
+    assert!(
+        store
+            .pending_messages(Some(ids.project))
+            .unwrap()
+            .is_empty()
+    );
+}
+
+fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+/// A seat's run finished and Hull closed before the answer was saved for the teammate who asked.
+/// The next launch saves it once, and a later one finds nothing more to do.
+#[tokio::test]
+async fn an_answer_lost_between_finishing_and_saving_is_delivered_once_after_a_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let ids = BusySeat {
+        project: ProjectId::new(),
+        alpha: SeatId::new(),
+        bravo: SeatId::new(),
+        task: TaskId::new(),
+    };
+    let runtime = busy_seat_runtime(
+        root.path(),
+        Arc::new(ScriptedProvider::new(vec![text_turn(
+            "The beds are counted",
+        )])),
+        ids,
+    )
+    .await;
+    let request = TaskId::new();
+    let id = MessageId::new();
+    let pending = hull_store::PendingMessage {
+        id,
+        seat: ids.bravo,
+        work: Some((ids.project, request)),
+        from_seat: ids.alpha,
+        text: "Count the beds".into(),
+        display_text: None,
+        created_at: Timestamp::now(),
+        user_message: None,
+    };
+    let row = pending.clone();
+    let work = hull_core::CreateWorkInput {
+        task: request,
+        scope: Scope::of_project(ids.project),
+        title: "Count the beds".into(),
+        outcome: "Count the beds".into(),
+        done_condition: "Replied".into(),
+        owner: ids.bravo,
+        input: vec![saved_input(
+            id,
+            (
+                "Alpha (a teammate on this project)",
+                "Alpha",
+                "Count the beds",
+            ),
+        )],
+    };
+    runtime
+        .store_call(move |store| store.insert_pending_message(&row, Some((&work, None))))
+        .await
+        .unwrap();
+    // Finishing the run is the last thing this launch does; it never saves the answer.
+    runtime
+        .start_delivery(pending)
+        .await
+        .unwrap()
+        .handle
+        .wait_for_completion()
+        .await
+        .unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+
+    for launch in 0..3 {
+        let provider = Arc::new(ScriptedProvider::new(vec![text_turn("Thanks")]));
+        let runtime = busy_seat_runtime_again(root.path(), provider.clone()).await;
+        runtime
+            .open_projects_with_pending_messages(root.path())
+            .await
+            .unwrap();
+        if launch == 0 {
+            tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                while provider.request_count() < 1 {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("the answer should reach Alpha");
+        }
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+        let heard = provider.requests(|requests| {
+            requests
+                .iter()
+                .map(|request| format!("{:?}", request.messages))
+                .collect::<Vec<_>>()
+        });
+        // The first relaunch delivers it; every later one has nothing left to deliver.
+        assert_eq!(heard.len(), usize::from(launch == 0), "launch {launch}");
+        if launch == 0 {
+            assert_eq!(
+                heard[0].matches("Reply to your message").count(),
+                1,
+                "{heard:?}"
+            );
+            assert!(heard[0].contains("The beds are counted"), "{heard:?}");
+        }
+    }
+}
+
+/// Reopens the runtime on an existing data directory.
+async fn busy_seat_runtime_again(
+    root: &std::path::Path,
+    provider: Arc<ScriptedProvider>,
+) -> Runtime {
+    let runtime = test_runtime_with_tools(root, provider, Vec::new());
+    runtime
+        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
+            default_route: Some(RouteId::from("scripted-route")),
+            configured_routes: vec![RouteId::from("scripted-route")],
+            ..HostProviderRouteSettings::default()
+        })
+        .unwrap();
+    runtime
 }

@@ -49,7 +49,9 @@ CREATE TABLE pending_messages(
     from_seat TEXT NOT NULL,
     text TEXT NOT NULL,
     display_text TEXT,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    -- The user's own message with its files, for one typed while its seat was busy.
+    message_json TEXT
 );
 CREATE TABLE pods(
     id TEXT PRIMARY KEY,
