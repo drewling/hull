@@ -1,5 +1,5 @@
 use gpui::StatefulInteractiveElement as _;
-use gpui::{
+use gpui::{prelude::FluentBuilder as _, 
     Div, FocusHandle, InteractiveElement, IntoElement, ParentElement, Styled, WeakEntity, Window,
     div, px,
 };
@@ -217,8 +217,11 @@ pub(super) fn away_row(
     item.render()
 }
 
+/// Blur in points of the Briefing row at the start of its entrance.
+const BRIEFING_BLUR_RADIUS: f32 = 4.;
+
 /// The reopen-briefing entry under the Away row. It eases in and out of the footer: the row grows
-/// from nothing while sliding up a few points and fading, so the Away line moves up and Settings
+/// from nothing while sliding up a few points, fading and sharpening, so the Away line moves up and Settings
 /// stays put, and a toggle mid-way turns the motion around from where it is. Reduce Motion drops the
 /// movement: the row keeps its height and only fades.
 pub(super) fn briefing_row(
@@ -309,7 +312,14 @@ pub(super) fn briefing_row(
                 div()
                     .relative()
                     .top(travel * (1. - presence))
-                    .child(item.render()),
+                    .child(item.render())
+                    .when(!reduced, |row| {
+                        row.child(crate::composer_pill::control_glass::entrance_blur(
+                            "sidebar-briefing-blur".to_owned(),
+                            1. - presence,
+                            BRIEFING_BLUR_RADIUS,
+                        ))
+                    }),
             ),
     )
 }

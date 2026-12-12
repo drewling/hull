@@ -281,15 +281,16 @@ pub(crate) fn underlay(
 }
 
 /// Blur in points at the start of a dialog's entrance.
-const ENTRANCE_BLUR_RADIUS: f32 = 28.;
+pub(crate) const ENTRANCE_BLUR_RADIUS: f32 = 28.;
 
 /// Blurs what the window shows under the parent's bounds by `amount` (1 is fully out of focus,
-/// 0 is sharp). Dialogs use it to enter out of focus and settle.
+/// 0 is sharp, `radius` points at full strength). Dialogs and the Briefing row use it to enter out
+/// of focus and settle.
 ///
 /// The blur sees the page under the dialog as well as the dialog, so at full strength while the
 /// dialog is still transparent it shows as a frosted patch of the page. The strength therefore
 /// ramps up over the first 30% of the entrance and settles from there.
-pub(crate) fn entrance_blur(id: String, amount: f32) -> impl IntoElement {
+pub(crate) fn entrance_blur(id: String, amount: f32, radius: f32) -> impl IntoElement {
     let amount = amount * ((1. - amount) / 0.3).clamp(0., 1.);
     canvas(
         move |bounds, window, cx| {
@@ -304,7 +305,7 @@ pub(crate) fn entrance_blur(id: String, amount: f32) -> impl IntoElement {
                 // The blur spreads past the surface, so its frame extends by the radius on
                 // every side; otherwise it stops at a hard edge.
                 let zoom = window.zoom();
-                let outset = gpui::px(ENTRANCE_BLUR_RADIUS);
+                let outset = gpui::px(radius);
                 let bounds = native(bounds.dilate(outset), window);
                 let corner = (gpui_component::ActiveTheme::theme(&*cx).radius_lg + outset) * zoom;
                 // SAFETY: Both pointers refer to live AppKit views on the UI thread.
@@ -316,7 +317,7 @@ pub(crate) fn entrance_blur(id: String, amount: f32) -> impl IntoElement {
                         bounds.origin.y.into(),
                         bounds.size.width.into(),
                         bounds.size.height.into(),
-                        ENTRANCE_BLUR_RADIUS * zoom * amount.clamp(0., 1.),
+                        radius * zoom * amount.clamp(0., 1.),
                         corner.into(),
                     );
                 }
