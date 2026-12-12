@@ -7,7 +7,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 ### New
 
 - Press Control+Return to interrupt a seat's current turn so it reads the message you queued next. Stop still clears the queue.
-- The file viewer follows saves: when a seat or another app changes the open file, the preview updates in place and shows an error with Retry if the file can no longer be read.
+- The file viewer refreshes an open file after Hull activity and shows an error with Retry if it can no longer be read. External saves appear after the next Hull activity.
 - Other chats fade in behind the selected one as the team grid opens.
 
 ### Improved
