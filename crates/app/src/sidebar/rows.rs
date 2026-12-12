@@ -269,7 +269,11 @@ pub(super) fn briefing_row(
     .icon_color(cx.hull_theme().text_muted)
     .accessibility_label(accessibility_label)
     .tooltip(tooltip)
-    .scale(if reduced { 1. } else { BRIEFING_SCALE + (1. - BRIEFING_SCALE) * presence })
+    .scale(if reduced {
+        1.
+    } else {
+        BRIEFING_SCALE + (1. - BRIEFING_SCALE) * presence
+    })
     .focus(focus);
     if shown {
         let (open, clear) = (weak.clone(), weak.clone());
