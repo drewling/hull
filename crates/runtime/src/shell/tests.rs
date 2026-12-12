@@ -17,6 +17,7 @@ fn start_task(
             owner,
             (run, hull_core::ToolCallId::new()),
             tempfile::tempfile().unwrap(),
+            "test command",
             false,
         )
         .expect("register background task");
@@ -47,6 +48,7 @@ async fn background_task_admission_waits_for_capacity_and_keeps_completed_reads(
             owner,
             (run, hull_core::ToolCallId::new()),
             tempfile::tempfile().unwrap(),
+            "test command",
             false,
         )
         .expect("register task beyond active capacity");
@@ -111,6 +113,7 @@ async fn cancelled_queued_task_keeps_its_completion_record() {
             owner,
             (run, hull_core::ToolCallId::new()),
             tempfile::tempfile().unwrap(),
+            "test command",
             false,
         )
         .expect("register task beyond active capacity");
@@ -441,6 +444,7 @@ fn live_output_shows_the_latest_output_of_the_running_call() {
             owner,
             (run, call),
             tempfile::tempfile().unwrap(),
+            "test command",
             false,
         )
         .expect("register task");

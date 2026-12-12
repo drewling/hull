@@ -20,7 +20,7 @@ pub(super) struct ReadLedger {
     receipts: VecDeque<(ReadReceiptKey, ReadReceipt)>,
 }
 
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct ReadReceipt {
     pub(super) hash: ContentHash,
     pub(super) page_range: Option<Range<u64>>,
@@ -36,32 +36,27 @@ impl ReadLedger {
         }
     }
 
-    fn take_for_edit(
-        &mut self,
+    /// The latest earlier-round read of the path. A failed edit or patch leaves it in place;
+    /// success, a changed file or a new read replaces it.
+    fn receipt_for_edit(
+        &self,
         project: ProjectId,
         seat: SeatId,
         run: RunId,
         edit_round: u64,
         path: &str,
     ) -> Option<ReadReceipt> {
-        let eligible_index = self
-            .receipts
+        self.receipts
             .iter()
-            .enumerate()
-            .filter(|(_, (key, _))| {
+            .filter(|(key, _)| {
                 key.0 == project
                     && key.1 == seat
                     && key.2 == run
                     && key.3 < edit_round
                     && key.4 == path
             })
-            .max_by_key(|(_, (key, _))| key.3)
-            .map(|(index, _)| index);
-        let eligible = eligible_index
-            .and_then(|index| self.receipts.remove(index))
-            .map(|(_, receipt)| receipt);
-        self.remove_path_receipts(project, seat, run, path);
-        eligible
+            .max_by_key(|(key, _)| key.3)
+            .map(|(_, receipt)| receipt.clone())
     }
 
     fn remove_path_receipts(&mut self, project: ProjectId, seat: SeatId, run: RunId, path: &str) {
@@ -80,7 +75,7 @@ pub(super) fn record_read(runtime: &Runtime, key: ReadReceiptKey, receipt: ReadR
         .record(key, receipt);
 }
 
-pub(super) fn take_read_receipt(
+pub(super) fn read_receipt(
     runtime: &Runtime,
     project: ProjectId,
     seat: SeatId,
@@ -93,7 +88,7 @@ pub(super) fn take_read_receipt(
         .project_file_reads
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .take_for_edit(project, seat, run, edit_round, path)
+        .receipt_for_edit(project, seat, run, edit_round, path)
 }
 
 pub(super) fn invalidate_read(
@@ -152,7 +147,7 @@ pub(super) async fn edit(
     }
 
     let Some(read_receipt) =
-        take_read_receipt(runtime, project, run.owner, run.run, tool_round, &raw_path)
+        read_receipt(runtime, project, run.owner, run.run, tool_round, &raw_path)
     else {
         return error("read_required", "read the project file before editing it");
     };
@@ -206,7 +201,10 @@ pub(super) async fn edit(
                 "offset and old_string must stay within the read page",
             );
         };
-        if version.as_ref() != Some(&read_receipt.hash) {
+        if version
+            .as_ref()
+            .is_some_and(|version| *version != read_receipt.hash)
+        {
             return error(
                 "file_changed",
                 "edit version must match the immediately preceding page read",
