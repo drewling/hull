@@ -6,7 +6,7 @@
 //! the viewport hold a transcript, so a large roster loads chats as they scroll into view; a
 //! transcript the reader scrolled away from stays loaded to keep their place.
 //!
-//! Until the user drags a divider, the columns share the grid's width equally, never narrower
+//! Until the user ⌘-scrolls over the grid, the columns share its width equally, never narrower
 //! than `MIN_TILE_WIDTH`; narrower grids scroll sideways.
 
 use std::{cell::Cell, collections::HashMap, ops::Range, rc::Rc};
@@ -18,10 +18,9 @@ use gpui::{
 use hull_core::{ProjectId, SeatId, SeatView as RuntimeSeatView};
 
 use super::SeatViewTarget;
-use super::file_preview::{ResizeLeft, ResizeRight, resize_divider};
 use crate::runtime_data::RuntimeHostData;
 use crate::theme::ActiveHullTheme as _;
-use crate::theme::{BODY_SIZE, FILE_DIVIDER_HIT_WIDTH, INLINE_ICON_SIZE, META_SIZE, spacing};
+use crate::theme::{BODY_SIZE, INLINE_ICON_SIZE, META_SIZE, spacing};
 use crate::transcript::TranscriptView;
 use crate::view_model::{AppSeatStatus, app_seat_status_for_view};
 
@@ -33,6 +32,8 @@ const MAX_TILE_COLUMNS: usize = 4;
 const GRIP_HIT: f32 = 14.0;
 const GRIP_LENGTH: f32 = 28.0;
 const GRIP_THICKNESS: f32 = 3.0;
+/// Scroll distance that moves the shared column width by one column.
+const WHEEL_STEP: f32 = 48.0;
 
 gpui::actions!(
     team_tiles,
@@ -45,16 +46,20 @@ gpui::actions!(
         WidenTile,
         NarrowTile,
         TallenTile,
-        ShortenTile
+        ShortenTile,
+        WidenGrid,
+        NarrowGrid
     ]
 );
 
-pub(crate) fn team_tile_bindings() -> [KeyBinding; 10] {
+pub(crate) fn team_tile_bindings() -> [KeyBinding; 12] {
     [
         KeyBinding::new("shift-right", WidenTile, Some("TeamTile")),
         KeyBinding::new("shift-left", NarrowTile, Some("TeamTile")),
         KeyBinding::new("shift-down", TallenTile, Some("TeamTile")),
         KeyBinding::new("shift-up", ShortenTile, Some("TeamTile")),
+        KeyBinding::new("alt-shift-right", WidenGrid, Some("TeamTile")),
+        KeyBinding::new("alt-shift-left", NarrowGrid, Some("TeamTile")),
         KeyBinding::new("enter", SelectTile, Some("TeamTile")),
         KeyBinding::new("space", SelectTile, Some("TeamTile")),
         KeyBinding::new("left", FocusLeft, Some("TeamTile")),
@@ -115,10 +120,11 @@ fn place(spans: &[Span]) -> Vec<(usize, usize)> {
         .collect()
 }
 
-/// A seat's tile and where the grid puts it.
-#[derive(Clone)]
+/// A seat's tile and where the grid puts it; `index` is the seat's place in `TeamTiles::seats`.
+#[derive(Clone, Copy)]
 struct Placed {
-    seat: RuntimeSeatView,
+    index: usize,
+    seat: SeatId,
     column: usize,
     row: usize,
     span: Span,
@@ -143,24 +149,8 @@ impl EventEmitter<SelectSeat> for TeamTiles {}
 struct Tile {
     transcript: Entity<TranscriptView>,
     focus: FocusHandle,
-    /// The resize divider on this column's right edge; only a column's first tile uses it.
-    divider_focus: FocusHandle,
     following: Option<hull_core::RunId>,
     run_task: Option<Task<()>>,
-}
-
-#[derive(Clone)]
-struct TileResize {
-    /// The tile's first column and how many it spans: its right edge follows the pointer.
-    column: usize,
-    columns: usize,
-    start: Rc<Cell<Pixels>>,
-}
-
-impl Render for TileResize {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-    }
 }
 
 /// A drag on a tile's grip: which edges it moves and where the tile started, so the span
@@ -183,16 +173,21 @@ impl Render for SpanResize {
 pub(crate) struct TeamTiles {
     data: RuntimeHostData,
     project: ProjectId,
-    lead: Option<RuntimeSeatView>,
-    /// Every other seat, in roster order.
+    lead: Option<SeatId>,
+    /// Every seat in grid order: the lead, then the others in roster order.
     seats: Vec<RuntimeSeatView>,
+    /// Where the grid puts each seat, rebuilt whenever the roster or a span changes.
+    layout: Vec<Placed>,
+    column_count: usize,
     selected: SeatId,
     /// Bring the selected tile into view once the grid has been measured.
     reveal_pending: bool,
     /// Move keyboard focus after scrolling has mounted an offscreen tile.
     focus_pending: Option<SeatId>,
-    /// The width the user dragged the columns to; `None` fits the columns to the grid.
+    /// The width the user ⌘-scrolled the columns to; `None` fits the columns to the grid.
     manual_width: Option<f32>,
+    /// ⌘-scroll distance not yet worth a whole column.
+    wheel: f32,
     /// The tiles the user resized; every other seat has its default span.
     spans: HashMap<SeatId, Span>,
     scroll: ScrollHandle,
@@ -239,10 +234,13 @@ impl TeamTiles {
             project,
             lead: None,
             seats: Vec::new(),
+            layout: Vec::new(),
+            column_count: 0,
             selected,
             reveal_pending: true,
             focus_pending: None,
             manual_width: None,
+            wheel: 0.,
             spans: HashMap::new(),
             scroll: ScrollHandle::new(),
             tiles: HashMap::new(),
@@ -267,15 +265,18 @@ impl TeamTiles {
         }
         self.data = data;
         self.project = project;
-        self.lead = lead.and_then(|lead| roster.iter().find(|seat| seat.seat == lead).cloned());
+        let lead = lead.filter(|lead| roster.iter().any(|seat| seat.seat == *lead));
+        self.lead = lead;
         self.seats = roster
             .iter()
-            .filter(|seat| Some(seat.seat) != lead)
+            .filter(|seat| Some(seat.seat) == lead)
+            .chain(roster.iter().filter(|seat| Some(seat.seat) != lead))
             .cloned()
             .collect();
         let known = |seat: &SeatId| roster.iter().any(|item| item.seat == *seat);
         self.tiles.retain(|seat, _| known(seat));
         self.spans.retain(|seat, _| known(seat));
+        self.relayout();
         self.focus_pending = self.focus_pending.filter(known);
         if self.selected != selected {
             self.selected = selected;
@@ -287,14 +288,14 @@ impl TeamTiles {
     /// Every column's width: the dragged width, else an equal share of the grid.
     fn tile_width(&self) -> f32 {
         self.manual_width.unwrap_or_else(|| {
-            (f32::from(self.scroll.bounds().size.width) / self.column_count().max(1) as f32)
+            (f32::from(self.scroll.bounds().size.width) / self.column_count.max(1) as f32)
                 .clamp(MIN_TILE_WIDTH, crate::components::CHAT_COLUMN_MAX_WIDTH)
         })
     }
 
     /// A transcript stays loaded while far from the viewport if its reader scrolled away from the
     /// latest message; one at the latest message reloads there.
-    fn keeps(&self, seat: SeatId, wanted: &[RuntimeSeatView], cx: &gpui::App) -> bool {
+    fn keeps(&self, seat: SeatId, wanted: &[Placed], cx: &gpui::App) -> bool {
         wanted.iter().any(|item| item.seat == seat)
             || self
                 .tiles
@@ -302,47 +303,54 @@ impl TeamTiles {
                 .is_some_and(|tile| tile.transcript.read(cx).is_reading_history())
     }
 
-    fn span(&self, seat: &RuntimeSeatView) -> Span {
-        self.spans.get(&seat.seat).copied().unwrap_or_else(|| {
-            if Some(seat.seat) == self.lead.as_ref().map(|lead| lead.seat) {
-                Span::COLUMN
-            } else {
-                Span::CELL
-            }
-        })
+    fn default_span(&self, seat: SeatId) -> Span {
+        if self.lead == Some(seat) {
+            Span::COLUMN
+        } else {
+            Span::CELL
+        }
     }
 
-    /// Every tile with its place: the lead first, then the other seats in roster order.
-    fn layout(&self) -> Vec<Placed> {
-        let seats: Vec<&RuntimeSeatView> = self.lead.iter().chain(&self.seats).collect();
-        let spans: Vec<Span> = seats.iter().map(|seat| self.span(seat)).collect();
-        place(&spans)
+    /// Places every tile once; call after the roster or a span changes.
+    fn relayout(&mut self) {
+        let spans: Vec<Span> = self
+            .seats
+            .iter()
+            .map(|seat| {
+                self.spans
+                    .get(&seat.seat)
+                    .copied()
+                    .unwrap_or_else(|| self.default_span(seat.seat))
+            })
+            .collect();
+        self.layout = place(&spans)
             .into_iter()
-            .zip(seats.into_iter().zip(spans))
-            .map(|((column, row), (seat, span))| Placed {
-                seat: seat.clone(),
+            .zip(self.seats.iter().zip(spans))
+            .enumerate()
+            .map(|(index, ((column, row), (seat, span)))| Placed {
+                index,
+                seat: seat.seat,
                 column,
                 row,
                 span,
             })
-            .collect()
-    }
-
-    fn column_count(&self) -> usize {
-        self.layout().iter().map(Placed::end).max().unwrap_or(0)
+            .collect();
+        self.column_count = self.layout.iter().map(Placed::end).max().unwrap_or(0);
     }
 
     fn position(&self, seat: SeatId) -> Option<Placed> {
-        self.layout()
-            .into_iter()
-            .find(|placed| placed.seat.seat == seat)
+        self.layout
+            .iter()
+            .find(|placed| placed.seat == seat)
+            .copied()
     }
 
     /// The tiles that touch any of `columns`.
     fn tiles_in(&self, columns: &Range<usize>) -> Vec<Placed> {
-        self.layout()
-            .into_iter()
+        self.layout
+            .iter()
             .filter(|placed| placed.column < columns.end && placed.end() > columns.start)
+            .copied()
             .collect()
     }
 
@@ -355,17 +363,13 @@ impl TeamTiles {
         let tile_width = self.tile_width();
         let first = (left / tile_width).floor() as usize;
         let last = ((left + f32::from(width)) / tile_width).ceil() as usize;
-        first.min(self.column_count())..last.min(self.column_count())
+        first.min(self.column_count)..last.min(self.column_count)
     }
 
     /// Loads the transcripts of the columns in and next to the viewport and drops the rest.
     fn mount(&mut self, visible: Range<usize>, window: &mut Window, cx: &mut Context<Self>) {
-        let keep = visible.start.saturating_sub(1)..(visible.end + 1).min(self.column_count());
-        let wanted: Vec<RuntimeSeatView> = self
-            .tiles_in(&keep)
-            .into_iter()
-            .map(|placed| placed.seat)
-            .collect();
+        let keep = visible.start.saturating_sub(1)..(visible.end + 1).min(self.column_count);
+        let wanted = self.tiles_in(&keep);
         let kept: Vec<SeatId> = self
             .tiles
             .keys()
@@ -373,7 +377,8 @@ impl TeamTiles {
             .filter(|seat| self.keeps(*seat, &wanted, cx))
             .collect();
         self.tiles.retain(|seat, _| kept.contains(seat));
-        for seat in wanted {
+        for placed in wanted {
+            let seat = self.seats[placed.index].clone();
             if self.tiles.contains_key(&seat.seat) {
                 continue;
             }
@@ -400,7 +405,6 @@ impl TeamTiles {
                 Tile {
                     transcript,
                     focus: cx.focus_handle().tab_stop(true),
-                    divider_focus: cx.focus_handle().tab_stop(true),
                     following: None,
                     run_task: None,
                 },
@@ -504,10 +508,10 @@ impl TeamTiles {
             _ => from.row.checked_sub(1).map(|row| (from.column, row)),
         };
         let Some(seat) = target.and_then(|(column, row)| {
-            self.layout()
-                .into_iter()
+            self.layout
+                .iter()
                 .find(|placed| placed.covers(column, row))
-                .map(|placed| placed.seat.seat)
+                .map(|placed| placed.seat)
         }) else {
             return;
         };
@@ -529,16 +533,12 @@ impl TeamTiles {
 
     /// Changes `seat`'s span; the default span is not stored.
     fn set_span(&mut self, seat: SeatId, span: Span, cx: &mut Context<Self>) {
-        let default = self
-            .lead
-            .as_ref()
-            .filter(|lead| lead.seat == seat)
-            .map_or(Span::CELL, |_| Span::COLUMN);
-        if span == default {
+        if span == self.default_span(seat) {
             self.spans.remove(&seat);
         } else {
             self.spans.insert(seat, span);
         }
+        self.relayout();
         cx.notify();
     }
 
@@ -555,11 +555,12 @@ impl TeamTiles {
         self.reveal(seat);
     }
 
-    fn resize(&mut self, column: usize, width: f32, cx: &mut Context<Self>) {
+    /// Sets every column's width, snapped to a whole number of columns across the grid so no tile
+    /// is cut off by the window's edge at rest. The grid point under `anchor` (an x inside the
+    /// viewport) stays put.
+    fn resize(&mut self, width: f32, anchor: f32, cx: &mut Context<Self>) {
         let view = f32::from(self.scroll.bounds().size.width);
         let width = if view > 0. {
-            // Snap to a whole number of columns across the grid, so no tile is ever cut off by
-            // the window's edge at rest.
             let most = (view / MIN_TILE_WIDTH).floor().max(1.);
             let fewest = (view / crate::components::CHAT_COLUMN_MAX_WIDTH)
                 .ceil()
@@ -569,12 +570,47 @@ impl TeamTiles {
         } else {
             width.clamp(MIN_TILE_WIDTH, crate::components::CHAT_COLUMN_MAX_WIDTH)
         };
-        // Keep the dragged column's left edge still, so the divider follows the pointer.
-        let left = column as f32 * self.tile_width() + f32::from(self.scroll.offset().x);
+        let old = self.tile_width();
+        let anchored = (anchor - f32::from(self.scroll.offset().x)) / old;
         self.manual_width = Some(width);
         self.scroll
-            .set_offset(point(px(left - column as f32 * width), px(0.)));
+            .set_offset(point(px(anchor - anchored * width).min(px(0.)), px(0.)));
         cx.notify();
+    }
+
+    /// Shows one more (`more`) or one fewer column across the grid.
+    fn step_columns(&mut self, more: bool, anchor: f32, cx: &mut Context<Self>) {
+        let view = f32::from(self.scroll.bounds().size.width);
+        if view <= 0. {
+            return;
+        }
+        let shown = (view / self.tile_width()).round().max(1.);
+        let shown = if more {
+            shown + 1.
+        } else {
+            (shown - 1.).max(1.)
+        };
+        self.resize(view / shown, anchor, cx);
+    }
+
+    /// ⌘-scroll over the grid widens (scrolling up) or narrows all columns together; true when
+    /// the event is the grid's, so the chat under the pointer must not scroll with it.
+    fn wheel(&mut self, event: &gpui::ScrollEvent, cx: &mut Context<Self>) -> bool {
+        let delta = f32::from(event.delta.pixel_delta(px(spacing::LG)).y);
+        if !event.modifiers.platform
+            || delta == 0.
+            || !self.scroll.bounds().contains(&event.position)
+        {
+            self.wheel = 0.;
+            return false;
+        }
+        self.wheel += delta;
+        if self.wheel.abs() >= WHEEL_STEP {
+            let anchor = f32::from(event.position.x - self.scroll.bounds().left());
+            self.step_columns(self.wheel < 0., anchor, cx);
+            self.wheel = 0.;
+        }
+        true
     }
 
     fn render_tile(
@@ -598,7 +634,7 @@ impl TeamTiles {
             .is_some_and(|tile| tile.focus.is_focused(window) && window.last_input_was_keyboard());
         let selected = id == self.selected;
         let name = seat.display_name.clone();
-        let span = self.span(seat);
+        let span = self.position(id).map_or(Span::CELL, |placed| placed.span);
         div()
             .id(gpui::ElementId::Name(format!("team-tile-{id}").into()))
             .group(format!("team-tile-{id}"))
@@ -636,6 +672,8 @@ impl TeamTiles {
             .on_action(
                 cx.listener(move |tiles, _: &ShortenTile, _, cx| tiles.step_span(id, 0, -1, cx)),
             )
+            .on_action(cx.listener(|tiles, _: &WidenGrid, _, cx| tiles.step_columns(false, 0., cx)))
+            .on_action(cx.listener(|tiles, _: &NarrowGrid, _, cx| tiles.step_columns(true, 0., cx)))
             .child(
                 div()
                     .h(px(TILE_HEADER_HEIGHT))
@@ -755,84 +793,18 @@ impl TeamTiles {
                 .into_any_element(),
         ]
     }
-
-    /// The resize divider on `placed`'s right edge, as tall as the tile.
-    fn render_divider(
-        &self,
-        placed: &Placed,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement> {
-        let focus = self.tiles.get(&placed.seat.seat)?.divider_focus.clone();
-        let press_focus = focus.clone();
-        let (column, columns) = (placed.column, placed.span.columns);
-        let rows = placed.span.rows as f32 / GRID_ROWS as f32;
-        Some(
-            resize_divider(
-                "team-tile-divider",
-                "Resize team chats",
-                gpui::Axis::Horizontal,
-                &focus,
-                window,
-                cx,
-                move |handle| {
-                    handle
-                        .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
-                            press_focus.focus(window, cx);
-                        })
-                        .on_drag(
-                            TileResize {
-                                column,
-                                columns,
-                                start: Rc::default(),
-                            },
-                            |drag, offset, window, cx| {
-                                drag.start.set(window.mouse_position().x - offset.x);
-                                cx.new(|_| drag.clone())
-                            },
-                        )
-                },
-            )
-            .key_context("FileDivider")
-            .absolute()
-            .top(gpui::relative(placed.row as f32 / GRID_ROWS as f32))
-            .h(gpui::relative(rows))
-            // The resting line is the tile's last pixel, where the tile header's border ends.
-            .left(px(placed.end() as f32 * self.tile_width()
-                - FILE_DIVIDER_HIT_WIDTH / 2.
-                - 1.))
-            .on_action(cx.listener(move |tiles, _: &ResizeLeft, _, cx| {
-                tiles.resize(
-                    column,
-                    tiles.tile_width() - spacing::SM / columns as f32,
-                    cx,
-                );
-            }))
-            .on_action(cx.listener(move |tiles, _: &ResizeRight, _, cx| {
-                tiles.resize(
-                    column,
-                    tiles.tile_width() + spacing::SM / columns as f32,
-                    cx,
-                );
-            })),
-        )
-    }
 }
 
 impl Render for TeamTiles {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let visible = self.visible_columns(window);
-        let rendered = visible.start.saturating_sub(1)..(visible.end + 1).min(self.column_count());
+        let rendered = visible.start.saturating_sub(1)..(visible.end + 1).min(self.column_count);
         let placed = self.tiles_in(&rendered);
-        let wanted: Vec<RuntimeSeatView> =
-            placed.iter().map(|placed| placed.seat.clone()).collect();
+        let wanted = &placed;
         let missing = wanted
             .iter()
             .any(|seat| !self.tiles.contains_key(&seat.seat));
-        let stale = self
-            .tiles
-            .keys()
-            .any(|seat| !self.keeps(*seat, &wanted, cx));
+        let stale = self.tiles.keys().any(|seat| !self.keeps(*seat, wanted, cx));
         if missing || stale {
             cx.defer_in(window, move |tiles, window, cx| {
                 tiles.mount(visible, window, cx)
@@ -868,15 +840,16 @@ impl Render for TeamTiles {
         let selected_column = self
             .position(self.selected)
             .map_or(0, |placed| placed.column);
+        let seats = &self.seats;
         let tiles: Vec<_> = placed
             .iter()
             .map(|placed| {
-                let tile = self.render_tile(&placed.seat, window, cx);
-                let opacity = if placed.seat.seat == self.selected {
+                let tile = self.render_tile(&seats[placed.index], window, cx);
+                let opacity = if placed.seat == self.selected {
                     1.
                 } else {
                     let near = placed.column.abs_diff(selected_column).min(4) as f32 / 4.;
-                    let spread = (placed.seat.seat.to_string().bytes()).fold(0_u32, |sum, byte| {
+                    let spread = (placed.seat.to_string().bytes()).fold(0_u32, |sum, byte| {
                         sum.wrapping_mul(31).wrapping_add(byte.into())
                     }) % 100;
                     let delay = 0.45 * near + 0.15 * (spread as f32 / 100.);
@@ -885,7 +858,7 @@ impl Render for TeamTiles {
                 div()
                     .opacity(opacity)
                     .id(gpui::ElementId::Name(
-                        format!("team-cell-{}", placed.seat.seat).into(),
+                        format!("team-cell-{}", placed.seat).into(),
                     ))
                     .absolute()
                     .left(px(placed.column as f32 * width))
@@ -900,27 +873,11 @@ impl Render for TeamTiles {
                     .child(tile)
             })
             .collect();
-        // Dividers paint after every tile, so the next tile's chat never covers them.
-        let dividers: Vec<_> = placed
-            .iter()
-            .filter_map(|placed| {
-                let divider = self.render_divider(placed, window, cx)?;
-                Some(
-                    div()
-                        .id(gpui::ElementId::Name(
-                            format!("team-divider-{}", placed.seat.seat).into(),
-                        ))
-                        .absolute()
-                        .inset_0()
-                        .child(divider),
-                )
-            })
-            .collect();
-        // The selection ring paints last and spans the whole cell, so neither the divider on the
-        // tile's right edge nor the line under it cuts into the ring.
+        // The selection ring paints last and spans the whole cell, so the line under a tile never
+        // cuts into the ring.
         let ring: Vec<_> = placed
             .iter()
-            .filter(|placed| placed.seat.seat == self.selected)
+            .filter(|placed| placed.seat == self.selected)
             .map(|placed| {
                 div()
                     .absolute()
@@ -941,16 +898,6 @@ impl Render for TeamTiles {
             .overflow_x_scroll()
             .restrict_scroll_to_axis()
             .track_scroll(&self.scroll)
-            .on_drag_move(
-                cx.listener(|tiles, event: &gpui::DragMoveEvent<TileResize>, _, cx| {
-                    let drag = event.drag(cx);
-                    let (columns, start) = (drag.columns, drag.start.clone());
-                    let column = drag.column;
-                    let position = event.event.position.x;
-                    let delta = f32::from(position - start.replace(position));
-                    tiles.resize(column, tiles.tile_width() + delta / columns as f32, cx);
-                }),
-            )
             .on_drag_move(
                 cx.listener(|tiles, event: &gpui::DragMoveEvent<SpanResize>, _, cx| {
                     let drag = event.drag(cx).clone();
@@ -988,11 +935,29 @@ impl Render for TeamTiles {
                 div()
                     .relative()
                     .h_full()
-                    .w(px(width * self.column_count() as f32))
+                    .w(px(width * self.column_count as f32))
                     .children(tiles)
-                    .children(dividers)
                     .children(ring),
             )
+            // ⌘-scroll is claimed before the chat under the pointer can scroll with it.
+            .child({
+                let tiles = cx.entity();
+                gpui::canvas(
+                    |_, _, _| (),
+                    move |_, (), window, _| {
+                        let tiles = tiles.clone();
+                        window.on_mouse_event(move |event: &gpui::ScrollEvent, phase, _, cx| {
+                            if phase == gpui::DispatchPhase::Capture
+                                && tiles.update(cx, |tiles, cx| tiles.wheel(event, cx))
+                            {
+                                cx.stop_propagation();
+                            }
+                        });
+                    },
+                )
+                .absolute()
+                .size_full()
+            })
     }
 }
 

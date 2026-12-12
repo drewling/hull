@@ -1825,6 +1825,38 @@ async fn four_tiled_seats_share_a_wide_chat_area_equally(test_cx: &mut gpui::Tes
 }
 
 #[gpui::test]
+async fn command_scroll_over_a_tile_widens_every_column_and_plain_scroll_does_not(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    let mut tiles = open_four_seat_tiles(test_cx, 1200., 0).await;
+    let mut wheel = |tiles: &mut FourSeatTiles, command: bool| {
+        let first = tiles.tile(1).unwrap();
+        tiles.window.simulate_event(gpui::ScrollEvent {
+            position: first.center(),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(60.))),
+            modifiers: gpui::Modifiers {
+                platform: command,
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        tiles.draw();
+        tiles.draw();
+    };
+    wheel(&mut tiles, false);
+    assert_eq!(f32::from(tiles.tile(0).unwrap().size.width), 400.);
+    wheel(&mut tiles, true);
+    for seat in 0..2 {
+        assert_eq!(
+            f32::from(tiles.tile(seat).unwrap().size.width),
+            600.,
+            "scrolling up with ⌘ widens every column to fit two across"
+        );
+    }
+    tiles.finish();
+}
+
+#[gpui::test]
 async fn four_tiled_seats_scroll_sideways_in_a_narrow_chat_area(
     test_cx: &mut gpui::TestAppContext,
 ) {

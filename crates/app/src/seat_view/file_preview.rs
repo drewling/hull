@@ -22,7 +22,7 @@ use gpui_kit::{
 use crate::runtime_data::RuntimeHostData;
 use crate::transcript::links::CitedLines;
 use resize::FileDivider;
-pub(crate) use resize::{ResizeLeft, ResizeRight, file_divider_bindings, resize_divider};
+pub(crate) use resize::{file_divider_bindings, resize_divider};
 pub(crate) use tree::file_tree_bindings;
 
 mod pdf;
