@@ -129,7 +129,6 @@ fn builtin_tools() -> &'static (
         // by ID, and a seat uses its own project's registrations.
         let chat_only = crate::tools::targetable_tool_schemas()
             .into_iter()
-            .chain(crate::tools::project_run_tool_schemas())
             .map(ToolRegistration::project_required)
             .chain([ToolRegistration::host_shell()])
             .collect();
@@ -258,6 +257,22 @@ impl Runtime {
         scope: Option<ProjectId>,
         call: ToolCall,
     ) -> Result<(ToolCall, hull_core::ToolResult), RuntimeError> {
+        if scope.is_none()
+            && crate::tools::project_run_tool_schemas()
+                .iter()
+                .any(|schema| schema.name == call.name())
+        {
+            let name = call.name().to_owned();
+            return finish_tool_call(
+                call,
+                crate::tools::tool_error(
+                    "unknown_tool",
+                    format!(
+                        "`{name}` belongs to a project seat. Delegate it to the project's lead or a seat with send_message."
+                    ),
+                ),
+            );
+        }
         let registered_elsewhere = self
             .inner
             .project_host_contexts

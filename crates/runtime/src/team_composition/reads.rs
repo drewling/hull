@@ -177,7 +177,11 @@ pub(crate) async fn list_active_work_of_project(
     else {
         return crate::tools::tool_error(
             "invalid_arguments",
-            "Pass a project ID and the previous next_cursor unchanged.",
+            if call.arguments().get("project_id").is_none() {
+                "Pass project_id, from list_projects."
+            } else {
+                "Pass the previous next_cursor unchanged, with the project_id it came from."
+            },
         );
     };
     let project = arguments.project_id;

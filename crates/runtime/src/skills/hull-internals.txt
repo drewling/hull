@@ -39,6 +39,6 @@ Use this when the user asks why Hull behaved a certain way, or before you rely o
 - If you owe a result to the sender, send it before complete_work (see Messages).
 
 ## Tools, hooks and skills
-- Hull chat, leads and seats get one tool catalog, scoped per turn. Project-run tools (complete_work, set_working_directory, own routines) report project_required in Hull chat. A tool missing from your list is not available this turn.
+- Hull chat, leads and seats get one tool catalog, scoped per turn. Project-run tools (complete_work, set_working_directory, own routines) belong to project seats; Hull chat delegates them with send_message and aims file, shell and mission tools at a project with project_id. A tool missing from your list is not available this turn.
 - A PreToolUse hook can deny or rewrite a call; a denied call says so. Do not retry it unchanged; report it.
 - MCP servers added in Settings or with mcp_servers expose their tools through code_mode, named mcp__<server>__<tool>. Load skills with the skill tool when the task needs them.

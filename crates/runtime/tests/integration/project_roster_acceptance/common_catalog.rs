@@ -208,7 +208,7 @@ async fn every_seat_can_use_common_tools_in_an_explicit_project() {
         let missing = final_request.messages.iter().flat_map(Message::content).filter(|block| matches!(block,
             ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Error { code, .. } if code == "project_required")
         )).count();
-        assert_eq!(missing, 12);
+        assert_eq!(missing, 3);
         let blocks = final_request.messages.iter().flat_map(Message::content).collect::<Vec<_>>();
         let result_for = |provider_id: &str| {
             let call_id = blocks.iter().find_map(|block| match block {
@@ -220,7 +220,7 @@ async fn every_seat_can_use_common_tools_in_an_explicit_project() {
                 _ => None,
             }).unwrap()
         };
-        assert!(matches!(result_for("missing-project-0"), hull_core::ToolOutcome::Error { code, message } if code == "project_required" && message.contains("active project seat run")));
+        assert!(matches!(result_for("missing-project-0"), hull_core::ToolOutcome::Error { code, message } if code == "unknown_tool" && message.contains("send_message")));
         assert!(matches!(result_for("missing-project-5"), hull_core::ToolOutcome::Error { code, message } if code == "project_required" && message.contains("project_id")));
         assert!(matches!(result_for("target-missions"), hull_core::ToolOutcome::Success { content } if content.iter().any(|block| matches!(block, ContentBlock::Text { text } if text.contains("Existing mission")))));
         assert!(matches!(result_for("unavailable-missions"), hull_core::ToolOutcome::Error { code, .. } if code == "not_authorized"));
@@ -411,8 +411,19 @@ fn assert_catalog_and_results(
 ) {
     provider.requests(|requests| {
         let names = |index: usize| requests[index].tools.iter().map(|tool| tool.name.as_str()).collect::<std::collections::BTreeSet<_>>();
-        assert_eq!(names(0), names(16), "Hull and project lead tool catalogs differ");
-        assert_eq!(names(0), names(32), "Hull and worker tool catalogs differ");
+        assert_eq!(names(16), names(32), "project lead and worker tool catalogs differ");
+        // Hull chat offers the shared catalog minus the actions that belong to a project seat.
+        let seat_owned = [
+            "project.cancel_own_routine", "project.cancel_work", "project.complete_work",
+            "project.create_own_routine", "project.create_routine", "project.list_own_routines",
+            "project.read_work_outcome", "project.set_working_directory",
+            "project.update_lead_seat_instructions",
+        ].into_iter().collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(
+            names(16).difference(&names(0)).copied().collect::<std::collections::BTreeSet<_>>(),
+            seat_owned,
+            "Hull chat must differ from a seat only by seat-owned actions"
+        );
         let called = requests[15].messages.iter().flat_map(Message::content).filter_map(|block| match block {
             ContentBlock::ToolCall(call) => Some(call.name()),
             _ => None,
@@ -421,10 +432,14 @@ fn assert_catalog_and_results(
         assert!(called.is_subset(&names(0)), "scripted tools must be advertised");
         let schema = |index: usize, name: &str| requests[index].tools.iter().find(|tool| tool.name == name).unwrap().schema.clone();
         for name in names(0) {
-            if name != "project.read_task_result" {
+            if !["project.read_task_result", "project.list_seats", "project.list_active_work"].contains(&name) {
                 assert_eq!(schema(0, name), schema(16, name), "{name}");
                 assert_eq!(schema(0, name), schema(32, name), "{name}");
             }
+        }
+        for name in ["project.list_seats", "project.list_active_work"] {
+            assert!(schema(0, name)["required"].as_array().unwrap().contains(&serde_json::json!("project_id")), "{name}");
+            assert!(schema(16, name)["required"].as_array().unwrap().is_empty(), "{name}");
         }
         let host_result = schema(0, "project.read_task_result");
         let project_result = schema(16, "project.read_task_result");
