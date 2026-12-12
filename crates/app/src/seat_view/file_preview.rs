@@ -107,6 +107,9 @@ pub(crate) struct FilePreview {
     /// The project folder the viewer names files from, once a link or the file tree resolved it.
     project_folders: Option<hull_core::ProjectFolders>,
     file_viewer_task: Option<Task<()>>,
+    /// A hash of the bytes the open file was drawn from, to tell a real change from a no-op save.
+    loaded: Option<(PathBuf, u64)>,
+    reload_task: Option<Task<()>>,
     file_tree: Option<tree::FileTree>,
     file_tree_task: Option<Task<()>>,
     project_folders_task: Option<Task<()>>,
@@ -159,6 +162,8 @@ impl FilePreview {
             closing: None,
             project_folders: None,
             file_viewer_task: None,
+            loaded: None,
+            reload_task: None,
             file_tree: None,
             file_tree_task: None,
             project_folders_task: None,
@@ -332,7 +337,10 @@ impl FilePreview {
                 }) {
                     let content = match (result, pdf) {
                         (_, Some(Some(pages))) => FileContent::Pdf(pages),
-                        (Some(Ok(bytes)), _) => file_content(&path, bytes, lines, window, cx),
+                        (Some(Ok(bytes)), _) => {
+                            this.loaded = Some((path.clone(), bytes_hash(&bytes)));
+                            file_content(&path, bytes, lines, window, cx)
+                        }
                         (Some(Err(reason)), _) => FileContent::Error(reason.into()),
                         _ => FileContent::Error("the PDF could not be rendered".into()),
                     };
@@ -345,6 +353,53 @@ impl FilePreview {
             .ok();
         }));
         cx.notify();
+    }
+
+    /// Re-reads the open file after the project changed, and redraws it only when its bytes
+    /// differ. A failed read leaves the viewer's Retry in place of the old content.
+    pub(crate) fn refresh_open_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((path, hash)) = self.loaded.clone() else {
+            return;
+        };
+        if !self.file_viewer.as_ref().is_some_and(|viewer| {
+            viewer.path == path
+                && matches!(
+                    viewer.content,
+                    FileContent::Markdown(_) | FileContent::Source(_) | FileContent::Image(_)
+                )
+        }) {
+            return;
+        }
+        let data = self.data.clone();
+        self.reload_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let result = data.read_user_confirmed_file(path.clone()).await;
+            this.update_in(cx, |this, window, cx| {
+                // A different file, or a newer load, may have replaced this one meanwhile.
+                if this.loaded.as_ref() != Some(&(path.clone(), hash)) {
+                    return;
+                }
+                match result {
+                    Ok(bytes) if bytes_hash(&bytes) == hash => {}
+                    Ok(bytes) => {
+                        this.loaded = Some((path.clone(), bytes_hash(&bytes)));
+                        let lines = this.file_viewer.as_ref().and_then(|v| v.lines.clone());
+                        let content = file_content(&path, bytes, lines, window, cx);
+                        if let Some(viewer) = &mut this.file_viewer {
+                            viewer.content = content;
+                        }
+                        cx.notify();
+                    }
+                    Err(reason) => {
+                        this.loaded = None;
+                        if let Some(viewer) = &mut this.file_viewer {
+                            viewer.content = FileContent::Error(reason.into());
+                        }
+                        cx.notify();
+                    }
+                }
+            })
+            .ok();
+        }));
     }
 
     pub(crate) fn close_file_viewer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1283,4 +1338,11 @@ impl LineDecorationProvider for CitedBand {
             .map(|row| LineDecoration::new(row).with_background(band.opacity(CITED_BAND_ALPHA)))
             .collect()
     }
+}
+
+fn bytes_hash(bytes: &[u8]) -> u64 {
+    use std::hash::{Hash as _, Hasher as _};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    bytes.hash(&mut hasher);
+    hasher.finish()
 }

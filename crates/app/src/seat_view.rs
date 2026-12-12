@@ -1011,6 +1011,20 @@ impl SeatView {
         }));
     }
 
+    /// A seat or editor may have saved the file the viewer shows; the viewer re-reads it.
+    fn refresh_open_file(&self, cx: &mut Context<Self>) {
+        let (Some(window), preview) = (cx.active_window(), self.file_preview.clone()) else {
+            return;
+        };
+        cx.defer(move |cx| {
+            window
+                .update(cx, |_, window, cx| {
+                    preview.update(cx, |preview, cx| preview.refresh_open_file(window, cx));
+                })
+                .ok();
+        });
+    }
+
     fn observe_run_changes(&mut self, cx: &mut Context<Self>) {
         use hull_runtime::RuntimeChange;
         use tokio::sync::broadcast::error::RecvError;
@@ -1026,6 +1040,7 @@ impl SeatView {
                             if project.is_some() && project == view.target.project {
                                 view.file_preview
                                     .update(cx, |preview, cx| preview.refresh_project_folders(cx));
+                                view.refresh_open_file(cx);
                             }
                         });
                         if open.is_err() {
@@ -1040,6 +1055,7 @@ impl SeatView {
                 if this
                     .update(cx, |view, cx| {
                         let target = view.target;
+                        view.refresh_open_file(cx);
                         if change.is_some_and(|change| {
                             change.project != target.project || change.owner != target.seat
                         }) {
