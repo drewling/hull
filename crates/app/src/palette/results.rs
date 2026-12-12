@@ -222,26 +222,10 @@ pub(crate) fn append_prompt_commands(
         .iter()
         .filter(|entry| matches!(entry.kind, CommandKind::Custom | CommandKind::Skill))
     {
-        let source = match (entry.kind, entry.scope) {
-            (CommandKind::Custom, Some(hull_runtime::commands::CommandScope::Project)) => {
-                "Project command"
-            }
-            (CommandKind::Custom, Some(hull_runtime::commands::CommandScope::User)) => {
-                "User command"
-            }
-            (CommandKind::Skill, Some(hull_runtime::commands::CommandScope::Project)) => {
-                "Project skill"
-            }
-            (CommandKind::Skill, Some(hull_runtime::commands::CommandScope::User)) => "User skill",
-            (CommandKind::Skill, None) => "Hull skill",
-            _ => "Prompt command",
-        };
-        let shadowed_count = entry.shadowed_sources.len();
-        let shadowed = match shadowed_count {
-            0 => String::new(),
-            1 => " · Also defined in 1 other place".to_owned(),
-            count => format!(" · Also defined in {count} other places"),
-        };
+        let source = crate::command_origin::CommandOrigin::of(entry).label();
+        let shadowed = crate::command_origin::other_definitions_hint(entry)
+            .map(|hint| format!(" · {hint}"))
+            .unwrap_or_default();
         let detail = if entry.description.trim().is_empty() {
             source.to_owned()
         } else {
