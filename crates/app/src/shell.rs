@@ -347,16 +347,6 @@ impl AppShell {
         }
         self.request_project_list(cx);
         self.request_project_entry_load(cx);
-        let window = self.window_handle;
-        cx.spawn(async move |this, cx| {
-            // The window may already be closed.
-            cx.update_window(window, |_, window, app| {
-                this.update(app, |shell, cx| shell.sync_destination_views(window, cx))
-                    .ok();
-            })
-            .ok();
-        })
-        .detach();
         if let Some(updater) = cx
             .try_global::<UpdaterGlobal>()
             .map(|global| global.0.clone())

@@ -507,17 +507,6 @@ async fn a_large_folder_renders_only_visible_rows_and_reopening_shows_new_files(
                 .is_some_and(|label| std::path::Path::new(label).starts_with(&folder))
         })
         .count();
-    eprintln!(
-        "DEBUG {:?}",
-        snapshots
-            .iter()
-            .filter(|i| i.label().is_some_and(|l| l.ends_with("f0000.md")
-                || l.ends_with("f2999.md")
-                || l.ends_with("f0040.md")
-                || l.contains("Resize project")))
-            .map(|i| (i.label().map(str::to_owned), i.bounds(), i.visible()))
-            .collect::<Vec<_>>()
-    );
     assert!(
         (1..200).contains(&rendered),
         "{rendered} of 3000 rows were built"

@@ -98,10 +98,11 @@ pub(crate) fn start(cx: &mut App) {
                 cx.try_global::<RuntimeHostGlobal>()
                     .map(|host| host.0.data())
             });
-            let receiver =
-                changes.get_or_insert_with(|| data.as_ref().map(|d| d.subscribe_changes()));
+            if let Some(data) = &data {
+                changes.get_or_insert_with(|| data.subscribe_changes());
+            }
             let mut renamed = false;
-            while let Some(received) = receiver.as_mut().map(|r| r.try_recv()) {
+            while let Some(received) = changes.as_mut().map(|receiver| receiver.try_recv()) {
                 match received {
                     Ok(hull_runtime::RuntimeChange::Data {
                         project: None,
