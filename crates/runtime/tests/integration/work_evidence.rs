@@ -2,7 +2,7 @@ use hull_core::{
     Actor, ArtifactRef, AttemptId, ContentBlock, ContentHash, Message, MessageId, ProjectId,
     ProjectRelativePath, Role, RunId, Scope, SeatId, TaskId, ToolOutcome, WorkOutcomeKind,
 };
-use hull_providers::{ProviderId, Route, RouteId};
+use hull_providers::{ProviderEvent, ProviderId, Route, RouteId};
 use hull_runtime::{
     ProviderRegistration, Runtime, RuntimeError, SeatMessageExecution, ShutdownMode,
     ToolRegistration, WorkEvidenceArtifactSelection,
@@ -56,6 +56,176 @@ async fn assert_outcome_during_drain(tool: &str, args: serde_json::Value) {
     } else {
         assert!(snapshot.cancellation.is_some());
     }
+}
+
+#[tokio::test]
+async fn a_blank_final_answer_leaves_the_assignment_open_with_a_reason() {
+    let blank_scripts = [
+        vec![Ok(ProviderEvent::Completed)],
+        text_turn("  \n"),
+        vec![
+            Ok(ProviderEvent::ReasoningSummaryDelta("thinking".into())),
+            Ok(ProviderEvent::Completed),
+        ],
+    ];
+    for script in blank_scripts {
+        let root = tempfile::tempdir().unwrap();
+        let (project, seat, task, run) =
+            (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
+        let provider = Arc::new(ScriptedProvider::new(vec![script]));
+        let runtime = fixture(&root, project, seat, task, provider).await;
+        let result = start_turn_with_run(runtime.clone(), project, seat, task, run)
+            .await
+            .unwrap();
+        assert!(matches!(result, Err(RuntimeError::EmptyResponse)));
+        let record = runtime
+            .run_record(Some(project), run)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(record.state, hull_core::RunState::Failed);
+        assert!(record.error.unwrap().contains("without an answer"));
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+        let store = Store::open(root.path().join("hull.sqlite")).unwrap();
+        let snapshot = store.work_snapshot(project, task, 100).unwrap();
+        assert!(snapshot.completion.is_none());
+        assert_eq!(snapshot.state, hull_core::TaskState::Pending);
+    }
+}
+
+#[tokio::test]
+async fn an_explicit_completion_survives_a_blank_final_answer() {
+    let root = tempfile::tempdir().unwrap();
+    let (project, seat, task, run) = (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "outcome",
+            "project.complete_work",
+            serde_json::json!({"result":"Finished"}),
+        ),
+        text_turn(" "),
+    ]));
+    let runtime = fixture(&root, project, seat, task, provider).await;
+    start_turn_with_run(runtime.clone(), project, seat, task, run)
+        .await
+        .unwrap()
+        .unwrap();
+    let record = runtime
+        .run_record(Some(project), run)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(record.state, hull_core::RunState::Completed);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
+    assert!(
+        store
+            .work_snapshot(project, task, 100)
+            .unwrap()
+            .completion
+            .is_some()
+    );
+}
+
+#[tokio::test]
+async fn a_successful_run_and_its_automatic_task_completion_agree_after_reopen() {
+    let root = tempfile::tempdir().unwrap();
+    let (project, seat, task, run) = (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
+    let provider = Arc::new(ScriptedProvider::new(vec![text_turn("All done")]));
+    let runtime = fixture(&root, project, seat, task, provider).await;
+    start_turn_with_run(runtime.clone(), project, seat, task, run)
+        .await
+        .unwrap()
+        .unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
+    let snapshot = store.work_snapshot(project, task, 100).unwrap();
+    assert_eq!(snapshot.state, hull_core::TaskState::Completed);
+    assert_eq!(snapshot.evidence.len(), 1);
+}
+
+#[tokio::test]
+async fn work_blocked_before_commit_stays_blocked_while_the_run_completes() {
+    let root = tempfile::tempdir().unwrap();
+    let (project, seat, task, run) = (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![text_turn("Waiting on input")])
+            .with_gate(started.clone(), release.clone()),
+    );
+    let runtime = fixture(&root, project, seat, task, provider).await;
+    let turn = start_turn_with_run(runtime.clone(), project, seat, task, run);
+    tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
+        .await
+        .unwrap();
+    runtime
+        .block_work(project, task, seat, "Needs a credential".into())
+        .await
+        .unwrap();
+    release.notify_one();
+    turn.await.unwrap().unwrap();
+    let record = runtime
+        .run_record(Some(project), run)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(record.state, hull_core::RunState::Completed);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
+    let snapshot = store.work_snapshot(project, task, 100).unwrap();
+    assert_eq!(snapshot.state, hull_core::TaskState::Pending);
+    assert!(snapshot.completion.is_none());
+}
+
+#[tokio::test]
+async fn a_missing_attachment_fails_the_run_with_an_actionable_reason_after_reopen() {
+    let root = tempfile::tempdir().unwrap();
+    let (project, seat, task, run) = (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
+    let provider = Arc::new(ScriptedProvider::new(vec![text_turn("never sent")]));
+    let runtime = fixture(&root, project, seat, task, provider.clone()).await;
+    let attachment = ArtifactRef {
+        path: ProjectRelativePath::new(format!("{project}/missing.png")).unwrap(),
+        content_hash: ContentHash::sha256(b"missing"),
+        media_type: Some("image/png".into()),
+    };
+    let result = runtime
+        .generate(
+            seat,
+            SeatMessageExecution {
+                run,
+                work: Some((Scope::new(project, None, None).unwrap(), task)),
+                route: RouteId::from("primary"),
+                max_output_tokens: Some(128),
+            },
+            vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![
+                    ContentBlock::Text {
+                        text: "Look at this".into(),
+                    },
+                    ContentBlock::Image {
+                        artifact: attachment,
+                    },
+                ],
+            )],
+            None,
+        )
+        .await;
+    assert!(matches!(result, Err(RuntimeError::AttachmentUnavailable)));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+    let reopened = fixture_reopen(&root, project, provider).await;
+    let record = reopened
+        .run_record(Some(project), run)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(record.state, hull_core::RunState::Failed);
+    assert!(record.error.unwrap().contains("Attach it again"));
+    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 fn start_turn(
@@ -714,4 +884,32 @@ async fn fixture(
         .await
         .unwrap();
     runtime
+}
+
+async fn fixture_reopen(
+    root: &tempfile::TempDir,
+    project: ProjectId,
+    provider: Arc<ScriptedProvider>,
+) -> Runtime {
+    let route = RouteId::from("primary");
+    let provider_id = ProviderId::from("primary");
+    Runtime::open_with_tools(
+        root.path(),
+        vec![Route::new(
+            route,
+            provider_id.clone(),
+            "https://example.invalid",
+            "scripted",
+            None,
+        )],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "scripted".into(),
+            adapter: provider,
+        }],
+        vec![ToolRegistration::project_complete_work(project)],
+        None,
+    )
+    .await
+    .unwrap()
 }

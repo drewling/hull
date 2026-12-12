@@ -1,31 +1,14 @@
 use crate::{Runtime, RuntimeError};
-use hull_core::{ContentBlock, Message, MessageId, PresenceMode, ProjectId, Role, SeatId};
+use hull_core::{ContentBlock, Message, MessageId, PresenceMode, Role};
 
 pub(super) async fn prepare_dispatch(
     runtime: &Runtime,
     messages: Vec<Message>,
-    (project, owner): (Option<ProjectId>, SeatId),
     include_plan: bool,
     include_profile: bool,
 ) -> Result<Vec<Message>, RuntimeError> {
-    let nudge = if include_plan {
-        runtime
-            .unfinished_todo_nudge(project, owner)
-            .await
-            .map_err(|error| RuntimeError::SavedPlanRefreshFailed(Box::new(error)))?
-    } else {
-        None
-    };
     let mut messages = messages;
-    if let Some(nudge) = nudge {
-        // Refresh in place: moving it to the tail would break the cached request prefix.
-        let position = messages
-            .iter()
-            .position(crate::todo_nudge::is_saved_plan_nudge)
-            .unwrap_or(messages.len());
-        messages.retain(|message| !crate::todo_nudge::is_saved_plan_nudge(message));
-        messages.insert(position.min(messages.len()), nudge);
-    } else if !include_plan {
+    if !include_plan {
         messages.retain(|message| !crate::todo_nudge::is_saved_plan_nudge(message));
     }
 

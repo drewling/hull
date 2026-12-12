@@ -291,7 +291,9 @@ fn app_runtime_host_hook_veto_child_process() {
             .await
             .unwrap();
         let run = started.run;
-        started.completion.await.unwrap().unwrap();
+        let outcome = started.completion.await.unwrap();
+        // A blocked assignment ends unresolved instead of completing on the notice.
+        assert_eq!(outcome.is_err(), !positive);
         let transcript = data
             .runtime
             .transcript_page(Some(project), run, None, 50, 64 * 1024)

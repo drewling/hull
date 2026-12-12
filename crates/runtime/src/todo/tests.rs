@@ -339,7 +339,7 @@ fn has_nudge_for_titles(messages: &[Vec<(Role, Vec<String>)>], titles: &[&str]) 
             *role == Role::System
                 && blocks.iter().any(|text| {
                     titles.iter().all(|title| text.contains(title))
-                        && text.to_ascii_lowercase().contains("continue")
+                        && text.to_ascii_lowercase().contains("current request")
                 })
         })
     })
@@ -354,8 +354,7 @@ fn assert_unfinished_plan_nudge(
     let is_nudge = |text: &str| {
         text.contains(active_title)
             && text.contains(pending_title)
-            && text.to_ascii_lowercase().contains("continue")
-            && text.to_ascii_lowercase().contains("blocker")
+            && text.to_ascii_lowercase().contains("current request")
     };
     let nudge_requests = messages
         .iter()

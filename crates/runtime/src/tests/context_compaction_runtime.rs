@@ -250,7 +250,10 @@ impl RuntimeTool for LargeOutputTool {
         Box::pin(async {
             Ok(hull_core::ToolOutcome::Success {
                 content: vec![ContentBlock::Text {
-                    text: "older tool output ".repeat(3_500),
+                    text: format!(
+                        "{}the deploy key id is bolt-17 (read from fixture.txt)",
+                        "older tool output ".repeat(3_500)
+                    ),
                 }],
             })
         })
@@ -427,6 +430,14 @@ fn assert_public_compaction_requests(
             matches!(block, ContentBlock::Text { text } if text.contains("Summarize the supplied conversation"))
         })
     }));
+    assert!(
+        requests[1].iter().any(|message| {
+            message.content().iter().any(|block| {
+                matches!(block, ContentBlock::Text { text } if text.contains("bolt-17 (read from fixture.txt)"))
+            })
+        }),
+        "the summarizer sees the fact at the end of a long tool result"
+    );
     let user_position = requests[2]
         .iter()
         .position(|message| message.id() == source_id)

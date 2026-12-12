@@ -3,10 +3,11 @@ use std::sync::Arc;
 use hull_core::{
     ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, SeatModelRoute, TaskId,
 };
-use hull_providers::{ProviderEvent, ProviderId, Route, RouteId};
+use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
     DeliverSeatMessageInput, HostProviderRouteSettings, ProviderRegistration, Runtime,
-    SeatMessageExecution, ShutdownMode, ToolRegistration, testing::ScriptedProvider,
+    SeatMessageExecution, ShutdownMode, ToolRegistration,
+    testing::{ScriptedProvider, text_turn},
 };
 use tokio::sync::Notify;
 
@@ -57,8 +58,7 @@ async fn host_lead_keeps_its_model_for_the_running_turn_and_uses_the_new_one_aft
     let started = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
     let provider = Arc::new(
-        ScriptedProvider::new(vec![vec![Ok(ProviderEvent::Completed)]])
-            .with_gate(started.clone(), release.clone()),
+        ScriptedProvider::new(vec![text_turn("Done")]).with_gate(started.clone(), release.clone()),
     );
     let runtime = open_runtime(root.path(), provider).await;
     let seat = runtime.hull_seat_id();
@@ -109,9 +109,7 @@ async fn host_lead_keeps_its_model_for_the_running_turn_and_uses_the_new_one_aft
     active.await.unwrap().unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
-    let resumed_provider = Arc::new(ScriptedProvider::new(vec![vec![Ok(
-        ProviderEvent::Completed,
-    )]]));
+    let resumed_provider = Arc::new(ScriptedProvider::new(vec![text_turn("Done")]));
     let reopened = open_runtime(root.path(), resumed_provider.clone()).await;
     let saved = reopened
         .seat_model_selection(None, seat)
@@ -201,9 +199,7 @@ fn host_model_message(seat: SeatId, run: RunId) -> DeliverSeatMessageInput {
 #[tokio::test]
 async fn unselected_seat_pins_the_default_at_first_admission() {
     let root = tempfile::tempdir().unwrap();
-    let provider = Arc::new(ScriptedProvider::new(vec![vec![Ok(
-        ProviderEvent::Completed,
-    )]]));
+    let provider = Arc::new(ScriptedProvider::new(vec![text_turn("Done")]));
     let runtime = open_runtime(root.path(), provider).await;
     let (project, seat) = catalog_seat(&runtime, root.path()).await;
     assert!(
@@ -289,9 +285,7 @@ async fn open_scripted_catalog_runtime(
     root: &std::path::Path,
     settings: HostProviderRouteSettings,
 ) -> Runtime {
-    let provider = Arc::new(ScriptedProvider::new(vec![vec![Ok(
-        ProviderEvent::Completed,
-    )]]));
+    let provider = Arc::new(ScriptedProvider::new(vec![text_turn("Done")]));
     let routes = settings
         .route_summaries
         .iter()
@@ -353,9 +347,7 @@ async fn sentinel_runtime(root: &std::path::Path, provider: Arc<ScriptedProvider
 #[tokio::test]
 async fn saved_explicit_sentinel_route_survives_restart_without_host_settings() {
     let root = tempfile::tempdir().unwrap();
-    let provider = Arc::new(ScriptedProvider::new(vec![vec![Ok(
-        ProviderEvent::Completed,
-    )]]));
+    let provider = Arc::new(ScriptedProvider::new(vec![text_turn("Done")]));
     let runtime = sentinel_runtime(root.path(), provider).await;
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
@@ -382,9 +374,7 @@ async fn saved_explicit_sentinel_route_survives_restart_without_host_settings() 
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
 
-    let provider = Arc::new(ScriptedProvider::new(vec![vec![Ok(
-        ProviderEvent::Completed,
-    )]]));
+    let provider = Arc::new(ScriptedProvider::new(vec![text_turn("Done")]));
     let reopened = sentinel_runtime(root.path(), provider.clone()).await;
     reopened.pin_project_roots().await.unwrap();
     let view = reopened.seat_model_selection(project, seat).await.unwrap();
@@ -410,9 +400,7 @@ async fn saved_explicit_sentinel_route_survives_restart_without_host_settings() 
 #[tokio::test]
 async fn unavailable_provider_settings_block_saved_explicit_sentinel_route() {
     let root = tempfile::tempdir().unwrap();
-    let provider = Arc::new(ScriptedProvider::new(vec![vec![Ok(
-        ProviderEvent::Completed,
-    )]]));
+    let provider = Arc::new(ScriptedProvider::new(vec![text_turn("Done")]));
     let runtime = sentinel_runtime(root.path(), provider.clone()).await;
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
@@ -500,8 +488,7 @@ async fn active_turn_keeps_its_route_when_a_newly_enabled_model_is_chosen() {
     let started = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
     let provider = Arc::new(
-        ScriptedProvider::new(vec![vec![Ok(ProviderEvent::Completed)]])
-            .with_gate(started.clone(), release.clone()),
+        ScriptedProvider::new(vec![text_turn("Done")]).with_gate(started.clone(), release.clone()),
     );
     let runtime = open_runtime(root.path(), provider).await;
     let (project, seat) = catalog_seat(&runtime, root.path()).await;

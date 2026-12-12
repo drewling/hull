@@ -181,7 +181,7 @@ fn projection_keeps_native_tool_call_and_result_in_the_same_suffix() {
 #[test]
 fn pruning_changes_only_prompt_copy_and_preserves_call_ids() {
     let call_id = hull_core::ToolCallId::new();
-    let output = "x".repeat(2_100);
+    let output = format!("{}decisive fact", "x".repeat(20_000));
     let mut messages = vec![Message::new(
         MessageId::new(),
         Role::Tool,
@@ -203,5 +203,9 @@ fn pruning_changes_only_prompt_copy_and_preserves_call_ids() {
     let ContentBlock::Text { text } = &content[0] else {
         panic!("text output retained")
     };
-    assert!(text.ends_with("\n[truncated]"));
+    assert!(
+        text.ends_with("decisive fact"),
+        "the end of a long result survives"
+    );
+    assert!(text.contains("characters omitted"));
 }

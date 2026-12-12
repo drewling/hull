@@ -118,20 +118,7 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            validate_work_not_cancelled(&transaction, task)?;
-            validate_evidence_obligation(&transaction, task, owner)?;
-            super::work_validation::persist_work_evidence(&transaction, task, owner, &evidence)?;
-            increment_work_revision(&transaction, task)?;
-            transaction.execute(
-                "UPDATE tasks SET state='completed' WHERE id=?1",
-                [task.to_string()],
-            )?;
-            crate::work_activity::append_work_activity(
-                &transaction,
-                task,
-                Actor::Seat(owner),
-                crate::work_activity::WorkActivity::Completed,
-            )?;
+            complete_work_in(&transaction, task, owner, &evidence)?;
             transaction.commit()?;
             Ok(())
         })
@@ -171,22 +158,60 @@ impl Store {
         owner: SeatId,
     ) -> Result<bool, StoreError> {
         self.with_connection(|connection| {
-            let row: Option<(String, Option<String>, String, bool, bool)> = connection
-                .query_row(
-                    "SELECT project_id,owner,state,blocked_reason IS NULL,cancellation_revision IS NULL FROM tasks WHERE id=?1",
-                    [task.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
-                )
-                .optional()?;
-            let Some((task_project, task_owner, state, unblocked, not_cancelled)) = row else {
-                return Ok(false);
-            };
-            if crate::parse_id::<ProjectId>(&task_project)? != project {
-                return Err(StoreError::Project(crate::ProjectErrorKind::NotFound));
-            }
-            let task_owner = task_owner.map(|value| crate::parse_id::<SeatId>(&value)).transpose()?;
-            let state = crate::parse_task_state(&state).map_err(crate::to_sql_conversion_error)?;
-            Ok(task_owner == Some(owner) && state == hull_core::TaskState::Pending && unblocked && not_cancelled)
+            work_needs_completion_in(connection, project, task, owner)
         })
     }
+}
+
+/// Attaches evidence and completes the task inside the caller's transaction.
+pub(crate) fn complete_work_in(
+    transaction: &rusqlite::Transaction<'_>,
+    task: TaskId,
+    owner: SeatId,
+    evidence: &[ArtifactRef],
+) -> Result<(), StoreError> {
+    validate_work_not_cancelled(transaction, task)?;
+    validate_evidence_obligation(transaction, task, owner)?;
+    super::work_validation::persist_work_evidence(transaction, task, owner, evidence)?;
+    increment_work_revision(transaction, task)?;
+    transaction.execute(
+        "UPDATE tasks SET state='completed' WHERE id=?1",
+        [task.to_string()],
+    )?;
+    crate::work_activity::append_work_activity(
+        transaction,
+        task,
+        Actor::Seat(owner),
+        crate::work_activity::WorkActivity::Completed,
+    )
+}
+
+/// Whether the owner's pending, unblocked, uncancelled task still awaits automatic completion.
+pub(crate) fn work_needs_completion_in(
+    connection: &rusqlite::Connection,
+    project: ProjectId,
+    task: TaskId,
+    owner: SeatId,
+) -> Result<bool, StoreError> {
+    let row: Option<(String, Option<String>, String, bool, bool)> = connection
+        .query_row(
+            "SELECT project_id,owner,state,blocked_reason IS NULL,cancellation_revision IS NULL FROM tasks WHERE id=?1",
+            [task.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+        )
+        .optional()?;
+    let Some((task_project, task_owner, state, unblocked, not_cancelled)) = row else {
+        return Ok(false);
+    };
+    if crate::parse_id::<ProjectId>(&task_project)? != project {
+        return Err(StoreError::Project(crate::ProjectErrorKind::NotFound));
+    }
+    let task_owner = task_owner
+        .map(|value| crate::parse_id::<SeatId>(&value))
+        .transpose()?;
+    let state = crate::parse_task_state(&state).map_err(crate::to_sql_conversion_error)?;
+    Ok(task_owner == Some(owner)
+        && state == hull_core::TaskState::Pending
+        && unblocked
+        && not_cancelled)
 }

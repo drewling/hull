@@ -83,7 +83,6 @@ impl Runtime {
         let messages = match crate::provider_dispatch::prepare_dispatch(
             self,
             messages,
-            dispatch_context,
             include_saved_plan,
             publish_provisional,
         )
