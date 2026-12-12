@@ -5,7 +5,16 @@
 //! [`TerminalSession`] while Hull runs, so switching seats hides the panel and leaves the shell
 //! running.
 
-use std::{borrow::Cow, cell::Cell, path::PathBuf, rc::Rc, sync::Arc};
+use std::{
+    borrow::Cow,
+    cell::Cell,
+    path::PathBuf,
+    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 use alacritty_terminal::{
     event::{Event, EventListener, WindowSize},
@@ -88,12 +97,18 @@ impl Render for TerminalResize {
 }
 
 #[derive(Clone)]
-struct Events(mpsc::UnboundedSender<Event>);
+struct Events {
+    sender: mpsc::UnboundedSender<Event>,
+    wake_pending: Arc<AtomicBool>,
+}
 
 impl EventListener for Events {
     fn send_event(&self, event: Event) {
+        if matches!(&event, Event::Wakeup) && self.wake_pending.swap(true, Ordering::AcqRel) {
+            return;
+        }
         // The receiver is gone only when the session ended; there is nobody left to tell.
-        self.0.send(event).ok();
+        self.sender.send(event).ok();
     }
 }
 
@@ -144,7 +159,11 @@ impl TerminalSession {
         env: std::collections::HashMap<String, String>,
         cx: &mut App,
     ) -> std::io::Result<Entity<Self>> {
-        let (events, mut received) = mpsc::unbounded_channel();
+        let (sender, mut received) = mpsc::unbounded_channel();
+        let events = Events {
+            sender,
+            wake_pending: Arc::new(AtomicBool::new(false)),
+        };
         let size = Size {
             columns: 80,
             lines: 24,
@@ -179,36 +198,30 @@ impl TerminalSession {
                 ..Config::default()
             },
             &size,
-            Events(events.clone()),
+            events.clone(),
         )));
-        let event_loop = EventLoop::new(term.clone(), Events(events), pty, false, false)?;
+        let wake_pending = events.wake_pending.clone();
+        let event_loop = EventLoop::new(term.clone(), events, pty, false, false)?;
         let input = event_loop.channel();
         event_loop.spawn();
         Ok(cx.new(|cx| {
             let reply = input.clone();
             let events = cx.spawn(async move |session, cx| {
-                while let Some(first) = received.recv().await {
-                    // A burst of output queues many wakeups; draw once for the whole batch.
-                    let mut redraw = false;
-                    let mut exited = false;
-                    let mut next = Some(first);
-                    while let Some(event) = next.take().or_else(|| received.try_recv().ok()) {
-                        match event {
-                            Event::Wakeup => redraw = true,
-                            Event::PtyWrite(text) => {
-                                reply.send(Msg::Input(Cow::Owned(text.into_bytes()))).ok();
-                            }
-                            Event::Exit | Event::ChildExit(_) => exited = true,
-                            _ => {}
+                while let Some(event) = received.recv().await {
+                    let updated = match event {
+                        Event::Wakeup => {
+                            wake_pending.store(false, Ordering::Release);
+                            session.update(cx, |_, cx| cx.notify())
                         }
-                    }
-                    let updated = session.update(cx, |_, cx| {
-                        if exited {
-                            cx.emit(TerminalExited);
-                        } else if redraw {
-                            cx.notify();
+                        Event::PtyWrite(text) => {
+                            reply.send(Msg::Input(Cow::Owned(text.into_bytes()))).ok();
+                            continue;
                         }
-                    });
+                        Event::Exit | Event::ChildExit(_) => {
+                            session.update(cx, |_, cx| cx.emit(TerminalExited))
+                        }
+                        _ => continue,
+                    };
                     if updated.is_err() {
                         break;
                     }
@@ -510,13 +523,10 @@ impl Render for TerminalGrid {
             return div().into_any_element();
         };
         let focused = self.focus.contains_focused(window, cx);
-        let (rows, caret, text) = grid_rows(
-            &self.session.read(cx).term.lock(),
-            &theme,
-            &font,
-            focused,
-            cx.theme().selection,
-        );
+        let (rows, caret, text) = {
+            let term = self.session.read(cx).term.lock();
+            grid_rows(&term, &theme, &font, focused, cx.theme().selection)
+        };
         let session = self.session.clone();
         let metrics = self.metrics.clone();
         div()
@@ -620,7 +630,13 @@ impl Render for TerminalGrid {
                     caret.border_1().border_color(theme.text_faint)
                 }
             }))
-            .children(rows)
+            .children(rows.into_iter().map(|(text, runs)| {
+                div()
+                    .h(px(TERMINAL_LINE_HEIGHT))
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .child(StyledText::new(text).with_runs(runs))
+            }))
             .into_any_element()
     }
 }
@@ -967,6 +983,8 @@ fn cell_char(cell: &alacritty_terminal::term::cell::Cell) -> Option<char> {
     }
 }
 
+type GridRow = (String, Vec<TextRun>);
+
 /// The rows to draw, where the caret goes, and the screen as plain text for VoiceOver. Cells are
 /// read straight from the grid under the lock; none is cloned into an intermediate grid.
 fn grid_rows(
@@ -975,7 +993,7 @@ fn grid_rows(
     font: &gpui::Font,
     focused: bool,
     selection_color: Hsla,
-) -> (Vec<gpui::Div>, Option<Point>, String) {
+) -> (Vec<GridRow>, Option<Point>, String) {
     let content = term.renderable_content();
     let offset = content.display_offset as i32;
     let cursor = (content.display_offset == 0 && content.cursor.shape != CursorShape::Hidden)
@@ -991,15 +1009,19 @@ fn grid_rows(
         let Some(character) = cell_char(cell.cell) else {
             continue;
         };
+        let text_start = text.len();
+        text.push(character);
+        if !cell.cell.flags.contains(Flags::HIDDEN) {
+            text.extend(cell.cell.zerowidth().into_iter().flatten());
+        }
         let under_caret = focused && cursor == Some(cell.point);
-        let mut run = text_run(cell.cell, character.len_utf8(), under_caret, theme, font);
+        let mut run = text_run(cell.cell, text.len() - text_start, under_caret, theme, font);
         if content
             .selection
             .is_some_and(|range| range.contains(cell.point))
         {
             run.background_color = Some(selection_color);
         }
-        text.push(character);
         match runs.last_mut() {
             Some(last) if same_style(last, &run) => last.len += run.len,
             _ => runs.push(run),
@@ -1010,17 +1032,7 @@ fn grid_rows(
         .map(|(text, _)| text.trim_end())
         .collect::<Vec<_>>()
         .join("\n");
-    let rows = lines
-        .into_iter()
-        .map(|(text, runs)| {
-            div()
-                .h(px(TERMINAL_LINE_HEIGHT))
-                .flex_none()
-                .whitespace_nowrap()
-                .child(StyledText::new(text).with_runs(runs))
-        })
-        .collect();
-    (rows, cursor, screen)
+    (lines, cursor, screen)
 }
 
 fn same_style(a: &TextRun, b: &TextRun) -> bool {
@@ -1205,5 +1217,44 @@ mod tests {
             key_bytes(&option_b, &TermMode::empty()).as_deref(),
             Some(&b"\x1bb"[..])
         );
+    }
+
+    #[test]
+    fn displayed_and_copied_text_include_combining_marks() {
+        let (sender, _) = mpsc::unbounded_channel();
+        let mut term = Term::new(
+            Config::default(),
+            &Size {
+                columns: 4,
+                lines: 1,
+            },
+            Events {
+                sender,
+                wake_pending: Arc::new(AtomicBool::new(false)),
+            },
+        );
+        let cell = &mut term.grid_mut()[Line(0)][Column(0)];
+        cell.c = 'e';
+        cell.push_zerowidth('\u{301}');
+        term.selection = Some(Selection::new(
+            SelectionType::Simple,
+            Point::new(Line(0), Column(0)),
+            Side::Left,
+        ));
+        term.selection
+            .as_mut()
+            .unwrap()
+            .update(Point::new(Line(0), Column(0)), Side::Right);
+        let theme = Theme::for_appearance(gpui::WindowAppearance::Light, false);
+        let (rows, _, screen) = grid_rows(
+            &term,
+            &theme,
+            &gpui::font("Menlo"),
+            false,
+            theme.text.into(),
+        );
+        assert_eq!(screen, "e\u{301}");
+        assert_eq!(rows[0].1[0].len, screen.len());
+        assert_eq!(term.selection_to_string().as_deref(), Some("e\u{301}"));
     }
 }
