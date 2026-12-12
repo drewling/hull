@@ -93,13 +93,13 @@ fn classify(display_name: String, bytes: Vec<u8>) -> Result<PendingAttachment, A
         }
         AttachmentContent::Image {
             media_type: media_type.to_owned(),
-            bytes,
+            bytes: bytes.into(),
         }
     } else {
         if bytes.len() > 5 * 1024 * 1024 {
             return Err(AttachmentError::FileTooLarge);
         }
-        AttachmentContent::File(bytes)
+        AttachmentContent::File(bytes.into())
     };
     Ok(PendingAttachment {
         display_name,

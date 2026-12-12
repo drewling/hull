@@ -14,8 +14,8 @@ pub(crate) struct PendingAttachment {
 
 #[derive(Clone, Eq, PartialEq)]
 pub(crate) enum AttachmentContent {
-    Image { media_type: String, bytes: Vec<u8> },
-    File(Vec<u8>),
+    Image { media_type: String, bytes: Arc<[u8]> },
+    File(Arc<[u8]>),
 }
 
 impl fmt::Debug for PendingAttachment {
@@ -135,7 +135,7 @@ mod tests {
         let file = |name: &str| {
             Arc::new(PendingAttachment {
                 display_name: name.to_owned(),
-                contents: AttachmentContent::File(name.as_bytes().to_vec()),
+                contents: AttachmentContent::File(name.as_bytes().into()),
             })
         };
         let (first, second, later, other) = (file("a"), file("b"), file("c"), file("d"));

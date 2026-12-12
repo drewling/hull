@@ -14,7 +14,7 @@ fn retained_attachment_remove_keeps_replacement(test_cx: &mut gpui::TestAppConte
     let drafts = data.host_data().composer_attachments().clone();
     let first = Arc::new(crate::runtime_data::PendingAttachment {
         display_name: "note.txt".into(),
-        contents: crate::runtime_data::AttachmentContent::File(vec![1]),
+        contents: crate::runtime_data::AttachmentContent::File(vec![1].into()),
     });
     let replacement = Arc::new(first.as_ref().clone());
     let (harness, window) = test_cx.add_window_view(|window, cx| {
@@ -358,7 +358,7 @@ fn seat_send_clears_only_after_completed_run_and_preserves_newer_draft(
         display_name: "draft.png".into(),
         contents: crate::runtime_data::AttachmentContent::Image {
             media_type: "image/png".into(),
-            bytes: b"image".to_vec(),
+            bytes: b"image".as_slice().into(),
         },
     });
     window.update(|window, cx| {
@@ -1076,7 +1076,7 @@ async fn attachment_draft_is_target_scoped_across_seat_view_switches(
         .condition(&view, |view, _| {
             view.target == target
                 && selected_attachment(view)
-                    .is_some_and(|attachment| matches!(&attachment.contents, crate::runtime_data::AttachmentContent::File(bytes) if bytes == b"keep this draft"))
+                    .is_some_and(|attachment| matches!(&attachment.contents, crate::runtime_data::AttachmentContent::File(bytes) if **bytes == *b"keep this draft"))
         })
         .await;
     assert!(
@@ -1198,7 +1198,7 @@ async fn pasting_an_image_attaches_it_and_pasting_text_does_not(
         assert!(matches!(
             &attachment.contents,
             crate::runtime_data::AttachmentContent::Image { media_type, bytes }
-                if media_type == "image/png" && *bytes == png
+                if media_type == "image/png" && **bytes == *png
         ));
     });
 
@@ -1427,7 +1427,7 @@ async fn hull_chat_text_file_stays_draft_until_send_and_reaches_the_run(
         let view = view.read(cx);
         let attachment = selected_attachment(view).expect("selected file");
         assert_eq!(attachment.display_name, "notes.rs");
-        assert!(matches!(&attachment.contents, crate::runtime_data::AttachmentContent::File(bytes) if bytes == file_text.as_bytes()));
+        assert!(matches!(&attachment.contents, crate::runtime_data::AttachmentContent::File(bytes) if **bytes == *file_text.as_bytes()));
         assert_eq!(view.editor.read(cx).value(), "Review this file");
     });
     assert!(
@@ -1449,7 +1449,7 @@ async fn hull_chat_text_file_stays_draft_until_send_and_reaches_the_run(
     select_attachment_path(window, Some(binary_path));
     window.condition(&view, |view, _| {
         view.attachment_task.is_none()
-            && selected_attachment(view).as_deref().is_some_and(|attachment| matches!(&attachment.contents, crate::runtime_data::AttachmentContent::File(bytes) if bytes == &[0xff, 0xfe]))
+            && selected_attachment(view).as_deref().is_some_and(|attachment| matches!(&attachment.contents, crate::runtime_data::AttachmentContent::File(bytes) if **bytes == [0xff, 0xfe]))
     }).await;
     window.update(|_, cx| assert_eq!(view.read(cx).editor.read(cx).value(), "Review this file"));
     // A second selection adds to the draft; removing it leaves the first file.
@@ -1459,7 +1459,7 @@ async fn hull_chat_text_file_stays_draft_until_send_and_reaches_the_run(
         .unwrap();
     window.simulate_click(remove_binary.center(), Modifiers::default());
     window.condition(&view, |view, _| {
-        selected_attachment(view).as_deref().is_some_and(|attachment| matches!(&attachment.contents, crate::runtime_data::AttachmentContent::File(bytes) if bytes == file_text.as_bytes()))
+        selected_attachment(view).as_deref().is_some_and(|attachment| matches!(&attachment.contents, crate::runtime_data::AttachmentContent::File(bytes) if **bytes == *file_text.as_bytes()))
     }).await;
 
     let too_large = fixture.root.path().join("large.weird");
@@ -1477,7 +1477,7 @@ async fn hull_chat_text_file_stays_draft_until_send_and_reaches_the_run(
     .await;
     window.update(|_, cx| {
         let view = view.read(cx);
-        assert!(matches!(selected_attachment(view).as_deref().map(|file| &file.contents), Some(crate::runtime_data::AttachmentContent::File(bytes)) if bytes == file_text.as_bytes()));
+        assert!(matches!(selected_attachment(view).as_deref().map(|file| &file.contents), Some(crate::runtime_data::AttachmentContent::File(bytes)) if **bytes == *file_text.as_bytes()));
         assert_eq!(view.editor.read(cx).value(), "Review this file");
     });
 
@@ -1496,7 +1496,7 @@ async fn hull_chat_text_file_stays_draft_until_send_and_reaches_the_run(
     .await;
     window.update(|_, cx| {
         let view = view.read(cx);
-        assert!(matches!(selected_attachment(view).as_deref().map(|file| &file.contents), Some(crate::runtime_data::AttachmentContent::File(bytes)) if bytes == file_text.as_bytes()));
+        assert!(matches!(selected_attachment(view).as_deref().map(|file| &file.contents), Some(crate::runtime_data::AttachmentContent::File(bytes)) if **bytes == *file_text.as_bytes()));
         assert_eq!(view.editor.read(cx).value(), "Review this file");
     });
 
@@ -1506,7 +1506,7 @@ async fn hull_chat_text_file_stays_draft_until_send_and_reaches_the_run(
         .await;
     window.update(|_, cx| {
         let view = view.read(cx);
-        assert!(matches!(selected_attachment(view).as_deref().map(|file| &file.contents), Some(crate::runtime_data::AttachmentContent::File(bytes)) if bytes == file_text.as_bytes()));
+        assert!(matches!(selected_attachment(view).as_deref().map(|file| &file.contents), Some(crate::runtime_data::AttachmentContent::File(bytes)) if **bytes == *file_text.as_bytes()));
         assert_eq!(view.editor.read(cx).value(), "Review this file");
     });
 
@@ -1843,7 +1843,7 @@ async fn image_open_failure_and_provider_rejection_preserve_the_composer_draft(
                     && matches!(
                         &file.contents,
                         crate::runtime_data::AttachmentContent::Image { media_type, bytes }
-                            if media_type == "image/png" && bytes.as_slice() == image
+                            if media_type == "image/png" && **bytes == *image
                     )
             })
     };
@@ -1933,7 +1933,7 @@ async fn image_open_failure_and_provider_rejection_preserve_the_composer_draft(
         assert!(view.editor.read(cx).value().is_empty());
         let file = selected_attachment(view).expect("Copy preserves the selected attachment");
         assert_eq!(file.display_name, "newer.png");
-        assert!(matches!(&file.contents, crate::runtime_data::AttachmentContent::Image { bytes, .. } if bytes.as_slice() == newer_image));
+        assert!(matches!(&file.contents, crate::runtime_data::AttachmentContent::Image { bytes, .. } if **bytes == *newer_image));
         assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some("Check this"));
         window.draw(cx).clear(cx);
     });

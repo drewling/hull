@@ -633,7 +633,7 @@ async fn attachment_only_schedule_stays_selected_on_remount_but_not_new_host(
     let attachment = Arc::new(crate::runtime_data::PendingAttachment {
         display_name: "schedule.txt".to_owned(),
         contents: crate::runtime_data::AttachmentContent::File(
-            b"scratch attachment payload".to_vec(),
+            b"scratch attachment payload".as_slice().into(),
         ),
     });
     data.host_data()
@@ -776,7 +776,7 @@ async fn attachment_only_schedule_stays_selected_on_remount_but_not_new_host(
                 target.seat,
                 [Arc::new(crate::runtime_data::PendingAttachment {
                     display_name: "second.txt".to_owned(),
-                    contents: crate::runtime_data::AttachmentContent::File(b"second".to_vec()),
+                    contents: crate::runtime_data::AttachmentContent::File(b"second".as_slice().into()),
                 })],
                 false,
             );

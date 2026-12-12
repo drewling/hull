@@ -9,7 +9,7 @@ fn file_attachments_preserve_bytes_and_accept_utf8_without_extension_restriction
     let attachment = read_attachment(&markdown).unwrap();
     assert_eq!(attachment.display_name, "notes.MD");
     assert!(
-        matches!(attachment.contents, AttachmentContent::File(bytes) if bytes == b"# notes\nhello")
+        matches!(attachment.contents, AttachmentContent::File(bytes) if *bytes == *b"# notes\nhello")
     );
 
     let text = directory.path().join("source.rs");
@@ -20,14 +20,14 @@ fn file_attachments_preserve_bytes_and_accept_utf8_without_extension_restriction
     let invalid = directory.path().join("invalid.md");
     std::fs::write(&invalid, [0xff, 0xfe]).unwrap();
     assert!(
-        matches!(read_attachment(&invalid).unwrap().contents, AttachmentContent::File(bytes) if bytes == [0xff, 0xfe])
+        matches!(read_attachment(&invalid).unwrap().contents, AttachmentContent::File(bytes) if *bytes == [0xff, 0xfe])
     );
 
     let text_with_nul = directory.path().join("with-nul.txt");
     std::fs::write(&text_with_nul, b"before\0after").unwrap();
     assert!(matches!(
         read_attachment(&text_with_nul).unwrap().contents,
-        AttachmentContent::File(bytes) if bytes == b"before\0after"
+        AttachmentContent::File(bytes) if *bytes == *b"before\0after"
     ));
 
     let large = directory.path().join("large.weird");
@@ -47,7 +47,7 @@ fn image_attachments_accept_png_and_jpeg_with_a_five_mib_limit() {
     bytes.resize(5 * 1024 * 1024, 0);
     std::fs::write(&png, &bytes).unwrap();
     assert!(
-        matches!(read_attachment(&png).unwrap().contents, AttachmentContent::Image { media_type, bytes: image } if media_type == "image/png" && image == bytes)
+        matches!(read_attachment(&png).unwrap().contents, AttachmentContent::Image { media_type, bytes: image } if media_type == "image/png" && *image == *bytes)
     );
     bytes.push(0);
     std::fs::write(&png, bytes).unwrap();

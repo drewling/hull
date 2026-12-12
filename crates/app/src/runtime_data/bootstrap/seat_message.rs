@@ -514,7 +514,7 @@ async fn composer_message(runtime: &hull_runtime::Runtime, message: &Message) ->
             .await
             .ok()
             .and_then(|files| files.into_iter().find(|(file, _)| file == artifact))
-            .map(|(_, bytes)| bytes.to_vec())
+            .map(|(_, bytes)| bytes)
         else {
             missing_files.push(display_name);
             continue;
