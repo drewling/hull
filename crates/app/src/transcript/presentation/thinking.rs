@@ -119,11 +119,23 @@ impl TranscriptView {
     fn toggle_thinking(&mut self, which: ThinkingRow, cx: &mut gpui::Context<Self>) {
         let index = match which {
             ThinkingRow::Saved(key) => {
-                self.expanded_thinking.toggle(key);
+                let close = self.expanded_thinking.toggle(key);
+                if let Some(generation) = close {
+                    self.remove_closed_disclosure(
+                        move |this| this.expanded_thinking.remove_if_closed(&key, generation),
+                        cx,
+                    );
+                }
                 self.rows.iter().position(|row| row.key() == key)
             }
             ThinkingRow::Live => {
-                self.live_thinking.toggle(());
+                let close = self.live_thinking.toggle(());
+                if let Some(generation) = close {
+                    self.remove_closed_disclosure(
+                        move |this| this.live_thinking.remove_if_closed(&(), generation),
+                        cx,
+                    );
+                }
                 self.rows.len().checked_sub(1)
             }
         };

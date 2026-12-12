@@ -50,6 +50,8 @@ use crate::{
 const LIST_OVERDRAW: f32 = 180.0;
 /// How often a running shell call's elapsed time and latest output refresh.
 const LIVE_SHELL_TICK: Duration = Duration::from_secs(1);
+/// `spring_control` settles a closed disclosure within this window.
+const DISCLOSURE_CLOSE: Duration = Duration::from_millis(300);
 
 /// The centred chat column every transcript renders into.
 pub(crate) fn chat_column() -> gpui::Div {
@@ -125,6 +127,29 @@ pub(crate) struct TranscriptView {
     pending_reveal: Option<TaskId>,
     rewind: Option<rewind::PendingRewind>,
     rewind_focus: FocusHandle,
+}
+
+impl TranscriptView {
+    /// Removes a closed disclosure after its reveal has settled. Its generation makes an earlier
+    /// timer harmless when a reader reopens and recloses the same row.
+    fn remove_closed_disclosure(
+        &mut self,
+        remove: impl FnOnce(&mut Self) -> bool + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(DISCLOSURE_CLOSE).await;
+            this.update(cx, |this, cx| {
+                if remove(this) {
+                    // The closing reveal already remeasured to zero height; this only removes
+                    // its retained state so it will mount fresh next time.
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

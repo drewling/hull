@@ -13,8 +13,6 @@ use gpui::prelude::*;
 use gpui_component::ActiveTheme as _;
 use std::collections::{HashMap, HashSet};
 
-/// How long closing tool details stay mounted: `spring_control` (180 ms perceptual) settles
-/// within its epsilon by then.
 /// The first line of a shell command shown in its row; the full script stays in the call.
 const MAX_SHELL_SUMMARY_CHARS: usize = 60;
 
@@ -258,7 +256,16 @@ fn render_tool_group_row(
         move |_, _, cx| {
             // The view or window may already be closed.
             let _released_view = weak.update(cx, |this, cx| {
-                this.expanded_tool_groups.toggle(start_key);
+                let close = this.expanded_tool_groups.toggle(start_key);
+                if let Some(generation) = close {
+                    this.remove_closed_disclosure(
+                        move |this| {
+                            this.expanded_tool_groups
+                                .remove_if_closed(&start_key, generation)
+                        },
+                        cx,
+                    );
+                }
                 let Some(start) = this.rows.iter().position(|row| row.key() == start_key) else {
                     return;
                 };
@@ -649,7 +656,16 @@ fn render_tool_call_card(
                     }) else {
                         return;
                     };
-                    this.expanded_tool_calls.toggle(call_key);
+                    let close = this.expanded_tool_calls.toggle(call_key);
+                    if let Some(generation) = close {
+                        this.remove_closed_disclosure(
+                            move |this| {
+                                this.expanded_tool_calls
+                                    .remove_if_closed(&call_key, generation)
+                            },
+                            cx,
+                        );
+                    }
                     this.list.pause_following_tail();
                     // Only this row changes height; remeasuring every row stalls a long chat.
                     this.list.remeasure_items(index..index + 1);
