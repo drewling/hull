@@ -66,19 +66,12 @@ impl EffortMenu {
         if event.keystroke.modifiers != gpui::Modifiers::default() {
             return;
         }
-        let last = self.choices.len() - 1;
         match event.keystroke.key.as_str() {
-            "up" => {
-                self.highlighted = Some(
-                    self.highlighted
-                        .map_or(last, |index| index.checked_sub(1).unwrap_or(last)),
-                );
-                cx.notify();
-            }
-            "down" => {
-                self.highlighted = Some(
-                    self.highlighted
-                        .map_or(0, |index| (index + 1) % self.choices.len()),
+            key @ ("up" | "down") => {
+                self.highlighted = crate::list_nav::step_wrapping(
+                    self.highlighted,
+                    self.choices.len(),
+                    key == "down",
                 );
                 cx.notify();
             }
@@ -125,6 +118,8 @@ impl Render for EffortMenu {
                     .map(|(index, (choice, label))| {
                         let checked = &self.effort == choice;
                         let choice = choice.clone();
+                        let highlighted = self.highlighted == Some(index);
+                        let keyboard = window.last_input_was_keyboard();
                         crate::components::menu_row_button(
                             ("effort-choice", index),
                             Some(checked),
@@ -132,18 +127,19 @@ impl Render for EffortMenu {
                         )
                         .menu_row_style()
                         .px_0()
-                        .hover(|row| row.bg(theme.hover))
                         .active(|row| row.bg(theme.selected))
                         .child(
-                            crate::components::composer_menu_row(
-                                self.highlighted == Some(index) && window.last_input_was_keyboard(),
-                                cx,
-                            )
-                            .justify_between()
-                            .when(
-                                self.highlighted == Some(index) && window.last_input_was_keyboard(),
-                                |row| row.bg(theme.hover),
-                            )
+                            crate::components::composer_menu_row(highlighted && keyboard, cx)
+                                .id(("effort-choice-hover", index))
+                                .justify_between()
+                                .when(highlighted && !keyboard, |row| row.bg(theme.hover))
+                                // The pointer moves the highlight, so Return chooses the row shown.
+                                .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                                    if *hovered && this.highlighted != Some(index) {
+                                        this.highlighted = Some(index);
+                                        cx.notify();
+                                    }
+                                }))
                             .child(label.clone())
                             .when(checked, |row| {
                                 row.child(
