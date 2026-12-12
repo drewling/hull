@@ -229,7 +229,11 @@ fn glob_patterns_reject_parent_components_and_absolute_paths() {
 fn grep_shows_the_match_in_a_line_longer_than_the_display_limit() {
     let temp = tempfile::tempdir().unwrap();
     let line = format!("{}needle{}", "a".repeat(700), "b".repeat(700));
-    fs::write(temp.path().join("min.js"), format!("{line}\nshort needle\n")).unwrap();
+    fs::write(
+        temp.path().join("min.js"),
+        format!("{line}\nshort needle\n"),
+    )
+    .unwrap();
     let out = grep_sync(temp.path(), None, "needle", None, false, 0, "content", 250).unwrap();
     let first = out.lines().next().unwrap();
     assert!(first.starts_with("min.js:1:…"), "{first}");
@@ -242,5 +246,8 @@ fn grep_context_overlap_is_shown_once_in_order() {
     let temp = tempfile::tempdir().unwrap();
     fs::write(temp.path().join("f.txt"), "a\nneedle\nb\nneedle\nc\n").unwrap();
     let out = grep_sync(temp.path(), None, "needle", None, false, 1, "content", 250).unwrap();
-    assert_eq!(out, "f.txt-1-a\nf.txt:2:needle\nf.txt-3-b\nf.txt:4:needle\nf.txt-5-c");
+    assert_eq!(
+        out,
+        "f.txt-1-a\nf.txt:2:needle\nf.txt-3-b\nf.txt:4:needle\nf.txt-5-c"
+    );
 }
