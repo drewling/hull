@@ -36,11 +36,45 @@ pub struct RecentRun {
     pub model: String,
     pub started_at: String,
     pub ended_at: Option<String>,
-    pub error: Option<String>,
     /// The seat whose message created the task; unknown for the user's own and older tasks.
     pub requester: Option<(SeatId, Option<String>)>,
     /// The previous run of the same task on this seat, which this run continued.
     pub retry_of: Option<RunId>,
+}
+
+/// Compact outcome metadata from a run's tool transcript. It excludes tool arguments, result
+/// bodies, and run errors.
+pub struct ToolRunSummary {
+    pub calls: usize,
+    pub failures: usize,
+    pub failed: Vec<(String, String)>,
+}
+
+#[derive(Deserialize)]
+struct ToolTranscript {
+    content: Vec<ToolBlock>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", content = "value", rename_all = "snake_case")]
+enum ToolBlock {
+    Text {},
+    Image {},
+    File {},
+    ToolCall { id: String, name: String },
+    ToolResult {
+        call_id: String,
+        outcome: StoredToolOutcome,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "status", content = "detail", rename_all = "snake_case")]
+enum StoredToolOutcome {
+    Success {},
+    Error { code: String },
+    Denied {},
+    Cancelled,
 }
 
 impl Store {
@@ -58,7 +92,7 @@ impl Store {
     ) -> Result<Vec<RecentRun>, StoreError> {
         self.with_connection(|connection| {
             let mut statement = connection.prepare(
-                "SELECT r.rowid,r.id,r.task_id,r.state,r.route_id,r.model,r.started_at,r.ended_at,r.error,
+                "SELECT r.rowid,r.id,r.task_id,r.state,r.route_id,r.model,r.started_at,r.ended_at,
                         t.requester_seat,(SELECT name FROM seats WHERE id=t.requester_seat),
                         (SELECT prior.id FROM runs prior WHERE prior.task_id=r.task_id
                           AND prior.seat_id=r.seat_id AND prior.rowid<r.rowid AND NOT prior.rewound
@@ -86,16 +120,69 @@ impl Store {
                     model: row.get(5)?,
                     started_at: row.get(6)?,
                     ended_at: row.get(7)?,
-                    error: row.get(8)?,
-                    requester: id(9)?
+                    requester: id(8)?
                         .as_deref()
                         .map(parse_id)
                         .transpose()?
-                        .map(|seat| (seat, row.get(10).ok().flatten())),
-                    retry_of: id(11)?.as_deref().map(parse_id).transpose()?,
+                        .map(|seat| row.get(9).map(|name| (seat, name)))
+                        .transpose()?,
+                    retry_of: id(10)?.as_deref().map(parse_id).transpose()?,
                 });
             }
             Ok(runs)
+        })
+    }
+
+    /// Summarizes tool calls without reading their arguments or result bodies.
+    ///
+    /// # Errors
+    /// Returns a database error when the persisted transcript cannot be read.
+    pub fn run_tool_summary(
+        &self,
+        run: RunId,
+        failed_limit: usize,
+    ) -> Result<ToolRunSummary, StoreError> {
+        self.with_connection(|connection| {
+            let mut statement = connection.prepare(
+                "SELECT message_json FROM transcripts
+                  WHERE run_id=?1 AND NOT rewound ORDER BY sequence",
+            )?;
+            let mut rows = statement.query(params![run.to_string()])?;
+            let mut calls = std::collections::HashMap::new();
+            let (mut call_count, mut failures, mut failed) = (0, 0, Vec::new());
+            while let Some(row) = rows.next()? {
+                let message = row.get_ref(0)?.as_str().map_err(|error| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        0,
+                        rusqlite::types::Type::Text,
+                        Box::new(error),
+                    )
+                })?;
+                let transcript: ToolTranscript = serde_json::from_str(message)?;
+                for block in transcript.content {
+                    match block {
+                        ToolBlock::ToolCall { id, name } => {
+                            calls.insert(id, name);
+                            call_count += 1;
+                        }
+                        ToolBlock::ToolResult { call_id, outcome } => {
+                            let tool = calls.remove(&call_id).unwrap_or_default();
+                            if let StoredToolOutcome::Error { code } = outcome {
+                                failures += 1;
+                                if failed.len() < failed_limit {
+                                    failed.push((tool, code));
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            Ok(ToolRunSummary {
+                calls: call_count,
+                failures,
+                failed,
+            })
         })
     }
 

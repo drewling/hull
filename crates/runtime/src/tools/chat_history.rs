@@ -10,7 +10,6 @@ use serde_json::json;
 const PAGE_MATCHES: usize = 50;
 const PAGE_RUNS: u32 = 20;
 const FAILED_TOOLS_SHOWN: usize = 5;
-const ERROR_CHARS: usize = 300;
 const SCAN_RECORDS: u16 = 64;
 const EXCERPT_CHARS: usize = 1_200;
 
@@ -91,7 +90,6 @@ pub struct SeatRun {
     pub route: String,
     pub started_at: String,
     pub ended_at: Option<String>,
-    pub error: Option<String>,
     /// The seat that asked for the work; absent when the origin is unknown.
     pub sender: Option<SeatSender>,
     /// The earlier run of this task on this seat that this run continued.
@@ -230,34 +228,8 @@ fn recent_runs(
     });
     let mut runs = Vec::new();
     for row in rows {
-        let mut calls = std::collections::HashMap::new();
-        let (mut tool_calls, mut tool_failures, mut failed_tools) = (0, 0, Vec::new());
-        store
-            .visit_run_messages(row.run, |message| {
-                for block in message.content() {
-                    match block {
-                        ContentBlock::ToolCall(call) => {
-                            tool_calls += 1;
-                            calls.insert(call.id(), call.name().to_owned());
-                        }
-                        ContentBlock::ToolResult(result) => {
-                            if let ToolOutcome::Error { code, .. } = result.outcome() {
-                                tool_failures += 1;
-                                if failed_tools.len() < FAILED_TOOLS_SHOWN {
-                                    failed_tools.push(FailedTool {
-                                        tool: calls
-                                            .get(&result.call_id())
-                                            .cloned()
-                                            .unwrap_or_default(),
-                                        code: code.clone(),
-                                    });
-                                }
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-            })
+        let tools = store
+            .run_tool_summary(row.run, FAILED_TOOLS_SHOWN)
             .map_err(RuntimeError::from_store)?;
         runs.push(SeatRun {
             run_id: row.run,
@@ -267,16 +239,17 @@ fn recent_runs(
             route: row.route_id,
             started_at: row.started_at,
             ended_at: row.ended_at,
-            error: row
-                .error
-                .map(|error| error.chars().take(ERROR_CHARS).collect()),
             sender: row
                 .requester
                 .map(|(seat_id, name)| SeatSender { seat_id, name }),
             retry_of: row.retry_of,
-            tool_calls,
-            tool_failures,
-            failed_tools,
+            tool_calls: tools.calls,
+            tool_failures: tools.failures,
+            failed_tools: tools
+                .failed
+                .into_iter()
+                .map(|(tool, code)| FailedTool { tool, code })
+                .collect(),
         });
     }
     Ok(SeatActivityPage {

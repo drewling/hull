@@ -145,6 +145,15 @@ fn validate_hook_input(original: &ToolCall, call: &ToolCall) -> Option<ToolOutco
             "A hook cannot change the selected seat.",
         ));
     }
+    if call.name() == "project.remove_team_object"
+        && (original.arguments().get("kind") != call.arguments().get("kind")
+            || original.arguments().get("id") != call.arguments().get("id"))
+    {
+        return Some(tool_error(
+            "not_authorized",
+            "A hook cannot change the selected team object.",
+        ));
+    }
     if call.name() == "answer_decision"
         && original.arguments() != call.arguments()
         && (original.arguments().get("project_id") == Some(&serde_json::Value::Null)

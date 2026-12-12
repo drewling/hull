@@ -684,13 +684,29 @@ impl Runtime {
     ) -> Result<StartedDelivery, RuntimeError> {
         let (id, seat, work, from_seat) =
             (message.id, message.seat, message.work, message.from_seat);
-        let initial_message = if let Some(user) = &message.user_message {
-            user.clone()
+        let (initial_message, execution_work) = if let Some(user) = &message.user_message {
+            let execution_work = match work {
+                Some((project, task)) => Some((
+                    self.store_call(move |store| store.task_input_and_scope(project, task))
+                        .await?
+                        .0,
+                    task,
+                )),
+                None => None,
+            };
+            (user.clone(), execution_work)
         } else if let Some((project, task)) = work {
             // A missing or invalid saved input fails delivery and leaves the saved data intact.
-            let input = self.task_input(project, task).await?;
+            let (scope, input) = self
+                .store_call(move |store| store.task_input_and_scope(project, task))
+                .await?;
+            let Some(input) = input else {
+                return Err(RuntimeError::InvalidWorkExecutionInput);
+            };
             match input.as_slice() {
-                [message] if message.id() == id && message.role() == Role::User => message.clone(),
+                [message] if message.id() == id && message.role() == Role::User => {
+                    (message.clone(), Some((scope, task)))
+                }
                 _ => return Err(RuntimeError::InvalidWorkExecutionInput),
             }
         } else {
@@ -706,17 +722,13 @@ impl Runtime {
             if let Some(display) = &message.display_text {
                 framed = framed.with_display_text(display.clone());
             }
-            framed
+            (framed, None)
         };
         let run = RunId::new();
-        let execution = match work {
-            Some((project, task)) => SeatMessageExecution {
+        let execution = match execution_work {
+            Some((scope, task)) => SeatMessageExecution {
                 run,
-                work: Some((
-                    Scope::new(project, None, None)
-                        .map_err(|_| RuntimeError::InvalidSeatMessage)?,
-                    task,
-                )),
+                work: Some((scope, task)),
                 route: crate::RouteId::from("seat-model-selection"),
                 max_output_tokens: None,
             },

@@ -194,8 +194,28 @@ async fn recent_activity_shows_models_senders_retries_and_failed_tools() {
             store.begin_run(&run(first, first_task, "model-a"))?;
             store.finish_run(first, RunState::Completed, builder, None)?;
             store.begin_run(&run(failed, second_task, "model-b"))?;
+            store.append_transcript(
+                failed,
+                AttemptId::FIRST,
+                &Message::new(
+                    MessageId::new(),
+                    Role::Assistant,
+                    vec![ContentBlock::Text {
+                        text: "Checking the file first".into(),
+                    }],
+                ),
+            )?;
             let call = ToolCall::new(ToolCallId::new(), "write_file", json!({})).unwrap();
+            let succeeded = ToolCall::new(ToolCallId::new(), "read_file", json!({})).unwrap();
             for (role, block) in [
+                (Role::Assistant, ContentBlock::ToolCall(succeeded.clone())),
+                (
+                    Role::Tool,
+                    ContentBlock::ToolResult(hull_core::ToolResult::new(
+                        succeeded.id(),
+                        super::super::tool_success("read".into()),
+                    )),
+                ),
                 (Role::Assistant, ContentBlock::ToolCall(call.clone())),
                 (
                     Role::Tool,
@@ -226,6 +246,7 @@ async fn recent_activity_shows_models_senders_retries_and_failed_tools() {
     assert_eq!(runs[1]["run_id"], json!(failed));
     assert!(runs[1]["retry_of"].is_null());
     assert_eq!(runs[1]["state"], "failed");
+    assert_eq!(runs[1]["tool_calls"], 2);
     assert_eq!(runs[1]["tool_failures"], 1);
     assert_eq!(
         runs[1]["failed_tools"],
