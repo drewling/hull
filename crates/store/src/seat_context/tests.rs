@@ -660,3 +660,44 @@ fn rewinding_a_task_input_message_removes_it_from_the_next_run() {
     assert_eq!(store.task_input(*project, task).unwrap(), Some(Vec::new()));
     assert!(store.run_record(Some(*project), *run).unwrap().is_some());
 }
+
+#[test]
+fn history_keeps_what_a_failed_stopped_or_interrupted_run_confirmed_until_clear_or_rewind() {
+    let fixture = source_fixture(false);
+    fixture
+        .store
+        .finish_run(fixture.run, RunState::Failed, fixture.seat, None)
+        .unwrap();
+    let texts = |fixture: &SourceFixture| {
+        history_messages(
+            fixture
+                .store
+                .completed_chat_history(fixture.project, fixture.seat)
+                .unwrap(),
+        )
+        .len()
+    };
+    assert_eq!(texts(&fixture), 2, "both transcript rows");
+
+    fixture
+        .store
+        .rewind_chat(
+            Some(fixture.project),
+            fixture.seat,
+            fixture.messages[0].id(),
+        )
+        .unwrap();
+    assert_eq!(texts(&fixture), 0, "rewind drops the failed run's rows");
+
+    let fixture = source_fixture(false);
+    fixture
+        .store
+        .finish_run(fixture.run, RunState::Cancelled, fixture.seat, None)
+        .unwrap();
+    assert_eq!(texts(&fixture), 2);
+    fixture
+        .store
+        .clear_transcript_context(Some(fixture.project), fixture.seat)
+        .unwrap();
+    assert_eq!(texts(&fixture), 0, "clear drops the stopped run's rows");
+}
