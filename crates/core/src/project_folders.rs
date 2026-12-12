@@ -56,6 +56,12 @@ impl ProjectFolders {
         &self.root.root
     }
 
+    /// The folders added beside the registered root, in order.
+    #[must_use]
+    pub fn added(&self) -> &[ProjectFolder] {
+        &self.added
+    }
+
     /// Every folder, the registered root first.
     pub fn folders(&self) -> impl Iterator<Item = &ProjectFolder> {
         std::iter::once(&self.root).chain(&self.added)

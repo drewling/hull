@@ -313,6 +313,7 @@ impl Sidebar {
             selected,
             host: self.data.clone(),
             locate_folder: props.locate_folder && current,
+            added_folders: project.added_folders.clone(),
             stop_team: match props.stop_team {
                 super::StopTeamState::Ready(project) if project == id => Some(false),
                 super::StopTeamState::Stopping(project) if project == id => Some(true),
@@ -424,8 +425,8 @@ impl Sidebar {
         });
         wrapper
             .child(row)
-            .context_menu(move |popup, _, _| {
-                project_actions_menu(popup, menu.clone(), &context, Some(&owner))
+            .context_menu(move |popup, window, cx| {
+                project_actions_menu(popup, menu.clone(), &context, Some(&owner), window, cx)
             })
             .into_any_element()
     }

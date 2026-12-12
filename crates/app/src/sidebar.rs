@@ -56,6 +56,8 @@ pub(crate) enum SidebarEvent {
     RenameProject(ProjectId),
     /// Asks for an existing folder to add to the project.
     AddProjectFolder(ProjectId),
+    /// Removes an added folder from the project; its files stay on disk.
+    RemoveProjectFolder(ProjectId, hull_core::ProjectFolder),
     ArchiveProject {
         id: ProjectId,
         archived: bool,

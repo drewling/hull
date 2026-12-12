@@ -402,6 +402,7 @@ mod tests {
             created_at: hull_core::Timestamp::now(),
             order: 0,
             archived_at: None,
+            added_folders: Vec::new(),
         };
         let holder = Rc::new(RefCell::new(None));
         let capture = holder.clone();
