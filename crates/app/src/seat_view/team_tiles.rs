@@ -556,18 +556,6 @@ impl TeamTiles {
         self.reveal(seat);
     }
 
-    /// Sets every column's width within the shared chat-width limits. The grid point under
-    /// `anchor` (an x inside the viewport) stays put.
-    fn resize(&mut self, width: f32, anchor: f32, cx: &mut Context<Self>) {
-        let width = width.clamp(MIN_TILE_WIDTH, crate::components::CHAT_COLUMN_MAX_WIDTH);
-        let old = self.tile_width();
-        let anchored = (anchor - f32::from(self.scroll.offset().x)) / old;
-        self.manual_width = Some(width);
-        self.scroll
-            .set_offset(point(px(anchor - anchored * width).min(px(0.)), px(0.)));
-        cx.notify();
-    }
-
     /// Shows one more (`more`) or one fewer column across the grid.
     fn step_columns(&mut self, more: bool, anchor: f32, cx: &mut Context<Self>) {
         let view = f32::from(self.scroll.bounds().size.width);
@@ -592,7 +580,12 @@ impl TeamTiles {
         {
             return;
         }
-        self.resize(width, anchor, cx);
+        // Keep the grid point under the pointer still as the columns change width.
+        let anchored = (anchor - f32::from(self.scroll.offset().x)) / current;
+        self.manual_width = Some(width);
+        self.scroll
+            .set_offset(point(px(anchor - anchored * width).min(px(0.)), px(0.)));
+        cx.notify();
     }
 
     /// ⌘-scroll over the grid widens (scrolling up) or narrows all columns together; true when

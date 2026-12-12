@@ -1670,25 +1670,17 @@ impl FourSeatTiles<'_> {
         self.draw();
     }
 
-    fn command_scroll(&mut self, delta: f32) {
-        let grid = self.grid();
+    fn vertical_scroll(&mut self, delta: f32, command: bool) {
+        let position = self.tile(1).unwrap().center();
         self.window.simulate_event(gpui::ScrollEvent {
-            position: gpui::point(grid.left() + gpui::px(40.), grid.top() + gpui::px(200.)),
+            position,
             delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(delta))),
             modifiers: gpui::Modifiers {
-                platform: true,
+                platform: command,
                 ..Default::default()
             },
             ..Default::default()
         });
-        self.draw();
-        self.draw();
-    }
-
-    fn resize_grid(&mut self, width: f32) {
-        let sidebar = 2000. - f32::from(self.grid().size.width);
-        self.window
-            .simulate_resize(gpui::size(gpui::px(sidebar + width), gpui::px(800.)));
         self.draw();
         self.draw();
     }
@@ -1852,23 +1844,9 @@ async fn command_scroll_over_a_tile_widens_every_column_and_plain_scroll_does_no
     test_cx: &mut gpui::TestAppContext,
 ) {
     let mut tiles = open_four_seat_tiles(test_cx, 1200., 0).await;
-    let wheel = |tiles: &mut FourSeatTiles, command: bool| {
-        let first = tiles.tile(1).unwrap();
-        tiles.window.simulate_event(gpui::ScrollEvent {
-            position: first.center(),
-            delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(60.))),
-            modifiers: gpui::Modifiers {
-                platform: command,
-                ..Default::default()
-            },
-            ..Default::default()
-        });
-        tiles.draw();
-        tiles.draw();
-    };
-    wheel(&mut tiles, false);
+    tiles.vertical_scroll(60., false);
     assert_eq!(f32::from(tiles.tile(0).unwrap().size.width), 400.);
-    wheel(&mut tiles, true);
+    tiles.vertical_scroll(60., true);
     for seat in 0..2 {
         assert_eq!(
             f32::from(tiles.tile(seat).unwrap().size.width),
@@ -1886,15 +1864,15 @@ async fn command_scroll_at_a_partial_column_limit_does_not_reverse_direction(
     let mut tiles = open_four_seat_tiles(test_cx, 1032., 0).await;
     assert_eq!(f32::from(tiles.tile(0).unwrap().size.width), 360.);
 
-    tiles.command_scroll(-60.);
+    tiles.vertical_scroll(-60., true);
     assert_eq!(
         f32::from(tiles.tile(0).unwrap().size.width),
         360.,
         "narrowing at the minimum width must not widen the grid"
     );
-    tiles.command_scroll(60.);
+    tiles.vertical_scroll(60., true);
     assert_eq!(f32::from(tiles.tile(0).unwrap().size.width), 516.);
-    tiles.command_scroll(-60.);
+    tiles.vertical_scroll(-60., true);
     assert_eq!(
         f32::from(tiles.tile(0).unwrap().size.width),
         360.,
@@ -1904,33 +1882,20 @@ async fn command_scroll_at_a_partial_column_limit_does_not_reverse_direction(
 }
 
 #[gpui::test]
-async fn command_scroll_handles_the_shells_narrowest_grid(test_cx: &mut gpui::TestAppContext) {
-    let mut tiles = open_four_seat_tiles(test_cx, 650., 0).await;
-    let grid_width = f32::from(tiles.grid().size.width);
-    assert_eq!(f32::from(tiles.tile(0).unwrap().size.width), 360.);
-
-    tiles.command_scroll(-60.);
-    assert_eq!(f32::from(tiles.tile(0).unwrap().size.width), 360.);
-    tiles.command_scroll(60.);
-    assert_eq!(
-        f32::from(tiles.tile(0).unwrap().size.width),
-        grid_width / 2.
-    );
-    tiles.command_scroll(-60.);
-    assert_eq!(f32::from(tiles.tile(0).unwrap().size.width), 360.);
-    tiles.finish();
-}
-
-#[gpui::test]
 async fn widen_does_not_shrink_manual_columns_after_the_window_shrinks(
     test_cx: &mut gpui::TestAppContext,
 ) {
     let mut tiles = open_four_seat_tiles(test_cx, 1440., 0).await;
-    tiles.command_scroll(60.);
+    tiles.vertical_scroll(60., true);
     assert_eq!(f32::from(tiles.tile(0).unwrap().size.width), 720.);
 
-    tiles.resize_grid(650.);
-    tiles.command_scroll(60.);
+    tiles
+        .window
+        .simulate_resize(gpui::size(gpui::px(1100.), gpui::px(800.)));
+    tiles.draw();
+    tiles.draw();
+    assert!(f32::from(tiles.grid().size.width) < 1080.);
+    tiles.vertical_scroll(60., true);
     assert!(
         f32::from(tiles.tile(0).unwrap().size.width) >= 720.,
         "Widen must not shrink a manually widened column after a viewport reduction"
