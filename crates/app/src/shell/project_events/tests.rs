@@ -1829,7 +1829,7 @@ async fn command_scroll_over_a_tile_widens_every_column_and_plain_scroll_does_no
     test_cx: &mut gpui::TestAppContext,
 ) {
     let mut tiles = open_four_seat_tiles(test_cx, 1200., 0).await;
-    let mut wheel = |tiles: &mut FourSeatTiles, command: bool| {
+    let wheel = |tiles: &mut FourSeatTiles, command: bool| {
         let first = tiles.tile(1).unwrap();
         tiles.window.simulate_event(gpui::ScrollEvent {
             position: first.center(),
