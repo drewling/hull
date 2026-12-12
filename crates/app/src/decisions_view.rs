@@ -28,7 +28,7 @@ use std::{
     cell::Cell,
     collections::{HashMap, HashSet},
     rc::Rc,
-    time::{Duration, Instant},
+    time::Instant,
 };
 use tokio::sync::oneshot;
 
@@ -232,7 +232,8 @@ pub(crate) struct DecisionsView {
     load_task: Option<Task<()>>,
     failed_load: Option<(CommandId, bool)>,
     answer_task: Option<Task<()>>,
-    _clock: Option<Task<()>>,
+    /// Repaints once when a load has run long enough to show the skeleton.
+    _skeleton_deadline: Option<Task<()>>,
 }
 
 impl gpui::EventEmitter<InboxCountInvalidated> for DecisionsView {}
@@ -325,7 +326,6 @@ impl DecisionsView {
     }
 
     fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self._clock = Some(Self::start_clock(cx));
         self.reload(false, cx);
         let previous_focus = window.focused(cx);
         let request = tokio_util::sync::CancellationToken::new();
@@ -502,33 +502,13 @@ impl DecisionsView {
             load_task: None,
             failed_load: None,
             answer_task: None,
-            _clock: None,
+            _skeleton_deadline: None,
         };
         view._window_bounds = Some(cx.observe_window_bounds(window, |view, window, cx| {
             view.sync_detail_visibility(window, cx)
         }));
         view.state.filter = initial_filter;
         view
-    }
-
-    fn start_clock(cx: &mut Context<Self>) -> Task<()> {
-        cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(100))
-                    .await;
-                if this
-                    .update(cx, |this, cx| {
-                        if this.state.status == InboxStatus::Loading {
-                            cx.notify();
-                        }
-                    })
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        })
     }
 
     pub(crate) fn cancel_pending_focus(&mut self) {

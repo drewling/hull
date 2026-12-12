@@ -423,7 +423,7 @@ async fn answer_elsewhere_makes_inline_question_read_only_without_losing_the_dra
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let view = view.read(cx);
-        assert!(view._clock.is_none());
+        assert!(view._skeleton_deadline.is_none());
         assert!(view.load_task.is_none());
         assert!(view.state.rows.is_empty());
         view.editor.read(cx).focus_handle(cx).focus(window, cx);
