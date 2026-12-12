@@ -149,6 +149,66 @@ const MODELS: &[ModelInfo] = &[
         }),
         exact_token_count: false,
     },
+    ModelInfo {
+        id: "gpt-6.1-terra",
+        provider: "openai",
+        context_window_tokens: OPENAI_CONTEXT,
+        max_output_tokens: OUTPUT_LIMIT,
+        rates: Some(Rates {
+            input: 10_000,             // $1 / MTok
+            cache_read: 500,           // $0.05 / MTok
+            cache_write_short: 12_500, // $1.25 / MTok
+            cache_write_long: 25_000,  // $2.5 / MTok
+            output: 50_000,            // $5 / MTok
+            max_input_tokens: Some(OPENAI_SHORT_CONTEXT),
+        }),
+        exact_token_count: false,
+    },
+    ModelInfo {
+        id: "gpt-6.2-sol",
+        provider: "openai",
+        context_window_tokens: OPENAI_CONTEXT,
+        max_output_tokens: OUTPUT_LIMIT,
+        rates: Some(Rates {
+            input: 20_000,             // $2 / MTok
+            cache_read: 1_000,         // $0.1 / MTok
+            cache_write_short: 25_000, // $2.5 / MTok
+            cache_write_long: 50_000,  // $5 / MTok
+            output: 100_000,           // $10 / MTok
+            max_input_tokens: Some(OPENAI_SHORT_CONTEXT),
+        }),
+        exact_token_count: false,
+    },
+    ModelInfo {
+        id: "gpt-6.2-astra",
+        provider: "openai",
+        context_window_tokens: OPENAI_CONTEXT,
+        max_output_tokens: OUTPUT_LIMIT,
+        rates: Some(Rates {
+            input: 80_000,              // $8 / MTok
+            cache_read: 4_000,          // $0.4 / MTok
+            cache_write_short: 100_000, // $10 / MTok
+            cache_write_long: 200_000,  // $20 / MTok
+            output: 400_000,            // $40 / MTok
+            max_input_tokens: Some(OPENAI_SHORT_CONTEXT),
+        }),
+        exact_token_count: false,
+    },
+    ModelInfo {
+        id: "gpt-6.3-astra",
+        provider: "openai",
+        context_window_tokens: OPENAI_CONTEXT,
+        max_output_tokens: OUTPUT_LIMIT,
+        rates: Some(Rates {
+            input: 80_000,              // $8 / MTok
+            cache_read: 4_000,          // $0.4 / MTok
+            cache_write_short: 100_000, // $10 / MTok
+            cache_write_long: 200_000,  // $20 / MTok
+            output: 400_000,            // $40 / MTok
+            max_input_tokens: Some(OPENAI_SHORT_CONTEXT),
+        }),
+        exact_token_count: false,
+    },
 ];
 
 /// Lists Hull's catalog for a provider, not the models available to any particular account.

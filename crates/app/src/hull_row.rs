@@ -195,13 +195,7 @@ impl RenderOnce for HullRow {
             if keyboard_activatable {
                 let enter_click = on_click.clone();
                 row = row.on_key_down(move |event, window, cx| {
-                    if !event.is_held
-                        && !event.keystroke.modifiers.modified()
-                        && matches!(
-                            event.keystroke.key.to_ascii_lowercase().as_str(),
-                            "enter" | "space"
-                        )
-                    {
+                    if crate::components::is_plain_activation(event) {
                         enter_click(&ClickEvent::default(), window, cx);
                         window.prevent_default();
                         cx.stop_propagation();

@@ -233,7 +233,11 @@ fn main() {
             cx.set_global(gpui_component::dialog::DialogSurfaceOverlay(
                 |id, amount| {
                     gpui::IntoElement::into_any_element(
-                        composer_pill::control_glass::entrance_blur(id, amount),
+                        composer_pill::control_glass::entrance_blur(
+                            id,
+                            amount,
+                            composer_pill::control_glass::ENTRANCE_BLUR_RADIUS,
+                        ),
                     )
                 },
             ));
@@ -550,6 +554,7 @@ fn begin_graceful_quit(cx: &mut App) {
         if let Some(host) = host {
             host.shutdown_and_drain().await;
         }
+        voice_preferences::write_all_queued_seat_drafts();
         cx.update(|cx| cx.quit());
     })
     .detach();

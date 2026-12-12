@@ -77,14 +77,25 @@ pub(super) fn open_project_rename(
             (saving || !current, empty),
             app,
         );
+        let cancel_shell = shell.clone();
+        let cancel_intent = intent.clone();
         dialog
             .title("Rename project")
             .gap(px(crate::components::DIALOG_CONTENT_GAP))
             .width(px(crate::components::STANDARD_DIALOG_WIDTH))
-            .keyboard(false)
             .overlay_closable(false)
             .close_button(false)
             .on_ok(|_, _, _| false)
+            // Escape runs the same cleanup as Cancel and stays shut while saving.
+            .on_cancel(move |_, _, app| {
+                cancel_shell
+                    .update(app, |view, cx| {
+                        view.cancel_project_rename(project, &cancel_intent, cx)
+                    })
+                    .ok()
+                    .flatten()
+                    .is_some()
+            })
             .child(content)
             .footer(footer)
     })

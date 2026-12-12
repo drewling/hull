@@ -13,9 +13,6 @@ use gpui::prelude::*;
 use gpui_component::ActiveTheme as _;
 use std::collections::{HashMap, HashSet};
 
-/// How long closing tool details stay mounted: `spring_control` (180 ms perceptual) settles
-/// within its epsilon by then.
-const TOOL_DETAILS_CLOSE: std::time::Duration = std::time::Duration::from_millis(300);
 /// The first line of a shell command shown in its row; the full script stays in the call.
 const MAX_SHELL_SUMMARY_CHARS: usize = 60;
 
@@ -91,8 +88,7 @@ fn row_shape(row: &TranscriptRow, pairs: &TranscriptToolPairs) -> Option<(usize,
     for block in message.content() {
         match block {
             ContentBlock::ToolCall(_) => calls += 1,
-            ContentBlock::ToolResult(result)
-                if pairs.paired_results.contains(&(row.run, result.call_id())) => {}
+            ContentBlock::ToolResult(result) if pairs.is_paired(row.run, result.call_id()) => {}
             ContentBlock::Text { .. }
             | ContentBlock::Image { .. }
             | ContentBlock::File { .. }
@@ -134,9 +130,10 @@ pub(super) fn render_tool_call_row(
     }
     let groups = render_context.tool_groups;
     let group = groups.start(render_context.row_index);
-    let open = group
+    let group_state = group
         .and_then(|start| render_context.rows.get(start))
-        .is_some_and(|start| render_context.expanded_tool_groups.contains(&start.key()));
+        .and_then(|start| render_context.expanded_tool_groups.state(&start.key()));
+    let open = group_state == Some(true);
     if group == Some(render_context.row_index) {
         row = row.child(render_tool_group_row(
             render_context.row_index,
@@ -154,15 +151,22 @@ pub(super) fn render_tool_call_row(
         let card = || render_tool_call_card(call, key, render_context);
         if group.is_none() {
             row = row.child(card());
-        } else if open {
-            row = row.child(
-                div()
-                    .w_full()
-                    .pl(px(crate::theme::spacing::LG))
-                    .child(card()),
-            );
         } else if stays_visible_in_group(call, tool_result(call, key, render_context)) {
-            row = row.child(card());
+            let indent = if open { crate::theme::spacing::LG } else { 0.0 };
+            row = row.child(div().w_full().pl(px(indent)).child(card()));
+        } else if group_state.is_some() {
+            // The reader has opened this group; its rows grow open and shut with the heading.
+            let indented = div()
+                .w_full()
+                .pl(px(crate::theme::spacing::LG))
+                .child(card());
+            row = row.child(
+                crate::components::DisclosureReveal::new(
+                    gpui::ElementId::Name(format!("tool-group-call-{}", call.id()).into()),
+                    indented,
+                )
+                .open(open),
+            );
         }
     }
     row
@@ -175,8 +179,7 @@ fn tool_result<'a>(
 ) -> Option<&'a ToolResult> {
     render_context
         .tool_pairs
-        .results
-        .get(&(key.run(), call.id()))
+        .result(render_context.rows, key.run(), call.id())
 }
 
 /// Failures and questions for the user stay on screen while their group is closed.
@@ -253,8 +256,15 @@ fn render_tool_group_row(
         move |_, _, cx| {
             // The view or window may already be closed.
             let _released_view = weak.update(cx, |this, cx| {
-                if !this.expanded_tool_groups.remove(&start_key) {
-                    this.expanded_tool_groups.insert(start_key);
+                let close = this.expanded_tool_groups.toggle(start_key);
+                if let Some(generation) = close {
+                    this.remove_closed_disclosure(
+                        move |this| {
+                            this.expanded_tool_groups
+                                .remove_if_closed(&start_key, generation)
+                        },
+                        cx,
+                    );
                 }
                 let Some(start) = this.rows.iter().position(|row| row.key() == start_key) else {
                     return;
@@ -487,7 +497,7 @@ impl TranscriptView {
                 let open = row.message().content().iter().any(|block| {
                     matches!(block, ContentBlock::ToolCall(call)
                         if this.live_shell.contains_key(&call.id())
-                            && this.expanded_tool_calls.get(&(row.key(), call.id())) == Some(&true))
+                            && this.expanded_tool_calls.is_open(&(row.key(), call.id())))
                 });
                 if open {
                     this.list.remeasure_items(index..index + 1);
@@ -529,7 +539,7 @@ fn render_tool_call_card(
 ) -> gpui::Div {
     let cx = render_context.cx;
     let call_key = (message_key, call.id());
-    let disclosure = render_context.expanded_tool_calls.get(&call_key).copied();
+    let disclosure = render_context.expanded_tool_calls.state(&call_key);
     let expanded = disclosure == Some(true);
     let result = tool_result(call, message_key, render_context);
     let live = render_context.live_shell.get(&call.id());
@@ -646,22 +656,15 @@ fn render_tool_call_card(
                     }) else {
                         return;
                     };
-                    let open = this.expanded_tool_calls.get(&call_key) != Some(&true);
-                    this.expanded_tool_calls.insert(call_key, open);
-                    if !open {
-                        // Keep the details mounted while they spring shut, then drop them.
-                        cx.spawn(async move |this, cx| {
-                            cx.background_executor().timer(TOOL_DETAILS_CLOSE).await;
-                            // The view may already be closed.
-                            this.update(cx, |this, cx| {
-                                if this.expanded_tool_calls.get(&call_key) == Some(&false) {
-                                    this.expanded_tool_calls.remove(&call_key);
-                                    cx.notify();
-                                }
-                            })
-                            .ok();
-                        })
-                        .detach();
+                    let close = this.expanded_tool_calls.toggle(call_key);
+                    if let Some(generation) = close {
+                        this.remove_closed_disclosure(
+                            move |this| {
+                                this.expanded_tool_calls
+                                    .remove_if_closed(&call_key, generation)
+                            },
+                            cx,
+                        );
                     }
                     this.list.pause_following_tail();
                     // Only this row changes height; remeasuring every row stalls a long chat.

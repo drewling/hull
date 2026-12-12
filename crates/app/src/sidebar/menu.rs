@@ -178,6 +178,8 @@ pub(super) struct ProjectMenu {
     pub(super) stop_team: Option<bool>,
     /// The project's folder is missing and can be located again.
     pub(super) locate_folder: bool,
+    /// Folders added beside the project's root; each can be removed from the menu.
+    pub(super) added_folders: Vec<hull_core::ProjectFolder>,
 }
 
 pub(super) fn project_actions_button(
@@ -216,8 +218,8 @@ pub(super) fn project_actions_button(
     .group_hover(row_group.to_owned(), |style| style.opacity(1.))
     .focus(|style| style.opacity(1.))
     .opacity(if open || selected { 1. } else { 0. })
-    .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, _, _| {
-        project_actions_menu(popup, menu.clone(), &menu_weak, None)
+    .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, window, cx| {
+        project_actions_menu(popup, menu.clone(), &menu_weak, None, window, cx)
     })
     .on_open_change(move |open, _, cx| {
         let open = *open;
@@ -240,6 +242,8 @@ pub(super) fn project_actions_menu(
     menu: ProjectMenu,
     weak: &WeakEntity<Sidebar>,
     context_focus: Option<&gpui::FocusHandle>,
+    window: &mut gpui::Window,
+    cx: &mut gpui::Context<PopupMenu>,
 ) -> PopupMenu {
     let ProjectMenu {
         id,
@@ -248,6 +252,7 @@ pub(super) fn project_actions_menu(
         host,
         stop_team,
         locate_folder,
+        added_folders,
         ..
     } = menu;
     let active = expected.is_none();
@@ -304,7 +309,7 @@ pub(super) fn project_actions_menu(
     } else {
         popup
     };
-    popup
+    let popup = popup
         .item(
             item("Routines", |id, _, _, _| SidebarEvent::OpenRoutines(id))
                 .disabled(busy || !active),
@@ -317,7 +322,50 @@ pub(super) fn project_actions_menu(
                 SidebarEvent::AddProjectFolder(id)
             })
             .disabled(busy || !active),
+        );
+    let popup = if added_folders.is_empty() {
+        popup
+    } else {
+        let (weak, host) = (weak.clone(), host.clone());
+        popup.submenu(
+            "Remove Folder from Project",
+            window,
+            cx,
+            move |submenu, _, _| {
+                added_folders.iter().fold(submenu, |submenu, folder| {
+                    let (weak, host, folder) = (weak.clone(), host.clone(), folder.clone());
+                    submenu.item(
+                        PopupMenuItem::new(folder.name.clone())
+                            .disabled(busy || !active)
+                            .on_click(move |_, _, cx| {
+                                // The view or window may already be closed.
+                                weak.update(cx, |sidebar, cx| {
+                                    // The folder may have been removed since the menu was drawn.
+                                    let current = sidebar.matches_rendered_host(host.as_ref())
+                                        && sidebar.projects.iter().any(|project| {
+                                            project.id == id
+                                                && project.archived_at == expected
+                                                && project.added_folders.contains(&folder)
+                                        })
+                                        && sidebar
+                                            .props
+                                            .as_ref()
+                                            .is_some_and(|props| !props.command_busy);
+                                    if current {
+                                        cx.emit(SidebarEvent::RemoveProjectFolder(
+                                            id,
+                                            folder.clone(),
+                                        ));
+                                    }
+                                })
+                                .ok();
+                            }),
+                    )
+                })
+            },
         )
+    };
+    popup
         .item(PopupMenuItem::separator())
         .item(item(
             if active { "Archive" } else { "Restore" },
@@ -409,9 +457,19 @@ fn switcher_button(
             this.focus_visible(paint)
         }
     })
-    .accessibility_label(format!(
-        "Project switcher, {project_name}. Press Command-Shift-O to open."
-    ))
+    .accessibility_label({
+        let shortcut = cx
+            .try_global::<crate::keymap::KeymapState>()
+            .and_then(|keymap| keymap.chord(crate::keymap::ActionId::SwitchProject))
+            .and_then(|chord| crate::keymap::parse_chord(chord).ok());
+        match shortcut {
+            Some(stroke) => format!(
+                "Project switcher, {project_name}. Press {} to open.",
+                crate::keymap::spoken_chord(&stroke).replace(' ', "-")
+            ),
+            None => format!("Project switcher, {project_name}."),
+        }
+    })
     .child(switcher_contents(props, compact, cx))
 }
 

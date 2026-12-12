@@ -305,6 +305,7 @@ async fn long_roster_window(
                 created_at: hull_core::Timestamp::now(),
                 order: 0,
                 archived_at: None,
+                added_folders: Vec::new(),
             };
             let sidebar = cx.new(|_| Sidebar::new(vec![item]));
             cx.subscribe_in(&sidebar, window, AppShell::on_sidebar_event)

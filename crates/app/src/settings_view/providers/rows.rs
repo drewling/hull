@@ -734,8 +734,16 @@ fn render_provider_card(
         .flex()
         .flex_col()
         .child(header)
-        .when_some(page.filter(|_| expanded), |card, page| {
-            card.child(page.render(cx))
+        // A page the reader has opened stays rendered so it can spring shut; it leaves the tree when
+        // settled, taking its controls out of keyboard navigation.
+        .when_some(page, |card, page| {
+            card.child(
+                crate::components::DisclosureReveal::new(
+                    gpui::ElementId::Name(format!("provider-models-{}", route.as_str()).into()),
+                    page.render(cx),
+                )
+                .open(expanded),
+            )
         })
         .into_any_element()
 }

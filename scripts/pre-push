@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 cargo fmt --all -- --check
 base=$(git merge-base origin/main HEAD)
 git diff --check "$base" HEAD
-if ! git diff --quiet "$base" HEAD -- 'docs/design/*.figcraft' docs/design/previews scripts/check-design; then
+if ! git diff --quiet "$base" HEAD -- 'docs/design/*.figcraft' docs/design/previews docs/design/layout-baseline.tsv scripts/check-design scripts/check_design_layout.py; then
     git fetch origin main
     base=$(git merge-base origin/main HEAD)
     while IFS= read -r -d '' file; do

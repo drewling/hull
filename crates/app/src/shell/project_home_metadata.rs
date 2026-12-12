@@ -21,7 +21,7 @@ pub(super) fn project_home_metadata(
     let mut live_status_note: Option<String> = None;
     if let Some(model) = model {
         match &model.metadata {
-            ProjectHomeSection::Ready(_) => match model.project_root() {
+            ProjectHomeSection::Ready(project) => match model.project_root() {
                 Some(root) => {
                     let folder_name = super::project_root_recovery::project_root_folder_name(root);
                     let tooltip_path = root.display().to_string();
@@ -43,6 +43,19 @@ pub(super) fn project_home_metadata(
                                     .child(folder_name),
                             ),
                     );
+                    for (index, folder) in project.added_folders.iter().enumerate() {
+                        let tooltip_path = folder.root.display().to_string();
+                        properties = properties.child(
+                            h_flex()
+                                .id(("project-home-added-folder", index))
+                                .gap(px(spacing::XXS))
+                                .tooltip(move |window, cx| {
+                                    Tooltip::new(tooltip_path.clone()).build(window, cx)
+                                })
+                                .child(Icon::new(IconName::Folder).size(px(ICON_SIZE)))
+                                .child(folder.name.clone()),
+                        );
+                    }
                 }
                 None => properties = properties.child("Folder not set"),
             },
@@ -83,13 +96,11 @@ pub(super) fn project_home_metadata(
                 let mut seat_summary = h_flex()
                     .gap(px(spacing::XXS))
                     .child(format!("{seat_count} seat{seat_suffix}"));
-                if let Some((working, waiting, idle, unknown)) =
-                    project_seat_state_counts(model, seats)
-                {
-                    if working + waiting + idle + unknown > 0 {
+                if let Some(counts) = project_seat_state_counts(model, seats) {
+                    if !counts.is_empty() {
                         seat_summary = seat_summary
                             .child("·")
-                            .child(seat_state_summary(working, waiting, idle, unknown, cx));
+                            .child(seat_state_summary(&counts, cx));
                     }
                 } else {
                     live_status_note = Some("Live status is unconfirmed.".to_owned());

@@ -27,6 +27,9 @@ impl AppShell {
             SidebarEvent::AddProject => self.create_project_from_picker(cx),
             SidebarEvent::RenameProject(id) => self.rename_project(*id, window, cx),
             SidebarEvent::AddProjectFolder(id) => self.add_project_folder(*id, cx),
+            SidebarEvent::RemoveProjectFolder(id, folder) => {
+                self.remove_project_folder(*id, folder.clone(), cx);
+            }
             SidebarEvent::ArchiveProject {
                 id,
                 archived,
@@ -180,7 +183,6 @@ impl AppShell {
             dialog
                 .title(format!("Delete {name} from Hull?"))
                 .width(gpui::px(crate::components::STANDARD_DIALOG_WIDTH))
-                .keyboard(false)
                 .close_button(false)
                 .on_ok(|_, _, _| false)
                 .child(

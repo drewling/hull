@@ -283,6 +283,7 @@ fn mount_seat_project(
         created_at: hull_core::Timestamp::now(),
         order: 0,
         archived_at: None,
+        added_folders: Vec::new(),
     };
     let sidebar = cx.new(|_| Sidebar::new(vec![project_item]));
     cx.subscribe_in(&sidebar, window, AppShell::on_sidebar_event)
@@ -1389,4 +1390,27 @@ async fn switching_seats_keeps_an_unsent_draft(test_cx: &mut gpui::TestAppContex
             .any(|item| item.value() == Some("queued alpha"))
     });
     assert!(kept, "the composer keeps the unsent draft");
+}
+
+#[gpui::test]
+async fn escape_cancels_the_rename_dialog_like_cancel_and_allows_reopening(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.update(crate::theme::init_test_app);
+    let (shell, window, _root) = mount_roster_shell(test_cx).await;
+    let project = hull_core::ProjectId::new();
+    for _ in 0..2 {
+        window.update(|window, cx| {
+            shell.update(cx, |shell, cx| shell.rename_project(project, window, cx));
+            window.draw(cx).clear(cx);
+        });
+        window.update(|_, cx| assert!(shell.read(cx).rename_dialog.is_some()));
+        window.simulate_keystrokes("escape");
+        window.run_until_parked();
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let shell = shell.read(cx);
+            assert!(shell.rename_dialog.is_none() && shell.rename_project.is_none());
+        });
+    }
 }

@@ -161,10 +161,9 @@ impl SeatView {
         self.focus_composer(window, cx);
     }
 
-    fn render_welcome(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_welcome(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let first_run = self.showing_open_folder(cx);
         let show_examples = self.loaded_project_count.is_some_and(|count| count > 0);
-        // Hidden, not removed, while typing, so the composer does not move.
         let typing = !self.editor.read(cx).value().is_empty();
         let compact_height = crate::toast_stack::compact_shelf_viewport_height(window, cx);
         let top = self.welcome_composer_top.clone();
@@ -189,17 +188,24 @@ impl SeatView {
                 cx,
             ))
             .when(show_examples, |column| {
-                column.child(
-                    self.render_welcome_examples(window, cx)
-                        .when(typing, |examples| examples.invisible()),
-                )
+                column.child(self.render_welcome_examples(typing, window, cx))
             });
         welcome_scroll(content, &self.welcome_scroll, compact_height, window, cx)
     }
 
-    fn render_welcome_examples(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
+    /// The label and cards fade in when the welcome appears, as the composer glides back or projects
+    /// finish loading, and out while the draft is not empty. They keep their space either way.
+    fn render_welcome_examples(
+        &self,
+        typing: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
         let theme = cx.hull_theme();
+        let shown = crate::components::enter_progress("hull-welcome-examples", !typing, window, cx);
         div()
+            .when(shown <= 0.0, |examples| examples.invisible())
+            .opacity(shown)
             .w_full()
             .mt(px(spacing::LG))
             .flex()
@@ -304,10 +310,7 @@ impl SeatView {
         }))
         .on_key_down(
             cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
-                if !event.is_held
-                    && !event.keystroke.modifiers.modified()
-                    && matches!(event.keystroke.key.as_str(), "enter" | "space")
-                {
+                if crate::components::is_plain_activation(event) {
                     this.fill_welcome_prompt(prompt, window, cx);
                     window.prevent_default();
                     cx.stop_propagation();

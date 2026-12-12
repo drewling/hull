@@ -97,6 +97,13 @@ enum ProjectCommandOutcome {
     Saved,
     Created(ProjectId),
     AlreadyExists(ProjectId),
+    /// A folder was added or removed; `view` offers to open the project.
+    FolderChanged {
+        project: ProjectId,
+        message: String,
+        view: bool,
+    },
+    FolderFailed(String),
 }
 
 #[derive(Clone)]

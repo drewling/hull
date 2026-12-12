@@ -7,6 +7,8 @@ pub(crate) enum ProjectSeatStatus {
     Running,
     Queued,
     Waiting,
+    Failed,
+    Interrupted,
     Idle,
     Unknown,
 }
@@ -17,7 +19,8 @@ impl ProjectHomeModel {
         match status {
             AppSeatStatus::Running => return ProjectSeatStatus::Running,
             AppSeatStatus::Waiting => return ProjectSeatStatus::Waiting,
-            AppSeatStatus::Failed | AppSeatStatus::Stale => return ProjectSeatStatus::Unknown,
+            AppSeatStatus::Failed => return ProjectSeatStatus::Failed,
+            AppSeatStatus::Stale => return ProjectSeatStatus::Interrupted,
             AppSeatStatus::Idle | AppSeatStatus::Unknown => {}
         }
         let ProjectHomeSection::Ready(work) = &self.active_work else {

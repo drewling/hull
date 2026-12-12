@@ -1,9 +1,11 @@
 use super::helpers::{WideFocusTarget, focus_narrow_detail, set_keyboard_navigation_active};
+use super::stop_team::StopTeamState;
 use super::{AppDestination, AppShell, selected_seat_unavailability};
 use crate::keymap::{self, ActionId, KeymapState};
+use crate::palette::Availability;
 use crate::palette::{
-    CommandPalette, PaletteCommandId, PaletteEvent, PaletteResultId, app_palette_results,
-    apply_keymap_shortcuts, prompt_command_arguments,
+    CommandPalette, PaletteCommandId, PaletteEvent, PaletteResult, PaletteResultId,
+    app_palette_results, apply_keymap_shortcuts, prompt_command_arguments,
 };
 use crate::toast_stack::ToastWindowExt as _;
 use crate::view_model::AppSeatStatus;
@@ -45,6 +47,7 @@ impl AppShell {
         if let Some(keymap) = cx.try_global::<KeymapState>() {
             apply_keymap_shortcuts(&mut items, keymap);
         }
+        self.apply_palette_availability(&mut items, cx);
         let running_seats: Vec<hull_core::SeatId> = self
             .snapshot
             .seats
@@ -64,6 +67,39 @@ impl AppShell {
             palette.open(items, &running_seats, runtime_data, window, cx);
         });
         cx.notify();
+    }
+
+    /// Marks the actions whose controls need state the palette cannot see: an open chat, an open
+    /// seat, or a team that is running and not already stopping. Execution checks the same state.
+    fn apply_palette_availability(&self, items: &mut [PaletteResult], cx: &gpui::App) {
+        let has_chat = self.active_conversation_view(cx).is_some();
+        let has_seat = self.active_seat_view(cx).is_some();
+        let stop_team = self.stop_team_state();
+        for item in items {
+            if item.availability != Availability::Available {
+                continue;
+            }
+            let PaletteResultId::Command(command) = &item.id else {
+                continue;
+            };
+            let reason = match command {
+                PaletteCommandId::FindInChat
+                | PaletteCommandId::Dictate
+                | PaletteCommandId::BrowseProjectFiles
+                    if !has_chat =>
+                {
+                    "Open a chat first"
+                }
+                PaletteCommandId::OpenTerminal if !has_seat => "Open a seat first",
+                PaletteCommandId::StopTeam => match stop_team {
+                    StopTeamState::Ready(_) => continue,
+                    StopTeamState::Stopping(_) => "Stopping the team",
+                    StopTeamState::Hidden => "Nothing is running in this project",
+                },
+                _ => continue,
+            };
+            item.availability = Availability::Unavailable(reason.to_owned());
+        }
     }
 
     /// Closes the palette and puts focus back where it was, or on the open composer.
@@ -331,6 +367,15 @@ impl AppShell {
                 self.open_lead_chat(window, cx);
             }
             PaletteResultId::Command(PaletteCommandId::StopTeam) => {
+                // State may have changed since the palette opened.
+                if !matches!(self.stop_team_state(), StopTeamState::Ready(_)) {
+                    if let Some(palette) = &self.palette {
+                        palette.update(cx, |palette, cx| {
+                            palette.set_notice("Nothing is running in this project".to_owned(), cx);
+                        });
+                    }
+                    return;
+                }
                 self.close_palette(window, cx);
                 self.stop_team(window, cx);
             }

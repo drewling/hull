@@ -180,14 +180,28 @@ impl RoutinesView {
         };
         let cancel_current = current.clone();
         let cancel_owner = owner.clone();
+        let escape_view = cx.weak_entity();
+        let escape_current = current.clone();
         let confirm_owner = owner.clone();
         dialog
             .title("Delete routine?")
             .width(px(crate::components::STANDARD_DIALOG_WIDTH))
-            .keyboard(false)
             .close_button(false)
             .on_ok(|_, _, _| false)
-            .on_cancel(|_, _, _| false)
+            // Escape clears the pending delete exactly as the Cancel button does.
+            .on_cancel(move |_, _, app| {
+                escape_view
+                    .update(app, |this, cx| {
+                        let current = escape_current(this);
+                        if current {
+                            this.confirm_delete = None;
+                            this.delete_dialog = None;
+                            cx.notify();
+                        }
+                        current
+                    })
+                    .unwrap_or(false)
+            })
             .child(
                 div()
                     .debug_selector(|| "routine-delete-copy".to_owned())

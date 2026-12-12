@@ -400,14 +400,18 @@ pub(crate) fn open_external_file(path: PathBuf, window: &mut Window, cx: &mut Ap
     if let Some(path) = safe_external_file(&path) {
         cx.open_with_system(&path);
     } else {
-        use crate::toast_stack::ToastWindowExt as _;
-        window.push_toast(
-            crate::toast_stack::Notice::error()
-                .message("Couldn’t open this file.")
-                .with_dismiss("external-file-open-dismiss"),
-            cx,
-        );
+        notify_file_unavailable(window, cx);
     }
+}
+
+pub(crate) fn notify_file_unavailable(window: &mut Window, cx: &mut App) {
+    use crate::toast_stack::ToastWindowExt as _;
+    window.push_toast(
+        crate::toast_stack::Notice::error()
+            .message("Couldn’t open this file.")
+            .with_dismiss("external-file-open-dismiss"),
+        cx,
+    );
 }
 
 fn safe_external_file(path: &Path) -> Option<PathBuf> {

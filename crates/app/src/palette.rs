@@ -2,11 +2,12 @@ mod results;
 mod rows;
 
 pub(crate) use results::apply_keymap_shortcuts;
-use results::{
-    Availability, append_prompt_command_diagnostics, append_prompt_command_retry,
-    append_prompt_commands,
+pub use results::{
+    Availability, PaletteCommandId, PaletteResult, PaletteResultId, app_palette_results,
 };
-pub use results::{PaletteCommandId, PaletteResult, PaletteResultId, app_palette_results};
+use results::{
+    append_prompt_command_diagnostics, append_prompt_command_retry, append_prompt_commands,
+};
 use rows::PaletteResults;
 
 use gpui::{

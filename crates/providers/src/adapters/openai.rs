@@ -400,6 +400,7 @@ impl Provider for OpenAiAdapter {
                 .bearer_auth(secret.expose())
                 .header("content-type", "application/json")
                 .json(&body);
+            drop(body);
             let response = super::shared::send_cancellable(request, &cancellation).await?;
             let response =
                 super::shared::checked_response(response, &cancellation, Some(secret.expose()))
@@ -460,6 +461,8 @@ impl Provider for OpenAiAdapter {
             body["store"] = json!(false);
             body["include"] = json!(["reasoning.encrypted_content"]);
             let request = self.responses_request(&client, &secret, account, &body)?;
+            // The request holds the serialized body; the JSON tree is not needed while it waits.
+            drop(body);
             let response = super::shared::send_cancellable(request, &cancellation).await?;
             let response =
                 super::shared::checked_response(response, &cancellation, Some(secret.expose()))

@@ -591,7 +591,7 @@ fn calls_stay_running_only_while_the_run_can_still_be_running_them() {
         pairs
             .results
             .get(&(run, id))
-            .map(|result| matches!(result.outcome(), ToolOutcome::Cancelled))
+            .map(|pairing| matches!(pairing, super::super::Pairing::Cancelled(_)))
     };
     let live = std::collections::HashSet::new();
 

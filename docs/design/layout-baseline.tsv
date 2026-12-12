@@ -1,0 +1,3 @@
+# Top-level sections allowed to overlap on numbered pages: page, section ids, overlap area, reason.
+# scripts/check_design_layout.py fails on any other overlap, or one larger than listed. Prefer moving sections apart.
+# Tab-separated, for example: 05 · Chat & transcript<TAB>9972914061342<TAB>9972914061343<TAB>2393600<TAB>Intentional overlay: reason

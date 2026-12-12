@@ -7,10 +7,14 @@ use std::{
 
 use gpui::{
     AppContext, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, Task, Window, div, prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement, Styled, Task, Window, div, px,
 };
 use gpui_component::input::InputState;
-use gpui_component::{Disableable, h_flex, popover::Popover};
+use gpui_component::{
+    Disableable, h_flex,
+    menu::{DropdownMenu as _, PopupMenuItem},
+    popover::Popover,
+};
 
 mod completion;
 mod model_page;
@@ -431,63 +435,49 @@ impl ProviderProfiles {
                     .child("Saved default is unavailable. Choose another model."),
             );
         }
-        content.child(self.render_seat_preference(window, cx))
+        content.child(self.render_seat_preference(cx))
     }
 
-    /// The "New seats" slider: how much reasoning Hull gives a seat when its creator names none.
-    fn render_seat_preference(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<SettingsView>,
-    ) -> impl gpui::IntoElement {
-        use gpui_component::slider::{Slider, SliderEvent, SliderState};
+    /// "Reasoning for new seats": how much reasoning Hull gives a seat when its creator names none.
+    fn render_seat_preference(&self, cx: &mut Context<SettingsView>) -> impl gpui::IntoElement {
         use hull_runtime::SeatPreference::{Balanced, DeeperReasoning, Speed};
-        const STOPS: [(hull_runtime::SeatPreference, &str); 3] = [
+        const CHOICES: [(hull_runtime::SeatPreference, &str); 3] = [
             (Speed, "Prefer speed"),
             (Balanced, "Balanced"),
             (DeeperReasoning, "Prefer deeper reasoning"),
         ];
         let theme = cx.hull_theme();
-        let data = self.data.clone();
-        let saved = data
+        // Always the saved preference, so a failed save leaves the row showing what is in effect.
+        let saved = self
+            .data
             .as_ref()
             .map_or(Balanced, RuntimeHostData::seat_preference);
-        let slider = window.use_keyed_state("seat-preference-slider", cx, |_, _| {
-            SliderState::new().min(0.).max(2.).step(1.).default_value(
-                STOPS
-                    .iter()
-                    .position(|(stop, _)| *stop == saved)
-                    .unwrap_or(1) as f32,
-            )
-        });
-        window.use_keyed_state("seat-preference-slider-save", cx, {
-            let slider = slider.clone();
-            move |window, cx| {
-                let window_handle = window.window_handle();
-                cx.subscribe(&slider, move |_, _, event: &SliderEvent, cx| {
-                    let SliderEvent::Release(value) = event else {
-                        return;
-                    };
-                    let Some(data) = data.clone() else { return };
-                    let preference = STOPS[(value.end().round() as usize).min(2)].0;
-                    cx.spawn(async move |_, cx| {
-                        if data.set_seat_preference(preference).await.is_err() {
-                            cx.update_window(window_handle, |_, window, cx| {
-                                use crate::toast_stack::ToastWindowExt as _;
-                                window.push_toast(
-                                    crate::toast_stack::Notice::error()
-                                        .message("Couldn’t save the new-seat preference."),
-                                    cx,
-                                );
-                            })
-                            .ok();
-                        }
-                    })
-                    .detach();
-                })
-            }
-        });
-        let selected = (slider.read(cx).value().end().round() as usize).min(2);
+        let label = CHOICES
+            .iter()
+            .find(|(choice, _)| *choice == saved)
+            .map_or("Balanced", |(_, label)| label);
+        let weak = cx.weak_entity();
+        let select = crate::components::select_trigger("settings-seat-preference", false, cx)
+            .label(label)
+            .w(px(SETTINGS_DEFAULT_MODEL_WIDTH))
+            .accessibility_label(format!("Reasoning for new seats: {label}"))
+            .dropdown_menu(move |menu, _, _| {
+                CHOICES.into_iter().fold(
+                    menu.min_w(px(SETTINGS_DEFAULT_MODEL_WIDTH)),
+                    |menu, (choice, label)| {
+                        let weak = weak.clone();
+                        menu.item(PopupMenuItem::new(label).checked(saved == choice).on_click(
+                            move |_, window, cx| {
+                                weak.update(cx, |view, cx| {
+                                    view.provider_profiles
+                                        .save_seat_preference(choice, window, cx);
+                                })
+                                .ok();
+                            },
+                        ))
+                    },
+                )
+            });
         div()
             .w_full()
             .flex()
@@ -502,48 +492,46 @@ impl ProviderProfiles {
                         div()
                             .text_size(px(BODY_SIZE))
                             .font_weight(gpui::FontWeight::MEDIUM)
-                            .child("New seats"),
+                            .child("Reasoning for new seats"),
                     )
-                    .child(
-                        div().w(px(SETTINGS_DEFAULT_MODEL_WIDTH)).child(
-                            Slider::new(&slider).accessibility_label("New seats: reasoning preference"),
-                        ),
-                    ),
-            )
-            .child(
-                h_flex()
-                    .w_full()
-                    .justify_end()
-                    .child(
-                        h_flex()
-                            .w(px(SETTINGS_DEFAULT_MODEL_WIDTH))
-                            .text_size(px(crate::theme::META_SIZE))
-                            .children(STOPS.iter().enumerate().map(|(index, (_, label))| {
-                                div()
-                                    .flex_1()
-                                    .when(index == 0, |label| label.text_left())
-                                    .when(index == 1, |label| label.text_center())
-                                    .when(index == 2, |label| label.text_right())
-                                    .text_color(if index == selected {
-                                        theme.text
-                                    } else {
-                                        theme.text_muted
-                                    })
-                                    .when(index == selected, |label| {
-                                        label.font_weight(gpui::FontWeight::MEDIUM)
-                                    })
-                                    .child(*label)
-                            })),
-                    ),
+                    .child(select),
             )
             .child(
                 div()
                     .text_size(px(crate::theme::META_SIZE))
                     .text_color(theme.text_muted)
                     .child(
-                        "Used when Hull picks an effort for a new seat. Your own choice always wins.",
+                        "Used when no effort was chosen. A model’s own effort choice always wins.",
                     ),
             )
+    }
+
+    fn save_seat_preference(
+        &self,
+        preference: hull_runtime::SeatPreference,
+        window: &mut Window,
+        cx: &mut Context<SettingsView>,
+    ) {
+        let Some(data) = self.data.clone() else {
+            return;
+        };
+        let window_handle = window.window_handle();
+        cx.spawn(async move |this, cx| {
+            let result = data.set_seat_preference(preference).await;
+            cx.update_window(window_handle, |_, window, cx| {
+                if result.is_err() {
+                    use crate::toast_stack::ToastWindowExt as _;
+                    window.push_toast(
+                        crate::toast_stack::Notice::error()
+                            .message("Couldn’t save the new-seat preference."),
+                        cx,
+                    );
+                }
+                this.update(cx, |_, cx| cx.notify()).ok();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn retry_default_save(

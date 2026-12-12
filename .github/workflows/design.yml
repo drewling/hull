@@ -5,7 +5,9 @@ on:
     paths:
       - 'docs/design/*.figcraft'
       - 'docs/design/previews/**'
+      - 'docs/design/layout-baseline.tsv'
       - 'scripts/check-design'
+      - 'scripts/check_design_layout.py'
       - '.github/workflows/design.yml'
 permissions:
   contents: read

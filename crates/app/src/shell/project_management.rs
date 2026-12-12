@@ -386,6 +386,7 @@ impl AppShell {
         if self.project_command_task.is_some() || self.project_picker_task.is_some() {
             return;
         }
+        let project_name = self.project_name(project, cx);
         let response = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
@@ -393,26 +394,49 @@ impl AppShell {
             prompt: Some("Add Folder".into()),
         });
         self.project_picker_task = Some(cx.spawn(async move |this, cx| {
-            let folder = match response.await {
-                Ok(Ok(Some(paths))) => paths.into_iter().next(),
-                Ok(Ok(None)) | Err(_) => None,
+            let picked = match response.await {
+                Ok(Ok(Some(paths))) => Ok(paths.into_iter().next()),
+                Ok(Ok(None)) | Err(_) => Ok(None),
                 Ok(Err(error)) => {
                     tracing::warn!(%error, "folder picker failed");
-                    None
+                    Err(())
                 }
             };
             // The window may close while the picker is open.
             this.update(cx, |shell, cx| {
                 shell.project_picker_task = None;
-                let Some(folder) = folder else {
-                    return;
+                let folder = match picked {
+                    Ok(Some(folder)) => folder,
+                    Ok(None) => return,
+                    Err(()) => {
+                        shell.push_import_toast(
+                            crate::toast_stack::Notice::error(),
+                            "Couldn’t open the folder picker. Try Add Folder again.",
+                            cx,
+                        );
+                        return;
+                    }
                 };
                 shell.submit_project_command(
                     move |runtime| async move {
-                        runtime
-                            .add_project_folder(project, folder)
-                            .await
-                            .map(|_| ProjectCommandOutcome::Saved)
+                        Ok(match runtime.add_project_folder(project, folder).await {
+                            Ok(added) => ProjectCommandOutcome::FolderChanged {
+                                project,
+                                message: format!("Added {} to {project_name}.", added.name),
+                                view: true,
+                            },
+                            Err(error) => {
+                                tracing::warn!(%error, "could not add the project folder");
+                                ProjectCommandOutcome::FolderFailed(match error.store_error_kind() {
+                                    Some(hull_runtime::RuntimeStoreErrorKind::ProjectFolderNameTaken) => format!(
+                                        "{project_name} already has a folder with that name."
+                                    ),
+                                    _ => format!(
+                                        "Couldn’t add that folder to {project_name}. Check that it exists, then try again."
+                                    ),
+                                })
+                            }
+                        })
                     },
                     None,
                     None,
@@ -421,6 +445,72 @@ impl AppShell {
             })
             .ok();
         }));
+    }
+
+    /// Removes an added folder from the project. Its files stay on disk.
+    pub(super) fn remove_project_folder(
+        &mut self,
+        project: ProjectId,
+        folder: hull_core::ProjectFolder,
+        cx: &mut Context<Self>,
+    ) {
+        let project_name = self.project_name(project, cx);
+        self.submit_project_command(
+            move |runtime| async move {
+                let name = folder.name;
+                Ok(match runtime.remove_project_folder(project, name.clone()).await {
+                    Ok(()) => ProjectCommandOutcome::FolderChanged {
+                        project,
+                        message: format!("Removed {name} from {project_name}. Its files stay on disk."),
+                        view: false,
+                    },
+                    Err(error) => {
+                        tracing::warn!(%error, "could not remove the project folder");
+                        ProjectCommandOutcome::FolderFailed(format!(
+                            "Couldn’t remove {name} from {project_name}. It’s still listed. Try again."
+                        ))
+                    }
+                })
+            },
+            None,
+            None,
+            cx,
+        );
+    }
+
+    /// The toast after a folder change: a button to open the project when `view` is set.
+    fn folder_changed_notice(
+        project: ProjectId,
+        view: bool,
+        cx: &Context<Self>,
+    ) -> crate::toast_stack::Notice {
+        let shell = cx.weak_entity();
+        let notice = crate::toast_stack::Notice::default();
+        if !view {
+            return notice;
+        }
+        notice.action(move |_, cx| {
+            let shell = shell.clone();
+            let notice = cx.weak_entity();
+            crate::components::action_button(
+                "project-folder-view",
+                crate::components::ActionVariant::Default,
+                crate::components::ActionSize::Default,
+            )
+            .label("View")
+            .flex_shrink_0()
+            .on_click(move |_, window, cx| {
+                shell
+                    .update(cx, |shell, cx| {
+                        let name = shell.project_name(project, cx);
+                        shell.switch_project(project, name, false, cx);
+                    })
+                    .ok();
+                notice
+                    .update(cx, |notice, cx| notice.dismiss(window, cx))
+                    .ok();
+            })
+        })
     }
 
     pub(super) fn rename_project(
@@ -599,6 +689,18 @@ impl AppShell {
                             shell.project_notice =
                                 Some("Could not save project changes. Try again.".to_owned());
                         }
+                    }
+                    Ok(ProjectCommandOutcome::FolderChanged {
+                        project,
+                        message,
+                        view,
+                    }) => {
+                        shell.request_project_list(cx);
+                        let notice = Self::folder_changed_notice(project, view, cx);
+                        shell.push_import_toast(notice, message, cx);
+                    }
+                    Ok(ProjectCommandOutcome::FolderFailed(message)) => {
+                        shell.push_import_toast(crate::toast_stack::Notice::error(), message, cx);
                     }
                     Ok(ProjectCommandOutcome::Saved) => {
                         if let Some(renamed) = shell.rename_project.take() {

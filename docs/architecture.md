@@ -52,6 +52,19 @@ a missing measurement is not a pass, and a miss means investigate, not relabel.
 Startup, idle RSS and idle CPU at 1, 5 and 20 seats: `crates/cli/examples/footprint.rs` (the
 command is in its doc comment).
 
+Memory while working: `scripts/measure-seats --periods 3` repeats work and idle periods in one
+Runtime process and reports peak and settled RSS beside live heap bytes per period, so retained
+allocations are told apart from allocator high-water marks; growth that keeps climbing across
+periods in both columns is the thing to investigate before calling it a leak. Adding
+`--app --app-rounds 200` opens a scratch store, never Application Support, in the signed Dev
+`hull-app` (build it with `scripts/ui-capture/dev.sh build`) with each seat holding a finished run
+of that many tool replies, and reports the app's peak from launch, its settled median and its child
+processes apart. Compare the app's settled figure minus the Runtime's idle figure at the same seat
+count with the "Extra UI RSS over Runtime" row, in like units (`ps` reports KiB). The script does
+not drive the app: streaming a reply, switching seats and closing previews need a provider (loopback
+endpoints are refused outside tests) and UI input, so measure those by hand in the Dev build and
+record the machine, commit and load next to the numbers.
+
 ## GOAL item to modules
 
 Numbers are the requirement numbers in GOAL.md.

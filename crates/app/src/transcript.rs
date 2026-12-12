@@ -2,6 +2,7 @@
 mod activity;
 #[cfg(test)]
 mod copy_tests;
+mod disclosures;
 mod find;
 mod history;
 pub(crate) mod links;
@@ -33,6 +34,7 @@ use std::{
     time::Duration,
 };
 
+use self::disclosures::Disclosures;
 pub(crate) use self::navigator::navigator_bindings;
 pub(crate) use self::presentation::code_scroll_bindings;
 use self::presentation::transcript_truncation_notice;
@@ -48,6 +50,8 @@ use crate::{
 const LIST_OVERDRAW: f32 = 180.0;
 /// How often a running shell call's elapsed time and latest output refresh.
 const LIVE_SHELL_TICK: Duration = Duration::from_secs(1);
+/// `spring_control` settles a closed disclosure within this window.
+const DISCLOSURE_CLOSE: Duration = Duration::from_millis(300);
 
 /// The centred chat column every transcript renders into.
 pub(crate) fn chat_column() -> gpui::Div {
@@ -98,18 +102,17 @@ pub(crate) struct TranscriptView {
     copy_task: Option<Task<()>>,
     code_scroll_controls: Rc<HashMap<TranscriptCopyTarget, TranscriptCodeScrollControl>>,
     expanded_message_details: HashSet<TranscriptMessageKey>,
-    /// Open tool rows map to `true`; a row still animating closed maps to `false`.
-    expanded_tool_calls: HashMap<(TranscriptMessageKey, ToolCallId), bool>,
-    /// Open tool-call groups, by the row that starts the group.
-    expanded_tool_groups: HashSet<TranscriptMessageKey>,
+    expanded_tool_calls: Disclosures<(TranscriptMessageKey, ToolCallId)>,
+    /// Tool-call groups, by the row that starts the group.
+    expanded_tool_groups: Disclosures<TranscriptMessageKey>,
     /// What the active run's running shell calls have printed so far.
     live_shell: Rc<HashMap<ToolCallId, hull_runtime::LiveShellOutput>>,
     provisional_text: String,
     /// The reasoning summary of the response still streaming, shown as a Thinking row.
     provisional_reasoning: String,
-    /// Whether the live Thinking row is open; saved rows open by message.
-    live_thinking_open: bool,
-    expanded_thinking: HashSet<TranscriptMessageKey>,
+    /// The live Thinking row; saved rows open by message.
+    live_thinking: Disclosures<()>,
+    expanded_thinking: Disclosures<TranscriptMessageKey>,
     context_usage: hull_runtime::ContextUsageState,
     provisional_attempt: Option<AttemptId>,
     provisional_sequence: u64,
@@ -124,6 +127,29 @@ pub(crate) struct TranscriptView {
     pending_reveal: Option<TaskId>,
     rewind: Option<rewind::PendingRewind>,
     rewind_focus: FocusHandle,
+}
+
+impl TranscriptView {
+    /// Removes a closed disclosure after its reveal has settled. Its generation makes an earlier
+    /// timer harmless when a reader reopens and recloses the same row.
+    fn remove_closed_disclosure(
+        &mut self,
+        remove: impl FnOnce(&mut Self) -> bool + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(DISCLOSURE_CLOSE).await;
+            this.update(cx, |this, cx| {
+                if remove(this) {
+                    // The closing reveal already remeasured to zero height; this only removes
+                    // its retained state so it will mount fresh next time.
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -357,16 +383,47 @@ fn is_duplicate_compaction_divider(rows: &[TranscriptRow], index: usize) -> bool
         && previous_block.committed_at == current_block.committed_at
 }
 
+/// Where each call's result is, so the pairing points into the rows instead of copying outputs.
 #[derive(Default)]
 struct TranscriptToolPairs {
-    results: HashMap<(RunId, ToolCallId), ToolResult>,
-    paired_results: HashSet<(RunId, ToolCallId)>,
+    results: HashMap<(RunId, ToolCallId), Pairing>,
+}
+
+enum Pairing {
+    /// The result block at this row and block index.
+    Result { row: usize, block: usize },
+    /// A call that was cut short, given a cancelled result.
+    Cancelled(ToolResult),
+}
+
+impl TranscriptToolPairs {
+    fn result<'a>(
+        &'a self,
+        rows: &'a [TranscriptRow],
+        run: RunId,
+        call: ToolCallId,
+    ) -> Option<&'a ToolResult> {
+        match self.results.get(&(run, call))? {
+            Pairing::Result { row, block } => {
+                match rows.get(*row)?.message().content().get(*block)? {
+                    ContentBlock::ToolResult(result) => Some(result),
+                    _ => None,
+                }
+            }
+            Pairing::Cancelled(result) => Some(result),
+        }
+    }
+
+    /// Whether the call has a result row that the call card replaces.
+    fn is_paired(&self, run: RunId, call: ToolCallId) -> bool {
+        matches!(self.results.get(&(run, call)), Some(Pairing::Result { .. }))
+    }
 }
 
 fn give_up(pairs: &mut TranscriptToolPairs, key: (RunId, ToolCallId)) {
     pairs.results.insert(
         key,
-        ToolResult::new(key.1, hull_core::ToolOutcome::Cancelled),
+        Pairing::Cancelled(ToolResult::new(key.1, hull_core::ToolOutcome::Cancelled)),
     );
 }
 
@@ -378,7 +435,7 @@ fn transcript_tool_pairs(rows: &[TranscriptRow], ended: &HashSet<RunId>) -> Tran
     let mut calls = HashSet::new();
     let mut waiting: Vec<(RunId, ToolCallId)> = Vec::new();
     let mut pairs = TranscriptToolPairs::default();
-    for row in rows {
+    for (row_index, row) in rows.iter().enumerate() {
         let message = row.message();
         if message.role() == Role::Assistant {
             for key in std::mem::take(&mut waiting) {
@@ -389,7 +446,7 @@ fn transcript_tool_pairs(rows: &[TranscriptRow], ended: &HashSet<RunId>) -> Tran
                 }
             }
         }
-        for block in message.content() {
+        for (block_index, block) in message.content().iter().enumerate() {
             match block {
                 ContentBlock::ToolCall(call) => {
                     calls.insert((row.run, call.id()));
@@ -399,8 +456,13 @@ fn transcript_tool_pairs(rows: &[TranscriptRow], ended: &HashSet<RunId>) -> Tran
                     if calls.contains(&(row.run, result.call_id())) =>
                 {
                     let key = (row.run, result.call_id());
-                    pairs.paired_results.insert(key);
-                    pairs.results.insert(key, result.clone());
+                    pairs.results.insert(
+                        key,
+                        Pairing::Result {
+                            row: row_index,
+                            block: block_index,
+                        },
+                    );
                     if let Some(position) = waiting.iter().position(|waiting| *waiting == key) {
                         // Calls before this one in the batch were passed over.
                         waiting.remove(position);
@@ -428,33 +490,36 @@ fn transcript_tool_pairs(rows: &[TranscriptRow], ended: &HashSet<RunId>) -> Tran
     pairs
 }
 
-fn transcript_message_without_paired_results(
-    message: &Message,
+fn transcript_message_without_paired_results<'a>(
+    message: &'a Message,
     run: RunId,
     pairs: &TranscriptToolPairs,
-) -> Option<Message> {
+) -> Option<Cow<'a, Message>> {
+    let paired = |block: &ContentBlock| matches!(block, ContentBlock::ToolResult(result) if pairs.is_paired(run, result.call_id()));
     if message.role() == Role::Tool
-        && let [ContentBlock::ToolResult(result)] = message.content()
-        && pairs.paired_results.contains(&(run, result.call_id()))
+        && let [block] = message.content()
+        && paired(block)
         && presentation::transcript_display_message(message).is_some_and(|(role, _)| role == "Hook")
     {
-        return Some(message.clone());
+        return Some(Cow::Borrowed(message));
+    }
+    let remaining = message
+        .content()
+        .iter()
+        .filter(|block| !paired(block))
+        .count();
+    if remaining == message.content().len() {
+        return Some(Cow::Borrowed(message));
+    }
+    if remaining == 0 {
+        return None;
     }
     let content = message
         .content()
         .iter()
-        .filter(|block| {
-            !matches!(block, ContentBlock::ToolResult(result)
-                if pairs.paired_results.contains(&(run, result.call_id())))
-        })
+        .filter(|block| !paired(block))
         .cloned()
         .collect::<Vec<_>>();
-    if content.len() == message.content().len() {
-        return Some(message.clone());
-    }
-    if content.is_empty() {
-        return None;
-    }
     let mut visible = Message::new(message.id(), message.role(), content);
     if let Some(summary) = message.reasoning_summary() {
         visible = visible.with_reasoning_summary(summary);
@@ -465,10 +530,10 @@ fn transcript_message_without_paired_results(
     if let Some(display) = message.display_text() {
         visible = visible.with_display_text(display.to_owned());
     }
-    Some(match message.covered_up_to() {
+    Some(Cow::Owned(match message.covered_up_to() {
         Some(message_id) => visible.with_covered_up_to(message_id),
         None => visible,
-    })
+    }))
 }
 
 fn transcript_message_for_display(message: &Message) -> Option<Cow<'_, Message>> {
@@ -695,13 +760,13 @@ impl TranscriptView {
             copy_task: None,
             code_scroll_controls: Rc::default(),
             expanded_message_details: HashSet::new(),
-            expanded_tool_calls: HashMap::new(),
-            expanded_tool_groups: HashSet::new(),
+            expanded_tool_calls: Disclosures::default(),
+            expanded_tool_groups: Disclosures::default(),
             live_shell: Rc::default(),
             provisional_text: String::new(),
             provisional_reasoning: String::new(),
-            live_thinking_open: false,
-            expanded_thinking: HashSet::new(),
+            live_thinking: Disclosures::default(),
+            expanded_thinking: Disclosures::default(),
             context_usage: hull_runtime::ContextUsageState::Unknown,
             provisional_attempt: None,
             provisional_sequence: 0,

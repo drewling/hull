@@ -16,7 +16,7 @@ impl Composer {
         let handler = handler.clone();
         div()
             .on_key_down(move |event, window, cx| {
-                if !event.is_held && matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                if crate::components::is_plain_activation(event) {
                     handler(&ClickEvent::default(), window, cx);
                     window.prevent_default();
                     cx.stop_propagation();

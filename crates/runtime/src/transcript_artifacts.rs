@@ -15,21 +15,22 @@ use std::{
 };
 
 impl Runtime {
-    /// Stores a PNG or JPEG attachment for a user message.
+    /// Stores a PNG or JPEG attachment for a user message. The bytes are borrowed from the caller's
+    /// owner, so a shared buffer is written without a copy.
     ///
     /// # Errors
     /// Returns an error if the image is invalid, exceeds 5 MiB, or cannot be stored.
     pub async fn write_image_attachment(
         &self,
-        bytes: Vec<u8>,
+        bytes: impl AsRef<[u8]> + Send + 'static,
         media_type: String,
     ) -> Result<ArtifactRef, RuntimeError> {
         let valid = match media_type.as_str() {
-            "image/png" => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
-            "image/jpeg" => bytes.starts_with(&[0xff, 0xd8, 0xff]),
+            "image/png" => bytes.as_ref().starts_with(b"\x89PNG\r\n\x1a\n"),
+            "image/jpeg" => bytes.as_ref().starts_with(&[0xff, 0xd8, 0xff]),
             _ => false,
         };
-        if !valid || bytes.len() > 5 * 1024 * 1024 {
+        if !valid || bytes.as_ref().len() > 5 * 1024 * 1024 {
             return Err(RuntimeError::ArtifactWrite);
         }
         let mut artifact = self.write_file_attachment(bytes).await?;
@@ -41,15 +42,18 @@ impl Runtime {
     ///
     /// # Errors
     /// Returns an error if the file exceeds 5 MiB or cannot be stored.
-    pub async fn write_file_attachment(&self, bytes: Vec<u8>) -> Result<ArtifactRef, RuntimeError> {
-        if bytes.len() > 5 * 1024 * 1024 {
+    pub async fn write_file_attachment(
+        &self,
+        bytes: impl AsRef<[u8]> + Send + 'static,
+    ) -> Result<ArtifactRef, RuntimeError> {
+        if bytes.as_ref().len() > 5 * 1024 * 1024 {
             return Err(RuntimeError::FileTooLarge);
         }
         let path = ProjectRelativePath::new(format!("attachments/{}", uuid::Uuid::now_v7()))
             .map_err(artifact_write_cause)?;
-        let content_hash = ContentHash::sha256(&bytes);
+        let content_hash = ContentHash::sha256(bytes.as_ref());
         let full_path = self.inner.artifact_root.join(path.as_str());
-        self.blocking_call(move || write_artifact(&full_path, &bytes))
+        self.blocking_call(move || write_artifact(&full_path, bytes.as_ref()))
             .await?;
         Ok(ArtifactRef {
             path,
@@ -315,6 +319,15 @@ pub(super) fn unique_messages_by_id(messages: Vec<Message>) -> Vec<Message> {
 }
 
 pub(super) fn image_artifacts(messages: &[Message]) -> Vec<ArtifactRef> {
+    let mut artifacts = Vec::new();
+    for message in messages {
+        push_image_artifacts(message, &mut artifacts);
+    }
+    artifacts
+}
+
+/// Adds the images a user or tool message cites that `artifacts` does not hold yet.
+pub(super) fn push_image_artifacts(message: &Message, artifacts: &mut Vec<ArtifactRef>) {
     fn collect(blocks: &[ContentBlock], artifacts: &mut Vec<ArtifactRef>) {
         for block in blocks {
             let artifact = match block {
@@ -337,13 +350,9 @@ pub(super) fn image_artifacts(messages: &[Message]) -> Vec<ArtifactRef> {
         }
     }
 
-    let mut artifacts = Vec::new();
-    for message in messages {
-        if matches!(message.role(), Role::User | Role::Tool) {
-            collect(message.content(), &mut artifacts);
-        }
+    if matches!(message.role(), Role::User | Role::Tool) {
+        collect(message.content(), artifacts);
     }
-    artifacts
 }
 
 fn artifact_write_cause(error: impl std::error::Error + Send + Sync + 'static) -> RuntimeError {

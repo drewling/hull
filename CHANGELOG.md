@@ -2,6 +2,25 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-alpha.31 (2026-12-12)
+
+### New
+
+- GPT-6.3 Astra, GPT-6.2 Astra, GPT-6.2 Sol and GPT-6.1 Terra are available for OpenAI routes.
+- A project's folders can be added and removed from the sidebar project menu.
+- The Briefing row has a Clear briefing button that dismisses just that briefing, including after a relaunch, and eases into the sidebar.
+
+### Improved
+
+- Project Home shows failed and interrupted seats, and delivered results have readable titles. File paths in delivered results open like they do in chat.
+- Seat icons move with the sidebar as it opens and closes, and Thinking, tool details, provider model lists, the file viewer and the file tree open and close with the same smooth motion. The Try asking examples fade with the composer.
+- The whole chat pane scrolls while the text stays centred, and the transcript ends with a clear edge above the composer.
+- New seats use a Reasoning for new seats choice in Settings, shown like Default model.
+- Typing no longer waits on saving drafts, and long tool-heavy sessions copy less: attachments, tool results and delegated replies are no longer copied or loaded in full.
+- Escape closes rename, delete and import dialogs the way Cancel does, Return picks the effort level under the pointer, and the palette only offers actions that can run.
+- Quick Entry keeps files and text from a second request, and shows dictation notices beside dictation errors.
+- Focused controls activate on a plain key press only, and the project switcher's accessible name includes its configured shortcut.
+
 ## v0.1.0-alpha.30 (2026-12-12)
 
 ### Improved
