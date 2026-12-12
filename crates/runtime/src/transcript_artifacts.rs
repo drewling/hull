@@ -170,7 +170,7 @@ impl Runtime {
             history.extend(input.into_iter().flatten());
             history.extend(transcripts.into_iter().map(|transcript| transcript.message));
         }
-        unique_messages_by_id(
+        let history = unique_messages_by_id(
             history
                 .into_iter()
                 .filter(|message| {
@@ -178,7 +178,8 @@ impl Runtime {
                 })
                 .filter(|message| !crate::prompt_context::is_instruction_warning(message))
                 .collect(),
-        )
+        );
+        answer_unfinished_tool_calls(history)
     }
 
     pub(super) async fn persist_transcript(
@@ -241,6 +242,53 @@ impl Runtime {
             media_type: Some("application/json".to_owned()),
         })
     }
+}
+
+/// A run that failed, was stopped or was interrupted can leave tool calls with no result. Providers
+/// reject such a call, so each gets a result saying its outcome is unknown, which tells the next
+/// turn to check the world instead of assuming the call did or did not happen. Calls with results
+/// keep them as confirmed effects. Nothing is replayed.
+fn answer_unfinished_tool_calls(history: Vec<Message>) -> Vec<Message> {
+    let answered = history
+        .iter()
+        .flat_map(|message| message.content())
+        .filter_map(|block| match block {
+            ContentBlock::ToolResult(result) => Some(result.call_id()),
+            _ => None,
+        })
+        .collect::<HashSet<_>>();
+    let mut repaired = Vec::with_capacity(history.len());
+    for message in history {
+        let unfinished_calls = message
+            .content()
+            .iter()
+            .filter_map(|block| match block {
+                ContentBlock::ToolCall(call) if !answered.contains(&call.id()) => Some(call.id()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let unfinished = unfinished_calls
+            .iter()
+            .map(|&call| {
+                ContentBlock::ToolResult(hull_core::ToolResult::new(
+                    call,
+                    ToolOutcome::Error {
+                        code: "outcome_unknown".to_owned(),
+                        message: "The run ended before this call finished. It may or may not \
+                                  have taken effect; check before relying on it or repeating it."
+                            .to_owned(),
+                    },
+                ))
+            })
+            .collect::<Vec<_>>();
+        repaired.push(message);
+        if let Some(first) = unfinished_calls.first() {
+            // Derived from the call so the same history yields the same message each load.
+            let id = MessageId::from_uuid(first.as_uuid());
+            repaired.push(Message::new(id, Role::Tool, unfinished));
+        }
+    }
+    repaired
 }
 
 fn summary_projection_resolves(

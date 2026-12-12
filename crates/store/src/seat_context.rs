@@ -419,7 +419,8 @@ fn find_summary_target(
     Ok(None)
 }
 
-/// Reads completed runs in context oldest first, decoding each row as it is read. A task's saved
+/// Reads finished runs in context oldest first, including failed, cancelled and interrupted
+/// ones so the next turn sees the effects they confirmed, decoding each row as it is read. A task's saved
 /// input joins the history with its first run still in context unless the context start fell
 /// inside that run. `resume` skips runs and rows before the coverage target, and the input the
 /// summary already covers.
@@ -441,13 +442,15 @@ fn read_chat_history(
                                       WHERE earlier.task_id=r.task_id
                                         AND earlier.project_id IS r.project_id
                                         AND earlier.seat_id=r.seat_id
-                                        AND earlier.state='completed' AND NOT earlier.rewound
+                                        AND earlier.state IN ('completed','failed','cancelled','interrupted')
+                                        AND NOT earlier.rewound
                                         AND earlier.rowid<r.rowid
                                         AND (?3 >= 0 OR earlier.rowid >= -?3))
                      THEN t.input_json END
            FROM runs r
            LEFT JOIN tasks t ON t.id=r.task_id AND t.project_id=r.project_id
-          WHERE r.project_id IS ?1 AND r.seat_id=?2 AND r.state='completed' AND NOT r.rewound
+          WHERE r.project_id IS ?1 AND r.seat_id=?2 AND NOT r.rewound
+            AND r.state IN ('completed','failed','cancelled','interrupted')
             AND (?3 >= 0 OR r.rowid >= -?3) AND r.rowid >= ?4
           ORDER BY r.rowid",
     )?;
