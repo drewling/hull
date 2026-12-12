@@ -32,5 +32,5 @@ pub(crate) fn label(id: &str, display_name: Option<&str>) -> String {
     let label = display_name
         .filter(|name| !name.trim().is_empty())
         .map_or_else(|| name(id), str::to_owned);
-    crate::transcript::without_control_and_bidi(&label)
+    crate::format::without_control_and_bidi(&label)
 }

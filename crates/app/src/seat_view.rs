@@ -2,7 +2,8 @@
 
 mod attachment;
 pub(crate) use attachment::{
-    AttachmentError, attachment_prompt_options, pasted_attachments, read_attachments,
+    AttachmentFailure, attachment_prompt_options, failure_message, pasted_attachments,
+    read_attachments,
 };
 mod command_suggestions;
 mod effort;

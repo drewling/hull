@@ -1,6 +1,6 @@
 use crate::components::{ActionSize, ActionVariant, action_button, scroll_region_y};
+use crate::format::without_control_and_bidi;
 use crate::theme::ActiveHullTheme as _;
-use crate::transcript::without_control_and_bidi;
 use crate::updater::{Phase, Updater, UpdaterGlobal, display_version};
 use hull_runtime::update::DownloadProgress;
 use std::sync::Arc;

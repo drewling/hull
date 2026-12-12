@@ -32,6 +32,20 @@ pub(crate) fn relative_age(elapsed_seconds: i64) -> String {
 }
 
 /// `text` cut to at most `max_chars` characters, ending in `…` when cut.
+/// Control and bidirectional formatting characters, which display labels never keep.
+pub(crate) fn is_control_or_bidi(character: char) -> bool {
+    character.is_control()
+        || matches!(
+            character,
+            '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+        )
+}
+
+/// Agent-supplied text a person reads, without control and bidirectional formatting characters.
+pub(crate) fn without_control_and_bidi(text: &str) -> String {
+    text.chars().filter(|&c| !is_control_or_bidi(c)).collect()
+}
+
 pub(crate) fn ellipsize(text: &str, max_chars: usize) -> String {
     if text.chars().count() <= max_chars {
         return text.to_owned();
@@ -152,9 +166,19 @@ pub(crate) fn usage_label(usage: &hull_core::UsageTotals) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{cost_label, message_time};
+    use super::{cost_label, message_time, without_control_and_bidi};
     use hull_core::Timestamp;
     use jiff::tz::TimeZone;
+
+    #[test]
+    fn display_labels_lose_control_and_bidi_marks_but_keep_rtl_text_and_emoji() {
+        assert_eq!(
+            without_control_and_bidi("a\u{202e}b\u{2066}c\u{200f}\nd\u{7}"),
+            "abcd"
+        );
+        assert_eq!(without_control_and_bidi("שלום 👩‍💻"), "שלום 👩‍💻");
+        assert_eq!(without_control_and_bidi("\u{200e}"), "");
+    }
 
     #[test]
     fn message_time_adds_the_date_only_for_earlier_days() {

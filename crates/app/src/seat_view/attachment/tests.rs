@@ -1,4 +1,4 @@
-use super::{AttachmentContent, AttachmentError, read_attachment};
+use super::{AttachmentContent, AttachmentError, failure_message, read_attachment, read_paths};
 
 #[test]
 fn file_attachments_preserve_bytes_and_accept_utf8_without_extension_restrictions() {
@@ -72,4 +72,34 @@ fn attachment_display_name_drops_control_and_bidi_characters() {
 
     let attachment = read_attachment(&path).unwrap();
     assert_eq!(attachment.display_name, "notes.txt");
+}
+
+#[test]
+fn a_batch_names_each_failed_file_and_keeps_the_rest_in_order() {
+    let directory = tempfile::tempdir().unwrap();
+    let write = |name: &str, bytes: Vec<u8>| {
+        let path = directory.path().join(name);
+        std::fs::write(&path, bytes).unwrap();
+        path
+    };
+    let paths = vec![
+        write("a.txt", b"a".to_vec()),
+        write("big.bin", vec![0xff; 5 * 1024 * 1024 + 1]),
+        directory.path().join("missing.txt"),
+        write("b.txt", b"b".to_vec()),
+    ];
+    let results = read_paths(&paths);
+    let names = results
+        .iter()
+        .filter_map(|result| result.as_ref().ok())
+        .map(|attachment| attachment.display_name.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["a.txt", "b.txt"]);
+    let failures = results.iter().filter_map(|result| result.as_ref().err());
+    let message = failure_message(failures).unwrap();
+    assert_eq!(
+        message,
+        "big.bin: File exceeds 5 MiB.\nmissing.txt: Couldn’t read file. Try again."
+    );
+    assert!(!message.contains(directory.path().to_str().unwrap()));
 }

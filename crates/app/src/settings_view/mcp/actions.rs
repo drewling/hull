@@ -72,7 +72,7 @@ fn test_line(
         Ok(HostMcpTestResult::Connected(tools)) => {
             let names = tools
                 .iter()
-                .map(|tool| super::strip_unsafe(tool))
+                .map(|tool| crate::format::without_control_and_bidi(tool))
                 .collect::<Vec<_>>()
                 .join(", ");
             let count = tools.len();
@@ -130,7 +130,7 @@ impl McpSettingsView {
         let Some(label) = path.to_str() else {
             return;
         };
-        if !path.is_absolute() || crate::transcript::without_control_and_bidi(label) != label {
+        if !path.is_absolute() || crate::format::without_control_and_bidi(label) != label {
             return;
         }
         let response = window.prompt(

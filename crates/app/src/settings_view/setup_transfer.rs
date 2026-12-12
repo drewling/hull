@@ -753,7 +753,7 @@ fn command_row(
     slot: impl Fn(&mut SetupImportChoices) -> Option<&mut bool> + 'static,
     cx: &App,
 ) -> AnyElement {
-    let command = crate::transcript::without_control_and_bidi(command);
+    let command = crate::format::without_control_and_bidi(command);
     let toggle = crate::components::toggle(format!("{id}-switch"), enabled, applying, cx)
         .accessibility_label(format!("Turn on {command}"))
         .on_change(move |checked, _, _, app| {

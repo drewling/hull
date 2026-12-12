@@ -423,7 +423,7 @@ impl TranscriptView {
                 );
         }
         let weak = weak.clone();
-        let copied_target = self.copied_target;
+        let copied_target = self.copied.get();
         let code_scroll_controls = self.code_scroll_controls.clone();
         let list_state = self.list.clone();
         let expanded_message_details = self.expanded_message_details.clone();
@@ -1285,31 +1285,11 @@ pub(super) fn sender_display_label(message: &Message) -> Option<String> {
     (!label.is_empty()).then_some(label)
 }
 
-/// Agent-supplied text a person reads: control and bidirectional formatting characters dropped.
-pub(crate) fn without_control_and_bidi(text: &str) -> String {
-    sanitized(text, |_| false)
-}
-
-/// Like [`without_control_and_bidi`] for multi-line message bodies: line breaks and tabs stay so
+/// Like [`crate::format::without_control_and_bidi`] for multi-line message bodies: line breaks and tabs stay so
 /// Markdown still parses.
 pub(super) fn without_control_and_bidi_keeping_lines(text: &str) -> String {
-    sanitized(text, |character| matches!(character, '\n' | '\t'))
-}
-
-fn sanitized(text: &str, keep: fn(char) -> bool) -> String {
     text.chars()
-        .filter(|&character| {
-            keep(character)
-                || (!character.is_control()
-                    && !matches!(
-                        character,
-                        '\u{061c}'
-                            | '\u{200e}'
-                            | '\u{200f}'
-                            | '\u{202a}'..='\u{202e}'
-                            | '\u{2066}'..='\u{2069}'
-                    ))
-        })
+        .filter(|&c| matches!(c, '\n' | '\t') || !is_control_or_bidi(c))
         .collect()
 }
 

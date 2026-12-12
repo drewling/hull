@@ -342,7 +342,7 @@ fn render_folder_row(
         None => "",
     };
     let full_path = source.path.as_deref().map_or_else(String::new, |path| {
-        crate::transcript::without_control_and_bidi(&path.to_string_lossy())
+        crate::format::without_control_and_bidi(&path.to_string_lossy())
     });
     let path = display_folder_path(
         Path::new(&full_path),
