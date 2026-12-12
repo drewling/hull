@@ -17,6 +17,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 - After a failed, stopped or interrupted run, your next message sees what that run confirmed and which outcomes are unknown.
 - Failure reasons survive a restart for missing attachments, failed saves and failed hooks, without raw provider text or paths.
 - Queued messages show who sent them. Take back works only on your own, and a file that cannot be restored is named instead of failing the action.
+- The website's demo loop is smoother and sharper, and the README images match it.
 
 ### Fixed
 
