@@ -756,9 +756,7 @@ async fn an_open_file_follows_saves_made_elsewhere(cx: &mut gpui::TestAppContext
 }
 
 #[gpui::test]
-async fn reopening_a_file_invalidates_the_previous_refresh_identity(
-    cx: &mut gpui::TestAppContext,
-) {
+async fn reopening_a_file_invalidates_the_previous_refresh_identity(cx: &mut gpui::TestAppContext) {
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();

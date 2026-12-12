@@ -1,5 +1,27 @@
 use super::*;
 
+fn assignment_text_blocks<'a>(
+    request: &'a hull_providers::testing::RecordedRequest,
+    assignment: &str,
+) -> Vec<&'a str> {
+    request
+        .messages
+        .iter()
+        .find(|message| {
+            message.content().iter().any(
+                |block| matches!(block, ContentBlock::Text { text } if text.contains(assignment)),
+            )
+        })
+        .expect("the request includes its delegated assignment")
+        .content()
+        .iter()
+        .filter_map(|block| match block {
+            ContentBlock::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
 #[tokio::test]
 async fn send_message_reports_failure_without_resending() {
     let root = tempfile::tempdir().unwrap();
@@ -43,6 +65,106 @@ async fn send_message_reports_failure_without_resending() {
         matches!(crate::tools::messaging::send_message(&runtime, context, &invalid).await,
         ToolOutcome::Error { ref code, .. } if code == "invalid_message")
     );
+}
+
+#[tokio::test]
+async fn a_new_seats_brief_leads_its_first_delegated_provider_request_only() {
+    let root = tempfile::tempdir().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        text_turn("first reply"),
+        text_turn("second reply"),
+        text_turn("sender reply"),
+        text_turn("sender reply"),
+    ]));
+    let runtime = test_runtime_with_tools(root.path(), provider.clone(), Vec::new());
+    runtime
+        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
+            default_route: Some(RouteId::from("scripted-route")),
+            configured_routes: vec![RouteId::from("scripted-route")],
+            ..HostProviderRouteSettings::default()
+        })
+        .unwrap();
+    let project = ProjectId::new();
+    let sender = SeatId::new();
+    let recipient = SeatId::new();
+    runtime
+        .create_project(project, "Briefs".into(), root.path().into())
+        .await
+        .unwrap();
+    runtime
+        .create_seat(project, sender, "Sender".into(), "worker".into())
+        .await
+        .unwrap();
+    runtime
+        .store_change(Some(project), None, move |store| {
+            store.create_seat_configured(hull_core::CreateSeatInput {
+                project,
+                seat: recipient,
+                name: "Recipient".into(),
+                role: "worker".into(),
+                icon: None,
+                role_prompt: None,
+                actor: Actor::User,
+                initial_model: None,
+                checkout: None,
+                first_brief: Some("BRIEF_TOKEN".into()),
+            })
+        })
+        .await
+        .unwrap();
+    for assignment in ["first assignment", "second assignment"] {
+        runtime
+            .queue_seat_message(
+                (Some(project), recipient),
+                sender,
+                (assignment.into(), None),
+                None,
+                None,
+                crate::tools::messaging::Settle::No,
+            )
+            .await
+            .unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                if provider.requests(|requests| {
+                    requests.iter().any(|request| {
+                        request.messages.iter().flat_map(Message::content).any(|block| {
+                            matches!(block, ContentBlock::Text { text } if text.contains(assignment))
+                        })
+                    })
+                }) {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+    provider.requests(|requests| {
+        let delegated = requests
+            .iter()
+            .filter(|request| {
+                request.messages.iter().any(|message| {
+                    message.content().iter().any(|block| {
+                        matches!(block, ContentBlock::Text { text } if text.contains("assignment"))
+                    })
+                })
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            delegated.len(),
+            2,
+            "both delegated requests reached the provider"
+        );
+        let first = assignment_text_blocks(delegated[0], "first assignment");
+        assert!(first[0].contains("BRIEF_TOKEN"));
+        assert!(first[1].contains("first assignment"));
+        let second = assignment_text_blocks(delegated[1], "second assignment");
+        assert!(second.iter().any(|text| text.contains("second assignment")));
+        assert!(!second.iter().any(|text| text.contains("BRIEF_TOKEN")));
+    });
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]
