@@ -946,6 +946,61 @@ async fn stop_continuation_respects_the_terminal_unattended_turn_limit() {
 }
 
 #[tokio::test]
+async fn unattended_turn_limit_saves_the_closing_summary_in_the_transcript() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    let user_data_dir = root.path().join("user-data");
+    fs::create_dir_all(&project_root).unwrap();
+    fs::create_dir_all(&user_data_dir).unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn("round", "shell", serde_json::json!({"command": "true"})),
+        text_turn("Closing summary of the work so far"),
+    ]));
+    let project = ProjectId::new();
+    let runtime = test_runtime_with_hooks_and_tools(
+        root.path(),
+        &project_root,
+        &user_data_dir,
+        provider.clone(),
+        vec![ToolRegistration::project_shell(project)],
+    )
+    .await;
+    let (seat, task, run) = (SeatId::new(), TaskId::new(), RunId::new());
+    create_project_and_task(&runtime, project, seat, task).await;
+    runtime
+        .set_seat_turn_limit(seat, SeatTurnLimit::Limited(1))
+        .await
+        .unwrap();
+
+    let result = generate_command(
+        &runtime,
+        CommandId::new(),
+        run,
+        task,
+        Scope::new(project, None, None).unwrap(),
+        seat,
+        MessageId::new(),
+        "Work until the limit",
+        Some(32),
+    )
+    .await;
+
+    assert!(matches!(result, Err(RuntimeError::ToolRoundLimit)), "{result:?}");
+    assert_eq!(provider.request_count(), 2);
+    let transcript = runtime.load_transcript_history(run).await.unwrap();
+    let last_assistant = transcript
+        .iter()
+        .rev()
+        .find(|message| message.role() == Role::Assistant)
+        .unwrap();
+    assert_eq!(
+        hook_transcript_text(std::slice::from_ref(last_assistant)),
+        "Closing summary of the work so far"
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn stop_continuation_is_not_admitted_after_cancellation_during_the_hook() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");

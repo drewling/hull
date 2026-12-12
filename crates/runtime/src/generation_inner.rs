@@ -624,11 +624,12 @@ impl Runtime {
             let mut finalization_error = None;
             let mut final_assistant_message = None;
             let mut source_work_evidence = None;
-            // A failed run publishes no partial answer, except the notice for a blocked prompt;
-            // a blank answer is saved only for a run that completed.
+            // A failed run publishes no partial answer, except the notice for a blocked prompt and
+            // the closing summary of a run stopped at its turn limit; a blank answer is saved only for a run that completed.
             let prompt_blocked = matches!(provider_error, Some(RuntimeError::PromptBlocked(_)));
             if (completed && !was_cancelled)
-                || (!final_text.is_empty() && (was_cancelled || prompt_blocked))
+                || (!final_text.is_empty()
+                && (was_cancelled || prompt_blocked || max_turns_stop_requested))
             {
                 let message = Message::new(
                     MessageId::new(),
