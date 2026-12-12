@@ -564,11 +564,13 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
-        let rows = self
+        let rows: std::collections::HashSet<_> = self
             .project_home
             .as_ref()
             .map(crate::project_home::ProjectHomeModel::selectable_rows)
-            .unwrap_or_default();
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
         self.project_home_row_focus
             .retain(|row, _| rows.contains(row));
         for row in rows {
