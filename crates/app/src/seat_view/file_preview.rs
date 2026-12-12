@@ -68,8 +68,9 @@ pub(super) enum FileContent {
     Image(Arc<Image>),
     Pdf(PdfPages),
     Unsupported,
-    Error(Arc<()>),
-    ResolutionError(Arc<()>),
+    /// Why the file could not be read or resolved; the pointer identifies this failure for Retry.
+    Error(Arc<str>),
+    ResolutionError(Arc<str>),
 }
 
 pub(super) struct PdfPages {
@@ -237,12 +238,15 @@ impl FilePreview {
                     {
                         this.open_confirmed_file(resolved, lines, window, cx)
                     }
-                    _ => {
+                    result => {
+                        let reason = result
+                            .err()
+                            .unwrap_or_else(|| "the path is not displayable".into());
                         drop(this.file_viewer_task.take());
                         this.file_viewer = Some(FileViewer {
                             path,
                             lines,
-                            content: FileContent::ResolutionError(Arc::new(())),
+                            content: FileContent::ResolutionError(reason.into()),
                         });
                         this.focus_file_preview(window, cx);
                         cx.notify();
@@ -293,7 +297,8 @@ impl FilePreview {
                     let content = match (result, pdf) {
                         (_, Some(Some(pages))) => FileContent::Pdf(pages),
                         (Some(Ok(bytes)), _) => file_content(&path, bytes, lines, window, cx),
-                        _ => FileContent::Error(Arc::new(())),
+                        (Some(Err(reason)), _) => FileContent::Error(reason.into()),
+                        _ => FileContent::Error("the PDF could not be rendered".into()),
                     };
                     if let Some(viewer) = &mut this.file_viewer {
                         viewer.content = content;
@@ -757,6 +762,7 @@ impl FilePreview {
             FileContent::Error(failure) | FileContent::ResolutionError(failure) => {
                 file_viewer_error(
                     "Couldn’t open this file.",
+                    Some(failure),
                     crate::components::action_button(
                         if matches!(viewer.content, FileContent::ResolutionError(_)) {
                             "retry-file-resolution"
@@ -903,6 +909,7 @@ impl FilePreview {
                                 let lines = lines.clone();
                                 file_viewer_error(
                                     "Couldn’t open this file.",
+                                    None,
                                     crate::components::action_button(
                                         ("retry-file-image", Arc::as_ptr(&image) as usize),
                                         crate::components::ActionVariant::Default,
@@ -937,6 +944,7 @@ impl FilePreview {
             }
             FileContent::Pdf(PdfPages { image: None, .. }) => file_viewer_error(
                 "Couldn’t show this page.",
+                None,
                 crate::components::action_button(
                     "retry-pdf-page",
                     crate::components::ActionVariant::Default,
@@ -1033,6 +1041,7 @@ impl FilePreview {
 
 fn file_viewer_error(
     message: &'static str,
+    reason: Option<&str>,
     retry: Button,
     theme: crate::theme::Theme,
 ) -> gpui::AnyElement {
@@ -1064,6 +1073,17 @@ fn file_viewer_error(
                 .child(message)
                 .test_support(),
         )
+        .children(reason.map(|reason| {
+            div()
+                .debug_selector(|| "file-viewer-error-reason".into())
+                .max_w_full()
+                .px(px(spacing::MD))
+                .mb(px(FILE_VIEWER_RETRY_GAP))
+                .text_size(px(crate::theme::BODY_SIZE))
+                .text_center()
+                .text_color(theme.text_muted)
+                .child(crate::transcript::without_control_and_bidi(reason))
+        }))
         .child(retry.label("Retry").w(px(FILE_VIEWER_RETRY_WIDTH)))
         .into_any_element()
 }

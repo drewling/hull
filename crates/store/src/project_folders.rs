@@ -12,6 +12,40 @@ impl Store {
         self.with_connection(|connection| load_folders(connection, project))
     }
 
+    /// For each project, its folders at each seat's own checkout and then at the registered root,
+    /// so a link without an origin can be matched against every place a seat may have written
+    /// the file.
+    ///
+    /// # Errors
+    /// Returns a storage error.
+    pub fn all_project_folders(&self) -> Result<Vec<ProjectFolders>, StoreError> {
+        self.with_connection(|connection| {
+            let mut projects = connection.prepare(
+                "SELECT id FROM projects ORDER BY (archived_at IS NOT NULL),sort_order,id",
+            )?;
+            let projects = projects
+                .query_map([], |row| row.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            let mut checkouts = connection.prepare(
+                "SELECT checkout_path FROM seats WHERE project_id=?1 AND checkout_path IS NOT NULL ORDER BY (role='lead') DESC,created_at",
+            )?;
+            let mut folders = Vec::new();
+            for id in projects {
+                let base = load_folders(connection, crate::parse_id(&id)?)?;
+                let checkouts = checkouts
+                    .query_map([&id], |row| row.get::<_, Vec<u8>>(0))?
+                    .collect::<Result<Vec<_>, _>>()?;
+                folders.extend(checkouts.into_iter().map(|bytes| {
+                    base.clone().with_root_at(PathBuf::from(
+                        <std::ffi::OsString as std::os::unix::ffi::OsStringExt>::from_vec(bytes),
+                    ))
+                }));
+                folders.push(base);
+            }
+            Ok(folders)
+        })
+    }
+
     /// Adds an existing folder to a project under its last path component.
     ///
     /// # Errors
