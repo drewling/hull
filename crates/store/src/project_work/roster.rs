@@ -80,6 +80,13 @@ fn insert_seat(
         )));
     }
     validate_seat_identity(&icon, &role_prompt)?;
+    if first_brief.as_ref().is_some_and(|brief| {
+        brief.trim().is_empty() || brief.len() > hull_core::MAX_SEAT_ROLE_PROMPT_BYTES
+    }) {
+        return Err(StoreError::Team(crate::TeamErrorKind::InvalidSeatInput(
+            crate::SeatInputKind::FirstBrief,
+        )));
+    }
     validate_project_exists(transaction, project)?;
     if let Some(pod) = pod {
         let valid: bool = transaction.query_row(

@@ -361,6 +361,22 @@ fn seat_creation_requires_a_live_project_member_run() {
             crate::SeatInputKind::Identity
         )))
     ));
+    let mut invalid = input.clone();
+    invalid.first_brief = Some("  ".into());
+    assert!(matches!(
+        store.create_seat_for_run(invalid, None, work),
+        Err(StoreError::Team(crate::TeamErrorKind::InvalidSeatInput(
+            crate::SeatInputKind::FirstBrief
+        )))
+    ));
+    let mut invalid = input.clone();
+    invalid.first_brief = Some("x".repeat(hull_core::MAX_SEAT_ROLE_PROMPT_BYTES + 1));
+    assert!(matches!(
+        store.create_seat_for_run(invalid, None, work),
+        Err(StoreError::Team(crate::TeamErrorKind::InvalidSeatInput(
+            crate::SeatInputKind::FirstBrief
+        )))
+    ));
     assert!(matches!(
         store.create_seat_for_run(input.clone(), Some(PodId::new()), work),
         Err(StoreError::Team(crate::TeamErrorKind::Pod(

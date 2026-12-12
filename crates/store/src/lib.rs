@@ -471,6 +471,7 @@ pub enum SeatInputKind {
     Name,
     Role,
     Identity,
+    FirstBrief,
     ModelRoute,
     TurnLimit,
 }
@@ -483,6 +484,7 @@ impl SeatInputKind {
                 "seat role must be a non-empty descriptive value of at most 128 characters"
             }
             Self::Identity => "seat icon or role instructions are invalid",
+            Self::FirstBrief => "seat first-task brief must be non-empty and at most 1 MiB",
             Self::ModelRoute => "seat model route identifier is invalid",
             Self::TurnLimit => "seat turn limit must be greater than zero",
         }
