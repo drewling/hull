@@ -440,3 +440,93 @@ async fn project_tree_keyboard_navigation_returns_focus_to_opener(cx: &mut gpui:
         .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
         .unwrap();
 }
+
+#[gpui::test]
+async fn a_large_folder_renders_only_visible_rows_and_reopening_shows_new_files(
+    cx: &mut gpui::TestAppContext,
+) {
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_reduce_motion(true);
+    });
+    let root = TempDir::new().unwrap();
+    let folder = root.path().join("00-folder");
+    std::fs::create_dir(&folder).unwrap();
+    for index in 0..3000 {
+        std::fs::write(folder.join(format!("f{index:04}.md")), "").unwrap();
+    }
+    let folder = folder.canonicalize().unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let (runtime, data, target, seat, _) = catalog::scripted_model_fixture(
+        root.path(),
+        &executor,
+        Arc::new(ScriptedProvider::new(vec![])),
+    );
+    let (view, window) = catalog::mount_catalog_view(cx, data, target, seat);
+    window.update(|window, cx| {
+        preview(&view, cx).update(cx, |view, cx| view.open_project_files(window, cx));
+    });
+    let folder_label = folder.to_string_lossy().to_string();
+    let wait_for = async |window: &mut gpui::VisualTestContext, name: &str| {
+        let label = folder.join(name).to_string_lossy().to_string();
+        crate::notification_test_support::wait_for_rendered_view(
+            window,
+            std::time::Duration::from_secs(5),
+            |snapshots| {
+                snapshots
+                    .iter()
+                    .any(|item| item.label() == Some(label.as_str()))
+            },
+        )
+        .await
+    };
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        |snapshots| {
+            snapshots
+                .iter()
+                .any(|item| item.label() == Some(folder_label.as_str()))
+        },
+    )
+    .await;
+    let toggle = |window: &mut gpui::VisualTestContext| {
+        window.update(|window, cx| {
+            preview(&view, cx).update(cx, |view, cx| {
+                view.toggle_directory(folder.clone(), window, cx)
+            })
+        })
+    };
+    toggle(window);
+    let snapshots = wait_for(window, "f0000.md").await;
+    let rendered = snapshots
+        .iter()
+        .filter(|item| {
+            item.label()
+                .is_some_and(|label| std::path::Path::new(label).starts_with(&folder))
+        })
+        .count();
+    eprintln!(
+        "DEBUG {:?}",
+        snapshots
+            .iter()
+            .filter(|i| i.label().is_some_and(|l| l.ends_with("f0000.md")
+                || l.ends_with("f2999.md")
+                || l.ends_with("f0040.md")
+                || l.contains("Resize project")))
+            .map(|i| (i.label().map(str::to_owned), i.bounds(), i.visible()))
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        (1..200).contains(&rendered),
+        "{rendered} of 3000 rows were built"
+    );
+    toggle(window);
+    std::fs::write(folder.join("0000-new.md"), "").unwrap();
+    toggle(window);
+    wait_for(window, "0000-new.md").await;
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}

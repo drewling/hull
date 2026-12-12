@@ -111,7 +111,6 @@ pub(crate) struct FilePreview {
     loaded: Option<(PathBuf, u64)>,
     reload_task: Option<Task<()>>,
     file_tree: Option<tree::FileTree>,
-    file_tree_task: Option<Task<()>>,
     project_folders_task: Option<Task<()>>,
     file_request_task: Option<Task<()>>,
     file_viewer_focus: Option<FocusHandle>,
@@ -165,7 +164,6 @@ impl FilePreview {
             loaded: None,
             reload_task: None,
             file_tree: None,
-            file_tree_task: None,
             project_folders_task: None,
             file_request_task: None,
             file_viewer_focus: None,
@@ -204,7 +202,6 @@ impl FilePreview {
         self.closing = None;
         self.file_viewer_task = None;
         self.file_request_task = None;
-        self.file_tree_task = None;
         next.file_viewer_width = self.file_viewer_width;
         next.file_tree_width = self.file_tree_width;
         next.closing = closing.filter(|_| next.file_viewer.is_none());
@@ -227,7 +224,6 @@ impl FilePreview {
         self.project_name = project_name;
         self.file_request_task = None;
         self.file_viewer_task = None;
-        self.file_tree_task = None;
         self.project_folders_task = None;
         self.file_tree = None;
         self.file_viewer = None;
@@ -409,7 +405,6 @@ impl FilePreview {
         drop(self.file_viewer_task.take());
         drop(self.reload_task.take());
         drop(self.file_request_task.take());
-        drop(self.file_tree_task.take());
         self.loaded = None;
         if self.file_browser_visible() {
             cx.emit(FilePreviewEvent::BrowserVisibilityChanged);
@@ -797,6 +792,7 @@ impl FilePreview {
                                 .overflow_hidden()
                                 .child(
                                     div()
+                                        .h_full()
                                         .ml(px(-width * (1. - tree_progress)))
                                         .child(self.render_file_tree(window, cx)),
                                 ),
