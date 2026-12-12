@@ -390,7 +390,7 @@ impl Store {
                 validate_project_exists(&transaction, project)?;
             }
             let mut statement = transaction.prepare(
-                "SELECT id,name,role,created_at,pod_id FROM seats
+                "SELECT id,name,role,created_at,pod_id,model_route_current_json FROM seats
                  WHERE project_id=?1
                  AND (?2 IS NULL OR created_at>?2 OR (created_at=?2 AND id>?3))
                  ORDER BY created_at,id LIMIT ?4",
@@ -412,6 +412,7 @@ impl Store {
                         row.get::<_, String>(2)?,
                         row.get::<_, String>(3)?,
                         row.get::<_, Option<String>>(4)?,
+                        row.get::<_, Option<String>>(5)?,
                     ))
                 },
             )?;
@@ -419,7 +420,7 @@ impl Store {
             let mut last_key = None;
             let mut has_more = false;
             for row in rows {
-                let (id, name, role, created_at, pod) = row?;
+                let (id, name, role, created_at, pod, route) = row?;
                 if seats.len() == limit {
                     has_more = true;
                     break;
@@ -427,14 +428,17 @@ impl Store {
                 let seat = parse_id(&id)?;
                 let created_at_timestamp = parse_timestamp(&created_at)?;
                 last_key = Some((created_at, seat));
-                seats.push(SeatRecord {
-                    id: seat,
-                    project,
-                    name,
-                    role,
-                    created_at: created_at_timestamp,
-                    pod: pod.as_deref().map(parse_id).transpose()?,
-                });
+                seats.push((
+                    SeatRecord {
+                        id: seat,
+                        project,
+                        name,
+                        role,
+                        created_at: created_at_timestamp,
+                        pod: pod.as_deref().map(parse_id).transpose()?,
+                    },
+                    route.map(|route| serde_json::from_str(&route)).transpose()?,
+                ));
             }
             drop(statement);
             let next_cursor =
@@ -446,7 +450,10 @@ impl Store {
                         seat,
                     });
             transaction.commit()?;
-            Ok(ProjectSeatPage { seats, next_cursor })
+            Ok(ProjectSeatPage {
+                seats,
+                next_cursor,
+            })
         })
     }
 }

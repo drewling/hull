@@ -18,7 +18,8 @@ pub(crate) async fn list_project_seats(
     #[serde(deny_unknown_fields)]
     struct Arguments {
         cursor: Option<ProjectSeatCursor>,
-        include_models: Option<bool>,
+        #[serde(default)]
+        include_models: bool,
     }
 
     if cancellation.is_cancelled() {
@@ -30,7 +31,7 @@ pub(crate) async fn list_project_seats(
             message: "pass the previous project.list_seats next_cursor unchanged, and include_models only as true or false".into(),
         };
     };
-    let include_models = arguments.include_models.unwrap_or(false);
+    let include_models = arguments.include_models;
     seat_page_outcome(
         runtime,
         project,
@@ -53,7 +54,8 @@ pub(crate) async fn list_seats_of_project(
     struct Arguments {
         project_id: ProjectId,
         cursor: Option<ProjectSeatCursor>,
-        include_models: Option<bool>,
+        #[serde(default)]
+        include_models: bool,
     }
 
     if cancellation.is_cancelled() {
@@ -69,7 +71,7 @@ pub(crate) async fn list_seats_of_project(
     seat_page_outcome(
         runtime,
         arguments.project_id,
-        (arguments.cursor, arguments.include_models.unwrap_or(false)),
+        (arguments.cursor, arguments.include_models),
         cancellation,
         Some(caller),
     )
@@ -131,30 +133,13 @@ async fn seat_page_outcome(
     // Each seat's model and effort come from its saved route, resolved against the current route
     // settings; a seat whose route was removed or disabled reports `model: null`.
     let registry = runtime.route_registry_snapshot().ok();
-    let ids: Vec<SeatId> = page.seats.iter().map(|seat| seat.id).collect();
-    let routes = runtime
-        .store_call(move |store| {
-            ids.into_iter()
-                .map(|seat| {
-                    store
-                        .seat_model_selection(project, seat)
-                        .map(|saved| saved.current)
-                })
-                .collect::<Result<Vec<_>, _>>()
-        })
-        .await
-        .unwrap_or_default();
     let seats = page
         .seats
         .into_iter()
-        .enumerate()
-        .map(|(index, seat)| {
-            let (model, effort) = registry
-                .as_ref()
-                .zip(routes.get(index))
-                .map_or((None, None), |(registry, saved)| {
-                    seat_model_and_effort(registry, saved.as_ref())
-                });
+        .map(|(seat, saved)| {
+            let (model, effort) = registry.as_ref().map_or((None, None), |registry| {
+                seat_model_and_effort(registry, saved.as_ref())
+            });
             serde_json::json!({"id": seat.id, "name": seat.name, "role": seat.role, "pod_id": seat.pod, "model": model, "effort": effort})
         })
         .collect::<Vec<_>>();
