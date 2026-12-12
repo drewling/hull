@@ -39,6 +39,7 @@ fs4 = { version = "=1.1.0", default-features = false, features = ["sync"] }
 futures-util = "=0.3.34"
 globset = "=0.4.20"
 grep-regex = "=0.1.14"
+grep-matcher = "=0.1.9"
 grep-searcher = "=0.1.17"
 ignore = "=0.4.33"
 getrandom = { version = "=0.4.3", features = ["std"] }

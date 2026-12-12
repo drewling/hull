@@ -228,7 +228,7 @@ fn glob_patterns_reject_parent_components_and_absolute_paths() {
 #[test]
 fn grep_shows_the_match_in_a_line_longer_than_the_display_limit() {
     let temp = tempfile::tempdir().unwrap();
-    let line = format!("{}needle{}", "a".repeat(700), "b".repeat(700));
+    let line = format!("{}needle{}", "界".repeat(700), "b".repeat(700));
     fs::write(
         temp.path().join("min.js"),
         format!("{line}\nshort needle\n"),
@@ -250,4 +250,12 @@ fn grep_context_overlap_is_shown_once_in_order() {
         out,
         "f.txt-1-a\nf.txt:2:needle\nf.txt-3-b\nf.txt:4:needle\nf.txt-5-c"
     );
+}
+
+#[test]
+fn tiny_content_limit_still_counts_every_omitted_line() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::write(temp.path().join("many"), "x\n".repeat(500_000)).unwrap();
+    let out = grep_sync(temp.path(), None, "x", None, false, 1, "content", 1).unwrap();
+    assert_eq!(out, "many:1:x\n[499999 results omitted]");
 }
