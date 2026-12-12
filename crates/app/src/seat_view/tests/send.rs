@@ -1471,7 +1471,7 @@ async fn hull_chat_text_file_stays_draft_until_send_and_reaches_the_run(
         |snapshots| {
             snapshots
                 .iter()
-                .any(|snapshot| snapshot.label() == Some("File exceeds 5 MiB."))
+                .any(|snapshot| snapshot.label() == Some("large.weird: File exceeds 5 MiB."))
         },
     )
     .await;
@@ -1488,9 +1488,9 @@ async fn hull_chat_text_file_stays_draft_until_send_and_reaches_the_run(
         window,
         std::time::Duration::from_secs(3),
         |snapshots| {
-            snapshots
-                .iter()
-                .any(|snapshot| snapshot.label() == Some("Couldn’t read file. Try again."))
+            snapshots.iter().any(|snapshot| {
+                snapshot.label() == Some("directory.txt: Couldn’t read file. Try again.")
+            })
         },
     )
     .await;
@@ -1832,7 +1832,7 @@ async fn image_open_failure_and_provider_rejection_preserve_the_composer_draft(
         |snapshots| {
             snapshots
                 .iter()
-                .any(|item| item.label() == Some("Couldn’t read file. Try again."))
+                .any(|item| item.label() == Some("removed.png: Couldn’t read file. Try again."))
         },
     )
     .await;
@@ -1854,9 +1854,8 @@ async fn image_open_failure_and_provider_rejection_preserve_the_composer_draft(
         assert_eq!(
             snapshots
                 .iter()
-                .filter(
-                    |item| item.visible() && item.label() == Some("Couldn’t read file. Try again.")
-                )
+                .filter(|item| item.visible()
+                    && item.label() == Some("removed.png: Couldn’t read file. Try again."))
                 .count(),
             1
         );
@@ -1880,7 +1879,8 @@ async fn image_open_failure_and_provider_rejection_preserve_the_composer_draft(
         std::time::Duration::from_secs(3),
         |snapshots| {
             !snapshots.iter().any(|item| {
-                item.visible() && item.label() == Some("Couldn’t read file. Try again.")
+                item.visible()
+                    && item.label() == Some("removed.png: Couldn’t read file. Try again.")
             })
         },
     )
