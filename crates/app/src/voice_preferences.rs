@@ -1,8 +1,25 @@
 use std::{
+    collections::HashMap,
     fs,
     io::Write,
     path::{Path, PathBuf},
+    sync::{Mutex, MutexGuard, PoisonError},
 };
+
+type DraftKey = (PathBuf, String);
+
+/// Serializes every read-modify-write of a preferences file, so a setting and a draft saved at the
+/// same moment cannot overwrite each other. Take it before `PENDING_DRAFTS`.
+static FILE_WRITE: Mutex<()> = Mutex::new(());
+/// The newest draft per seat that is not on disk yet. A newer entry replaces an older one, and a
+/// writer takes entries only while holding `FILE_WRITE`, so an older copy never lands after a newer.
+static PENDING_DRAFTS: Mutex<Option<HashMap<DraftKey, SeatComposerDraft>>> = Mutex::new(None);
+
+fn pending_drafts() -> MutexGuard<'static, Option<HashMap<DraftKey, SeatComposerDraft>>> {
+    PENDING_DRAFTS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct VoicePreferences {
@@ -162,7 +179,7 @@ fn save_hold_to_talk(path: &Path, enabled: bool) -> Result<(), String> {
     })
 }
 
-#[derive(Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct SeatComposerDraft {
     pub text: String,
     pub schedule: bool,
@@ -197,6 +214,13 @@ pub(crate) fn load_seat_composer_draft(
     let Some(data_dir) = data_dir else {
         return Ok(None);
     };
+    let key = seat_draft_key(data_dir, project, seat);
+    if let Some(draft) = pending_drafts()
+        .as_ref()
+        .and_then(|pending| pending.get(&(path.to_owned(), key.clone())))
+    {
+        return Ok((!draft.text.is_empty()).then(|| draft.clone()));
+    }
     let preferences = read_preferences(path)?;
     let preferences = preferences
         .as_object()
@@ -207,7 +231,6 @@ pub(crate) fn load_seat_composer_draft(
     let drafts = drafts
         .as_object()
         .ok_or_else(|| "Seat composer drafts must contain a JSON object".to_owned())?;
-    let key = seat_draft_key(data_dir, project, seat);
     let schedule = preferences
         .get("seat_schedule_drafts")
         .map(|value| {
@@ -248,6 +271,7 @@ pub(crate) fn load_seat_composer_draft(
         .transpose()
 }
 
+/// Writes the draft now and drops any queued older copy of it, for sends, retries and restores.
 pub(crate) fn save_seat_composer_draft(
     path: &Path,
     data_dir: Option<&Path>,
@@ -258,63 +282,141 @@ pub(crate) fn save_seat_composer_draft(
     let Some(data_dir) = data_dir else {
         return Ok(());
     };
-    update_preferences(path, |preferences| {
+    let key = seat_draft_key(data_dir, project, seat);
+    let _file = FILE_WRITE.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(pending) = pending_drafts().as_mut() {
+        pending.remove(&(path.to_owned(), key.clone()));
+    }
+    update_preferences_locked(path, |preferences| apply_draft(preferences, key, draft))
+}
+
+/// Remembers the newest draft of a seat for `write_queued_seat_drafts`, so typing does not touch
+/// the disk.
+pub(crate) fn queue_seat_composer_draft(
+    path: &Path,
+    data_dir: Option<&Path>,
+    project: Option<hull_core::ProjectId>,
+    seat: hull_core::SeatId,
+    draft: SeatComposerDraft,
+) {
+    if let Some(data_dir) = data_dir {
         let key = seat_draft_key(data_dir, project, seat);
-        if draft.text.is_empty() {
-            if let Some(drafts) = preferences.get_mut("seat_composer_drafts") {
-                let drafts = drafts
-                    .as_object_mut()
-                    .ok_or_else(|| "Seat composer drafts must contain a JSON object".to_owned())?;
-                drafts.remove(&key);
-                if drafts.is_empty() {
-                    preferences.remove("seat_composer_drafts");
-                }
-            }
-        } else {
-            let drafts = preferences
-                .entry("seat_composer_drafts".to_owned())
-                .or_insert_with(|| serde_json::json!({}));
+        pending_drafts()
+            .get_or_insert_with(HashMap::new)
+            .insert((path.to_owned(), key), draft);
+    }
+}
+
+pub(crate) fn has_queued_seat_drafts(path: &Path) -> bool {
+    pending_drafts()
+        .as_ref()
+        .is_some_and(|pending| pending.keys().any(|(queued, _)| queued == path))
+}
+
+/// Writes every queued draft of `path` in one update. On failure they stay queued, except where a
+/// newer draft arrived meanwhile, so the next save retries them.
+pub(crate) fn write_queued_seat_drafts(path: &Path) -> Result<(), String> {
+    let _file = FILE_WRITE.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut queued = Vec::new();
+    if let Some(pending) = pending_drafts().as_mut() {
+        let keys: Vec<_> = pending
+            .keys()
+            .filter(|(queued, _)| queued == path)
+            .cloned()
+            .collect();
+        queued.extend(keys.iter().filter_map(|key| pending.remove_entry(key)));
+    }
+    if queued.is_empty() {
+        return Ok(());
+    }
+    let result = update_preferences_locked(path, |preferences| {
+        for ((_, key), draft) in &queued {
+            apply_draft(preferences, key.clone(), draft)?;
+        }
+        Ok(())
+    });
+    if result.is_err() {
+        let mut pending = pending_drafts();
+        let pending = pending.get_or_insert_with(HashMap::new);
+        for (key, draft) in queued {
+            pending.entry(key).or_insert(draft);
+        }
+    }
+    result
+}
+
+/// Writes the queued drafts of every preferences file, for quitting.
+pub(crate) fn write_all_queued_seat_drafts() {
+    let paths: std::collections::HashSet<PathBuf> = pending_drafts()
+        .as_ref()
+        .map(|pending| pending.keys().map(|(path, _)| path.clone()).collect())
+        .unwrap_or_default();
+    for path in paths {
+        if let Err(error) = write_queued_seat_drafts(&path) {
+            tracing::warn!(%error, "failed to save seat composer drafts on quit");
+        }
+    }
+}
+
+fn apply_draft(
+    preferences: &mut serde_json::Map<String, serde_json::Value>,
+    key: String,
+    draft: &SeatComposerDraft,
+) -> Result<(), String> {
+    if draft.text.is_empty() {
+        if let Some(drafts) = preferences.get_mut("seat_composer_drafts") {
             let drafts = drafts
                 .as_object_mut()
                 .ok_or_else(|| "Seat composer drafts must contain a JSON object".to_owned())?;
-            drafts.insert(key.clone(), serde_json::Value::String(draft.text.clone()));
-        }
-        if let Some((start, end)) = draft.token.filter(|_| !draft.text.is_empty()) {
-            let tokens = preferences
-                .entry("seat_command_tokens".to_owned())
-                .or_insert_with(|| serde_json::json!({}));
-            tokens
-                .as_object_mut()
-                .ok_or_else(|| "Seat command tokens must contain a JSON object".to_owned())?
-                .insert(key.clone(), serde_json::json!([start, end]));
-        } else if let Some(tokens) = preferences.get_mut("seat_command_tokens") {
-            let tokens = tokens
-                .as_object_mut()
-                .ok_or_else(|| "Seat command tokens must contain a JSON object".to_owned())?;
-            tokens.remove(&key);
-            if tokens.is_empty() {
-                preferences.remove("seat_command_tokens");
+            drafts.remove(&key);
+            if drafts.is_empty() {
+                preferences.remove("seat_composer_drafts");
             }
         }
-        if draft.schedule && !draft.text.is_empty() {
-            let schedules = preferences
-                .entry("seat_schedule_drafts".to_owned())
-                .or_insert_with(|| serde_json::json!({}));
-            schedules
-                .as_object_mut()
-                .ok_or_else(|| "Seat schedule drafts must contain a JSON object".to_owned())?
-                .insert(key, serde_json::Value::Bool(true));
-        } else if let Some(schedules) = preferences.get_mut("seat_schedule_drafts") {
-            let schedules = schedules
-                .as_object_mut()
-                .ok_or_else(|| "Seat schedule drafts must contain a JSON object".to_owned())?;
-            schedules.remove(&key);
-            if schedules.is_empty() {
-                preferences.remove("seat_schedule_drafts");
-            }
+    } else {
+        let drafts = preferences
+            .entry("seat_composer_drafts".to_owned())
+            .or_insert_with(|| serde_json::json!({}));
+        let drafts = drafts
+            .as_object_mut()
+            .ok_or_else(|| "Seat composer drafts must contain a JSON object".to_owned())?;
+        drafts.insert(key.clone(), serde_json::Value::String(draft.text.clone()));
+    }
+    if let Some((start, end)) = draft.token.filter(|_| !draft.text.is_empty()) {
+        let tokens = preferences
+            .entry("seat_command_tokens".to_owned())
+            .or_insert_with(|| serde_json::json!({}));
+        tokens
+            .as_object_mut()
+            .ok_or_else(|| "Seat command tokens must contain a JSON object".to_owned())?
+            .insert(key.clone(), serde_json::json!([start, end]));
+    } else if let Some(tokens) = preferences.get_mut("seat_command_tokens") {
+        let tokens = tokens
+            .as_object_mut()
+            .ok_or_else(|| "Seat command tokens must contain a JSON object".to_owned())?;
+        tokens.remove(&key);
+        if tokens.is_empty() {
+            preferences.remove("seat_command_tokens");
         }
-        Ok(())
-    })
+    }
+    if draft.schedule && !draft.text.is_empty() {
+        let schedules = preferences
+            .entry("seat_schedule_drafts".to_owned())
+            .or_insert_with(|| serde_json::json!({}));
+        schedules
+            .as_object_mut()
+            .ok_or_else(|| "Seat schedule drafts must contain a JSON object".to_owned())?
+            .insert(key, serde_json::Value::Bool(true));
+    } else if let Some(schedules) = preferences.get_mut("seat_schedule_drafts") {
+        let schedules = schedules
+            .as_object_mut()
+            .ok_or_else(|| "Seat schedule drafts must contain a JSON object".to_owned())?;
+        schedules.remove(&key);
+        if schedules.is_empty() {
+            preferences.remove("seat_schedule_drafts");
+        }
+    }
+    Ok(())
 }
 
 fn seat_draft_key(
@@ -332,6 +434,14 @@ fn update_preferences(
     path: &Path,
     update: impl FnOnce(&mut serde_json::Map<String, serde_json::Value>) -> Result<(), String>,
 ) -> Result<(), String> {
+    let _file = FILE_WRITE.lock().unwrap_or_else(PoisonError::into_inner);
+    update_preferences_locked(path, update)
+}
+
+fn update_preferences_locked(
+    path: &Path,
+    update: impl FnOnce(&mut serde_json::Map<String, serde_json::Value>) -> Result<(), String>,
+) -> Result<(), String> {
     let parent = path
         .parent()
         .ok_or_else(|| "Preferences path has no parent directory".to_owned())?;
@@ -341,7 +451,7 @@ fn update_preferences(
         return Err("Preferences file must contain a JSON object".to_owned());
     };
     update(preferences)?;
-    let bytes = serde_json::to_vec_pretty(&content).map_err(|error| error.to_string())?;
+    let bytes = serde_json::to_vec(&content).map_err(|error| error.to_string())?;
     // Unique atomic replacement prevents torn JSON, but concurrent instances can still lose updates.
     let mut temporary =
         tempfile::NamedTempFile::new_in(parent).map_err(|error| error.to_string())?;
@@ -441,5 +551,36 @@ mod tests {
         assert_eq!(saved["hold_to_talk"], false);
         assert_eq!(fs::read(old_temporary).unwrap(), b"do not replace");
         assert!(!VoicePreferences::load(Some(root.path())).hold_to_talk);
+    }
+
+    #[test]
+    fn a_queued_draft_never_overwrites_a_newer_save_and_settings_keep_it() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("preferences.json");
+        let seat = hull_core::SeatId::new();
+        let draft = |text: &str| SeatComposerDraft {
+            text: text.to_owned(),
+            ..SeatComposerDraft::default()
+        };
+        let data = Some(root.path());
+        queue_seat_composer_draft(&path, data, None, seat, draft("typed"));
+        assert_eq!(
+            load_seat_composer_draft(&path, data, None, seat).unwrap(),
+            Some(draft("typed")),
+            "an unwritten draft still loads"
+        );
+        let mut preferences = VoicePreferences::load(data);
+        preferences.set_keep_awake(true).unwrap();
+        write_queued_seat_drafts(&path).unwrap();
+        assert!(!has_queued_seat_drafts(&path));
+        assert!(VoicePreferences::load(data).keep_awake);
+        // A send clears the draft; the older typed text still queued must not come back.
+        queue_seat_composer_draft(&path, data, None, seat, draft("typed more"));
+        save_seat_composer_draft(&path, data, None, seat, &draft("")).unwrap();
+        write_queued_seat_drafts(&path).unwrap();
+        assert_eq!(
+            load_seat_composer_draft(&path, data, None, seat).unwrap(),
+            None
+        );
     }
 }

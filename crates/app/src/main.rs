@@ -550,6 +550,7 @@ fn begin_graceful_quit(cx: &mut App) {
         if let Some(host) = host {
             host.shutdown_and_drain().await;
         }
+        voice_preferences::write_all_queued_seat_drafts();
         cx.update(|cx| cx.quit());
     })
     .detach();

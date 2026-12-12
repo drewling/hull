@@ -192,6 +192,7 @@ pub(crate) struct SeatView {
     todo_popup_focus: Option<gpui::WeakFocusHandle>,
     editor: Entity<TextareaState>,
     draft_preferences_path: PathBuf,
+    draft_write_running: bool,
     restoring_draft: Option<String>,
     send_blocked_placeholder: bool,
     _editor_subscription: Subscription,
@@ -586,7 +587,7 @@ impl SeatView {
                 if let Some(dictation) = view.dictation(cx) {
                     dictation.update(cx, |dictation, cx| dictation.editor_changed(cx));
                 }
-                view.persist_draft(raw_text.as_str(), cx);
+                view.queue_draft(raw_text.as_str(), cx);
                 cx.notify();
             }
             InputEvent::PressEnter {
@@ -673,6 +674,7 @@ impl SeatView {
             todo_popup_focus: None,
             editor,
             draft_preferences_path,
+            draft_write_running: false,
             restoring_draft: None,
             send_blocked_placeholder: false,
             _editor_subscription: editor_subscription,
@@ -1103,15 +1105,24 @@ impl SeatView {
         self.unread
     }
 
-    fn persist_draft(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
-        let draft = crate::voice_preferences::SeatComposerDraft {
+    fn current_draft(
+        &self,
+        text: &str,
+        cx: &Context<Self>,
+    ) -> crate::voice_preferences::SeatComposerDraft {
+        crate::voice_preferences::SeatComposerDraft {
             text: text.to_owned(),
             schedule: self.schedule_selected,
             token: self.editor.read(cx).tokens().first().map(|token| {
                 let range = token.range();
                 (range.start, range.end)
             }),
-        };
+        }
+    }
+
+    /// Saves the draft before returning, for a send, retry or restore that needs to know it landed.
+    fn persist_draft(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
+        let draft = self.current_draft(text, cx);
         if let Err(error) = crate::voice_preferences::save_seat_composer_draft(
             &self.draft_preferences_path,
             self.data.data_dir(),
@@ -1119,12 +1130,59 @@ impl SeatView {
             self.target.seat,
             &draft,
         ) {
-            tracing::warn!(%error, project = ?self.target.project, seat = %self.target.seat, "failed to save seat composer draft");
-            self.composer_error = Some(DRAFT_SAVE_ERROR.into());
-            cx.notify();
+            self.draft_save_failed(&error, cx);
             return false;
         }
         true
+    }
+
+    /// Keeps typing off the disk: the newest draft is written in the background, one write at a
+    /// time, however many keys arrive meanwhile.
+    fn queue_draft(&mut self, text: &str, cx: &mut Context<Self>) {
+        let draft = self.current_draft(text, cx);
+        crate::voice_preferences::queue_seat_composer_draft(
+            &self.draft_preferences_path,
+            self.data.data_dir(),
+            self.target.project,
+            self.target.seat,
+            draft,
+        );
+        self.write_queued_drafts(cx);
+    }
+
+    fn write_queued_drafts(&mut self, cx: &mut Context<Self>) {
+        if self.draft_write_running
+            || !crate::voice_preferences::has_queued_seat_drafts(&self.draft_preferences_path)
+        {
+            return;
+        }
+        self.draft_write_running = true;
+        let path = self.draft_preferences_path.clone();
+        cx.spawn(async move |this, cx| {
+            let write_path = path.clone();
+            let result = cx
+                .background_spawn(async move {
+                    crate::voice_preferences::write_queued_seat_drafts(&write_path)
+                })
+                .await;
+            // The view may be gone; the draft is already on disk or reported at quit.
+            this.update(cx, |view, cx| {
+                view.draft_write_running = false;
+                match result {
+                    // Keys typed during the write are written next; a failure waits for the next key.
+                    Ok(()) => view.write_queued_drafts(cx),
+                    Err(error) => view.draft_save_failed(&error, cx),
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn draft_save_failed(&mut self, error: &str, cx: &mut Context<Self>) {
+        tracing::warn!(%error, project = ?self.target.project, seat = %self.target.seat, "failed to save seat composer draft");
+        self.composer_error = Some(DRAFT_SAVE_ERROR.into());
+        cx.notify();
     }
 
     fn schedule_block_reason(&self) -> Option<&'static str> {
