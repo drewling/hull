@@ -122,9 +122,8 @@ impl VoicePreferences {
             preferences.insert("keep_awake".to_owned(), enabled.into());
             Ok(())
         });
-        match &saved {
-            Ok(()) => self.keep_awake = enabled,
-            Err(_) => {}
+        if saved.is_ok() {
+            self.keep_awake = enabled;
         }
         self.keep_awake_error = saved.as_ref().err().cloned();
         saved
