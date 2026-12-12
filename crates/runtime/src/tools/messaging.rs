@@ -6,8 +6,8 @@ use crate::{
 };
 use hull_core::CreateWorkInput;
 use hull_core::{
-    Message, MessageId, ProjectId, Role, RunId, RunState, Scope, SeatId, TaskId, Timestamp,
-    ToolCall, ToolOutcome, ToolSchema,
+    Message, MessageId, MissionId, ProjectId, Role, RunId, RunState, Scope, SeatId, SliceId,
+    TaskId, Timestamp, ToolCall, ToolOutcome, ToolSchema,
 };
 use hull_store::{PendingMessage, StoreError};
 use serde::Deserialize;
@@ -16,6 +16,8 @@ use serde::Deserialize;
 pub(crate) enum SendMessageFailure {
     Failed,
     SelfTarget,
+    /// The mission or slice is not one of the recipient's project, or the slice is not in the mission.
+    Scope,
 }
 
 impl From<RuntimeError> for SendMessageFailure {
@@ -30,6 +32,8 @@ struct SendMessageArguments {
     to: Option<String>,
     project_id: Option<ProjectId>,
     seat_id: Option<SeatId>,
+    mission_id: Option<MissionId>,
+    slice_id: Option<SliceId>,
     text: String,
     #[serde(rename = "final", default)]
     is_final: bool,
@@ -46,6 +50,9 @@ pub(crate) struct SendSeatMessageInput<'a> {
     /// A task and the seat whose open request it names, so the answer this message brings back
     /// continues that request (see `Runtime::queue_seat_message`).
     pub origin: Option<(TaskId, SeatId)>,
+    /// An existing mission, or slice of it, the recipient's task belongs to.
+    pub mission: Option<MissionId>,
+    pub slice: Option<SliceId>,
     pub settles: Settle,
 }
 
@@ -70,6 +77,8 @@ pub(crate) fn tool_schema() -> ToolSchema {
                 "to": {"type": "string", "description": "A teammate, Hull, or `<project name> lead`."},
                 "project_id": {"type": "string", "description": "Target project ID. Alone, addresses its designated lead; optionally add to or seat_id for a specific seat."},
                 "seat_id": {"type": "string", "description": "Target seat ID within project_id."},
+                "mission_id": {"type": "string", "description": "An existing mission of the recipient's project this assignment belongs to. Omit for ordinary work."},
+                "slice_id": {"type": "string", "description": "An existing slice of that mission; its mission is implied. Omit for ordinary work."},
                 "text": {"type": "string", "description": "The message."},
                 "final": {"type": "boolean", "description": "True only when this message is your complete final answer to the sender's request, so no automatic answer follows. Leave unset for updates and questions."}
             },
@@ -172,6 +181,8 @@ pub(crate) async fn send_message(
             content: (arguments.text, None),
             run: Some(context.run.run),
             origin: context.run.task().map(|task| (task, context.run.owner)),
+            mission: arguments.mission_id,
+            slice: arguments.slice_id,
             settles: if arguments.is_final {
                 Settle::Final
             } else {
@@ -222,6 +233,10 @@ pub(crate) async fn send_message(
         Err(SendMessageFailure::SelfTarget) => {
             tool_error("self_message", "A seat cannot send a message to itself.")
         }
+        Err(SendMessageFailure::Scope) => tool_error(
+            "invalid_scope",
+            "`mission_id` and `slice_id` must name an existing mission or slice of the recipient's project, and the slice must belong to the mission.",
+        ),
     }
 }
 
@@ -391,6 +406,8 @@ impl Runtime {
             content: (text, display_text),
             run,
             origin,
+            mission,
+            slice,
             settles,
         } = input;
         // People already see the sender's label, so they read the message without its frame.
@@ -428,6 +445,15 @@ impl Runtime {
         if expected_name.is_some() && run.is_none() {
             return Err(SendMessageFailure::Failed);
         }
+        let scope = if mission.is_some() || slice.is_some() {
+            let project = project.ok_or(SendMessageFailure::Scope)?;
+            let resolved = self
+                .store_call(move |store| store.delegation_scope(project, mission, slice))
+                .await?;
+            Some(resolved.ok_or(SendMessageFailure::Scope)?)
+        } else {
+            None
+        };
         let sender_run = run.map(|run| (run, expected_name));
         let work = self
             .queue_seat_message(
@@ -436,6 +462,7 @@ impl Runtime {
                 (text, display_text),
                 sender_run,
                 origin,
+                scope,
                 settles,
             )
             .await?;
@@ -456,6 +483,7 @@ impl Runtime {
         (text, display_text): (String, Option<String>),
         sender_run: Option<(RunId, Option<String>)>,
         origin: Option<(TaskId, SeatId)>,
+        scope: Option<(MissionId, Option<SliceId>)>,
         settles: Settle,
     ) -> Result<Option<(ProjectId, TaskId)>, SendMessageFailure> {
         let text = text + &self.worktree_note(from_seat).await?;
@@ -482,7 +510,7 @@ impl Runtime {
             if let Some(display) = &message.display_text {
                 framed = framed.with_display_text(display.clone());
             }
-            message_work(&message, framed)?
+            message_work(&message, framed, scope)?
         } else {
             None
         };
@@ -800,6 +828,8 @@ impl Runtime {
                 content: (reply_text(task, &request, &answer), Some(answer)),
                 run: None,
                 origin: Some((task, to)),
+                mission: None,
+                slice: None,
                 settles: Settle::Request(task),
             })
             .await;
@@ -850,13 +880,19 @@ impl Runtime {
 fn message_work(
     message: &PendingMessage,
     framed: Message,
+    scope: Option<(MissionId, Option<SliceId>)>,
 ) -> Result<Option<CreateWorkInput>, RuntimeError> {
     let Some((project, task)) = message.work else {
         return Ok(None);
     };
     Ok(Some(CreateWorkInput {
         task,
-        scope: Scope::new(project, None, None).map_err(|_| RuntimeError::InvalidSeatMessage)?,
+        scope: Scope::new(
+            project,
+            scope.map(|(mission, _)| mission),
+            scope.and_then(|(_, slice)| slice),
+        )
+        .map_err(|_| RuntimeError::InvalidSeatMessage)?,
         title: hull_core::work::work_title(&message.text),
         outcome: message.text.clone(),
         done_condition: "The message is handled and any reply it needs has been sent.".into(),

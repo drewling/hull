@@ -1,4 +1,5 @@
 use super::*;
+use crate::tools::messaging::{SendMessageFailure, SendSeatMessageInput, Settle};
 
 fn assignment_text_blocks<'a>(
     request: &'a hull_providers::testing::RecordedRequest,
@@ -118,6 +119,7 @@ async fn a_new_seats_brief_leads_its_first_delegated_provider_request_only() {
                 (Some(project), recipient),
                 sender,
                 (assignment.into(), None),
+                None,
                 None,
                 None,
                 crate::tools::messaging::Settle::No,
@@ -729,6 +731,7 @@ async fn only_the_users_queued_message_can_be_taken_back() {
             ("check the logs".into(), None),
             None,
             None,
+            None,
             crate::tools::messaging::Settle::No,
         )
         .await
@@ -1162,5 +1165,115 @@ async fn a_slow_first_load_still_delivers_messages_in_order() {
     });
     assert!(heard[0].contains("do A"), "{:.200}", heard[0]);
     assert!(heard[1].contains("use B instead"), "{:.200}", heard[1]);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+fn delegation(
+    ids: BusySeat,
+    text: &'static str,
+    (mission, slice): (Option<hull_core::MissionId>, Option<hull_core::SliceId>),
+) -> SendSeatMessageInput<'static> {
+    SendSeatMessageInput {
+        project: Some(ids.project),
+        from_seat: ids.alpha,
+        to: "Bravo",
+        target: Some((ids.project, ids.bravo)),
+        name_project: None,
+        content: (text.into(), None),
+        run: None,
+        origin: None,
+        mission,
+        slice,
+        settles: Settle::No,
+    }
+}
+
+/// A delegated assignment joins an existing mission through its slice, and a mission or slice
+/// that is foreign or inconsistent saves nothing.
+#[tokio::test]
+async fn an_assignment_carries_its_slice_and_rejects_foreign_scope() {
+    use hull_core::{CreateMissionInput, CreateSliceInput, MissionId, SliceId};
+    let root = tempfile::tempdir().unwrap();
+    let ids = BusySeat {
+        project: ProjectId::new(),
+        alpha: SeatId::new(),
+        bravo: SeatId::new(),
+        task: TaskId::new(),
+    };
+    let runtime = busy_seat_runtime(
+        root.path(),
+        Arc::new(ScriptedProvider::new(vec![text_turn("done")])),
+        ids,
+    )
+    .await;
+    let other = ProjectId::new();
+    let other_root = tempfile::tempdir().unwrap();
+    runtime
+        .create_project(other, "Other".into(), other_root.path().to_path_buf())
+        .await
+        .unwrap();
+    let (mission, other_mission, slice) = (MissionId::new(), MissionId::new(), SliceId::new());
+    let (second_mission, second_slice) = (MissionId::new(), SliceId::new());
+    runtime
+        .store_call(move |store| {
+            for (project, mission) in [
+                (ids.project, mission),
+                (ids.project, second_mission),
+                (other, other_mission),
+            ] {
+                store.create_mission(CreateMissionInput {
+                    project,
+                    mission,
+                    name: "Mission".into(),
+                    goal: None,
+                    done_condition: None,
+                })?;
+            }
+            for (mission, slice) in [(mission, slice), (second_mission, second_slice)] {
+                store.create_slice(CreateSliceInput {
+                    parent: Scope::new(ids.project, Some(mission), None).unwrap(),
+                    slice,
+                    name: "Slice".into(),
+                })?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    for rejected in [
+        (Some(other_mission), None),
+        (Some(mission), Some(second_slice)),
+        (None, Some(SliceId::new())),
+    ] {
+        let sent = runtime
+            .send_seat_message(delegation(ids, "scoped", rejected))
+            .await;
+        assert_eq!(sent, Err(SendMessageFailure::Scope));
+    }
+    let tasks = |runtime: &Runtime| {
+        let runtime = runtime.clone();
+        async move {
+            runtime
+                .store_call(move |store| store.pending_messages(Some(ids.project)))
+                .await
+                .unwrap()
+                .len()
+        }
+    };
+    assert_eq!(
+        tasks(&runtime).await,
+        0,
+        "a rejected scope saves no message"
+    );
+    let (_, work) = runtime
+        .send_seat_message(delegation(ids, "scoped", (None, Some(slice))))
+        .await
+        .unwrap()
+        .unwrap();
+    let (_, task) = work.unwrap();
+    let snapshot = runtime.work_snapshot(ids.project, task, 10).await.unwrap();
+    assert_eq!(snapshot.scope.mission(), Some(mission));
+    assert_eq!(snapshot.scope.slice(), Some(slice));
+    assert_eq!(snapshot.owner, ids.bravo);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
