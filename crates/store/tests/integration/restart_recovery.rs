@@ -74,10 +74,11 @@ fn restart_mid_tool_marks_run_interrupted_without_changing_transcript() {
     assert_eq!(transcript[0].message.content(), calls);
     assert_eq!(transcript[1].message.content(), &[finished]);
     assert!(
-        store
+        !store
             .completed_chat_history(project, seat)
             .unwrap()
-            .is_empty()
+            .is_empty(),
+        "the next turn sees what the interrupted run confirmed"
     );
 }
 
