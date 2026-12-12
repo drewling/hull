@@ -12,6 +12,87 @@ use crate::theme::{ActiveHullTheme as _, CONTROL_RADIUS, INLINE_ICON_SIZE, spaci
 use crate::view_model::AppSeatStatus;
 
 pub(super) const SIDEBAR_RAIL_BUTTON: f32 = 32.0;
+
+/// Where each seat's icon slot sat in one sidebar layout as it painted, by seat.
+pub(super) type SeatSlots = std::rc::Rc<
+    std::cell::RefCell<std::collections::HashMap<hull_core::SeatId, gpui::Bounds<gpui::Pixels>>>,
+>;
+
+/// How a layout draws its seats' icons: where it records their slots, and whether the sidebar is
+/// drawing them moving between layouts, in which case the layout keeps only the empty slot.
+#[derive(Clone, Default)]
+pub(super) struct SeatIcons {
+    pub(super) slots: SeatSlots,
+    pub(super) travelling: bool,
+}
+
+impl SeatIcons {
+    pub(super) fn slot(&self, seat: &hull_core::SeatView, size: f32, cx: &gpui::App) -> gpui::Div {
+        let (id, slots) = (seat.seat, self.slots.clone());
+        div()
+            .relative()
+            .size(px(size))
+            .flex_none()
+            .when(!self.travelling, |slot| {
+                slot.child(seat_avatar(seat, size, cx))
+            })
+            .child(
+                gpui::canvas(
+                    move |bounds, _, _| {
+                        slots.borrow_mut().insert(id, bounds);
+                    },
+                    |_, (), _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
+    }
+}
+
+/// Draws each seat's icon between its slot in the rail and its slot in the list, at `progress`,
+/// clipped to the sidebar body. It reads the slots the two layouts recorded earlier in this frame, so
+/// it never lags them, and a seat missing from either layout is left to that layout.
+pub(super) fn travelling_seat_icons(
+    seats: Vec<hull_core::SeatView>,
+    rail: SeatSlots,
+    list: SeatSlots,
+    progress: f32,
+) -> impl IntoElement {
+    gpui::canvas(
+        move |_, window, cx| {
+            let (rail, list) = (rail.borrow(), list.borrow());
+            seats
+                .iter()
+                .filter_map(|seat| {
+                    let (from, to) = (rail.get(&seat.seat)?, list.get(&seat.seat)?);
+                    let at = |from: f32, to: f32| super::nav::lerp(from, to, progress);
+                    let origin = gpui::point(
+                        px(at(from.origin.x.into(), to.origin.x.into())),
+                        px(at(from.origin.y.into(), to.origin.y.into())),
+                    );
+                    let size = at(from.size.width.into(), to.size.width.into());
+                    let mut icon = seat_avatar(seat, size, cx).into_any_element();
+                    icon.prepaint_as_root(
+                        origin,
+                        gpui::size(px(size).into(), px(size).into()),
+                        window,
+                        cx,
+                    );
+                    Some(icon)
+                })
+                .collect::<Vec<_>>()
+        },
+        |bounds, icons, window, cx| {
+            window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
+                for mut icon in icons {
+                    icon.paint(window, cx);
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_full()
+}
 const SIDEBAR_RAIL_AVATAR_SIZE: f32 = 24.0;
 
 pub(super) fn rail_item(
@@ -60,6 +141,7 @@ pub(super) fn seat_list(
     props: &SidebarProps,
     ring: bool,
     scroll: &ScrollHandle,
+    icons: &SeatIcons,
     window: &mut Window,
     context: &mut Context<Sidebar>,
 ) -> (AnyElement, Vec<FocusHandle>) {
@@ -92,7 +174,7 @@ pub(super) fn seat_list(
                 .w_full()
                 .flex()
                 .justify_center()
-                .child(rail_seat_row(seat, &row_state, context));
+                .child(rail_seat_row(seat, &row_state, icons, context));
             #[cfg(test)]
             let row = if index + 1 == seats.len() {
                 row.debug_selector(|| "rail-seat-last".to_owned())
@@ -122,7 +204,7 @@ pub(super) fn seat_list(
 
 /// Renders a seat symbol and the running dot.
 /// The containing row retains SeatId selection, keyboard focus, tooltip, and accessibility identity.
-pub(super) fn seat_avatar(
+fn seat_avatar(
     seat: &hull_core::SeatView,
     size: f32,
     cx: &gpui::App,
@@ -179,6 +261,7 @@ fn seat_rail_labels(seat: &hull_core::SeatView) -> (String, String) {
 fn rail_seat_row(
     seat: &hull_core::SeatView,
     state: &RailSeatRowState,
+    icons: &SeatIcons,
     cx: &Context<Sidebar>,
 ) -> impl IntoElement + 'static {
     let seat_id = seat.seat;
@@ -189,7 +272,7 @@ fn rail_seat_row(
         label,
         state.selected || state.keyboard_focused,
         state.keyboard_focused,
-        seat_avatar(seat, SIDEBAR_RAIL_AVATAR_SIZE, cx),
+        icons.slot(seat, SIDEBAR_RAIL_AVATAR_SIZE, cx),
     )
     .track_focus(&state.focus)
     .tooltip(tooltip)
