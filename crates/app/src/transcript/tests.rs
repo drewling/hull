@@ -84,7 +84,7 @@ pub(crate) fn diagnostic(view: &TranscriptView, expected: Option<&str>) -> Strin
             view.load_task.is_some(),
             view.stream_task.is_some(),
             view.error.is_some(),
-            *view.provisional_text == expected,
+            view.provisional_text == expected,
             durable,
             matched_page_loaded,
             settled_copy_target(view, expected).is_some(),

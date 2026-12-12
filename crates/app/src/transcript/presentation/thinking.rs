@@ -1,9 +1,6 @@
 //! The Thinking row: the reasoning summary a model shared, closed until the user opens it.
 
-use super::{
-    TranscriptMessageKey, TranscriptView, div, px, tool_calls::tool_row_button,
-    without_control_and_bidi_keeping_lines,
-};
+use super::{TranscriptMessageKey, TranscriptView, div, px, tool_calls::tool_row_button};
 use crate::theme::ActiveHullTheme as _;
 use gpui::prelude::*;
 
@@ -15,7 +12,7 @@ pub(in crate::transcript) enum ThinkingRow {
 }
 
 impl ThinkingRow {
-    fn id(self) -> String {
+    pub(super) fn id(self) -> String {
         match self {
             Self::Saved(key) => format!("transcript-thinking-{}", key.suffix()),
             Self::Live => "transcript-thinking-live".to_owned(),
@@ -25,14 +22,13 @@ impl ThinkingRow {
 
 pub(in crate::transcript) fn render_thinking_row(
     which: ThinkingRow,
-    summary: &str,
-    state: Option<bool>,
+    summary: Option<gpui_kit::base::text::TextView>,
+    open: bool,
     weak: &gpui::WeakEntity<TranscriptView>,
     cx: &gpui::App,
 ) -> gpui::Div {
     let theme = cx.hull_theme();
     let id = which.id();
-    let open = state == Some(true);
     let header = div()
         .w_full()
         .flex()
@@ -82,7 +78,7 @@ pub(in crate::transcript) fn render_thinking_row(
         },
     );
     let mut row = div().w_full().flex().flex_col().child(toggle);
-    if state.is_some() {
+    if let Some(summary) = summary {
         // Line the text up under the row's title, past the icon.
         let inset = crate::theme::spacing::MD
             + crate::theme::spacing::XS
@@ -96,17 +92,14 @@ pub(in crate::transcript) fn render_thinking_row(
             .pr(px(crate::theme::spacing::MD))
             .pb(px(crate::theme::spacing::XS))
             .child(
-                gpui_kit::base::text::TextView::markdown(
-                    format!("{id}-markdown"),
-                    without_control_and_bidi_keeping_lines(summary),
-                )
-                .image_source(crate::transcript::links::suppress_image)
-                .on_link_click(move |url, _, window, cx| {
-                    crate::transcript::links::open_link(&link_owner, url, None, window, cx);
-                })
-                .selectable(true)
-                .text_size(px(crate::theme::BODY_SIZE))
-                .text_color(theme.text_muted),
+                summary
+                    .image_source(crate::transcript::links::suppress_image)
+                    .on_link_click(move |url, _, window, cx| {
+                        crate::transcript::links::open_link(&link_owner, url, None, window, cx);
+                    })
+                    .selectable(true)
+                    .text_size(px(crate::theme::BODY_SIZE))
+                    .text_color(theme.text_muted),
             );
         row = row.child(
             crate::components::DisclosureReveal::new(format!("{id}-reveal"), summary).open(open),

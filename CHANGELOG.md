@@ -11,7 +11,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 ### Improved
 
 - Commands, skills and Thinking rows in the transcript sit closer together, so a busy turn takes less room.
-- Hull uses less memory while a reply streams, when a Markdown file is open beside the chat and when you take back a message with a large attachment.
+- Hull avoids copying the full reply and open Markdown preview on each redraw. Taking back a queued message also reuses its attachment data.
 
 ### Fixed
 

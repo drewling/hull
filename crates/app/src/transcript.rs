@@ -107,9 +107,9 @@ pub(crate) struct TranscriptView {
     expanded_tool_groups: Disclosures<TranscriptMessageKey>,
     /// What the active run's running shell calls have printed so far.
     live_shell: Rc<HashMap<ToolCallId, hull_runtime::LiveShellOutput>>,
-    provisional_text: Rc<String>,
+    provisional_text: String,
     /// The reasoning summary of the response still streaming, shown as a Thinking row.
-    provisional_reasoning: Rc<String>,
+    provisional_reasoning: String,
     /// The live Thinking row; saved rows open by message.
     live_thinking: Disclosures<()>,
     expanded_thinking: Disclosures<TranscriptMessageKey>,
@@ -763,8 +763,8 @@ impl TranscriptView {
             expanded_tool_calls: Disclosures::default(),
             expanded_tool_groups: Disclosures::default(),
             live_shell: Rc::default(),
-            provisional_text: Rc::default(),
-            provisional_reasoning: Rc::default(),
+            provisional_text: String::new(),
+            provisional_reasoning: String::new(),
             live_thinking: Disclosures::default(),
             expanded_thinking: Disclosures::default(),
             context_usage: hull_runtime::ContextUsageState::Unknown,
@@ -886,8 +886,8 @@ impl TranscriptView {
         self.list.set_follow_mode(FollowMode::Tail);
         self.error_owner = std::sync::Arc::new(());
         self.failed_page = None;
-        self.provisional_text = Rc::default();
-        self.provisional_reasoning = Rc::default();
+        self.provisional_text.clear();
+        self.provisional_reasoning.clear();
         self.expanded_thinking.clear();
         self.provisional_attempt = None;
         self.provisional_sequence = 0;
@@ -991,8 +991,8 @@ impl TranscriptView {
         self.sync_error_toast(cx);
         self.copied_target = None;
         self.copy_task = None;
-        self.provisional_text = Rc::default();
-        self.provisional_reasoning = Rc::default();
+        self.provisional_text.clear();
+        self.provisional_reasoning.clear();
         self.remeasure_provisional_row();
         self.provisional_attempt = Some(initial_attempt);
         self.provisional_sequence = 0;
@@ -1166,9 +1166,12 @@ impl TranscriptView {
             return;
         }
         if previous_attempt != Some(event.attempt) {
-            self.provisional_reasoning = Rc::default();
+            self.provisional_reasoning.clear();
         }
-        Rc::make_mut(&mut self.provisional_reasoning).push_str(&event.reasoning);
+        self.provisional_reasoning
+            .push_str(&presentation::without_control_and_bidi_keeping_lines(
+                &event.reasoning,
+            ));
         if let Some(usage) = event.context_usage {
             self.set_context_usage(usage, cx);
         }
@@ -1193,8 +1196,8 @@ impl TranscriptView {
             return;
         }
         self.set_context_usage(hull_runtime::ContextUsageState::Unknown, cx);
-        self.provisional_text = Rc::default();
-        self.provisional_reasoning = Rc::default();
+        self.provisional_text.clear();
+        self.provisional_reasoning.clear();
         self.remeasure_provisional_row();
         self.provisional_attempt = None;
         self.provisional_sequence = 0;
@@ -1248,8 +1251,9 @@ impl TranscriptView {
         self.provisional_attempt = Some(snapshot.attempt);
         self.provisional_sequence = snapshot.sequence;
         self.active_run_waiting = snapshot.text.is_empty();
-        self.provisional_text = Rc::new(snapshot.text);
-        self.provisional_reasoning = Rc::new(snapshot.reasoning);
+        self.provisional_text = snapshot.text;
+        self.provisional_reasoning =
+            presentation::without_control_and_bidi_keeping_lines(&snapshot.reasoning);
         self.set_context_usage(snapshot.context_usage.unwrap_or_default(), cx);
         self.remeasure_provisional_row();
         cx.notify();
@@ -1375,7 +1379,7 @@ struct ProvisionalOutputEvent<'a> {
 }
 
 fn append_provisional_output(
-    text: &mut Rc<String>,
+    text: &mut String,
     displayed_attempt: &mut Option<AttemptId>,
     last_sequence: &mut u64,
     event: ProvisionalOutputEvent<'_>,
@@ -1389,21 +1393,21 @@ fn append_provisional_output(
         return false;
     }
     if *displayed_attempt != Some(event.attempt) {
-        *text = Rc::default();
+        text.clear();
     }
     *displayed_attempt = Some(event.attempt);
     *last_sequence = event.sequence;
-    Rc::make_mut(text).push_str(event.delta);
+    text.push_str(event.delta);
     true
 }
 
 fn apply_activity_attempt_change(
-    text: &mut Rc<String>,
+    text: &mut String,
     displayed_attempt: &mut Option<AttemptId>,
     active_attempt: AttemptId,
 ) {
     if *displayed_attempt != Some(active_attempt) {
-        *text = Rc::default();
+        text.clear();
     }
     *displayed_attempt = Some(active_attempt);
 }

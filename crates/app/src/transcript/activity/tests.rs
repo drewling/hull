@@ -207,7 +207,7 @@ fn live_activity_is_inline_and_preserves_tail_follow(cx: &mut gpui::TestAppConte
             });
             view.list.reset(view.rows.len());
             view.follow_latest(cx);
-            view.provisional_text = std::rc::Rc::new("Checking the project".into());
+            view.provisional_text = "Checking the project".into();
             view.apply_tool_activity_snapshot(
                 target,
                 run,
@@ -375,7 +375,7 @@ fn live_activity_is_inline_and_preserves_tail_follow(cx: &mut gpui::TestAppConte
         view.update(cx, |view, cx| {
             view.edit_rows(Vec::clear);
             view.list.reset(0);
-            view.provisional_text = std::rc::Rc::default();
+            view.provisional_text.clear();
             view.apply_tool_activity_snapshot(
                 target,
                 run,
@@ -411,7 +411,7 @@ fn live_activity_is_inline_and_preserves_tail_follow(cx: &mut gpui::TestAppConte
     });
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
-            view.provisional_text = std::rc::Rc::new("Streaming without a saved row".into());
+            view.provisional_text = "Streaming without a saved row".into();
             view.apply_tool_activity_snapshot(
                 target,
                 run,
