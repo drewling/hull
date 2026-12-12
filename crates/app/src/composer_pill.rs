@@ -498,7 +498,9 @@ mod tests {
             attachments: vec![std::sync::Arc::new(
                 crate::runtime_data::PendingAttachment {
                     display_name: "notes.txt".to_owned(),
-                    contents: crate::runtime_data::AttachmentContent::File(b"notes".as_slice().into()),
+                    contents: crate::runtime_data::AttachmentContent::File(
+                        b"notes".as_slice().into(),
+                    ),
                 },
             )],
             ..Default::default()

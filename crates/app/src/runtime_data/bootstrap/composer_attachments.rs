@@ -14,7 +14,10 @@ pub(crate) struct PendingAttachment {
 
 #[derive(Clone, Eq, PartialEq)]
 pub(crate) enum AttachmentContent {
-    Image { media_type: String, bytes: Arc<[u8]> },
+    Image {
+        media_type: String,
+        bytes: Arc<[u8]>,
+    },
     File(Arc<[u8]>),
 }
 

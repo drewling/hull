@@ -776,7 +776,9 @@ async fn attachment_only_schedule_stays_selected_on_remount_but_not_new_host(
                 target.seat,
                 [Arc::new(crate::runtime_data::PendingAttachment {
                     display_name: "second.txt".to_owned(),
-                    contents: crate::runtime_data::AttachmentContent::File(b"second".as_slice().into()),
+                    contents: crate::runtime_data::AttachmentContent::File(
+                        b"second".as_slice().into(),
+                    ),
                 })],
                 false,
             );
