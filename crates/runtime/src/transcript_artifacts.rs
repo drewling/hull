@@ -104,17 +104,18 @@ impl Runtime {
                             artifact.media_type.as_deref(),
                             Some("image/png" | "image/jpeg" | "application/octet-stream")
                         ) {
-                            return Err(RuntimeError::ArtifactWrite);
+                            return Err(RuntimeError::AttachmentUnavailable);
                         }
-                        let file = crate::workflows::open_artifact_file(&root, &artifact)?;
+                        let file = crate::workflows::open_artifact_file(&root, &artifact)
+                            .map_err(|_| RuntimeError::AttachmentUnavailable)?;
                         let mut bytes = Vec::new();
                         file.take((5 * 1024 * 1024 + 1) as u64)
                             .read_to_end(&mut bytes)
-                            .map_err(artifact_write_cause)?;
+                            .map_err(|_| RuntimeError::AttachmentUnavailable)?;
                         if bytes.len() > 5 * 1024 * 1024
                             || ContentHash::sha256(&bytes) != artifact.content_hash
                         {
-                            return Err(RuntimeError::ArtifactWrite);
+                            return Err(RuntimeError::AttachmentUnavailable);
                         }
                         Ok((artifact, Arc::from(bytes)))
                     })

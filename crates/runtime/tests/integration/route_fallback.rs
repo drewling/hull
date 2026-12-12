@@ -121,6 +121,45 @@ async fn project_task_fallback_preserves_task_lineage_and_records_notice() {
 }
 
 #[tokio::test]
+async fn fallback_continues_after_earlier_tool_work_without_replaying_it() {
+    let root = tempfile::tempdir().unwrap();
+    let (runtime, primary, fallback) = runtime(
+        root.path(),
+        vec![
+            tool_turn("dispatched", "list_projects", serde_json::json!({})),
+            vec![Err(ProviderError::Transient)],
+        ],
+        vec![text_turn("Recovered")],
+    )
+    .await;
+    let run = RunId::new();
+    runtime
+        .send_to_seat_with_cancellation(
+            message(run, runtime.hull_seat_id()),
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .unwrap()
+        .wait_for_completion()
+        .await
+        .unwrap();
+    assert_eq!((primary.request_count(), fallback.request_count()), (2, 1));
+    let record = runtime.run_record(None, run).await.unwrap().unwrap();
+    assert_eq!(record.state, RunState::Completed);
+    assert_eq!(record.attempt.get(), 2);
+    fallback.requests(|requests| {
+        let results = requests[0]
+            .messages
+            .iter()
+            .flat_map(|message| message.content())
+            .filter(|block| matches!(block, ContentBlock::ToolResult(_)))
+            .count();
+        assert_eq!(results, 1, "the completed tool result is kept, not rerun");
+    });
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn fallback_never_replays_an_attempt_after_output_or_tool_activity() {
     let error = || Err(ProviderError::Transient);
     let mut partial_tool = tool_turn("pending", "list_projects", serde_json::json!({}));
@@ -132,10 +171,6 @@ async fn fallback_never_replays_an_attempt_after_output_or_tool_activity() {
             error(),
         ]],
         vec![partial_tool],
-        vec![
-            tool_turn("dispatched", "list_projects", serde_json::json!({})),
-            vec![error()],
-        ],
     ];
     for turns in scenarios {
         let root = tempfile::tempdir().unwrap();
@@ -157,16 +192,6 @@ async fn fallback_never_replays_an_attempt_after_output_or_tool_activity() {
         let record = runtime.run_record(None, run).await.unwrap().unwrap();
         assert_eq!(record.attempt.get(), 1);
         assert_ne!(record.state, RunState::Completed);
-        if expected_calls == 2 {
-            let transcript = runtime
-                .transcript_page(None, run, None, 100, 65536)
-                .await
-                .unwrap();
-            assert!(transcript.blocks.iter().flat_map(|block| block.message.content()).any(|block| matches!(
-                block,
-                ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Success { .. })
-            )));
-        }
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     }
 }

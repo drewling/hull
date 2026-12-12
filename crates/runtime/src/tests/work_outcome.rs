@@ -4,9 +4,9 @@ use hull_core::ArtifactRef;
 
 /// Bespoke wrapper: the token count depends on the request and is counted, which
 /// `ScriptedProvider`'s fixed count cannot express. Streaming is delegated.
-struct LandingTokenCounter {
-    inner: Arc<ScriptedProvider>,
-    count_calls: Arc<AtomicUsize>,
+pub(super) struct LandingTokenCounter {
+    pub(super) inner: Arc<ScriptedProvider>,
+    pub(super) count_calls: Arc<AtomicUsize>,
 }
 
 impl Provider for LandingTokenCounter {

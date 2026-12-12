@@ -1,7 +1,7 @@
 use super::*;
 
 #[tokio::test]
-async fn context_window_rejection_after_tool_dispatch_does_not_replay_or_compact() {
+async fn context_window_rejection_after_tool_dispatch_compacts_and_retries_without_replaying() {
     let root = tempfile::tempdir().unwrap();
     let calls = Arc::new(AtomicUsize::new(0));
     let observed_requests = Arc::new(Mutex::new(Vec::new()));
@@ -61,19 +61,19 @@ async fn context_window_rejection_after_tool_dispatch_does_not_replay_or_compact
         )
         .await;
 
-    assert!(
-        matches!(&result, Err(RuntimeError::Provider(error))
-            if error.failure_kind() == hull_providers::FailureKind::ContextWindowExceeded),
-        "the original context-window failure should be returned: {result:?}"
-    );
+    result.unwrap();
     assert_eq!(
         calls.load(Ordering::SeqCst),
-        2,
-        "do not retry after dispatch"
+        4,
+        "tool proposal, rejected request, summary, retry"
     );
-    assert_eq!(tool_calls.load(Ordering::SeqCst), 1);
-    assert!(observed_requests.lock().unwrap().iter().all(|request| {
-        !request.iter().any(|message| {
+    assert_eq!(
+        tool_calls.load(Ordering::SeqCst),
+        1,
+        "the tool is not replayed"
+    );
+    assert!(observed_requests.lock().unwrap().iter().any(|request| {
+        request.iter().any(|message| {
             message.content().iter().any(|block| {
                 matches!(block, ContentBlock::Text { text } if text.contains("Summarize the supplied conversation"))
             })
