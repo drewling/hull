@@ -171,7 +171,7 @@ pub struct AppShell {
     startup_cancellation: tokio_util::sync::CancellationToken,
     runtime_host: Option<Arc<RuntimeHost>>,
     runtime_startup_error: Option<Rc<str>>,
-    startup_composer: Option<gpui::Entity<crate::composer_pill::Composer>>,
+    startup_composer: gpui::Entity<crate::composer_pill::Composer>,
     startup_composer_failure: Option<Rc<str>>,
     startup_composer_synced: bool,
     startup_welcome_scroll: gpui::ScrollHandle,
@@ -347,6 +347,16 @@ impl AppShell {
         }
         self.request_project_list(cx);
         self.request_project_entry_load(cx);
+        let window = self.window_handle;
+        cx.spawn(async move |this, cx| {
+            // The window may already be closed.
+            cx.update_window(window, |_, window, app| {
+                this.update(app, |shell, cx| shell.sync_destination_views(window, cx))
+                    .ok();
+            })
+            .ok();
+        })
+        .detach();
         if let Some(updater) = cx
             .try_global::<UpdaterGlobal>()
             .map(|global| global.0.clone())
@@ -419,6 +429,28 @@ impl AppShell {
             SeatRoster::loading("Hull".to_owned()),
             AppDestination::HullConversation,
         );
+        let startup_composer = {
+            let editor = cx.new(|cx| {
+                gpui_component::input::TextareaState::new(window, cx).placeholder("Message Hull…")
+            });
+            let composer = cx.new(|cx| {
+                crate::composer_pill::Composer::new(
+                    crate::seat_view::composer_config(false),
+                    editor,
+                    None,
+                    cx,
+                )
+            });
+            cx.subscribe_in(&composer, window, |shell, _, event, window, cx| {
+                if let crate::composer_pill::ComposerEvent::RecoveryAction(..) = event
+                    && let Some(failure) = shell.startup_composer_failure.clone()
+                {
+                    shell.retry_startup_failure(&failure, window, cx);
+                }
+            })
+            .detach();
+            composer
+        };
         let project_items = Vec::new();
         #[cfg(target_os = "macos")]
         cx.observe_window_activation(window, |_, window, cx| {
@@ -533,7 +565,7 @@ impl AppShell {
             startup_cancellation: tokio_util::sync::CancellationToken::new(),
             runtime_host: None,
             runtime_startup_error: None,
-            startup_composer: None,
+            startup_composer,
             startup_composer_failure: None,
             startup_composer_synced: false,
             startup_welcome_scroll: gpui::ScrollHandle::new(),

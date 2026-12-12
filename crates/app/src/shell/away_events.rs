@@ -135,6 +135,7 @@ impl AppShell {
             self.open_hull_conversation(window, cx);
         } else {
             self.set_destination(destination, cx);
+            self.sync_destination_views(window, cx);
         }
         cx.on_next_frame(window, move |shell, window, cx| {
             let focus_unchanged = window
