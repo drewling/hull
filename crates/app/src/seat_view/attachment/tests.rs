@@ -51,7 +51,7 @@ fn image_attachments_accept_png_and_jpeg_with_a_five_mib_limit() {
     );
     bytes.push(0);
     std::fs::write(&png, bytes).unwrap();
-    assert_eq!(read_attachment(&png), Err(AttachmentError::ImageTooLarge));
+    assert_eq!(read_attachment(&png), Err(AttachmentError::FileTooLarge));
     let jpeg = directory.path().join("image.jpg");
     std::fs::write(&jpeg, [0xff, 0xd8, 0xff, 0]).unwrap();
     assert!(matches!(
@@ -61,7 +61,7 @@ fn image_attachments_accept_png_and_jpeg_with_a_five_mib_limit() {
     let mut bytes = vec![0xff, 0xd8, 0xff];
     bytes.resize(5 * 1024 * 1024 + 1, 0);
     std::fs::write(&jpeg, bytes).unwrap();
-    assert_eq!(read_attachment(&jpeg), Err(AttachmentError::ImageTooLarge));
+    assert_eq!(read_attachment(&jpeg), Err(AttachmentError::FileTooLarge));
 }
 
 #[test]
@@ -97,9 +97,6 @@ fn a_batch_names_each_failed_file_and_keeps_the_rest_in_order() {
     assert_eq!(names, ["a.txt", "b.txt"]);
     let failures = results.iter().filter_map(|result| result.as_ref().err());
     let message = failure_message(failures).unwrap();
-    assert_eq!(
-        message,
-        "big.bin: File exceeds 5 MiB.\nmissing.txt: Couldn’t read file. Try again."
-    );
+    assert_eq!(message, "big.bin: over 5 MiB · missing.txt: unreadable");
     assert!(!message.contains(directory.path().to_str().unwrap()));
 }

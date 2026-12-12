@@ -18,7 +18,6 @@ use super::SeatView;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum AttachmentError {
-    ImageTooLarge,
     FileTooLarge,
     ReadFailed,
 }
@@ -26,9 +25,8 @@ pub(crate) enum AttachmentError {
 impl AttachmentError {
     pub(crate) fn message(self) -> &'static str {
         match self {
-            Self::ImageTooLarge => "Image exceeds 5 MiB.",
-            Self::FileTooLarge => "File exceeds 5 MiB.",
-            Self::ReadFailed => "Couldn’t read file. Try again.",
+            Self::FileTooLarge => "over 5 MiB",
+            Self::ReadFailed => "unreadable",
         }
     }
 }
@@ -40,7 +38,7 @@ pub(crate) struct AttachmentFailure {
     error: AttachmentError,
 }
 
-/// One sentence per failed file, or `None` when every file attached.
+/// One line listing the failed files, or `None` when every file attached.
 pub(crate) fn failure_message<'a>(
     failures: impl IntoIterator<Item = &'a AttachmentFailure>,
 ) -> Option<String> {
@@ -48,7 +46,7 @@ pub(crate) fn failure_message<'a>(
         .into_iter()
         .map(|failure| format!("{}: {}", failure.name, failure.error.message()))
         .collect::<Vec<_>>();
-    (!lines.is_empty()).then(|| lines.join("\n"))
+    (!lines.is_empty()).then(|| lines.join(" · "))
 }
 
 pub(crate) fn read_attachment(path: &Path) -> Result<PendingAttachment, AttachmentError> {
@@ -101,6 +99,9 @@ fn read_paths(paths: &[PathBuf]) -> Vec<Result<PendingAttachment, AttachmentFail
 
 /// An image when the bytes are a PNG or JPEG, otherwise a file; both stop at 5 MiB.
 fn classify(display_name: String, bytes: Vec<u8>) -> Result<PendingAttachment, AttachmentError> {
+    if bytes.len() > 5 * 1024 * 1024 {
+        return Err(AttachmentError::FileTooLarge);
+    }
     let media_type = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         Some("image/png")
     } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
@@ -109,17 +110,11 @@ fn classify(display_name: String, bytes: Vec<u8>) -> Result<PendingAttachment, A
         None
     };
     let contents = if let Some(media_type) = media_type {
-        if bytes.len() > 5 * 1024 * 1024 {
-            return Err(AttachmentError::ImageTooLarge);
-        }
         AttachmentContent::Image {
             media_type: media_type.to_owned(),
             bytes: bytes.into(),
         }
     } else {
-        if bytes.len() > 5 * 1024 * 1024 {
-            return Err(AttachmentError::FileTooLarge);
-        }
         AttachmentContent::File(bytes.into())
     };
     Ok(PendingAttachment {
@@ -305,8 +300,12 @@ impl SeatView {
                 .id1::<Self>(("attachment", cx.entity_id()))
                 .with_dismiss("attachment-error-dismiss")
                 .content(move || {
+                    let detail = message.clone();
                     div()
                         .id("attachment-error-message")
+                        .tooltip(move |window, cx| {
+                            gpui_component::tooltip::Tooltip::new(detail.clone()).build(window, cx)
+                        })
                         .role(gpui::Role::Status)
                         .aria_label(message.clone())
                         .text_size(px(crate::theme::BODY_SIZE))
