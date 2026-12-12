@@ -90,6 +90,18 @@ pub(crate) struct ComposerRecoveryNotice {
     pub welcome: bool,
 }
 
+impl PartialEq for ComposerRecoveryNotice {
+    /// A replaced notice differs by identity, so a click on the old one is never taken for the new.
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.identity, &other.identity)
+            && self.message == other.message
+            && self.card == other.card
+            && self.action_label == other.action_label
+            && self.actions == other.actions
+            && (self.busy, self.inline, self.welcome) == (other.busy, other.inline, other.welcome)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) enum ModelChipState {
     Hidden,
@@ -105,6 +117,19 @@ pub(crate) enum ComposerErrorAction {
     SaveDraft(std::sync::Arc<str>),
     Edit(hull_core::RunId),
     Copy(hull_core::RunId),
+}
+
+impl PartialEq for ComposerErrorAction {
+    /// A save error is the same one only when it is the same allocation, as the retry check treats it.
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::SaveDraft(left), Self::SaveDraft(right)) => std::sync::Arc::ptr_eq(left, right),
+            (Self::Edit(left), Self::Edit(right)) | (Self::Copy(left), Self::Copy(right)) => {
+                left == right
+            }
+            _ => false,
+        }
+    }
 }
 
 /// What the parent has to act on; everything else stays inside the composer.
@@ -157,7 +182,7 @@ pub(crate) enum ComposerGlow {
     clippy::struct_excessive_bools,
     reason = "independent control states belong to the parent"
 )]
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 pub(crate) struct ComposerStatus {
     pub input_label: String,
     pub initial_history_pending: bool,
@@ -294,6 +319,9 @@ impl Composer {
     }
 
     pub(crate) fn set_status(&mut self, status: ComposerStatus, cx: &mut Context<Self>) {
+        if self.status == status {
+            return;
+        }
         let handles = &mut self.focus.remove_attachments;
         handles.extend((handles.len()..status.attachments.len()).map(|_| cx.focus_handle()));
         self.status = status;
