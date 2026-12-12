@@ -411,7 +411,7 @@ mod disclosure;
 mod list_state;
 mod menu_style;
 mod toggle;
-pub(crate) use disclosure::{DisclosureChevron, DisclosureReveal};
+pub(crate) use disclosure::{DisclosureChevron, DisclosureReveal, enter_progress};
 pub(crate) use toggle::{checkbox, toggle};
 
 use button_style::{GlassTint, glass};

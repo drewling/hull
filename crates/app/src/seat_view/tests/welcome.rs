@@ -12,7 +12,10 @@ async fn welcome_examples_fill_a_draft_without_sending_or_overwriting(
     test_cx: &mut gpui::TestAppContext,
 ) {
     test_cx.executor().allow_parking();
-    test_cx.update(crate::theme::init_test_app);
+    test_cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_reduce_motion(true);
+    });
     test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
     let root = tempfile::tempdir().unwrap();
     let mut runtime_host = test_support::start_test_host(root.path().to_owned()).unwrap();

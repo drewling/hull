@@ -75,25 +75,37 @@ impl DisclosureReveal {
     }
 }
 
+/// Progress from 0 to 1 while `open`, and back to 0 when not. A value first rendered open starts at
+/// 0 so it eases in instead of appearing; it settles at exactly 0 or 1.
+pub(crate) fn enter_progress(
+    id: impl Into<ElementId>,
+    open: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> f32 {
+    let id = id.into();
+    let mounted = window.use_keyed_state((id.clone(), "mounted"), cx, |_, _| false);
+    let target = if !open {
+        0.0
+    } else if cx.reduce_motion() || *mounted.read(cx) {
+        1.0_f32
+    } else {
+        mounted.update(cx, |mounted, _| *mounted = true);
+        window.request_animation_frame();
+        0.0
+    };
+    spring(
+        (id, "progress"),
+        target,
+        cx.theme().motion_tokens().spring_control,
+        window,
+        cx,
+    )
+}
+
 impl RenderOnce for DisclosureReveal {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let mounted = window.use_keyed_state((self.id.clone(), "mounted"), cx, |_, _| false);
-        let target = if !self.open {
-            0.0
-        } else if *mounted.read(cx) {
-            1.0_f32
-        } else {
-            mounted.update(cx, |mounted, _| *mounted = true);
-            window.request_animation_frame();
-            0.0
-        };
-        let progress = spring(
-            (self.id.clone(), "reveal"),
-            target,
-            cx.theme().motion_tokens().spring_control,
-            window,
-            cx,
-        );
+        let progress = enter_progress(self.id.clone(), self.open, window, cx);
         if !self.open && progress == 0.0 {
             return gpui::div().into_any_element();
         }
