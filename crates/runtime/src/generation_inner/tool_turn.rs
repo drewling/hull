@@ -217,10 +217,13 @@ pub(super) async fn run(
             *final_landing = true;
         }
         // Hooks borrow the outcome from the shared message instead of copying a large result.
-        let outcome = result_message.content().iter().find_map(|block| match block {
-            ContentBlock::ToolResult(result) => Some(result.outcome()),
-            _ => None,
-        });
+        let outcome = result_message
+            .content()
+            .iter()
+            .find_map(|block| match block {
+                ContentBlock::ToolResult(result) => Some(result.outcome()),
+                _ => None,
+            });
         let (feedback, post_hooks_succeeded) = match outcome {
             Some(outcome) => {
                 runtime

@@ -630,7 +630,7 @@ impl Runtime {
             let prompt_blocked = matches!(provider_error, Some(RuntimeError::PromptBlocked(_)));
             if (completed && !was_cancelled)
                 || (!final_text.is_empty()
-                && (was_cancelled || prompt_blocked || max_turns_stop_requested))
+                    && (was_cancelled || prompt_blocked || max_turns_stop_requested))
             {
                 let message = Message::new(
                     MessageId::new(),

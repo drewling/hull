@@ -992,7 +992,10 @@ async fn stop_continuation_request_carries_the_rejected_draft_before_the_feedbac
         .rev()
         .find(|message| message.role() == Role::Assistant)
         .unwrap();
-    assert_eq!(hook_transcript_text(std::slice::from_ref(last_assistant)), "Revised answer");
+    assert_eq!(
+        hook_transcript_text(std::slice::from_ref(last_assistant)),
+        "Revised answer"
+    );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
@@ -1036,7 +1039,10 @@ async fn unattended_turn_limit_saves_the_closing_summary_in_the_transcript() {
     )
     .await;
 
-    assert!(matches!(result, Err(RuntimeError::ToolRoundLimit)), "{result:?}");
+    assert!(
+        matches!(result, Err(RuntimeError::ToolRoundLimit)),
+        "{result:?}"
+    );
     assert_eq!(provider.request_count(), 2);
     let transcript = runtime.load_transcript_history(run).await.unwrap();
     let last_assistant = transcript
