@@ -6,14 +6,17 @@ use gpui::{
 };
 use gpui_component::{
     Disableable as _,
-    input::{InputEvent, Textarea, TextareaState},
+    input::{InputEvent, TextareaState},
 };
 use hull_runtime::HullInstructions;
 
 use super::tools::tool_group;
-use crate::components::{ActionSize, ActionVariant, action_button, settings_section};
+use crate::components::{
+    ActionSize, ActionVariant, action_button, instructions_error, instructions_textarea,
+    settings_section,
+};
 use crate::runtime_data::{RuntimeHostData, instructions::InstructionsError};
-use crate::theme::{ActiveHullTheme as _, META_SIZE, spacing};
+use crate::theme::{ActiveHullTheme as _, spacing};
 
 const EDITOR_HEIGHT: f32 = 150.0;
 
@@ -170,53 +173,30 @@ impl Render for InstructionsView {
                 .flex()
                 .flex_col()
                 .gap(px(spacing::MD))
-                .child(
-                    div()
-                        .w_full()
-                        // Textarea binds Tab to indent; in Settings Tab moves focus instead.
-                        .capture_action(|_: &gpui_component::input::IndentInline, window, cx| {
-                            window.focus_next(cx);
-                            window.prevent_default();
-                            cx.stop_propagation();
-                        })
-                        .capture_action(|_: &gpui_component::input::OutdentInline, window, cx| {
-                            window.focus_prev(cx);
-                            window.prevent_default();
-                            cx.stop_propagation();
-                        })
-                        .child(
-                            Textarea::new(&self.editor)
-                                .aria_label("Hull instructions")
-                                .disabled(!ready || self.busy)
-                                .w_full()
-                                .h(px(EDITOR_HEIGHT)),
-                        ),
-                )
+                .child(instructions_textarea(
+                    &self.editor,
+                    "Hull instructions",
+                    !ready || self.busy,
+                    EDITOR_HEIGHT,
+                ))
                 .when_some(message, |body, message| {
-                    body.child(
-                        div()
-                            .id("instructions-error")
-                            .role(gpui::Role::Status)
-                            .aria_label(message)
-                            .flex()
-                            .items_center()
-                            .gap(px(spacing::SM))
-                            .text_size(px(META_SIZE))
-                            .text_color(theme.status_error)
-                            .child(message)
-                            .when(can_reload, |row| {
-                                row.child(
-                                    action_button(
-                                        "reload-instructions",
-                                        ActionVariant::Default,
-                                        ActionSize::Small,
-                                    )
-                                    .label("Reload")
-                                    .disabled(self.busy)
-                                    .on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
-                                )
-                            }),
-                    )
+                    let reload = can_reload.then(|| {
+                        action_button(
+                            "reload-instructions",
+                            ActionVariant::Default,
+                            ActionSize::Small,
+                        )
+                        .label("Reload")
+                        .disabled(self.busy)
+                        .on_click(cx.listener(|this, _, _, cx| this.reload(cx)))
+                        .into_any_element()
+                    });
+                    body.child(instructions_error(
+                        "instructions-error",
+                        message,
+                        reload,
+                        cx,
+                    ))
                 })
                 .child(
                     div()

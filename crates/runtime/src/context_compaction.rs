@@ -213,6 +213,7 @@ pub(super) fn complete_projection(
     request_messages: &[Message],
     current_transcript_ids: &HashSet<MessageId>,
     todo_nudge: Option<(&Message, MessageId)>,
+    stop_continuation: Option<&(MessageId, Vec<Message>)>,
 ) -> Vec<Message> {
     let request_ids = request_messages
         .iter()
@@ -243,13 +244,19 @@ pub(super) fn complete_projection(
             .cloned(),
     );
     messages.extend(history[current_history_start..].iter().cloned());
-    if let Some((nudge, anchor)) = todo_nudge {
-        // Fixed behind the run's input so each tool round extends the previous request.
+    // Keep each addition behind the message that prompted it as later tool rounds accumulate.
+    let mut insert_after = |anchor: MessageId, extra: &[Message]| {
         let position = messages
             .iter()
             .position(|message| message.id() == anchor)
             .map_or(messages.len(), |index| index + 1);
-        messages.insert(position, nudge.clone());
+        messages.splice(position..position, extra.iter().cloned());
+    };
+    if let Some((nudge, anchor)) = todo_nudge {
+        insert_after(anchor, std::slice::from_ref(nudge));
+    }
+    if let Some((anchor, pair)) = stop_continuation {
+        insert_after(*anchor, pair);
     }
     messages
 }

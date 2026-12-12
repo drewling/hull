@@ -1,7 +1,10 @@
 use std::{
     cell::RefCell,
     rc::Rc,
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -30,7 +33,7 @@ const DIRECT_ONLY: [&str; 5] = [
     "send_message",
 ];
 
-const DESCRIPTION: &str = "Run JavaScript (an async function body; await and return work) to call tools as tools[\"tool.name\"](arguments), which returns the tool result object. Chain calls and filter results in code, then return or text(value) only what you need: intermediate results never enter the conversation. Calls use the same authorization and hooks as direct calls. Ask, complete, answer decisions and send messages must be called directly.";
+const DESCRIPTION: &str = "Run JavaScript (an async function body; await and return work) to call tools as tools[\"tool.name\"](arguments), which returns the tool result object. Chain calls and filter results in code, then return or text(value) only what you need: intermediate results never enter the conversation. Calls use the same authorization and hooks as direct calls. Ask, complete, answer decisions and send messages must be called directly. Browser timers such as setTimeout are unavailable.";
 
 /// The `code_mode` schema. Tools in `code_only` are not offered directly, so each gets a
 /// one-line signature here. Types repeated across tools are named once and a field nearly
@@ -276,35 +279,60 @@ pub(super) async fn execute(
     let child = cancellation.child_token();
     let _cancel_on_drop = child.clone().drop_guard();
     let workers = context.runtime.inner.store_workers.clone();
-    let worker = workers.spawn_blocking(move || {
-        run_worker(context, provider_id, (code, names), child, native_search)
+    // Shared so a timeout still reports the calls the lost worker made.
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let worker = workers.spawn_blocking({
+        let calls = calls.clone();
+        move || {
+            run_worker(
+                context,
+                provider_id,
+                (code, names),
+                (child, calls),
+                native_search,
+            )
+        }
     });
     let result = tokio::select! {
         () = cancellation.cancelled() => return ToolOutcome::Cancelled,
         result = tokio::time::timeout(TIMEOUT, worker) => result,
     };
     match result {
-        Ok(Ok((Ok(output), calls, image))) if !cancellation.is_cancelled() => {
-            let mut outcome = tool_success(format!("{output}\nTool calls:\n{calls}"));
+        Ok(Ok((Ok(output), image))) if !cancellation.is_cancelled() => {
+            let mut outcome = tool_success(format!("{output}{}", call_summary(&calls)));
             if let (ToolOutcome::Success { content }, Some(image)) = (&mut outcome, image) {
                 content.push(image);
             }
             outcome
         }
         _ if cancellation.is_cancelled() => ToolOutcome::Cancelled,
-        Ok(Ok((Err(error), calls, _))) => {
+        Ok(Ok((Err(error), _))) => {
             let detail: String = error.chars().take(512).collect();
             tool_error(
                 "code_mode_failed",
                 format!(
-                    "Code execution failed: {detail}. Check tool effects before retrying.\nTool calls:\n{calls}"
+                    "Code execution failed: {detail}. Check tool effects before retrying.{}",
+                    call_summary(&calls)
                 ),
             )
         }
         _ => tool_error(
             "code_mode_failed",
-            "Code execution timed out or its worker failed. Check tool effects before retrying.",
+            format!(
+                "Code execution timed out or its worker failed. A call marked unknown may or may not have finished. Check tool effects before retrying.{}",
+                call_summary(&calls)
+            ),
         ),
+    }
+}
+
+/// The calls made so far, one per line, or nothing when the script made none.
+fn call_summary(calls: &Mutex<Vec<String>>) -> String {
+    let calls = calls.lock().unwrap_or_else(PoisonError::into_inner);
+    if calls.is_empty() {
+        String::new()
+    } else {
+        format!("\nTool calls:\n{}", calls.join("\n"))
     }
 }
 
@@ -312,16 +340,14 @@ fn run_worker(
     context: ToolExecutionContext,
     provider_id: ProviderCallId,
     input: (String, Vec<String>),
-    cancellation: CancellationToken,
+    (cancellation, calls): (CancellationToken, Arc<Mutex<Vec<String>>>),
     native_search: Option<NativeSearchContext>,
-) -> (Result<String, String>, String, Option<ContentBlock>) {
+) -> (Result<String, String>, Option<ContentBlock>) {
     let (code, mut names) = input;
     names.retain(|name| !DIRECT_ONLY.contains(&name.as_str()));
     let available = names.clone();
     let handle = tokio::runtime::Handle::current();
     let count = AtomicUsize::new(0);
-    let calls = Rc::new(RefCell::new(Vec::new()));
-    let call_log = calls.clone();
     // ponytail: only the latest nested image reaches the model; keep all if scripts need several.
     let image = Rc::new(RefCell::new(None));
     let latest_image = image.clone();
@@ -353,6 +379,12 @@ fn run_worker(
                 })
                 .map_err(|error| error.to_string());
             }
+            // Listed as unknown until it returns, so a stall still shows the call was started.
+            let index = {
+                let mut calls = calls.lock().unwrap_or_else(PoisonError::into_inner);
+                calls.push(format!("{name}: unknown"));
+                calls.len() - 1
+            };
             let result = handle.block_on(invoke(
                 context.clone(),
                 provider_id.clone(),
@@ -367,7 +399,13 @@ fn run_worker(
                 },
             ));
             let status = result.as_ref().map_or("unknown", |(_, status, _)| *status);
-            call_log.borrow_mut().push(format!("{name}: {status}"));
+            if let Some(entry) = calls
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get_mut(index)
+            {
+                *entry = format!("{name}: {status}");
+            }
             result.map(|(output, _, nested)| {
                 if nested.is_some() {
                     *latest_image.borrow_mut() = nested;
@@ -377,7 +415,7 @@ fn run_worker(
         },
     );
     let image = image.take();
-    (result, calls.borrow().join("\n"), image)
+    (result, image)
 }
 
 async fn invoke(

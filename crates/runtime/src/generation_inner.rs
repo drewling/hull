@@ -131,7 +131,7 @@ impl Runtime {
             let mut final_landing = false;
             // Context size the provider reported for the latest response, when it reported one.
             let mut last_context_tokens: Option<u64> = None;
-            let mut stop_continuation_used = false;
+            let mut stop_continuation: Option<(MessageId, Vec<Message>)> = None;
             let mut awaiting_user_answer = false;
             let generation_result: Result<(), RuntimeError> = if let Some(error) =
                 pre_dispatch_error.take()
@@ -152,6 +152,7 @@ impl Runtime {
                 // is another full copy of it that every concurrent seat would otherwise keep.
                 drop((transcript_history, raw_projected_transcript, projected_transcript, prior_chat_history));
                 let mut todo_nudge = None;
+                let mut images = Vec::new();
                 // A `/skill` word loads that skill once, as a tool call of its own, before the
                 // model's first call. The user's message stays exactly as typed.
                 let mut invoked_skill_turn = match messages
@@ -221,8 +222,8 @@ impl Runtime {
                         tool_schemas.clone()
                     };
                     let mut compaction_applied = false;
-                    // Read once for this request: counting and dispatch share these validated bytes.
-                    let images;
+                    // Counting and dispatch share these validated bytes; later rounds reuse what an
+                    // earlier round already read and re-read only newly added attachments.
                     'prepare_compaction: {
                     let compaction_limits = context_compaction::CompactionLimits::new(
                         self.route_model_limits(&route).await,
@@ -237,9 +238,10 @@ impl Runtime {
                         &messages,
                         &current_transcript_ids,
                         todo_nudge.as_ref().map(|(nudge, anchor)| (nudge, *anchor)),
+                        stop_continuation.as_ref(),
                     );
                     conversation = full_projection;
-                    images = self.load_image_attachments(&conversation, &[]).await?;
+                    images = self.load_image_attachments(&conversation, &images).await?;
                     let has_existing_summary = prompt_history
                         .iter()
                         .any(|message| message.covered_up_to().is_some());
@@ -287,7 +289,10 @@ impl Runtime {
                                         effort: effort.clone(),
                                         images: images.clone(),
                                     },
-                                    protected_context: protected_context.clone(),
+                                    protected_context: protected_context.iter()
+                                        .chain(stop_continuation.iter().flat_map(|(_, pair)| pair))
+                                        .cloned()
+                                        .collect(),
                                     history: compaction_history.clone(),
                                     prompt_history: prompt_history.to_vec(),
                                     recent_token_target: compaction_limits.recent_target,
@@ -371,6 +376,7 @@ impl Runtime {
                                 &messages,
                                 &current_transcript_ids,
                                 todo_nudge.as_ref().map(|(nudge, anchor)| (nudge, *anchor)),
+                                stop_continuation.as_ref(),
                             );
                             let compacted_count = context_compaction::count_request_input(
                                 context_compaction::CountRequest {
@@ -455,7 +461,7 @@ impl Runtime {
                         },
                         model_call::ProviderCallState {
                             final_text: &mut final_text,
- final_reasoning: &mut final_reasoning,
+                                final_reasoning: &mut final_reasoning,
                             context_window_retry_used: &mut context_window_retry_used,
                             context_window_retry_pending: &mut context_window_retry_pending,
                             context_window_retry_original: &mut context_window_retry_original,
@@ -546,13 +552,12 @@ impl Runtime {
                             },
                             response::ProviderResponseState {
                                 transcript_sequence: &mut transcript_sequence,
-                                conversation: &mut conversation,
+                                conversation: &conversation,
                                 final_text: &mut final_text,
- final_reasoning: &mut final_reasoning,
+                                final_reasoning: &mut final_reasoning,
                                 max_turns_stop_requested: &mut max_turns_stop_requested,
                                 provider_error: &mut provider_error,
-                                protected_context: &mut protected_context,
-                                stop_continuation_used: &mut stop_continuation_used,
+                                stop_continuation: &mut stop_continuation,
                                 turn_loop: &mut turn_loop,
                             },
                         )
@@ -590,7 +595,7 @@ impl Runtime {
                             provider_error: &mut provider_error,
                             awaiting_user_answer: &mut awaiting_user_answer,
                             final_text: &mut final_text,
- final_reasoning: &mut final_reasoning,
+                                final_reasoning: &mut final_reasoning,
                             protected_context: &mut protected_context,
                             turn_loop: &mut turn_loop,
                         },
@@ -624,11 +629,12 @@ impl Runtime {
             let mut finalization_error = None;
             let mut final_assistant_message = None;
             let mut source_work_evidence = None;
-            // A failed run publishes no partial answer, except the notice for a blocked prompt;
-            // a blank answer is saved only for a run that completed.
+            // A failed run publishes no partial answer, except the notice for a blocked prompt and
+            // the closing summary of a run stopped at its turn limit; a blank answer is saved only for a run that completed.
             let prompt_blocked = matches!(provider_error, Some(RuntimeError::PromptBlocked(_)));
             if (completed && !was_cancelled)
-                || (!final_text.is_empty() && (was_cancelled || prompt_blocked))
+                || (!final_text.is_empty()
+                    && (was_cancelled || prompt_blocked || max_turns_stop_requested))
             {
                 let message = Message::new(
                     MessageId::new(),

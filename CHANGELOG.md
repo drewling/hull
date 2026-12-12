@@ -2,6 +2,19 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-alpha.37 (2026-12-12)
+
+### Improved
+
+- If seat instructions fail to load, you can retry without closing the dialog.
+- When a Stop hook asks for a revision, the agent now receives its draft followed by the feedback. Only the revised answer appears in chat.
+- If a code mode script times out or its worker stops, you can see which tool calls finished and which have an unknown outcome.
+- Long tool-heavy runs reuse already loaded screenshots and avoid copying large tool results for post-tool hooks.
+
+### Fixed
+
+- An unattended run that reaches its turn limit now saves its closing summary in the transcript.
+
 ## v0.1.0-alpha.36 (2026-12-12)
 
 ### New
