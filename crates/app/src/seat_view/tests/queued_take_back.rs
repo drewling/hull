@@ -114,6 +114,8 @@ async fn a_teammates_queued_message_names_its_sender_and_cannot_be_taken_back(
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
+    let (release, request_seen, server) =
+        crate::runtime_data::test_support::gated_provider(root.path(), 1, Some("wrong database"));
     let mut host =
         crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
     let data = host.data();
@@ -124,6 +126,17 @@ async fn a_teammates_queued_message_names_its_sender_and_cannot_be_taken_back(
     let (view, window) = super::add_rooted_seat(test_cx, |window, cx| {
         SeatView::new(data.clone(), target, None, window, cx).unwrap()
     });
+    window
+        .condition(&view, |view, _| matches!(view.current_run, Ok(None)))
+        .await;
+    window.update(|window, cx| view.update(cx, |view, cx| view.focus_composer(window, cx)));
+    send_text(window, &view, "first message");
+    window
+        .condition(&view, |view, _| matches!(view.current_run, Ok(Some(_))))
+        .await;
+    request_seen
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .expect("the provider receives the first request");
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
             view.queued_messages = ["Your correction", "Check the logs"]
@@ -144,6 +157,11 @@ async fn a_teammates_queued_message_names_its_sender_and_cannot_be_taken_back(
         window.debug_bounds("seat-chat.take-back-1").is_none(),
         "a teammate's message is not the user's to take back"
     );
+    release.send(()).unwrap();
+    window
+        .condition(&view, |view, _| matches!(view.current_run, Ok(None)))
+        .await;
+    server.join().unwrap();
     drop(data);
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
 }
