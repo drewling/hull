@@ -103,6 +103,7 @@ pub(crate) struct FilePreview {
     /// The narrowest the host's own content may be beside the panel.
     host_min_width: f32,
     file_viewer: Option<FileViewer>,
+    closing: Option<Closing>,
     /// The project folder the viewer names files from, once a link or the file tree resolved it.
     project_folders: Option<hull_core::ProjectFolders>,
     file_viewer_task: Option<Task<()>>,
@@ -119,6 +120,16 @@ pub(crate) struct FilePreview {
     /// Width of the host pane plus the panel from the last paint.
     pane_width: std::cell::Cell<f32>,
     file_tree_width: f32,
+}
+
+/// A panel that is shutting: the viewer and tree it showed, kept only so they can be drawn
+/// shrinking with no interaction. It drops as soon as the split has closed or a file opens.
+struct Closing {
+    viewer: FileViewer,
+    tree: Option<tree::FileTree>,
+    /// Whether the split has been drawn open since this was kept. A panel handed over by another
+    /// view starts its close from fully open, one frame after that first draw.
+    started: bool,
 }
 
 pub(super) struct FileViewer {
@@ -145,6 +156,7 @@ impl FilePreview {
             host_focus,
             host_min_width,
             file_viewer: None,
+            closing: None,
             project_folders: None,
             file_viewer_task: None,
             file_tree: None,
@@ -170,6 +182,29 @@ impl FilePreview {
         self.file_viewer.is_some()
     }
 
+    /// Hands what this panel shows to `next` to draw shutting, for a host replaced by another seat's
+    /// while the split stays on screen. This panel is left closed.
+    pub(crate) fn hand_over(&mut self, next: &mut Self) {
+        let closing = match (self.file_viewer.take(), self.file_tree.take()) {
+            (Some(viewer), tree) => Some(Closing {
+                viewer,
+                tree,
+                started: false,
+            }),
+            (None, _) => self.closing.take().map(|closing| Closing {
+                started: false,
+                ..closing
+            }),
+        };
+        self.closing = None;
+        self.file_viewer_task = None;
+        self.file_request_task = None;
+        self.file_tree_task = None;
+        next.file_viewer_width = self.file_viewer_width;
+        next.file_tree_width = self.file_tree_width;
+        next.closing = closing.filter(|_| next.file_viewer.is_none());
+    }
+
     pub(crate) fn set_active(&mut self, active: bool) {
         self.active = active;
     }
@@ -191,6 +226,7 @@ impl FilePreview {
         self.project_folders_task = None;
         self.file_tree = None;
         self.file_viewer = None;
+        self.closing = None;
         self.project_folders = None;
         self.file_viewer_resize_owner = Rc::new(());
         self.file_viewer_focus = None;
@@ -322,8 +358,15 @@ impl FilePreview {
             self.file_panel_focus.contains_focused(window, cx)
                 || self.file_viewer_resize_focus.is_focused(window)
         });
-        self.file_tree = None;
-        self.file_viewer = None;
+        // A panel beside the host shrinks away still showing the file; a narrow one replaces the
+        // host and just leaves.
+        let animate = !self.viewer_replaces_host() && !cx.reduce_motion();
+        let (viewer, tree) = (self.file_viewer.take(), self.file_tree.take());
+        self.closing = viewer.filter(|_| animate).map(|viewer| Closing {
+            viewer,
+            tree,
+            started: true,
+        });
         self.file_viewer_resize_owner = std::rc::Rc::new(());
         if let Some(closing_focus) = closing_focus {
             cx.on_next_frame(window, move |_, window, cx| {
@@ -505,9 +548,15 @@ impl FilePreview {
     pub(super) fn render_file_viewer(
         &self,
         narrow: bool,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let tree_progress = crate::interaction_motion::panel_progress(
+            "file-tree-slide",
+            self.file_browser_visible(),
+            window,
+            cx,
+        );
         let Some(viewer) = &self.file_viewer else {
             return div().into_any_element();
         };
@@ -677,8 +726,21 @@ impl FilePreview {
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .when(tree_visible, |body| {
-                        body.child(self.render_file_tree(window, cx))
+                    .when(tree_visible || tree_progress > 0., |body| {
+                        // The tree slides in from the left edge and back out the same way.
+                        let width = self.file_panel_width(FileDivider::Tree, window);
+                        body.child(
+                            div()
+                                .w(px(width * tree_progress))
+                                .h_full()
+                                .flex_none()
+                                .overflow_hidden()
+                                .child(
+                                    div()
+                                        .ml(px(-width * (1. - tree_progress)))
+                                        .child(self.render_file_tree(window, cx)),
+                                ),
+                        )
                     })
                     .child(
                         div()
@@ -708,7 +770,7 @@ impl FilePreview {
                             )
                             .child(self.render_file_content(viewer, cx)),
                     )
-                    .when(tree_visible, |body| {
+                    .when(tree_visible && tree_progress >= 1., |body| {
                         body.child(self.file_resize_handle(FileDivider::Tree, window, cx))
                     }),
             )

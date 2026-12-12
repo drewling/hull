@@ -219,6 +219,10 @@ impl AppShell {
                 })
                 .detach();
                 if let Some(previous) = self.seat_view.replace(view.clone()) {
+                    if self.team_tiles.is_some() {
+                        // The split around the shared grid stays; the old file shuts inside it.
+                        SeatViewEntity::hand_file_viewer(&previous, &view, cx);
+                    }
                     previous.update(cx, |view, cx| view.set_active(false, cx));
                     // Keep the last fully drawn view; a half-loaded one is no better than the new one.
                     // Tiled chats keep their transcripts, so the new recipient shows at once.

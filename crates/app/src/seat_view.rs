@@ -1029,6 +1029,15 @@ impl SeatView {
         self.transcript.read(cx).is_history_settled()
     }
 
+    /// Passes `from`'s open file viewer to the view replacing it, which draws it shutting.
+    pub(crate) fn hand_file_viewer(from: &Entity<Self>, to: &Entity<Self>, cx: &mut gpui::App) {
+        let (from, to) = (
+            from.read(cx).file_preview.clone(),
+            to.read(cx).file_preview.clone(),
+        );
+        from.update(cx, |from, cx| to.update(cx, |to, _| from.hand_over(to)));
+    }
+
     pub(crate) fn set_active(&mut self, active: bool, cx: &mut Context<Self>) {
         if self.active == active {
             return;
