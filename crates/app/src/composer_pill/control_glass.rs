@@ -270,26 +270,10 @@ pub(crate) fn underlay(
                 (false, radius)
             }
         },
-        move |bounds, (visible, radius), window, _cx| {
-            if !visible {
-                return;
+        move |bounds, (visible, radius), window, _| {
+            if visible {
+                window.paint_glass_cutout(bounds, gpui::px(radius));
             }
-            // An offscreen capture has no native material under the cutout, so it would leave a
-            // transparent hole in the image: paint the tint solid there instead.
-            #[cfg(feature = "offscreen-capture")]
-            if _cx.has_global::<crate::offscreen_capture::CaptureScenario>() {
-                let solid = gpui::Rgba { a: 1., ..tint };
-                window.paint_quad(gpui::quad(
-                    bounds,
-                    gpui::px(radius),
-                    solid,
-                    0.,
-                    gpui::transparent_black(),
-                    gpui::BorderStyle::default(),
-                ));
-                return;
-            }
-            window.paint_glass_cutout(bounds, gpui::px(radius));
         },
     )
     .absolute()
