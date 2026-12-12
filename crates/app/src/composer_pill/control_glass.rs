@@ -303,10 +303,13 @@ pub(crate) fn entrance_blur(id: String, amount: f32, radius: f32) -> impl IntoEl
             });
             if let Some(blur) = blur.read(cx).0 {
                 // The blur spreads past the surface, so its frame extends by the radius on
-                // every side; otherwise it stops at a hard edge.
+                // every side; otherwise it stops at a hard edge. A native view ignores the
+                // element clip, so the frame is cut to the content mask: a clipped row such as
+                // Briefing must not blur the rows beside it.
                 let zoom = window.zoom();
                 let outset = gpui::px(radius);
-                let bounds = native(bounds.dilate(outset), window);
+                let mask = window.content_mask().bounds;
+                let bounds = native(bounds.dilate(outset).intersect(&mask), window);
                 let corner = (gpui_component::ActiveTheme::theme(&*cx).radius_lg + outset) * zoom;
                 // SAFETY: Both pointers refer to live AppKit views on the UI thread.
                 unsafe {
