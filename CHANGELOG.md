@@ -6,8 +6,8 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 
 ### New
 
-- Press Control+Return to interrupt a seat's current turn so it reads the message you queued next. Stop still clears the queue.
-- The file viewer refreshes an open file after Hull activity and shows an error with Retry if it can no longer be read. External saves appear after the next Hull activity.
+- Press Control+Return to interrupt a seat's current turn so it reads the message you queued next. Stop still clears a project seat's queue.
+- Open Markdown, source and image previews refresh after Hull activity. If a file can no longer be read, you can retry.
 - Other chats fade in behind the selected one as the team grid opens.
 
 ### Improved
@@ -22,7 +22,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 ### Fixed
 
 - Manage providers in the model menu opens the Providers page.
-- Two edits to one file in the same step no longer fail after a single read, and a failed partial-read edit says which lines to read.
+- Two edits to one file in the same step no longer fail after a single read, and an edit outside the part you read shows the valid byte range.
 
 ## v0.1.0-alpha.31 (2026-12-12)
 
