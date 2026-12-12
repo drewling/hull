@@ -11,7 +11,6 @@ use grep_searcher::{BinaryDetection, SearcherBuilder, sinks};
 use hull_core::{ProjectId, ToolCall, ToolOutcome};
 use ignore::{DirEntry, WalkBuilder};
 use std::{
-    collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
 };
@@ -205,6 +204,10 @@ fn grep_sync(
         .case_insensitive(case_insensitive)
         .build(pattern)
         .map_err(|_| ())?;
+    let excerpt_matcher = regex::RegexBuilder::new(pattern)
+        .case_insensitive(case_insensitive)
+        .build()
+        .map_err(|_| ())?;
     let glob_matcher = glob_pattern.map(compile_relative_glob).transpose()?;
     let mut searcher = SearcherBuilder::new()
         .line_number(true)
@@ -238,12 +241,20 @@ fn grep_sync(
                 }
                 return;
             }
-            let mut line_numbers = BTreeSet::new();
+            let mut line_numbers = Vec::new();
+            let mut count = 0usize;
             let mut sink = sinks::UTF8(|line_number, _line: &str| {
-                if let Ok(line_number) = usize::try_from(line_number) {
-                    line_numbers.insert(line_number);
+                count += 1;
+                match mode {
+                    "content" => {
+                        if let Ok(line_number) = usize::try_from(line_number) {
+                            line_numbers.push(line_number);
+                        }
+                        Ok(true)
+                    }
+                    "count" => Ok(true),
+                    _ => Ok(false),
                 }
-                Ok(true)
             });
             if searcher
                 .search_path(&matcher, entry.path(), &mut sink)
@@ -252,14 +263,14 @@ fn grep_sync(
                 *incomplete = true;
                 return;
             }
-            if line_numbers.is_empty() {
+            if count == 0 {
                 return;
             }
             let shown_path = relative_display(&canonical_root, &base, entry.path());
             match mode {
                 "count" => push_bounded(
                     &mut output,
-                    format!("{shown_path}:{}", line_numbers.len()),
+                    format!("{shown_path}:{count}"),
                     limit,
                     &mut omitted,
                 ),
@@ -269,28 +280,30 @@ fn grep_sync(
                         return;
                     };
                     let lines: Vec<_> = text.lines().collect();
-                    let mut selected = BTreeSet::new();
-                    for line in &line_numbers {
-                        let start = line.saturating_sub(context_lines).max(1);
+                    // Matches arrive in ascending order; `next` skips lines context already shown.
+                    let mut next = 1usize;
+                    for &line in &line_numbers {
+                        let start = line.saturating_sub(context_lines).max(next);
                         let end = line.saturating_add(context_lines).min(lines.len());
-                        selected.extend(start..=end);
-                    }
-                    for number in selected {
-                        let Some(line) = lines.get(number.saturating_sub(1)) else {
-                            continue;
-                        };
-                        let marker = if line_numbers.contains(&number) {
-                            ':'
-                        } else {
-                            '-'
-                        };
-                        let content = truncate_line(line);
-                        push_bounded(
-                            &mut output,
-                            format!("{shown_path}{marker}{number}{marker}{content}"),
-                            limit,
-                            &mut omitted,
-                        );
+                        for number in start..=end {
+                            let Some(text) = lines.get(number - 1) else {
+                                continue;
+                            };
+                            let is_match = line_numbers.binary_search(&number).is_ok();
+                            let marker = if is_match { ':' } else { '-' };
+                            let content = if is_match {
+                                match_excerpt(&excerpt_matcher, text)
+                            } else {
+                                truncate_line(text)
+                            };
+                            push_bounded(
+                                &mut output,
+                                format!("{shown_path}{marker}{number}{marker}{content}"),
+                                limit,
+                                &mut omitted,
+                            );
+                        }
+                        next = next.max(end + 1);
                     }
                 }
                 _ => push_bounded(&mut output, shown_path, limit, &mut omitted),
@@ -462,6 +475,22 @@ fn truncate_line(line: &str) -> String {
     } else {
         short
     }
+}
+
+/// Shows a long matching line as a window that contains the match.
+fn match_excerpt(matcher: &regex::Regex, line: &str) -> String {
+    if line.chars().nth(MAX_LINE_CHARS).is_none() {
+        return line.to_owned();
+    }
+    let at = matcher
+        .find(line)
+        .map_or(0, |found| line[..found.start()].chars().count());
+    let from = at.saturating_sub(MAX_LINE_CHARS / 5);
+    let mut chars = line.chars().skip(from);
+    let window: String = chars.by_ref().take(MAX_LINE_CHARS).collect();
+    let lead = if from > 0 { "…" } else { "" };
+    let tail = if chars.next().is_some() { "…" } else { "" };
+    format!("{lead}{window}{tail}")
 }
 
 fn push_bounded(output: &mut Vec<String>, value: String, limit: usize, omitted: &mut usize) {
