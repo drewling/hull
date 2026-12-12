@@ -16,7 +16,7 @@ fn tool_errors(request: &hull_runtime::testing::RecordedRequest) -> Vec<Option<S
         .collect()
 }
 
-/// A project with a designated lead and a worker named Scout, on three routes: `strong` runs the
+/// A project with a designated lead and Scout and an offline worker, on three routes: `strong` runs the
 /// `big` model at high effort and two sources offer `small` at low effort.
 async fn team_fixture(
     root: &TempDir,
@@ -30,6 +30,13 @@ async fn team_fixture(
     store.ensure_project_lead(project, lead, None).unwrap();
     store
         .create_seat(project, scout, "Scout", "worker")
+        .unwrap();
+    let offline = SeatId::new();
+    store
+        .create_seat(project, offline, "Offline", "worker")
+        .unwrap();
+    store
+        .set_seat_model(project, offline, SeatModelRoute::new("removed").unwrap())
         .unwrap();
     drop(store);
     let provider_id = ProviderId::from("primary");
@@ -143,7 +150,7 @@ async fn seats_get_unique_names_and_only_idle_teammates_can_be_removed() {
     });
     let roster = runtime.project_roster(project, 500).await.unwrap();
     let names: Vec<_> = roster.seats.iter().map(|seat| seat.name.as_str()).collect();
-    assert_eq!(names, ["Lead"]);
+    assert_eq!(names, ["Lead", "Offline"]);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
@@ -298,6 +305,14 @@ async fn roster_pages_show_each_seats_model_and_list_choices_only_on_request() {
         assert_eq!(model_of(&first[0], "Lead"), ("big".into(), "high".into()));
         // Scout has no saved route, so it runs on the host default.
         assert_eq!(model_of(&first[0], "Scout"), ("small".into(), "low".into()));
+        let offline = first[0]["seats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|seat| seat["name"] == "Offline")
+            .unwrap();
+        assert_eq!(offline.get("model"), Some(&serde_json::Value::Null));
+        assert_eq!(offline.get("effort"), Some(&serde_json::Value::Null));
         assert!(first[0].get("seat_models").is_none());
         assert!(
             first[1]["seat_models"]
