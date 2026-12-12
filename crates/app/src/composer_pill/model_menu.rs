@@ -290,7 +290,7 @@ impl ModelMenu {
         match &target {
             ModelChoiceTarget::OpenSettings => {
                 self.dismiss_to_return_focus(window, cx);
-                window.dispatch_action(Box::new(crate::keymap::OpenSettings), cx);
+                window.dispatch_action(Box::new(crate::seat_view::OpenProviderSettings), cx);
             }
             ModelChoiceTarget::Refresh => {
                 if let Some(handler) = &self.handler {
