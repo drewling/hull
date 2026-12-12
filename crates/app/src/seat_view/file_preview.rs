@@ -305,6 +305,9 @@ impl FilePreview {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A finished refresh for the previous file must not replace this new viewer.
+        drop(self.reload_task.take());
+        self.loaded = None;
         self.file_viewer = Some(FileViewer {
             path: path.clone(),
             lines: lines.clone(),
@@ -404,8 +407,10 @@ impl FilePreview {
 
     pub(crate) fn close_file_viewer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         drop(self.file_viewer_task.take());
+        drop(self.reload_task.take());
         drop(self.file_request_task.take());
         drop(self.file_tree_task.take());
+        self.loaded = None;
         if self.file_browser_visible() {
             cx.emit(FilePreviewEvent::BrowserVisibilityChanged);
         }

@@ -16,7 +16,7 @@ cd "$WORK/hero"
 # video and in GitHub's dark mode. Check every source frame's alpha, and its size against the 8:5 ratio
 # the outputs are scaled to by one factor, before anything is encoded.
 for f in s?.png; do
-  read -r w h < <(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0:s=' ' "$f")
+  IFS=, read -r w h < <(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0 "$f")
   [ $((w * 5)) -eq $((h * 8)) ] && [ "$w" -ge 2000 ] || { echo "$f is ${w}x${h}; need 8:5 and at least 2000 px wide" >&2; exit 1; }
   min=$(ffmpeg -v info -i "$f" -vf "format=rgba,alphaextract,signalstats,metadata=print:key=lavfi.signalstats.YMIN" -f null - 2>&1 | grep -o 'YMIN=[0-9]*' | sort -t= -k2 -n | head -1 | cut -d= -f2 || true)
   [ -z "$min" ] || [ "$min" -ge 255 ] || { echo "$f has transparent pixels (lowest alpha $min); fix the capture, do not mask it" >&2; exit 1; }
