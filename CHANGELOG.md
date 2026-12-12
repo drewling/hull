@@ -8,7 +8,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 
 - GPT-6.3 Astra, GPT-6.2 Astra, GPT-6.2 Sol and GPT-6.1 Terra are available for OpenAI routes.
 - A project's folders can be added and removed from the sidebar project menu.
-- The Briefing row eases into the sidebar and has a Clear briefing button that dismisses just that briefing, including after a relaunch.
+- The Briefing row has a Clear briefing button that dismisses just that briefing, including after a relaunch, and eases into the sidebar.
 
 ### Improved
 
