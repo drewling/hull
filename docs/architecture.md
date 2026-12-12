@@ -60,10 +60,17 @@ periods in both columns is the thing to investigate before calling it a leak. Ad
 `hull-app` (build it with `scripts/ui-capture/dev.sh build`) with each seat holding a finished run
 of that many tool replies, and reports the app's peak from launch, its settled median and its child
 processes apart. Compare the app's settled figure minus the Runtime's idle figure at the same seat
-count with the "Extra UI RSS over Runtime" row, in like units (`ps` reports KiB). The script does
-not drive the app: streaming a reply, switching seats and closing previews need a provider (loopback
-endpoints are refused outside tests) and UI input, so measure those by hand in the Dev build and
-record the machine, commit and load next to the numbers.
+count with the "Extra UI RSS over Runtime" row, in like units (`ps` reports KiB). `--app-stream N` streams one reply of N deltas through the app's default seat from a loopback
+chat-completions server (loopback `http://127.0.0.1:<port>` is accepted for `chat_completions` routes),
+sent with the `hull` CLI over `hull.sock`, and reports idle, peak and settled app RSS. The script does
+not drive seat switching or closing previews: those need UI input, so measure them by hand in the Dev
+build and record the machine, commit and load next to the numbers.
+
+Measured 2026-12-12 on the signed Dev app at one seat, 300 deltas over about 6 s: idle 94 to 114 MB
+(two launches), peak while streaming 105 to 121 MB, settled 102 to 122 MB. Against the Runtime's
+13.5 MB idle (`scripts/measure-seats.baseline.json`) that is roughly 80 to 108 MB extra, over the
+64 MiB median target; streaming itself added about 7 to 11 MB and settled back near the peak. Seat
+switching, preview closing and 20 seats were not measured.
 
 ## GOAL item to modules
 

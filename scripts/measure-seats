@@ -4,6 +4,9 @@
   scripts/measure-seats            print a table (also as JSON with --json)
   scripts/measure-seats --check    fail if memory or idle CPU exceeds scripts/measure-seats.baseline.json
   scripts/measure-seats --app      also open the seeded store in the signed Dev hull-app and sample it
+  scripts/measure-seats --app-stream 300
+                                   stream one reply through the app's seat from a loopback server, driven
+                                   by the hull CLI, and report idle, peak and settled app RSS
   scripts/measure-seats --app --app-rounds 200
                                    seed each seat with a finished run of 200 tool replies first, so the
                                    app opens, renders and retains that history; the peak while it opens
@@ -117,11 +120,8 @@ def children_rss(pid):
     return sum(s[0] for child in pids if (s := sample(int(child))) is not None)
 
 
-def measure_app(app, seats, binary, settle, duration, rounds, scratch):
-    # Without rounds the seats are empty; with them each seat finishes one run of `rounds` tool replies
-    # first, so the app has a real history to open. The seed run's own memory is not measured.
-    seed = ["seed-only"] if rounds == 0 else ["1"]
-    subprocess.run([binary, scratch, str(seats), "0", str(rounds), *seed], check=True, stdout=subprocess.DEVNULL)
+def launch_app(app, scratch):
+    """Starts a private copy of hull-app on `scratch/data` and returns its pid."""
     # A private copy keeps other agents' name-based `pkill hull-app` from ending the measurement.
     private = f"{scratch}/hull-measure"
     shutil.copy2(app, private)
@@ -133,7 +133,15 @@ def measure_app(app, seats, binary, settle, duration, rounds, scratch):
     pids = subprocess.run(["pgrep", "-f", private], capture_output=True, text=True).stdout.split()
     if len(pids) != 1:
         sys.exit(f"could not find the launched hull-app for {seats} seats")
-    pid = int(pids[0])
+    return int(pids[0])
+
+
+def measure_app(app, seats, binary, settle, duration, rounds, scratch):
+    # Without rounds the seats are empty; with them each seat finishes one run of `rounds` tool replies
+    # first, so the app has a real history to open. The seed run's own memory is not measured.
+    seed = ["seed-only"] if rounds == 0 else ["1"]
+    subprocess.run([binary, scratch, str(seats), "0", str(rounds), *seed], check=True, stdout=subprocess.DEVNULL)
+    pid = launch_app(app, scratch)
     try:
         opened = time.monotonic()
         samples, children = [], []
@@ -158,6 +166,54 @@ def measure_app(app, seats, binary, settle, duration, rounds, scratch):
         os.kill(pid, signal.SIGTERM)
 
 
+SSE_SERVER = """
+import http.server, json, sys, time
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("content-length", 0)))
+        self.send_response(200); self.send_header("content-type", "text/event-stream"); self.end_headers()
+        try:
+            for i in range(int(sys.argv[2])):
+                chunk = {"choices": [{"delta": {"content": f"word{i} lorem ipsum dolor sit amet. "}}]}
+                self.wfile.write(f"data: {json.dumps(chunk)}\\n\\n".encode()); self.wfile.flush(); time.sleep(0.02)
+            self.wfile.write(b'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\\n\\ndata: [DONE]\\n\\n')
+        except OSError:
+            pass
+    def log_message(self, *args): pass
+http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), Handler).serve_forever()
+"""
+
+
+def measure_app_stream(app, cli, chunks, scratch):
+    """Streams one reply through the app's default seat from a loopback chat-completions server.
+
+    The message goes in through the `hull` CLI, which the running app serves on hull.sock, so no UI
+    input is needed. Returns idle, peak-while-streaming and settled app RSS in MB."""
+    server = subprocess.Popen([sys.executable, "-c", SSE_SERVER, "18765", str(chunks)])
+    data = Path(scratch) / "data"
+    data.mkdir()
+    (data / "provider-routes.json").write_text(json.dumps({"default_route": "local", "routes": [{
+        "id": "local", "provider_id": "local", "provider": "chat_completions",
+        "endpoint": "http://127.0.0.1:18765/v1", "model": "test"}]}))
+    pid = launch_app(app, scratch)
+    env = {**os.environ, "HULL_DATA_DIR": str(data)}
+    try:
+        time.sleep(15)
+        idle = sample(pid)[0]
+        seat = json.loads(subprocess.run([cli, "seats", "--json"], env=env, capture_output=True, text=True, check=True).stdout)["seats"][0]["seat"]
+        peak, send = idle, subprocess.Popen([cli, "seat", seat, "send", "stream", "--json"], env=env, stdout=subprocess.DEVNULL)
+        while send.poll() is None:
+            peak = max(peak, sample(pid)[0])
+            time.sleep(0.1)
+        if send.returncode != 0:
+            sys.exit("streaming through the app failed")
+        time.sleep(15)
+        return {"idle_mb": round(idle, 1), "stream_peak_mb": round(peak, 1), "settled_mb": round(sample(pid)[0], 1)}
+    finally:
+        os.kill(pid, signal.SIGTERM)
+        server.terminate()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--seats", default="1,5,20")
@@ -168,6 +224,7 @@ def main():
     parser.add_argument("--app-settle", type=int, default=15)
     parser.add_argument("--app-seconds", type=int, default=30)
     parser.add_argument("--app-rounds", type=int, default=0, help="tool replies per seat already in the history the app opens")
+    parser.add_argument("--app-stream", type=int, metavar="CHUNKS", help="also stream one reply of CHUNKS deltas (20 ms apart) through the app's seat from a loopback server")
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--write-baseline", action="store_true")
     parser.add_argument("--json", action="store_true")
@@ -190,6 +247,12 @@ def main():
     app = str(TARGET / "signed/hull-app")
     if args.app and not Path(app).exists():
         sys.exit("run scripts/ui-capture/dev.sh build first")
+
+    if args.app_stream:
+        if not Path(app).exists():
+            sys.exit("run scripts/ui-capture/dev.sh build first")
+        with tempfile.TemporaryDirectory(prefix="hull-measure-") as scratch:
+            print("app streaming (1 seat):", json.dumps(measure_app_stream(app, str(TARGET / "signed/hull"), args.app_stream, scratch)))
 
     rows = {}
     for seats in counts:
