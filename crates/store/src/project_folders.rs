@@ -99,6 +99,26 @@ impl Store {
     }
 }
 
+/// Every project's added folders, keyed by project id, for building a project list page.
+pub(crate) fn added_folders_by_project(
+    connection: &Connection,
+) -> Result<std::collections::HashMap<String, Vec<ProjectFolder>>, StoreError> {
+    let mut statement = connection
+        .prepare("SELECT project_id,name,root FROM project_folders ORDER BY project_id,sort_order")?;
+    let mut rows = statement.query([])?;
+    let mut folders = std::collections::HashMap::<String, Vec<ProjectFolder>>::new();
+    while let Some(row) = rows.next()? {
+        folders
+            .entry(row.get(0)?)
+            .or_default()
+            .push(ProjectFolder {
+                name: row.get(1)?,
+                root: PathBuf::from(row.get::<_, String>(2)?),
+            });
+    }
+    Ok(folders)
+}
+
 pub(crate) fn load_folders(
     connection: &Connection,
     project: ProjectId,
@@ -190,6 +210,9 @@ mod tests {
         assert_eq!(names(&store), ["app", "api", "website"]);
         store.remove_project_folder(project, "api").unwrap();
         assert_eq!(names(&store), ["app", "website"]);
+        let listed = store.list_projects(0, 10).unwrap().projects;
+        assert_eq!(listed[0].added_folders.len(), 1);
+        assert_eq!(listed[0].added_folders[0].name, "website");
         assert!(store.remove_project_folder(project, "app").is_err());
         store.delete_project(project).unwrap();
     }

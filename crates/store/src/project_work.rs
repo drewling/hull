@@ -239,6 +239,7 @@ impl Store {
         let mut rows = statement.query(params![query_limit, query_offset])?;
         let mut entries = Vec::with_capacity(limit);
         let mut has_more = false;
+        let mut added = crate::project_folders::added_folders_by_project(transaction)?;
         while let Some(row) = rows.next()? {
             if entries.len() == limit {
                 has_more = true;
@@ -265,6 +266,7 @@ impl Store {
                 created_at,
                 order,
                 archived_at,
+                added_folders: added.remove(&id.to_string()).unwrap_or_default(),
             };
             let (lead_seat, lead_seat_name) = if project.archived_at.is_some() {
                 (None, None)
@@ -306,6 +308,7 @@ impl Store {
         let mut rows = statement.query(params![query_limit, query_offset])?;
         let mut projects = Vec::with_capacity(limit);
         let mut has_more = false;
+        let mut added = crate::project_folders::added_folders_by_project(transaction)?;
         while let Some(row) = rows.next()? {
             if projects.len() == limit {
                 has_more = true;
@@ -332,6 +335,7 @@ impl Store {
                 created_at,
                 order,
                 archived_at,
+                added_folders: added.remove(&id.to_string()).unwrap_or_default(),
             });
         }
         Ok(ProjectListPage {

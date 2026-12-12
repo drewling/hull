@@ -233,7 +233,11 @@ fn main() {
             cx.set_global(gpui_component::dialog::DialogSurfaceOverlay(
                 |id, amount| {
                     gpui::IntoElement::into_any_element(
-                        composer_pill::control_glass::entrance_blur(id, amount),
+                        composer_pill::control_glass::entrance_blur(
+                            id,
+                            amount,
+                            composer_pill::control_glass::ENTRANCE_BLUR_RADIUS,
+                        ),
                     )
                 },
             ));

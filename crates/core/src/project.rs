@@ -86,6 +86,8 @@ pub struct ProjectRecord {
     pub name: String,
     pub root: PathBuf,
     pub created_at: Timestamp,
+    /// Folders added beside the root, in order.
+    pub added_folders: Vec<crate::ProjectFolder>,
 }
 
 /// One persisted project in the user-visible project list.
@@ -98,6 +100,8 @@ pub struct ProjectListItem {
     pub order: u64,
     /// Archived projects remain visible at the end of the list and can be restored.
     pub archived_at: Option<Timestamp>,
+    /// Folders added beside the root, in order.
+    pub added_folders: Vec<crate::ProjectFolder>,
 }
 
 /// Bounded project list snapshot. `has_more` is explicit instead of silently hiding rows.

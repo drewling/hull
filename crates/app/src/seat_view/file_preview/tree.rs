@@ -312,10 +312,11 @@ impl FilePreview {
             }
             let (weak, name) = (weak.clone(), name.clone());
             popup.item(
-                PopupMenuItem::new("Remove from Project").on_click(move |_, _, cx| {
+                PopupMenuItem::new("Remove from Project").on_click(move |_, window, cx| {
+                    let window = window.window_handle();
                     // The view may already be closed.
                     weak.update(cx, |this, cx| {
-                        this.remove_project_folder(name.clone(), cx);
+                        this.remove_project_folder(name.clone(), window, cx);
                     })
                     .ok();
                 }),
@@ -323,26 +324,39 @@ impl FilePreview {
         })
     }
 
-    fn remove_project_folder(&mut self, name: String, cx: &mut Context<Self>) {
+    fn remove_project_folder(
+        &mut self,
+        name: String,
+        window: gpui::AnyWindowHandle,
+        cx: &mut Context<Self>,
+    ) {
         let Some(project) = self.origin else {
             return;
         };
         let data = self.data.clone();
         self.project_folders_task = Some(cx.spawn(async move |this, cx| {
-            let removed = data.remove_project_folder(project.0, name).await;
-            this.update(cx, |this, cx| {
-                if this.origin != Some(project) {
-                    return;
+            let removed = data.remove_project_folder(project.0, name.clone()).await;
+            // The folder stays listed on failure; the project's events reload the tree on success.
+            let toast = match &removed {
+                Ok(()) => crate::toast_stack::Notice::default().message(format!(
+                    "Removed {name} from the project. Its files stay on disk."
+                )),
+                Err(error) => {
+                    tracing::warn!(%error, "could not remove the project folder");
+                    crate::toast_stack::Notice::error().message(format!(
+                        "Couldn’t remove {name} from the project. It’s still listed. Try again."
+                    ))
                 }
-                match removed {
-                    Ok(()) => this.load_project_tree(cx),
-                    Err(error) => {
-                        tracing::warn!(%error, "could not remove the project folder");
-                        if let Some(tree) = &mut this.file_tree {
-                            tree.error = Some(Rc::new(PathBuf::new()));
-                        }
-                        cx.notify();
-                    }
+            };
+            // The window may have closed.
+            cx.update_window(window, |_, window, cx| {
+                use crate::toast_stack::ToastWindowExt as _;
+                window.push_toast(toast, cx);
+            })
+            .ok();
+            this.update(cx, |this, cx| {
+                if this.origin == Some(project) && removed.is_ok() {
+                    this.load_project_tree(cx);
                 }
             })
             .ok();

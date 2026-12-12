@@ -274,6 +274,9 @@ impl Store {
                 name,
                 root: PathBuf::from(root),
                 created_at: parse_timestamp(&created_at)?,
+                added_folders: crate::project_folders::load_folders(&transaction, project)?
+                    .added()
+                    .to_vec(),
             };
             let mut statement = transaction.prepare(
                 "SELECT id,name,role,created_at,pod_id FROM seats WHERE project_id=?1 ORDER BY created_at,id LIMIT ?2",
