@@ -95,23 +95,25 @@ pub struct ExpandedCommand {
 }
 
 impl ExpandedCommand {
-    /// The finished user message: the instruction layer ahead of what the person typed, with the
-    /// typed text as its display text.
+    /// The finished user message: the instruction layer ahead of what the person typed, then their
+    /// attachments in order, with the typed text as its display text.
     #[must_use]
-    pub fn into_message(self, id: hull_core::MessageId) -> hull_core::Message {
-        hull_core::Message::new(
-            id,
-            hull_core::Role::User,
-            vec![
-                hull_core::ContentBlock::Text {
-                    text: self.instruction_layer,
-                },
-                hull_core::ContentBlock::Text {
-                    text: self.original_message.clone(),
-                },
-            ],
-        )
-        .with_display_text(self.original_message)
+    pub fn into_message(
+        self,
+        id: hull_core::MessageId,
+        attachments: Vec<hull_core::ContentBlock>,
+    ) -> hull_core::Message {
+        let mut content = vec![
+            hull_core::ContentBlock::Text {
+                text: self.instruction_layer,
+            },
+            hull_core::ContentBlock::Text {
+                text: self.original_message.clone(),
+            },
+        ];
+        content.extend(attachments);
+        hull_core::Message::new(id, hull_core::Role::User, content)
+            .with_display_text(self.original_message)
     }
 }
 
@@ -128,6 +130,10 @@ pub enum CommandError {
     NotFound,
     #[error("built-in command is not a prompt template")]
     BuiltIn,
+    #[error(
+        "built-in commands cannot be sent with attachments; remove the files or send the command alone"
+    )]
+    BuiltInWithAttachments,
     #[error("command arguments are malformed")]
     InvalidArguments,
     #[error("command arguments are malformed")]

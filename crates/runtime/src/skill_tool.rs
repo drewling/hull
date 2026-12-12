@@ -12,7 +12,7 @@ pub(super) async fn configured(
         Option<std::path::PathBuf>,
         Option<std::path::PathBuf>,
     ),
-    name: Option<String>,
+    (name, offset): (Option<String>, usize),
     cancellation: CancellationToken,
 ) -> ToolOutcome {
     let (project, project_root, user_root) = roots;
@@ -34,6 +34,7 @@ pub(super) async fn configured(
                 &registry,
                 user_root.is_none(),
                 name.as_deref(),
+                offset,
             ))
         }),
     )
@@ -93,18 +94,19 @@ pub(super) fn invoke_registry(
     registry: &SkillRegistry,
     user_root_missing: bool,
     name: Option<&str>,
+    offset: usize,
 ) -> ToolOutcome {
     if let Some(name) = name {
         return load_from_registry(registry, user_root_missing, name);
     }
-    let page = registry.list();
+    let page = registry.list(offset);
     let mut text = String::from(
         "Available skills (metadata only). Call skill with a name to load one explicitly.\n",
     );
     if page.entries.is_empty() {
         text.push_str("No skills found.\n");
     }
-    for entry in page.entries {
+    for entry in &page.entries {
         let scope = match entry.scope {
             SkillScope::BuiltIn => "Hull",
             SkillScope::Project => "project",
@@ -113,7 +115,12 @@ pub(super) fn invoke_registry(
         let _format_result = writeln!(text, "- {} [{scope}]: {}", entry.name, entry.description);
     }
     if page.omitted > 0 {
-        let _format_result = writeln!(text, "[{} more skills omitted]", page.omitted);
+        let _format_result = writeln!(
+            text,
+            "[{} more skills; call skill with offset {} to continue]",
+            page.omitted,
+            offset + page.entries.len()
+        );
     }
     if page.discovery_incomplete {
         text.push_str(

@@ -88,6 +88,10 @@ impl Runtime {
             .map(|word| word.trim_end_matches(|c: char| c.is_ascii_punctuation() && c != '_'))
             .map(str::to_owned)
             .collect::<Vec<_>>();
+        // A plain message names no skill, so it never touches the registry.
+        if words.is_empty() {
+            return None;
+        }
         self.with_skill_registry(project, move |registry, _| {
             words.into_iter().find(|name| {
                 registry

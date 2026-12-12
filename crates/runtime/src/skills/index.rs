@@ -6,9 +6,10 @@ use super::{
 };
 
 impl SkillRegistry {
-    /// Returns bounded metadata for skills that permit model invocation.
+    /// Returns one bounded page of metadata for skills that permit model invocation, starting
+    /// `offset` skills in.
     #[must_use]
-    pub fn list(&self) -> SkillListPage {
+    pub fn list(&self, offset: usize) -> SkillListPage {
         let mut entries = Vec::new();
         let mut omitted = 0;
         for entry in self
@@ -21,6 +22,7 @@ impl SkillRegistry {
                     .filter(|entry| entry.scope != SkillScope::BuiltIn),
             )
             .filter(|entry| !entry.disable_model_invocation)
+            .skip(offset)
         {
             if entries.len() == MAX_SKILL_LIST_ENTRIES {
                 omitted += 1;
