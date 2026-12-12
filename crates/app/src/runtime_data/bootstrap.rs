@@ -793,13 +793,18 @@ impl RuntimeProjectData {
             .ok_or_else(|| String::from("Hull is shutting down. Reopen the project to retry."))?;
         let runtime_for_work = runtime.clone();
         let create = dispatch_plan.create.clone();
-        execute_work_start_operation(
+        let task = dispatch_plan.create.task;
+        let input = execute_work_start_operation(
             &self.executor,
             "The work or its request could not be saved. Retry the same request.",
             "Hull stopped before saving this work.",
-            async move { runtime_for_work.create_work(create).await },
+            async move {
+                runtime_for_work.create_work(create).await?;
+                runtime_for_work.task_input(project, task).await
+            },
         )
         .await?;
+        dispatch_plan.create.input = input;
         self.dispatch_start_run(runtime, dispatch_plan, guard).await
     }
 

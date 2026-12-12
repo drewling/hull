@@ -655,14 +655,15 @@ fn a_new_seat_runs_nothing_and_its_brief_leads_its_first_task_only() {
                 )],
             })
             .unwrap();
-        text(&store.task_input(project, task).unwrap().unwrap())
+        store.task_input(project, task).unwrap().unwrap()
     };
+    let first = assign("First", "Check the ledger.");
     assert_eq!(
-        assign("First", "Check the ledger."),
-        ["You review evidence.", "Check the ledger."]
+        first.len(),
+        1,
+        "a delegated delivery has one pending message"
     );
-    assert_eq!(
-        assign("Second", "Check the receipts."),
-        ["Check the receipts."]
-    );
+    assert_eq!(text(&first), ["You review evidence.", "Check the ledger."]);
+    let second = assign("Second", "Check the receipts.");
+    assert_eq!(text(&second), ["Check the receipts."]);
 }

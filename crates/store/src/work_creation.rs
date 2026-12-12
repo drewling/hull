@@ -14,11 +14,11 @@ pub struct CreateTaskWithInput {
     pub input: Vec<Message>,
 }
 
-/// Takes the seat's held creation brief, once, as a message that leads its first task's input.
+/// Takes the seat's held creation brief, once, for its first task's input.
 fn take_first_brief(
     transaction: &rusqlite::Transaction<'_>,
     seat: SeatId,
-) -> Result<Option<Message>, StoreError> {
+) -> Result<Option<String>, StoreError> {
     let brief: Option<String> = transaction
         .query_row(
             "SELECT first_brief FROM seats WHERE id=?1",
@@ -33,13 +33,7 @@ fn take_first_brief(
             [seat.to_string()],
         )?;
     }
-    Ok(brief.map(|text| {
-        Message::new(
-            hull_core::MessageId::new(),
-            hull_core::Role::User,
-            vec![hull_core::ContentBlock::Text { text }],
-        )
-    }))
+    Ok(brief)
 }
 
 /// The task input for `seat`, led by its held brief when this is its first task.
@@ -49,7 +43,30 @@ fn first_task_input(
     messages: &[Message],
 ) -> Result<String, StoreError> {
     match take_first_brief(transaction, seat)? {
-        Some(brief) => task_input_json(&[&[brief][..], messages].concat()),
+        Some(brief) if matches!(messages, [message] if message.role() == hull_core::Role::User) => {
+            let message = &messages[0];
+            let mut content = vec![hull_core::ContentBlock::Text { text: brief }];
+            content.extend_from_slice(message.content());
+            let mut message = Message::new(message.id(), message.role(), content);
+            if let Some(label) = messages[0].sender_label() {
+                message = message.with_sender_label(label.to_owned());
+            }
+            if let Some(display) = messages[0].display_text() {
+                message = message.with_display_text(display.to_owned());
+            }
+            task_input_json(&[message])
+        }
+        Some(brief) => task_input_json(
+            &[
+                &[Message::new(
+                    hull_core::MessageId::new(),
+                    hull_core::Role::User,
+                    vec![hull_core::ContentBlock::Text { text: brief }],
+                )][..],
+                messages,
+            ]
+            .concat(),
+        ),
         None => task_input_json(messages),
     }
 }
