@@ -144,6 +144,22 @@ pub(super) async fn seed(
     }
     if let Some(interval) = interval {
         set_presence(&store, PresenceMode::Present, Some(interval))?;
+        // Questions that arrived while away look as they do live: opened at their own time, triaged
+        // and ready, inside an interval that began before the first of them.
+        let started = jiff::Timestamp::now() - jiff::SignedDuration::from_hours(4);
+        let connection = rusqlite::Connection::open(root.join("hull.sqlite"))?;
+        connection.execute(
+            "UPDATE decisions SET away_triage_json='{\"state\":\"ready\"}'",
+            [],
+        )?;
+        connection.execute(
+            "UPDATE activity SET at=(SELECT created_at FROM decisions WHERE decision_id=activity.ref_id) WHERE kind='decision_opened'",
+            [],
+        )?;
+        connection.execute(
+            "UPDATE away_intervals SET started_at=?1 WHERE id=?2",
+            rusqlite::params![started.to_string(), interval.to_string()],
+        )?;
     }
     Ok(format!("seeded the demo project in {}", root.display()))
 }
