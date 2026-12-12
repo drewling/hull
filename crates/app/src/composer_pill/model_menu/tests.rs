@@ -31,10 +31,12 @@ impl Render for ModelMenuHarness {
         self.composer
             .update(cx, |composer, cx| composer.set_status(status, cx));
         div()
-            .on_action(cx.listener(|this, _: &crate::keymap::OpenSettings, _, cx| {
-                this.provider_settings_opened = true;
-                cx.notify();
-            }))
+            .on_action(
+                cx.listener(|this, _: &crate::seat_view::OpenProviderSettings, _, cx| {
+                    this.provider_settings_opened = true;
+                    cx.notify();
+                }),
+            )
             .child(self.composer.clone())
     }
 }

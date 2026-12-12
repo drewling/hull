@@ -88,6 +88,14 @@ pub(crate) fn composer_config(show_model_chip: bool) -> ComposerConfig {
     }
 }
 
+/// How a running turn is ended: Stop also drops a project seat's waiting messages; Interrupt
+/// ends only the turn so the queue carries on.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum StopKind {
+    Stop,
+    Interrupt,
+}
+
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(crate) struct SeatViewTarget {
     pub project: Option<hull_core::ProjectId>,
@@ -299,7 +307,20 @@ impl SeatView {
         let Some(run) = self.active_run() else {
             return false;
         };
-        self.stop_run(self.target, run, cx);
+        self.stop_run(self.target, run, StopKind::Stop, cx);
+        true
+    }
+
+    /// Interrupts the current turn so the seat reads its next queued message. Unlike Stop, this
+    /// cancels only the running turn and keeps every waiting message.
+    pub(crate) fn interrupt_for_queue(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(run) = self
+            .active_run()
+            .filter(|_| !self.queued_messages.is_empty())
+        else {
+            return false;
+        };
+        self.stop_run(self.target, run, StopKind::Interrupt, cx);
         true
     }
 
@@ -310,7 +331,13 @@ impl SeatView {
         }
     }
 
-    fn stop_run(&mut self, target: SeatViewTarget, run: RunId, cx: &mut Context<Self>) {
+    fn stop_run(
+        &mut self,
+        target: SeatViewTarget,
+        run: RunId,
+        kind: StopKind,
+        cx: &mut Context<Self>,
+    ) {
         if self.target != target {
             return;
         }
@@ -324,9 +351,9 @@ impl SeatView {
         cx.spawn(async move |this, cx| {
             // Stopping a project seat also drops its waiting messages so it stays stopped. The
             // Hull lead keeps them: they carry Away answers that only their exact hook may claim.
-            let result = match target.project {
-                Some(project) => data.stop_seat(project, target.seat).await,
-                None => data.cancel_run(run).await,
+            let result = match (target.project, kind) {
+                (Some(project), StopKind::Stop) => data.stop_seat(project, target.seat).await,
+                _ => data.cancel_run(run).await,
             };
             // The view or window may already be closed.
             this.update(cx, |this, cx| {
@@ -339,7 +366,15 @@ impl SeatView {
                     this.stop_error = Some((
                         target,
                         run,
-                        "Could not confirm the stop. Check the seat status and try again.".into(),
+                        match kind {
+                            StopKind::Stop => {
+                                "Could not confirm the stop. Check the seat status and try again."
+                            }
+                            StopKind::Interrupt => {
+                                "Could not interrupt the turn. Check the seat status and try again."
+                            }
+                        }
+                        .into(),
                     ));
                 }
                 cx.notify();
@@ -976,6 +1011,20 @@ impl SeatView {
         }));
     }
 
+    /// A seat or editor may have saved the file the viewer shows; the viewer re-reads it.
+    fn refresh_open_file(&self, cx: &mut Context<Self>) {
+        let (Some(window), preview) = (cx.active_window(), self.file_preview.clone()) else {
+            return;
+        };
+        cx.defer(move |cx| {
+            window
+                .update(cx, |_, window, cx| {
+                    preview.update(cx, |preview, cx| preview.refresh_open_file(window, cx));
+                })
+                .ok();
+        });
+    }
+
     fn observe_run_changes(&mut self, cx: &mut Context<Self>) {
         use hull_runtime::RuntimeChange;
         use tokio::sync::broadcast::error::RecvError;
@@ -991,6 +1040,7 @@ impl SeatView {
                             if project.is_some() && project == view.target.project {
                                 view.file_preview
                                     .update(cx, |preview, cx| preview.refresh_project_folders(cx));
+                                view.refresh_open_file(cx);
                             }
                         });
                         if open.is_err() {
@@ -1005,6 +1055,7 @@ impl SeatView {
                 if this
                     .update(cx, |view, cx| {
                         let target = view.target;
+                        view.refresh_open_file(cx);
                         if change.is_some_and(|change| {
                             change.project != target.project || change.owner != target.seat
                         }) {

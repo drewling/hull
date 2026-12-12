@@ -184,12 +184,16 @@ fn task_result_page_response(
         TaskResultPage::NoResult { run } => (run, None, None),
     };
     let guidance = task_result_guidance(record.state, result.is_some());
+    let failure_reason = (record.state == RunState::Failed)
+        .then_some(record.error.as_deref())
+        .flatten();
     let mut response = serde_json::json!({
         "project": project,
         "task": task,
         "run": record.context.run,
         "owner": record.context.owner,
         "run_state": record.state,
+        "failure_reason": failure_reason,
         "result": result,
         "guidance": guidance,
     });
@@ -211,14 +215,17 @@ fn task_result_page_response(
 fn task_result_guidance(state: RunState, has_result: bool) -> Option<&'static str> {
     match (state, has_result) {
         (RunState::Completed, true) => None,
-        (RunState::Running, _) => {
-            Some("The worker run is still active; read this task result again after it finishes.")
-        }
-        (RunState::Completed, false) => Some(
-            "The worker run completed without a final text reply. Check project.list_active_work before reporting a result.",
+        (RunState::Running, _) => Some(
+            "The worker run is still active and its outcome reaches you automatically when it ends. End your turn instead of polling.",
         ),
-        (RunState::Interrupted | RunState::Failed | RunState::Cancelled, _) => Some(
-            "No completed worker result is available. Check project.list_active_work before deciding whether to retry or reassign the work.",
+        (RunState::Completed, false) => Some(
+            "The worker run completed without a final text reply. Ask the seat for the result, or reassign the work.",
+        ),
+        (RunState::Failed, _) => Some(
+            "The last attempt failed (see failure_reason). The task is still pending and recoverable: message the seat again to retry, or reassign it.",
+        ),
+        (RunState::Interrupted | RunState::Cancelled, _) => Some(
+            "The last attempt was stopped before it finished. The task is still pending: message the seat again to continue, or reassign it.",
         ),
     }
 }
@@ -234,5 +241,43 @@ fn unavailable() -> ToolOutcome {
     ToolOutcome::Error {
         code: "task_result_unavailable".into(),
         message: "the task result could not be read".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hull_core::{RunContext, RunRecord, RunTarget};
+
+    #[test]
+    fn a_failed_run_returns_its_reason_and_says_the_task_is_recoverable() {
+        let project = ProjectId::new();
+        let record = RunRecord {
+            context: RunContext {
+                run: RunId::new(),
+                owner: SeatId::new(),
+                target: RunTarget::Project {
+                    project,
+                    task: TaskId::new(),
+                },
+            },
+            state: RunState::Failed,
+            attempt: AttemptId::from_number(1).unwrap(),
+            route_id: "route".into(),
+            model: "model".into(),
+            error: Some("A configured hook failed, so the run stopped.".into()),
+            source_task_id: None,
+        };
+        let outcome = task_result_page_response(
+            project,
+            TaskId::new(),
+            TaskResultPage::NoResult { run: record },
+        );
+        let ToolOutcome::Success { content } = outcome else {
+            panic!("expected a success outcome");
+        };
+        let text = format!("{content:?}");
+        assert!(text.contains("A configured hook failed"), "{text}");
+        assert!(text.contains("recoverable"), "{text}");
     }
 }

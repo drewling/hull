@@ -531,6 +531,26 @@ pub(crate) fn action_button(
     style_action_button(Button::new(id), variant, size)
 }
 
+/// A small quiet icon-only action with a tooltip and an accessible name, such as Rewind or Take back.
+pub(crate) fn quiet_icon_action(
+    id: impl Into<gpui::ElementId>,
+    icon: gpui_component::IconName,
+    (tooltip, accessibility_label): (&str, impl Into<gpui::SharedString>),
+    cx: &gpui::App,
+) -> Button {
+    action_button(id, ActionVariant::QuietIcon, ActionSize::Small)
+        .small()
+        .size(px(20.0))
+        .px(px(0.0))
+        .child(
+            gpui_component::Icon::new(icon)
+                .with_size(px(14.0))
+                .text_color(cx.hull_theme().text_muted),
+        )
+        .tooltip(tooltip.to_owned())
+        .accessibility_label(accessibility_label)
+}
+
 pub(crate) fn style_action_button(
     button: Button,
     variant: ActionVariant,

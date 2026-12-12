@@ -227,9 +227,7 @@ use hull_core::{
     CreateMissionInput, CreatePodInput, CreateSliceInput, ProjectListPage, ProjectMissionSnapshot,
     ProjectRoster, ProjectSeatCursor, RenamePodInput, RenameSeatInput, SeatRecord, SetSeatPodInput,
 };
-use hull_core::{
-    CreateWorkInput, PendingWorkObligations, ProjectActiveWorkPage, WorkCancellationRecord,
-};
+use hull_core::{PendingWorkObligations, ProjectActiveWorkPage, WorkCancellationRecord};
 use hull_mcp::{McpError, McpSession};
 use hull_providers::calculate_usage_cost;
 use hull_store::{WakeState, WakeStopReason};

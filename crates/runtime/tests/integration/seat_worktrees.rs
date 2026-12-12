@@ -145,26 +145,9 @@ async fn lead_request(runtime: &Runtime, project: ProjectId, lead: SeatId, text:
         .unwrap();
 }
 
-/// Runs a worker's first instructions to completion.
+/// Gives a worker its first assignment, which carries its held brief, and runs it to completion.
 async fn run_worker(runtime: &Runtime, project: ProjectId, seat: SeatId) {
-    let wakes = runtime
-        .pending_wakes_due(project, Timestamp::now(), 10)
-        .await
-        .unwrap();
-    let wake = wakes
-        .into_iter()
-        .find(|wake| matches!(wake.target, hull_core::WakeTarget::Project { seat: target, .. } if target == seat))
-        .unwrap();
-    runtime
-        .dispatch_wake(WakeDispatchInput {
-            project: Some(project),
-            wake,
-            route: Some(RouteId::from("team")),
-            effort: None,
-            max_output_tokens: None,
-        })
-        .await
-        .unwrap();
+    lead_request(runtime, project, seat, "Edit notes.txt").await;
 }
 
 #[tokio::test]

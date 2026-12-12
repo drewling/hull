@@ -4,6 +4,7 @@ mod feedback;
 mod paging;
 mod presentation;
 
+use crate::components::MenuStyle as _;
 use crate::theme::ActiveHullTheme as _;
 use gpui::{
     Context, DismissEvent, EventEmitter, FocusHandle, InteractiveElement, Render, ScrollHandle,
@@ -33,7 +34,6 @@ const TODO_PLAN_ITEM_HEIGHT: f32 = 40.0;
 const TODO_PLAN_ICON_GAP: f32 = 10.0;
 const TODO_PLAN_SCROLL_MAX_HEIGHT: f32 = 300.0;
 const WORK_PLAN_POPOVER_WIDTH: f32 = 272.0;
-const WORK_PLAN_PANEL_RADIUS: f32 = 12.0;
 const WORK_PLAN_LOADING_BODY_MIN_HEIGHT: f32 = 64.0;
 const WORK_PLAN_LOADING_BODY_TOP: f32 = 18.0;
 const WORK_PLAN_RETRY_WIDTH: f32 = 240.0;
@@ -325,14 +325,7 @@ impl Render for SeatTodoView {
             .map(|panel| crate::components::popup_fallback_scroll(panel, &self.fallback_scroll))
             .flex()
             .flex_col()
-            .rounded(px(WORK_PLAN_PANEL_RADIUS))
-            // Keep the stroke inside the measured header and body bounds.
-            .shadow(vec![
-                gpui::BoxShadow::new(px(0.), px(0.), theme.border.into())
-                    .spread_radius(px(1.))
-                    .inset(),
-            ])
-            .bg(theme.raised)
+            .menu_surface_style(cx)
             .text_color(theme.text)
             .child(self.render_popover_header(cx));
         panel = match &self.state {

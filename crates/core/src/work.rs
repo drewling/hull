@@ -22,15 +22,6 @@ pub struct CreateWorkInput {
     pub input: Vec<Message>,
 }
 
-/// A lead-authored task whose intent and initial wake are committed together.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct CreateProjectLeadWorkInput {
-    pub work: CreateWorkInput,
-    pub run: RunId,
-    pub owner: SeatId,
-    pub wake: WakeId,
-}
-
 /// Failure reported when a durable wake cannot be delivered.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

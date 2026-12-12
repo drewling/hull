@@ -7,7 +7,6 @@ use gpui_component::input::InputContent;
 use gpui_kit::TestSupportExt as _;
 use hull_core::RunId;
 
-use crate::components::{ActionSize, ActionVariant, action_button};
 use crate::runtime_data::{QueuedSeatMessage, StartedRun, TakenBackMessage};
 use crate::theme::{self, ActiveHullTheme as _};
 use crate::toast_stack::ToastWindowExt as _;
@@ -254,6 +253,14 @@ impl SeatView {
             return None;
         }
         let theme = cx.hull_theme();
+        // The hint shows while a turn is running, since that is what the shortcut interrupts.
+        let interrupt_hint = self
+            .active_run()
+            .and_then(|_| cx.try_global::<crate::keymap::KeymapState>())
+            .and_then(|state| {
+                crate::keymap::display_state_chord(crate::keymap::ActionId::InterruptQueue, state)
+            })
+            .map(|chord| format!("{chord} Interrupt"));
         let rows = self
             .queued_messages
             .iter()
@@ -295,17 +302,34 @@ impl SeatView {
                                     )
                                     .child(label("Queued".into(), theme.text_muted)),
                             )
-                            // Only the user's own message can be taken back.
-                            .children(queued.sender.is_none().then(|| {
-                                action_button(id.clone(), ActionVariant::Quiet, ActionSize::Small)
-                                    .debug_selector(move || id.clone())
-                                    .label("Take back")
-                                    .accessibility_label("Take back this queued message")
-                                    .disabled(self.taking_back.contains(&run))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.take_back_message(run, cx);
-                                    }))
-                            })),
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(theme::spacing::SM))
+                                    .children(
+                                        interrupt_hint
+                                            .clone()
+                                            .filter(|_| index == 0)
+                                            .map(|hint| label(hint, theme.text_muted)),
+                                    )
+                                    // Only the user's own message can be taken back.
+                                    .children(queued.sender.is_none().then(|| {
+                                        crate::components::quiet_icon_action(
+                                            id.clone(),
+                                            gpui_component::IconName::Undo2,
+                                            ("Take back", "Take back this queued message"),
+                                            cx,
+                                        )
+                                        .debug_selector(move || id.clone())
+                                        .disabled(self.taking_back.contains(&run))
+                                        .on_click(
+                                            cx.listener(move |this, _, _, cx| {
+                                                this.take_back_message(run, cx);
+                                            }),
+                                        )
+                                    })),
+                            ),
                     )
                     .child(
                         div()

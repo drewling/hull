@@ -61,7 +61,7 @@ pub(crate) fn tool_schemas() -> Vec<ToolSchema> {
             }),
         ),
         super::away_decision::schema(),
-        super::project::seat_listing_schema(),
+        super::project::host_seat_listing_schema(),
         super::project::create_seat_schema(),
         super::project::create_mission_schema(),
         super::project::create_slice_schema(),
@@ -80,7 +80,7 @@ pub(crate) fn tool_schemas() -> Vec<ToolSchema> {
                 "additionalProperties": false
             }),
         ),
-        super::project::active_work_schema(),
+        super::project::host_active_work_schema(),
         super::project::host_task_result_schema(),
         crate::project_list_dir::schema(),
         super::messaging::tool_schema(),

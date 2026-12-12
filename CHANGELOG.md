@@ -2,6 +2,28 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-alpha.32 (2026-12-12)
+
+### New
+
+- Press Control+Return to interrupt a seat's current turn so it reads the message you queued next. Stop still clears a project seat's queue.
+- Open Markdown, source and image previews refresh after Hull activity. If a file can no longer be read, you can retry.
+- Other chats fade in behind the selected one as the team grid opens.
+
+### Improved
+
+- Take back on a queued message is now an icon, the same as the rewind button, and a hint shows the interrupt shortcut.
+- The work plan popover uses the same menu surface as the other menus.
+- A new seat holds its instructions until you give it work, instead of starting a run on its own. The first task it gets carries them.
+- Hull chat only offers actions it can run, and points to the project lead for seat tasks.
+- A failed delegated task reports why it failed and that it can be retried. Active work shows whether a seat is running it.
+- Models listed only in your provider catalogue use their real context limits, and a prompt too large to compact reports that clearly.
+
+### Fixed
+
+- Manage providers in the model menu opens the Providers page.
+- Two edits to one file in the same step no longer fail after a single read, and an edit outside the part you read shows the valid byte range.
+
 ## v0.1.0-alpha.31 (2026-12-12)
 
 ### New

@@ -210,6 +210,62 @@ async fn project_edits_and_patches_chain_after_one_full_read() {
 }
 
 #[tokio::test]
+async fn two_edits_in_one_batch_follow_one_full_read() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    fs::create_dir_all(&project_root).unwrap();
+    let path = project_root.join("notes.txt");
+    fs::write(&path, "one\ntwo\n").unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "read",
+            "project.read_file",
+            serde_json::json!({"path":"notes.txt"}),
+        ),
+        tool_calls_turn(&[
+            (
+                "edit-1",
+                "project.edit",
+                serde_json::json!({"path":"notes.txt","old_string":"one","new_string":"1"}),
+            ),
+            (
+                "edit-2",
+                "project.edit",
+                serde_json::json!({"path":"notes.txt","old_string":"two","new_string":"2"}),
+            ),
+        ]),
+        text_turn("done"),
+    ]));
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        provider,
+        vec![
+            ToolRegistration::project_file_read(project, project_root.clone()),
+            ToolRegistration::project_edit(project, project_root.clone()),
+        ],
+    );
+    create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
+    generate_command(
+        &runtime,
+        CommandId::new(),
+        RunId::new(),
+        task,
+        Scope::new(project, None, None).unwrap(),
+        seat,
+        MessageId::new(),
+        "edit the file twice",
+        Some(64),
+    )
+    .await
+    .unwrap();
+    assert_file_contents(&path, "1\n2\n");
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn failed_patch_and_edit_keep_the_read_and_a_whole_file_page_authorizes_edits() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");

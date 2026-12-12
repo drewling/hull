@@ -110,7 +110,7 @@ pub(crate) use work_validation::{
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 111;
+pub const CURRENT_SCHEMA_VERSION: i64 = 112;
 /// SQLite `application_id` stamped on every Hull database ("HULL" in ASCII).
 const HULL_APPLICATION_ID: i64 = 0x4855_4C4C;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -471,6 +471,7 @@ pub enum SeatInputKind {
     Name,
     Role,
     Identity,
+    FirstBrief,
     ModelRoute,
     TurnLimit,
 }
@@ -483,6 +484,7 @@ impl SeatInputKind {
                 "seat role must be a non-empty descriptive value of at most 128 characters"
             }
             Self::Identity => "seat icon or role instructions are invalid",
+            Self::FirstBrief => "seat first-task brief must be non-empty and at most 1 MiB",
             Self::ModelRoute => "seat model route identifier is invalid",
             Self::TurnLimit => "seat turn limit must be greater than zero",
         }

@@ -400,7 +400,7 @@ impl SeatView {
             }
             ComposerEvent::Stop => {
                 if let Some(run) = self.active_run() {
-                    self.stop_run(self.target, run, cx);
+                    self.stop_run(self.target, run, super::StopKind::Stop, cx);
                 }
             }
             ComposerEvent::RecoveryAction(index, identity)

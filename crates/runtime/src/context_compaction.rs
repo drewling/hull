@@ -34,14 +34,36 @@ pub(super) struct CompactionLimits {
     pub summary_output: u32,
 }
 
+impl Runtime {
+    /// The route model's context window and, when known, its output ceiling: Hull's built-in
+    /// entry for this model id, else the saved provider catalogue.
+    pub(super) async fn route_model_limits(&self, route: &Route) -> Option<(u32, Option<u32>)> {
+        if let Some(info) = model_info(&route.model) {
+            return Some((info.context_window_tokens, Some(info.max_output_tokens)));
+        }
+        let cached = self.cached_route_models(route.id.clone()).await.ok()??;
+        let crate::RouteModelDiscovery::Complete { models } = cached.outcome else {
+            return None;
+        };
+        let model = models.into_iter().find(|model| model.id == route.model)?;
+        Some((model.context_window_tokens?, model.max_output_tokens))
+    }
+}
+
 impl CompactionLimits {
-    pub(super) fn for_model(model_id: &str, configured_output: Option<u32>) -> Self {
-        let (context_window, max_output) = model_info(model_id).map_or(
+    /// `known` is the route model's limits; absent limits keep the conservative defaults.
+    pub(super) fn new(known: Option<(u32, Option<u32>)>, configured_output: Option<u32>) -> Self {
+        let (context_window, max_output) = known.map_or(
             (
                 UNKNOWN_MODEL_CONTEXT_TOKENS,
                 UNKNOWN_MODEL_OUTPUT_RESERVE_TOKENS,
             ),
-            |info| (info.context_window_tokens, info.max_output_tokens),
+            |(window, output)| {
+                (
+                    window,
+                    output.unwrap_or(UNKNOWN_MODEL_OUTPUT_RESERVE_TOKENS),
+                )
+            },
         );
         let output_reserve = configured_output.map_or(max_output, |tokens| tokens.min(max_output));
         Self {
@@ -56,15 +78,16 @@ impl CompactionLimits {
     /// Whether the last provider-reported context size leaves at least half of the input room
     /// free, so the next request cannot plausibly overflow and needs no count round trip.
     pub(super) fn clearly_fits(self, last_context_tokens: u64) -> bool {
-        let input_limit = self
-            .context_window
-            .saturating_sub(self.output_reserve.max(20_000));
-        last_context_tokens <= u64::from(input_limit / 2)
+        last_context_tokens <= u64::from(self.input_limit() / 2)
+    }
+
+    pub(super) fn input_limit(self) -> u32 {
+        self.context_window
+            .saturating_sub(self.output_reserve.max(20_000))
     }
 
     pub(super) fn budget(self, prompt_tokens: u32) -> EffectiveBudget {
-        let reserve = self.output_reserve.max(20_000);
-        let input_limit = self.context_window.saturating_sub(reserve);
+        let input_limit = self.input_limit();
         EffectiveBudget {
             context_tokens: self.context_window,
             output_tokens: self.output_reserve,

@@ -194,7 +194,7 @@ impl Runtime {
                         runtime.record_file_saved(&change.target.identity, owner, new_hash.clone());
                         if let Some(hash) = new_hash.filter(|_| whole_file_reads.contains(&change.path)) {
                             // The agent saw the whole file and wrote this content, so it may patch again.
-                            crate::project_edit::record_read(
+                            crate::project_edit::record_installed_read(
                                 &runtime,
                                 (project, owner, run_id, tool_round, change.path.clone()),
                                 crate::project_edit::ReadReceipt {

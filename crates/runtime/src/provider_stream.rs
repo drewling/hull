@@ -248,8 +248,7 @@ impl Runtime {
         snapshot: Arc<Mutex<Option<ProvisionalOutput>>>,
     ) -> Result<ProviderTurn, (RuntimeError, Box<ProviderTurn>)> {
         let route_id = request.route().id.clone();
-        let provider_id = request.route().provider.as_str().to_owned();
-        let model = request.route().model.clone();
+        let route = request.route().clone();
         let mut sequence = 0_u64;
         if let Some(publication) = &publication
             && publication.context_usage
@@ -549,23 +548,22 @@ impl Runtime {
                     .sequence
                     .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
                     + 1;
-                let context_usage = turn
-                    .tokens
-                    .filter(|usage| {
-                        usage.input > 0
-                            || usage.cache_read.is_some()
-                            || usage.cache_write.is_some()
-                            || usage.cache_write_details.is_some()
-                    })
-                    .map_or(ContextUsageState::Unknown, |tokens| {
-                        let context_window_tokens =
-                            hull_providers::model_info_for(&provider_id, &model)
-                                .map(|info| info.context_window_tokens);
-                        ContextUsageState::Reported(ContextUsageSnapshot {
-                            tokens,
-                            context_window_tokens,
-                        })
-                    });
+                let usage = turn.tokens.filter(|usage| {
+                    usage.input > 0
+                        || usage.cache_read.is_some()
+                        || usage.cache_write.is_some()
+                        || usage.cache_write_details.is_some()
+                });
+                let context_usage = match usage {
+                    None => ContextUsageState::Unknown,
+                    Some(tokens) => ContextUsageState::Reported(ContextUsageSnapshot {
+                        tokens,
+                        context_window_tokens: self
+                            .route_model_limits(&route)
+                            .await
+                            .map(|(window, _)| window),
+                    }),
+                };
                 self.publish_provisional(
                     publication,
                     &cancellation,
