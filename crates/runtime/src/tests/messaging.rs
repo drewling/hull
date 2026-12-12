@@ -1299,5 +1299,18 @@ async fn an_assignment_carries_its_slice_and_rejects_foreign_scope() {
     assert_eq!(snapshot.scope.mission(), Some(mission));
     assert_eq!(snapshot.scope.slice(), Some(slice));
     assert_eq!(snapshot.owner, ids.bravo);
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while runtime
+            .mission_usage_totals(ids.project, mission)
+            .await
+            .unwrap()
+            .responses
+            == 0
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the delivered run's usage belongs to the slice's mission");
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
