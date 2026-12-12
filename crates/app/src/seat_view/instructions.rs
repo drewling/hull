@@ -4,13 +4,12 @@ use gpui::{
     App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
     Task, Window, div, prelude::*, px,
 };
-use gpui_component::{
-    Disableable as _, WindowExt as _,
-    input::{IndentInline, OutdentInline, Textarea, TextareaState},
-};
+use gpui_component::{Disableable as _, WindowExt as _, input::TextareaState};
 use hull_core::{ProjectId, SeatId};
 
-use crate::components::{ActionSize, ActionVariant, action_button};
+use crate::components::{
+    ActionSize, ActionVariant, action_button, instructions_error, instructions_textarea,
+};
 use crate::dialogs::WindowDialogExt as _;
 use crate::runtime_data::{RuntimeHostData, instructions::InstructionsError};
 use crate::theme::{ActiveHullTheme as _, META_SIZE, spacing};
@@ -29,7 +28,12 @@ pub(super) struct SeatInstructions {
 }
 
 impl SeatInstructions {
+    /// Reads the saved instructions; a failed read leaves Retry beside the error.
     fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.task.is_some() {
+            return;
+        }
+        self.error = None;
         let (data, project, seat) = (self.data.clone(), self.project, self.seat);
         let handle = window.window_handle();
         self.task = Some(cx.spawn(async move |this, cx| {
@@ -53,6 +57,7 @@ impl SeatInstructions {
             })
             .ok();
         }));
+        cx.notify();
     }
 
     /// Saves `prompt`, where `None` (and blank text) clears the seat's instructions, then closes.
@@ -96,28 +101,12 @@ impl Render for SeatInstructions {
             .flex()
             .flex_col()
             .gap(px(spacing::XS))
-            .child(
-                div()
-                    .w_full()
-                    // Textarea binds Tab to indent; in a dialog Tab moves focus instead.
-                    .capture_action(|_: &IndentInline, window, cx| {
-                        window.focus_next(cx);
-                        window.prevent_default();
-                        cx.stop_propagation();
-                    })
-                    .capture_action(|_: &OutdentInline, window, cx| {
-                        window.focus_prev(cx);
-                        window.prevent_default();
-                        cx.stop_propagation();
-                    })
-                    .child(
-                        Textarea::new(&self.editor)
-                            .aria_label("Seat instructions")
-                            .disabled(!self.loaded || self.busy)
-                            .w_full()
-                            .h(px(EDITOR_HEIGHT)),
-                    ),
-            )
+            .child(instructions_textarea(
+                &self.editor,
+                "Seat instructions",
+                !self.loaded || self.busy,
+                EDITOR_HEIGHT,
+            ))
             .child(
                 div()
                     .text_size(px(META_SIZE))
@@ -125,15 +114,23 @@ impl Render for SeatInstructions {
                     .child("Added to Hull’s instructions and the project’s AGENTS.md for this seat only."),
             )
             .when_some(self.error, |content, error| {
-                content.child(
-                    div()
-                        .id("seat-instructions-error")
-                        .role(gpui::Role::Status)
-                        .aria_label(error)
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.status_error)
-                        .child(error),
-                )
+                let retry = (!self.loaded).then(|| {
+                    action_button(
+                        "retry-seat-instructions",
+                        ActionVariant::Default,
+                        ActionSize::Small,
+                    )
+                    .label("Retry")
+                    .disabled(self.task.is_some())
+                    .on_click(cx.listener(|this, _, window, cx| this.load(window, cx)))
+                    .into_any_element()
+                });
+                content.child(instructions_error(
+                    "seat-instructions-error",
+                    error,
+                    retry,
+                    cx,
+                ))
             })
     }
 }
@@ -196,4 +193,117 @@ pub(super) fn open(
             .footer(footer)
             .on_ok(save.confirm())
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::VisualTestContext;
+    use gpui_component::input::{IndentInline, OutdentInline};
+
+    fn open_view<'a>(
+        cx: &'a mut gpui::TestAppContext,
+        data: &RuntimeHostData,
+        project: ProjectId,
+        seat: SeatId,
+    ) -> (Entity<SeatInstructions>, &'a mut VisualTestContext) {
+        let data = data.clone();
+        cx.add_window_view(move |window, cx| {
+            let editor = cx.new(|cx| TextareaState::new(window, cx));
+            let mut view = SeatInstructions {
+                data,
+                project,
+                seat,
+                editor,
+                loaded: false,
+                busy: false,
+                error: None,
+                task: None,
+            };
+            view.load(window, cx);
+            view
+        })
+    }
+
+    #[gpui::test]
+    async fn retry_recovers_from_a_failed_read_and_failed_save_keeps_the_draft(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        test_cx.executor().allow_parking();
+        test_cx.update(crate::theme::init_test_app);
+        let (_root, runtime, executor, data) =
+            crate::runtime_data::test_support::routed_question_runtime_fixture();
+        let (project, seat, other) = (data.project(), SeatId::new(), SeatId::new());
+        // The seat does not exist yet, so the first read fails.
+        let (view, window) = open_view(test_cx, &data.host_data(), project, seat);
+        window
+            .condition(&view, |view, _| view.task.is_none() && view.error.is_some())
+            .await;
+        assert!(!view.read_with(window, |view, _| view.loaded));
+        for (id, role) in [(seat, "Review carefully."), (other, "Someone else.")] {
+            executor
+                .block_on(runtime.create_seat(project, id, "Seat".into(), "worker".into()))
+                .unwrap();
+            executor
+                .block_on(runtime.set_seat_role_prompt(project, id, Some(role.into())))
+                .unwrap();
+        }
+
+        // Retry twice in a row: the second is ignored while the first is in flight.
+        window.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.load(window, cx);
+                view.load(window, cx);
+            });
+        });
+        window
+            .condition(&view, |view, _| view.loaded && view.task.is_none())
+            .await;
+        let editor = view.read_with(window, |view, _| view.editor.clone());
+        assert_eq!(
+            editor.read_with(window, |editor, _| editor.value().to_string()),
+            "Review carefully."
+        );
+
+        // Tab and Shift-Tab leave the text alone: they move focus instead of indenting.
+        window.dispatch_action(IndentInline);
+        window.dispatch_action(OutdentInline);
+        assert_eq!(
+            editor.read_with(window, |editor, _| editor.value().to_string()),
+            "Review carefully."
+        );
+
+        // A save the runtime rejects keeps the draft and the dialog's state.
+        let draft = "x".repeat(hull_core::MAX_SEAT_ROLE_PROMPT_BYTES + 1);
+        window.update(|window, cx| {
+            editor.update(cx, |editor, cx| editor.set_value(draft.clone(), window, cx));
+            view.update(cx, |view, cx| view.save(Some(draft.clone()), window, cx));
+        });
+        window
+            .condition(&view, |view, _| !view.busy && view.error.is_some())
+            .await;
+        assert_eq!(
+            editor.read_with(window, |editor, _| editor.value().len()),
+            draft.len()
+        );
+        assert_eq!(
+            executor
+                .block_on(runtime.seat_role_prompt(project, seat))
+                .unwrap()
+                .as_deref(),
+            Some("Review carefully.")
+        );
+    }
+
+    #[gpui::test]
+    async fn closing_during_a_retry_drops_the_read(test_cx: &mut gpui::TestAppContext) {
+        test_cx.executor().allow_parking();
+        test_cx.update(crate::theme::init_test_app);
+        let (_root, _runtime, _executor, data) =
+            crate::runtime_data::test_support::routed_question_runtime_fixture();
+        let (view, window) = open_view(test_cx, &data.host_data(), data.project(), SeatId::new());
+        window.update(|window, _| window.remove_window());
+        window.run_until_parked();
+        assert!(view.read_with(window, |view, _| !view.loaded));
+    }
 }

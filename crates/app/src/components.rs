@@ -419,11 +419,13 @@ fn reveal_bounds(
 mod button_style;
 mod copy_button;
 mod disclosure;
+mod instructions_editor;
 mod list_state;
 mod menu_style;
 mod resize_divider;
 mod toggle;
 pub(crate) use disclosure::{DisclosureChevron, DisclosureReveal, enter_progress};
+pub(crate) use instructions_editor::{instructions_error, instructions_textarea};
 pub(crate) use toggle::{checkbox, toggle};
 
 pub(crate) use button_style::native_glass;
