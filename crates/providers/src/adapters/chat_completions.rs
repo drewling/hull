@@ -167,11 +167,10 @@ impl Provider for ChatCompletionsAdapter {
             }
             let client = client?;
             let tool_names = WireToolNames::new(request.tools())?;
-            let body = request_body(&request)?;
             let mut builder = client
                 .post(url)
                 .header("content-type", "application/json")
-                .json(&body);
+                .json(&request_body(&request)?);
             builder = with_openrouter_attribution(builder, &base_url);
             let secret = match credentials {
                 Some(credentials) => {

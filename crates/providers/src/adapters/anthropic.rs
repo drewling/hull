@@ -196,7 +196,10 @@ impl AnthropicAdapter {
         } else {
             request.header("x-api-key", secret.expose())
         };
-        let response = super::shared::send_cancellable(request.json(&body), cancellation).await?;
+        let request = request.json(&body);
+        // The request holds the serialized body; the JSON tree is not needed while it waits.
+        drop(body);
+        let response = super::shared::send_cancellable(request, cancellation).await?;
         let response =
             super::shared::checked_response(response, cancellation, Some(secret.expose())).await?;
         Ok((response, oauth, secret))
