@@ -47,6 +47,10 @@ pub(super) struct RuntimeInner {
     pub(super) store_workers: tokio_util::task::TaskTracker,
     pub(super) active: Mutex<HashMap<RunId, Arc<ActiveRun>>>,
     pub(super) queued_seat_messages: Mutex<HashMap<SeatKey, QueuedSeatMessages>>,
+    /// Saved messages waiting for their seat's delivery worker, oldest first. A seat has an entry
+    /// only while a worker is draining it.
+    pub(super) seat_deliveries:
+        Mutex<HashMap<SeatId, std::collections::VecDeque<hull_store::PendingMessage>>>,
     /// Serializes seat-message admission against a project stop snapshot.
     pub(super) seat_submission_gate: tokio::sync::Mutex<()>,
     pub(super) changes: broadcast::Sender<RuntimeChange>,
@@ -473,6 +477,7 @@ impl Runtime {
                 store_workers,
                 active: Mutex::new(HashMap::new()),
                 queued_seat_messages: Mutex::new(HashMap::new()),
+                seat_deliveries: Mutex::new(HashMap::new()),
                 seat_submission_gate: tokio::sync::Mutex::new(()),
                 changes,
                 tool_activity: Arc::new(super::tool_activity::ToolActivityRegistry::default()),

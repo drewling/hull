@@ -2,7 +2,7 @@ use super::{
     Actor, CreateWorkInput, Message, ProjectId, RunId, SeatId, Store, StoreError, TaskId, parse_id,
     validate_project_exists, validate_scope_parents, validate_seat_membership,
 };
-use hull_core::{CreateMissionInput, CreateSliceInput};
+use hull_core::{CreateMissionInput, CreateSliceInput, MissionId, SliceId};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 /// Input for atomically creating a task and the messages its seat starts from.
@@ -151,6 +151,43 @@ impl Store {
             )?;
             transaction.commit()?;
             Ok(())
+        })
+    }
+
+    /// Resolves the mission, and slice, an assignment names inside `project`: a slice implies its
+    /// mission. `None` when either is missing, belongs to another project, or does not match.
+    ///
+    /// # Errors
+    /// Returns an error if the database read fails.
+    pub fn delegation_scope(
+        &self,
+        project: ProjectId,
+        mission: Option<MissionId>,
+        slice: Option<SliceId>,
+    ) -> Result<Option<(MissionId, Option<SliceId>)>, StoreError> {
+        self.with_connection(|connection| {
+            let mission = match slice {
+                Some(slice) => connection
+                    .query_row(
+                        "SELECT mission_id FROM slices WHERE project_id=?1 AND id=?2",
+                        params![project.to_string(), slice.to_string()],
+                        |row| row.get::<_, String>(0),
+                    )
+                    .optional()?
+                    .map(|found| parse_id::<MissionId>(&found))
+                    .transpose()?
+                    .filter(|found| mission.is_none_or(|named| named == *found)),
+                None => mission.filter(|named| {
+                    connection
+                        .query_row(
+                            "SELECT EXISTS(SELECT 1 FROM missions WHERE project_id=?1 AND id=?2)",
+                            params![project.to_string(), named.to_string()],
+                            |row| row.get(0),
+                        )
+                        .unwrap_or(false)
+                }),
+            };
+            Ok(mission.map(|mission| (mission, slice)))
         })
     }
 
