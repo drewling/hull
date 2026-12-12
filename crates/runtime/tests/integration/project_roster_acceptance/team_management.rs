@@ -224,3 +224,91 @@ async fn new_seats_start_on_the_chosen_or_the_creators_model() {
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
+
+fn tool_texts(request: &hull_runtime::testing::RecordedRequest) -> Vec<serde_json::Value> {
+    request
+        .messages
+        .iter()
+        .flat_map(Message::content)
+        .filter_map(|block| match block {
+            ContentBlock::ToolResult(result) => match result.outcome() {
+                hull_core::ToolOutcome::Success { content } => {
+                    content.iter().find_map(|block| match block {
+                        ContentBlock::Text { text } => serde_json::from_str(text).ok(),
+                        _ => None,
+                    })
+                }
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn roster_pages_show_each_seats_model_and_list_choices_only_on_request() {
+    let root = TempDir::new().unwrap();
+    let (project, lead, scout) = (ProjectId::new(), SeatId::new(), SeatId::new());
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_calls_turn(&[
+            (
+                "plain",
+                "project.list_seats",
+                serde_json::json!({"project_id":project}),
+            ),
+            (
+                "choices",
+                "project.list_seats",
+                serde_json::json!({"project_id":project,"include_models":true}),
+            ),
+        ]),
+        text_turn("listed"),
+        tool_calls_turn(&[(
+            "again",
+            "project.list_seats",
+            serde_json::json!({"project_id":project}),
+        )]),
+        text_turn("listed again"),
+    ]));
+    let runtime = team_fixture(&root, provider.clone(), (project, lead, scout)).await;
+    runtime
+        .request_seat_model_change(project, lead, SeatModelRoute::new("strong").unwrap())
+        .await
+        .unwrap();
+
+    run_team_request(&runtime, project, lead, &RouteId::from("strong")).await;
+    runtime
+        .request_seat_model_change(project, scout, SeatModelRoute::new("strong").unwrap())
+        .await
+        .unwrap();
+    run_team_request(&runtime, project, lead, &RouteId::from("strong")).await;
+
+    provider.requests(|requests| {
+        assert_eq!(tool_errors(&requests[1]), vec![None, None]);
+        let first = tool_texts(&requests[1]);
+        let model_of = |page: &serde_json::Value, name: &str| {
+            let seat = page["seats"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|seat| seat["name"] == name)
+                .unwrap();
+            (seat["model"].clone(), seat["effort"].clone())
+        };
+        assert_eq!(model_of(&first[0], "Lead"), ("big".into(), "high".into()));
+        // Scout has no saved route, so it runs on the host default.
+        assert_eq!(model_of(&first[0], "Scout"), ("small".into(), "low".into()));
+        assert!(first[0].get("seat_models").is_none());
+        assert!(
+            first[1]["seat_models"]
+                .as_array()
+                .is_some_and(|models| !models.is_empty())
+        );
+        let second = tool_texts(&requests[3]);
+        assert_eq!(
+            model_of(second.last().unwrap(), "Scout"),
+            ("big".into(), "high".into())
+        );
+    });
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
