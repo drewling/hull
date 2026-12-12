@@ -858,6 +858,57 @@ fn running_shell_row_shows_a_safe_summary_elapsed_time_and_latest_output(
 }
 
 #[gpui::test]
+fn visible_thinking_row_ends_a_tool_group(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_reduce_motion(true);
+    });
+    let root = tempfile::tempdir().unwrap();
+    let success = ToolOutcome::Success {
+        content: vec![ContentBlock::Text {
+            text: shell_page(0, "ok"),
+        }],
+    };
+    let mut messages = Vec::new();
+    for command in ["echo a1", "echo a2", "echo b", "echo c1", "echo c2"] {
+        let mut round = shell_round(command, Some(success.clone())).1;
+        if command == "echo b" || command == "echo c1" {
+            round[0] = round[0].clone().with_reasoning_summary("Thinking it over.");
+        }
+        messages.extend(round);
+    }
+    let (_executor, _view, window) = mount_tool_history(test_cx, root.path(), messages);
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(600.)));
+
+    let labels = visible_labels(window);
+    let tops = |prefix: &str| {
+        let mut tops: Vec<_> = labels
+            .iter()
+            .filter(|(label, _)| label.starts_with(prefix))
+            .map(|(_, bounds)| bounds.top())
+            .collect();
+        tops.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        tops
+    };
+    let groups = tops("Show 2 tool calls: Ran 2 commands");
+    let thinking = tops("Show thinking summary");
+    let single = tops("Show details for Ran echo b");
+    assert_eq!(groups.len(), 2, "{labels:?}");
+    assert_eq!(thinking.len(), 2, "{labels:?}");
+    assert_eq!(single.len(), 1, "{labels:?}");
+    assert!(groups[0] < thinking[0] && thinking[0] < single[0]);
+    assert!(single[0] < thinking[1] && thinking[1] < groups[1]);
+
+    click_label(window, "Show 2 tool calls");
+    let labels = visible_labels(window);
+    let count = |prefix: &str| labels.iter().filter(|(l, _)| l.starts_with(prefix)).count();
+    assert_eq!(count("Hide 2 tool calls"), 1, "{labels:?}");
+    assert_eq!(count("Show 2 tool calls"), 1, "the other group stays shut");
+    assert_eq!(count("Show thinking summary"), 2, "Thinking stays shut");
+}
+
+#[gpui::test]
 fn thinking_row_stays_closed_until_opened_and_keeps_its_place_before_the_tools(
     test_cx: &mut gpui::TestAppContext,
 ) {
