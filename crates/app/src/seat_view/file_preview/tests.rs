@@ -754,3 +754,43 @@ async fn an_open_file_follows_saves_made_elsewhere(cx: &mut gpui::TestAppContext
         .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
         .unwrap();
 }
+
+#[gpui::test]
+async fn reopening_a_file_invalidates_the_previous_refresh_identity(
+    cx: &mut gpui::TestAppContext,
+) {
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("notes.md");
+    std::fs::write(&file, "current").unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![]));
+    let (runtime, data, target, seat, _) = scripted_model_fixture(root.path(), &executor, provider);
+    let (harness, window) = cx.add_window_view(|window, cx| SeatViewFocusHarness {
+        view: SeatView::new(
+            data.host_data(),
+            target,
+            Some((data.clone(), seat)),
+            window,
+            cx,
+        )
+        .unwrap(),
+    });
+    let view = window.update(|_, cx| harness.read(cx).view.clone());
+    window.update(|window, cx| {
+        preview(&view, cx).update(cx, |preview, cx| {
+            preview.loaded = Some((file.clone(), 1));
+            preview.file_viewer = Some(FileViewer {
+                path: file.clone(),
+                lines: None,
+                content: FileContent::Markdown("old".into()),
+            });
+            preview.open_confirmed_file(file.clone(), None, window, cx);
+            assert!(preview.loaded.is_none());
+        });
+    });
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}
