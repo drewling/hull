@@ -121,7 +121,7 @@ fn focusable(
         };
         div()
             .on_key_down(move |event: &KeyDownEvent, window, cx| {
-                if is_unmodified_activation(event) {
+                if crate::components::is_plain_activation(event) {
                     handler(&ClickEvent::default(), window, cx);
                     window.prevent_default();
                     cx.stop_propagation();
@@ -132,16 +132,6 @@ fn focusable(
     } else {
         button
     }
-}
-
-fn is_unmodified_activation(event: &KeyDownEvent) -> bool {
-    !event.is_held
-        && matches!(event.keystroke.key.as_str(), "enter" | "space")
-        && !event.keystroke.modifiers.platform
-        && !event.keystroke.modifiers.control
-        && !event.keystroke.modifiers.alt
-        && !event.keystroke.modifiers.shift
-        && !event.keystroke.modifiers.function
 }
 
 fn should_dispatch_record_click(
