@@ -5,9 +5,7 @@ use hull_core::{
     AttemptId, ContentBlock, Message, MessageId, Role, RunId, TokenUsage, ToolOutcome, ToolResult,
     ToolSchema,
 };
-use hull_providers::{
-    Provider, ProviderEffort, ProviderError, ProviderRequest, Route, model_info_for,
-};
+use hull_providers::{Provider, ProviderEffort, ProviderError, ProviderRequest, Route, model_info};
 use std::{collections::HashSet, sync::Arc};
 use tokio_util::sync::CancellationToken;
 
@@ -38,9 +36,9 @@ pub(super) struct CompactionLimits {
 
 impl Runtime {
     /// The route model's context window and, when known, its output ceiling: Hull's built-in
-    /// entry for this provider, else the saved provider catalogue.
+    /// entry for this model id, else the saved provider catalogue.
     pub(super) async fn route_model_limits(&self, route: &Route) -> Option<(u32, Option<u32>)> {
-        if let Some(info) = model_info_for(route.provider.as_str(), &route.model) {
+        if let Some(info) = model_info(&route.model) {
             return Some((info.context_window_tokens, Some(info.max_output_tokens)));
         }
         let cached = self.cached_route_models(route.id.clone()).await.ok()??;
