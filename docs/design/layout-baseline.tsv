@@ -1,14 +1,3 @@
 # Top-level sections allowed to overlap on numbered pages: page, section ids, overlap area, reason.
 # scripts/check_design_layout.py fails on any other overlap, or one larger than listed. Prefer moving sections apart.
-05 · Chat & transcript	9972914061342	9972914061343	2.3936e+06	Existing debt: Transcript with Lead, cleared by #6990
-05 · Chat & transcript	9972914061342	9972914061344	809600	Existing debt: Transcript with Tool activity, cleared by #6990
-05 · Chat & transcript	9972914061342	9972914061345	1.1952e+06	Existing debt: Transcript with Code and results, cleared by #6990
-05 · Chat & transcript	9972914061342	9972914110393	1.02293e+06	Existing debt: Transcript with Tool groups and live shell, cleared by #6990
-05 · Chat & transcript	9972914061347	9972914088159	775200	Existing debt: Message activity with Provider and attachment states, cleared by #6990
-07 · Seat header & work plan	9972914061368	9972914111240	673200	Existing debt: Messages with Thinking row, cleared by #6990
-08 · Composer	9972914061370	9972914061371	1.1088e+06	Existing debt: Effort menu compact with Attachment failure, cleared by #6990
-15 · Settings / MCP targets	9972914061411	9972914061412	306016	Existing debt: Add server with Remove server, cleared by #6990
-15 · Settings / MCP targets	9972914061411	9972914061413	15070	Existing debt: Add server with Shipping scope, cleared by #6990
-16 · Settings / Voice & shortcuts	9972914061419	9972914110687	768000	Existing debt: Palette with Global shortcut · Quick Entry, cleared by #6990
-20 · Settings / Instructions	9972914088810	9972914102866	3.872e+06	Existing debt: Hooks with Seat instructions, cleared by #6990
-18 · Routines	9972914061428	9972914061429	9.248e+06	Existing debt: Routines with Create and edit, cleared by #6990
+# Tab-separated, for example: 05 · Chat & transcript<TAB>9972914061342<TAB>9972914061343<TAB>2393600<TAB>Intentional overlay: reason
