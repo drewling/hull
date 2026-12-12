@@ -113,6 +113,16 @@ pub(super) async fn run(
             && turn_loop.can_reserve_continuation_round()
             && !cancellation.is_cancelled()
         {
+            // The model must still see the rejected draft the feedback refers to.
+            let draft = (!final_text.trim().is_empty()).then(|| {
+                Message::new(
+                    MessageId::new(),
+                    Role::Assistant,
+                    vec![ContentBlock::Text {
+                        text: final_text.clone(),
+                    }],
+                )
+            });
             let continuation = Message::new(
                 MessageId::new(),
                 Role::System,
@@ -123,12 +133,15 @@ pub(super) async fn run(
                     ),
                 }],
             );
-            *transcript_sequence = transcript_sequence.saturating_add(1);
-            runtime
-                .persist_transcript(run, attempt, continuation.clone())
-                .await?;
-            conversation.push(continuation.clone());
-            protected_context.push(continuation);
+            let added = draft.into_iter().chain([continuation]).collect::<Vec<_>>();
+            for message in &added {
+                *transcript_sequence = transcript_sequence.saturating_add(1);
+                runtime
+                    .persist_transcript(run, attempt, message.clone())
+                    .await?;
+            }
+            conversation.extend(added.iter().cloned());
+            protected_context.extend(added);
             turn_loop.record_tool_round();
             *stop_continuation_used = true;
             return Ok(ProviderResponseAction::Continue);

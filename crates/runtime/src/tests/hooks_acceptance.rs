@@ -946,6 +946,57 @@ async fn stop_continuation_respects_the_terminal_unattended_turn_limit() {
 }
 
 #[tokio::test]
+async fn stop_continuation_request_carries_the_rejected_draft_before_the_feedback() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    let user_data_dir = root.path().join("user-data");
+    fs::create_dir_all(&project_root).unwrap();
+    fs::create_dir_all(&user_data_dir).unwrap();
+    // Reject only the first draft; the revised answer passes.
+    let command = r#"input=$(cat); case "$input" in *"Initial draft"*) printf '%s' '{"hookSpecificOutput":{"hookEventName":"Stop","decision":"continue","reason":"Correct the second paragraph."}}';; esac"#;
+    write_hook_config(
+        &project_root,
+        &serde_json::json!({"hooks":{"Stop":[{"hooks":[{"type":"command","command":command}]}]}}),
+    );
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        text_turn("Initial draft"),
+        text_turn("Revised answer"),
+    ]));
+    let runtime =
+        test_runtime_with_hooks(root.path(), &project_root, &user_data_dir, provider.clone()).await;
+    let (project, seat, task, run) = (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
+    create_project_and_task(&runtime, project, seat, task).await;
+
+    generate_command(
+        &runtime,
+        CommandId::new(),
+        run,
+        task,
+        Scope::new(project, None, None).unwrap(),
+        seat,
+        MessageId::new(),
+        "Answer",
+        Some(32),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(provider.request_count(), 2);
+    let sent = provider.requests(|requests| hook_transcript_text(&requests[1].messages));
+    let draft = sent.find("Initial draft").expect("the draft is sent back");
+    let feedback = sent.find("Correct the second paragraph.").unwrap();
+    assert!(draft < feedback, "the draft precedes the feedback");
+    let transcript = runtime.load_transcript_history(run).await.unwrap();
+    let last_assistant = transcript
+        .iter()
+        .rev()
+        .find(|message| message.role() == Role::Assistant)
+        .unwrap();
+    assert_eq!(hook_transcript_text(std::slice::from_ref(last_assistant)), "Revised answer");
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn unattended_turn_limit_saves_the_closing_summary_in_the_transcript() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
