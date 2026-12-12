@@ -169,10 +169,14 @@ pub(super) async fn run(
                 }
             }
         };
-        let outcome = tool_result.outcome().clone();
-        let completed_work_tool_succeeded = effective_call.name() == "project.complete_work"
-            && matches!(&outcome, ToolOutcome::Success { .. });
+        let succeeded = matches!(tool_result.outcome(), ToolOutcome::Success { .. });
+        let completed_work_tool_succeeded =
+            effective_call.name() == "project.complete_work" && succeeded;
         let cancelled = matches!(tool_result.outcome(), ToolOutcome::Cancelled);
+        let invalid_project_root = matches!(
+            tool_result.outcome(),
+            ToolOutcome::Error { code, .. } if code == "invalid_project_root"
+        );
         let result_message = Message::new(
             MessageId::new(),
             Role::Tool,
@@ -184,7 +188,7 @@ pub(super) async fn run(
             .await?;
         compaction_history.push(result_message.clone());
         current_transcript_ids.insert(result_message.id());
-        conversation.push(result_message);
+        conversation.push(result_message.clone());
         while let Some(Ok(feedback)) = feedback_receiver
             .as_mut()
             .map(|receiver| receiver.try_recv())
@@ -200,9 +204,7 @@ pub(super) async fn run(
         if provider_error.is_some() {
             break;
         }
-        if completion_landing_already_pending
-            || matches!(&outcome, ToolOutcome::Error { code, .. } if code == "invalid_project_root")
-        {
+        if completion_landing_already_pending || invalid_project_root {
             continue;
         }
         if cancelled {
@@ -214,15 +216,25 @@ pub(super) async fn run(
         if completed_work_tool_succeeded {
             *final_landing = true;
         }
-        let (feedback, post_hooks_succeeded) = runtime
-            .run_post_tool_use_hooks(
-                context,
-                attempt,
-                &effective_call,
-                &outcome,
-                cancellation.clone(),
-            )
-            .await?;
+        // Hooks borrow the outcome from the shared message instead of copying a large result.
+        let outcome = result_message.content().iter().find_map(|block| match block {
+            ContentBlock::ToolResult(result) => Some(result.outcome()),
+            _ => None,
+        });
+        let (feedback, post_hooks_succeeded) = match outcome {
+            Some(outcome) => {
+                runtime
+                    .run_post_tool_use_hooks(
+                        context,
+                        attempt,
+                        &effective_call,
+                        outcome,
+                        cancellation.clone(),
+                    )
+                    .await?
+            }
+            None => (Vec::new(), true),
+        };
         protected_context.extend(feedback.iter().cloned());
         conversation.extend(feedback);
         if cancellation.is_cancelled() {
@@ -231,9 +243,7 @@ pub(super) async fn run(
             ));
             break;
         }
-        if effective_call.name() == "project.ask_user"
-            && matches!(outcome, ToolOutcome::Success { .. })
-        {
+        if effective_call.name() == "project.ask_user" && succeeded {
             let decision = hull_core::DecisionId::from_uuid(effective_call.id().as_uuid());
             let source = hull_core::DecisionSource::ToolCall {
                 run,

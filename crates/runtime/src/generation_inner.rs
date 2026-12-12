@@ -152,6 +152,7 @@ impl Runtime {
                 // is another full copy of it that every concurrent seat would otherwise keep.
                 drop((transcript_history, raw_projected_transcript, projected_transcript, prior_chat_history));
                 let mut todo_nudge = None;
+                let mut images = Vec::new();
                 // A `/skill` word loads that skill once, as a tool call of its own, before the
                 // model's first call. The user's message stays exactly as typed.
                 let mut invoked_skill_turn = match messages
@@ -221,8 +222,8 @@ impl Runtime {
                         tool_schemas.clone()
                     };
                     let mut compaction_applied = false;
-                    // Read once for this request: counting and dispatch share these validated bytes.
-                    let images;
+                    // Counting and dispatch share these validated bytes; later rounds reuse what an
+                    // earlier round already read and re-read only newly added attachments.
                     'prepare_compaction: {
                     let compaction_limits = context_compaction::CompactionLimits::new(
                         self.route_model_limits(&route).await,
@@ -239,7 +240,7 @@ impl Runtime {
                         todo_nudge.as_ref().map(|(nudge, anchor)| (nudge, *anchor)),
                     );
                     conversation = full_projection;
-                    images = self.load_image_attachments(&conversation, &[]).await?;
+                    images = self.load_image_attachments(&conversation, &images).await?;
                     let has_existing_summary = prompt_history
                         .iter()
                         .any(|message| message.covered_up_to().is_some());
