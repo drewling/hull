@@ -15,13 +15,12 @@ pub(super) struct ProviderResponseInput<'a> {
 
 pub(super) struct ProviderResponseState<'a> {
     pub(super) transcript_sequence: &'a mut u64,
-    pub(super) conversation: &'a mut Vec<Message>,
+    pub(super) conversation: &'a [Message],
     pub(super) final_text: &'a mut String,
     pub(super) final_reasoning: &'a mut String,
     pub(super) max_turns_stop_requested: &'a mut bool,
     pub(super) provider_error: &'a mut Option<RuntimeError>,
-    pub(super) protected_context: &'a mut Vec<Message>,
-    pub(super) stop_continuation_used: &'a mut bool,
+    pub(super) stop_continuation: &'a mut Option<(MessageId, Vec<Message>)>,
     pub(super) turn_loop: &'a mut turn_loop::TurnLoop,
 }
 
@@ -54,8 +53,7 @@ pub(super) async fn run(
         final_reasoning,
         max_turns_stop_requested,
         provider_error,
-        protected_context,
-        stop_continuation_used,
+        stop_continuation,
         turn_loop,
     } = state;
 
@@ -103,13 +101,13 @@ pub(super) async fn run(
                 attempt,
                 serde_json::json!({
                     "last_assistant_message": &*final_text,
-                    "stop_hook_active": *stop_continuation_used,
+                    "stop_hook_active": stop_continuation.is_some(),
                 }),
                 cancellation.clone(),
             )
             .await?
     {
-        if !*stop_continuation_used
+        if stop_continuation.is_none()
             && turn_loop.can_reserve_continuation_round()
             && !cancellation.is_cancelled()
         {
@@ -123,26 +121,29 @@ pub(super) async fn run(
                     }],
                 )
             });
-            let continuation = Message::new(
-                MessageId::new(),
-                Role::System,
+            let feedback = format!(
+                "Stop hook requested one bounded continuation. Reason: {}",
+                hooks::redact_sensitive_text(&reason)
+            );
+            let id = MessageId::new();
+            let note = Message::new(
+                id,
+                Role::HookNote,
                 vec![ContentBlock::Text {
-                    text: format!(
-                        "Stop hook requested one bounded continuation. Reason: {}",
-                        hooks::redact_sensitive_text(&reason)
-                    ),
+                    text: feedback.clone(),
                 }],
             );
             *transcript_sequence = transcript_sequence.saturating_add(1);
-            runtime
-                .persist_transcript(run, attempt, continuation.clone())
-                .await?;
-            for message in draft.into_iter().chain([continuation]) {
-                conversation.push(message.clone());
-                protected_context.push(message);
-            }
+            runtime.persist_transcript(run, attempt, note).await?;
+            // Providers lift system messages above the conversation. Keep this feedback after the draft.
+            let revision =
+                Message::new(id, Role::User, vec![ContentBlock::Text { text: feedback }]);
+            let anchor = conversation
+                .last()
+                .ok_or(RuntimeError::InvalidSeatMessage)?
+                .id();
+            *stop_continuation = Some((anchor, draft.into_iter().chain([revision]).collect()));
             turn_loop.record_tool_round();
-            *stop_continuation_used = true;
             return Ok(ProviderResponseAction::Continue);
         }
         let mut diagnostics = Vec::new();

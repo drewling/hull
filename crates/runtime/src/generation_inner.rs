@@ -131,7 +131,7 @@ impl Runtime {
             let mut final_landing = false;
             // Context size the provider reported for the latest response, when it reported one.
             let mut last_context_tokens: Option<u64> = None;
-            let mut stop_continuation_used = false;
+            let mut stop_continuation: Option<(MessageId, Vec<Message>)> = None;
             let mut awaiting_user_answer = false;
             let generation_result: Result<(), RuntimeError> = if let Some(error) =
                 pre_dispatch_error.take()
@@ -238,6 +238,7 @@ impl Runtime {
                         &messages,
                         &current_transcript_ids,
                         todo_nudge.as_ref().map(|(nudge, anchor)| (nudge, *anchor)),
+                        stop_continuation.as_ref(),
                     );
                     conversation = full_projection;
                     images = self.load_image_attachments(&conversation, &images).await?;
@@ -288,7 +289,10 @@ impl Runtime {
                                         effort: effort.clone(),
                                         images: images.clone(),
                                     },
-                                    protected_context: protected_context.clone(),
+                                    protected_context: protected_context.iter()
+                                        .chain(stop_continuation.iter().flat_map(|(_, pair)| pair))
+                                        .cloned()
+                                        .collect(),
                                     history: compaction_history.clone(),
                                     prompt_history: prompt_history.to_vec(),
                                     recent_token_target: compaction_limits.recent_target,
@@ -372,6 +376,7 @@ impl Runtime {
                                 &messages,
                                 &current_transcript_ids,
                                 todo_nudge.as_ref().map(|(nudge, anchor)| (nudge, *anchor)),
+                                stop_continuation.as_ref(),
                             );
                             let compacted_count = context_compaction::count_request_input(
                                 context_compaction::CountRequest {
@@ -456,7 +461,7 @@ impl Runtime {
                         },
                         model_call::ProviderCallState {
                             final_text: &mut final_text,
- final_reasoning: &mut final_reasoning,
+                                final_reasoning: &mut final_reasoning,
                             context_window_retry_used: &mut context_window_retry_used,
                             context_window_retry_pending: &mut context_window_retry_pending,
                             context_window_retry_original: &mut context_window_retry_original,
@@ -547,13 +552,12 @@ impl Runtime {
                             },
                             response::ProviderResponseState {
                                 transcript_sequence: &mut transcript_sequence,
-                                conversation: &mut conversation,
+                                conversation: &conversation,
                                 final_text: &mut final_text,
- final_reasoning: &mut final_reasoning,
+                                final_reasoning: &mut final_reasoning,
                                 max_turns_stop_requested: &mut max_turns_stop_requested,
                                 provider_error: &mut provider_error,
-                                protected_context: &mut protected_context,
-                                stop_continuation_used: &mut stop_continuation_used,
+                                stop_continuation: &mut stop_continuation,
                                 turn_loop: &mut turn_loop,
                             },
                         )
@@ -591,7 +595,7 @@ impl Runtime {
                             provider_error: &mut provider_error,
                             awaiting_user_answer: &mut awaiting_user_answer,
                             final_text: &mut final_text,
- final_reasoning: &mut final_reasoning,
+                                final_reasoning: &mut final_reasoning,
                             protected_context: &mut protected_context,
                             turn_loop: &mut turn_loop,
                         },

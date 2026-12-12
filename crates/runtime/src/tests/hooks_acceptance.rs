@@ -985,7 +985,16 @@ async fn stop_continuation_request_carries_the_rejected_draft_before_the_feedbac
     let sent = provider.requests(|requests| hook_transcript_text(&requests[1].messages));
     let draft = sent.find("Initial draft").expect("the draft is sent back");
     let feedback = sent.find("Correct the second paragraph.").unwrap();
-    assert!(draft < feedback, "the draft precedes the feedback");
+    assert!(
+        sent.rfind("Answer").unwrap() < draft && draft < feedback,
+        "{sent}"
+    );
+    provider.requests(|requests| {
+        assert!(
+            matches!(requests[1].messages.as_slice(), [.., draft, feedback]
+            if draft.role() == Role::Assistant && feedback.role() == Role::User)
+        );
+    });
     let transcript = runtime.load_transcript_history(run).await.unwrap();
     assert_eq!(
         transcript
