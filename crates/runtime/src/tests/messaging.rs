@@ -1115,8 +1115,7 @@ async fn a_slow_first_load_still_delivers_messages_in_order() {
     ]));
     let runtime = busy_seat_runtime(root.path(), provider.clone(), ids).await;
     let slow = format!("do A {}", "x".repeat(900_000));
-    let mut pending = Vec::new();
-    for text in [slow.as_str(), "use B instead"] {
+    for text in [slow.as_str(), "broken", "use B instead"] {
         let (id, task) = (MessageId::new(), TaskId::new());
         let row = hull_store::PendingMessage {
             id,
@@ -1140,16 +1139,29 @@ async fn a_slow_first_load_still_delivers_messages_in_order() {
                 ("Alpha (a teammate on this project)", "Alpha", text),
             )],
         };
-        let saved = row.clone();
         runtime
-            .store_call(move |store| store.insert_pending_message(&saved, Some((&work, None))))
+            .store_call(move |store| store.insert_pending_message(&row, Some((&work, None))))
             .await
             .unwrap();
-        pending.push(row);
     }
-    for message in pending {
-        runtime.spawn_delivery(message);
-    }
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+    // The bad input between the two messages must stay saved without blocking the correction.
+    let db = rusqlite::Connection::open(root.path().join("store.sqlite")).unwrap();
+    assert_eq!(
+        db.execute(
+            "UPDATE tasks SET input_json='[]' WHERE outcome='broken'",
+            []
+        )
+        .unwrap(),
+        1
+    );
+    drop(db);
+    let runtime = busy_seat_runtime_again(root.path(), provider.clone()).await;
+    runtime
+        .open_projects_with_pending_messages(root.path())
+        .await
+        .unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(30), async {
         while provider.request_count() < 2 {
             tokio::task::yield_now().await;
@@ -1165,6 +1177,18 @@ async fn a_slow_first_load_still_delivers_messages_in_order() {
     });
     assert!(heard[0].contains("do A"), "{:.200}", heard[0]);
     assert!(heard[1].contains("use B instead"), "{:.200}", heard[1]);
+    let pending = runtime
+        .store_call(move |store| store.pending_messages(Some(ids.project)))
+        .await
+        .unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].text, "broken");
+    assert!(matches!(
+        runtime
+            .start_delivery(pending.into_iter().next().unwrap())
+            .await,
+        Err(RuntimeError::InvalidWorkExecutionInput)
+    ));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 

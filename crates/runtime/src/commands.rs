@@ -342,6 +342,24 @@ impl CommandRegistry {
         }))
     }
 
+    /// Chat leaves unknown slash words and text-only built-ins to the normal send path.
+    ///
+    /// # Errors
+    /// Rejects built-ins with attachments and propagates prompt expansion errors.
+    pub fn expand_for_chat(
+        &self,
+        text: &str,
+        has_attachments: bool,
+    ) -> Result<Option<ExpandedCommand>, CommandError> {
+        match self.expand_message(text) {
+            Err(CommandError::BuiltIn) if has_attachments => {
+                Err(CommandError::BuiltInWithAttachments)
+            }
+            Err(CommandError::BuiltIn | CommandError::NotFound) => Ok(None),
+            result => result,
+        }
+    }
+
     /// Expands a registered prompt command while leaving ordinary text unmodified.
     ///
     /// # Errors

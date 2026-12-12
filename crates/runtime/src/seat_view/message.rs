@@ -148,19 +148,12 @@ impl Runtime {
             .and_then(|tool| tool.skill_user_root.clone().flatten());
         let registry = self.host_command_registry(user_root.as_deref()).await?;
         let id = input.message.id();
-        let expanded =
-            tokio::task::spawn_blocking(move || match registry.expand_message(&original) {
-                Ok(expanded) => Ok(expanded),
-                Err(crate::commands::CommandError::NotFound) => Ok(None),
-                Err(crate::commands::CommandError::BuiltIn) if has_attachments => {
-                    Err(crate::commands::CommandError::BuiltInWithAttachments)
-                }
-                Err(crate::commands::CommandError::BuiltIn) => Ok(None),
-                Err(error) => Err(error),
-            })
-            .await
-            .map_err(RuntimeError::CommandDiscoveryWorkerFailedCause)?
-            .map_err(RuntimeError::CommandExpansion)?;
+        let expanded = tokio::task::spawn_blocking(move || {
+            registry.expand_for_chat(&original, has_attachments)
+        })
+        .await
+        .map_err(RuntimeError::CommandDiscoveryWorkerFailedCause)?
+        .map_err(RuntimeError::CommandExpansion)?;
         if let Some(expanded) = expanded {
             input.message = expanded.into_message(id, attachments);
         }

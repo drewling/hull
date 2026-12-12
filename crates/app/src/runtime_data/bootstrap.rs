@@ -412,18 +412,14 @@ impl RuntimeProjectData {
             let original = text.clone();
             let result = self
                 .executor
-                .spawn_blocking(move || registry.expand_message(&original))
+                .spawn_blocking(move || registry.expand_for_chat(&original, has_attachments))
                 .await
                 .map_err(|_| {
                     "Commands could not be loaded. Reopen Hull and try again.".to_owned()
                 })?;
             match result {
                 Ok(command) => command,
-                Err(hull_runtime::commands::CommandError::NotFound) => None,
-                Err(hull_runtime::commands::CommandError::BuiltIn) if has_attachments => {
-                    return Err(hull_runtime::commands::CommandError::BuiltInWithAttachments.to_string());
-                }
-                Err(hull_runtime::commands::CommandError::BuiltIn) => None,
+                Err(error @ hull_runtime::commands::CommandError::BuiltInWithAttachments) => return Err(error.to_string()),
                 Err(hull_runtime::commands::CommandError::InvalidArguments) => {
                     return Err("Command arguments could not be read. Check the quoting and required arguments.".to_owned());
                 }
