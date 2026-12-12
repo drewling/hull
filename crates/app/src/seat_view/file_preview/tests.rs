@@ -340,6 +340,10 @@ async fn file_viewer_retries_and_restores_the_draft_after_narrow_close(
             .expect("file error offers a visible Retry")
             .bounds()
     });
+    assert!(
+        window.debug_bounds("file-viewer-error-reason").is_some(),
+        "the error says why the file could not be opened"
+    );
     window.simulate_click(retry.center(), Modifiers::default());
     window.real_condition_for(&view, std::time::Duration::from_secs(10), "retry loads file", |view, cx| {
         view.file_preview.read(cx).file_viewer.as_ref().is_some_and(|viewer| {

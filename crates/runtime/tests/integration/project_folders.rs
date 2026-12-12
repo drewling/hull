@@ -136,6 +136,19 @@ async fn a_project_with_two_folders_resolves_each_path_to_the_folder_it_names() 
             expected
         );
     }
+    // Hull chat has no project: a link opens the first project folder that holds the file.
+    assert_eq!(
+        runtime
+            .resolve_user_file_path(None, PathBuf::from("api/README.md"))
+            .await
+            .unwrap(),
+        api.join("README.md")
+    );
+    let missing = runtime
+        .resolve_user_file_path(None, PathBuf::from("campaigns/missing.md"))
+        .await
+        .unwrap_err();
+    assert!(missing.to_string().contains("no project folder contains"));
     let mentions = runtime.project_files(project, seat).await.unwrap();
     assert!(mentions.paths.contains(&"api/README.md".to_owned()));
     assert!(mentions.paths.contains(&"app/README.md".to_owned()));

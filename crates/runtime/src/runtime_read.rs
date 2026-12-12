@@ -26,10 +26,11 @@ impl ProjectFileSuggestions {
 impl Runtime {
     /// Resolves a link for user confirmation without opening or inspecting the target file.
     /// Relative paths use the originating project's stored root, or the project folder their
-    /// first component names; absolute paths are unchanged.
+    /// first component names; without a project they name the first existing file in any
+    /// project folder or seat checkout. Absolute paths are unchanged.
     ///
     /// # Errors
-    /// Returns the project error, including when a relative path has no project.
+    /// Returns the project error, or `UserFileRead` when a path without a project exists nowhere.
     pub async fn resolve_user_file_path(
         &self,
         project: Option<ProjectId>,
@@ -39,15 +40,26 @@ impl Runtime {
             Ok(home.join(rest))
         } else if path.is_absolute() {
             Ok(path)
-        } else {
-            let project = project.ok_or_else(|| {
-                RuntimeError::UserFileRead(std::io::Error::new(
-                    std::io::ErrorKind::InvalidInput,
-                    "relative file links need an originating project",
-                ))
-            })?;
+        } else if let Some(project) = project {
             let folders = self.project_folders(project).await?;
             Ok(folders.resolve(folders.root(), &path))
+        } else {
+            // A link without a project, such as one in Hull chat: the first project folder or
+            // seat checkout that holds the file.
+            let candidates = self.store_call(|store| store.all_project_folders()).await?;
+            self.blocking_call(move || {
+                candidates
+                    .iter()
+                    .map(|folders| folders.resolve(folders.root(), &path))
+                    .find(|candidate| candidate.exists())
+                    .ok_or_else(|| {
+                        RuntimeError::UserFileRead(std::io::Error::new(
+                            std::io::ErrorKind::NotFound,
+                            "no project folder contains this file",
+                        ))
+                    })
+            })
+            .await
         }
     }
 
