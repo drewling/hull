@@ -100,9 +100,7 @@ impl Render for UserModelView {
             .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 if this.confirmation.is_some()
                     || this.busy
-                    || event.is_held
-                    || event.keystroke.modifiers.modified()
-                    || !matches!(event.keystroke.key.as_str(), "enter" | "space")
+                    || !crate::components::is_plain_activation(event)
                 {
                     return;
                 }

@@ -210,7 +210,7 @@ impl Composer {
                 cx.stop_propagation();
             })
             .capture_key_down(move |event, window, cx| {
-                if !event.is_held && matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                if crate::components::is_plain_activation(event) {
                     let folder = folder_focus.is_focused(window);
                     let recovery = recovery_focus
                         .as_ref()

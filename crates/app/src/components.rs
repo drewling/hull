@@ -25,6 +25,17 @@ pub(crate) const FOCUS_REVEAL_INSET: f32 = crate::theme::spacing::XXS;
 pub(crate) const DIALOG_INSET: f32 = 24.0;
 
 /// A dialog footer with FigCraft's full-width separator above the actions.
+/// The one rule for activating a focused control from the keyboard: a plain, first Return or
+/// Space press. Held keys, text composition and modified chords (Command-Return and the like) belong elsewhere.
+pub(crate) fn is_plain_activation(event: &gpui::KeyDownEvent) -> bool {
+    !event.is_held
+        && !event.prefer_character_input
+        && !event.keystroke.modifiers.modified()
+        && ["enter", "return", "space"]
+            .iter()
+            .any(|key| event.keystroke.key.eq_ignore_ascii_case(key))
+}
+
 pub(crate) fn dialog_footer(cx: &gpui::App) -> gpui_component::dialog::DialogFooter {
     use gpui::{ParentElement as _, Styled as _};
     gpui_component::dialog::DialogFooter::new()
@@ -725,4 +736,34 @@ pub(crate) fn section_heading(
         .gap(px(crate::theme::spacing::XS))
         .child(label)
         .when_some(trailing, gpui::ParentElement::child)
+}
+
+#[cfg(test)]
+mod activation_tests {
+    use super::is_plain_activation;
+    use gpui::{KeyDownEvent, Keystroke};
+
+    fn press(key: &'static str, is_held: bool) -> bool {
+        is_plain_activation(&KeyDownEvent {
+            keystroke: Keystroke::parse(key).unwrap(),
+            is_held,
+            prefer_character_input: false,
+        })
+    }
+
+    #[test]
+    fn only_a_plain_first_return_or_space_activates() {
+        assert!(press("enter", false) && press("space", false));
+        assert!(!press("enter", true) && !press("space", true));
+        for chord in [
+            "cmd-enter",
+            "shift-enter",
+            "alt-space",
+            "ctrl-space",
+            "fn-enter",
+        ] {
+            assert!(!press(chord, false), "{chord}");
+        }
+        assert!(!press("a", false));
+    }
 }

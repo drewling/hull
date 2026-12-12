@@ -51,7 +51,7 @@ fn sidebar_toggle(
         .id("sidebar-toggle-control")
         .on_key_down(
             cx.listener(|shell, event: &gpui::KeyDownEvent, window, cx| {
-                if !event.is_held && matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                if crate::components::is_plain_activation(event) {
                     shell.toggle_sidebar_from_control(window, cx);
                     window.prevent_default();
                     cx.stop_propagation();
@@ -151,8 +151,7 @@ fn project_files_button(
     }));
     crate::theme::focus_ring(button, &shell.project_files_focus, window, cx).on_key_down(
         cx.listener(move |shell, event: &gpui::KeyDownEvent, window, cx| {
-            if !event.is_held
-                && matches!(event.keystroke.key.as_str(), "enter" | "space")
+            if crate::components::is_plain_activation(event)
                 && shell.open_project_files(seat, window, cx)
             {
                 window.prevent_default();

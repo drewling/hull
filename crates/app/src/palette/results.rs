@@ -165,9 +165,6 @@ pub fn app_palette_results(
         };
     let mut results = action_results(&runtime_availability, no_project);
     if !no_project {
-        let running = snapshot.seats.iter().any(|seat| {
-            app_seat_status_for_view(seat) == crate::view_model::AppSeatStatus::Running
-        });
         results.push(PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::StopTeam),
             "Actions",
@@ -175,11 +172,7 @@ pub fn app_palette_results(
             crate::shell::STOP_TEAM_TOOLTIP.to_owned(),
             &["stop", "cancel", "halt", "team", "seats", "interrupt"],
             keymap::chord(ActionId::StopTeam).map(str::to_owned),
-            if running {
-                runtime_availability.clone()
-            } else {
-                Availability::Unavailable("Nothing is running in this project".to_owned())
-            },
+            runtime_availability.clone(),
         ));
     }
     if selected_seat_exists && !no_project {

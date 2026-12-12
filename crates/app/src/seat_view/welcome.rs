@@ -304,10 +304,7 @@ impl SeatView {
         }))
         .on_key_down(
             cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
-                if !event.is_held
-                    && !event.keystroke.modifiers.modified()
-                    && matches!(event.keystroke.key.as_str(), "enter" | "space")
-                {
+                if crate::components::is_plain_activation(event) {
                     this.fill_welcome_prompt(prompt, window, cx);
                     window.prevent_default();
                     cx.stop_propagation();

@@ -86,7 +86,7 @@ fn open(request: QuickEntryRequest, cx: &mut App) -> Task<()> {
     let host = cx.global::<RuntimeHostGlobal>().0.data();
     // A second request joins an open panel that holds a draft; otherwise it replaces the panel
     // rather than stacking another one.
-    let request = match join_open_draft(request, cx) {
+    let request = match join_open_draft(request, false, cx) {
         Ok(()) => return Task::ready(()),
         Err(request) => request,
     };
@@ -182,23 +182,30 @@ impl Selection {
     }
 }
 
-/// The message the lead receives: the quoted selection above the user's request.
-fn message_text(selection: Option<&Selection>, request: &str) -> String {
-    match selection {
-        Some(selection) => format!("{}:\n\n{}\n\n{request}", selection.label, selection.quote),
-        None => request.to_owned(),
-    }
+/// The message the lead receives: each quoted selection above the user's request.
+fn message_text(selections: &[Selection], request: &str) -> String {
+    selections
+        .iter()
+        .map(|selection| format!("{}:\n\n{}\n\n", selection.label, selection.quote))
+        .chain([request.to_owned()])
+        .collect()
 }
 
 struct QuickEntry {
     data: RuntimeHostData,
-    selection: Option<Selection>,
+    selections: Vec<Selection>,
     destinations: Entity<SelectState<Vec<Destination>>>,
     editor: Entity<TextareaState>,
     composer: Entity<Composer>,
     attachments: Vec<Arc<PendingAttachment>>,
-    reading: Option<Task<()>>,
+    /// File reads in flight. Each adds its own result, so a later request never replaces one.
+    reads: usize,
+    /// The file picker is open, from launch until it returns a result or is cancelled.
+    picking: bool,
     sending: Option<Task<()>>,
+    /// Requests that arrived while sending. They are not part of that send: they open a fresh
+    /// panel when it succeeds and join this draft when it fails.
+    queued: Vec<QuickEntryRequest>,
     error: Option<String>,
     focus: FocusHandle,
     /// Where the picker's menu starts, so its height stops at the panel's bottom edge.
@@ -257,41 +264,63 @@ impl QuickEntry {
             }),
         ];
         let mut entry = Self {
-            selection: request
-                .text
-                .as_deref()
-                .filter(|text| !text.trim().is_empty())
-                .map(|text| Selection::new(request.source_app.as_deref(), text)),
+            selections: Vec::new(),
             data,
             destinations,
             editor,
             composer,
             attachments: Vec::new(),
-            reading: None,
+            reads: 0,
+            picking: false,
             sending: None,
+            queued: Vec::new(),
             error: None,
             focus: cx.focus_handle(),
             menu_top: px(0.),
             _subscriptions: subscriptions,
         };
         entry.load_projects(window, cx);
-        entry.read_files(request.paths, Vec::new(), window, cx);
-        entry.sync_composer(cx);
+        entry.add_request(request, window, cx);
         entry
     }
 
-    /// A later request: its selection replaces the quote and its files join the attachments.
+    /// A later request: its selection is quoted after the earlier ones and its files join the
+    /// attachments. While a send is in flight it waits instead, since that send closes the panel.
     fn add_request(
         &mut self,
         request: QuickEntryRequest,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.sending.is_some() {
+            self.queued.push(request);
+            return;
+        }
         if let Some(text) = request.text.filter(|text| !text.trim().is_empty()) {
-            self.selection = Some(Selection::new(request.source_app.as_deref(), &text));
+            let selection = Selection::new(request.source_app.as_deref(), &text);
+            if !self
+                .selections
+                .iter()
+                .any(|held| held.label == selection.label && held.quote == selection.quote)
+            {
+                self.selections.push(selection);
+            }
         }
         self.read_files(request.paths, Vec::new(), window, cx);
         self.sync_composer(cx);
+    }
+
+    /// Something typed, attached or still arriving: a second request must join it.
+    fn holds_draft(&self, cx: &App) -> bool {
+        !self.editor.read(cx).value().trim().is_empty()
+            || !self.attachments.is_empty()
+            || self.inputs_pending()
+            || self.sending.is_some()
+    }
+
+    /// Files are being chosen or read, so Send waits for them.
+    fn inputs_pending(&self) -> bool {
+        self.reads > 0 || self.picking
     }
 
     fn destination(&self, cx: &App) -> Option<Destination> {
@@ -353,12 +382,13 @@ impl QuickEntry {
         }
         let background = cx.background_executor().clone();
         let window_handle = window.window_handle();
-        self.reading = Some(cx.spawn(async move |entry, cx| {
+        self.reads += 1;
+        cx.spawn(async move |entry, cx| {
             let results = read_attachments(background, paths, results).await;
             cx.update_window(window_handle, |_, _, cx| {
                 entry
                     .update(cx, |entry, cx| {
-                        entry.reading = None;
+                        entry.reads -= 1;
                         let mut failure = None;
                         for result in results {
                             match result {
@@ -375,7 +405,8 @@ impl QuickEntry {
                     .ok();
             })
             .ok();
-        }));
+        })
+        .detach();
     }
 
     fn on_composer_event(
@@ -387,18 +418,22 @@ impl QuickEntry {
     ) {
         match event {
             ComposerEvent::Send => self.send(cx),
-            ComposerEvent::AttachFile if self.reading.is_none() => {
+            ComposerEvent::AttachFile if !self.inputs_pending() && self.sending.is_none() => {
                 let paths = cx.prompt_for_paths(attachment_prompt_options());
                 let window_handle = window.window_handle();
+                self.picking = true;
+                self.sync_composer(cx);
                 cx.spawn(async move |entry, cx| {
-                    // A cancelled or failed picker leaves the draft as it was.
-                    let Ok(Ok(Some(paths))) = paths.await else {
-                        return;
-                    };
+                    let picked = paths.await;
                     cx.update_window(window_handle, |_, window, cx| {
                         entry
                             .update(cx, |entry, cx| {
-                                entry.read_files(paths, Vec::new(), window, cx)
+                                entry.picking = false;
+                                // A cancelled or failed picker leaves the draft as it was.
+                                if let Ok(Ok(Some(paths))) = picked {
+                                    entry.read_files(paths, Vec::new(), window, cx);
+                                }
+                                entry.sync_composer(cx);
                             })
                             .ok();
                     })
@@ -406,7 +441,7 @@ impl QuickEntry {
                 })
                 .detach();
             }
-            ComposerEvent::Paste(item) if self.reading.is_none() => {
+            ComposerEvent::Paste(item) if !self.inputs_pending() && self.sending.is_none() => {
                 let (images, paths) = crate::seat_view::pasted_attachments(item);
                 self.read_files(paths, images, window, cx);
             }
@@ -425,12 +460,12 @@ impl QuickEntry {
             return;
         };
         if (request.is_empty() && self.attachments.is_empty())
-            || self.reading.is_some()
+            || self.inputs_pending()
             || self.sending.is_some()
         {
             return;
         }
-        let text = message_text(self.selection.as_ref(), &request);
+        let text = message_text(&self.selections, &request);
         let attachments = self.attachments.clone();
         let data = self.data.clone();
         self.error = None;
@@ -457,11 +492,18 @@ impl QuickEntry {
             entry
                 .update(cx, |entry, cx| {
                     entry.sending = None;
+                    let queued = std::mem::take(&mut entry.queued);
                     match result {
-                        Ok(_) => cx.defer(finish),
+                        Ok(_) => cx.defer(move |cx| finish(queued, cx)),
                         Err(error) => {
                             entry.error = Some(error);
                             entry.sync_composer(cx);
+                            // The failed send keeps its draft; the waiting requests join it.
+                            cx.defer(move |cx| {
+                                for request in queued {
+                                    join_open_draft(request, false, cx).ok();
+                                }
+                            });
                         }
                     }
                 })
@@ -481,7 +523,7 @@ impl QuickEntry {
         let status = ComposerStatus {
             input_label: format!("Message {name}"),
             attachments: self.attachments.clone(),
-            attachment_busy: self.reading.is_some(),
+            attachment_busy: self.inputs_pending(),
             inline_messages: true,
             error: self.error.clone(),
             sending: self.sending.is_some(),
@@ -494,9 +536,13 @@ impl QuickEntry {
     }
 }
 
-/// Hands the request to the open panel when it holds something typed or attached, so a second
-/// Services request cannot discard it. Returns the request when there is no draft to keep.
-fn join_open_draft(request: QuickEntryRequest, cx: &mut App) -> Result<(), QuickEntryRequest> {
+/// Hands the request to the open panel when it holds a draft, so a second Services request
+/// cannot discard it. Returns the request when there is no draft to keep and `keep_empty` is off.
+fn join_open_draft(
+    request: QuickEntryRequest,
+    keep_empty: bool,
+    cx: &mut App,
+) -> Result<(), QuickEntryRequest> {
     let state = cx.global::<QuickEntryState>();
     let (Some(window), Some(entry)) = (state.window, state.entry.clone()) else {
         return Err(request);
@@ -504,7 +550,7 @@ fn join_open_draft(request: QuickEntryRequest, cx: &mut App) -> Result<(), Quick
     let mut request = Some(request);
     let joined = window.update(cx, |_, window, cx| {
         entry.update(cx, |entry, cx| {
-            if entry.editor.read(cx).value().trim().is_empty() && entry.attachments.is_empty() {
+            if !keep_empty && !entry.holds_draft(cx) {
                 return;
             }
             if let Some(request) = request.take() {
@@ -530,10 +576,25 @@ fn dismiss(cx: &mut App) {
     }
 }
 
-/// Closes the panel and returns the user to the app they sent from.
-fn finish(cx: &mut App) {
+/// Closes the panel and returns the user to the app they sent from, unless requests arrived
+/// while it sent: those open a new panel, the first as its request and the rest joined to it.
+fn finish(queued: Vec<QuickEntryRequest>, cx: &mut App) {
     dismiss(cx);
-    service::return_to_source();
+    let mut queued = queued.into_iter();
+    let Some(first) = queued.next() else {
+        service::return_to_source();
+        return;
+    };
+    let opening = open(first, cx);
+    cx.spawn(async move |cx| {
+        opening.await;
+        cx.update(|cx| {
+            for request in queued {
+                join_open_draft(request, true, cx).ok();
+            }
+        });
+    })
+    .detach();
 }
 
 impl Focusable for QuickEntry {
@@ -587,39 +648,43 @@ impl Render for QuickEntry {
                     .text_color(theme.text_faint)
                     .child("Esc to close"),
             );
-        let selection = self.selection.as_ref().map(|selection| {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(spacing::XXS))
-                .child(
-                    div()
-                        .text_size(px(LABEL_SIZE))
-                        .text_color(theme.text_muted)
-                        .child(selection.label.clone()),
-                )
-                .child(
-                    div()
-                        .id("quick-entry-selection")
-                        .max_h(px(QUOTE_MAX_HEIGHT))
-                        .overflow_y_scroll()
-                        .child(
-                            gpui_kit::base::text::TextView::markdown(
-                                "quick-entry-quote",
-                                selection.quote.clone(),
-                            )
-                            .image_source(crate::transcript::links::suppress_image)
-                            .selectable(true)
-                            .text_color(theme.text_muted),
-                        ),
-                )
-        });
+        let selections = self
+            .selections
+            .iter()
+            .enumerate()
+            .map(|(index, selection)| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(spacing::XXS))
+                    .child(
+                        div()
+                            .text_size(px(LABEL_SIZE))
+                            .text_color(theme.text_muted)
+                            .child(selection.label.clone()),
+                    )
+                    .child(
+                        div()
+                            .id(("quick-entry-selection", index))
+                            .max_h(px(QUOTE_MAX_HEIGHT))
+                            .overflow_y_scroll()
+                            .child(
+                                gpui_kit::base::text::TextView::markdown(
+                                    ("quick-entry-quote", index),
+                                    selection.quote.clone(),
+                                )
+                                .image_source(crate::transcript::links::suppress_image)
+                                .selectable(true)
+                                .text_color(theme.text_muted),
+                            ),
+                    )
+            });
         let panel_width = px(PANEL_WIDTH);
         div()
             .id("quick-entry")
             .key_context("QuickEntry")
             .track_focus(&self.focus)
-            .on_action(cx.listener(|_, _: &Dismiss, _, cx| cx.defer(finish)))
+            .on_action(cx.listener(|_, _: &Dismiss, _, cx| cx.defer(|cx| finish(Vec::new(), cx))))
             .relative()
             .w(panel_width)
             .flex()
@@ -632,38 +697,62 @@ impl Render for QuickEntry {
             .rounded(px(COMPOSER_RADIUS))
             .text_color(theme.text)
             .child(header)
-            .children(selection)
+            .children(selections)
             .child(self.composer.clone())
-            .children(self.composer.read(cx).inline_error(cx).map(|message| {
-                // Below the composer so the draft stays readable; wraps so none of it is cut off.
-                gpui_component::h_flex()
-                    .id("quick-entry-notice")
-                    .role(gpui::Role::Alert)
-                    .items_start()
-                    .gap(px(spacing::SM))
-                    .p(px(spacing::SM))
-                    .rounded(px(spacing::XS))
-                    .border_1()
-                    .border_color(theme.status_error.opacity(0.30))
-                    .text_size(px(META_SIZE))
-                    .child(div().flex_1().min_w_0().child(message))
-                    .child(
-                        crate::components::action_button(
-                            "quick-entry-notice-dismiss",
-                            crate::components::ActionVariant::Quiet,
-                            crate::components::ActionSize::Small,
-                        )
-                        .label("Dismiss")
-                        .accessibility_label("Dismiss")
-                        .on_click(cx.listener(|entry, _, _, cx| {
-                            entry.error = None;
-                            entry
-                                .composer
-                                .update(cx, |composer, cx| composer.dismiss_dictation_error(cx));
-                            entry.sync_composer(cx);
-                        })),
-                    )
-            }))
+            .children(
+                self.composer
+                    .read(cx)
+                    .inline_messages(cx)
+                    .into_iter()
+                    .map(|message| {
+                        // Below the composer so the draft stays readable; wraps so none of it is
+                        // cut off. Each message is dismissed on its own, revealing the other.
+                        let (id, role, border) = if message.error {
+                            (
+                                "quick-entry-error",
+                                gpui::Role::Alert,
+                                theme.status_error.opacity(0.30),
+                            )
+                        } else {
+                            ("quick-entry-notice", gpui::Role::Status, theme.border)
+                        };
+                        let error = message.error;
+                        gpui_component::h_flex()
+                            .id(id)
+                            .role(role)
+                            .items_start()
+                            .gap(px(spacing::SM))
+                            .p(px(spacing::SM))
+                            .rounded(px(spacing::XS))
+                            .border_1()
+                            .border_color(border)
+                            .text_size(px(META_SIZE))
+                            .child(div().flex_1().min_w_0().child(message.text))
+                            .when(message.dismissable, |row| {
+                                row.child(
+                                    crate::components::action_button(
+                                        format!("{id}-dismiss"),
+                                        crate::components::ActionVariant::Quiet,
+                                        crate::components::ActionSize::Small,
+                                    )
+                                    .label("Dismiss")
+                                    .accessibility_label("Dismiss")
+                                    .on_click(cx.listener(
+                                        move |entry, _, _, cx| {
+                                            // Our own failure goes first; the dictation failure is
+                                            // dismissed only when it is the one showing.
+                                            if !(error && entry.error.take().is_some()) {
+                                                entry.composer.update(cx, |composer, cx| {
+                                                    composer.dismiss_dictation_message(error, cx);
+                                                });
+                                            }
+                                            entry.sync_composer(cx);
+                                        },
+                                    )),
+                                )
+                            })
+                    }),
+            )
             // The window fits the panel once it is laid out; the quote scrolls past its cap.
             .child(
                 canvas(
