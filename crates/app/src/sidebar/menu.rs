@@ -409,9 +409,19 @@ fn switcher_button(
             this.focus_visible(paint)
         }
     })
-    .accessibility_label(format!(
-        "Project switcher, {project_name}. Press Command-Shift-O to open."
-    ))
+    .accessibility_label({
+        let shortcut = cx
+            .try_global::<crate::keymap::KeymapState>()
+            .and_then(|keymap| keymap.chord(crate::keymap::ActionId::SwitchProject))
+            .and_then(|chord| crate::keymap::parse_chord(chord).ok());
+        match shortcut {
+            Some(stroke) => format!(
+                "Project switcher, {project_name}. Press {} to open.",
+                crate::keymap::spoken_chord(&stroke).replace(' ', "-")
+            ),
+            None => format!("Project switcher, {project_name}."),
+        }
+    })
     .child(switcher_contents(props, compact, cx))
 }
 
