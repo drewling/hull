@@ -1,13 +1,12 @@
 use super::helpers::{WideFocusTarget, focus_narrow_detail, set_keyboard_navigation_active};
+use super::stop_team::StopTeamState;
 use super::{AppDestination, AppShell, selected_seat_unavailability};
 use crate::keymap::{self, ActionId, KeymapState};
+use crate::palette::Availability;
 use crate::palette::{
     CommandPalette, PaletteCommandId, PaletteEvent, PaletteResult, PaletteResultId,
-    app_palette_results,
-    apply_keymap_shortcuts, prompt_command_arguments,
+    app_palette_results, apply_keymap_shortcuts, prompt_command_arguments,
 };
-use super::stop_team::StopTeamState;
-use crate::palette::Availability;
 use crate::toast_stack::ToastWindowExt as _;
 use crate::view_model::AppSeatStatus;
 use crate::view_model::app_seat_status_for_view;

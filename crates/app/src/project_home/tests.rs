@@ -291,8 +291,14 @@ fn failed_and_interrupted_seats_keep_their_known_status() {
     let mut seat = ProjectHomeSeat { view, role: None };
     let home = ProjectHomeModel::new(selection, "Project");
     for (reason, expected) in [
-        (hull_core::AttentionReason::Failed, ProjectSeatStatus::Failed),
-        (hull_core::AttentionReason::Stale, ProjectSeatStatus::Interrupted),
+        (
+            hull_core::AttentionReason::Failed,
+            ProjectSeatStatus::Failed,
+        ),
+        (
+            hull_core::AttentionReason::Stale,
+            ProjectSeatStatus::Interrupted,
+        ),
     ] {
         seat.view.attention = hull_core::SeatAttention::NeedsAttention { reason };
         assert_eq!(home.seat_status(&seat), expected);

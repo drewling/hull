@@ -239,6 +239,12 @@ impl Dictation {
         }
     }
 
+    pub(crate) fn clear_notice(&mut self, cx: &mut Context<Self>) {
+        if self.notice.take().is_some() {
+            cx.notify();
+        }
+    }
+
     /// A failure to show, such as a missing model or an unavailable microphone.
     pub(crate) fn message(&self) -> Option<&str> {
         self.message.as_deref()

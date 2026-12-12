@@ -140,14 +140,14 @@ impl Render for EffortMenu {
                                         cx.notify();
                                     }
                                 }))
-                            .child(label.clone())
-                            .when(checked, |row| {
-                                row.child(
-                                    Icon::new(IconName::Check)
-                                        .with_size(px(INLINE_ICON_SIZE))
-                                        .text_color(theme.text),
-                                )
-                            }),
+                                .child(label.clone())
+                                .when(checked, |row| {
+                                    row.child(
+                                        Icon::new(IconName::Check)
+                                            .with_size(px(INLINE_ICON_SIZE))
+                                            .text_color(theme.text),
+                                    )
+                                }),
                         )
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.choose(choice.clone(), cx);

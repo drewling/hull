@@ -83,9 +83,7 @@ pub(super) fn project_home_metadata(
                 let mut seat_summary = h_flex()
                     .gap(px(spacing::XXS))
                     .child(format!("{seat_count} seat{seat_suffix}"));
-                if let Some(counts) =
-                    project_seat_state_counts(model, seats)
-                {
+                if let Some(counts) = project_seat_state_counts(model, seats) {
                     if !counts.is_empty() {
                         seat_summary = seat_summary
                             .child("·")
