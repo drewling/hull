@@ -1093,3 +1093,74 @@ async fn busy_seat_runtime_again(
         .unwrap();
     runtime
 }
+
+/// A slow load of the first saved message must not let the correction behind it reach the seat
+/// first. The first message is near the saved-input size limit, so its load takes far longer
+/// than the second's.
+#[tokio::test]
+async fn a_slow_first_load_still_delivers_messages_in_order() {
+    let root = tempfile::tempdir().unwrap();
+    let ids = BusySeat {
+        project: ProjectId::new(),
+        alpha: SeatId::new(),
+        bravo: SeatId::new(),
+        task: TaskId::new(),
+    };
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        text_turn("first"),
+        text_turn("second"),
+    ]));
+    let runtime = busy_seat_runtime(root.path(), provider.clone(), ids).await;
+    let slow = format!("do A {}", "x".repeat(900_000));
+    let mut pending = Vec::new();
+    for text in [slow.as_str(), "use B instead"] {
+        let (id, task) = (MessageId::new(), TaskId::new());
+        let row = hull_store::PendingMessage {
+            id,
+            seat: ids.bravo,
+            work: Some((ids.project, task)),
+            from_seat: ids.alpha,
+            text: text.into(),
+            display_text: None,
+            created_at: Timestamp::now(),
+            user_message: None,
+        };
+        let work = hull_core::CreateWorkInput {
+            task,
+            scope: Scope::of_project(ids.project),
+            title: "Message".into(),
+            outcome: text.into(),
+            done_condition: "Replied".into(),
+            owner: ids.bravo,
+            input: vec![saved_input(
+                id,
+                ("Alpha (a teammate on this project)", "Alpha", text),
+            )],
+        };
+        let saved = row.clone();
+        runtime
+            .store_call(move |store| store.insert_pending_message(&saved, Some((&work, None))))
+            .await
+            .unwrap();
+        pending.push(row);
+    }
+    for message in pending {
+        runtime.spawn_delivery(message);
+    }
+    tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        while provider.request_count() < 2 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("both messages should reach the seat");
+    let heard = provider.requests(|requests| {
+        requests
+            .iter()
+            .map(|request| format!("{:?}", request.messages))
+            .collect::<Vec<_>>()
+    });
+    assert!(heard[0].contains("do A"), "{:.200}", heard[0]);
+    assert!(heard[1].contains("use B instead"), "{:.200}", heard[1]);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}

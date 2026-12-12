@@ -601,22 +601,49 @@ impl Runtime {
             }
         };
         for message in messages {
-            match self.start_delivery(message).await {
-                Ok(started) => {
-                    let runtime = self.clone();
-                    tokio::spawn(async move { runtime.finish_delivery(started).await });
-                }
-                Err(error) => tracing::warn!(%error, "message delivery did not complete"),
-            }
+            self.spawn_delivery(message);
         }
     }
 
+    /// Delivers a saved message in the background. A seat's messages start one at a time in the
+    /// order they were handed over, so a slow load never lets a later correction arrive first.
+    /// Other seats are not held back.
     pub(crate) fn spawn_delivery(&self, message: PendingMessage) {
+        let seat = message.seat;
+        {
+            let Ok(mut deliveries) = self.inner.seat_deliveries.lock() else {
+                tracing::warn!("seat deliveries are unavailable");
+                return;
+            };
+            if let Some(waiting) = deliveries.get_mut(&seat) {
+                waiting.push_back(message);
+                return;
+            }
+            deliveries.insert(seat, std::collections::VecDeque::from([message]));
+        }
         let runtime = self.clone();
         tokio::spawn(async move {
-            match runtime.start_delivery(message).await {
-                Ok(started) => runtime.finish_delivery(started).await,
-                Err(error) => tracing::warn!(%error, "message delivery did not complete"),
+            loop {
+                let next = {
+                    let Ok(mut deliveries) = runtime.inner.seat_deliveries.lock() else {
+                        return;
+                    };
+                    let next = deliveries
+                        .get_mut(&seat)
+                        .and_then(|waiting| waiting.pop_front());
+                    if next.is_none() {
+                        deliveries.remove(&seat);
+                    }
+                    next
+                };
+                let Some(message) = next else { return };
+                match runtime.start_delivery(message).await {
+                    Ok(started) => {
+                        let finisher = runtime.clone();
+                        tokio::spawn(async move { finisher.finish_delivery(started).await });
+                    }
+                    Err(error) => tracing::warn!(%error, "message delivery did not complete"),
+                }
             }
         });
     }
