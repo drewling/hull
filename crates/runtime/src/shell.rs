@@ -26,7 +26,20 @@ pub(super) struct ShellTaskCompletion {
     pub cleanup_complete: Option<bool>,
 }
 
+/// A finished waking command, as its seat is told about it.
+pub(super) struct ShellCompletion {
+    pub id: String,
+    pub command: String,
+    pub status: &'static str,
+    pub exit_code: Option<i32>,
+    pub output_bytes: u64,
+}
+
 struct ShellTaskState {
+    /// The originating run has ended, so its seat may be told about this command.
+    run_over: bool,
+    /// The seat was stopped, or was already told, so nothing more announces this command.
+    announced: bool,
     status: &'static str,
     exit_code: Option<i32>,
     detail: Option<String>,
@@ -47,6 +60,7 @@ struct ShellTask {
     owner: SeatId,
     run: RunId,
     call: ToolCallId,
+    command: String,
     started: std::time::Instant,
     /// Outlives its run and wakes its seat once when it finishes.
     wake: bool,
@@ -88,10 +102,13 @@ pub struct LiveShellOutput {
 
 pub(super) struct ShellTaskView {
     pub id: String,
+    pub command: String,
     pub status: &'static str,
     pub exit_code: Option<i32>,
     pub detail: Option<String>,
     pub cleanup_complete: Option<bool>,
+    /// Everything retained so far, so empty output reads differently from unavailable output.
+    pub output_bytes: u64,
     pub output: String,
     pub next_offset: u64,
     pub has_more: bool,
@@ -121,6 +138,7 @@ impl ShellTasks {
         owner: SeatId,
         (run, call): (RunId, ToolCallId),
         output: std::fs::File,
+        command: &str,
         wake: bool,
     ) -> Result<ShellTaskHandle, ()> {
         let mut tasks = self.tasks.lock().map_err(|_| ())?;
@@ -130,10 +148,13 @@ impl ShellTasks {
             owner,
             run,
             call,
+            command: command.chars().take(200).collect(),
             started: std::time::Instant::now(),
             wake,
             cancellation: CancellationToken::new(),
             state: Mutex::new(ShellTaskState {
+                run_over: false,
+                announced: false,
                 status: "queued",
                 exit_code: None,
                 detail: None,
@@ -285,6 +306,8 @@ impl ShellTasks {
         let bytes = &retained[start_index..end_index];
         Ok(ShellTaskView {
             id: id.to_owned(),
+            command: task.command.clone(),
+            output_bytes: state.next_offset,
             status: state.status,
             exit_code: state.exit_code,
             detail: state.detail.clone(),
@@ -361,6 +384,51 @@ impl ShellTasks {
         })
         .await
         .map_err(|_| ShellTaskAccessError::Unavailable)?
+    }
+
+    /// Records that a run ended. A stopped run's waking commands never announce themselves.
+    pub(super) fn run_ended(&self, run: RunId, stopped: bool) {
+        let Ok(tasks) = self.tasks.lock() else { return };
+        for task in tasks.values().filter(|task| task.run == run && task.wake) {
+            if let Ok(mut state) = task.state.lock() {
+                state.run_over = true;
+                state.announced |= stopped;
+            }
+        }
+    }
+
+    /// Finished waking commands of runs that have ended, each returned once, so a seat hears
+    /// about several of them in one message.
+    pub(super) fn take_completions(&self, owner: SeatId) -> Vec<ShellCompletion> {
+        let Ok(tasks) = self.tasks.lock() else {
+            return Vec::new();
+        };
+        let mut found: Vec<_> = tasks
+            .iter()
+            .filter(|(_, task)| task.wake && task.owner == owner)
+            .filter_map(|(id, task)| {
+                let mut state = task.state.lock().ok()?;
+                if !state.run_over || state.announced || state.finished_at.is_none() {
+                    return None;
+                }
+                state.announced = true;
+                Some((
+                    state.finished_at,
+                    ShellCompletion {
+                        id: id.clone(),
+                        command: task.command.clone(),
+                        status: state.status,
+                        exit_code: state.exit_code,
+                        output_bytes: state.next_offset,
+                    },
+                ))
+            })
+            .collect();
+        found.sort_by_key(|(finished, _)| *finished);
+        found
+            .into_iter()
+            .map(|(_, completion)| completion)
+            .collect()
     }
 
     pub(super) async fn finish_run(&self, run: RunId) {
