@@ -330,25 +330,14 @@ impl Render for SeatTodoView {
             .child(self.render_popover_header(cx));
         panel = match &self.state {
             TodoPlanLoadState::Loading => panel.child(
-                h_flex()
-                    .id("work-plan-loading")
-                    .role(gpui::Role::Status)
-                    .aria_label("Loading work plan…")
+                crate::components::loading_status("work-plan-loading", "Loading work plan…", cx)
                     .w_full()
                     .min_h(px(WORK_PLAN_LOADING_BODY_MIN_HEIGHT))
                     .items_start()
-                    .gap(px(spacing::XS))
                     .px(px(spacing::MD))
                     .pt(px(WORK_PLAN_LOADING_BODY_TOP))
-                    .child(crate::hull_spinner::hull_spinner(
-                        crate::hull_spinner::HULL_SPINNER_INLINE_SIZE,
-                        true,
-                        cx,
-                    ))
                     .text_size(px(BODY_SIZE))
-                    .text_color(theme.text_muted)
-                    .line_height(px(WORK_PLAN_TEXT_LINE_HEIGHT))
-                    .child("Loading work plan…"),
+                    .line_height(px(WORK_PLAN_TEXT_LINE_HEIGHT)),
             ),
             TodoPlanLoadState::Failed(failure) => {
                 panel.child(self.render_plan_error(failure.clone(), cx))

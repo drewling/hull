@@ -15,9 +15,7 @@ use gpui_component::{
 use gpui_kit::assets::IconName;
 
 use super::{FileContent, FilePreview, FilePreviewEvent, FileViewer};
-use crate::theme::{
-    ActiveHullTheme as _, BODY_SIZE, ICON_SIZE, ICON_SIZE_SM, INLINE_ICON_SIZE, spacing,
-};
+use crate::theme::{ActiveHullTheme as _, BODY_SIZE, ICON_SIZE_SM, INLINE_ICON_SIZE, spacing};
 
 const FILE_TREE_HEADER_HEIGHT: f32 = 44.0;
 const FILE_TREE_ROW_HEIGHT: f32 = 28.0;
@@ -636,16 +634,12 @@ impl FilePreview {
         }
         if tree.loading.is_some() {
             list = list.child(
-                div()
-                    .id("project-file-tree-loading")
-                    .role(gpui::Role::Status)
-                    .aria_label("Loading files…")
-                    .px(px(spacing::SM))
-                    .flex()
-                    .items_center()
-                    .gap(px(spacing::XS))
-                    .child(crate::hull_spinner::hull_spinner(ICON_SIZE, true, cx))
-                    .child("Loading files…"),
+                crate::components::loading_status(
+                    "project-file-tree-loading",
+                    "Loading files…",
+                    cx,
+                )
+                .px(px(spacing::SM)),
             );
         }
         if let Some(error) = &tree.error {
