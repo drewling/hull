@@ -28,8 +28,15 @@ pub(super) struct SourceLine {
 
 pub(super) fn parse_patch(patch_text: &str) -> Result<Vec<Operation>, ApplyPatchError> {
     let mut lines: Vec<&str> = patch_text.lines().collect();
-    if lines.first().copied() != Some(BEGIN) || lines.last().copied() != Some(END) {
-        return Err(ApplyPatchError::InvalidPatch("missing patch boundary"));
+    if lines.first().copied() != Some(BEGIN) {
+        return Err(ApplyPatchError::InvalidPatch(
+            "the first line must be exactly `*** Begin Patch`",
+        ));
+    }
+    if lines.last().copied() != Some(END) {
+        return Err(ApplyPatchError::InvalidPatch(
+            "the last line must be exactly `*** End Patch`",
+        ));
     }
     lines.remove(0);
     lines.pop();

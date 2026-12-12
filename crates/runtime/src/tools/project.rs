@@ -412,7 +412,7 @@ pub(crate) fn project_file_write_schema() -> hull_core::ToolSchema {
                 "path": {"type": "string", "description": "File path relative to your working folder unless absolute."},
                 "content": {"type": "string"},
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
-                "expected_hash": {"type": ["string", "null"]}
+                "expected_hash": {"type": ["string", "null"], "description": "JSON null (not the string \"null\") creates a new file and fails if the path exists. To replace an existing file pass the 64-character hexadecimal content hash from project.read_file's version."}
             },
             "required": ["path", "content", "expected_hash"],
             "additionalProperties": false
@@ -503,7 +503,7 @@ pub(crate) fn project_apply_patch_schema() -> hull_core::ToolSchema {
         "project.apply_patch",
         serde_json::json!({
             "type": "object",
-            "description": "Apply a V4A file patch. Operation paths are relative to your working folder unless absolute; parent components and symlinks are followed. Read existing targets before patching them.",
+            "description": "Apply a V4A file patch. Operation paths are relative to your working folder unless absolute; parent components and symlinks are followed. Operations: `*** Add File: path` (every body line starts with +), `*** Update File: path` (hunks introduced by @@), and `*** Delete File: path` (no body). The patch starts with `*** Begin Patch` and ends with `*** End Patch`. Read existing targets before updating them, and read the whole file before deleting it.",
             "properties": {"project_id": {"type": "string", "description": "Target project ID; omit to use the current project."}, "patch": {"type": "string"}},
             "required": ["patch"],
             "additionalProperties": false

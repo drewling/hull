@@ -1148,7 +1148,6 @@ impl RuntimeTool for FileWriteTool {
         let target = args
             .get("project_id")
             .and_then(|value| serde_json::from_value(value.clone()).ok());
-        let hash = &args["expected_hash"];
         (context.project() == Some(self.project) || target == Some(self.project))
             && args
                 .get("path")
@@ -1158,11 +1157,6 @@ impl RuntimeTool for FileWriteTool {
                 .get("content")
                 .and_then(serde_json::Value::as_str)
                 .is_some()
-            && (hash.is_null()
-                || hash
-                    .as_str()
-                    .and_then(|value| ContentHash::new(value.to_owned()).ok())
-                    .is_some())
     }
 
     fn invoke(
