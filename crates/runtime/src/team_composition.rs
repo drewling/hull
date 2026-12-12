@@ -236,6 +236,7 @@ pub(super) async fn create_seat(
             }
         }
     };
+    let name = arguments.name.clone();
     let worktree = checkout.clone().flatten();
     let created = runtime
         .store_change_with_team_definition(project, Some(project), None, move |store| {
@@ -276,7 +277,7 @@ pub(super) async fn create_seat(
         ),
     };
     success(format!(
-        "Created seat {seat}. Nothing is running: its instructions are held and go to it once, with the first task you assign it by send_message. The role prompt, if provided, is retained separately.{checkout}"
+        "Created seat {name} ({seat}). No work was started. Its brief will accompany its first task. Use send_message to assign work. The role prompt, if provided, is retained separately.{checkout}"
     ))
 }
 
