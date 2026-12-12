@@ -612,7 +612,7 @@ impl ProviderProfiles {
                 .action(move |_, _| {
                     let weak = weak.clone();
                     let failure = failure.clone();
-                    crate::theme::toast_retry("settings-default-model-retry").on_click(
+                    crate::components::toast_retry("settings-default-model-retry").on_click(
                         move |_, window, cx| {
                             weak.update(cx, |view, cx| {
                                 view.provider_profiles

@@ -240,7 +240,7 @@ impl Composer {
                     let weak = cx.weak_entity();
                     notice = notice.sticky().action(move |_, _| {
                         let weak = weak.clone();
-                        crate::theme::toast_retry("composer-message-action")
+                        crate::components::toast_retry("composer-message-action")
                             .label(label)
                             .on_click(move |_, _, cx| {
                                 // The composer can close while its toast is still up.

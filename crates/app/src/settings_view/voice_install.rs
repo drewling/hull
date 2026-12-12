@@ -325,7 +325,7 @@ impl VoiceInstall {
                 })
                 .action(move |_, _| {
                     let (view, page, failure) = (view.clone(), page.clone(), failure.clone());
-                    crate::theme::toast_retry("retry-voice-install-failure").on_click(
+                    crate::components::toast_retry("retry-voice-install-failure").on_click(
                         move |_, _, cx| {
                             drop(view.update(cx, |view, cx| {
                                 if view.is_displayed_failure(&page, &failure) {

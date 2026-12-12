@@ -378,7 +378,7 @@ impl QuickEntry {
     fn read_files(
         &mut self,
         paths: Vec<PathBuf>,
-        results: Vec<Result<PendingAttachment, crate::seat_view::AttachmentError>>,
+        results: Vec<Result<PendingAttachment, crate::seat_view::AttachmentFailure>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -394,16 +394,16 @@ impl QuickEntry {
                 entry
                     .update(cx, |entry, cx| {
                         entry.reads -= 1;
-                        let mut failure = None;
+                        let mut failures = Vec::new();
                         for result in results {
                             match result {
                                 Ok(attachment) => entry.attachments.push(Arc::new(attachment)),
-                                Err(error) => failure = failure.or(Some(error.message())),
+                                Err(failure) => failures.push(failure),
                             }
                         }
                         // A failed project load keeps its message when every file read fine.
-                        if let Some(failure) = failure {
-                            entry.error = Some(failure.to_owned());
+                        if let Some(message) = crate::seat_view::failure_message(&failures) {
+                            entry.error = Some(message);
                         }
                         entry.sync_composer(cx);
                     })

@@ -6,12 +6,14 @@ use crate::{
     tools::tool_error,
 };
 use globset::{GlobBuilder, GlobMatcher};
+use grep_matcher::Matcher;
 use grep_regex::RegexMatcherBuilder;
-use grep_searcher::{BinaryDetection, SearcherBuilder, sinks};
+use grep_searcher::{
+    BinaryDetection, Searcher, SearcherBuilder, Sink, SinkContext, SinkMatch, sinks,
+};
 use hull_core::{ProjectId, ToolCall, ToolOutcome};
 use ignore::{DirEntry, WalkBuilder};
 use std::{
-    collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
 };
@@ -206,10 +208,16 @@ fn grep_sync(
         .build(pattern)
         .map_err(|_| ())?;
     let glob_matcher = glob_pattern.map(compile_relative_glob).transpose()?;
-    let mut searcher = SearcherBuilder::new()
+    let mut searcher_builder = SearcherBuilder::new();
+    searcher_builder
         .line_number(true)
-        .binary_detection(BinaryDetection::quit(b'\0'))
-        .build();
+        .binary_detection(BinaryDetection::quit(b'\0'));
+    if mode == "content" {
+        searcher_builder
+            .before_context(context_lines)
+            .after_context(context_lines);
+    }
+    let mut searcher = searcher_builder.build();
     let mut output = Vec::new();
     let mut omitted = 0usize;
     let mut oversized_file_count = 0usize;
@@ -238,62 +246,45 @@ fn grep_sync(
                 }
                 return;
             }
-            let mut line_numbers = BTreeSet::new();
-            let mut sink = sinks::UTF8(|line_number, _line: &str| {
-                if let Ok(line_number) = usize::try_from(line_number) {
-                    line_numbers.insert(line_number);
-                }
-                Ok(true)
-            });
-            if searcher
-                .search_path(&matcher, entry.path(), &mut sink)
-                .is_err()
-            {
-                *incomplete = true;
-                return;
-            }
-            if line_numbers.is_empty() {
-                return;
-            }
             let shown_path = relative_display(&canonical_root, &base, entry.path());
             match mode {
-                "count" => push_bounded(
-                    &mut output,
-                    format!("{shown_path}:{}", line_numbers.len()),
-                    limit,
-                    &mut omitted,
-                ),
                 "content" => {
-                    let Ok(text) = fs::read_to_string(entry.path()) else {
-                        *incomplete = true;
-                        return;
+                    let mut sink = ContentSink {
+                        path: &shown_path,
+                        matcher: &matcher,
+                        output: &mut output,
+                        limit,
+                        omitted: &mut omitted,
                     };
-                    let lines: Vec<_> = text.lines().collect();
-                    let mut selected = BTreeSet::new();
-                    for line in &line_numbers {
-                        let start = line.saturating_sub(context_lines).max(1);
-                        let end = line.saturating_add(context_lines).min(lines.len());
-                        selected.extend(start..=end);
-                    }
-                    for number in selected {
-                        let Some(line) = lines.get(number.saturating_sub(1)) else {
-                            continue;
-                        };
-                        let marker = if line_numbers.contains(&number) {
-                            ':'
-                        } else {
-                            '-'
-                        };
-                        let content = truncate_line(line);
-                        push_bounded(
-                            &mut output,
-                            format!("{shown_path}{marker}{number}{marker}{content}"),
-                            limit,
-                            &mut omitted,
-                        );
+                    if searcher
+                        .search_path(&matcher, entry.path(), &mut sink)
+                        .is_err()
+                    {
+                        *incomplete = true;
                     }
                 }
-                _ => push_bounded(&mut output, shown_path, limit, &mut omitted),
+                _ => {
+                    let mut count = 0usize;
+                    let mut sink = sinks::UTF8(|_line_number, _line: &str| {
+                        count += 1;
+                        Ok(mode == "count")
+                    });
+                    if searcher
+                        .search_path(&matcher, entry.path(), &mut sink)
+                        .is_err()
+                    {
+                        *incomplete = true;
+                        return;
+                    }
+                    if count > 0 {
+                        let value = if mode == "count" {
+                            format!("{shown_path}:{count}")
+                        } else {
+                            shown_path
+                        };
+                        push_bounded(&mut output, value, limit, &mut omitted);
+                    }
+                }
             }
         })?;
     if omitted > 0 {
@@ -462,6 +453,77 @@ fn truncate_line(line: &str) -> String {
     } else {
         short
     }
+}
+
+/// Writes content-mode matches directly from grep's streaming context callbacks.
+struct ContentSink<'a> {
+    path: &'a str,
+    matcher: &'a grep_regex::RegexMatcher,
+    output: &'a mut Vec<String>,
+    limit: usize,
+    omitted: &'a mut usize,
+}
+
+impl Sink for ContentSink<'_> {
+    type Error = std::io::Error;
+
+    fn matched(&mut self, _: &Searcher, matched: &SinkMatch<'_>) -> Result<bool, Self::Error> {
+        self.push(matched.line_number(), matched.bytes(), true)?;
+        Ok(true)
+    }
+
+    fn context(&mut self, _: &Searcher, context: &SinkContext<'_>) -> Result<bool, Self::Error> {
+        self.push(context.line_number(), context.bytes(), false)?;
+        Ok(true)
+    }
+}
+
+impl ContentSink<'_> {
+    fn push(
+        &mut self,
+        number: Option<u64>,
+        bytes: &[u8],
+        is_match: bool,
+    ) -> Result<(), std::io::Error> {
+        let number = number.ok_or_else(|| std::io::Error::other("line number unavailable"))?;
+        let text = std::str::from_utf8(bytes).map_err(std::io::Error::other)?;
+        if self.output.len() >= self.limit {
+            *self.omitted += 1;
+            return Ok(());
+        }
+        let text = text.trim_end_matches(['\r', '\n']);
+        let text = if is_match {
+            match_excerpt(self.matcher, text)
+        } else {
+            truncate_line(text)
+        };
+        let marker = if is_match { ':' } else { '-' };
+        self.output
+            .push(format!("{}{marker}{number}{marker}{text}", self.path));
+        Ok(())
+    }
+}
+
+/// Shows a long matching line as a window that contains the match.
+fn match_excerpt(matcher: &grep_regex::RegexMatcher, line: &str) -> String {
+    if line.chars().nth(MAX_LINE_CHARS).is_none() {
+        return line.to_owned();
+    }
+    let at = matcher
+        .find(line.as_bytes())
+        .ok()
+        .flatten()
+        .map_or(0, |found| {
+            line[..line.floor_char_boundary(found.start())]
+                .chars()
+                .count()
+        });
+    let from = at.saturating_sub(MAX_LINE_CHARS / 5);
+    let mut chars = line.chars().skip(from);
+    let window: String = chars.by_ref().take(MAX_LINE_CHARS).collect();
+    let lead = if from > 0 { "…" } else { "" };
+    let tail = if chars.next().is_some() { "…" } else { "" };
+    format!("{lead}{window}{tail}")
 }
 
 fn push_bounded(output: &mut Vec<String>, value: String, limit: usize, omitted: &mut usize) {

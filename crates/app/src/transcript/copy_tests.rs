@@ -117,7 +117,7 @@ fn message_and_code_copy_keep_the_latest_feedback(test_cx: &mut gpui::TestAppCon
             Some(body)
         );
         assert_eq!(
-            view.read(cx).copied_target,
+            view.read(cx).copied.get(),
             Some(TranscriptCopyTarget::Message(key))
         );
     });
@@ -132,7 +132,7 @@ fn message_and_code_copy_keep_the_latest_feedback(test_cx: &mut gpui::TestAppCon
             Some("let value = 42;")
         );
         assert_eq!(
-            view.read(cx).copied_target,
+            view.read(cx).copied.get(),
             Some(TranscriptCopyTarget::Code {
                 message: key,
                 index: 0
@@ -142,7 +142,7 @@ fn message_and_code_copy_keep_the_latest_feedback(test_cx: &mut gpui::TestAppCon
     clock.advance_clock(Duration::from_millis(600));
     window.update(|_, cx| {
         assert_eq!(
-            view.read(cx).copied_target,
+            view.read(cx).copied.get(),
             Some(TranscriptCopyTarget::Code {
                 message: key,
                 index: 0
@@ -150,7 +150,7 @@ fn message_and_code_copy_keep_the_latest_feedback(test_cx: &mut gpui::TestAppCon
         );
     });
     clock.advance_clock(Duration::from_millis(1000));
-    window.update(|_, cx| assert_eq!(view.read(cx).copied_target, None));
+    window.update(|_, cx| assert_eq!(view.read(cx).copied.get(), None));
 
     let tool_key = TranscriptMessageKey::Block { run, sequence: 2 };
     window.update(|window, cx| {

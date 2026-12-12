@@ -8,7 +8,7 @@ mod history;
 pub(crate) mod links;
 mod navigator;
 mod presentation;
-pub(crate) use presentation::without_control_and_bidi;
+use crate::format::{is_control_or_bidi, without_control_and_bidi};
 mod questions;
 mod rewind;
 mod scroll_motion;
@@ -98,8 +98,7 @@ pub(crate) struct TranscriptView {
     dismissed_error: Option<std::sync::Arc<()>>,
     active: bool,
     failed_page: Option<(RunId, Option<TranscriptCursor>)>,
-    copied_target: Option<TranscriptCopyTarget>,
-    copy_task: Option<Task<()>>,
+    copied: crate::copy_feedback::CopyFeedback<TranscriptCopyTarget>,
     code_scroll_controls: Rc<HashMap<TranscriptCopyTarget, TranscriptCodeScrollControl>>,
     expanded_message_details: HashSet<TranscriptMessageKey>,
     expanded_tool_calls: Disclosures<(TranscriptMessageKey, ToolCallId)>,
@@ -756,8 +755,7 @@ impl TranscriptView {
             dismissed_error: None,
             active: true,
             failed_page: None,
-            copied_target: None,
-            copy_task: None,
+            copied: Default::default(),
             code_scroll_controls: Rc::default(),
             expanded_message_details: HashSet::new(),
             expanded_tool_calls: Disclosures::default(),
@@ -859,8 +857,7 @@ impl TranscriptView {
         self.pending_reveal = None;
         self.rewind = None;
         self.load_task = None;
-        self.copied_target = None;
-        self.copy_task = None;
+        self.copied.clear();
         self.code_scroll_controls = Rc::default();
         self.expanded_message_details.clear();
         self.expanded_tool_calls.clear();
@@ -989,8 +986,7 @@ impl TranscriptView {
         self.recalculate_loaded_run_count();
         self.error = None;
         self.sync_error_toast(cx);
-        self.copied_target = None;
-        self.copy_task = None;
+        self.copied.clear();
         self.provisional_text.clear();
         self.provisional_reasoning.clear();
         self.remeasure_provisional_row();
@@ -1333,18 +1329,8 @@ impl TranscriptView {
     }
 
     fn show_copied(&mut self, target: TranscriptCopyTarget, cx: &mut Context<Self>) {
-        self.copied_target = Some(target);
-        drop(self.copy_task.replace(cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(1500))
-                .await;
-            // The view or window may already be closed.
-            this.update(cx, |this, cx| {
-                this.copied_target = None;
-                cx.notify();
-            })
-            .ok();
-        })));
+        self.copied
+            .show(target, |view: &mut Self| &mut view.copied, cx);
     }
 }
 

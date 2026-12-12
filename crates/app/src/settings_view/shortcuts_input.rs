@@ -352,7 +352,7 @@ impl SettingsView {
                     let view = view.clone();
                     let failure = failure.clone();
                     let notice = cx.weak_entity();
-                    crate::theme::toast_retry("retry-shortcut-save").on_click(
+                    crate::components::toast_retry("retry-shortcut-save").on_click(
                         move |_, window, cx| {
                             drop(view.update(cx, |view, cx| {
                                 if failure.dismissed.get()

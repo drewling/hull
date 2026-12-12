@@ -309,7 +309,7 @@ impl AppShell {
                 .action(move |_, cx| {
                     let shell = retry_shell.clone();
                     let notification = cx.weak_entity();
-                    crate::theme::toast_retry("retry-archive-project-error").on_click(
+                    crate::components::toast_retry("retry-archive-project-error").on_click(
                         move |_, window, cx| {
                             drop(shell.update(cx, |shell, cx| {
                                 if shell.archive_failed != Some(project)

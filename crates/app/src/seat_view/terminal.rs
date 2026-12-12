@@ -5,13 +5,23 @@
 //! [`TerminalSession`] while Hull runs, so switching seats hides the panel and leaves the shell
 //! running.
 
-use std::{borrow::Cow, cell::Cell, path::PathBuf, rc::Rc, sync::Arc};
+use std::{
+    borrow::Cow,
+    cell::Cell,
+    path::PathBuf,
+    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 use alacritty_terminal::{
     event::{Event, EventListener, WindowSize},
     event_loop::{EventLoop, EventLoopSender, Msg},
     grid::{Dimensions, Scroll},
-    index::Point,
+    index::{Column, Line, Point, Side},
+    selection::{Selection, SelectionType},
     sync::FairMutex,
     term::{Config, TermMode, cell::Flags},
     tty,
@@ -22,7 +32,11 @@ use gpui::{
     IntoElement, KeyBinding, Keystroke, ParentElement, Pixels, Render, Rgba, SharedString,
     StatefulInteractiveElement, Styled, StyledText, TextRun, Window, div, prelude::*, px,
 };
-use gpui_component::{ActiveTheme as _, Icon, input::Paste, tooltip::Tooltip};
+use gpui_component::{
+    ActiveTheme as _, Icon,
+    input::{Copy, Paste},
+    tooltip::Tooltip,
+};
 use gpui_kit::{TestSupportExt as _, assets::IconName};
 use tokio::sync::mpsc;
 
@@ -57,7 +71,7 @@ gpui::actions!(
 /// ⌘V is bound here because the app binds Paste only for text inputs. Tab and Shift-Tab are
 /// unbound so they reach the shell instead of moving focus; Control-Tab is the keyboard's way
 /// back to the composer. ⌘T, ⌘W and ⇧⌘[ ⇧⌘] open, close and switch tabs.
-pub(crate) fn terminal_bindings() -> [KeyBinding; 10] {
+pub(crate) fn terminal_bindings() -> [KeyBinding; 11] {
     [
         KeyBinding::new("ctrl-tab", FocusComposer, Some("Terminal")),
         KeyBinding::new("tab", gpui::NoAction, Some("Terminal")),
@@ -65,6 +79,7 @@ pub(crate) fn terminal_bindings() -> [KeyBinding; 10] {
         KeyBinding::new("up", ResizeUp, Some("TerminalDivider")),
         KeyBinding::new("down", ResizeDown, Some("TerminalDivider")),
         KeyBinding::new("cmd-v", Paste, Some("Terminal")),
+        KeyBinding::new("cmd-c", Copy, Some("Terminal")),
         KeyBinding::new("cmd-t", NewTerminalTab, Some("Terminal")),
         KeyBinding::new("cmd-w", CloseTerminalTab, Some("Terminal")),
         KeyBinding::new("cmd-shift-]", NextTerminalTab, Some("Terminal")),
@@ -82,12 +97,18 @@ impl Render for TerminalResize {
 }
 
 #[derive(Clone)]
-struct Events(mpsc::UnboundedSender<Event>);
+struct Events {
+    sender: mpsc::UnboundedSender<Event>,
+    wake_pending: Arc<AtomicBool>,
+}
 
 impl EventListener for Events {
     fn send_event(&self, event: Event) {
+        if matches!(&event, Event::Wakeup) && self.wake_pending.swap(true, Ordering::AcqRel) {
+            return;
+        }
         // The receiver is gone only when the session ended; there is nobody left to tell.
-        self.0.send(event).ok();
+        self.sender.send(event).ok();
     }
 }
 
@@ -138,7 +159,11 @@ impl TerminalSession {
         env: std::collections::HashMap<String, String>,
         cx: &mut App,
     ) -> std::io::Result<Entity<Self>> {
-        let (events, mut received) = mpsc::unbounded_channel();
+        let (sender, mut received) = mpsc::unbounded_channel();
+        let events = Events {
+            sender,
+            wake_pending: Arc::new(AtomicBool::new(false)),
+        };
         let size = Size {
             columns: 80,
             lines: 24,
@@ -173,26 +198,33 @@ impl TerminalSession {
                 ..Config::default()
             },
             &size,
-            Events(events.clone()),
+            events.clone(),
         )));
-        let event_loop = EventLoop::new(term.clone(), Events(events), pty, false, false)?;
+        let wake_pending = events.wake_pending.clone();
+        let event_loop = EventLoop::new(term.clone(), events, pty, false, false)?;
         let input = event_loop.channel();
         event_loop.spawn();
         Ok(cx.new(|cx| {
             let reply = input.clone();
             let events = cx.spawn(async move |session, cx| {
                 while let Some(event) = received.recv().await {
-                    match event {
-                        Event::Wakeup => session.update(cx, |_, cx| cx.notify()).ok(),
+                    let updated = match event {
+                        Event::Wakeup => {
+                            wake_pending.store(false, Ordering::Release);
+                            session.update(cx, |_, cx| cx.notify())
+                        }
                         Event::PtyWrite(text) => {
                             reply.send(Msg::Input(Cow::Owned(text.into_bytes()))).ok();
-                            Some(())
+                            continue;
                         }
                         Event::Exit | Event::ChildExit(_) => {
-                            session.update(cx, |_, cx| cx.emit(TerminalExited)).ok()
+                            session.update(cx, |_, cx| cx.emit(TerminalExited))
                         }
-                        _ => Some(()),
+                        _ => continue,
                     };
+                    if updated.is_err() {
+                        break;
+                    }
                 }
             });
             Self {
@@ -206,7 +238,11 @@ impl TerminalSession {
     }
 
     fn write(&self, bytes: impl Into<Cow<'static, [u8]>>) {
-        self.term.lock().scroll_display(Scroll::Bottom);
+        {
+            let mut term = self.term.lock();
+            term.scroll_display(Scroll::Bottom);
+            term.selection = None;
+        }
         // A closed channel means the shell already exited and the session is ending.
         self.input.send(Msg::Input(bytes.into())).ok();
     }
@@ -393,6 +429,7 @@ impl TerminalPanel {
             focus,
             composer,
             scroll_remainder: 0.,
+            metrics: Rc::default(),
             _redraw: cx.observe(&session, |_, _, cx| cx.notify()),
         });
         self.grids.push((session, grid));
@@ -434,7 +471,43 @@ struct TerminalGrid {
     focus: FocusHandle,
     composer: FocusHandle,
     scroll_remainder: f32,
+    /// The grid's origin and cell width as last laid out, to turn the pointer into a cell.
+    metrics: Rc<Cell<(gpui::Point<Pixels>, Pixels)>>,
     _redraw: gpui::Subscription,
+}
+
+impl TerminalGrid {
+    /// Starts a selection at `position`, or extends it while dragging. A click without a drag
+    /// only clears the old selection.
+    fn select(&mut self, position: gpui::Point<Pixels>, start: bool, cx: &mut Context<Self>) {
+        let (origin, cell_width) = self.metrics.get();
+        if cell_width <= px(0.) {
+            return;
+        }
+        let x = f32::from(position.x - origin.x - px(spacing::MD)).max(0.);
+        let y = f32::from(position.y - origin.y - px(spacing::SM)).max(0.);
+        let (cell_width, scaled) = (f32::from(cell_width), x / f32::from(cell_width));
+        let mut term = self.session.read(cx).term.lock();
+        let column = (scaled.floor() as usize).min(term.columns().saturating_sub(1));
+        let row = ((y / TERMINAL_LINE_HEIGHT).floor() as i32).min(term.screen_lines() as i32 - 1);
+        let point = Point::new(
+            Line(row - term.grid().display_offset() as i32),
+            Column(column),
+        );
+        let side = if x - column as f32 * cell_width > cell_width / 2. {
+            Side::Right
+        } else {
+            Side::Left
+        };
+        match (&mut term.selection, start) {
+            (Some(selection), false) => selection.update(point, side),
+            _ => {
+                term.selection = start.then(|| Selection::new(SelectionType::Simple, point, side));
+            }
+        }
+        drop(term);
+        cx.notify();
+    }
 }
 
 impl Render for TerminalGrid {
@@ -450,9 +523,12 @@ impl Render for TerminalGrid {
             return div().into_any_element();
         };
         let focused = self.focus.contains_focused(window, cx);
-        let (rows, caret, text) =
-            grid_rows(&self.session.read(cx).term.lock(), &theme, &font, focused);
+        let (rows, caret, text) = {
+            let term = self.session.read(cx).term.lock();
+            grid_rows(&term, &theme, &font, focused, cx.theme().selection)
+        };
         let session = self.session.clone();
+        let metrics = self.metrics.clone();
         div()
             .id("terminal-grid")
             .test_support()
@@ -485,6 +561,25 @@ impl Render for TerminalGrid {
                     this.session.read(cx).paste(&text);
                 }
             }))
+            .on_action(cx.listener(|this, _: &Copy, _, cx| {
+                // No selection leaves Copy a no-op; Control-C still reaches the shell as ETX.
+                let text = this.session.read(cx).term.lock().selection_to_string();
+                if let Some(text) = text.filter(|text| !text.is_empty()) {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                }
+            }))
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
+                    this.focus.focus(window, cx);
+                    this.select(event.position, true, cx);
+                }),
+            )
+            .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, _, cx| {
+                if event.dragging() {
+                    this.select(event.position, false, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &FocusComposer, window, cx| {
                 this.composer.focus(window, cx);
             }))
@@ -510,6 +605,7 @@ impl Render for TerminalGrid {
                             / px(TERMINAL_LINE_HEIGHT))
                         .floor()
                         .max(1.) as usize;
+                        metrics.set((bounds.origin, cell_width));
                         session.read(cx).resize(columns, lines);
                     },
                     |_, (), _, _| {},
@@ -534,7 +630,13 @@ impl Render for TerminalGrid {
                     caret.border_1().border_color(theme.text_faint)
                 }
             }))
-            .children(rows)
+            .children(rows.into_iter().map(|(text, runs)| {
+                div()
+                    .h(px(TERMINAL_LINE_HEIGHT))
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .child(StyledText::new(text).with_runs(runs))
+            }))
             .into_any_element()
     }
 }
@@ -784,7 +886,7 @@ impl SeatView {
         let folder = tabs.active_session().read(cx).label.clone();
         terminal.tab_scroll.scroll_to_item(active);
         let strip = TabBar::new("terminal-tabs")
-            .pill()
+            .underline()
             .track_scroll(&terminal.tab_scroll)
             .selected_index(active)
             .on_click(cx.listener(|this, index: &usize, window, cx| {
@@ -867,32 +969,6 @@ impl SeatView {
     }
 }
 
-/// The visible cells by row, and where the caret is when the shell shows it on screen.
-fn screen_cells(
-    term: &Term,
-) -> (
-    Vec<Vec<Option<alacritty_terminal::term::cell::Cell>>>,
-    Option<Point>,
-) {
-    let content = term.renderable_content();
-    let offset = content.display_offset as i32;
-    let mut cells = vec![vec![None; term.columns()]; term.screen_lines()];
-    for cell in content.display_iter {
-        let (Ok(row), column) = (
-            usize::try_from(cell.point.line.0 + offset),
-            cell.point.column.0,
-        ) else {
-            continue;
-        };
-        if let Some(slot) = cells.get_mut(row).and_then(|row| row.get_mut(column)) {
-            *slot = Some(cell.cell.clone());
-        }
-    }
-    let cursor = (content.display_offset == 0 && content.cursor.shape != CursorShape::Hidden)
-        .then_some(content.cursor.point);
-    (cells, cursor)
-}
-
 /// The character a cell draws; `None` for the spacer half of a wide character.
 fn cell_char(cell: &alacritty_terminal::term::cell::Cell) -> Option<char> {
     if cell
@@ -907,48 +983,56 @@ fn cell_char(cell: &alacritty_terminal::term::cell::Cell) -> Option<char> {
     }
 }
 
-/// The rows to draw, where the caret goes, and the screen as plain text for VoiceOver.
+type GridRow = (String, Vec<TextRun>);
+
+/// The rows to draw, where the caret goes, and the screen as plain text for VoiceOver. Cells are
+/// read straight from the grid under the lock; none is cloned into an intermediate grid.
 fn grid_rows(
     term: &Term,
     theme: &Theme,
     font: &gpui::Font,
     focused: bool,
-) -> (Vec<gpui::Div>, Option<Point>, String) {
-    let (cells, cursor) = screen_cells(term);
-    let mut screen = Vec::with_capacity(cells.len());
-    let rows = cells
-        .into_iter()
-        .enumerate()
-        .map(|(row, cells)| {
-            let mut text = String::new();
-            let mut runs: Vec<TextRun> = Vec::new();
-            for (column, cell) in cells.into_iter().enumerate() {
-                let Some((cell, character)) = cell.and_then(|cell| {
-                    let character = cell_char(&cell)?;
-                    Some((cell, character))
-                }) else {
-                    continue;
-                };
-                let under_caret = focused
-                    && cursor.is_some_and(|point| {
-                        point.line.0 == row as i32 && point.column.0 == column
-                    });
-                let run = text_run(&cell, character.len_utf8(), under_caret, theme, font);
-                text.push(character);
-                match runs.last_mut() {
-                    Some(last) if same_style(last, &run) => last.len += run.len,
-                    _ => runs.push(run),
-                }
-            }
-            screen.push(text.trim_end().to_owned());
-            div()
-                .h(px(TERMINAL_LINE_HEIGHT))
-                .flex_none()
-                .whitespace_nowrap()
-                .child(StyledText::new(text).with_runs(runs))
-        })
-        .collect();
-    (rows, cursor, screen.join("\n"))
+    selection_color: Hsla,
+) -> (Vec<GridRow>, Option<Point>, String) {
+    let content = term.renderable_content();
+    let offset = content.display_offset as i32;
+    let cursor = (content.display_offset == 0 && content.cursor.shape != CursorShape::Hidden)
+        .then_some(content.cursor.point);
+    let mut lines = vec![(String::new(), Vec::<TextRun>::new()); term.screen_lines()];
+    for cell in content.display_iter {
+        let Some((text, runs)) = usize::try_from(cell.point.line.0 + offset)
+            .ok()
+            .and_then(|row| lines.get_mut(row))
+        else {
+            continue;
+        };
+        let Some(character) = cell_char(cell.cell) else {
+            continue;
+        };
+        let text_start = text.len();
+        text.push(character);
+        if !cell.cell.flags.contains(Flags::HIDDEN) {
+            text.extend(cell.cell.zerowidth().into_iter().flatten());
+        }
+        let under_caret = focused && cursor == Some(cell.point);
+        let mut run = text_run(cell.cell, text.len() - text_start, under_caret, theme, font);
+        if content
+            .selection
+            .is_some_and(|range| range.contains(cell.point))
+        {
+            run.background_color = Some(selection_color);
+        }
+        match runs.last_mut() {
+            Some(last) if same_style(last, &run) => last.len += run.len,
+            _ => runs.push(run),
+        }
+    }
+    let screen = lines
+        .iter()
+        .map(|(text, _)| text.trim_end())
+        .collect::<Vec<_>>()
+        .join("\n");
+    (lines, cursor, screen)
 }
 
 fn same_style(a: &TextRun, b: &TextRun) -> bool {
@@ -1133,5 +1217,44 @@ mod tests {
             key_bytes(&option_b, &TermMode::empty()).as_deref(),
             Some(&b"\x1bb"[..])
         );
+    }
+
+    #[test]
+    fn displayed_and_copied_text_include_combining_marks() {
+        let (sender, _) = mpsc::unbounded_channel();
+        let mut term = Term::new(
+            Config::default(),
+            &Size {
+                columns: 4,
+                lines: 1,
+            },
+            Events {
+                sender,
+                wake_pending: Arc::new(AtomicBool::new(false)),
+            },
+        );
+        let cell = &mut term.grid_mut()[Line(0)][Column(0)];
+        cell.c = 'e';
+        cell.push_zerowidth('\u{301}');
+        term.selection = Some(Selection::new(
+            SelectionType::Simple,
+            Point::new(Line(0), Column(0)),
+            Side::Left,
+        ));
+        term.selection
+            .as_mut()
+            .unwrap()
+            .update(Point::new(Line(0), Column(0)), Side::Right);
+        let theme = Theme::for_appearance(gpui::WindowAppearance::Light, false);
+        let (rows, _, screen) = grid_rows(
+            &term,
+            &theme,
+            &gpui::font("Menlo"),
+            false,
+            theme.text.into(),
+        );
+        assert_eq!(screen, "e\u{301}");
+        assert_eq!(rows[0].1[0].len, screen.len());
+        assert_eq!(term.selection_to_string().as_deref(), Some("e\u{301}"));
     }
 }

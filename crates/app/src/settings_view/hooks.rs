@@ -11,8 +11,8 @@ use super::tools::{settings_group, settings_row};
 use crate::components::{
     ActionSize, ActionVariant, action_button, loading_status, settings_section,
 };
+use crate::format::without_control_and_bidi;
 use crate::theme::{ActiveHullTheme as _, spacing};
-use crate::transcript::without_control_and_bidi;
 
 const DEFAULT_TIMEOUT_SECONDS: u64 = 60;
 

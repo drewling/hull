@@ -254,7 +254,7 @@ impl ModelPicker {
                         .message("Couldn’t change model.")
                         .action(move |_, _| {
                             let (retry, choice) = (retry.clone(), retry_choice.clone());
-                            crate::theme::toast_retry("model-picker-save-retry").on_click(
+                            crate::components::toast_retry("model-picker-save-retry").on_click(
                                 move |_, window, cx| {
                                     retry
                                         .update(cx, |picker, cx| {

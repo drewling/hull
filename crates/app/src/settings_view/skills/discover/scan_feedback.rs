@@ -158,27 +158,29 @@ impl DiscoverSkillsView {
                     let view = view.clone();
                     let repository = repository.clone();
                     let context = context.clone();
-                    crate::theme::toast_retry("retry-skill-scan").on_click(move |_, window, cx| {
-                        let dismiss = view
-                            .update(cx, |view, cx| {
-                                if context.is_cancelled() {
-                                    return true;
-                                }
-                                if view.busy {
-                                    return false;
-                                }
-                                if view.has_incomplete_scan(&repository) {
-                                    view.scan_repository(repository.clone(), window, cx);
-                                }
-                                true
-                            })
-                            .unwrap_or(true);
-                        if dismiss {
-                            notice
-                                .update(cx, |notice, cx| notice.dismiss(window, cx))
-                                .ok();
-                        }
-                    })
+                    crate::components::toast_retry("retry-skill-scan").on_click(
+                        move |_, window, cx| {
+                            let dismiss = view
+                                .update(cx, |view, cx| {
+                                    if context.is_cancelled() {
+                                        return true;
+                                    }
+                                    if view.busy {
+                                        return false;
+                                    }
+                                    if view.has_incomplete_scan(&repository) {
+                                        view.scan_repository(repository.clone(), window, cx);
+                                    }
+                                    true
+                                })
+                                .unwrap_or(true);
+                            if dismiss {
+                                notice
+                                    .update(cx, |notice, cx| notice.dismiss(window, cx))
+                                    .ok();
+                            }
+                        },
+                    )
                 }),
             cx,
         );

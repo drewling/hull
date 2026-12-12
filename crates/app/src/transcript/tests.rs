@@ -101,7 +101,7 @@ pub(crate) fn diagnostic(view: &TranscriptView, expected: Option<&str>) -> Strin
         view.history_load_state,
         view.pending_run_refresh.is_some(),
         view.history_reload_pending,
-        view.copied_target.is_some(),
+        view.copied.get().is_some(),
         view.rows
             .iter()
             .map(|row| row.message().role())

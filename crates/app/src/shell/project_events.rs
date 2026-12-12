@@ -557,27 +557,29 @@ impl AppShell {
                 .action(move |_, _| {
                     let weak = weak.clone();
                     let failure = failure.clone();
-                    crate::theme::toast_retry("mission-usage-retry").on_click(move |_, _, cx| {
-                        weak.update(cx, |shell, cx| {
-                            if shell.destination.scope() == Some(scope)
-                                && shell
-                                    .mission_usage_failure
-                                    .as_ref()
-                                    .is_some_and(|current| Rc::ptr_eq(current, &failure))
-                                && shell.project_home.as_ref().is_some_and(|home| {
-                                    home.selection == selection
-                                        && home.mission_usage_mission == scope.mission()
-                                        && matches!(
-                                            home.mission_usage,
-                                            crate::project_home::ProjectHomeSection::Failed(_)
-                                        )
-                                })
-                            {
-                                shell.refresh_selected_mission_usage(cx);
-                            }
-                        })
-                        .ok();
-                    })
+                    crate::components::toast_retry("mission-usage-retry").on_click(
+                        move |_, _, cx| {
+                            weak.update(cx, |shell, cx| {
+                                if shell.destination.scope() == Some(scope)
+                                    && shell
+                                        .mission_usage_failure
+                                        .as_ref()
+                                        .is_some_and(|current| Rc::ptr_eq(current, &failure))
+                                    && shell.project_home.as_ref().is_some_and(|home| {
+                                        home.selection == selection
+                                            && home.mission_usage_mission == scope.mission()
+                                            && matches!(
+                                                home.mission_usage,
+                                                crate::project_home::ProjectHomeSection::Failed(_)
+                                            )
+                                    })
+                                {
+                                    shell.refresh_selected_mission_usage(cx);
+                                }
+                            })
+                            .ok();
+                        },
+                    )
                 }),
             cx,
         );

@@ -84,7 +84,7 @@ pub(super) fn turns(rows: &[TranscriptRow]) -> Vec<Turn> {
         let Some((_, text)) = presentation::transcript_display_message(row.message()) else {
             continue;
         };
-        let text = presentation::without_control_and_bidi(&text);
+        let text = crate::format::without_control_and_bidi(&text);
         if text.trim().is_empty() {
             continue;
         }

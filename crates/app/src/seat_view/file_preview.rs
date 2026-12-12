@@ -269,7 +269,7 @@ impl FilePreview {
                 match result {
                     Ok(resolved)
                         if resolved.to_str().is_some_and(|label| {
-                            crate::transcript::without_control_and_bidi(label) == label
+                            crate::format::without_control_and_bidi(label) == label
                         }) =>
                     {
                         this.open_confirmed_file(resolved, lines, window, cx)
@@ -595,7 +595,7 @@ impl FilePreview {
                 Some(relative) => relative.to_string_lossy().into_owned().into(),
                 None => parent.to_string_lossy(),
             };
-            crate::transcript::without_control_and_bidi(&folder)
+            crate::format::without_control_and_bidi(&folder)
         })
     }
 
@@ -616,14 +616,14 @@ impl FilePreview {
         };
         let theme = cx.hull_theme();
         let path = viewer.path.clone();
-        let label = crate::transcript::without_control_and_bidi(&path.to_string_lossy());
+        let label = crate::format::without_control_and_bidi(&path.to_string_lossy());
         let tooltip = label.clone();
         let close_path = path.clone();
         let close_browse = matches!(viewer.content, FileContent::Browse);
         let tree_visible = self.file_browser_visible();
         let title = path.file_name().map_or_else(
             || label.clone(),
-            |name| crate::transcript::without_control_and_bidi(&name.to_string_lossy()),
+            |name| crate::format::without_control_and_bidi(&name.to_string_lossy()),
         );
         let subtitle = self.file_viewer_subtitle(viewer);
         div()
@@ -1199,7 +1199,7 @@ fn file_viewer_error(
                 .text_size(px(crate::theme::BODY_SIZE))
                 .text_center()
                 .text_color(theme.text_muted)
-                .child(crate::transcript::without_control_and_bidi(reason))
+                .child(crate::format::without_control_and_bidi(reason))
         }))
         .child(retry.label("Retry").w(px(FILE_VIEWER_RETRY_WIDTH)))
         .into_any_element()

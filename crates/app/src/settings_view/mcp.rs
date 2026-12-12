@@ -44,7 +44,7 @@ pub(super) struct McpSettingsView {
     /// Last test line per server name, and whether it is a failure.
     test_results: HashMap<String, actions::TestOutcome>,
     /// The client configuration was just copied.
-    config_copied: bool,
+    config_copied: crate::copy_feedback::CopyFeedback<()>,
 }
 
 impl McpSettingsView {
@@ -74,7 +74,7 @@ impl McpSettingsView {
             editor: None,
             testing: None,
             test_results: HashMap::new(),
-            config_copied: false,
+            config_copied: Default::default(),
         };
         view.set_context(data, runtime_starting, cx);
         view
@@ -214,7 +214,7 @@ impl McpSettingsView {
                 .action(move |_, _| {
                     let view = retry_view.clone();
                     let failure = failure.clone();
-                    crate::theme::toast_retry("mcp-read-retry").on_click(move |_, _, cx| {
+                    crate::components::toast_retry("mcp-read-retry").on_click(move |_, _, cx| {
                         view.update(cx, |view, cx| {
                             if view.active
                                 && !view.read_dismissed
@@ -247,7 +247,7 @@ impl McpSettingsView {
             .on_change(move |checked, _, _, cx| {
                 // The view or window may already be closed.
                 weak.update(cx, |view, cx| {
-                    view.config_copied = false;
+                    view.config_copied.clear();
                     view.notice = cx
                         .has_global::<crate::voice_preferences::VoicePreferences>()
                         .then(|| {
@@ -303,14 +303,14 @@ impl McpSettingsView {
                                     ActionVariant::Default,
                                     ActionSize::Small,
                                 )
-                                .label(if self.config_copied { "Copied" } else { "Copy" })
+                                .label(if self.config_copied.get().is_some() { "Copied" } else { "Copy" })
                                 .flex_shrink_0()
                                 .accessibility_label("Copy Hull MCP server configuration")
                                 .on_click(cx.listener(move |view, _, _, cx| {
                                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(
                                         copy_text.clone(),
                                     ));
-                                    view.config_copied = true;
+                                    view.config_copied.show((), |view: &mut Self| &mut view.config_copied, cx);
                                     cx.notify();
                                 })),
                             ),
@@ -606,14 +606,8 @@ fn hull_client_config() -> String {
     serde_json::to_string_pretty(&config).unwrap_or_default()
 }
 
-fn strip_unsafe(text: &str) -> String {
-    text.chars().filter(|character| {
-        !character.is_control() && !matches!(character, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-    }).collect()
-}
-
 fn safe_server_name(name: Option<&str>) -> String {
-    let cleaned = strip_unsafe(name.unwrap_or_default());
+    let cleaned = crate::format::without_control_and_bidi(name.unwrap_or_default());
     let trimmed = cleaned.trim();
     if trimmed.is_empty() {
         "Unnamed server".to_owned()

@@ -104,7 +104,7 @@ impl FileTree {
         for (path, _) in &entries {
             if path
                 .to_str()
-                .is_some_and(|label| crate::transcript::without_control_and_bidi(label) == label)
+                .is_some_and(|label| crate::format::without_control_and_bidi(label) == label)
             {
                 self.row_focus
                     .entry(path.clone())
@@ -521,7 +521,7 @@ impl FilePreview {
                 .to_string_lossy()
                 .into_owned()
         };
-        let label = crate::transcript::without_control_and_bidi(&label);
+        let label = crate::format::without_control_and_bidi(&label);
         let selected = self.file_viewer.as_ref().is_some_and(|viewer| {
             viewer.path == path && !matches!(viewer.content, FileContent::Browse)
         });

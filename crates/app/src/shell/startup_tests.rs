@@ -110,7 +110,7 @@ fn persistent_toast_retry_and_dismiss_are_keyboard_reachable(test_cx: &mut gpui:
         window.push_toast(
             Notice::error()
                 .message("Could not refresh")
-                .action(|_, _| crate::theme::toast_retry("persistent-keyboard-retry"))
+                .action(|_, _| crate::components::toast_retry("persistent-keyboard-retry"))
                 .with_dismiss("persistent-keyboard-dismiss"),
             cx,
         );

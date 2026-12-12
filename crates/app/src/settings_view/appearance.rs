@@ -52,7 +52,7 @@ impl SettingsView {
                 .action(move |_, _| {
                     let weak = weak.clone();
                     let failure = failure.clone();
-                    crate::theme::toast_retry("appearance-save-retry").on_click(
+                    crate::components::toast_retry("appearance-save-retry").on_click(
                         move |_, window, cx| {
                             weak.update(cx, |view, cx| {
                                 if view.appearance == appearance

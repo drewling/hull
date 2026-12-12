@@ -140,12 +140,14 @@ fn retry_toast(
                 let retry = retry.clone();
                 let view = view.clone();
                 let notification = cx.weak_entity();
-                crate::theme::toast_retry("retry-inbox-toast").on_click(move |_, window, cx| {
-                    notification
-                        .update(cx, |notice, cx| notice.dismiss(window, cx))
-                        .ok();
-                    view.update(cx, |view, cx| retry(view, window, cx)).ok();
-                })
+                crate::components::toast_retry("retry-inbox-toast").on_click(
+                    move |_, window, cx| {
+                        notification
+                            .update(cx, |notice, cx| notice.dismiss(window, cx))
+                            .ok();
+                        view.update(cx, |view, cx| retry(view, window, cx)).ok();
+                    },
+                )
             }),
         cx,
     );

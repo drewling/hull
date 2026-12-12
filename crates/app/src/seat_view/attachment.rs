@@ -18,7 +18,6 @@ use super::SeatView;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum AttachmentError {
-    ImageTooLarge,
     FileTooLarge,
     ReadFailed,
 }
@@ -26,11 +25,28 @@ pub(crate) enum AttachmentError {
 impl AttachmentError {
     pub(crate) fn message(self) -> &'static str {
         match self {
-            Self::ImageTooLarge => "Image exceeds 5 MiB.",
-            Self::FileTooLarge => "File exceeds 5 MiB.",
-            Self::ReadFailed => "Couldn’t read file. Try again.",
+            Self::FileTooLarge => "over 5 MiB",
+            Self::ReadFailed => "unreadable",
         }
     }
+}
+
+/// A file that could not be attached, named by its safe display name.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct AttachmentFailure {
+    name: String,
+    error: AttachmentError,
+}
+
+/// One line listing the failed files, or `None` when every file attached.
+pub(crate) fn failure_message<'a>(
+    failures: impl IntoIterator<Item = &'a AttachmentFailure>,
+) -> Option<String> {
+    let lines = failures
+        .into_iter()
+        .map(|failure| format!("{}: {}", failure.name, failure.error.message()))
+        .collect::<Vec<_>>();
+    (!lines.is_empty()).then(|| lines.join(" · "))
 }
 
 pub(crate) fn read_attachment(path: &Path) -> Result<PendingAttachment, AttachmentError> {
@@ -63,23 +79,29 @@ pub(crate) fn attachment_prompt_options() -> PathPromptOptions {
 pub(crate) async fn read_attachments(
     background: gpui::BackgroundExecutor,
     paths: Vec<PathBuf>,
-    mut results: Vec<Result<PendingAttachment, AttachmentError>>,
-) -> Vec<Result<PendingAttachment, AttachmentError>> {
-    results.extend(
-        background
-            .spawn(async move {
-                paths
-                    .iter()
-                    .map(|path| read_attachment(path))
-                    .collect::<Vec<_>>()
-            })
-            .await,
-    );
+    mut results: Vec<Result<PendingAttachment, AttachmentFailure>>,
+) -> Vec<Result<PendingAttachment, AttachmentFailure>> {
+    results.extend(background.spawn(async move { read_paths(&paths) }).await);
     results
+}
+
+fn read_paths(paths: &[PathBuf]) -> Vec<Result<PendingAttachment, AttachmentFailure>> {
+    paths
+        .iter()
+        .map(|path| {
+            read_attachment(path).map_err(|error| AttachmentFailure {
+                name: safe_basename(path),
+                error,
+            })
+        })
+        .collect()
 }
 
 /// An image when the bytes are a PNG or JPEG, otherwise a file; both stop at 5 MiB.
 fn classify(display_name: String, bytes: Vec<u8>) -> Result<PendingAttachment, AttachmentError> {
+    if bytes.len() > 5 * 1024 * 1024 {
+        return Err(AttachmentError::FileTooLarge);
+    }
     let media_type = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         Some("image/png")
     } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
@@ -88,17 +110,11 @@ fn classify(display_name: String, bytes: Vec<u8>) -> Result<PendingAttachment, A
         None
     };
     let contents = if let Some(media_type) = media_type {
-        if bytes.len() > 5 * 1024 * 1024 {
-            return Err(AttachmentError::ImageTooLarge);
-        }
         AttachmentContent::Image {
             media_type: media_type.to_owned(),
             bytes: bytes.into(),
         }
     } else {
-        if bytes.len() > 5 * 1024 * 1024 {
-            return Err(AttachmentError::FileTooLarge);
-        }
         AttachmentContent::File(bytes.into())
     };
     Ok(PendingAttachment {
@@ -112,7 +128,7 @@ fn classify(display_name: String, bytes: Vec<u8>) -> Result<PendingAttachment, A
 pub(crate) fn pasted_attachments(
     item: &ClipboardItem,
 ) -> (
-    Vec<Result<PendingAttachment, AttachmentError>>,
+    Vec<Result<PendingAttachment, AttachmentFailure>>,
     Vec<PathBuf>,
 ) {
     let mut results = Vec::new();
@@ -122,13 +138,19 @@ pub(crate) fn pasted_attachments(
             ClipboardEntry::Image(image) => {
                 let result = classify("Pasted image.png".to_owned(), image.bytes.clone());
                 // A format other than PNG or JPEG would be sent as a file under an image name.
-                results.push(match result {
-                    Ok(PendingAttachment {
-                        contents: AttachmentContent::File(_),
-                        ..
-                    }) => Err(AttachmentError::ReadFailed),
-                    result => result,
-                });
+                results.push(
+                    match result {
+                        Ok(PendingAttachment {
+                            contents: AttachmentContent::File(_),
+                            ..
+                        }) => Err(AttachmentError::ReadFailed),
+                        result => result,
+                    }
+                    .map_err(|error| AttachmentFailure {
+                        name: "Pasted image.png".to_owned(),
+                        error,
+                    }),
+                );
             }
             ClipboardEntry::ExternalPaths(external) => paths.extend_from_slice(external.paths()),
             ClipboardEntry::String(_) => {}
@@ -142,20 +164,7 @@ fn safe_basename(path: &Path) -> String {
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| "selected file".to_owned());
-    let safe = name
-        .chars()
-        .filter(|character| {
-            !character.is_control()
-                && !matches!(
-                    character,
-                    '\u{061c}'
-                        | '\u{200e}'
-                        | '\u{200f}'
-                        | '\u{202a}'..='\u{202e}'
-                        | '\u{2066}'..='\u{2069}'
-                )
-        })
-        .collect::<String>();
+    let safe = crate::format::without_control_and_bidi(&name);
     let safe = safe.trim();
     if safe.is_empty() {
         "selected file".to_owned()
@@ -269,15 +278,15 @@ impl SeatView {
 
     fn finish_attachment_read(
         &mut self,
-        results: Vec<Result<PendingAttachment, AttachmentError>>,
+        results: Vec<Result<PendingAttachment, AttachmentFailure>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.attachment_task = None;
-        let mut error = None;
+        let mut failures = Vec::new();
         let attachments = results
             .into_iter()
-            .filter_map(|result| result.map_err(|failed| error = error.or(Some(failed))).ok())
+            .filter_map(|result| result.map_err(|failed| failures.push(failed)).ok())
             .map(Arc::new);
         self.data.composer_attachments().add(
             self.target.project,
@@ -285,19 +294,22 @@ impl SeatView {
             attachments.collect::<Vec<_>>(),
             self.schedule_selected,
         );
-        // The files that could be read stay attached; the first failure says why one could not.
-        if let Some(error) = error {
-            let message = error.message();
+        // The files that could be read stay attached; each failure names its file and reason.
+        if let Some(message) = failure_message(&failures) {
             let note = crate::toast_stack::Notice::error()
                 .id1::<Self>(("attachment", cx.entity_id()))
                 .with_dismiss("attachment-error-dismiss")
                 .content(move || {
+                    let detail = message.clone();
                     div()
                         .id("attachment-error-message")
+                        .tooltip(move |window, cx| {
+                            gpui_component::tooltip::Tooltip::new(detail.clone()).build(window, cx)
+                        })
                         .role(gpui::Role::Status)
-                        .aria_label(message)
+                        .aria_label(message.clone())
                         .text_size(px(crate::theme::BODY_SIZE))
-                        .child(message)
+                        .child(message.clone())
                         .test_support()
                         .into_any_element()
                 });

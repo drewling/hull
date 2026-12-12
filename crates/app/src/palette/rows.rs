@@ -368,6 +368,10 @@ fn result_row(
                 .update(cx, |palette, cx| palette.hover(path, window, cx))
                 .ok();
         });
+    if matches!(result.id, PaletteResultId::PromptCommand(_)) {
+        let label = format!("{} · {}", result.label, result.detail);
+        row = row.accessibility_label(label.clone()).tooltip(label);
+    }
     row = row.child(
         div()
             .flex_1()

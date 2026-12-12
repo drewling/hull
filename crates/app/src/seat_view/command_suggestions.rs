@@ -5,12 +5,13 @@ use gpui::{
 };
 use gpui_component::{ElementExt as _, FocusableExt as _, Icon, button::Button};
 use gpui_kit::TestSupportExt;
-use hull_runtime::commands::{CommandEntry, CommandKind, CommandRegistry, CommandScope};
+use hull_runtime::commands::{CommandEntry, CommandRegistry};
 
 use crate::components::{ActionVariant, MenuStyle as _, variant_button};
 use crate::theme::{ActiveHullTheme as _, INLINE_ICON_SIZE, META_SIZE, spacing};
 
 use super::SeatView;
+use crate::command_origin::{CommandOrigin, other_definitions_hint};
 
 pub(super) type CommandRowFocus = (gpui::FocusHandle, std::rc::Rc<std::cell::Cell<bool>>);
 
@@ -50,15 +51,6 @@ fn command_query(text: &str) -> Option<String> {
     let name = text.strip_prefix('/')?;
     (!name.contains(char::is_whitespace)).then(|| name.to_lowercase())
 }
-
-const COMMAND_SOURCES: [&str; 6] = [
-    "Project commands",
-    "User commands",
-    "Project skills",
-    "User skills",
-    "Hull skills",
-    "Built in",
-];
 
 impl SeatView {
     pub(super) fn sync_command_error_toast(&self, cx: &mut Context<Self>) {
@@ -125,7 +117,7 @@ impl SeatView {
                     let weak = retry.clone();
                     let query = query.clone();
                     let identity = identity.clone();
-                    crate::theme::toast_retry("command-discovery-retry").on_click(
+                    crate::components::toast_retry("command-discovery-retry").on_click(
                         move |_, window, cx| {
                             weak.update(cx, |view, cx| {
                                 let text = view.editor.read(cx).value();
@@ -563,11 +555,11 @@ impl SeatView {
         let indices = command_suggestion_indices(registry, query);
         let selected = self.selected_suggestion(&indices);
         let mut found = false;
-        for source in COMMAND_SOURCES {
+        for source in CommandOrigin::ORDER {
             let mut heading = false;
             for (index, entry) in matching_commands(registry, query, source) {
                 if !heading {
-                    panel = panel.child(Self::suggestion_heading(source, found, cx));
+                    panel = panel.child(Self::suggestion_heading(source.heading(), found, cx));
                     heading = true;
                 }
                 found = true;
@@ -673,9 +665,13 @@ impl SeatView {
         let (rendered_draft, target) = rendered;
         let rendered_draft = rendered_draft.to_owned();
         let rendered_entry = entry.clone();
-        let source = command_source(entry);
+        let source = CommandOrigin::of(entry).label();
+        let also = other_definitions_hint(entry);
         let value = format!("/{} ", entry.name);
-        let label = format!("/{} · {} · {}", entry.name, source, entry.description);
+        let mut label = format!("/{} · {} · {}", entry.name, source, entry.description);
+        if let Some(also) = &also {
+            label = format!("{label} · {also}");
+        }
         let accessibility_label = if selected {
             format!("{label}, selected")
         } else {
@@ -693,7 +689,10 @@ impl SeatView {
             cx,
         )
         .accessibility_label(accessibility_label)
-        .tooltip(format!("/{} · {source_path}", entry.name))
+        .tooltip(match &also {
+            Some(also) => format!("/{} · {source_path} · {also}", entry.name),
+            None => format!("/{} · {source_path}", entry.name),
+        })
         .on_click(cx.listener(move |view, _, window, cx| {
             let current = view.editor.read(cx).value();
             let eligible = view.active
@@ -960,19 +959,19 @@ fn file_mention_indices(files: &[String], query: &str) -> Vec<usize> {
 fn matching_commands<'a>(
     registry: &'a CommandRegistry,
     query: &'a str,
-    source: &'static str,
+    origin: CommandOrigin,
 ) -> impl Iterator<Item = (usize, &'a CommandEntry)> + 'a {
     registry
         .entries()
         .iter()
         .enumerate()
         .filter(move |(_, entry)| {
-            command_source(entry) == source && entry.name.to_lowercase().starts_with(query)
+            CommandOrigin::of(entry) == origin && entry.name.to_lowercase().starts_with(query)
         })
 }
 
 fn command_suggestion_indices(registry: &CommandRegistry, query: &str) -> Vec<usize> {
-    COMMAND_SOURCES
+    CommandOrigin::ORDER
         .into_iter()
         .flat_map(|source| matching_commands(registry, query, source).map(|(index, _)| index))
         .collect()
@@ -984,7 +983,7 @@ fn command_suggestion_scroll_index(
     selected: usize,
 ) -> Option<usize> {
     let mut item_index = 0;
-    for source in COMMAND_SOURCES {
+    for source in CommandOrigin::ORDER {
         let mut has_heading = false;
         for (index, _) in matching_commands(registry, query, source) {
             if !has_heading {
@@ -998,17 +997,6 @@ fn command_suggestion_scroll_index(
         }
     }
     None
-}
-
-fn command_source(entry: &CommandEntry) -> &'static str {
-    match (entry.kind, entry.scope) {
-        (CommandKind::BuiltIn, _) => "Built in",
-        (CommandKind::Custom, Some(CommandScope::Project)) => "Project commands",
-        (CommandKind::Custom, _) => "User commands",
-        (CommandKind::Skill, Some(CommandScope::Project)) => "Project skills",
-        (CommandKind::Skill, Some(CommandScope::User)) => "User skills",
-        (CommandKind::Skill, None) => "Hull skills",
-    }
 }
 
 #[cfg(test)]

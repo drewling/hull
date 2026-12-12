@@ -96,8 +96,8 @@ impl AppShell {
                                 let retry = retry.clone();
                                 let notice = cx.weak_entity();
                                 let failure = displayed.clone();
-                                crate::theme::toast_retry(("retry-folder-picker", key)).on_click(
-                                    move |_, window, cx| {
+                                crate::components::toast_retry(("retry-folder-picker", key))
+                                    .on_click(move |_, window, cx| {
                                         if retry
                                             .update(cx, |shell, cx| {
                                                 shell.retry_project_picker(&failure, cx)
@@ -108,8 +108,7 @@ impl AppShell {
                                                 .update(cx, |notice, cx| notice.dismiss(window, cx))
                                                 .ok();
                                         }
-                                    },
-                                )
+                                    })
                             }),
                         cx,
                     );

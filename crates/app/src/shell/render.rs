@@ -935,7 +935,7 @@ impl AppShell {
                     .action(move |_, _| {
                         let weak = retry_view.clone();
                         let failure = retry_failure.clone();
-                        crate::theme::toast_retry("runtime-bootstrap-retry").on_click(
+                        crate::components::toast_retry("runtime-bootstrap-retry").on_click(
                             move |_, window, cx| {
                                 // The failure may have changed since this action was painted.
                                 drop(weak.update(cx, |shell, cx| {

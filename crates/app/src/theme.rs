@@ -2,16 +2,6 @@ use gpui::{FocusHandle, Rgba, Styled, Window, WindowAppearance, div, prelude::*,
 
 pub(crate) const SIDEBAR_MATERIAL_OPACITY: f32 = 0.92;
 
-pub(crate) fn toast_retry(id: impl Into<gpui::ElementId>) -> gpui_component::button::Button {
-    crate::components::action_button(
-        id,
-        crate::components::ActionVariant::Default,
-        crate::components::ActionSize::Default,
-    )
-    .label("Retry")
-    .flex_shrink_0()
-}
-
 pub(crate) const WIDE_RETRY_WIDTH: f32 = 144.0;
 
 use crate::view_model::AppSeatStatus;

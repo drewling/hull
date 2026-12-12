@@ -83,7 +83,7 @@ impl TranscriptView {
                 .action(move |_, _| {
                     let weak = weak.clone();
                     let identity = identity.clone();
-                    crate::theme::toast_retry("transcript-retry-page").on_click(
+                    crate::components::toast_retry("transcript-retry-page").on_click(
                         move |event, window, cx| {
                             weak.update(cx, |view, cx| {
                                 if !view.active
@@ -164,14 +164,13 @@ impl TranscriptView {
         .w(px(FOLLOW_LATEST_WIDTH))
         .text_size(px(META_SIZE))
         .font_weight(gpui::FontWeight::MEDIUM)
-        .shadow(vec![crate::theme::follow_latest_shadow()])
-        // Tinted native glass like toasts and the composer; the shared Default tone is a flat fill.
-        .underlay(crate::composer_pill::control_glass::underlay(
-            "transcript-follow-latest-glass".into(),
-            1000.,
+        .shadow(vec![crate::theme::follow_latest_shadow()]);
+        // Tinted native glass like toasts and the composer, in place of the Default tone's solid fill.
+        let button = crate::components::native_glass(
+            button,
+            "transcript-follow-latest-glass",
             theme.bg.into(),
-            1.,
-        ))
+        )
         .on_click(cx.listener(move |this, event, window, cx| {
             if this.target == target
                 && this.run == run

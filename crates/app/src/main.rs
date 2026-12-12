@@ -1,9 +1,11 @@
 mod about;
 mod assets;
 mod away;
+mod command_origin;
 mod components;
 mod composer_pill;
 mod content_region;
+mod copy_feedback;
 mod decisions;
 mod decisions_view;
 mod dialogs;

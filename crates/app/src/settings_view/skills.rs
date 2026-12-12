@@ -538,7 +538,7 @@ impl SkillsView {
                     let weak = weak.clone();
                     let failure = failure.clone();
                     let host = host.clone();
-                    crate::theme::toast_retry("retry-skill-enabled").on_click(
+                    crate::components::toast_retry("retry-skill-enabled").on_click(
                         move |_, window, cx| {
                             weak.update(cx, |view, cx| {
                                 if view.project == project

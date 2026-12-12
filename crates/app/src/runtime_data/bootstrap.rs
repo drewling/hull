@@ -270,7 +270,7 @@ impl RuntimeHostData {
         let Some(label) = path.to_str() else {
             return Err("Invalid file path".to_owned());
         };
-        if crate::transcript::without_control_and_bidi(label) != label {
+        if crate::format::without_control_and_bidi(label) != label {
             return Err("Invalid file path".to_owned());
         }
         let runtime = self.runtime.clone();

@@ -239,7 +239,7 @@ impl CompletedResults {
             })
             .action(move |_, _| {
                 let weak = retry.clone(); let failure = failure.clone();
-                crate::theme::toast_retry("completed-results-retry")
+                crate::components::toast_retry("completed-results-retry")
                     .debug_selector(|| "retry-completed-results".to_owned())
                     .on_click(move |_, window, cx| {
                         weak.update(cx, |view, cx| {

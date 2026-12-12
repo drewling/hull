@@ -98,12 +98,14 @@ impl DecisionsView {
                 .action(move |_, _| {
                     let weak = weak.clone();
                     let error = retry_error.clone();
-                    crate::theme::toast_retry("inbox-detail-retry").on_click(move |_, _, cx| {
-                        weak.update(cx, |view, cx| {
-                            view.retry_detail_read(target, &error, false, cx)
-                        })
-                        .ok();
-                    })
+                    crate::components::toast_retry("inbox-detail-retry").on_click(
+                        move |_, _, cx| {
+                            weak.update(cx, |view, cx| {
+                                view.retry_detail_read(target, &error, false, cx)
+                            })
+                            .ok();
+                        },
+                    )
                 }),
             cx,
         );
