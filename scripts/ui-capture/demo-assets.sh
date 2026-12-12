@@ -12,6 +12,16 @@ export HULL_CAPTURE_DEMO=away HULL_CAPTURE_CONFIGURED_MODEL=1
 "$HERE/dev.sh" shot "$WORK/hero" "$HERE/demo-hero.scn" light 1280x800
 cd "$WORK/hero"
 
+# A standalone product surface has no transparent pixels: a hole in glass shows as black in the
+# video and in GitHub's dark mode. Check every source frame's alpha, and its size against the 8:5 ratio
+# the outputs are scaled to by one factor, before anything is encoded.
+for f in s?.png; do
+  read -r w h < <(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0:s=' ' "$f")
+  [ $((w * 5)) -eq $((h * 8)) ] && [ "$w" -ge 2000 ] || { echo "$f is ${w}x${h}; need 8:5 and at least 2000 px wide" >&2; exit 1; }
+  min=$(ffmpeg -v info -i "$f" -vf "format=rgba,alphaextract,signalstats,metadata=print:key=lavfi.signalstats.YMIN" -f null - 2>&1 | grep -o 'YMIN=[0-9]*' | sort -t= -k2 -n | head -1 | cut -d= -f2 || true)
+  [ -z "$min" ] || [ "$min" -ge 255 ] || { echo "$f has transparent pixels (lowest alpha $min); fix the capture, do not mask it" >&2; exit 1; }
+done
+
 # Six states held HOLD seconds with FADE second dissolves at 60 fps. The seventh clip repeats the first,
 # and the video stops one frame before it, so the loop has no jump.
 N=6 HOLD=2.6 FADE=0.4 FPS=60
