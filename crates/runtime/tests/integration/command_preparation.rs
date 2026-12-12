@@ -135,3 +135,155 @@ async fn project_command_preparation_uses_project_precedence_and_keeps_invocatio
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
+
+async fn attachment(runtime: &Runtime) -> ContentBlock {
+    ContentBlock::File {
+        artifact: runtime
+            .write_file_attachment(b"shot".to_vec())
+            .await
+            .unwrap(),
+        name: "shot.txt".into(),
+    }
+}
+
+async fn hull_chat(
+    root: &std::path::Path,
+    turns: usize,
+) -> (Runtime, Arc<ScriptedProvider>, RouteId) {
+    let provider = Arc::new(ScriptedProvider::new(
+        (0..turns).map(|_| text_turn("ok")).collect(),
+    ));
+    let route = RouteId::from("fixture");
+    let provider_id = ProviderId::from("fixture");
+    let runtime = Runtime::open_with_tools(
+        root,
+        vec![Route::new(
+            route.clone(),
+            provider_id.clone(),
+            "https://example.invalid",
+            "model",
+            None,
+        )],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "fixture".into(),
+            adapter: provider.clone(),
+        }],
+        vec![ToolRegistration::skill(root)],
+        None,
+    )
+    .await
+    .unwrap();
+    (runtime, provider, route)
+}
+
+async fn send_blocks(
+    runtime: &Runtime,
+    route: &RouteId,
+    blocks: Vec<ContentBlock>,
+) -> Result<(), hull_runtime::RuntimeError> {
+    runtime
+        .send_to_seat_with_cancellation(
+            DeliverSeatMessageInput {
+                seat: runtime.hull_seat_id(),
+                message: Message::new(MessageId::new(), Role::User, blocks),
+                execution: SeatMessageExecution {
+                    run: RunId::new(),
+                    work: None,
+                    route: route.clone(),
+                    max_output_tokens: None,
+                },
+            },
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await?
+        .wait_for_completion()
+        .await
+        .map(|_| ())
+}
+
+#[tokio::test]
+async fn hull_chat_command_and_skill_keep_their_meaning_with_attachments() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(root.path().join(".agents/commands")).unwrap();
+    std::fs::write(root.path().join(".agents/commands/review.md"), "Review: $1").unwrap();
+    std::fs::create_dir_all(root.path().join(".agents/skills/deploy")).unwrap();
+    std::fs::write(
+        root.path().join(".agents/skills/deploy/SKILL.md"),
+        "---\nname: deploy\ndescription: Ship it.\n---\nDEPLOY-STEPS",
+    )
+    .unwrap();
+    let (runtime, provider, route) = hull_chat(root.path(), 2).await;
+
+    send_blocks(
+        &runtime,
+        &route,
+        vec![
+            ContentBlock::Text {
+                text: "/review now".into(),
+            },
+            attachment(&runtime).await,
+        ],
+    )
+    .await
+    .unwrap();
+    send_blocks(
+        &runtime,
+        &route,
+        vec![
+            ContentBlock::Text {
+                text: "/deploy".into(),
+            },
+            attachment(&runtime).await,
+        ],
+    )
+    .await
+    .unwrap();
+
+    provider.requests(|requests| {
+        assert_eq!(requests.len(), 2);
+        let command = requests[0]
+            .messages
+            .iter()
+            .find(|message| message.content().iter().any(|block| matches!(block, ContentBlock::File { .. })))
+            .unwrap();
+        assert!(matches!(&command.content()[0], ContentBlock::Text { text } if text.contains("Review: now")));
+        assert!(matches!(&command.content()[1], ContentBlock::Text { text } if text == "/review now"));
+        assert!(matches!(&command.content()[2], ContentBlock::File { name, .. } if name == "shot.txt"));
+        let loaded_skill = requests[1]
+            .messages
+            .iter()
+            .flat_map(Message::content)
+            .any(|block| matches!(block, ContentBlock::ToolResult(result) if format!("{result:?}").contains("DEPLOY-STEPS")));
+        assert!(loaded_skill, "the named skill loads even with a file attached");
+    });
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn hull_chat_reports_a_built_in_command_with_attachments_before_sending() {
+    let root = tempfile::tempdir().unwrap();
+    let (runtime, provider, route) = hull_chat(root.path(), 0).await;
+
+    let error = send_blocks(
+        &runtime,
+        &route,
+        vec![
+            ContentBlock::Text {
+                text: "/compact".into(),
+            },
+            attachment(&runtime).await,
+        ],
+    )
+    .await
+    .unwrap_err();
+
+    assert!(
+        error
+            .to_string()
+            .contains("cannot be sent with attachments"),
+        "{error}"
+    );
+    provider.requests(|requests| assert!(requests.is_empty()));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}

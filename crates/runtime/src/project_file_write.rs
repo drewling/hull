@@ -214,7 +214,7 @@ impl Runtime {
         let Ok(expected_hash) = expected_hash else {
             return ToolOutcome::Error {
                 code: "invalid_hash".into(),
-                message: "expected content hash is invalid".into(),
+                message: "expected_hash must be JSON null (not the string \"null\") to create a new file, or the 64-character hexadecimal hash from project.read_file to replace an existing one".into(),
             };
         };
         let resolve_root = root.clone();

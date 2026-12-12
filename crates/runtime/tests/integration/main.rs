@@ -26,6 +26,7 @@ mod profile_shutdown;
 mod project_creation;
 mod project_folders;
 mod project_roster_acceptance;
+mod prompt_hook_attachments;
 mod route_fallback;
 mod routine_work_acceptance;
 mod seat_view_facade;

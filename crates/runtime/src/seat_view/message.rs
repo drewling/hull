@@ -130,13 +130,17 @@ impl Runtime {
         &self,
         input: &mut DeliverSeatMessageInput,
     ) -> Result<(), RuntimeError> {
-        let [hull_core::ContentBlock::Text { text }] = input.message.content() else {
+        let Some((text, attachments)) =
+            crate::message_helpers::typed_text_with_attachments(input.message.content())
+        else {
             return Ok(());
         };
         if !text.trim_start().starts_with('/') {
             return Ok(());
         }
-        let original = text.clone();
+        let original = text.to_owned();
+        let attachments = attachments.to_vec();
+        let has_attachments = !attachments.is_empty();
         let user_root = self
             .inner
             .tools
@@ -144,20 +148,14 @@ impl Runtime {
             .and_then(|tool| tool.skill_user_root.clone().flatten());
         let registry = self.host_command_registry(user_root.as_deref()).await?;
         let id = input.message.id();
-        let expanded =
-            tokio::task::spawn_blocking(move || match registry.expand_message(&original) {
-                Ok(expanded) => Ok(expanded),
-                Err(
-                    crate::commands::CommandError::NotFound
-                    | crate::commands::CommandError::BuiltIn,
-                ) => Ok(None),
-                Err(error) => Err(error),
-            })
-            .await
-            .map_err(RuntimeError::CommandDiscoveryWorkerFailedCause)?
-            .map_err(RuntimeError::CommandExpansion)?;
+        let expanded = tokio::task::spawn_blocking(move || {
+            registry.expand_for_chat(&original, has_attachments)
+        })
+        .await
+        .map_err(RuntimeError::CommandDiscoveryWorkerFailedCause)?
+        .map_err(RuntimeError::CommandExpansion)?;
         if let Some(expanded) = expanded {
-            input.message = expanded.into_message(id);
+            input.message = expanded.into_message(id, attachments);
         }
         Ok(())
     }

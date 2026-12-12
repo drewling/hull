@@ -46,20 +46,7 @@ pub(crate) fn tool_schemas() -> Vec<ToolSchema> {
                 "additionalProperties": false
             }),
         ),
-        schema(
-            "search_chat_history",
-            serde_json::json!({
-                "type": "object",
-                "description": "Search past user and assistant chat text, including history cleared from context. Tool calls and tool results are excluded. A project run searches that project's seats; the Hull lead searches all seats. Case-insensitive plain-text match, newest first, at most 50 matches per page. Each call scans up to 64 history records. Pass next_cursor as cursor to continue, even after an empty page. Long text is trimmed around the match.",
-                "properties": {
-                    "query": {"type": "string", "minLength": 1},
-                    "seat_id": {"type": "string"},
-                    "cursor": {"type": "string", "minLength": 1}
-                },
-                "required": ["query"],
-                "additionalProperties": false
-            }),
-        ),
+        super::chat_history::schema(),
         super::away_decision::schema(),
         super::project::host_seat_listing_schema(),
         super::project::create_seat_schema(),
@@ -67,6 +54,7 @@ pub(crate) fn tool_schemas() -> Vec<ToolSchema> {
         super::project::create_slice_schema(),
         super::project::rename_seat_schema(),
         super::project::remove_seat_schema(),
+        super::project::remove_team_object_schema(),
         schema(
             "project.create_pod",
             serde_json::json!({
@@ -141,6 +129,7 @@ fn validate_hook_input(original: &ToolCall, call: &ToolCall) -> Option<ToolOutco
             | "project.create_slice"
             | "project.rename_seat"
             | "project.remove_seat"
+            | "project.remove_team_object"
     ) && original.arguments().get("project_id") != call.arguments().get("project_id")
     {
         return Some(tool_error(
@@ -154,6 +143,15 @@ fn validate_hook_input(original: &ToolCall, call: &ToolCall) -> Option<ToolOutco
         return Some(tool_error(
             "not_authorized",
             "A hook cannot change the selected seat.",
+        ));
+    }
+    if call.name() == "project.remove_team_object"
+        && (original.arguments().get("kind") != call.arguments().get("kind")
+            || original.arguments().get("id") != call.arguments().get("id"))
+    {
+        return Some(tool_error(
+            "not_authorized",
+            "A hook cannot change the selected team object.",
         ));
     }
     if call.name() == "answer_decision"
@@ -199,7 +197,8 @@ async fn execute(
         | "project.create_mission"
         | "project.create_slice"
         | "project.rename_seat"
-        | "project.remove_seat" => {
+        | "project.remove_seat"
+        | "project.remove_team_object" => {
             let target = match call.arguments().get("project_id") {
                 Some(value) => serde_json::from_value::<ProjectId>(value.clone()).ok(),
                 None => context.run.project(),
@@ -241,6 +240,16 @@ async fn execute(
                 }
                 "project.remove_seat" => {
                     crate::team_composition::remove_seat(
+                        runtime,
+                        project,
+                        &context.run,
+                        call,
+                        cancellation,
+                    )
+                    .await
+                }
+                "project.remove_team_object" => {
+                    crate::team_composition::remove_team_object(
                         runtime,
                         project,
                         &context.run,

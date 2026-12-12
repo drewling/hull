@@ -406,19 +406,20 @@ impl RuntimeProjectData {
         run: RunId,
         attachments: Vec<hull_core::ContentBlock>,
     ) -> Result<SeatMessageResult, String> {
-        let expanded = if attachments.is_empty() && text.trim_start().starts_with('/') {
+        let has_attachments = !attachments.is_empty();
+        let expanded = if text.trim_start().starts_with('/') {
             let registry = self.discover_commands().await?;
             let original = text.clone();
             let result = self
                 .executor
-                .spawn_blocking(move || registry.expand_message(&original))
+                .spawn_blocking(move || registry.expand_for_chat(&original, has_attachments))
                 .await
                 .map_err(|_| {
                     "Commands could not be loaded. Reopen Hull and try again.".to_owned()
                 })?;
             match result {
                 Ok(command) => command,
-                Err(hull_runtime::commands::CommandError::NotFound | hull_runtime::commands::CommandError::BuiltIn) => None,
+                Err(error @ hull_runtime::commands::CommandError::BuiltInWithAttachments) => return Err(error.to_string()),
                 Err(hull_runtime::commands::CommandError::InvalidArguments) => {
                     return Err("Command arguments could not be read. Check the quoting and required arguments.".to_owned());
                 }
@@ -428,7 +429,7 @@ impl RuntimeProjectData {
             None
         };
         let message = if let Some(expanded) = expanded {
-            expanded.into_message(MessageId::new())
+            expanded.into_message(MessageId::new(), attachments)
         } else {
             let mut blocks = if text.trim().is_empty() && !attachments.is_empty() {
                 Vec::new()

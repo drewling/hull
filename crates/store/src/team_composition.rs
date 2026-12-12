@@ -3,7 +3,8 @@ use super::{
     Actor, ProjectId, RunId, SeatId, Store, StoreError, Timestamp, timestamp_text,
     validate_seat_membership,
 };
-use hull_core::{CreatePodInput, RenamePodInput, RenameSeatInput, SetSeatPodInput};
+use crate::ObjectUse;
+use hull_core::{CreatePodInput, RenamePodInput, RenameSeatInput, SetSeatPodInput, TeamObject};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 impl Store {
@@ -302,6 +303,87 @@ impl Store {
                 params![project_id, seat_id],
             )?;
             transaction.execute("DELETE FROM seats WHERE id=?1", [&seat_id])?;
+            transaction.commit()?;
+            Ok(())
+        })
+    }
+
+    /// Removes a pod, mission or slice of `project` that nothing refers to, for a live run owner.
+    ///
+    /// Nothing cascades: a pod with seats, a mission with slices or work, and a slice with work
+    /// are refused with what still refers to them.
+    ///
+    /// # Errors
+    /// Returns an error if the run owner is invalid, the object is not in the project, it is
+    /// still referenced, or persistence fails.
+    pub fn remove_unused_team_object(
+        &self,
+        project: ProjectId,
+        object: TeamObject,
+        run: RunId,
+        owner: SeatId,
+    ) -> Result<(), StoreError> {
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            validate_seat_mutation(&transaction, project, Actor::Seat(owner), Some((run, owner)))?;
+            let project_id = project.to_string();
+            let count = |sql: &str, id: &str| -> Result<u32, StoreError> {
+                Ok(transaction.query_row(sql, params![project_id, id], |row| row.get(0))?)
+            };
+            let (id, table, kind, usage) = match object {
+                TeamObject::Pod(pod) => {
+                    let id = pod.to_string();
+                    let usage = ObjectUse {
+                        seats: count("SELECT COUNT(*) FROM seats WHERE project_id=?1 AND pod_id=?2", &id)?,
+                        ..ObjectUse::default()
+                    };
+                    (id, "pods", None, usage)
+                }
+                TeamObject::Mission(mission) => {
+                    let id = mission.to_string();
+                    let usage = ObjectUse {
+                        slices: count("SELECT COUNT(*) FROM slices WHERE project_id=?1 AND mission_id=?2", &id)?,
+                        tasks: count("SELECT COUNT(*) FROM tasks WHERE project_id=?1 AND mission_id=?2", &id)?,
+                        decisions: count("SELECT COUNT(*) FROM decisions WHERE project_id=?1 AND mission_id=?2", &id)?,
+                        ..ObjectUse::default()
+                    };
+                    (id, "missions", Some("mission"), usage)
+                }
+                TeamObject::Slice(slice) => {
+                    let id = slice.to_string();
+                    let usage = ObjectUse {
+                        tasks: count("SELECT COUNT(*) FROM tasks WHERE project_id=?1 AND slice_id=?2", &id)?,
+                        decisions: count("SELECT COUNT(*) FROM decisions WHERE project_id=?1 AND slice_id=?2", &id)?,
+                        ..ObjectUse::default()
+                    };
+                    (id, "slices", Some("slice"), usage)
+                }
+            };
+            let in_project: bool = transaction.query_row(
+                &format!("SELECT EXISTS(SELECT 1 FROM {table} WHERE project_id=?1 AND id=?2)"),
+                params![project_id, id],
+                |row| row.get(0),
+            )?;
+            if !in_project {
+                return Err(match object {
+                    TeamObject::Pod(_) => {
+                        StoreError::Team(crate::TeamErrorKind::Pod(crate::PodErrorKind::NotFound))
+                    }
+                    TeamObject::Mission(_) => StoreError::Work(crate::WorkErrorKind::MissionNotFound),
+                    TeamObject::Slice(_) => StoreError::Work(crate::WorkErrorKind::SliceNotFound),
+                });
+            }
+            if usage != ObjectUse::default() {
+                return Err(StoreError::Team(crate::TeamErrorKind::ObjectInUse(usage)));
+            }
+            if let Some(kind) = kind {
+                transaction.execute(
+                    "DELETE FROM portable_definition_sources WHERE project_id=?1 AND entity_kind=?2 AND entity_id=?3",
+                    params![project_id, kind, id],
+                )?;
+            }
+            transaction.execute(&format!("DELETE FROM {table} WHERE id=?1"), [&id])?;
             transaction.commit()?;
             Ok(())
         })

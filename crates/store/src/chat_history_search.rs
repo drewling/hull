@@ -1,5 +1,5 @@
 use crate::{Store, StoreError, parse_id};
-use hull_core::{Message, MessageId, ProjectId, RunId, SeatId};
+use hull_core::{Message, MessageId, ProjectId, RunId, RunState, SeatId, TaskId};
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 
@@ -25,7 +25,170 @@ pub struct ChatHistoryCandidate {
     pub source: ChatHistorySource,
 }
 
+/// A seat's run with the task it served, who asked for it and the earlier run it retried.
+pub struct RecentRun {
+    /// Cursor to continue after this run.
+    pub row: i64,
+    pub run: RunId,
+    pub task: Option<TaskId>,
+    pub state: RunState,
+    pub route_id: String,
+    pub model: String,
+    pub started_at: String,
+    pub ended_at: Option<String>,
+    /// The seat whose message created the task; unknown for the user's own and older tasks.
+    pub requester: Option<(SeatId, Option<String>)>,
+    /// The previous run of the same task on this seat, which this run continued.
+    pub retry_of: Option<RunId>,
+}
+
+/// Compact outcome metadata from a run's tool transcript. It excludes tool arguments, result
+/// bodies, and run errors.
+pub struct ToolRunSummary {
+    pub calls: usize,
+    pub failures: usize,
+    pub failed: Vec<(String, String)>,
+}
+
+#[derive(Deserialize)]
+struct ToolTranscript {
+    content: Vec<ToolBlock>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", content = "value", rename_all = "snake_case")]
+enum ToolBlock {
+    Text {},
+    Image {},
+    File {},
+    ToolCall {
+        id: String,
+        name: String,
+    },
+    ToolResult {
+        call_id: String,
+        outcome: StoredToolOutcome,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "status", content = "detail", rename_all = "snake_case")]
+enum StoredToolOutcome {
+    Success {},
+    Error { code: String },
+    Denied {},
+    Cancelled,
+}
+
 impl Store {
+    /// Reads a bounded page of a seat's runs, newest first, with no transcript content.
+    /// `before` is the `row` of the last run already read.
+    ///
+    /// # Errors
+    /// Returns an error if the database or a persisted value is invalid.
+    pub fn seat_recent_runs(
+        &self,
+        project: Option<ProjectId>,
+        seat: SeatId,
+        before: Option<i64>,
+        limit: u32,
+    ) -> Result<Vec<RecentRun>, StoreError> {
+        self.with_connection(|connection| {
+            let mut statement = connection.prepare(
+                "SELECT r.rowid,r.id,r.task_id,r.state,r.route_id,r.model,r.started_at,r.ended_at,
+                        t.requester_seat,(SELECT name FROM seats WHERE id=t.requester_seat),
+                        (SELECT prior.id FROM runs prior WHERE prior.task_id=r.task_id
+                          AND prior.seat_id=r.seat_id AND prior.rowid<r.rowid AND NOT prior.rewound
+                          ORDER BY prior.rowid DESC LIMIT 1)
+                   FROM runs r LEFT JOIN tasks t ON t.id=r.task_id
+                  WHERE r.seat_id=?1 AND NOT r.rewound AND (?2 IS NULL OR r.project_id=?2)
+                    AND (?3 IS NULL OR r.rowid<?3)
+                  ORDER BY r.rowid DESC LIMIT ?4",
+            )?;
+            let mut rows = statement.query(params![
+                seat.to_string(),
+                project.map(|id| id.to_string()),
+                before,
+                limit,
+            ])?;
+            let mut runs = Vec::new();
+            while let Some(row) = rows.next()? {
+                let id = |index| -> Result<Option<String>, StoreError> { Ok(row.get(index)?) };
+                runs.push(RecentRun {
+                    row: row.get(0)?,
+                    run: parse_id(&row.get::<_, String>(1)?)?,
+                    task: id(2)?.as_deref().map(parse_id).transpose()?,
+                    state: crate::runs::parse_run_state(&row.get::<_, String>(3)?)?,
+                    route_id: row.get(4)?,
+                    model: row.get(5)?,
+                    started_at: row.get(6)?,
+                    ended_at: row.get(7)?,
+                    requester: id(8)?
+                        .as_deref()
+                        .map(parse_id)
+                        .transpose()?
+                        .map(|seat| row.get(9).map(|name| (seat, name)))
+                        .transpose()?,
+                    retry_of: id(10)?.as_deref().map(parse_id).transpose()?,
+                });
+            }
+            Ok(runs)
+        })
+    }
+
+    /// Summarizes tool calls without reading their arguments or result bodies.
+    ///
+    /// # Errors
+    /// Returns a database error when the persisted transcript cannot be read.
+    pub fn run_tool_summary(
+        &self,
+        run: RunId,
+        failed_limit: usize,
+    ) -> Result<ToolRunSummary, StoreError> {
+        self.with_connection(|connection| {
+            let mut statement = connection.prepare(
+                "SELECT message_json FROM transcripts
+                  WHERE run_id=?1 AND NOT rewound ORDER BY sequence",
+            )?;
+            let mut rows = statement.query(params![run.to_string()])?;
+            let mut calls = std::collections::HashMap::new();
+            let (mut call_count, mut failures, mut failed) = (0, 0, Vec::new());
+            while let Some(row) = rows.next()? {
+                let message = row.get_ref(0)?.as_str().map_err(|error| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        0,
+                        rusqlite::types::Type::Text,
+                        Box::new(error),
+                    )
+                })?;
+                let transcript: ToolTranscript = serde_json::from_str(message)?;
+                for block in transcript.content {
+                    match block {
+                        ToolBlock::ToolCall { id, name } => {
+                            calls.insert(id, name);
+                            call_count += 1;
+                        }
+                        ToolBlock::ToolResult { call_id, outcome } => {
+                            let tool = calls.remove(&call_id).unwrap_or_default();
+                            if let StoredToolOutcome::Error { code } = outcome {
+                                failures += 1;
+                                if failed.len() < failed_limit {
+                                    failed.push((tool, code));
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            Ok(ToolRunSummary {
+                calls: call_count,
+                failures,
+                failed,
+            })
+        })
+    }
+
     /// Reads a bounded page of durable history, including cleared runs. The cursor includes its
     /// starting row.
     ///

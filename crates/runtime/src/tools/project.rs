@@ -16,9 +16,10 @@ pub(super) fn seat_listing_schema() -> hull_core::ToolSchema {
         "project.list_seats",
         serde_json::json!({
             "type": "object",
-            "description": "List a project's seats (ID, name, role, pod), the seat_models available for new seats, and the user's seat_preference (speed, balanced, or deeper_reasoning).",
+            "description": "List a project's seats (ID, name, role, pod, and the model and effort each runs on; model is null when its route is unavailable) and the user's seat_preference (speed, balanced, or deeper_reasoning). Pass include_models: true only when choosing a model for a new seat: it adds seat_models, the available models with their efforts.",
             "properties": {
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
+                "include_models": {"type": "boolean", "description": "Add seat_models, the models available for new seats. Omit for ordinary roster lookups."},
                 "cursor": {
                     "type": ["object", "null"],
                     "properties": {
@@ -53,7 +54,7 @@ fn hull_chat_read(base: &hull_core::ToolSchema, description: &str) -> hull_core:
 pub(super) fn host_seat_listing_schema() -> hull_core::ToolSchema {
     hull_chat_read(
         &seat_listing_schema(),
-        "List a project's seats (ID, name, role, pod), the seat_models available for new seats, and the user's seat_preference (speed, balanced, or deeper_reasoning). Pass next_cursor as cursor, unchanged, to continue.",
+        "List a project's seats (ID, name, role, pod, and the model and effort each runs on; model is null when its route is unavailable) and the user's seat_preference (speed, balanced, or deeper_reasoning). Pass include_models: true only when choosing a model for a new seat: it adds seat_models, the available models with their efforts. Pass next_cursor as cursor, unchanged, to continue.",
     )
 }
 
@@ -131,6 +132,23 @@ pub(super) fn remove_seat_schema() -> hull_core::ToolSchema {
     )
 }
 
+pub(super) fn remove_team_object_schema() -> hull_core::ToolSchema {
+    schema(
+        "project.remove_team_object",
+        serde_json::json!({
+            "type": "object",
+            "description": "Remove a pod, mission or slice by ID once nothing refers to it. Nothing cascades: a pod with seats, a mission with slices or work, and a slice with work are refused, and the error says what still refers to it. Move or remove those first. Seats are removed with project.remove_seat.",
+            "properties": {
+                "project_id": {"type": "string", "description": "Target project; omit to use the current project."},
+                "kind": {"type": "string", "enum": ["pod", "mission", "slice"]},
+                "id": {"type": "string", "description": "ID of the pod, mission or slice in that project."}
+            },
+            "required": ["kind", "id"],
+            "additionalProperties": false
+        }),
+    )
+}
+
 pub(super) fn create_slice_schema() -> hull_core::ToolSchema {
     schema(
         "project.create_slice",
@@ -180,9 +198,9 @@ pub(super) fn create_seat_schema() -> hull_core::ToolSchema {
                 "instructions": {"type": "string", "description": "The new seat's brief (role, scope, how to work), delivered once with its first assigned task. They are not stored as a reusable prompt. Provide this or instructions_path, but not both."},
                 "instructions_path": {"type": "string", "description": "File, resolved from the working folder, whose contents are sent as the new seat's brief. Provide this or instructions, but not both."},
                 "pod": {"type": ["string", "null"], "description": "Optional pod ID, as returned by project.create_pod or listed in the project roster (not the pod name)."},
-                "model": {"type": "string", "description": "Model for the new seat, from seat_models in project.list_seats. Choose from the available models using seat_preference: prefer lighter models for speed, stronger models for deeper reasoning, and balance the role's needs for balanced. Omit to use your own model."},
+                "model": {"type": "string", "description": "Model for the new seat, from seat_models in project.list_seats with include_models: true. Choose from the available models using seat_preference: prefer lighter models for speed, stronger models for deeper reasoning, and balance the role's needs for balanced. Omit to use your own model."},
                 "source": {"type": "string", "description": "The matching source from seat_models when that model appears more than once. Omit when the model has one source."},
-                "effort": {"type": "string", "description": "Reasoning effort for the new seat, one of the efforts listed for that model in seat_models of project.list_seats. Use seat_preference and the role's needs to choose; explicit user choices win. Omit to let Hull apply the saved preference."},
+                "effort": {"type": "string", "description": "Reasoning effort for the new seat, one of the efforts listed for that model in seat_models of project.list_seats (include_models: true). Use seat_preference and the role's needs to choose; explicit user choices win. Omit to let Hull apply the saved preference."},
                 "checkout": {"type": "string", "enum": ["shared", "worktree"], "description": "Where the seat works. shared (default): the project folder, with the user and other shared seats; mark files with project.claim_file before editing. worktree: its own Git worktree on a detached HEAD at the project's current commit, so it can edit the same files and run tests apart from everyone else. No branch is created: decide with the team when a seat needs one. Its messages name the folder and any branch. Use worktree when seats change the same code in parallel. A project outside Git always uses shared."}
             },
             "required": ["name"],
@@ -412,7 +430,7 @@ pub(crate) fn project_file_write_schema() -> hull_core::ToolSchema {
                 "path": {"type": "string", "description": "File path relative to your working folder unless absolute."},
                 "content": {"type": "string"},
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
-                "expected_hash": {"type": ["string", "null"]}
+                "expected_hash": {"type": ["string", "null"], "description": "JSON null (not the string \"null\") creates a new file and fails if the path exists. To replace an existing file pass the 64-character hexadecimal content hash from project.read_file's version."}
             },
             "required": ["path", "content", "expected_hash"],
             "additionalProperties": false
@@ -503,7 +521,7 @@ pub(crate) fn project_apply_patch_schema() -> hull_core::ToolSchema {
         "project.apply_patch",
         serde_json::json!({
             "type": "object",
-            "description": "Apply a V4A file patch. Operation paths are relative to your working folder unless absolute; parent components and symlinks are followed. Read existing targets before patching them.",
+            "description": "Apply a V4A file patch. Operation paths are relative to your working folder unless absolute; parent components and symlinks are followed. Operations: `*** Add File: path` (every body line starts with +), `*** Update File: path` (hunks introduced by @@), and `*** Delete File: path` (no body). The patch starts with `*** Begin Patch` and ends with `*** End Patch`. Read existing targets before updating them, and read the whole file before deleting it.",
             "properties": {"project_id": {"type": "string", "description": "Target project ID; omit to use the current project."}, "patch": {"type": "string"}},
             "required": ["patch"],
             "additionalProperties": false

@@ -593,3 +593,99 @@ async fn code_mode_keeps_oversized_output_and_the_effects_of_its_calls() {
     assert_file_contents(&project_root.join("made.txt"), "done");
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
+
+async fn tool_error_for(
+    tool: &str,
+    arguments: serde_json::Value,
+    registration: impl Fn(ProjectId, std::path::PathBuf) -> ToolRegistration,
+) -> (String, String, String) {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    fs::create_dir_all(&project_root).unwrap();
+    fs::write(project_root.join("notes.txt"), "before\n").unwrap();
+    let (project, seat, task, run) = (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        tool_then_done(tool, arguments),
+        vec![registration(project, project_root.clone())],
+    );
+    create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
+    generate_command(
+        &runtime,
+        CommandId::new(),
+        run,
+        task,
+        Scope::new(project, None, None).unwrap(),
+        seat,
+        MessageId::new(),
+        "use the tool",
+        Some(64),
+    )
+    .await
+    .unwrap();
+    let transcript = runtime.load_transcript_history(run).await.unwrap();
+    let (code, message) = transcript
+        .iter()
+        .flat_map(|message| message.content())
+        .find_map(|block| match block {
+            ContentBlock::ToolResult(result) => match result.outcome() {
+                ToolOutcome::Error { code, message } => Some((code.clone(), message.clone())),
+                _ => None,
+            },
+            _ => None,
+        })
+        .unwrap_or_default();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    (
+        code,
+        message,
+        fs::read_to_string(project_root.join("notes.txt")).unwrap(),
+    )
+}
+
+#[tokio::test]
+async fn write_file_explains_null_and_hash_and_never_treats_quoted_null_as_create_only() {
+    for bad in [serde_json::json!("null"), serde_json::json!("abc123")] {
+        let (code, message, contents) = tool_error_for(
+            "project.write_file",
+            serde_json::json!({"path":"notes.txt","content":"after","expected_hash":bad}),
+            ToolRegistration::project_file_write,
+        )
+        .await;
+        assert_eq!(code, "invalid_hash");
+        assert!(message.contains("JSON null") && message.contains("64-character"));
+        assert_eq!(contents, "before\n");
+    }
+    // A real null is create-only: it must not overwrite an existing file, and it is not advice.
+    let (code, _, contents) = tool_error_for(
+        "project.write_file",
+        serde_json::json!({"path":"notes.txt","content":"after","expected_hash":null}),
+        ToolRegistration::project_file_write,
+    )
+    .await;
+    assert_ne!(code, "invalid_hash");
+    assert_eq!(contents, "before\n");
+}
+
+#[tokio::test]
+async fn patch_names_the_missing_boundary_marker() {
+    for (patch, expected) in [
+        (
+            "*** Update File: notes.txt\n*** End Patch",
+            "*** Begin Patch",
+        ),
+        (
+            "*** Begin Patch\n*** Update File: notes.txt",
+            "*** End Patch",
+        ),
+    ] {
+        let (code, message, _) = tool_error_for(
+            "project.apply_patch",
+            serde_json::json!({"patch":patch}),
+            ToolRegistration::project_apply_patch,
+        )
+        .await;
+        assert_eq!(code, "invalid_patch");
+        assert!(message.contains(expected), "{message}");
+    }
+}

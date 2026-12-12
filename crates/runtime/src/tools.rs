@@ -1148,7 +1148,6 @@ impl RuntimeTool for FileWriteTool {
         let target = args
             .get("project_id")
             .and_then(|value| serde_json::from_value(value.clone()).ok());
-        let hash = &args["expected_hash"];
         (context.project() == Some(self.project) || target == Some(self.project))
             && args
                 .get("path")
@@ -1158,11 +1157,6 @@ impl RuntimeTool for FileWriteTool {
                 .get("content")
                 .and_then(serde_json::Value::as_str)
                 .is_some()
-            && (hash.is_null()
-                || hash
-                    .as_str()
-                    .and_then(|value| ContentHash::new(value.to_owned()).ok())
-                    .is_some())
     }
 
     fn invoke(
@@ -1508,10 +1502,16 @@ impl RuntimeTool for SkillTool {
                 .get("name")
                 .and_then(serde_json::Value::as_str)
                 .map(str::to_owned);
+            let offset = call
+                .arguments()
+                .get("offset")
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|offset| usize::try_from(offset).ok())
+                .unwrap_or(0);
             Ok(crate::skill_tool::configured(
                 &context.runtime,
                 (context.run.project(), context.project_root, user_root),
-                name,
+                (name, offset),
                 cancellation,
             )
             .await)
@@ -1666,6 +1666,10 @@ impl ToolRegistration {
                     "name": {
                         "type": "string",
                         "description": "Load this skill by its registered name. Omit to list available skills."
+                    },
+                    "offset": {
+                        "type": "integer",
+                        "description": "When listing, skip this many skills. The listing says which offset continues it."
                     }
                 },
                 "additionalProperties": false

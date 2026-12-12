@@ -1,4 +1,5 @@
 use super::*;
+use crate::tools::messaging::{SendMessageFailure, SendSeatMessageInput, Settle};
 
 fn assignment_text_blocks<'a>(
     request: &'a hull_providers::testing::RecordedRequest,
@@ -118,6 +119,7 @@ async fn a_new_seats_brief_leads_its_first_delegated_provider_request_only() {
                 (Some(project), recipient),
                 sender,
                 (assignment.into(), None),
+                None,
                 None,
                 None,
                 crate::tools::messaging::Settle::No,
@@ -729,6 +731,7 @@ async fn only_the_users_queued_message_can_be_taken_back() {
             ("check the logs".into(), None),
             None,
             None,
+            None,
             crate::tools::messaging::Settle::No,
         )
         .await
@@ -1092,4 +1095,222 @@ async fn busy_seat_runtime_again(
         })
         .unwrap();
     runtime
+}
+
+/// A slow load of the first saved message must not let the correction behind it reach the seat
+/// first. The first message is near the saved-input size limit, so its load takes far longer
+/// than the second's.
+#[tokio::test]
+async fn a_slow_first_load_still_delivers_messages_in_order() {
+    let root = tempfile::tempdir().unwrap();
+    let ids = BusySeat {
+        project: ProjectId::new(),
+        alpha: SeatId::new(),
+        bravo: SeatId::new(),
+        task: TaskId::new(),
+    };
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        text_turn("first"),
+        text_turn("second"),
+    ]));
+    let runtime = busy_seat_runtime(root.path(), provider.clone(), ids).await;
+    let slow = format!("do A {}", "x".repeat(900_000));
+    for text in [slow.as_str(), "broken", "use B instead"] {
+        let (id, task) = (MessageId::new(), TaskId::new());
+        let row = hull_store::PendingMessage {
+            id,
+            seat: ids.bravo,
+            work: Some((ids.project, task)),
+            from_seat: ids.alpha,
+            text: text.into(),
+            display_text: None,
+            created_at: Timestamp::now(),
+            user_message: None,
+        };
+        let work = hull_core::CreateWorkInput {
+            task,
+            scope: Scope::of_project(ids.project),
+            title: "Message".into(),
+            outcome: text.into(),
+            done_condition: "Replied".into(),
+            owner: ids.bravo,
+            input: vec![saved_input(
+                id,
+                ("Alpha (a teammate on this project)", "Alpha", text),
+            )],
+        };
+        runtime
+            .store_call(move |store| store.insert_pending_message(&row, Some((&work, None))))
+            .await
+            .unwrap();
+    }
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+    // The bad input between the two messages must stay saved without blocking the correction.
+    let db = rusqlite::Connection::open(root.path().join("store.sqlite")).unwrap();
+    assert_eq!(
+        db.execute(
+            "UPDATE tasks SET input_json='[]' WHERE outcome='broken'",
+            []
+        )
+        .unwrap(),
+        1
+    );
+    drop(db);
+    let runtime = busy_seat_runtime_again(root.path(), provider.clone()).await;
+    runtime
+        .open_projects_with_pending_messages(root.path())
+        .await
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        while provider.request_count() < 2 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("both messages should reach the seat");
+    let heard = provider.requests(|requests| {
+        requests
+            .iter()
+            .map(|request| format!("{:?}", request.messages))
+            .collect::<Vec<_>>()
+    });
+    assert!(heard[0].contains("do A"), "{:.200}", heard[0]);
+    assert!(heard[1].contains("use B instead"), "{:.200}", heard[1]);
+    let pending = runtime
+        .store_call(move |store| store.pending_messages(Some(ids.project)))
+        .await
+        .unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].text, "broken");
+    assert!(matches!(
+        runtime
+            .start_delivery(pending.into_iter().next().unwrap())
+            .await,
+        Err(RuntimeError::InvalidWorkExecutionInput)
+    ));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+fn delegation(
+    ids: BusySeat,
+    text: &'static str,
+    (mission, slice): (Option<hull_core::MissionId>, Option<hull_core::SliceId>),
+) -> SendSeatMessageInput<'static> {
+    SendSeatMessageInput {
+        project: Some(ids.project),
+        from_seat: ids.alpha,
+        to: "Bravo",
+        target: Some((ids.project, ids.bravo)),
+        name_project: None,
+        content: (text.into(), None),
+        run: None,
+        origin: None,
+        mission,
+        slice,
+        settles: Settle::No,
+    }
+}
+
+/// A delegated assignment joins an existing mission through its slice, and a mission or slice
+/// that is foreign or inconsistent saves nothing.
+#[tokio::test]
+async fn an_assignment_carries_its_slice_and_rejects_foreign_scope() {
+    use hull_core::{CreateMissionInput, CreateSliceInput, MissionId, SliceId};
+    let root = tempfile::tempdir().unwrap();
+    let ids = BusySeat {
+        project: ProjectId::new(),
+        alpha: SeatId::new(),
+        bravo: SeatId::new(),
+        task: TaskId::new(),
+    };
+    let runtime = busy_seat_runtime(
+        root.path(),
+        Arc::new(ScriptedProvider::new(vec![text_turn("done")])),
+        ids,
+    )
+    .await;
+    let other = ProjectId::new();
+    let other_root = tempfile::tempdir().unwrap();
+    runtime
+        .create_project(other, "Other".into(), other_root.path().to_path_buf())
+        .await
+        .unwrap();
+    let (mission, other_mission, slice) = (MissionId::new(), MissionId::new(), SliceId::new());
+    let (second_mission, second_slice) = (MissionId::new(), SliceId::new());
+    runtime
+        .store_call(move |store| {
+            for (project, mission) in [
+                (ids.project, mission),
+                (ids.project, second_mission),
+                (other, other_mission),
+            ] {
+                store.create_mission(CreateMissionInput {
+                    project,
+                    mission,
+                    name: "Mission".into(),
+                    goal: None,
+                    done_condition: None,
+                })?;
+            }
+            for (mission, slice) in [(mission, slice), (second_mission, second_slice)] {
+                store.create_slice(CreateSliceInput {
+                    parent: Scope::new(ids.project, Some(mission), None).unwrap(),
+                    slice,
+                    name: "Slice".into(),
+                })?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    for rejected in [
+        (Some(other_mission), None),
+        (Some(mission), Some(second_slice)),
+        (None, Some(SliceId::new())),
+    ] {
+        let sent = runtime
+            .send_seat_message(delegation(ids, "scoped", rejected))
+            .await;
+        assert_eq!(sent, Err(SendMessageFailure::Scope));
+    }
+    let tasks = |runtime: &Runtime| {
+        let runtime = runtime.clone();
+        async move {
+            runtime
+                .store_call(move |store| store.pending_messages(Some(ids.project)))
+                .await
+                .unwrap()
+                .len()
+        }
+    };
+    assert_eq!(
+        tasks(&runtime).await,
+        0,
+        "a rejected scope saves no message"
+    );
+    let (_, work) = runtime
+        .send_seat_message(delegation(ids, "scoped", (None, Some(slice))))
+        .await
+        .unwrap()
+        .unwrap();
+    let (_, task) = work.unwrap();
+    let snapshot = runtime.work_snapshot(ids.project, task, 10).await.unwrap();
+    assert_eq!(snapshot.scope.mission(), Some(mission));
+    assert_eq!(snapshot.scope.slice(), Some(slice));
+    assert_eq!(snapshot.owner, ids.bravo);
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while runtime
+            .mission_usage_totals(ids.project, mission)
+            .await
+            .unwrap()
+            .responses
+            == 0
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the delivered run's usage belongs to the slice's mission");
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

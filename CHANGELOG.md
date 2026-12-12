@@ -2,6 +2,27 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-alpha.34 (2026-12-12)
+
+### New
+
+- Agents can remove a pod, mission or slice they created once nothing uses it. Hull explains what still refers to one that cannot go yet.
+- A lead can look at a seat's recent runs without a search term, with the model used, who sent the task, tool outcomes and whether a run was a retry.
+- Delegated work can name its existing mission or slice, so it shows up under the right mission.
+
+### Improved
+
+- Seat lists show the model and effort each seat actually uses, and the full model choices come only when requested.
+- Slash commands and named skills now work when you attach files, in Hull chat and in projects. A built-in command sent with a file is refused before it is sent.
+- Agents can page through every installed skill instead of seeing only the first 50.
+- File tool errors say exactly what to fix: which patch marker is missing, what null and a 64-character hash mean in write_file, and how delete works.
+- Plain messages skip the skill lookup, so they reach the model sooner.
+
+### Fixed
+
+- A message with only a file now runs your prompt hook once for that submission, never an earlier prompt, and a veto stops it.
+- Saved messages to one seat are delivered one at a time, oldest first.
+
 ## v0.1.0-alpha.33 (2026-12-12)
 
 ### New

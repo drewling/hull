@@ -18,6 +18,8 @@ pub(crate) async fn list_project_seats(
     #[serde(deny_unknown_fields)]
     struct Arguments {
         cursor: Option<ProjectSeatCursor>,
+        #[serde(default)]
+        include_models: bool,
     }
 
     if cancellation.is_cancelled() {
@@ -26,10 +28,18 @@ pub(crate) async fn list_project_seats(
     let Ok(arguments) = serde_json::from_value::<Arguments>(call.arguments().clone()) else {
         return ToolOutcome::Error {
             code: "invalid_arguments".into(),
-            message: "pass the previous project.list_seats next_cursor unchanged".into(),
+            message: "pass the previous project.list_seats next_cursor unchanged, and include_models only as true or false".into(),
         };
     };
-    seat_page_outcome(runtime, project, arguments.cursor, cancellation, None).await
+    seat_page_outcome(
+        runtime,
+        project,
+        arguments.cursor,
+        arguments.include_models,
+        cancellation,
+        None,
+    )
+    .await
 }
 
 /// Any admitted seat may name an active project; the page and its cursor use that target.
@@ -44,6 +54,8 @@ pub(crate) async fn list_seats_of_project(
     struct Arguments {
         project_id: ProjectId,
         cursor: Option<ProjectSeatCursor>,
+        #[serde(default)]
+        include_models: bool,
     }
 
     if cancellation.is_cancelled() {
@@ -60,6 +72,7 @@ pub(crate) async fn list_seats_of_project(
         runtime,
         arguments.project_id,
         arguments.cursor,
+        arguments.include_models,
         cancellation,
         Some(caller),
     )
@@ -70,6 +83,7 @@ async fn seat_page_outcome(
     runtime: &Runtime,
     project: ProjectId,
     cursor: Option<ProjectSeatCursor>,
+    include_models: bool,
     cancellation: CancellationToken,
     caller: Option<(RunId, SeatId)>,
 ) -> ToolOutcome {
@@ -118,28 +132,61 @@ async fn seat_page_outcome(
         return ToolOutcome::Cancelled;
     }
     let truncated = page.next_cursor.is_some();
+    // Each seat's model and effort come from its saved route, resolved against the current route
+    // settings; a seat whose route was removed or disabled reports `model: null`.
+    let Ok(registry) = runtime.route_registry_snapshot() else {
+        return crate::tools::tool_error(
+            "project_roster_unavailable",
+            "the model settings are unavailable",
+        );
+    };
     let seats = page
         .seats
         .into_iter()
-        .map(|seat| serde_json::json!({"id": seat.id, "name": seat.name, "role": seat.role, "pod_id": seat.pod}))
+        .map(|(seat, saved)| {
+            let (model, effort) = seat_model_and_effort(&registry, saved.as_ref());
+            serde_json::json!({"id": seat.id, "name": seat.name, "role": seat.role, "pod_id": seat.pod, "model": model, "effort": effort})
+        })
         .collect::<Vec<_>>();
-    let (models, models_error) = match runtime.seat_model_options().await {
-        Ok(models) => (models, None),
-        Err(error) => (Vec::new(), Some(error.to_string())),
-    };
-    let result = serde_json::json!({
+    let mut result = serde_json::json!({
         "seats": seats,
         "truncated": truncated,
         "next_cursor": page.next_cursor,
         "seat_preference": runtime.inner.data_dir.as_deref().map(|dir| runtime.seat_preference(dir)).unwrap_or_default().as_str(),
-        "seat_models": models.into_iter().map(|(model, source, efforts)| serde_json::json!({"model": model, "source": source, "efforts": efforts})).collect::<Vec<_>>(),
-        "seat_models_error": models_error
     });
+    if include_models {
+        let (models, models_error) = match runtime.seat_model_options().await {
+            Ok(models) => (models, None),
+            Err(error) => (Vec::new(), Some(error.to_string())),
+        };
+        result["seat_models"] = models.into_iter().map(|(model, source, efforts)| serde_json::json!({"model": model, "source": source, "efforts": efforts})).collect();
+        result["seat_models_error"] = models_error.into();
+    }
     ToolOutcome::Success {
         content: vec![ContentBlock::Text {
             text: result.to_string(),
         }],
     }
+}
+
+fn seat_model_and_effort(
+    registry: &crate::RouteRegistry,
+    saved: Option<&hull_core::SeatModelRoute>,
+) -> (Option<String>, Option<String>) {
+    let crate::seat_model::SeatModelRouteStatus::Configured {
+        route_id, model, ..
+    } = crate::seat_model::resolve_target_status(registry, saved)
+    else {
+        return (None, None);
+    };
+    let effort = registry.host_settings.as_ref().and_then(|settings| {
+        settings
+            .request_defaults
+            .iter()
+            .find(|(id, _)| *id == route_id)
+            .and_then(|(_, defaults)| defaults.effort.clone())
+    });
+    (Some(model), effort)
 }
 
 #[derive(Deserialize)]

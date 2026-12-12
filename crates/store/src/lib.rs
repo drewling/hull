@@ -1,4 +1,6 @@
-pub use chat_history_search::{ChatHistoryCandidate, ChatHistoryPosition, ChatHistorySource};
+pub use chat_history_search::{
+    ChatHistoryCandidate, ChatHistoryPosition, ChatHistorySource, RecentRun,
+};
 pub use file_replace::{ProjectFileWriteError, replace_in_directory};
 pub use hull_core::DecisionSnapshot;
 pub use hull_core::RunRecord;
@@ -308,6 +310,17 @@ pub enum TeamErrorKind {
     LeadSeatRemoval,
     ProjectLead(ProjectLeadErrorKind),
     Pod(PodErrorKind),
+    /// A pod, mission or slice still has seats, children or work that refer to it.
+    ObjectInUse(ObjectUse),
+}
+
+/// What still refers to a team object that cannot be removed.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ObjectUse {
+    pub seats: u32,
+    pub slices: u32,
+    pub tasks: u32,
+    pub decisions: u32,
 }
 
 impl TeamErrorKind {
@@ -320,6 +333,7 @@ impl TeamErrorKind {
             Self::LeadSeatRemoval => "the project lead and the calling seat cannot be removed",
             Self::ProjectLead(kind) => kind.message(),
             Self::Pod(kind) => kind.message(),
+            Self::ObjectInUse(_) => "the pod, mission or slice is still referenced",
         }
     }
 }

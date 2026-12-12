@@ -149,7 +149,8 @@ pub struct ProjectSeatCursor {
 /// One page of the project roster.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ProjectSeatPage {
-    pub seats: Vec<SeatRecord>,
+    /// Each seat's saved route, absent when it uses the host default.
+    pub seats: Vec<(SeatRecord, Option<crate::SeatModelRoute>)>,
     pub next_cursor: Option<ProjectSeatCursor>,
 }
 
@@ -191,6 +192,14 @@ pub struct CreatePodInput {
     pub pod: PodId,
     pub name: String,
     pub actor: Actor,
+}
+
+/// A team object an agent may remove by ID once nothing refers to it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TeamObject {
+    Pod(PodId),
+    Mission(MissionId),
+    Slice(SliceId),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

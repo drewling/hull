@@ -2,7 +2,7 @@ use super::{
     Actor, CreateWorkInput, Message, ProjectId, RunId, SeatId, Store, StoreError, TaskId, parse_id,
     validate_project_exists, validate_scope_parents, validate_seat_membership,
 };
-use hull_core::{CreateMissionInput, CreateSliceInput};
+use hull_core::{CreateMissionInput, CreateSliceInput, MissionId, Scope, SliceId};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 /// Input for atomically creating a task and the messages its seat starts from.
@@ -151,6 +151,43 @@ impl Store {
             )?;
             transaction.commit()?;
             Ok(())
+        })
+    }
+
+    /// Resolves the mission, and slice, an assignment names inside `project`: a slice implies its
+    /// mission. `None` when either is missing, belongs to another project, or does not match.
+    ///
+    /// # Errors
+    /// Returns an error if the database read fails.
+    pub fn delegation_scope(
+        &self,
+        project: ProjectId,
+        mission: Option<MissionId>,
+        slice: Option<SliceId>,
+    ) -> Result<Option<(MissionId, Option<SliceId>)>, StoreError> {
+        self.with_connection(|connection| {
+            let mission = match slice {
+                Some(slice) => connection
+                    .query_row(
+                        "SELECT mission_id FROM slices WHERE project_id=?1 AND id=?2",
+                        params![project.to_string(), slice.to_string()],
+                        |row| row.get::<_, String>(0),
+                    )
+                    .optional()?
+                    .map(|found| parse_id::<MissionId>(&found))
+                    .transpose()?
+                    .filter(|found| mission.is_none_or(|named| named == *found)),
+                None => mission.filter(|named| {
+                    connection
+                        .query_row(
+                            "SELECT EXISTS(SELECT 1 FROM missions WHERE project_id=?1 AND id=?2)",
+                            params![project.to_string(), named.to_string()],
+                            |row| row.get(0),
+                        )
+                        .unwrap_or(false)
+                }),
+            };
+            Ok(mission.map(|mission| (mission, slice)))
         })
     }
 
@@ -316,21 +353,52 @@ impl Store {
         project: ProjectId,
         task: TaskId,
     ) -> Result<Option<Vec<Message>>, StoreError> {
+        self.task_input_and_scope(project, task)
+            .map(|(_, input)| input)
+    }
+
+    /// Returns a task's saved input and its durable scope from one read.
+    ///
+    /// # Errors
+    /// Returns a missing-task or wrong-project error, or a database or decoding error on corrupt
+    /// state.
+    pub fn task_input_and_scope(
+        &self,
+        project: ProjectId,
+        task: TaskId,
+    ) -> Result<(Scope, Option<Vec<Message>>), StoreError> {
         self.with_connection(|connection| {
-            let (task_project, input): (String, Option<String>) = connection
+            let (task_project, mission, slice, input): (
+                String,
+                Option<String>,
+                Option<String>,
+                Option<String>,
+            ) = connection
                 .query_row(
-                    "SELECT project_id,input_json FROM tasks WHERE id=?1",
+                    "SELECT project_id,mission_id,slice_id,input_json FROM tasks WHERE id=?1",
                     [task.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
                 )
                 .optional()?
                 .ok_or(StoreError::Work(crate::WorkErrorKind::TaskNotFound))?;
             if parse_id::<ProjectId>(&task_project)? != project {
                 return Err(StoreError::Project(crate::ProjectErrorKind::NotFound));
             }
-            input
+            let scope = Scope::new(
+                project,
+                mission.as_deref().map(parse_id).transpose()?,
+                slice.as_deref().map(parse_id).transpose()?,
+            )
+            .map_err(|source| {
+                StoreError::caused(
+                    StoreError::Persistence(crate::PersistenceError::MalformedRecord),
+                    source,
+                )
+            })?;
+            let input = input
                 .map(|input| serde_json::from_str(&input).map_err(StoreError::from))
-                .transpose()
+                .transpose()?;
+            Ok((scope, input))
         })
     }
 }

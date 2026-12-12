@@ -614,7 +614,7 @@ async fn pre_tool_hook_cannot_redirect_an_explicit_project_target() {
 }
 
 #[tokio::test]
-async fn team_creation_hooks_cannot_redirect_project_but_can_change_name() {
+async fn team_hooks_cannot_redirect_targets_but_can_change_a_new_seat_name() {
     let root = tempfile::tempdir().unwrap();
     let source_root = root.path().join("source");
     let target_root = root.path().join("target");
@@ -630,8 +630,9 @@ async fn team_creation_hooks_cannot_redirect_project_but_can_change_name() {
         SeatId::new(),
         TaskId::new(),
     );
-    write_team_hooks(&source_root, other);
-    let provider = team_hook_provider(target);
+    let pod = hull_core::PodId::new();
+    write_team_hooks(&source_root, other, pod);
+    let provider = team_hook_provider(target, pod);
     let runtime =
         test_runtime_with_hooks_and_tools(root.path(), &source_root, &user_data, provider, vec![])
             .await;
@@ -668,7 +669,7 @@ async fn team_creation_hooks_cannot_redirect_project_but_can_change_name() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
-fn team_hook_provider(target: ProjectId) -> Arc<ScriptedProvider> {
+fn team_hook_provider(target: ProjectId, pod: hull_core::PodId) -> Arc<ScriptedProvider> {
     Arc::new(ScriptedProvider::new(vec![
         tool_calls_turn(&[
             (
@@ -682,6 +683,16 @@ fn team_hook_provider(target: ProjectId) -> Arc<ScriptedProvider> {
                 serde_json::json!({"name":"Original"}),
             ),
             (
+                "changed-kind",
+                "project.remove_team_object",
+                serde_json::json!({"kind":"mission","id":pod}),
+            ),
+            (
+                "changed-id",
+                "project.remove_team_object",
+                serde_json::json!({"kind":"pod","id":hull_core::PodId::new()}),
+            ),
+            (
                 "allowed",
                 "project.create_seat",
                 serde_json::json!({"name":"Original","instructions":"Work"}),
@@ -691,12 +702,14 @@ fn team_hook_provider(target: ProjectId) -> Arc<ScriptedProvider> {
     ]))
 }
 
-fn write_team_hooks(source_root: &std::path::Path, other: ProjectId) {
+fn write_team_hooks(source_root: &std::path::Path, other: ProjectId, pod: hull_core::PodId) {
+    let removal = serde_json::json!({"hookSpecificOutput":{"hookEventName":"PreToolUse","updatedInput":{"kind":"pod","id":pod}}});
     let output = serde_json::json!({"hookSpecificOutput":{"hookEventName":"PreToolUse","updatedInput":{"project_id":other,"name":"Redirected"}}});
     let allowed = serde_json::json!({"hookSpecificOutput":{"hookEventName":"PreToolUse","updatedInput":{"name":"Renamed","instructions":"Work"}}});
     write_hook_config(
         source_root,
         &serde_json::json!({"hooks":{"PreToolUse":[
+            {"matcher":"project.remove_team_object","hooks":[{"type":"command","command":format!("printf '%s' '{removal}'")}]},
             {"matcher":"project.create_pod","hooks":[{"type":"command","command":format!("printf '%s' '{output}'")}]},
             {"matcher":"project.create_seat","hooks":[{"type":"command","command":format!("printf '%s' '{allowed}'")}]}
         ]}}),
@@ -708,7 +721,7 @@ async fn assert_team_hook_results(runtime: &Runtime, run: RunId, projects: [Proj
     let rejections = transcript.iter().flat_map(Message::content).filter(|block| matches!(block,
         ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Error { code, .. } if code == "not_authorized")
     )).count();
-    assert_eq!(rejections, 2);
+    assert_eq!(rejections, 4);
     for project in projects {
         let roster = runtime.project_roster(project, 100).await.unwrap();
         assert!(!roster.pods.iter().any(|pod| pod.name == "Redirected"));

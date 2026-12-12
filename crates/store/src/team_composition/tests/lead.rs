@@ -54,6 +54,7 @@ struct ArchivedTarget {
     store: Store,
     target: ProjectId,
     owner: SeatId,
+    owner_project: ProjectId,
     worker: SeatId,
     run: RunId,
     mission: hull_core::MissionId,
@@ -78,6 +79,7 @@ fn archived_target() -> ArchivedTarget {
         store,
         target,
         owner,
+        owner_project: source,
         worker,
         run,
         mission,
@@ -666,4 +668,71 @@ fn a_new_seat_runs_nothing_and_its_brief_leads_its_first_task_only() {
     assert_eq!(text(&first), ["You review evidence.", "Check the ledger."]);
     let second = assign("Second", "Check the receipts.");
     assert_eq!(text(&second), ["Check the receipts."]);
+}
+
+#[test]
+fn unused_team_objects_are_removed_but_referenced_ones_are_refused() {
+    let f = archived_target();
+    f.store.set_project_archived(f.target, false).unwrap();
+    let pod = hull_core::TeamObject::Pod(f.pod);
+    // A seat in the pod blocks it; nothing is removed or moved.
+    f.store
+        .set_seat_pod(hull_core::SetSeatPodInput {
+            project: f.target,
+            seat: f.worker,
+            pod: Some(f.pod),
+            actor: Actor::Seat(f.worker),
+        })
+        .unwrap();
+    let refused = f
+        .store
+        .remove_unused_team_object(f.target, pod, f.run, f.owner);
+    assert!(matches!(
+        refused,
+        Err(StoreError::Team(crate::TeamErrorKind::ObjectInUse(usage))) if usage.seats == 1
+    ));
+    // A mission with a slice is refused; the slice goes first, then the mission.
+    let slice = lead_slice_input(f.target, f.mission, "Part");
+    let slice_id = slice.slice;
+    f.store
+        .create_slice_for_run_owner(slice, f.run, f.owner)
+        .unwrap();
+    let mission = hull_core::TeamObject::Mission(f.mission);
+    assert!(matches!(
+        f.store.remove_unused_team_object(f.target, mission, f.run, f.owner),
+        Err(StoreError::Team(crate::TeamErrorKind::ObjectInUse(usage))) if usage.slices == 1
+    ));
+    // Another project's run owner cannot reach them by ID, and nothing was removed.
+    assert!(matches!(
+        f.store
+            .remove_unused_team_object(f.owner_project, mission, f.run, f.owner),
+        Err(StoreError::Work(crate::WorkErrorKind::MissionNotFound))
+    ));
+    f.store
+        .remove_unused_team_object(
+            f.target,
+            hull_core::TeamObject::Slice(slice_id),
+            f.run,
+            f.owner,
+        )
+        .unwrap();
+    f.store
+        .remove_unused_team_object(f.target, mission, f.run, f.owner)
+        .unwrap();
+    assert!(matches!(
+        f.store
+            .remove_unused_team_object(f.target, mission, f.run, f.owner),
+        Err(StoreError::Work(crate::WorkErrorKind::MissionNotFound))
+    ));
+    f.store
+        .set_seat_pod(hull_core::SetSeatPodInput {
+            project: f.target,
+            seat: f.worker,
+            pod: None,
+            actor: Actor::Seat(f.worker),
+        })
+        .unwrap();
+    f.store
+        .remove_unused_team_object(f.target, pod, f.run, f.owner)
+        .unwrap();
 }
