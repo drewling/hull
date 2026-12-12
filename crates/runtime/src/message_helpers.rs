@@ -41,6 +41,25 @@ pub(crate) fn latest_user_prompt(messages: &[Message]) -> Option<String> {
     (!notes.is_empty()).then(|| notes.join("\n"))
 }
 
+/// The words a person typed, ahead of any files attached to them. A message with a second text
+/// block (an expanded command layer) or a tool block has no such text.
+pub(crate) fn typed_text_with_attachments(
+    content: &[ContentBlock],
+) -> Option<(&str, &[ContentBlock])> {
+    let [ContentBlock::Text { text }, attachments @ ..] = content else {
+        return None;
+    };
+    attachments
+        .iter()
+        .all(|block| {
+            matches!(
+                block,
+                ContentBlock::Image { .. } | ContentBlock::File { .. }
+            )
+        })
+        .then_some((text.as_str(), attachments))
+}
+
 pub(crate) const fn tool_outcome_class(outcome: &ToolOutcome) -> &'static str {
     match outcome {
         ToolOutcome::Success { .. } => "success",

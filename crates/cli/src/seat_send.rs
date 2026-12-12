@@ -420,7 +420,7 @@ pub(super) async fn message_for_send(
                 }],
             )
         },
-        |expanded| expanded.into_message(MessageId::new()),
+        |expanded| expanded.into_message(MessageId::new(), Vec::new()),
     ))
 }
 

@@ -160,10 +160,13 @@ impl Runtime {
                     .find(|message| message.role() == Role::User)
                     .map(Message::content)
                 {
-                    Some([ContentBlock::Text { text }])
-                        if tool_schemas.iter().any(|tool| tool.name == "skill") =>
-                    {
-                        self.invoked_skill(project, text).await.and_then(skill_load_turn)
+                    Some(content) if tool_schemas.iter().any(|tool| tool.name == "skill") => {
+                        match crate::message_helpers::typed_text_with_attachments(content) {
+                            Some((text, _)) => {
+                                self.invoked_skill(project, text).await.and_then(skill_load_turn)
+                            }
+                            None => None,
+                        }
                     }
                     _ => None,
                 };

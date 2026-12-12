@@ -130,13 +130,17 @@ impl Runtime {
         &self,
         input: &mut DeliverSeatMessageInput,
     ) -> Result<(), RuntimeError> {
-        let [hull_core::ContentBlock::Text { text }] = input.message.content() else {
+        let Some((text, attachments)) =
+            crate::message_helpers::typed_text_with_attachments(input.message.content())
+        else {
             return Ok(());
         };
         if !text.trim_start().starts_with('/') {
             return Ok(());
         }
-        let original = text.clone();
+        let original = text.to_owned();
+        let attachments = attachments.to_vec();
+        let has_attachments = !attachments.is_empty();
         let user_root = self
             .inner
             .tools
@@ -147,17 +151,18 @@ impl Runtime {
         let expanded =
             tokio::task::spawn_blocking(move || match registry.expand_message(&original) {
                 Ok(expanded) => Ok(expanded),
-                Err(
-                    crate::commands::CommandError::NotFound
-                    | crate::commands::CommandError::BuiltIn,
-                ) => Ok(None),
+                Err(crate::commands::CommandError::NotFound) => Ok(None),
+                Err(crate::commands::CommandError::BuiltIn) if has_attachments => {
+                    Err(crate::commands::CommandError::BuiltInWithAttachments)
+                }
+                Err(crate::commands::CommandError::BuiltIn) => Ok(None),
                 Err(error) => Err(error),
             })
             .await
             .map_err(RuntimeError::CommandDiscoveryWorkerFailedCause)?
             .map_err(RuntimeError::CommandExpansion)?;
         if let Some(expanded) = expanded {
-            input.message = expanded.into_message(id);
+            input.message = expanded.into_message(id, attachments);
         }
         Ok(())
     }
