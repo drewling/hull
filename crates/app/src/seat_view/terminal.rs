@@ -870,7 +870,7 @@ impl SeatView {
         let folder = tabs.active_session().read(cx).label.clone();
         terminal.tab_scroll.scroll_to_item(active);
         let strip = TabBar::new("terminal-tabs")
-            .pill()
+            .underline()
             .track_scroll(&terminal.tab_scroll)
             .selected_index(active)
             .on_click(cx.listener(|this, index: &usize, window, cx| {
