@@ -447,7 +447,8 @@ impl SeatView {
                         contents: crate::runtime_data::AttachmentContent::Image {
                             media_type: "image/png".into(),
                             bytes: include_bytes!("../../../scripts/ui-capture/failed-image.png")
-                                .to_vec(),
+                                .as_slice()
+                                .into(),
                         },
                     },
                 )],
@@ -470,7 +471,7 @@ impl SeatView {
                     crate::runtime_data::PendingAttachment {
                         display_name: basename.into(),
                         contents: crate::runtime_data::AttachmentContent::File(
-                            b"Scratch notes".to_vec(),
+                            b"Scratch notes".as_slice().into(),
                         ),
                     },
                 )],

@@ -3,6 +3,7 @@ use crate::components::focus_reveal_region;
 use crate::theme::ActiveHullTheme as _;
 use gpui_component::IconName;
 use gpui_kit::TestSupportExt;
+use gpui_kit::base::text::{TextView, TextViewState};
 
 mod credential_redaction;
 pub(crate) mod message_content;
@@ -128,9 +129,23 @@ fn bounded_text(text: &str, max_chars: usize) -> String {
     bounded
 }
 
+// Keep the Markdown parser while the row is on screen. set_text appends only
+// the new suffix and replaces the document when a different response arrives.
+fn streaming_markdown(
+    id: &'static str,
+    text: &str,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) -> gpui::Entity<TextViewState> {
+    let state = window.use_keyed_state(id, cx, |_, cx| TextViewState::markdown(text, cx));
+    state.update(cx, |state, cx| state.set_text(text, cx));
+    state
+}
+
 impl TranscriptView {
     fn render_content(
         &self,
+        window: &mut Window,
         cx: &mut Context<Self>,
         weak: &gpui::WeakEntity<Self>,
         rail_gutter: bool,
@@ -182,7 +197,7 @@ impl TranscriptView {
             }
             return self.render_empty_content(cx);
         }
-        self.render_transcript_rows(weak, rail_gutter, cx)
+        self.render_transcript_rows(window, weak, rail_gutter, cx)
     }
 
     fn render_no_run_content(&self, cx: &mut Context<Self>) -> gpui::Div {
@@ -326,14 +341,30 @@ impl TranscriptView {
 
     fn render_transcript_rows(
         &self,
+        window: &mut Window,
         weak: &gpui::WeakEntity<Self>,
         rail_gutter: bool,
-        cx: &gpui::App,
+        cx: &mut gpui::App,
     ) -> gpui::Div {
         let rows = self.rows.clone();
-        let provisional_text = self.provisional_text.clone();
-        let provisional_reasoning = self.provisional_reasoning.clone();
+        let provisional_text = (!self.provisional_text.is_empty()).then(|| {
+            streaming_markdown(
+                "transcript-provisional-markdown",
+                &self.provisional_text,
+                window,
+                cx,
+            )
+        });
+        let has_reasoning = !self.provisional_reasoning.is_empty();
         let live_thinking = self.live_thinking.state(&());
+        let reasoning = (has_reasoning && live_thinking.is_some()).then(|| {
+            streaming_markdown(
+                "transcript-thinking-live-markdown",
+                &self.provisional_reasoning,
+                window,
+                cx,
+            )
+        });
         let activity = self
             .tool_activity
             .as_ref()
@@ -361,7 +392,7 @@ impl TranscriptView {
                     name
                 }
             };
-        if rows.is_empty() && !(provisional_text.is_empty() && provisional_reasoning.is_empty()) {
+        if rows.is_empty() && (provisional_text.is_some() || has_reasoning) {
             return div()
                 .flex_1()
                 .min_h_0()
@@ -372,18 +403,20 @@ impl TranscriptView {
                     chat_column()
                         .flex()
                         .flex_col()
-                        .children((!provisional_reasoning.is_empty()).then(|| {
+                        .children(has_reasoning.then(|| {
                             render_thinking_row(
                                 ThinkingRow::Live,
-                                &provisional_reasoning,
-                                live_thinking,
+                                reasoning.as_ref().map(TextView::new),
+                                live_thinking == Some(true),
                                 weak,
                                 cx,
                             )
                         }))
-                        .children((!provisional_text.is_empty()).then(|| {
-                            render_provisional(&provisional_text, &assistant_name, weak, cx)
-                        }))
+                        .children(
+                            provisional_text
+                                .as_ref()
+                                .map(|text| render_provisional(text, &assistant_name, weak, cx)),
+                        )
                         .when(activity_visible, |column| {
                             column.child(render_inline_activity(activity_description.clone(), cx))
                         }),
@@ -621,18 +654,18 @@ impl TranscriptView {
                                     div()
                                         .w_full()
                                         .child(rendered)
-                                        .when(!provisional_reasoning.is_empty(), |row| {
+                                        .when(has_reasoning, |row| {
                                             row.child(render_thinking_row(
                                                 ThinkingRow::Live,
-                                                &provisional_reasoning,
-                                                live_thinking,
+                                                reasoning.as_ref().map(TextView::new),
+                                                live_thinking == Some(true),
                                                 render_context.weak,
                                                 render_context.cx,
                                             ))
                                         })
-                                        .when(!provisional_text.is_empty(), |row| {
+                                        .when_some(provisional_text.as_ref(), |row, text| {
                                             row.child(render_provisional(
-                                                &provisional_text,
+                                                text,
                                                 &assistant_name,
                                                 render_context.weak,
                                                 render_context.cx,
@@ -797,7 +830,7 @@ impl Render for TranscriptView {
                     .w_full()
                     .flex()
                     .child(
-                        self.render_content(cx, &weak, navigator.is_some())
+                        self.render_content(window, cx, &weak, navigator.is_some())
                             .id("transcript-reading-region")
                             .role(gpui::Role::Group)
                             .aria_label("Transcript")
@@ -900,18 +933,27 @@ fn render_message_row(
         )
     };
     match message.reasoning_summary() {
-        Some(summary) => div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .child(render_thinking_row(
-                ThinkingRow::Saved(key),
-                summary,
-                render_context.expanded_thinking.state(&key),
-                render_context.weak,
-                render_context.cx,
-            ))
-            .child(body),
+        Some(summary) => {
+            let state = render_context.expanded_thinking.state(&key);
+            let which = ThinkingRow::Saved(key);
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .child(render_thinking_row(
+                    which,
+                    state.map(|_| {
+                        TextView::markdown(
+                            format!("{}-markdown", which.id()),
+                            without_control_and_bidi_keeping_lines(summary),
+                        )
+                    }),
+                    state == Some(true),
+                    render_context.weak,
+                    render_context.cx,
+                ))
+                .child(body)
+        }
         None => body,
     }
 }
@@ -1250,7 +1292,7 @@ pub(crate) fn without_control_and_bidi(text: &str) -> String {
 
 /// Like [`without_control_and_bidi`] for multi-line message bodies: line breaks and tabs stay so
 /// Markdown still parses.
-fn without_control_and_bidi_keeping_lines(text: &str) -> String {
+pub(super) fn without_control_and_bidi_keeping_lines(text: &str) -> String {
     sanitized(text, |character| matches!(character, '\n' | '\t'))
 }
 

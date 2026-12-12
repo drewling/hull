@@ -140,11 +140,12 @@ async fn streamed_response_stays_visible_until_durable_completion(
             let next = ProvisionalOutput {
                 sequence: sequence + 1,
                 text: " next response".into(),
-                reasoning: String::new(),
+                reasoning: "check\u{202e} one\nnext".into(),
                 ..queued
             };
             view.apply_provisional_event(target, run, true, Some(attempt), &next, cx);
             assert_eq!(view.provisional_text, "streamed answer next response");
+            assert_eq!(view.provisional_reasoning, "check one\nnext");
             view.recover_after_stream_lag(target, run, cx);
         })
     });

@@ -16,8 +16,8 @@ use std::collections::{HashMap, HashSet};
 /// The first line of a shell command shown in its row; the full script stays in the call.
 const MAX_SHELL_SUMMARY_CHARS: usize = 60;
 
-/// Consecutive tool rounds with no assistant prose between them share one row: the row that
-/// starts the group summarizes it, and the calls show once the group is opened.
+/// Consecutive tool rounds with no assistant prose or Thinking header between them share one row:
+/// the row that starts the group summarizes it, and the calls show once the group is opened.
 #[derive(Default)]
 pub(in crate::transcript) struct ToolGroups {
     /// For each row in a group of two or more calls, the index of the row that starts the group.
@@ -80,7 +80,8 @@ impl ToolGroups {
     }
 }
 
-/// How many calls a row shows and whether it shows anything else; `None` when it shows nothing.
+/// How many calls a row shows and whether it shows anything else (prose or a Thinking header);
+/// `None` when it shows nothing.
 fn row_shape(row: &TranscriptRow, pairs: &TranscriptToolPairs) -> Option<(usize, bool)> {
     let message = transcript_message_for_display(row.message())?;
     let mut calls = 0;
@@ -100,7 +101,8 @@ fn row_shape(row: &TranscriptRow, pairs: &TranscriptToolPairs) -> Option<(usize,
         return transcript_message_without_paired_results(&message, row.run, pairs)
             .map(|_| (0, true));
     }
-    Some((calls, other > 0))
+    // A Thinking header shows above its calls, so it ends the group before it like prose does.
+    Some((calls, other > 0 || message.reasoning_summary().is_some()))
 }
 
 pub(super) fn render_tool_call_row(
@@ -345,7 +347,6 @@ pub(super) fn tool_row_button(
         .w_full()
         .min_w_0()
         .px(px(crate::theme::spacing::MD))
-        .py(px(crate::theme::spacing::XS))
         .child(button)
 }
 

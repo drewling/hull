@@ -526,7 +526,7 @@ fn assistant_text(
 }
 
 pub(super) fn render_provisional(
-    text: &str,
+    text: &gpui::Entity<gpui_kit::base::text::TextViewState>,
     sender: &str,
     weak: &gpui::WeakEntity<TranscriptView>,
     cx: &gpui::App,
@@ -553,10 +553,7 @@ pub(super) fn render_provisional(
                 .child(status),
         )
         .child(div().w_full().child(assistant_text(
-            gpui_kit::base::text::TextView::markdown(
-                "transcript-provisional-markdown",
-                text.to_owned(),
-            ),
+            gpui_kit::base::text::TextView::new(text),
             weak,
             cx,
         )))

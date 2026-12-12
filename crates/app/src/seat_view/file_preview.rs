@@ -22,7 +22,7 @@ use gpui_kit::{
 use crate::runtime_data::RuntimeHostData;
 use crate::transcript::links::CitedLines;
 use resize::FileDivider;
-pub(crate) use resize::{ResizeLeft, ResizeRight, file_divider_bindings, resize_divider};
+pub(crate) use resize::{file_divider_bindings, resize_divider};
 pub(crate) use tree::file_tree_bindings;
 
 mod pdf;
@@ -63,7 +63,7 @@ pub(crate) fn pdf_viewer_bindings() -> [gpui::KeyBinding; 4] {
 pub(super) enum FileContent {
     Browse,
     Loading,
-    Markdown(String),
+    Markdown(gpui::SharedString),
     Source(Entity<EditorState>),
     Image(Arc<Image>),
     Pdf(PdfPages),
@@ -1249,7 +1249,7 @@ fn file_content(
     }
     // The rendered preview has no source lines to cite, so a cited Markdown file opens as source.
     if lines.is_none() && matches!(extension.as_str(), "md" | "markdown" | "mdx") {
-        return FileContent::Markdown(text);
+        return FileContent::Markdown(text.into());
     }
     let language = (text.len() <= crate::components::MAX_CODE_BLOCK_HIGHLIGHT_BYTES)
         .then(|| {

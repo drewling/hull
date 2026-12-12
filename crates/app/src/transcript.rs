@@ -1168,7 +1168,10 @@ impl TranscriptView {
         if previous_attempt != Some(event.attempt) {
             self.provisional_reasoning.clear();
         }
-        self.provisional_reasoning.push_str(&event.reasoning);
+        self.provisional_reasoning
+            .push_str(&presentation::without_control_and_bidi_keeping_lines(
+                &event.reasoning,
+            ));
         if let Some(usage) = event.context_usage {
             self.set_context_usage(usage, cx);
         }
@@ -1249,7 +1252,8 @@ impl TranscriptView {
         self.provisional_sequence = snapshot.sequence;
         self.active_run_waiting = snapshot.text.is_empty();
         self.provisional_text = snapshot.text;
-        self.provisional_reasoning = snapshot.reasoning;
+        self.provisional_reasoning =
+            presentation::without_control_and_bidi_keeping_lines(&snapshot.reasoning);
         self.set_context_usage(snapshot.context_usage.unwrap_or_default(), cx);
         self.remeasure_provisional_row();
         cx.notify();
