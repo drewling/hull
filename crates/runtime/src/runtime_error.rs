@@ -185,6 +185,14 @@ pub enum RuntimeError {
     InvalidRouteSet,
     #[error("provider proposed a tool call during text-only generation")]
     TextOnlyToolCall,
+    #[error("Prompt blocked by configured hook: {0}")]
+    PromptBlocked(String),
+    #[error(
+        "The model finished without an answer, so the work is still open. Try again or choose another model."
+    )]
+    EmptyResponse,
+    #[error("An attached file is missing, changed or unreadable. Attach it again.")]
+    AttachmentUnavailable,
     #[error("tool registration is invalid or duplicated")]
     InvalidToolRegistration,
     #[error("provider usage snapshot is unavailable")]

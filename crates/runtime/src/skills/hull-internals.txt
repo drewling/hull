@@ -4,7 +4,7 @@ Use this when the user asks why Hull behaved a certain way, or before you rely o
 
 ## Messages
 - send_message saves the message, then delivers it in the background. Success means accepted, not read. A seat runs one run at a time: a message to a busy seat waits, in order, and starts its own run when the current one ends. The seat never reads it mid-run, so do other work instead of waiting. The user can take back a message they sent to a busy seat before the seat reads it; agents cannot.
-- Your final answer to a delegated message goes back to its sender automatically. That stops once your run has sent any message itself or asked the user a question: then send the result to the original sender yourself. A message starting "Reply to your message" is such an automatic answer; do not send_message just to acknowledge it, your answer to it is not sent back.
+- Your final answer to a delegated message goes back to its sender automatically. That stops once your run has passed the work on or asked the user a question: then send the result to the original sender yourself, with final true. A message to your sender without final is an update, and your final answer still follows; with final true it is your whole answer and nothing follows. A message starting "Reply to your message" is such an automatic answer; do not send_message just to acknowledge it, your answer to it is not sent back.
 - A saved message the seat has not started on survives a restart and is delivered when Hull reopens.
 
 ## Runs

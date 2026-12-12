@@ -255,6 +255,40 @@ impl Store {
         })
     }
 
+    /// Ends a successful run and, when its source work still awaits completion, completes that
+    /// work with the run's final evidence in the same transaction. Work that is no longer
+    /// pending, owned, unblocked and uncancelled is left as it is.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed store error and changes nothing if the run, owner or evidence is invalid.
+    pub fn finish_run_completing_work(
+        &self,
+        run: RunId,
+        owner: SeatId,
+        task: TaskId,
+        evidence: &[hull_core::ArtifactRef],
+    ) -> Result<(), StoreError> {
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let context = validate_run_terminal_owner(&transaction, run, owner)?;
+            if let Some(project) = context.project()
+                && crate::work_lifecycle::work_needs_completion_in(
+                    &transaction,
+                    project,
+                    task,
+                    owner,
+                )?
+            {
+                crate::work_lifecycle::complete_work_in(&transaction, task, owner, evidence)?;
+            }
+            end_run(&transaction, &context, RunState::Completed, None)?;
+            transaction.commit()?;
+            Ok(())
+        })
+    }
+
     /// Returns the task this run was admitted for, if it has one.
     ///
     /// # Errors

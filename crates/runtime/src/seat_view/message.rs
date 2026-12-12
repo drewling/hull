@@ -35,6 +35,17 @@ impl DeliverSeatMessageInput {
 pub struct QueuedSeatMessageInfo {
     pub run: RunId,
     pub message: Message,
+    /// Typed by the user, so only the user's messages can be taken back; others come from a
+    /// teammate or Hull and carry their sender in the message.
+    pub from_user: bool,
+}
+
+/// A message the user typed, not one a teammate or Hull handed to the seat.
+fn from_user(queued: &crate::QueuedSeatMessage) -> bool {
+    queued
+        .pending_message
+        .as_ref()
+        .is_none_or(|pending| pending.user_message.is_some())
 }
 
 /// Tells a message that never reached its seat's turn that it was withdrawn.
@@ -158,6 +169,8 @@ impl Runtime {
     /// # Errors
     /// Returns an error if cancellation cannot be persisted or queue bookkeeping fails.
     pub async fn cancel_seat_message(&self, run: RunId) -> Result<bool, RuntimeError> {
+        // This also keeps the queue from claiming the message while its durable copy is removed.
+        let _submission = self.inner.seat_submission_gate.lock().await;
         let queued = {
             let active = self
                 .inner
@@ -167,13 +180,20 @@ impl Runtime {
             if active.contains_key(&run) {
                 None
             } else {
-                let Some(queued) = self.remove_queued_seat_message(run)? else {
+                let Some(saved) = self.queued_pending_message_id(run, false)? else {
                     return Ok(false);
                 };
-                Some(queued)
+                Some(saved)
             }
         };
-        if let Some(queued) = queued {
+        if let Some(saved) = queued {
+            if let Some(id) = saved {
+                self.store_call(move |store| store.delete_pending_message(id))
+                    .await?;
+            }
+            let queued = self
+                .remove_queued_seat_message(run, false)?
+                .ok_or(RuntimeError::StoreWorkerFailed)?;
             withdraw(queued);
             return Ok(true);
         }
@@ -205,30 +225,65 @@ impl Runtime {
             .map(|queued| QueuedSeatMessageInfo {
                 run: queued.input.execution.run,
                 message: queued.input.message.clone(),
+                from_user: from_user(queued),
             })
             .collect())
     }
 
     /// Takes back a message the user sent while its seat was busy, before the seat reads it, and
     /// returns it. The seat carries on with its other queued messages in order. Returns None once
-    /// the seat has claimed the message, and never touches a running turn.
+    /// the seat has claimed the message or for a message a teammate sent, and never touches a
+    /// running turn.
     ///
     /// # Errors
-    /// Returns an error if queue bookkeeping fails.
-    pub fn take_back_seat_message(&self, run: RunId) -> Result<Option<Message>, RuntimeError> {
+    /// Returns an error if queue bookkeeping fails or its saved copy cannot be deleted.
+    pub async fn take_back_seat_message(
+        &self,
+        run: RunId,
+    ) -> Result<Option<Message>, RuntimeError> {
         // The queue's lock is also what the seat holds to claim its next message, so exactly one
         // of the two wins.
-        let Some(queued) = self.remove_queued_seat_message(run)? else {
+        let _submission = self.inner.seat_submission_gate.lock().await;
+        let Some(saved) = self.queued_pending_message_id(run, true)? else {
             return Ok(None);
         };
+        if let Some(id) = saved {
+            self.store_call(move |store| store.delete_pending_message(id))
+                .await?;
+        }
+        let queued = self
+            .remove_queued_seat_message(run, true)?
+            .ok_or(RuntimeError::StoreWorkerFailed)?;
         let message = queued.input.message.clone();
         withdraw(queued);
         Ok(Some(message))
     }
 
+    fn queued_pending_message_id(
+        &self,
+        run: RunId,
+        user_only: bool,
+    ) -> Result<Option<Option<hull_core::MessageId>>, RuntimeError> {
+        let queues = self
+            .inner
+            .queued_seat_messages
+            .lock()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+        Ok(queues.values().find_map(|queue| {
+            queue
+                .messages
+                .iter()
+                .find(|message| {
+                    message.input.execution.run == run && (!user_only || from_user(message))
+                })
+                .map(|message| message.pending_message.as_ref().map(|pending| pending.id))
+        }))
+    }
+
     fn remove_queued_seat_message(
         &self,
         run: RunId,
+        user_only: bool,
     ) -> Result<Option<crate::QueuedSeatMessage>, RuntimeError> {
         let mut queues = self
             .inner
@@ -236,10 +291,9 @@ impl Runtime {
             .lock()
             .map_err(|_| RuntimeError::StoreWorkerFailed)?;
         Ok(queues.values_mut().find_map(|queue| {
-            let position = queue
-                .messages
-                .iter()
-                .position(|message| message.input.execution.run == run)?;
+            let position = queue.messages.iter().position(|message| {
+                message.input.execution.run == run && (!user_only || from_user(message))
+            })?;
             queue.messages.remove(position)
         }))
     }
@@ -341,8 +395,14 @@ impl Runtime {
         let _submission = self.inner.seat_submission_gate.lock().await;
         input.execution.max_output_tokens = None;
         let run = input.execution.run;
+        // A message that must wait is saved first, so a crash leaves it for the next launch.
+        let mut pending_message = match pending_message {
+            None if self.seat_is_busy((input.project(), input.seat))? => {
+                Some(self.save_user_message(&input).await?)
+            }
+            saved => saved,
+        };
         let mut input = Some(input);
-        let mut pending_message = pending_message;
         let mut cancellation = cancellation;
         if let Some(queued) = self.queue_seat_message_if_busy(
             &mut input,
@@ -367,6 +427,59 @@ impl Runtime {
             self.start_seat_message_cancellation_watch(run, watch);
         }
         Ok(delivery)
+    }
+
+    fn seat_is_busy(&self, key: crate::SeatKey) -> Result<bool, RuntimeError> {
+        let active = self
+            .inner
+            .active
+            .lock()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+        let queues = self
+            .inner
+            .queued_seat_messages
+            .lock()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+        Ok(queues.contains_key(&key)
+            || active
+                .values()
+                .any(|active| active.project == key.0 && active.owner == key.1))
+    }
+
+    /// Saves the user's message with its files; it is dropped when the seat reads it.
+    async fn save_user_message(
+        &self,
+        input: &DeliverSeatMessageInput,
+    ) -> Result<hull_store::PendingMessage, RuntimeError> {
+        let message = &input.message;
+        let text = message
+            .content()
+            .iter()
+            .filter_map(|block| match block {
+                hull_core::ContentBlock::Text { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        let pending = hull_store::PendingMessage {
+            id: message.id(),
+            seat: input.seat,
+            work: input
+                .execution
+                .work
+                .map(|(scope, task)| (scope.project(), task)),
+            from_seat: input.seat,
+            text,
+            display_text: None,
+            created_at: hull_core::Timestamp::now(),
+            user_message: Some(message.clone()),
+        };
+        let saved = pending.clone();
+        self.store_change(input.project(), None, move |store| {
+            store.insert_pending_message(&saved, None)
+        })
+        .await?;
+        Ok(pending)
     }
 
     fn queue_seat_message_if_busy(
@@ -584,7 +697,11 @@ impl Runtime {
         let execution = input.execution;
         // Project pending deliveries are constructed internally without a caller-supplied route.
         // Their execution placeholder must not become a fallback when a real route shares its name.
-        let route_id = if pending_message.is_some() && execution.work.is_some() {
+        let route_id = if pending_message
+            .as_ref()
+            .is_some_and(|pending| pending.user_message.is_none())
+            && execution.work.is_some()
+        {
             None
         } else {
             Some(execution.route)

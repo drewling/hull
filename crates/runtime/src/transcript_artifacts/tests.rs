@@ -1,9 +1,10 @@
 use super::{image_artifacts, write_artifact};
-use crate::RuntimeError;
+use crate::{Runtime, RuntimeError};
 use hull_core::{
     ArtifactRef, ContentBlock, ContentHash, Message, MessageId, ProjectRelativePath, Role,
     ToolCallId, ToolOutcome, ToolResult,
 };
+use hull_core::{RunId, ToolCall};
 use std::fs;
 
 #[test]
@@ -162,4 +163,58 @@ fn artifact_write_is_idempotent_for_same_bytes_and_rejects_different_bytes() {
 
     assert!(matches!(error, RuntimeError::ArtifactWrite));
     assert_eq!(fs::read(path).unwrap(), b"first");
+}
+
+fn call(name: &str) -> ToolCall {
+    ToolCall::new(ToolCallId::new(), name, serde_json::json!({})).unwrap()
+}
+
+#[test]
+fn unfinished_calls_get_an_unknown_outcome_and_finished_calls_keep_theirs() {
+    let (done, lost) = (call("files.write"), call("files.edit"));
+    let assistant = Message::new(
+        MessageId::new(),
+        Role::Assistant,
+        vec![
+            ContentBlock::ToolCall(done.clone()),
+            ContentBlock::ToolCall(lost.clone()),
+        ],
+    );
+    let confirmed = Message::new(
+        MessageId::new(),
+        Role::Tool,
+        vec![ContentBlock::ToolResult(ToolResult::new(
+            done.id(),
+            ToolOutcome::Success { content: vec![] },
+        ))],
+    );
+    let entries = |messages: Vec<Message>| {
+        let records = messages
+            .into_iter()
+            .zip(0..)
+            .map(|(message, sequence)| hull_store::TranscriptRecord {
+                run: RunId::new(),
+                sequence,
+                message,
+                committed_at: None,
+            })
+            .collect();
+        vec![(None, records)]
+    };
+    let repaired =
+        Runtime::chat_history_messages(entries(vec![assistant.clone(), confirmed.clone()]));
+    assert_eq!(repaired.len(), 3);
+    let ContentBlock::ToolResult(unknown) = &repaired[1].content()[0] else {
+        panic!("unknown outcome must follow the assistant call");
+    };
+    assert_eq!(unknown.call_id(), lost.id());
+    assert!(matches!(
+        unknown.outcome(),
+        ToolOutcome::Error { code, .. } if code == "outcome_unknown"
+    ));
+    assert_eq!(
+        repaired,
+        Runtime::chat_history_messages(entries(vec![assistant.clone(), confirmed.clone(),])),
+        "the same history repairs to the same messages"
+    );
 }

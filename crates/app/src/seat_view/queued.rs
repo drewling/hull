@@ -12,7 +12,7 @@ use crate::runtime_data::{QueuedSeatMessage, StartedRun, TakenBackMessage};
 use crate::theme::{self, ActiveHullTheme as _};
 use crate::toast_stack::ToastWindowExt as _;
 
-use super::{PendingSentDraft, SeatView};
+use super::{PendingSentDraft, SeatView, SeatViewTarget};
 
 /// Waits for the seat to read a message this view sent while it was busy. Runtime owns the queue
 /// itself; this holds only the receipt that starts the run in this view, and the draft to give
@@ -117,6 +117,8 @@ impl SeatView {
                     this.update(cx, |this, cx| {
                         if this.target == target {
                             this.finish_take_back(run, taken_back, window, cx);
+                        } else if let Ok(Some(taken)) = taken_back {
+                            this.restore_to_saved_draft(target, taken, window, cx);
                         }
                     })
                     .ok();
@@ -139,7 +141,7 @@ impl SeatView {
                 self.queued_sends.retain(|queued| queued.pending.run != run);
                 self.pending_sent_drafts
                     .retain(|pending| pending.run != run);
-                self.restore_message(taken.text, taken.attachments, window, cx);
+                self.restore_taken_back(taken, window, cx);
             }
             Ok(None) => self.push_queue_notice(
                 format!("{} already picked this up.", self.seat_name()),
@@ -149,6 +151,62 @@ impl SeatView {
             Err(error) => self.composer_error = Some(error.into()),
         }
         self.refresh_queued_messages(cx);
+    }
+
+    /// Returns a message the user got back to the composer, and names any file that could not come
+    /// back so the user can attach it again.
+    pub(super) fn restore_taken_back(
+        &mut self,
+        taken: TakenBackMessage,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let missing = missing_files_error(&taken.missing_files);
+        self.restore_message(taken.text, taken.attachments, window, cx);
+        if let Some(error) = missing {
+            self.composer_error = Some(error.into());
+        }
+    }
+
+    /// Puts a message the user got back into the saved draft of the chat it came from, ahead of
+    /// what is saved there, when the view moved to another chat while the message was coming back.
+    pub(super) fn restore_to_saved_draft(
+        &mut self,
+        target: SeatViewTarget,
+        taken: TakenBackMessage,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (mut draft, _) =
+            super::load_seat_composer_draft(&self.draft_preferences_path, &self.data, target);
+        self.data.composer_attachments().add(
+            target.project,
+            target.seat,
+            taken.attachments,
+            draft.schedule,
+        );
+        let merged = merged_draft(&draft.text, taken.text);
+        let shifted = merged.len() - draft.text.len();
+        draft.token = draft
+            .token
+            .map(|(start, end)| (start + shifted, end + shifted));
+        draft.text = merged;
+        let saved = crate::voice_preferences::save_seat_composer_draft(
+            &self.draft_preferences_path,
+            self.data.data_dir(),
+            target.project,
+            target.seat,
+            &draft,
+        );
+        let mut notice = "Your message went back to the draft of the chat it came from.".to_owned();
+        if let Err(error) = saved {
+            tracing::warn!(%error, project = ?target.project, seat = %target.seat, "failed to save restored message to its draft");
+            notice = "Your message could not go back to its chat's draft.".to_owned();
+        }
+        if let Some(error) = missing_files_error(&taken.missing_files) {
+            notice = format!("{notice} {error}");
+        }
+        self.push_queue_notice(notice, window, cx);
     }
 
     /// Returns the text and files to the composer: alone when it is empty, otherwise ahead of what
@@ -167,13 +225,7 @@ impl SeatView {
             self.schedule_selected,
         );
         let newer = self.editor.read(cx).value().to_string();
-        let content = if newer.trim().is_empty() {
-            InputContent::new(text)
-        } else if text.trim().is_empty() {
-            InputContent::new(newer)
-        } else {
-            InputContent::new(format!("{text}\n\n{newer}"))
-        };
+        let content = InputContent::new(merged_draft(&newer, text));
         self.editor
             .update(cx, |editor, cx| editor.set_value(content, window, cx));
         self.focus_composer(window, cx);
@@ -196,7 +248,7 @@ impl SeatView {
         window.push_toast(note, cx);
     }
 
-    /// The user's waiting messages, in the order they will be read, under the transcript.
+    /// The messages waiting for the seat, in the order it will read them, under the transcript.
     pub(super) fn render_queued_messages(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.queued_messages.is_empty() {
             return None;
@@ -209,7 +261,7 @@ impl SeatView {
             .map(|(index, queued)| {
                 let run = queued.run;
                 let id = format!("seat-chat.take-back-{index}");
-                let label = |text: &'static str, color| {
+                let label = |text: String, color| {
                     div()
                         .text_size(px(theme::LABEL_SIZE))
                         .line_height(px(theme::LABEL_LINE_HEIGHT))
@@ -235,12 +287,16 @@ impl SeatView {
                                     .items_center()
                                     .gap(px(theme::spacing::XS))
                                     .child(
-                                        label("You", theme.transcript_user)
-                                            .font_weight(gpui::FontWeight::SEMIBOLD),
+                                        label(
+                                            queued.sender.clone().unwrap_or_else(|| "You".into()),
+                                            theme.transcript_user,
+                                        )
+                                        .font_weight(gpui::FontWeight::SEMIBOLD),
                                     )
-                                    .child(label("Queued", theme.text_muted)),
+                                    .child(label("Queued".into(), theme.text_muted)),
                             )
-                            .child(
+                            // Only the user's own message can be taken back.
+                            .children(queued.sender.is_none().then(|| {
                                 action_button(id.clone(), ActionVariant::Quiet, ActionSize::Small)
                                     .debug_selector(move || id.clone())
                                     .label("Take back")
@@ -248,8 +304,8 @@ impl SeatView {
                                     .disabled(self.taking_back.contains(&run))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.take_back_message(run, cx);
-                                    })),
-                            ),
+                                    }))
+                            })),
                     )
                     .child(
                         div()
@@ -274,4 +330,20 @@ impl SeatView {
                 .into_any_element(),
         )
     }
+}
+
+/// What the user typed since goes after the restored message, a blank line apart.
+fn merged_draft(newer: &str, text: String) -> String {
+    if newer.trim().is_empty() {
+        text
+    } else if text.trim().is_empty() {
+        newer.to_owned()
+    } else {
+        format!("{text}\n\n{newer}")
+    }
+}
+
+fn missing_files_error(missing: &[String]) -> Option<String> {
+    (!missing.is_empty())
+        .then(|| format!("Could not restore {}. Attach again.", missing.join(", ")))
 }

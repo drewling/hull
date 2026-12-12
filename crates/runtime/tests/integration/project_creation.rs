@@ -107,7 +107,7 @@ async fn user_confirmed_file_read_resolves_origin_and_reports_real_errors() {
         .await
         .unwrap_err();
     assert!(
-        matches!(no_origin, hull_runtime::RuntimeError::UserFileRead(ref error) if error.kind() == std::io::ErrorKind::InvalidInput)
+        matches!(no_origin, hull_runtime::RuntimeError::UserFileRead(ref error) if error.kind() == std::io::ErrorKind::NotFound)
     );
     let unknown = runtime
         .read_user_confirmed_file(Some(ProjectId::new()), "shared.txt".into())

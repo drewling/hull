@@ -54,117 +54,57 @@ impl Runtime {
             .unwrap_or_else(|| root.join(&path));
         let identity = target.map(|target| target.identity);
         let owner = context.owner;
-        if ["offset", "max_bytes", "version"]
+        let key = (project, owner, context.run, tool_round, path.clone());
+        let paged = ["offset", "max_bytes", "version"]
             .iter()
-            .any(|field| call.arguments().get(field).is_some())
-        {
-            // A continuation replaces the prior receipt with authority for only this page.
-            crate::project_edit::invalidate_read(self, project, context.owner, context.run, &path);
+            .any(|field| call.arguments().get(field).is_some());
+        let result = if paged {
             let request = match paging::Request::parse(call.arguments()) {
                 Ok(request) => request,
                 Err(error) => return Ok(error.outcome()),
             };
             let page_path = resolved_path.clone();
-            let page = tokio::task::spawn_blocking(move || {
-                paging::read(&page_path, &request, &cancellation)
+            tokio::task::spawn_blocking(move || {
+                match paging::read(&page_path, &request, &cancellation) {
+                    Ok(page) => DefaultProjectRead::Page(page),
+                    Err(error) => DefaultProjectRead::Failed(error.outcome()),
+                }
             })
             .await
-            .map_err(RuntimeError::StoreWorkerFailedCause)?;
-            let page = match page {
-                Ok(page) => page,
-                Err(error) => return Ok(error.outcome()),
-            };
-            let page_hash = page.version.clone();
-            if let Some(identity) = identity.as_ref() {
-                crate::project_edit::record_read(
-                    self,
-                    (
-                        project,
-                        context.owner,
-                        context.run,
-                        tool_round,
-                        path.clone(),
-                    ),
-                    crate::project_edit::ReadReceipt {
-                        hash: page.version,
-                        page_range: Some(page.offset..page.end_offset),
-                        identity: identity.clone(),
-                    },
-                );
+            .map_err(RuntimeError::StoreWorkerFailedCause)?
+        } else {
+            let read_path = resolved_path.clone();
+            tokio::task::spawn_blocking(move || {
+                read_project_text_or_first_page(&read_path, &cancellation)
+            })
+            .await
+            .map_err(RuntimeError::StoreWorkerFailedCause)??
+        };
+        let (outcome, hash, page_range) = match result {
+            DefaultProjectRead::Full(text) => {
+                let hash = ContentHash::sha256(text.as_bytes());
+                (crate::tools::tool_success(text), hash, None)
             }
-            return Ok(self
-                .annotate_file_read(
-                    page.outcome,
-                    identity.as_ref(),
-                    owner,
-                    (&page_hash, &resolved_path),
-                )
-                .await);
-        }
-        let read_path = resolved_path.clone();
-        let read_cancellation = cancellation.clone();
-        let result = tokio::task::spawn_blocking(move || {
-            read_project_text_or_first_page(&read_path, &read_cancellation)
-        })
-        .await
-        .map_err(RuntimeError::StoreWorkerFailedCause)??;
-        let text = match result {
-            DefaultProjectRead::Full(text) => text,
             DefaultProjectRead::Page(page) => {
-                let page_hash = page.version.clone();
-                if let Some(identity) = identity.as_ref() {
-                    crate::project_edit::record_read(
-                        self,
-                        (
-                            project,
-                            context.owner,
-                            context.run,
-                            tool_round,
-                            path.clone(),
-                        ),
-                        crate::project_edit::ReadReceipt {
-                            hash: page.version,
-                            page_range: Some(page.offset..page.end_offset),
-                            identity: identity.clone(),
-                        },
-                    );
-                }
-                return Ok(self
-                    .annotate_file_read(
-                        page.outcome,
-                        identity.as_ref(),
-                        owner,
-                        (&page_hash, &resolved_path),
-                    )
-                    .await);
+                // A page that holds the whole file authorizes edits like a whole-file read.
+                let range = (!page.complete).then_some(page.offset..page.end_offset);
+                (page.outcome, page.version, range)
             }
             DefaultProjectRead::Failed(outcome) => return Ok(outcome),
         };
-        let text_hash = ContentHash::sha256(text.as_bytes());
         if let Some(identity) = identity.as_ref() {
             crate::project_edit::record_read(
                 self,
-                (
-                    project,
-                    context.owner,
-                    context.run,
-                    tool_round,
-                    path.clone(),
-                ),
+                key,
                 crate::project_edit::ReadReceipt {
-                    hash: text_hash.clone(),
-                    page_range: None,
+                    hash: hash.clone(),
+                    page_range,
                     identity: identity.clone(),
                 },
             );
         }
         Ok(self
-            .annotate_file_read(
-                crate::tools::tool_success(text),
-                identity.as_ref(),
-                owner,
-                (&text_hash, &resolved_path),
-            )
+            .annotate_file_read(outcome, identity.as_ref(), owner, (&hash, &resolved_path))
             .await)
     }
 }

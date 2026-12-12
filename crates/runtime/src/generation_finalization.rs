@@ -4,13 +4,20 @@ use hull_core::{ArtifactRef, AttemptId, ProjectId, RunContext, RunId, RunState, 
 
 const MAX_ATTEMPT_FAILURE_DETAIL_CHARS: usize = 1_024;
 
-// This persisted text comes from ProviderError::Display, which must stay free of credentials,
-// request or response bodies, and secret-bearing URLs.
-pub(super) fn provider_failure_detail(error: Option<&RuntimeError>) -> Option<String> {
+/// The stored reason a run failed, shown after reopening and relayed to the requester. Messages
+/// are fixed or come from `ProviderError::Display`, which stays free of credentials and bodies;
+/// errors that carry hook output, paths or I/O text are replaced by a fixed sentence.
+pub(super) fn failure_detail(error: Option<&RuntimeError>) -> Option<String> {
     let message = match error? {
         RuntimeError::Provider(error) => error.to_string(),
-        RuntimeError::ProjectRootChanged => RuntimeError::ProjectRootChanged.to_string(),
-        _ => return None,
+        RuntimeError::Store(_) => "Hull couldn't update its saved data. Try again, and restart Hull if it keeps failing.".to_owned(),
+        RuntimeError::PromptBlocked(_) => "A configured hook blocked this prompt, so the model was not called. Change the prompt or the hook, then try again.".to_owned(),
+        RuntimeError::HookFailed(_) => "A configured hook failed, so the run stopped. Fix or disable the hook, then try again.".to_owned(),
+        RuntimeError::ArtifactWrite | RuntimeError::ArtifactWriteCause(_) => "Hull couldn't save the run's output to disk. Check free disk space and the Hull data folder, then try again.".to_owned(),
+        RuntimeError::UserFileRead(_)
+        | RuntimeError::PromptInstructionSourceLimit(_)
+        | RuntimeError::ContextSourceUnavailableCause(_) => "Hull couldn't read a file this run needed. Check that it still exists, then try again.".to_owned(),
+        other => other.to_string(),
     };
     Some(
         message
@@ -25,6 +32,7 @@ pub(super) async fn persist_terminal_state(
     context: &RunContext,
     state: RunState,
     error: Option<String>,
+    completing: Option<(TaskId, ArtifactRef)>,
 ) -> Option<RuntimeError> {
     let run = context.run;
     let owner = context.owner;
@@ -32,7 +40,17 @@ pub(super) async fn persist_terminal_state(
     let changes = runtime.inner.changes.clone();
     runtime
         .store_call(move |store| {
-            store.finish_run(run, state, owner, error.as_deref())?;
+            match &completing {
+                Some((task, evidence)) if state == RunState::Completed => {
+                    store.finish_run_completing_work(
+                        run,
+                        owner,
+                        *task,
+                        std::slice::from_ref(evidence),
+                    )?;
+                }
+                _ => store.finish_run(run, state, owner, error.as_deref())?,
+            }
             drop(changes.send(crate::RuntimeChange::Run(crate::RunChange {
                 project,
                 owner,
@@ -74,22 +92,5 @@ pub(super) async fn source_work_to_complete(
     Ok(source_task.filter(|source_task| *source_task == task))
 }
 
-pub(super) async fn complete_source_work(
-    runtime: &Runtime,
-    project: ProjectId,
-    task: TaskId,
-    owner: SeatId,
-    evidence: ArtifactRef,
-) -> Result<(), RuntimeError> {
-    if !runtime
-        .store_call(move |store| store.work_needs_completion(project, task, owner))
-        .await?
-    {
-        return Ok(());
-    }
-
-    runtime
-        .complete_work_with_evidence_inner(project, task, owner, vec![evidence])
-        .await?;
-    Ok(())
-}
+#[cfg(test)]
+mod tests;

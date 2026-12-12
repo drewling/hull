@@ -17,14 +17,12 @@ pub(super) struct ProviderCallInput<'a> {
     pub(super) effort: Option<ProviderEffort>,
     pub(super) cancellation: &'a CancellationToken,
     pub(super) call_kind: super::turn_loop::CallKind,
-    pub(super) completed_landing: bool,
     pub(super) usage_source: ResponseSource<'a>,
 }
 
 pub(super) struct ProviderCallState<'a> {
     pub(super) final_text: &'a mut String,
     pub(super) final_reasoning: &'a mut String,
-    pub(super) generation_activity_started: &'a mut bool,
     pub(super) context_window_retry_used: &'a mut bool,
     pub(super) context_window_retry_pending: &'a mut bool,
     pub(super) context_window_retry_original: &'a mut Option<RuntimeError>,
@@ -34,7 +32,12 @@ pub(super) struct ProviderCallState<'a> {
 pub(super) enum ProviderCallOutcome {
     Turn(crate::provider_stream::ProviderTurn),
     Retry,
-    Failed(RuntimeError),
+    /// `activity_started` says this request already produced text or tool-call output, so it
+    /// cannot be sent again to another route.
+    Failed {
+        error: RuntimeError,
+        activity_started: bool,
+    },
 }
 
 pub(super) async fn run(
@@ -64,7 +67,6 @@ pub(super) async fn run(
         Ok(turn) => turn,
         Err((error, partial)) => {
             let partial = *partial;
-            *state.generation_activity_started |= partial.activity_started;
             let retryable_context_error = matches!(
                 &error,
                 RuntimeError::Provider(provider_error)
@@ -79,9 +81,8 @@ pub(super) async fn run(
                     .await;
             }
             if retryable_context_error
-                && !input.completed_landing
                 && !*state.context_window_retry_used
-                && !*state.generation_activity_started
+                && !partial.activity_started
             {
                 *state.context_window_retry_used = true;
                 *state.context_window_retry_pending = true;
@@ -89,10 +90,12 @@ pub(super) async fn run(
                 *state.retry_call_kind = Some(input.call_kind);
                 return ProviderCallOutcome::Retry;
             }
-            return ProviderCallOutcome::Failed(error);
+            return ProviderCallOutcome::Failed {
+                error,
+                activity_started: partial.activity_started,
+            };
         }
     };
-    *state.generation_activity_started |= turn.activity_started;
     runtime
         .record_response_usage(input.usage_source, turn.tokens)
         .await;

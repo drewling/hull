@@ -386,7 +386,7 @@ async fn ready_project_question(
     clippy::too_many_lines,
     reason = "The collision setup must commit the away claim and queued input as one reusable acceptance fixture."
 )]
-async fn queue_colliding_user_message(
+async fn send_colliding_user_message(
     runtime: &Runtime,
     project: ProjectId,
     decision: hull_core::DecisionId,
@@ -399,6 +399,7 @@ async fn queue_colliding_user_message(
         text: "triage collision must not replay".into(),
         display_text: None,
         created_at: hull_core::Timestamp::now(),
+        user_message: None,
     };
     let row = pending.clone();
     runtime
@@ -476,9 +477,10 @@ async fn startup_preserves_colliding_triage_and_delivers_unrelated_pending() {
     tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
         .await
         .unwrap();
-    let (pending, collision) = queue_colliding_user_message(&runtime, project, decision).await;
+    // A message that waits is saved under its own ID, so the collision needs an idle seat.
     release.notify_one();
     first.await.unwrap().unwrap();
+    let (pending, collision) = send_colliding_user_message(&runtime, project, decision).await;
     tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
         .await
         .unwrap();
@@ -543,6 +545,7 @@ fn claim_and_consume_triage(
         text: "original triage".into(),
         display_text: None,
         created_at: hull_core::Timestamp::now(),
+        user_message: None,
     };
     store
         .claim_away_triage(hull_store::AwayTriageClaim {

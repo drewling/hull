@@ -363,14 +363,37 @@ struct TranscriptToolPairs {
     paired_results: HashSet<(RunId, ToolCallId)>,
 }
 
-fn transcript_tool_pairs(rows: &[TranscriptRow]) -> TranscriptToolPairs {
+fn give_up(pairs: &mut TranscriptToolPairs, key: (RunId, ToolCallId)) {
+    pairs.results.insert(
+        key,
+        ToolResult::new(key.1, hull_core::ToolOutcome::Cancelled),
+    );
+}
+
+/// Pairs each tool call with its result. A call that has no result and cannot still be running
+/// gets a cancelled one: the saved call list comes before dispatch, so a run cut short leaves
+/// calls that never ran. Dispatch is in order and the next response follows the last result, so a
+/// call is over once its run ended, a later call has a result, or a later response was saved.
+fn transcript_tool_pairs(rows: &[TranscriptRow], ended: &HashSet<RunId>) -> TranscriptToolPairs {
     let mut calls = HashSet::new();
+    let mut waiting: Vec<(RunId, ToolCallId)> = Vec::new();
     let mut pairs = TranscriptToolPairs::default();
     for row in rows {
-        for block in row.message().content() {
+        let message = row.message();
+        if message.role() == Role::Assistant {
+            for key in std::mem::take(&mut waiting) {
+                if key.0 == row.run {
+                    give_up(&mut pairs, key);
+                } else {
+                    waiting.push(key);
+                }
+            }
+        }
+        for block in message.content() {
             match block {
                 ContentBlock::ToolCall(call) => {
                     calls.insert((row.run, call.id()));
+                    waiting.push((row.run, call.id()));
                 }
                 ContentBlock::ToolResult(result)
                     if calls.contains(&(row.run, result.call_id())) =>
@@ -378,6 +401,19 @@ fn transcript_tool_pairs(rows: &[TranscriptRow]) -> TranscriptToolPairs {
                     let key = (row.run, result.call_id());
                     pairs.paired_results.insert(key);
                     pairs.results.insert(key, result.clone());
+                    if let Some(position) = waiting.iter().position(|waiting| *waiting == key) {
+                        // Calls before this one in the batch were passed over.
+                        waiting.remove(position);
+                        let mut index = 0;
+                        waiting.retain(|other| {
+                            index += 1;
+                            let passed = index <= position && other.0 == row.run;
+                            if passed {
+                                give_up(&mut pairs, *other);
+                            }
+                            !passed
+                        });
+                    }
                 }
                 ContentBlock::Text { .. }
                 | ContentBlock::Image { .. }
@@ -385,6 +421,9 @@ fn transcript_tool_pairs(rows: &[TranscriptRow]) -> TranscriptToolPairs {
                 | ContentBlock::ToolResult(_) => {}
             }
         }
+    }
+    for key in waiting.into_iter().filter(|key| ended.contains(&key.0)) {
+        give_up(&mut pairs, key);
     }
     pairs
 }
@@ -1184,7 +1223,19 @@ impl TranscriptView {
     fn edit_rows<R>(&mut self, edit: impl FnOnce(&mut Vec<TranscriptRow>) -> R) -> R {
         let edited = edit(Rc::make_mut(&mut self.rows));
         self.navigation_turns = navigator::turns(&self.rows);
-        self.tool_pairs = Rc::new(transcript_tool_pairs(&self.rows));
+        let ended = self
+            .loaded_runs
+            .iter()
+            .filter(|loaded| {
+                loaded
+                    .metadata
+                    .state
+                    .is_some_and(|state| state != hull_core::RunState::Running)
+                    && loaded.next_page().is_none()
+            })
+            .map(|loaded| loaded.metadata.run)
+            .collect();
+        self.tool_pairs = Rc::new(transcript_tool_pairs(&self.rows, &ended));
         self.tool_groups = Rc::new(presentation::ToolGroups::new(&self.rows, &self.tool_pairs));
         edited
     }

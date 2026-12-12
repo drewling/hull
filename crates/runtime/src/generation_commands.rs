@@ -295,6 +295,18 @@ impl Runtime {
                 Box::pin(runtime.generate_inner(input, &mut notification.change.state, &active))
                     .await;
             runtime.inner.shell_tasks.finish_run(run).await;
+            let stopped = matches!(
+                notification.change.state,
+                Some(hull_core::RunState::Cancelled | hull_core::RunState::Interrupted)
+            );
+            runtime.inner.shell_tasks.run_ended(run, stopped);
+            runtime
+                .announce_shell_completions(
+                    notification.change.project,
+                    notification.change.owner,
+                    Some(run),
+                )
+                .await;
             runtime.release_file_claims(run);
             notification.finalized = true;
             result

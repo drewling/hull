@@ -31,6 +31,8 @@ struct SendMessageArguments {
     project_id: Option<ProjectId>,
     seat_id: Option<SeatId>,
     text: String,
+    #[serde(rename = "final", default)]
+    is_final: bool,
 }
 
 pub(crate) struct SendSeatMessageInput<'a> {
@@ -44,8 +46,18 @@ pub(crate) struct SendSeatMessageInput<'a> {
     /// A task and the seat whose open request it names, so the answer this message brings back
     /// continues that request (see `Runtime::queue_seat_message`).
     pub origin: Option<(TaskId, SeatId)>,
-    /// The request this reply settles. Only one reply may settle a request.
-    pub settles_request: Option<TaskId>,
+    pub settles: Settle,
+}
+
+/// Whether a message answers the request its sender was asked. Only one answer settles a request.
+#[derive(Clone, Copy)]
+pub(crate) enum Settle {
+    /// An update or question: the sender's final answer still goes back automatically.
+    No,
+    /// The sender's own final answer to the request it was asked, which stops the automatic one.
+    Final,
+    /// The automatic answer to this request.
+    Request(TaskId),
 }
 
 pub(crate) fn tool_schema() -> ToolSchema {
@@ -53,12 +65,13 @@ pub(crate) fn tool_schema() -> ToolSchema {
         "send_message",
         serde_json::json!({
             "type": "object",
-            "description": "Send a message to another seat. When you finish a message without sending one, your final answer goes back to its sender automatically, so do not send that reply yourself. If you pass the work on, send the result to the original sender when it comes back. Use to for a teammate or Hull. To contact a project's designated lead, provide project_id alone; it is created if not yet initialized. To contact a specific project seat, add either to (the seat name) or seat_id, but not both. Successful calls create new messages; wait for a reply rather than resending. Do not automatically resend a failed call.",
+            "description": "Send a message to another seat. Your final answer to a message goes back to its sender automatically, so a message you send to that sender is a progress update or a question. If you pass the work on, send the result to the original sender when it comes back, with final true. Use to for a teammate or Hull. To contact a project's designated lead, provide project_id alone; it is created if not yet initialized. To contact a specific project seat, add either to (the seat name) or seat_id, but not both. Successful calls create new messages; wait for a reply rather than resending. Do not automatically resend a failed call.",
             "properties": {
                 "to": {"type": "string", "description": "A teammate, Hull, or `<project name> lead`."},
                 "project_id": {"type": "string", "description": "Target project ID. Alone, addresses its designated lead; optionally add to or seat_id for a specific seat."},
                 "seat_id": {"type": "string", "description": "Target seat ID within project_id."},
-                "text": {"type": "string", "description": "The message."}
+                "text": {"type": "string", "description": "The message."},
+                "final": {"type": "boolean", "description": "True only when this message is your complete final answer to the sender's request, so no automatic answer follows. Leave unset for updates and questions."}
             },
             "required": ["text"],
             "additionalProperties": false
@@ -159,7 +172,11 @@ pub(crate) async fn send_message(
             content: (arguments.text, None),
             run: Some(context.run.run),
             origin: context.run.task().map(|task| (task, context.run.owner)),
-            settles_request: None,
+            settles: if arguments.is_final {
+                Settle::Final
+            } else {
+                Settle::No
+            },
         })
         .await
     {
@@ -211,6 +228,12 @@ pub(crate) async fn send_message(
 /// Starts an automatic reply, whose delivery never sends an automatic reply back.
 const REPLY: &str = "Reply to your message";
 
+/// A message handed to its seat, whose turn may still be waiting behind another.
+pub(crate) struct StartedDelivery {
+    pub handle: crate::RunHandle,
+    answer: Option<FinalAnswer>,
+}
+
 /// A finished run whose final answer goes back to the seat whose message started the work.
 pub(crate) struct FinalAnswer {
     pub run: RunId,
@@ -243,14 +266,17 @@ fn failure_text(error: Option<&str>) -> String {
     )
 }
 
-/// Whether the run delivered a message to `requester`, and whether it passed work to a project
-/// seat, whose answer comes back and continues the request. A message to Hull chat does neither.
+/// Whether the run sent `requester` its final answer itself, and whether it passed work to a
+/// project seat, whose answer comes back and continues the request. An update or question to the
+/// requester, or a message to Hull chat, is neither.
 fn deliveries(records: &[hull_core::TranscriptRecord], requester: SeatId) -> (bool, bool) {
-    let calls: std::collections::HashSet<_> = records
+    let calls: std::collections::HashMap<_, _> = records
         .iter()
         .flat_map(|record| record.message.content())
         .filter_map(|block| match block {
-            ContentBlock::ToolCall(call) if call.name() == "send_message" => Some(call.id()),
+            ContentBlock::ToolCall(call) if call.name() == "send_message" => {
+                Some((call.id(), call))
+            }
             _ => None,
         })
         .collect();
@@ -262,16 +288,16 @@ fn deliveries(records: &[hull_core::TranscriptRecord], requester: SeatId) -> (bo
         let ToolOutcome::Success { content } = result.outcome() else {
             continue;
         };
-        if !calls.contains(&result.call_id()) {
+        let Some(call) = calls.get(&result.call_id()) else {
             continue;
-        }
+        };
         for block in content {
             let ContentBlock::Text { text } = block else {
                 continue;
             };
             let sent: serde_json::Value = serde_json::from_str(text).unwrap_or_default();
             if sent["seat"].as_str() == Some(requester.to_string().as_str()) {
-                replied = true;
+                replied |= call.arguments()["final"].as_bool() == Some(true);
             } else if !sent["task"].is_null() {
                 delegated = true;
             }
@@ -345,7 +371,7 @@ impl Runtime {
             content: (text, display_text),
             run,
             origin,
-            settles_request,
+            settles,
         } = input;
         // People already see the sender's label, so they read the message without its frame.
         let display_text = Some(display_text.unwrap_or_else(|| text.clone()));
@@ -390,7 +416,7 @@ impl Runtime {
                 (text, display_text),
                 sender_run,
                 origin,
-                settles_request,
+                settles,
             )
             .await?;
         Ok(Some((seat, work)))
@@ -410,7 +436,7 @@ impl Runtime {
         (text, display_text): (String, Option<String>),
         sender_run: Option<(RunId, Option<String>)>,
         origin: Option<(TaskId, SeatId)>,
-        settles_request: Option<TaskId>,
+        settles: Settle,
     ) -> Result<Option<(ProjectId, TaskId)>, SendMessageFailure> {
         let text = text + &self.worktree_note(from_seat).await?;
         let message = PendingMessage {
@@ -421,6 +447,7 @@ impl Runtime {
             text,
             display_text,
             created_at: Timestamp::now(),
+            user_message: None,
         };
         let work = if let Some((project, _)) = message.work {
             let (sender, label) = self.sender_label(Some(project), from_seat).await?;
@@ -448,12 +475,14 @@ impl Runtime {
                     None => None,
                 };
                 let origin = request.as_ref().map(|request| request.0);
-                // A seat may question another seat, but a direct reply to Hull settles its work.
-                let settles_request = settles_request.or_else(|| {
-                    request
+                let settles_request = match settles {
+                    Settle::No => None,
+                    Settle::Request(task) => Some(task),
+                    // A seat may question another seat, but a final answer to Hull settles its work.
+                    Settle::Final => request
                         .filter(|(_, requester, _)| seat == hull && *requester == hull)
-                        .map(|(task, _, _)| task)
-                });
+                        .map(|(task, _, _)| task),
+                };
                 let work = work.as_ref().map(|work| (work, origin));
                 if let (Some((run, expected_name)), Some(request)) = (&sender_run, settles_request)
                 {
@@ -487,8 +516,9 @@ impl Runtime {
         Ok(work)
     }
 
-    /// Opens every project with undelivered messages, which delivers them, so a message queued
-    /// before a restart reaches its seat without the user opening the project.
+    /// Opens every project with undelivered messages or an answer owed to a requester, which
+    /// delivers them, so work queued or finished before a restart reaches its seat without the
+    /// user opening the project.
     ///
     /// # Errors
     /// Returns an error if the Store cannot list the projects.
@@ -496,53 +526,92 @@ impl Runtime {
         &self,
         data_dir: &std::path::Path,
     ) -> Result<(), RuntimeError> {
-        let projects = self
-            .store_call(|store| store.projects_with_pending_messages())
+        let (mut projects, owed) = self
+            .store_call(|store| {
+                Ok((
+                    store.projects_with_pending_messages()?,
+                    store.unanswered_requests(REPLY)?,
+                ))
+            })
             .await?;
+        projects.extend(owed.iter().map(|(_, project, _, _)| *project));
+        let projects: std::collections::HashSet<_> = projects.into_iter().collect();
         for project in projects {
             if let Err(error) = self.register_host_project_context(data_dir, project).await {
                 tracing::warn!(%project, %error, "project with pending messages could not be opened");
             }
         }
-        self.deliver_pending_messages(None);
+        let runtime = self.clone();
+        tokio::spawn(async move {
+            runtime.deliver_saved_messages(None).await;
+            // A run that finished before its answer was saved gets the answer it would have had.
+            for (run, project, task, seat) in owed {
+                runtime
+                    .send_final_answer(FinalAnswer {
+                        run,
+                        project,
+                        task,
+                        seat,
+                    })
+                    .await;
+            }
+            crate::ask_user::route_waiting_away_questions(&runtime).await;
+        });
         Ok(())
     }
 
-    /// Delivers every message that was saved but never handed to a seat's turn.
-    pub(crate) fn deliver_pending_messages(&self, project: Option<ProjectId>) {
+    /// Delivers every message of a project, or of Hull chat, that was saved but never handed to a
+    /// seat's turn.
+    pub(crate) fn deliver_pending_messages(&self, project: ProjectId) {
         let runtime = self.clone();
-        tokio::spawn(async move {
-            match runtime
-                .store_call(move |store| store.pending_messages(project))
-                .await
-            {
-                Ok(messages) => {
-                    for message in messages {
-                        runtime.spawn_delivery(message);
-                    }
-                    if project.is_none() {
-                        crate::ask_user::route_waiting_away_questions(&runtime).await;
-                    }
-                }
-                Err(error) => tracing::warn!(%error, "pending messages could not be read"),
+        tokio::spawn(async move { runtime.deliver_saved_messages(Some(project)).await });
+    }
+
+    /// Hands saved messages to their seats oldest first, so a seat reads them in the order they
+    /// were sent.
+    async fn deliver_saved_messages(&self, project: Option<ProjectId>) {
+        let messages = match self
+            .store_call(move |store| store.pending_messages(project))
+            .await
+        {
+            Ok(messages) => messages,
+            Err(error) => {
+                tracing::warn!(%error, "pending messages could not be read");
+                return;
             }
-        });
+        };
+        for message in messages {
+            match self.start_delivery(message).await {
+                Ok(started) => {
+                    let runtime = self.clone();
+                    tokio::spawn(async move { runtime.finish_delivery(started).await });
+                }
+                Err(error) => tracing::warn!(%error, "message delivery did not complete"),
+            }
+        }
     }
 
     pub(crate) fn spawn_delivery(&self, message: PendingMessage) {
         let runtime = self.clone();
         tokio::spawn(async move {
-            match runtime.deliver_pending_message(message).await {
-                Ok(()) => crate::ask_user::route_waiting_away_questions(&runtime).await,
+            match runtime.start_delivery(message).await {
+                Ok(started) => runtime.finish_delivery(started).await,
                 Err(error) => tracing::warn!(%error, "message delivery did not complete"),
             }
         });
     }
 
-    async fn deliver_pending_message(&self, message: PendingMessage) -> Result<(), RuntimeError> {
+    /// Hands a saved message to its seat: its turn starts, or the message waits behind the seat's
+    /// current one.
+    pub(crate) async fn start_delivery(
+        &self,
+        message: PendingMessage,
+    ) -> Result<StartedDelivery, RuntimeError> {
         let (id, seat, work, from_seat) =
             (message.id, message.seat, message.work, message.from_seat);
-        let initial_message = if let Some((project, task)) = work {
+        let initial_message = if let Some(user) = &message.user_message {
+            user.clone()
+        } else if let Some((project, task)) = work {
             // A missing or invalid saved input fails delivery and leaves the saved data intact.
             let input = self.task_input(project, task).await?;
             match input.as_slice() {
@@ -578,22 +647,40 @@ impl Runtime {
             },
             None => self.hull_lead_execution(run)?,
         };
-        let input = DeliverSeatMessageInput {
-            seat,
-            message: initial_message,
-            execution,
-        };
-        let finished = self.wait_for_handoff(input, message).await;
-        if let Some((project, task)) = work {
-            self.send_final_answer(FinalAnswer {
+        // The user's own turn has no requester to answer.
+        let answer = work
+            .filter(|_| message.user_message.is_none())
+            .map(|(project, task)| FinalAnswer {
                 run,
                 project,
                 task,
                 seat,
-            })
-            .await;
+            });
+        let handle = self
+            .send_to_seat(
+                DeliverSeatMessageInput {
+                    seat,
+                    message: initial_message,
+                    execution,
+                },
+                Some(message),
+                None,
+            )
+            .await?;
+        Ok(StartedDelivery { handle, answer })
+    }
+
+    /// Waits for the delivered turn to finish, then answers the requester it served.
+    async fn finish_delivery(&self, started: StartedDelivery) {
+        let StartedDelivery { handle, answer } = started;
+        let finished = handle.wait_for_completion().await;
+        if let Some(answer) = answer {
+            self.send_final_answer(answer).await;
         }
-        finished
+        match finished {
+            Ok(()) => crate::ask_user::route_waiting_away_questions(self).await,
+            Err(error) => tracing::warn!(%error, "message delivery did not complete"),
+        }
     }
 
     /// Sends a finished run's final answer, or the reason it failed, to whoever sent the request
@@ -669,7 +756,7 @@ impl Runtime {
                 content: (reply_text(task, &request, &answer), Some(answer)),
                 run: None,
                 origin: Some((task, to)),
-                settles_request: Some(task),
+                settles: Settle::Request(task),
             })
             .await;
         if !matches!(sent, Ok(Some(_))) {
@@ -711,18 +798,6 @@ impl Runtime {
             "\n\n(Sent from my own Git worktree: working on {branch} in {})",
             worktree.display()
         ))
-    }
-
-    /// Starts the seat's turn and waits until its request completes.
-    async fn wait_for_handoff(
-        &self,
-        input: DeliverSeatMessageInput,
-        pending_message: PendingMessage,
-    ) -> Result<(), RuntimeError> {
-        self.send_to_seat(input, Some(pending_message), None)
-            .await?
-            .wait_for_completion()
-            .await
     }
 }
 

@@ -116,6 +116,8 @@ pub(crate) struct QueuedSeatMessage {
 pub(crate) struct QueuedMessage {
     pub run: RunId,
     pub text: String,
+    /// Who sent it when it is not the user's own message, which only the user's can be taken back.
+    pub sender: Option<String>,
 }
 
 /// A message returned to its sender's composer, with the files it cited.
@@ -123,6 +125,8 @@ pub(crate) struct QueuedMessage {
 pub(crate) struct TakenBackMessage {
     pub text: String,
     pub attachments: Vec<std::sync::Arc<PendingAttachment>>,
+    /// The files that could not be loaded again; the text and the other files still come back.
+    pub missing_files: Vec<String>,
 }
 
 pub(crate) enum SeatMessageResult {

@@ -61,15 +61,18 @@ impl TranscriptView {
             let result = data.rewind_chat(target, message).await;
             // The view or window may already be closed.
             this.update(cx, |this, cx| {
-                if this.target != target {
-                    return;
-                }
                 match result {
+                    // The rewind is done even when the view has moved to another chat, so the
+                    // message goes back to the chat it came from.
+                    Ok(restored) if this.target != target => {
+                        cx.emit(TranscriptEvent::Rewound { target, restored });
+                    }
                     Ok(restored) => {
                         this.rewind = None;
                         this.clear_history(cx);
                         cx.emit(TranscriptEvent::Rewound { target, restored });
                     }
+                    Err(_) if this.target != target => {}
                     Err(error) => {
                         if let Some(pending) = this.rewind.as_mut() {
                             pending.task = None;

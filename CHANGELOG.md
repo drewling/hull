@@ -2,6 +2,31 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-alpha.30 (2026-12-12)
+
+### Improved
+
+- Seats finish more reliably. A reply that runs into the output limit now recovers with the model's full limit, and a later provider failure can fall back or compact and retry after earlier work instead of failing the run.
+- Long chats keep more of what matters: older tool results are summarised from their start and end, and Hull no longer asks the provider to count tokens on every turn.
+- A saved to-do plan is context only, so it no longer pulls a seat back to old work when you change direction.
+- A prompt blocked by a hook or an empty reply no longer marks an assignment complete. The assignment stays open with the reason.
+- Seats ask for your decisions through the Inbox and answer controls instead of listing them as text.
+- Editing files is simpler: a failed patch no longer invalidates the read, and reading a whole small file is enough to edit it.
+- Code mode keeps large output, with a note that the calls already ran, instead of failing after they changed things.
+- Background shell commands report once, with the command each belongs to, when the run that started them ends.
+- After a failed, stopped or interrupted run, your next message sees what that run confirmed and which outcomes are unknown.
+- Failure reasons survive a restart for missing attachments, failed saves and failed hooks, without raw provider text or paths.
+- Queued messages show who sent them. Take back works only on your own, and a file that cannot be restored is named instead of failing the action.
+- The website's demo loop is smoother and sharper, and the README images match it.
+
+### Fixed
+
+- Queued messages and files, and a finished seat's reply, survive a crash and arrive once.
+- A progress update from a seat no longer settles a request before its final answer or failure arrives.
+- Completed runs and the tasks they finish are saved together.
+- Relative file links in Hull chat open the right project's file, and a file that cannot be opened says why.
+- A tool call that can no longer be running no longer shows as Running.
+
 ## v0.1.0-alpha.29 (2026-12-11)
 
 ### New

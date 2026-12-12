@@ -10,10 +10,10 @@
 </p>
 
 <p align="center">
-  <img src="assets/readme/demo.webp" width="100%" alt="Hull on a shop checkout project: read what Builder did, open the briefing of what is waiting, choose an answer to a question and send it.">
+  <img src="assets/readme/demo.webp" width="100%" alt="Hull on a shop checkout project: read what Builder did, open the briefing of what is waiting, choose an answer to a question, send it, then jump anywhere with the palette.">
 </p>
 
-<p align="center"><sub>Frames from the signed macOS app at <a href="https://github.com/drewling/hull/commit/290d480aa"><code>290d480a</code></a> using a sample project.</sub></p>
+<p align="center"><sub>Frames from the signed macOS app at <a href="https://github.com/drewling/hull/commit/ed0c9d7eb"><code>ed0c9d7e</code></a> using a sample project.</sub></p>
 
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
@@ -62,7 +62,7 @@ Turn on Away so Hull can handle ordinary decisions. When you return, a briefing 
 
 Press ⌘K to find seats and app actions. In a project, it also finds prompt commands and skills. Choose an action to run it, or choose a command or skill to start work. See [user guide](https://drewling.github.io/hull/docs/skills-and-commands/) for command and skill locations, hooks, MCP and the CLI.
 
-<img src="assets/readme/palette.webp" width="100%" alt="The command palette over Builder’s conversation, listing the Settings pages for the search “settings”.">
+<img src="assets/readme/palette.webp" width="100%" alt="The command palette over Builder’s conversation, listing the seats and actions that match the search “re”.">
 
 The `hull` CLI shares the app's data. `hull -p` runs one prompt through a CLI seat and saves the run and transcript. See the [CLI guide](https://drewling.github.io/hull/docs/cli/) for setup and commands.
 

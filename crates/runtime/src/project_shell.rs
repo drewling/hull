@@ -77,6 +77,7 @@ impl Runtime {
                     context.owner,
                     (context.run, call.id()),
                     output,
+                    command,
                     wake,
                 ) else {
                     return ToolOutcome::Error {
@@ -242,16 +243,15 @@ impl Runtime {
                         return;
                     };
                     // Stopping the command wakes nobody.
-                    if let Some((status, exit_code)) = ended
+                    if let Some((status, _)) = ended
                         && wake
                         && status != "cancelled"
                     {
                         runtime
-                            .wake_seat_for_shell_task(
-                                &worker_context,
-                                &worker_id,
-                                status,
-                                exit_code,
+                            .announce_shell_completions(
+                                worker_context.project(),
+                                worker_context.owner,
+                                None,
                             )
                             .await;
                     }
@@ -336,27 +336,52 @@ impl Runtime {
         self.inner.shell_tasks.live_output(run, call)
     }
 
-    /// Delivers a finished waking command to the seat that started it: an idle seat starts a
-    /// turn and a busy one receives it next.
-    async fn wake_seat_for_shell_task(
+    /// Tells a seat about its finished waking commands in one message. A seat that is busy
+    /// hears when its run ends, so a burst of exits is one turn, not one per command.
+    pub(super) async fn announce_shell_completions(
         &self,
-        context: &RunContext,
-        id: &str,
-        status: &str,
-        exit_code: Option<i32>,
+        project: Option<hull_core::ProjectId>,
+        owner: hull_core::SeatId,
+        ending_run: Option<hull_core::RunId>,
     ) {
-        let exit = exit_code.map_or_else(|| "none".to_owned(), |code| code.to_string());
-        let text = format!(
-            "Your background shell command {id} finished: status {status}, exit code {exit}. Read its output with the shell action read and task_id {id}. Do not rerun it."
-        );
+        let busy = self.inner.active.lock().is_ok_and(|runs| {
+            runs.iter()
+                .any(|(run, active)| active.owner == owner && Some(*run) != ending_run)
+        });
+        if busy {
+            return;
+        }
+        let completions = self.inner.shell_tasks.take_completions(owner);
+        if completions.is_empty() {
+            return;
+        }
+        let mut text = String::new();
+        for completion in &completions {
+            let exit = completion
+                .exit_code
+                .map_or_else(|| "none".to_owned(), |code| code.to_string());
+            let output = match completion.output_bytes {
+                0 => "no output".to_owned(),
+                bytes => format!("{bytes} bytes of output"),
+            };
+            text.push_str(&format!(
+                "Background shell command {} finished: status {}, exit code {exit}, {output}. Command: {}\n",
+                completion.id, completion.status, completion.command
+            ));
+        }
+        text.push_str("Read output with the shell action read and the task_id. Do not rerun them.");
+        let display = match completions.as_slice() {
+            [one] => format!("Shell command finished ({})", one.status),
+            many => format!("{} shell commands finished", many.len()),
+        };
         if let Err(error) = self
             .queue_seat_message(
-                (context.project(), context.owner),
-                context.owner,
-                (text, Some(format!("Shell command finished ({status})"))),
+                (project, owner),
+                owner,
+                (text, Some(display)),
                 None,
                 None,
-                None,
+                crate::tools::messaging::Settle::No,
             )
             .await
         {
@@ -502,6 +527,8 @@ fn shell_task_outcome(
                     "task_id": view.id,
                     "status": view.status,
                     "exit_code": view.exit_code,
+                    "command": view.command,
+                    "output_bytes": view.output_bytes,
                     "detail": view.detail,
                     "cleanup_complete": view.cleanup_complete,
                     "output": view.output,

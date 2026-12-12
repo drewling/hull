@@ -171,8 +171,7 @@ async fn nudged_plan_finishes_and_cli_transcript_shows_saved_progress() {
                     && blocks.iter().any(|text| {
                         text.contains(&active_item.title)
                             && text.contains(&pending_item.title)
-                            && text.to_ascii_lowercase().contains("continue")
-                            && text.to_ascii_lowercase().contains("blocker")
+                            && text.to_ascii_lowercase().contains("current request")
                     })
             })
             .count()
@@ -185,8 +184,8 @@ async fn nudged_plan_finishes_and_cli_transcript_shows_saved_progress() {
     assert_eq!(nudge_count(&requests[1]), 1, "the open plan gets one nudge");
     assert_eq!(
         nudge_count(&requests[2]),
-        1,
-        "the earlier nudge stays in conversation history but is not added again after completion"
+        0,
+        "a plan finished mid-run no longer reaches the model"
     );
 
     let context = DecisionReadContext::for_local_user(vec![project]).unwrap();

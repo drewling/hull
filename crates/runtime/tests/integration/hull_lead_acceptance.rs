@@ -620,7 +620,7 @@ async fn delegated_lead_question_resumes_after_inbox_answer_and_reports_to_hull(
             tool_turn(
                 "report",
                 "send_message",
-                serde_json::json!({"to":"hull","text":"Tomatoes planted"}),
+                serde_json::json!({"to":"hull","text":"Tomatoes planted","final":true}),
             ),
             tool_turn(
                 "complete",
@@ -1309,6 +1309,15 @@ fn tell(id: &str, to: &str, text: &str) -> hull_runtime::testing::Turn {
     )
 }
 
+/// A message the seat declares its complete answer, which stops the automatic one.
+fn tell_final(id: &str, to: &str, text: &str) -> hull_runtime::testing::Turn {
+    tool_turn(
+        id,
+        "send_message",
+        serde_json::json!({"to": to, "text": text, "final": true}),
+    )
+}
+
 #[tokio::test]
 async fn a_result_the_lead_passed_on_reaches_hull_once() {
     let root = tempfile::tempdir().unwrap();
@@ -1393,6 +1402,86 @@ async fn a_status_message_to_hull_does_not_swallow_the_answer() {
     });
 }
 
+/// Two requests wait on the same seat together. Each gets a progress update and then its own
+/// outcome, one a result and one a failure, and Hull hears every one exactly once.
+#[tokio::test]
+async fn progress_updates_do_not_replace_the_outcome_of_two_requests_to_one_seat() {
+    let root = tempfile::tempdir().unwrap();
+    let hull_provider = Arc::new(ScriptedProvider::new(vec![
+        tell("first", "Garden lead", "Count the beds"),
+        tell("second", "Garden lead", "Pull the weeds"),
+        text_turn("Asked the lead twice"),
+        text_turn("Noted"),
+        text_turn("Noted"),
+        text_turn("Noted"),
+        text_turn("Noted"),
+    ]));
+    let lead_provider = Arc::new(ScriptedProvider::new(vec![
+        tell("update-1", "hull", "Counting started"),
+        text_turn("Beds: 2"),
+        tell("update-2", "hull", "Weeding started"),
+        vec![Err(hull_providers::ProviderError::InvalidRequest)],
+    ]));
+    let garden = garden_with_providers(root.path(), hull_provider.clone(), lead_provider).await;
+    let mut admitted = hull_runtime::testing::run_starts(&garden.runtime);
+    tell_hull(&garden.runtime, "Count the beds and pull the weeds").await;
+    wait_for_runs(&mut admitted, garden.runtime.hull_seat_id(), 5).await;
+    garden.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    hull_provider.requests(|requests| {
+        assert_eq!(requests.len(), 7, "four deliveries reach Hull, no more");
+        let heard = user_texts(&requests[6].messages).join("\n");
+        for once in [
+            "Counting started",
+            "Weeding started",
+            "Beds: 2",
+            "The work failed before it finished",
+        ] {
+            assert_eq!(heard.matches(once).count(), 1, "{once}: {heard}");
+        }
+    });
+}
+
+#[tokio::test]
+async fn a_progress_update_to_the_requesting_seat_does_not_replace_its_result() {
+    let root = tempfile::tempdir().unwrap();
+    let hull_provider = Arc::new(ScriptedProvider::new(vec![
+        tell("delegate", "Garden lead", "Count the beds"),
+        text_turn("Asked the Garden lead"),
+        text_turn("Noted"),
+    ]));
+    let lead_provider = Arc::new(ScriptedProvider::new(vec![
+        tell("delegate", "Counter", "Count the beds"),
+        text_turn("I've asked the Counter"),
+        text_turn("Noted the update"),
+        text_turn("Verified: 2 beds"),
+    ]));
+    let counter_provider = Arc::new(ScriptedProvider::new(vec![
+        tell("status", "Lead", "Counting now"),
+        text_turn("2 beds"),
+        text_turn("Thanks"),
+    ]));
+    let garden = garden_with_counter(
+        root.path(),
+        hull_provider.clone(),
+        lead_provider.clone(),
+        counter_provider,
+    )
+    .await;
+    let mut admitted = hull_runtime::testing::run_starts(&garden.runtime);
+    tell_hull(&garden.runtime, "How many beds?").await;
+    wait_for_runs(&mut admitted, garden.runtime.hull_seat_id(), 2).await;
+    garden.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    lead_provider.requests(|requests| {
+        let heard = user_texts(&requests.last().unwrap().messages).join("\n");
+        assert_eq!(heard.matches("Counting now").count(), 1, "{heard}");
+        assert_eq!(heard.matches("2 beds").count(), 1, "{heard}");
+    });
+    hull_provider.requests(|requests| {
+        let reply = user_texts(std::slice::from_ref(requests[2].messages.last().unwrap()));
+        assert!(reply[0].contains("Verified: 2 beds"), "{reply:?}");
+    });
+}
+
 #[tokio::test]
 async fn an_explicit_reply_settles_work_even_when_the_seat_delegates_too() {
     let root = tempfile::tempdir().unwrap();
@@ -1402,7 +1491,7 @@ async fn an_explicit_reply_settles_work_even_when_the_seat_delegates_too() {
         text_turn("Noted the Garden lead is checking"),
     ]));
     let lead_provider = Arc::new(ScriptedProvider::new(vec![
-        tell("reply", "hull", "I am checking"),
+        tell_final("reply", "hull", "I am checking"),
         tell("delegate", "Counter", "Count the beds"),
         text_turn("I delegated the count"),
         text_turn("The Counter found 2 beds"),
@@ -1445,7 +1534,7 @@ async fn a_run_that_replied_before_failing_sends_no_failure_notice() {
         text_turn("Verified: 2 beds"),
     ]));
     let counter_provider = Arc::new(ScriptedProvider::new(vec![
-        tell("reply", "Lead", "2 beds"),
+        tell_final("reply", "Lead", "2 beds"),
         vec![Err(hull_providers::ProviderError::InvalidRequest)],
         text_turn("Done"),
     ]));

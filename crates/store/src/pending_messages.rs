@@ -41,7 +41,7 @@ pub(crate) fn pending_matches_triage_claim(
 }
 
 /// A message to a seat that has not yet been handed to that seat's turn.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct PendingMessage {
     pub id: MessageId,
     pub seat: SeatId,
@@ -52,6 +52,9 @@ pub struct PendingMessage {
     /// Optional user-facing summary; model-facing text remains unchanged.
     pub display_text: Option<String>,
     pub created_at: Timestamp,
+    /// The user's own message with its files, for one typed while its seat was busy. Other rows
+    /// are framed again from their sender when delivered.
+    pub user_message: Option<Message>,
 }
 
 pub(super) fn insert_pending_in_transaction(
@@ -59,8 +62,8 @@ pub(super) fn insert_pending_in_transaction(
     message: &PendingMessage,
 ) -> Result<(), StoreError> {
     transaction.execute(
-        "INSERT INTO pending_messages(id, seat_id, task_id, from_seat, text, display_text, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        params![message.id.to_string(), message.seat.to_string(), message.work.map(|(_, task)| task.to_string()), message.from_seat.to_string(), message.text, message.display_text, timestamp_text(message.created_at)],
+        "INSERT INTO pending_messages(id, seat_id, task_id, from_seat, text, display_text, created_at, message_json) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![message.id.to_string(), message.seat.to_string(), message.work.map(|(_, task)| task.to_string()), message.from_seat.to_string(), message.text, message.display_text, timestamp_text(message.created_at), message.user_message.as_ref().map(serde_json::to_string).transpose()?],
     )?;
     Ok(())
 }
@@ -98,6 +101,7 @@ pub(super) fn read_hull_pending(
         text,
         display_text,
         created_at: parse_timestamp(&created_at)?,
+        user_message: None,
     }))
 }
 
@@ -466,6 +470,54 @@ impl Store {
         })
     }
 
+    /// Deletes a saved message the user took back before its seat read it.
+    ///
+    /// # Errors
+    /// Returns an error if the write fails.
+    pub fn delete_pending_message(&self, id: MessageId) -> Result<(), StoreError> {
+        self.with_connection(|connection| {
+            connection.execute("DELETE FROM pending_messages WHERE id=?1", [id.to_string()])?;
+            Ok(())
+        })
+    }
+
+    /// The seat's latest finished run on each request nobody has answered yet, as the run, its
+    /// project and task, and the seat that owes the answer. A request whose requester is its own
+    /// seat, or whose text starts with `reply_prefix`, never gets an automatic answer. Finishing
+    /// a run and saving its answer are separate writes, so a restart between them leaves one here.
+    /// Same request rules as [`Store::open_request`].
+    ///
+    /// # Errors
+    /// Returns an error if the read fails or a stored ID is malformed.
+    pub fn unanswered_requests(
+        &self,
+        reply_prefix: &str,
+    ) -> Result<Vec<(RunId, ProjectId, TaskId, SeatId)>, StoreError> {
+        self.with_connection(|connection| {
+            let mut statement = connection.prepare(
+                "SELECT run.id,run.project_id,run.task_id,run.seat_id
+                 FROM runs run JOIN tasks task ON task.id=run.task_id
+                 LEFT JOIN tasks origin ON origin.id=task.origin_task
+                 JOIN tasks request ON request.id=CASE
+                     WHEN origin.owner=run.seat_id THEN origin.id WHEN task.owner=run.seat_id THEN task.id END
+                 WHERE run.state IN ('completed','failed') AND run.rewound=0
+                     AND run.rowid=(SELECT latest.rowid FROM runs latest WHERE latest.task_id=run.task_id
+                         AND latest.seat_id=run.seat_id ORDER BY latest.started_at DESC, latest.rowid DESC LIMIT 1)
+                     AND request.requester_seat IS NOT NULL AND request.requester_seat<>run.seat_id
+                     AND request.reply_message_id IS NULL AND request.outcome IS NOT NULL
+                     AND substr(request.outcome,1,length(?1))<>?1",
+            )?;
+            let rows = statement.query_map([reply_prefix], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, row.get::<_, String>(3)?))
+            })?;
+            rows.map(|row| {
+                let (run, project, task, seat) = row?;
+                Ok((parse_id(&run)?, parse_id(&project)?, parse_id(&task)?, parse_id(&seat)?))
+            })
+            .collect()
+        })
+    }
+
     /// Lists projects that have messages waiting for delivery.
     ///
     /// # Errors
@@ -491,7 +543,7 @@ impl Store {
     ) -> Result<Vec<PendingMessage>, StoreError> {
         self.with_connection(|connection| {
             let mut statement = connection.prepare(
-                "SELECT pending_messages.id, pending_messages.seat_id, pending_messages.task_id, pending_messages.from_seat, pending_messages.text, pending_messages.display_text, pending_messages.created_at
+                "SELECT pending_messages.id, pending_messages.seat_id, pending_messages.task_id, pending_messages.from_seat, pending_messages.text, pending_messages.display_text, pending_messages.created_at, pending_messages.message_json
                  FROM pending_messages JOIN seats ON seats.id = pending_messages.seat_id
                  WHERE seats.project_id IS ?1
                  ORDER BY pending_messages.created_at, pending_messages.id",
@@ -505,11 +557,12 @@ impl Store {
                     row.get::<_, String>(4)?,
                     row.get::<_, Option<String>>(5)?,
                     row.get::<_, String>(6)?,
+                    row.get::<_, Option<String>>(7)?,
                 ))
             })?;
             let mut messages = Vec::new();
             for row in rows {
-                let (id, seat, task, from_seat, text, display_text, created_at) = row?;
+                let (id, seat, task, from_seat, text, display_text, created_at, message) = row?;
                 messages.push(PendingMessage {
                     id: parse_id(&id)?,
                     seat: parse_id(&seat)?,
@@ -519,6 +572,7 @@ impl Store {
                     text,
                     display_text,
                     created_at: parse_timestamp(&created_at)?,
+                    user_message: message.as_deref().map(serde_json::from_str).transpose()?,
                 });
             }
             Ok(messages)

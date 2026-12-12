@@ -105,3 +105,130 @@ async fn a_queued_message_can_be_taken_back_before_the_seat_reads_it(
     drop(data);
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
 }
+
+/// Only the user's own waiting message offers Take back; one a teammate sent shows who sent it.
+#[gpui::test]
+async fn a_teammates_queued_message_names_its_sender_and_cannot_be_taken_back(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let (release, request_seen, server) =
+        crate::runtime_data::test_support::gated_provider(root.path(), 1, Some("wrong database"));
+    let mut host =
+        crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
+    let data = host.data();
+    let target = SeatViewTarget {
+        project: None,
+        seat: data.hull_seat_id(),
+    };
+    let (view, window) = super::add_rooted_seat(test_cx, |window, cx| {
+        SeatView::new(data.clone(), target, None, window, cx).unwrap()
+    });
+    window
+        .condition(&view, |view, _| matches!(view.current_run, Ok(None)))
+        .await;
+    window.update(|window, cx| view.update(cx, |view, cx| view.focus_composer(window, cx)));
+    send_text(window, &view, "first message");
+    window
+        .condition(&view, |view, _| matches!(view.current_run, Ok(Some(_))))
+        .await;
+    request_seen
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .expect("the provider receives the first request");
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.queued_messages = ["Your correction", "Check the logs"]
+                .into_iter()
+                .zip([None, Some("Alpha".to_owned())])
+                .map(|(text, sender)| crate::runtime_data::QueuedMessage {
+                    run: hull_core::RunId::new(),
+                    text: text.into(),
+                    sender,
+                })
+                .collect();
+            cx.notify();
+        });
+    });
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(window.debug_bounds("seat-chat.take-back-0").is_some());
+    assert!(
+        window.debug_bounds("seat-chat.take-back-1").is_none(),
+        "a teammate's message is not the user's to take back"
+    );
+    release.send(()).unwrap();
+    window
+        .condition(&view, |view, _| matches!(view.current_run, Ok(None)))
+        .await;
+    server.join().unwrap();
+    drop(data);
+    crate::runtime_data::test_support::shutdown_test_host(&mut host);
+}
+
+/// A message that comes back after the view moved to another chat belongs to the chat it came
+/// from: it joins that chat's saved draft and never the composer now on screen.
+#[gpui::test]
+async fn a_message_that_comes_back_after_a_chat_switch_joins_its_own_chats_draft(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let mut host =
+        crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
+    let data = host.data();
+    let target = SeatViewTarget {
+        project: None,
+        seat: data.hull_seat_id(),
+    };
+    let (view, window) = super::add_rooted_seat(test_cx, |window, cx| {
+        SeatView::new(data.clone(), target, None, window, cx).unwrap()
+    });
+    let origin = SeatViewTarget {
+        project: Some(hull_core::ProjectId::new()),
+        seat: hull_core::SeatId::new(),
+    };
+    let preferences = crate::voice_preferences::preferences_path(data.data_dir());
+    let saved = |text: &str| crate::voice_preferences::SeatComposerDraft {
+        text: text.to_owned(),
+        schedule: false,
+        token: None,
+    };
+    crate::voice_preferences::save_seat_composer_draft(
+        &preferences,
+        data.data_dir(),
+        origin.project,
+        origin.seat,
+        &saved("typed there since"),
+    )
+    .unwrap();
+    window.update(|window, cx| view.update(cx, |view, cx| view.focus_composer(window, cx)));
+    window.simulate_input("typed here");
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.restore_to_saved_draft(
+                origin,
+                crate::runtime_data::TakenBackMessage {
+                    text: "the message".into(),
+                    attachments: Vec::new(),
+                    missing_files: Vec::new(),
+                },
+                window,
+                cx,
+            );
+        });
+    });
+    window.update(|_, cx| assert_eq!(view.read(cx).editor.read(cx).value(), "typed here"));
+    let draft = crate::voice_preferences::load_seat_composer_draft(
+        &preferences,
+        data.data_dir(),
+        origin.project,
+        origin.seat,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(draft.text, "the message\n\ntyped there since");
+    drop(data);
+    crate::runtime_data::test_support::shutdown_test_host(&mut host);
+}

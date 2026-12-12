@@ -208,6 +208,13 @@ impl super::RuntimeHostData {
             .map(|queued| QueuedMessage {
                 run: queued.run,
                 text: user_text(&queued.message),
+                sender: (!queued.from_user).then(|| {
+                    queued
+                        .message
+                        .sender_label()
+                        .unwrap_or("A teammate")
+                        .to_owned()
+                }),
             })
             .collect())
     }
@@ -221,10 +228,12 @@ impl super::RuntimeHostData {
         let runtime = self.runtime.clone();
         self.executor
             .spawn(async move {
-                match runtime.take_back_seat_message(run)? {
-                    Some(message) => composer_message(&runtime, &message).await.map(Some),
-                    None => Ok(None),
-                }
+                Ok::<_, hull_runtime::RuntimeError>(
+                    match runtime.take_back_seat_message(run).await? {
+                        Some(message) => Some(composer_message(&runtime, &message).await),
+                        None => None,
+                    },
+                )
             })
             .await
             .map_err(|_| "Hull stopped before the message could be taken back.".to_owned())?
@@ -241,13 +250,15 @@ impl super::RuntimeHostData {
         let runtime = self.runtime.clone();
         self.executor
             .spawn(async move {
-                match runtime
-                    .rewind_chat(target.project, target.seat, message)
-                    .await?
-                {
-                    Some(message) => composer_message(&runtime, &message).await.map(Some),
-                    None => Ok(None),
-                }
+                Ok::<_, hull_runtime::RuntimeError>(
+                    match runtime
+                        .rewind_chat(target.project, target.seat, message)
+                        .await?
+                    {
+                        Some(message) => Some(composer_message(&runtime, &message).await),
+                        None => None,
+                    },
+                )
             })
             .await
             .map_err(|_| "Hull stopped before the chat could be rewound.".to_owned())?
@@ -471,46 +482,51 @@ fn user_text(message: &Message) -> String {
         .unwrap_or_default()
 }
 
-/// A user message as the composer takes it back: its text and the files it cited.
-async fn composer_message(
-    runtime: &hull_runtime::Runtime,
-    message: &Message,
-) -> Result<TakenBackMessage, hull_runtime::RuntimeError> {
-    let files = runtime
-        .load_image_attachments(std::slice::from_ref(message), &[])
-        .await?;
-    let attachments = message
-        .content()
-        .iter()
-        .filter_map(|block| {
-            let (artifact, name) = match block {
-                hull_core::ContentBlock::Image { artifact } => (artifact, None),
-                hull_core::ContentBlock::File { artifact, name } => (artifact, Some(name)),
-                _ => return None,
-            };
-            let bytes = files.iter().find(|(file, _)| file == artifact)?.1.to_vec();
-            Some(std::sync::Arc::new(match name {
-                Some(name) => super::PendingAttachment {
-                    display_name: name.clone(),
-                    contents: super::AttachmentContent::File(bytes),
+/// A user message as the composer takes it back: its text and the files it cited. The action that
+/// returned the message is already done, so a file that cannot be loaded is named, not fatal.
+async fn composer_message(runtime: &hull_runtime::Runtime, message: &Message) -> TakenBackMessage {
+    let mut attachments = Vec::new();
+    let mut missing_files = Vec::new();
+    for block in message.content() {
+        let (artifact, name) = match block {
+            hull_core::ContentBlock::Image { artifact } => (artifact, None),
+            hull_core::ContentBlock::File { artifact, name } => (artifact, Some(name)),
+            _ => continue,
+        };
+        let one = Message::new(message.id(), Role::User, vec![block.clone()]);
+        let display_name = name.cloned().unwrap_or_else(|| "image".to_owned());
+        let Some(bytes) = runtime
+            .load_image_attachments(&[one], &[])
+            .await
+            .ok()
+            .and_then(|files| files.into_iter().find(|(file, _)| file == artifact))
+            .map(|(_, bytes)| bytes.to_vec())
+        else {
+            missing_files.push(display_name);
+            continue;
+        };
+        attachments.push(std::sync::Arc::new(match name {
+            Some(_) => super::PendingAttachment {
+                display_name,
+                contents: super::AttachmentContent::File(bytes),
+            },
+            None => super::PendingAttachment {
+                display_name,
+                contents: super::AttachmentContent::Image {
+                    media_type: artifact
+                        .media_type
+                        .clone()
+                        .unwrap_or_else(|| "image/png".to_owned()),
+                    bytes,
                 },
-                None => super::PendingAttachment {
-                    display_name: "image".to_owned(),
-                    contents: super::AttachmentContent::Image {
-                        media_type: artifact
-                            .media_type
-                            .clone()
-                            .unwrap_or_else(|| "image/png".to_owned()),
-                        bytes,
-                    },
-                },
-            }))
-        })
-        .collect();
-    Ok(TakenBackMessage {
+            },
+        }));
+    }
+    TakenBackMessage {
         text: user_text(message),
         attachments,
-    })
+        missing_files,
+    }
 }
 
 #[cfg(test)]
@@ -538,5 +554,54 @@ mod tests {
             result.err().as_deref(),
             Some("Stopped before this message was sent. Send it again when you're ready.")
         );
+    }
+
+    // Take back and Rewind have already changed the conversation when the files load. One that
+    // cannot load must not cost the text or the other files.
+    #[test]
+    fn a_file_that_cannot_be_loaded_is_named_and_the_rest_comes_back() {
+        let root = tempfile::tempdir().unwrap();
+        let mut host = super::super::test_support::start_test_host(root.path().to_owned()).unwrap();
+        let data = host.data();
+        let runtime = data.runtime.clone();
+        let taken = data.executor.block_on(async {
+            let kept = runtime
+                .write_file_attachment(b"kept".to_vec())
+                .await
+                .unwrap();
+            let lost = hull_core::ArtifactRef {
+                path: hull_core::ProjectRelativePath::new("attachments/gone").unwrap(),
+                content_hash: hull_core::ContentHash::sha256(b"gone"),
+                media_type: Some("application/octet-stream".into()),
+            };
+            let file = |artifact, name: &str| hull_core::ContentBlock::File {
+                artifact,
+                name: name.into(),
+            };
+            let message = Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![
+                    hull_core::ContentBlock::Text {
+                        text: "use these".into(),
+                    },
+                    file(lost, "gone.txt"),
+                    file(kept, "kept.txt"),
+                ],
+            );
+            composer_message(&runtime, &message).await
+        });
+        assert_eq!(taken.text, "use these");
+        assert_eq!(taken.missing_files, ["gone.txt"]);
+        assert_eq!(
+            taken
+                .attachments
+                .iter()
+                .map(|attachment| attachment.display_name.as_str())
+                .collect::<Vec<_>>(),
+            ["kept.txt"]
+        );
+        drop(data);
+        super::super::test_support::shutdown_test_host(&mut host);
     }
 }

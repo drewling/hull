@@ -1,5 +1,3 @@
-pub(super) const LANDING_OUTPUT_TOKEN_LIMIT: u32 = 1_024;
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum CallKind {
     ToolEnabled,

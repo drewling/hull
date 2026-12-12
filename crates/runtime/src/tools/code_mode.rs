@@ -453,6 +453,22 @@ async fn invoke(
         .map_err(|error| error.to_string())
 }
 
+/// Calls have already run by now, so oversized output is cut, never rejected.
+fn truncate_output(mut output: String) -> String {
+    if output.len() > MAX_OUTPUT_BYTES {
+        let total = output.len();
+        let mut end = MAX_OUTPUT_BYTES;
+        while !output.is_char_boundary(end) {
+            end -= 1;
+        }
+        output.truncate(end);
+        output.push_str(&format!(
+            "\n[Output truncated to the first {MAX_OUTPUT_BYTES} of {total} bytes. The tool calls below already ran; do not rerun them. Return less, or only the part you need, from a new script that does not repeat them.]"
+        ));
+    }
+    output
+}
+
 fn run(
     code: &str,
     tools: &[String],
@@ -509,10 +525,7 @@ globalThis.tools = new Proxy(Object.create(null), {{
         let output = ctx
             .eval::<String, _>("output.join('\\n')")
             .map_err(|error| error.to_string())?;
-        if output.len() > MAX_OUTPUT_BYTES {
-            return Err("Code output exceeded 64 KiB.".into());
-        }
-        Ok(output)
+        Ok(truncate_output(output))
     })
 }
 

@@ -362,7 +362,7 @@ pub(crate) fn project_file_read_schema() -> hull_core::ToolSchema {
         "project.read_file",
         serde_json::json!({
             "type": "object",
-            "description": "Read UTF-8 project text. Path-only returns the full read for small files and the first bounded page for oversized files. Continue a page by passing its next_offset and version, with max_bytes<=65536. Offsets are bytes at UTF-8 boundaries; page ends round down to a boundary. Paged responses include exact coverage and a full observed-content hash, not an atomic snapshot. A page may authorize one exact edit wholly inside that page in a later tool round of the same run by passing its version and byte offset to project.edit; replace_all is not supported for page-based edits.",
+            "description": "Read UTF-8 project text. Path-only returns the full read for small files and the first bounded page for oversized files. Continue a page by passing its next_offset (max_bytes is optional, up to 65536). Offsets are bytes at UTF-8 boundaries; page ends round down to a boundary. Paged responses include exact coverage and a full observed-content hash, not an atomic snapshot. A page may authorize one exact edit wholly inside that page in a later tool round of the same run by passing its byte offset to project.edit; replace_all is not supported for page-based edits.",
             "properties": {
                 "path": {"type": "string", "description": "Path relative to your working folder unless absolute. Parent components and symlinks are followed."},
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
@@ -399,7 +399,7 @@ pub(crate) fn project_edit_schema() -> hull_core::ToolSchema {
         "project.edit",
         serde_json::json!({
             "type": "object",
-            "description": "Edit a file read earlier in the same run. Paths are relative to your working folder unless absolute; parent components and symlinks are followed. For a paged read, also pass that page's version and the absolute byte offset of old_string; the match must fit wholly within the page and replace_all must be false. Without offset and version, the read must be a complete file read.",
+            "description": "Edit a file read earlier in the same run. Paths are relative to your working folder unless absolute; parent components and symlinks are followed. A file read whole (including a page that covers the whole file) needs no offset. For a partial page, also pass the absolute byte offset of old_string; the match must fit wholly within the page and replace_all must be false. A failed edit or patch keeps the read valid.",
             "properties": {
                 "path": {"type": "string", "description": "File path relative to your working folder unless absolute."},
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
@@ -407,7 +407,7 @@ pub(crate) fn project_edit_schema() -> hull_core::ToolSchema {
                 "new_string": {"type": "string"},
                 "replace_all": {"type": "boolean"},
                 "offset": {"type": "integer", "description": "Absolute byte offset of old_string from the immediately preceding page read."},
-                "version": {"type": "string", "minLength": 64, "maxLength": 64, "description": "Full content version from the immediately preceding page read."}
+                "version": {"type": "string", "minLength": 64, "maxLength": 64, "description": "Optional: the page version, checked against the read."}
             },
             "required": ["path", "old_string", "new_string"],
             "additionalProperties": false

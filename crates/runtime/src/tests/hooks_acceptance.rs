@@ -304,7 +304,7 @@ async fn prompt_veto_hides_multiline_credentials_but_keeps_safe_reasons() {
         let (project, seat, task, run) =
             (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
         create_project_and_task(&runtime, project, seat, task).await;
-        generate_command(
+        let result = generate_command(
             &runtime,
             CommandId::new(),
             run,
@@ -315,12 +315,23 @@ async fn prompt_veto_hides_multiline_credentials_but_keeps_safe_reasons() {
             "submit prompt",
             Some(64),
         )
-        .await
-        .unwrap();
+        .await;
+        assert!(matches!(result, Err(RuntimeError::PromptBlocked(_))));
+
         let transcript = runtime.load_transcript_history(run).await.unwrap();
         let text = hook_transcript_text(&transcript);
         assert!(text.contains(expected));
         assert!(!text.contains("fixture-veto-value"));
+        let record = runtime
+            .run_record(Some(project), run)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(record.state, RunState::Failed);
+        let stored = record.error.unwrap();
+        assert!(stored.contains("hook blocked this prompt") && !stored.contains(expected));
+        let snapshot = runtime.work_snapshot(project, task, 16).await.unwrap();
+        assert_eq!(snapshot.state, hull_core::TaskState::Pending);
         assert_eq!(provider.request_count(), 0);
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     }
