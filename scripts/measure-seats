@@ -132,7 +132,7 @@ def launch_app(app, scratch):
     time.sleep(1)
     pids = subprocess.run(["pgrep", "-f", private], capture_output=True, text=True).stdout.split()
     if len(pids) != 1:
-        sys.exit(f"could not find the launched hull-app for {seats} seats")
+        sys.exit("could not find the launched hull-app")
     return int(pids[0])
 
 
@@ -180,7 +180,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except OSError:
             pass
     def log_message(self, *args): pass
-http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), Handler).serve_forever()
+server = http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), Handler)
+print(server.server_port, flush=True)
+server.serve_forever()
 """
 
 
@@ -189,12 +191,20 @@ def measure_app_stream(app, cli, chunks, scratch):
 
     The message goes in through the `hull` CLI, which the running app serves on hull.sock, so no UI
     input is needed. Returns idle, peak-while-streaming and settled app RSS in MB."""
-    server = subprocess.Popen([sys.executable, "-c", SSE_SERVER, "18765", str(chunks)])
+    server = subprocess.Popen(
+        [sys.executable, "-c", SSE_SERVER, "0", str(chunks)],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    port = server.stdout.readline().strip()
+    if not port:
+        server.wait()
+        sys.exit("could not start the loopback streaming server")
     data = Path(scratch) / "data"
     data.mkdir()
     (data / "provider-routes.json").write_text(json.dumps({"default_route": "local", "routes": [{
         "id": "local", "provider_id": "local", "provider": "chat_completions",
-        "endpoint": "http://127.0.0.1:18765/v1", "model": "test"}]}))
+        "endpoint": f"http://127.0.0.1:{port}/v1", "model": "test"}]}))
     pid = launch_app(app, scratch)
     env = {**os.environ, "HULL_DATA_DIR": str(data)}
     try:
@@ -212,6 +222,7 @@ def measure_app_stream(app, cli, chunks, scratch):
     finally:
         os.kill(pid, signal.SIGTERM)
         server.terminate()
+        server.wait()
 
 
 def main():

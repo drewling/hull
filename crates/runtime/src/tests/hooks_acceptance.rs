@@ -987,6 +987,14 @@ async fn stop_continuation_request_carries_the_rejected_draft_before_the_feedbac
     let feedback = sent.find("Correct the second paragraph.").unwrap();
     assert!(draft < feedback, "the draft precedes the feedback");
     let transcript = runtime.load_transcript_history(run).await.unwrap();
+    assert_eq!(
+        transcript
+            .iter()
+            .filter(|message| message.role() == Role::Assistant)
+            .count(),
+        1,
+        "only the accepted response is persisted"
+    );
     let last_assistant = transcript
         .iter()
         .rev()

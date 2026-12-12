@@ -217,27 +217,20 @@ pub(super) async fn run(
             *final_landing = true;
         }
         // Hooks borrow the outcome from the shared message instead of copying a large result.
-        let outcome = result_message
-            .content()
-            .iter()
-            .find_map(|block| match block {
-                ContentBlock::ToolResult(result) => Some(result.outcome()),
-                _ => None,
-            });
-        let (feedback, post_hooks_succeeded) = match outcome {
-            Some(outcome) => {
-                runtime
-                    .run_post_tool_use_hooks(
-                        context,
-                        attempt,
-                        &effective_call,
-                        outcome,
-                        cancellation.clone(),
-                    )
-                    .await?
-            }
-            None => (Vec::new(), true),
+        let [ContentBlock::ToolResult(result)] = result_message.content() else {
+            return Err(RuntimeError::HookFailed(
+                "tool result message invariant violated".into(),
+            ));
         };
+        let (feedback, post_hooks_succeeded) = runtime
+            .run_post_tool_use_hooks(
+                context,
+                attempt,
+                &effective_call,
+                result.outcome(),
+                cancellation.clone(),
+            )
+            .await?;
         protected_context.extend(feedback.iter().cloned());
         conversation.extend(feedback);
         if cancellation.is_cancelled() {

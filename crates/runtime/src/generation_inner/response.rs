@@ -119,7 +119,7 @@ pub(super) async fn run(
                     MessageId::new(),
                     Role::Assistant,
                     vec![ContentBlock::Text {
-                        text: final_text.clone(),
+                        text: std::mem::take(final_text),
                     }],
                 )
             });
@@ -133,15 +133,14 @@ pub(super) async fn run(
                     ),
                 }],
             );
-            let added = draft.into_iter().chain([continuation]).collect::<Vec<_>>();
-            for message in &added {
-                *transcript_sequence = transcript_sequence.saturating_add(1);
-                runtime
-                    .persist_transcript(run, attempt, message.clone())
-                    .await?;
+            *transcript_sequence = transcript_sequence.saturating_add(1);
+            runtime
+                .persist_transcript(run, attempt, continuation.clone())
+                .await?;
+            for message in draft.into_iter().chain([continuation]) {
+                conversation.push(message.clone());
+                protected_context.push(message);
             }
-            conversation.extend(added.iter().cloned());
-            protected_context.extend(added);
             turn_loop.record_tool_round();
             *stop_continuation_used = true;
             return Ok(ProviderResponseAction::Continue);
