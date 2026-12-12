@@ -34,6 +34,7 @@ const GRIP_LENGTH: f32 = 28.0;
 const GRIP_THICKNESS: f32 = 3.0;
 /// Scroll distance that moves the shared column width by one column.
 const WHEEL_STEP: f32 = 48.0;
+const WIDTH_EPSILON: f32 = 0.01;
 
 gpui::actions!(
     team_tiles,
@@ -555,21 +556,10 @@ impl TeamTiles {
         self.reveal(seat);
     }
 
-    /// Sets every column's width, snapped to a whole number of columns across the grid so no tile
-    /// is cut off by the window's edge at rest. The grid point under `anchor` (an x inside the
-    /// viewport) stays put.
+    /// Sets every column's width within the shared chat-width limits. The grid point under
+    /// `anchor` (an x inside the viewport) stays put.
     fn resize(&mut self, width: f32, anchor: f32, cx: &mut Context<Self>) {
-        let view = f32::from(self.scroll.bounds().size.width);
-        let width = if view > 0. {
-            let most = (view / MIN_TILE_WIDTH).floor().max(1.);
-            let fewest = (view / crate::components::CHAT_COLUMN_MAX_WIDTH)
-                .ceil()
-                .clamp(1., most);
-            (view / (view / width).round().clamp(fewest, most))
-                .clamp(MIN_TILE_WIDTH, crate::components::CHAT_COLUMN_MAX_WIDTH)
-        } else {
-            width.clamp(MIN_TILE_WIDTH, crate::components::CHAT_COLUMN_MAX_WIDTH)
-        };
+        let width = width.clamp(MIN_TILE_WIDTH, crate::components::CHAT_COLUMN_MAX_WIDTH);
         let old = self.tile_width();
         let anchored = (anchor - f32::from(self.scroll.offset().x)) / old;
         self.manual_width = Some(width);
@@ -584,13 +574,25 @@ impl TeamTiles {
         if view <= 0. {
             return;
         }
-        let shown = (view / self.tile_width()).round().max(1.);
-        let shown = if more {
-            shown + 1.
+        let current = self.tile_width();
+        let shown = view / current;
+        let nearest = shown.round();
+        let shown = if (shown - nearest).abs() < WIDTH_EPSILON {
+            nearest
         } else {
-            (shown - 1.).max(1.)
+            shown
         };
-        self.resize(view / shown, anchor, cx);
+        let target = if more {
+            shown.floor() + 1.
+        } else {
+            (shown.ceil() - 1.).max(1.)
+        };
+        let width = (view / target).clamp(MIN_TILE_WIDTH, crate::components::CHAT_COLUMN_MAX_WIDTH);
+        if (more && width >= current - WIDTH_EPSILON) || (!more && width <= current + WIDTH_EPSILON)
+        {
+            return;
+        }
+        self.resize(width, anchor, cx);
     }
 
     /// ⌘-scroll over the grid widens (scrolling up) or narrows all columns together; true when
