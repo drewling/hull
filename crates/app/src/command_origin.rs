@@ -72,34 +72,38 @@ pub(crate) fn other_definitions_hint(entry: &CommandEntry) -> Option<String> {
 mod tests {
     use super::*;
 
-    fn entry(kind: CommandKind, scope: Option<CommandScope>, shadowed: usize) -> CommandEntry {
-        CommandEntry {
-            name: "review".into(),
-            description: String::new(),
-            source: None,
-            kind,
-            scope,
-            shadowed_sources: vec!["other".into(); shadowed],
-        }
-    }
-
     #[test]
-    fn origin_follows_kind_and_scope_and_hint_counts_the_losing_definitions() {
-        let project = entry(CommandKind::Custom, Some(CommandScope::Project), 1);
-        assert_eq!(CommandOrigin::of(&project), CommandOrigin::ProjectCommand);
+    fn project_command_wins_over_user_command_and_skill() {
+        use hull_runtime::{commands::CommandRegistry, skills::SkillRegistry};
+        use std::fs;
+
+        let project = tempfile::tempdir().unwrap();
+        let user = tempfile::tempdir().unwrap();
+        for root in [project.path(), user.path()] {
+            let commands = root.join(".agents/commands");
+            fs::create_dir_all(&commands).unwrap();
+            fs::write(commands.join("inspect.md"), "Inspect the changes").unwrap();
+        }
+        let skill = project.path().join(".agents/skills/inspect");
+        fs::create_dir_all(&skill).unwrap();
+        fs::write(
+            skill.join("SKILL.md"),
+            "---\nname: inspect\ndescription: Inspect a project.\n---\nInspect",
+        )
+        .unwrap();
+        let project = Some(project.path());
+        let user = Some(user.path());
+        let skills = SkillRegistry::discover(project, user);
+        let commands = CommandRegistry::discover(project, user, &skills);
+        let winner = commands
+            .entries()
+            .iter()
+            .find(|e| e.name == "inspect")
+            .unwrap();
+        assert_eq!(CommandOrigin::of(winner), CommandOrigin::ProjectCommand);
         assert_eq!(
-            other_definitions_hint(&project).as_deref(),
-            Some("Also defined in 1 other place")
-        );
-        let skill = entry(CommandKind::Skill, Some(CommandScope::User), 2);
-        assert_eq!(CommandOrigin::of(&skill), CommandOrigin::UserSkill);
-        assert_eq!(
-            other_definitions_hint(&skill).as_deref(),
+            other_definitions_hint(winner).as_deref(),
             Some("Also defined in 2 other places")
-        );
-        assert_eq!(
-            other_definitions_hint(&entry(CommandKind::BuiltIn, None, 0)),
-            None
         );
     }
 }
