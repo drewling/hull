@@ -3,10 +3,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 rev=${1:-HEAD}
+repo=$PWD
 fc=/Applications/FigCraft.app/Contents/MacOS/figcraft-cli
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
-git archive "$rev" -- 'docs/design/*.figcraft' docs/design/previews | tar -x -C "$scratch"
+git archive "$rev" -- 'docs/design/*.figcraft' docs/design/previews docs/design/layout-baseline.tsv | tar -x -C "$scratch"
 cd "$scratch/docs/design"
 
 # A missing or duplicate registration must not silently remove a preview from the check.
@@ -19,3 +20,6 @@ while IFS=$'\t' read -r file id preview; do
     "$fc" export "$file" --node "$id" --out "$scratch/$preview"
     cmp "$scratch/$preview" "previews/$preview"
 done < previews/frames.tsv
+
+# Exports ignore where a section sits, so a section moved over another leaves every PNG identical.
+python3 "$repo/scripts/check_design_layout.py" product.figcraft layout-baseline.tsv
