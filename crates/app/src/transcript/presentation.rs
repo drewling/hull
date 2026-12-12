@@ -129,7 +129,12 @@ fn bounded_text(text: &str, max_chars: usize) -> String {
 }
 
 impl TranscriptView {
-    fn render_content(&self, cx: &mut Context<Self>, weak: &gpui::WeakEntity<Self>) -> gpui::Div {
+    fn render_content(
+        &self,
+        cx: &mut Context<Self>,
+        weak: &gpui::WeakEntity<Self>,
+        rail_gutter: bool,
+    ) -> gpui::Div {
         if self.run.is_none() && self.rows.is_empty() {
             return self.render_no_run_content(cx);
         }
@@ -177,7 +182,7 @@ impl TranscriptView {
             }
             return self.render_empty_content(cx);
         }
-        self.render_transcript_rows(weak, cx)
+        self.render_transcript_rows(weak, rail_gutter, cx)
     }
 
     fn render_no_run_content(&self, cx: &mut Context<Self>) -> gpui::Div {
@@ -319,7 +324,12 @@ impl TranscriptView {
             )
     }
 
-    fn render_transcript_rows(&self, weak: &gpui::WeakEntity<Self>, cx: &gpui::App) -> gpui::Div {
+    fn render_transcript_rows(
+        &self,
+        weak: &gpui::WeakEntity<Self>,
+        rail_gutter: bool,
+        cx: &gpui::App,
+    ) -> gpui::Div {
         let rows = self.rows.clone();
         let provisional_text = self.provisional_text.clone();
         let provisional_reasoning = self.provisional_reasoning.clone();
@@ -427,7 +437,6 @@ impl TranscriptView {
                 .flex_1()
                 .min_h_0()
                 .flex()
-                .justify_center()
                 .on_children_prepainted(move |_, _, cx| {
                     // The transcript may close before prepaint.
                     visibility_owner
@@ -435,7 +444,7 @@ impl TranscriptView {
                         .ok();
                 })
                 .child(
-                    chat_column().h_full().child(
+                    div().w_full().h_full().child(
                         list(self.list.clone(), move |index, window, cx| {
                             let focus_key = rows
                                 .get(index)
@@ -591,36 +600,53 @@ impl TranscriptView {
                                         .into_any()
                                 },
                             );
-                            if index.checked_add(1) == Some(rows.len()) {
+                            let last = index.checked_add(1) == Some(rows.len());
+                            // The list spans the pane so every margin scrolls it; each row keeps the
+                            // centred column. The last row rests a fade's height above the viewport edge.
+                            let column = |row: gpui::AnyElement| {
                                 div()
                                     .w_full()
-                                    .child(rendered)
-                                    .when(!provisional_reasoning.is_empty(), |row| {
-                                        row.child(render_thinking_row(
-                                            ThinkingRow::Live,
-                                            &provisional_reasoning,
-                                            live_thinking_open,
-                                            render_context.weak,
-                                            render_context.cx,
-                                        ))
+                                    .flex()
+                                    .justify_center()
+                                    .when(rail_gutter, |row| {
+                                        row.px(px(super::navigator::RAIL_GUTTER))
                                     })
-                                    .when(!provisional_text.is_empty(), |row| {
-                                        row.child(render_provisional(
-                                            &provisional_text,
-                                            &assistant_name,
-                                            render_context.weak,
-                                            render_context.cx,
-                                        ))
-                                    })
-                                    .when(activity_visible, |row| {
-                                        row.child(render_inline_activity(
-                                            activity_description.clone(),
-                                            render_context.cx,
-                                        ))
-                                    })
+                                    .when(last, |row| row.pb(px(BOTTOM_FADE_HEIGHT)))
+                                    .child(chat_column().child(row))
                                     .into_any()
+                            };
+                            if last {
+                                column(
+                                    div()
+                                        .w_full()
+                                        .child(rendered)
+                                        .when(!provisional_reasoning.is_empty(), |row| {
+                                            row.child(render_thinking_row(
+                                                ThinkingRow::Live,
+                                                &provisional_reasoning,
+                                                live_thinking_open,
+                                                render_context.weak,
+                                                render_context.cx,
+                                            ))
+                                        })
+                                        .when(!provisional_text.is_empty(), |row| {
+                                            row.child(render_provisional(
+                                                &provisional_text,
+                                                &assistant_name,
+                                                render_context.weak,
+                                                render_context.cx,
+                                            ))
+                                        })
+                                        .when(activity_visible, |row| {
+                                            row.child(render_inline_activity(
+                                                activity_description.clone(),
+                                                render_context.cx,
+                                            ))
+                                        })
+                                        .into_any(),
+                                )
                             } else {
-                                rendered
+                                column(rendered)
                             }
                         })
                         .w_full()
@@ -769,11 +795,8 @@ impl Render for TranscriptView {
                     .min_h_0()
                     .w_full()
                     .flex()
-                    .when(navigator.is_some(), |content| {
-                        content.px(px(super::navigator::RAIL_GUTTER))
-                    })
                     .child(
-                        self.render_content(cx, &weak)
+                        self.render_content(cx, &weak, navigator.is_some())
                             .id("transcript-reading-region")
                             .role(gpui::Role::Group)
                             .aria_label("Transcript")
@@ -781,12 +804,31 @@ impl Render for TranscriptView {
                             .track_focus(&self.reading_focus)
                             .tab_stop(false),
                     )
+                    .child(bottom_fade(theme.bg.into()))
                     .children(navigator)
                     .children(follow_latest)
                     .children(floating_toolbar),
             )
             .children(self.render_rewind_confirmation(cx))
     }
+}
+
+/// Height of the fade over the viewport's bottom edge, and the rest the last row leaves under it.
+const BOTTOM_FADE_HEIGHT: f32 = crate::theme::spacing::LG;
+
+/// Softens the cut where scrolling text meets the composer; it passes pointer events through.
+fn bottom_fade(background: gpui::Hsla) -> gpui::Div {
+    div()
+        .absolute()
+        .bottom_0()
+        .left_0()
+        .right_0()
+        .h(px(BOTTOM_FADE_HEIGHT))
+        .bg(gpui::linear_gradient(
+            180.,
+            gpui::linear_color_stop(background.opacity(0.), 0.),
+            gpui::linear_color_stop(background, 1.),
+        ))
 }
 
 fn render_inline_activity(description: Option<String>, cx: &gpui::App) -> impl IntoElement + use<> {
