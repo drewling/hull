@@ -437,7 +437,9 @@ impl Store {
                         created_at: created_at_timestamp,
                         pod: pod.as_deref().map(parse_id).transpose()?,
                     },
-                    route.map(|route| serde_json::from_str(&route)).transpose()?,
+                    route
+                        .map(|route| serde_json::from_str(&route))
+                        .transpose()?,
                 ));
             }
             drop(statement);
@@ -450,10 +452,7 @@ impl Store {
                         seat,
                     });
             transaction.commit()?;
-            Ok(ProjectSeatPage {
-                seats,
-                next_cursor,
-            })
+            Ok(ProjectSeatPage { seats, next_cursor })
         })
     }
 }

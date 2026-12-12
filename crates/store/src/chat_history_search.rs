@@ -61,7 +61,10 @@ enum ToolBlock {
     Text {},
     Image {},
     File {},
-    ToolCall { id: String, name: String },
+    ToolCall {
+        id: String,
+        name: String,
+    },
     ToolResult {
         call_id: String,
         outcome: StoredToolOutcome,

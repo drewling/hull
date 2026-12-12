@@ -353,7 +353,8 @@ impl Store {
         project: ProjectId,
         task: TaskId,
     ) -> Result<Option<Vec<Message>>, StoreError> {
-        self.task_input_and_scope(project, task).map(|(_, input)| input)
+        self.task_input_and_scope(project, task)
+            .map(|(_, input)| input)
     }
 
     /// Returns a task's saved input and its durable scope from one read.
