@@ -508,7 +508,9 @@ impl AppShell {
         // A toast takes the same place; the sidebar's Away switch still shows the mode meanwhile.
         let away_on = self.away.read(cx).is_away();
         if (away_on || self.away_badge_leaving.is_some()) && toasts.is_none() {
-            content_panel = content_panel.relative().child(
+            // Deferred, so it paints after the deferred header actions it can overlap; native glass
+            // under those controls would otherwise show through the badge. Menus keep a higher priority.
+            content_panel = content_panel.relative().child(gpui::deferred(
                 div()
                     .absolute()
                     .top(px(spacing::XS))
@@ -517,7 +519,7 @@ impl AppShell {
                     .flex()
                     .justify_center()
                     .child(crate::away::status_badge(!away_on, cx)),
-            );
+            ));
         }
         main_panel = main_panel.child(content_panel).children(toasts);
         body = body.child(main_panel);
