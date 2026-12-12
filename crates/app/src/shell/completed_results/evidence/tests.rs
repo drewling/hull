@@ -245,6 +245,51 @@ async fn completed_result_links_open_safely_and_evidence_retries_reject_stale_ou
             })
     }));
 
+    // A path in inline code links like it does in chat; a missing file is reported.
+    let file_text = "`campaigns/02-phase1-quiet-start.md`";
+    window.update(|window, cx| {
+        results.update(cx, |results, cx| {
+            results
+                .details
+                .get_mut(&task)
+                .unwrap()
+                .outcome
+                .as_mut()
+                .unwrap()
+                .text = file_text.into();
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+    });
+    let file_link = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.visible() && item.label() == Some(file_text))
+            .expect("loaded file reference is visible")
+            .bounds()
+    });
+    window.simulate_click(
+        gpui::point(file_link.left() + px(40.), file_link.center().y),
+        gpui::Modifiers::default(),
+    );
+    let mut reported = false;
+    for _ in 0..200 {
+        window.run_until_parked();
+        reported = window.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Couldn’t open this file."))
+        });
+        if reported {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(reported, "a missing file is reported");
+
     let unsafe_link = format!("[{link_label}](https://example.invalid/review%0Ahidden)");
     window.update(|window, cx| {
         results.update(cx, |results, cx| {

@@ -620,3 +620,72 @@ async fn a_declared_result_appears_while_other_work_is_still_open() {
     assert_eq!(item.result_preview.as_deref(), Some("Delivered the report"));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
+
+#[tokio::test]
+async fn a_result_saved_with_a_reply_envelope_title_reads_as_its_request() {
+    let data = tempfile::tempdir().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "deliver",
+            "project.complete_work",
+            serde_json::json!({"result": "Delivered the report"}),
+        ),
+        text_turn("done"),
+    ]));
+    let project = ProjectId::new();
+    let runtime = test_runtime_with_tools(
+        data.path(),
+        provider,
+        vec![ToolRegistration::project_complete_work(project)],
+    );
+    let (seat, task) = (SeatId::new(), TaskId::new());
+    runtime
+        .create_project(project, "Results".into(), data.path().to_path_buf())
+        .await
+        .unwrap();
+    create_test_seat(&runtime, project, seat).await;
+    // How replies were saved before their titles named the request: the first 96 characters.
+    let envelope = format!(
+        "Reply to your message (work {task}, \"Write campaigns/02-phase1-quiet-start.md and list the targets\"):"
+    );
+    runtime
+        .create_work(hull_core::CreateWorkInput {
+            task,
+            scope: Scope::new(project, None, None).unwrap(),
+            title: envelope.chars().take(96).collect(),
+            outcome: format!("{envelope}\n\nDone."),
+            done_condition: "Handled".into(),
+            owner: seat,
+            input: vec![hull_core::Message::new(
+                hull_core::MessageId::new(),
+                hull_core::Role::User,
+                vec![hull_core::ContentBlock::Text {
+                    text: envelope.clone(),
+                }],
+            )],
+        })
+        .await
+        .unwrap();
+    generate_command(
+        &runtime,
+        CommandId::new(),
+        RunId::new(),
+        task,
+        Scope::new(project, None, None).unwrap(),
+        seat,
+        MessageId::new(),
+        "deliver the report",
+        Some(64),
+    )
+    .await
+    .unwrap();
+    let page = runtime
+        .project_completed_work_page(project, 0)
+        .await
+        .unwrap();
+    assert_eq!(
+        page.items[0].title,
+        "Write campaigns/02-phase1-quiet-start.md and list the targets"
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}

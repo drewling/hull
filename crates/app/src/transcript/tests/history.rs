@@ -2611,6 +2611,58 @@ fn scroll_lines(
     });
 }
 
+#[gpui::test]
+async fn wheel_over_either_margin_or_text_moves_the_list_once(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_reduce_motion(true);
+    });
+    let root = tempfile::tempdir().unwrap();
+    let (_executor, host, _run) = long_run(root.path());
+    let target = SeatViewTarget {
+        project: None,
+        seat: SeatId::HULL_LEAD,
+    };
+    let (view, window) = test_cx.add_window_view(move |window, cx| {
+        TranscriptView::new(host, target, "Hull".into(), None, window, cx)
+    });
+    window.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(160.)));
+    window
+        .condition(&view, |view, _| settled(view) && !view.rows.is_empty())
+        .await;
+    scroll_lines(window, &view, 10_000.0);
+    window.condition(&view, |view, _| settled(view)).await;
+    let viewport = window.update(|_, cx| view.read(cx).list.viewport_bounds());
+    assert!(
+        viewport.size.width > gpui::px(crate::components::CHAT_COLUMN_MAX_WIDTH) + gpui::px(200.),
+        "the list spans the pane, not the column"
+    );
+    let mut after = Vec::new();
+    for x in [
+        viewport.left() + gpui::px(20.),
+        viewport.center().x,
+        viewport.right() - gpui::px(20.),
+    ] {
+        scroll_lines(window, &view, 10_000.0);
+        window.condition(&view, |view, _| settled(view)).await;
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        window.simulate_event(gpui::ScrollEvent {
+            position: gpui::point(x, viewport.center().y),
+            delta: gpui::ScrollDelta::Lines(gpui::point(0.0, -2.0)),
+            ..Default::default()
+        });
+        window.condition(&view, |view, _| settled(view)).await;
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        after.push(window.update(|_, cx| {
+            let top = view.read(cx).list.logical_scroll_top();
+            (top.item_ix, top.offset_in_item)
+        }));
+    }
+    assert_ne!(after[1], (0, gpui::px(0.)), "a wheel over text scrolls");
+    assert!(after.iter().all(|top| *top == after[1]), "{after:?}");
+}
+
 /// One run of about 330 saved rows: a prompt, thirty rounds of ten tool calls and a final reply.
 fn long_run(
     root: &std::path::Path,

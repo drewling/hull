@@ -106,7 +106,18 @@ fn parse_completed_work_row(
             crate::PersistenceError::MalformedRecord,
         ))?;
     let limit = PROJECT_COMPLETED_WORK_PREVIEW_CHARACTER_LIMIT;
-    let (title, title_truncated) = read_preview(transaction, row_id, "title", title_bytes, limit)?;
+    let (mut title, title_truncated) =
+        read_preview(transaction, row_id, "title", title_bytes, limit)?;
+    // Replies saved before titles named the request start with the routing envelope.
+    if title.starts_with(hull_core::work::REPLY_ENVELOPE) {
+        let outcome_bytes = transaction.query_row(
+            "SELECT octet_length(outcome) FROM tasks WHERE rowid=?1",
+            params![row_id],
+            |row| row.get(0),
+        )?;
+        let (outcome, _) = read_preview(transaction, row_id, "outcome", outcome_bytes, limit)?;
+        title = hull_core::work::work_title(&outcome);
+    }
     let accepted_at = accepted_at
         .map(|value| parse_timestamp(&value))
         .transpose()?;
