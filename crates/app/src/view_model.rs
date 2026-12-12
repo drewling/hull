@@ -3,6 +3,7 @@ use hull_core::{
     AttentionReason, ExecutionState, LastActivity, SeatAttention, SeatView, SeatViewSnapshot,
     Timestamp,
 };
+use jiff::tz::TimeZone;
 
 #[cfg(test)]
 mod test_support;
@@ -116,7 +117,9 @@ pub(crate) fn format_last_activity(
         LastActivity::NeverActive => ("Not started".to_owned(), "Never active".to_owned()),
         LastActivity::At(at) => {
             let age = relative_age(observed_at.as_utc().duration_since(at.as_utc()).as_secs());
-            let detail = format!("Last active {}", at.as_utc().strftime("%Y-%m-%d %H:%M UTC"));
+            let (_, full) =
+                crate::format::format_local_timestamp(at, observed_at, &TimeZone::system());
+            let detail = format!("Last active {full}");
             (age, detail)
         }
         LastActivity::Unknown => (String::new(), "Activity time unavailable".to_owned()),
