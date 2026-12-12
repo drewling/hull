@@ -199,4 +199,51 @@ fn pod_membership_commands_persist_project_local_assignments() {
     assert_eq!(other_roster.seats[0].pod, None);
 }
 
+#[test]
+fn roster_pages_keep_routes_with_their_seats() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path().join("store.sqlite")).unwrap();
+    let project = ProjectId::new();
+    store
+        .create_project(project, "Roster", directory.path())
+        .unwrap();
+    let seats = [SeatId::new(), SeatId::new(), SeatId::new()];
+    for (index, seat) in seats.into_iter().enumerate() {
+        store
+            .create_seat(project, seat, &format!("Seat {index}"), "worker")
+            .unwrap();
+    }
+    let route = hull_core::SeatModelRoute::new("saved-route").unwrap();
+    store
+        .set_seat_model(project, seats[1], route.clone())
+        .unwrap();
+
+    let first = store.project_seat_page(project, None, 2).unwrap();
+    let second = store
+        .project_seat_page(project, first.next_cursor.as_ref(), 2)
+        .unwrap();
+    assert_eq!(first.seats.len(), 2);
+    assert!(first.next_cursor.is_some());
+    assert_eq!(second.seats.len(), 1);
+    assert!(second.next_cursor.is_none());
+    let listed: Vec<_> = first
+        .seats
+        .iter()
+        .chain(&second.seats)
+        .map(|(seat, _)| seat.id)
+        .collect();
+    assert_eq!(listed.len(), 3);
+    assert!(listed.contains(&seats[1]));
+    assert_eq!(
+        first
+            .seats
+            .iter()
+            .chain(&second.seats)
+            .find(|(seat, _)| seat.id == seats[1])
+            .unwrap()
+            .1,
+        Some(route)
+    );
+}
+
 mod lead;
