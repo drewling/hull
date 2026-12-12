@@ -426,7 +426,8 @@ mod toggle;
 pub(crate) use disclosure::{DisclosureChevron, DisclosureReveal, enter_progress};
 pub(crate) use toggle::{checkbox, toggle};
 
-use button_style::{GlassTint, glass};
+pub(crate) use button_style::native_glass;
+use button_style::{SolidTone, solid};
 pub(crate) use copy_button::copy_button;
 pub(crate) use list_state::{
     empty_state, empty_state_note, error_message, error_row, error_row_bindings, error_state,
@@ -490,13 +491,13 @@ pub(crate) fn select_trigger(
 
 #[derive(Clone, Copy)]
 pub(crate) enum ActionVariant {
-    /// FigCraft `Control / Button` tone Primary (glass).
+    /// FigCraft `Control / Button` tone Primary: solid pill.
     Primary,
-    /// FigCraft tone Default (glass).
+    /// FigCraft tone Default: solid pill.
     Default,
-    /// FigCraft tone Destructive (glass).
+    /// FigCraft tone Destructive: solid pill.
     Destructive,
-    /// FigCraft composer selector and attach controls (glass).
+    /// FigCraft composer selector and attach controls: native glass.
     Selector,
     /// FigCraft tone Quiet: solid, never glass.
     Quiet,
@@ -519,12 +520,21 @@ pub(crate) fn variant_button(id: impl Into<gpui::ElementId>, variant: ActionVari
 
 fn apply_action_variant(button: Button, variant: ActionVariant) -> Button {
     match variant {
-        ActionVariant::Primary => glass(button.primary(), GlassTint::Primary),
-        ActionVariant::Default => glass(button.outline(), GlassTint::Outline),
-        ActionVariant::Destructive => glass(button.danger(), GlassTint::Danger),
-        ActionVariant::Selector => glass(button.ghost(), GlassTint::Clear),
+        ActionVariant::Primary => solid(button.primary(), SolidTone::Primary),
+        ActionVariant::Default => solid(button.outline(), SolidTone::Outline),
+        ActionVariant::Destructive => solid(button.danger(), SolidTone::Danger),
+        ActionVariant::Selector => {
+            native_glass(button.ghost(), "button-glass", gpui::transparent_black())
+        }
         ActionVariant::Quiet | ActionVariant::QuietIcon | ActionVariant::Icon => button.ghost(),
     }
+}
+
+/// The Retry button of an error toast.
+pub(crate) fn toast_retry(id: impl Into<gpui::ElementId>) -> Button {
+    action_button(id, ActionVariant::Default, ActionSize::Default)
+        .label("Retry")
+        .flex_shrink_0()
 }
 
 pub(crate) fn action_button(

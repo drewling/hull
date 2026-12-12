@@ -54,7 +54,7 @@ pub(super) fn show_save_error(
             let notification = cx.weak_entity();
             let command = command.clone();
             let failure = failure.clone();
-            crate::theme::toast_retry("retry-routine-save").on_click(move |_, window, cx| {
+            crate::components::toast_retry("retry-routine-save").on_click(move |_, window, cx| {
                 let admitted = view
                     .update(cx, |view, cx| {
                         view.retry_save(selection, (&failure, &command), cx)
@@ -138,15 +138,17 @@ impl RoutinesView {
                 let owner = retry_owner.clone();
                 let failure = retry_failure.clone();
                 let command = command.clone();
-                crate::theme::toast_retry("retry-routine-save").on_click(move |_, window, cx| {
-                    drop(view.update(cx, |view, cx| {
-                        if view.owns_editor_dialog(&intent, &owner)
-                            && view.retry_save(selection, (&failure, &command), cx)
-                        {
-                            owner.focus(window, cx);
-                        }
-                    }));
-                })
+                crate::components::toast_retry("retry-routine-save").on_click(
+                    move |_, window, cx| {
+                        drop(view.update(cx, |view, cx| {
+                            if view.owns_editor_dialog(&intent, &owner)
+                                && view.retry_save(selection, (&failure, &command), cx)
+                            {
+                                owner.focus(window, cx);
+                            }
+                        }));
+                    },
+                )
             })
         })
     }

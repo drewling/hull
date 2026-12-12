@@ -19,30 +19,32 @@ fn show_command_error(
                 let notice = cx.weak_entity();
                 let command = command.clone();
                 let failure = failure.clone();
-                crate::theme::toast_retry("retry-routine-command").on_click(move |_, window, cx| {
-                    let admitted = view
-                        .update(cx, |view, cx| {
-                            if view.selection != selection
-                                || view.revision_conflict.is_some()
-                                || view.pending_command.as_ref() != Some(&command)
-                                || !view.can_submit_command(&command)
-                                || !view
-                                    .mutation_error
-                                    .as_ref()
-                                    .is_some_and(|live| Rc::ptr_eq(live, &failure))
-                            {
-                                return false;
-                            }
-                            view.submit_command(command.clone(), cx);
-                            true
-                        })
-                        .unwrap_or(false);
-                    if admitted {
-                        notice
-                            .update(cx, |notice, cx| notice.dismiss(window, cx))
-                            .ok();
-                    }
-                })
+                crate::components::toast_retry("retry-routine-command").on_click(
+                    move |_, window, cx| {
+                        let admitted = view
+                            .update(cx, |view, cx| {
+                                if view.selection != selection
+                                    || view.revision_conflict.is_some()
+                                    || view.pending_command.as_ref() != Some(&command)
+                                    || !view.can_submit_command(&command)
+                                    || !view
+                                        .mutation_error
+                                        .as_ref()
+                                        .is_some_and(|live| Rc::ptr_eq(live, &failure))
+                                {
+                                    return false;
+                                }
+                                view.submit_command(command.clone(), cx);
+                                true
+                            })
+                            .unwrap_or(false);
+                        if admitted {
+                            notice
+                                .update(cx, |notice, cx| notice.dismiss(window, cx))
+                                .ok();
+                        }
+                    },
+                )
             }),
         cx,
     );

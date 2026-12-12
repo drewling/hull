@@ -586,7 +586,7 @@ impl RouteManagement {
                         .action(move |_, _| {
                             let weak = weak.clone();
                             let identity = identity.clone();
-                            crate::theme::toast_retry("settings-provider-add-retry").on_click(
+                            crate::components::toast_retry("settings-provider-add-retry").on_click(
                                 move |_, window, cx| {
                                     weak.update(cx, |view, cx| {
                                         if view.page

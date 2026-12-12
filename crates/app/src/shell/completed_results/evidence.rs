@@ -84,64 +84,63 @@ impl CompletedResults {
             ..EvidenceArtifactContinuation::default()
         });
         if let Some(state) = self.evidence_artifact.as_mut() {
-            state.task = Some(cx.spawn(async move |this, cx| {
-                let result = data.work_evidence_text(selection).await;
-                cx.update_window(window_handle, |_, window, cx| {
-                    this.update(cx, |view, cx| {
-                        if !view.has_current_item(
-                            project_selection,
-                            selection.task,
-                            task_revision,
-                            Some(outcome_revision),
-                        ) {
-                            return;
-                        }
-                        let Some(state) = view
-                            .evidence_artifact
-                            .as_mut()
-                            .filter(|state| state.selection == Some(selection) && state.loading)
-                        else {
-                            return;
-                        };
-                        state.loading = false;
-                        match result {
-                            Ok((sender, text)) => {
-                                let sender: String = crate::transcript::without_control_and_bidi(
-                                    sender.as_deref().unwrap_or_default(),
-                                )
-                                .chars()
-                                .take(40)
-                                .collect();
-                                state.text = Some(if sender.trim().is_empty() {
-                                    text.into()
-                                } else {
-                                    format!("{}: {text}", sender.trim()).into()
-                                });
+            state.task =
+                Some(cx.spawn(async move |this, cx| {
+                    let result = data.work_evidence_text(selection).await;
+                    cx.update_window(window_handle, |_, window, cx| {
+                        this.update(cx, |view, cx| {
+                            if !view.has_current_item(
+                                project_selection,
+                                selection.task,
+                                task_revision,
+                                Some(outcome_revision),
+                            ) {
+                                return;
                             }
-                            Err(error) => {
-                                let error = Rc::new(if error.is_revision_conflict() {
-                                    ContinuationError::Changed
-                                } else {
-                                    ContinuationError::Request
-                                });
-                                state.error = Some(error.clone());
-                                if !action_context.is_cancelled() {
-                                    Self::show_evidence_error(
-                                        retry_item,
-                                        (selection, error),
-                                        action_context,
-                                        window,
-                                        cx,
-                                    );
+                            let Some(state) = view.evidence_artifact.as_mut().filter(|state| {
+                                state.selection == Some(selection) && state.loading
+                            }) else {
+                                return;
+                            };
+                            state.loading = false;
+                            match result {
+                                Ok((sender, text)) => {
+                                    let sender: String = crate::format::without_control_and_bidi(
+                                        sender.as_deref().unwrap_or_default(),
+                                    )
+                                    .chars()
+                                    .take(40)
+                                    .collect();
+                                    state.text = Some(if sender.trim().is_empty() {
+                                        text.into()
+                                    } else {
+                                        format!("{}: {text}", sender.trim()).into()
+                                    });
+                                }
+                                Err(error) => {
+                                    let error = Rc::new(if error.is_revision_conflict() {
+                                        ContinuationError::Changed
+                                    } else {
+                                        ContinuationError::Request
+                                    });
+                                    state.error = Some(error.clone());
+                                    if !action_context.is_cancelled() {
+                                        Self::show_evidence_error(
+                                            retry_item,
+                                            (selection, error),
+                                            action_context,
+                                            window,
+                                            cx,
+                                        );
+                                    }
                                 }
                             }
-                        }
-                        cx.notify();
+                            cx.notify();
+                        })
+                        .ok();
                     })
                     .ok();
-                })
-                .ok();
-            }));
+                }));
         }
         cx.notify();
     }
@@ -168,15 +167,17 @@ impl CompletedResults {
                     let item = item.clone();
                     let error = error.clone();
                     let action_context = action_context.clone();
-                    crate::theme::toast_retry("evidence-retry").on_click(move |_, window, cx| {
-                        if action_context.is_cancelled() {
-                            return;
-                        }
-                        weak.update(cx, |view, cx| {
-                            view.retry_evidence(&item, selection, &error, window, cx);
-                        })
-                        .ok();
-                    })
+                    crate::components::toast_retry("evidence-retry").on_click(
+                        move |_, window, cx| {
+                            if action_context.is_cancelled() {
+                                return;
+                            }
+                            weak.update(cx, |view, cx| {
+                                view.retry_evidence(&item, selection, &error, window, cx);
+                            })
+                            .ok();
+                        },
+                    )
                 }),
             cx,
         );
@@ -230,7 +231,7 @@ impl CompletedResults {
                 .media_type
                 .as_deref()
                 .is_some_and(|media_type| !media_type.starts_with("text/"));
-        let name = crate::transcript::without_control_and_bidi(if conversation {
+        let name = crate::format::without_control_and_bidi(if conversation {
             "Conversation evidence"
         } else {
             path.rsplit('/').next().unwrap_or("Evidence")

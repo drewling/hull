@@ -52,7 +52,7 @@ impl AppShell {
                             let away = away.clone();
                             let failure = failure.clone();
                             let notification = cx.weak_entity();
-                            crate::theme::toast_retry("retry-away-briefing").on_click(
+                            crate::components::toast_retry("retry-away-briefing").on_click(
                                 move |_, window, cx| {
                                     if !dismissed.get()
                                         && away
@@ -96,7 +96,7 @@ impl AppShell {
                             let away = away.clone();
                             let shell = shell.clone();
                             let failure = failure.clone();
-                            crate::theme::toast_retry("retry-away-page").on_click(
+                            crate::components::toast_retry("retry-away-page").on_click(
                                 move |_, window, cx| {
                                     if shell.upgrade().is_some_and(|shell| {
                                         shell.read(cx).destination == AppDestination::AwayBriefing

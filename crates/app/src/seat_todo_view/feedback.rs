@@ -120,7 +120,7 @@ impl SeatTodoView {
                     let cursor = cursor.clone();
                     let scope = scope.clone();
                     let owner = owner.clone();
-                    crate::theme::toast_retry("work-plan-toast-retry").on_click(
+                    crate::components::toast_retry("work-plan-toast-retry").on_click(
                         move |_, window, cx| {
                             view.update(cx, |view, cx| {
                                 if view.target != target

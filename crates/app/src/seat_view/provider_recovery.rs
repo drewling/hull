@@ -76,7 +76,7 @@ impl super::SeatView {
                 let host = view.data.clone();
                 let toast_failure_id = view.provider_toast_failure_id.clone();
                 notice = notice.action(move |_, _| {
-                    let button = crate::theme::toast_retry("provider-recovery-action")
+                    let button = crate::components::toast_retry("provider-recovery-action")
                         .label(feedback.action_label.clone());
                     if busy {
                         return button

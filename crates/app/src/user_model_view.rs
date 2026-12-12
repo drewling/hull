@@ -194,7 +194,7 @@ impl UserModelView {
                 let view = view.clone();
                 let rendered = reload_error.clone();
                 let failure = failure.clone();
-                crate::theme::toast_retry("profile-toast-retry")
+                crate::components::toast_retry("profile-toast-retry")
                     .label(label)
                     .on_click(move |_, window, cx| {
                         view.update(cx, |view, cx| {

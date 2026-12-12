@@ -113,7 +113,7 @@ fn page_failure_notice(
             let view = view.clone();
             let failure = failure.clone();
             let dismissed = dismissed.clone();
-            crate::theme::toast_retry("retry-routine-page").on_click(move |_, window, cx| {
+            crate::components::toast_retry("retry-routine-page").on_click(move |_, window, cx| {
                 if dismissed.get() {
                     return;
                 }

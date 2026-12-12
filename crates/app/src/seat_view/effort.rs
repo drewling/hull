@@ -160,7 +160,7 @@ impl SeatView {
                 .sticky()
                 .action(move |_, _| {
                     let (view, identity) = (retry_view.clone(), retry_identity.clone());
-                    crate::theme::toast_retry("retry-effort-save")
+                    crate::components::toast_retry("retry-effort-save")
                         .accessibility_label("Retry saving effort")
                         .on_click(move |_, window, cx| {
                             // The seat can close before the toast is used.

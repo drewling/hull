@@ -654,7 +654,7 @@ impl SettingsView {
                 .action(move |_, _| {
                     let view = view.clone();
                     let failure = failure.clone();
-                    crate::theme::toast_retry("retry-tools-catalog").on_click(
+                    crate::components::toast_retry("retry-tools-catalog").on_click(
                         move |_, window, cx| {
                             view.update(cx, |view, cx| {
                                 if !failure.get() {

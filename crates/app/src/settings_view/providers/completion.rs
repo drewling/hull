@@ -151,8 +151,8 @@ impl ProviderProfiles {
                     .action(move |_, _| {
                         let weak = retry.clone();
                         let failure = failure.clone();
-                        crate::theme::toast_retry("settings-provider-profiles-retry-load").on_click(
-                            move |_, _, cx| {
+                        crate::components::toast_retry("settings-provider-profiles-retry-load")
+                            .on_click(move |_, _, cx| {
                                 weak.update(cx, |view, cx| {
                                     if view.visible
                                         && view.page == SettingsPage::Providers
@@ -168,8 +168,7 @@ impl ProviderProfiles {
                                     }
                                 })
                                 .ok();
-                            },
-                        )
+                            })
                     }),
                 cx,
             );
@@ -247,7 +246,7 @@ fn connection_toast(
             let route = route.clone();
             let identity = identity.clone();
             let view = view.clone();
-            crate::theme::toast_retry("provider-connection-retry")
+            crate::components::toast_retry("provider-connection-retry")
                 .accessibility_label(accessible)
                 .on_click(move |_, _, cx| {
                     view.update(cx, |view, cx| retry_connection(view, &route, &identity, cx))
