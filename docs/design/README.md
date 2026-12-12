@@ -13,7 +13,7 @@ Open [product.figcraft](product.figcraft) or [website.figcraft](website.figcraft
 | Settings > Appearance | [Light mode](previews/settings-appearance-light.png) · [Dark mode](previews/settings-appearance-dark.png) |
 | Settings > Instructions | [Light mode](previews/settings-instructions-light.png) · [Dark mode](previews/settings-instructions-dark.png) |
 | About and updates | [Light mode](previews/about-updates-light.png) · [Dark mode](previews/about-updates-dark.png) · Update failed: [Light](previews/about-update-failed-light.png) · [Dark](previews/about-update-failed-dark.png) |
-| Sidebar footer > Briefing visible | [Light mode](previews/sidebar-footer-briefing-light.png) · [Dark mode](previews/sidebar-footer-briefing-dark.png) |
+| Sidebar footer > Briefing visible, with the × Clear briefing button | [Light mode](previews/sidebar-footer-briefing-light.png) · [Dark mode](previews/sidebar-footer-briefing-dark.png) |
 | Sidebar footer > Briefing hidden | [Light mode](previews/sidebar-footer-no-briefing-light.png) · [Dark mode](previews/sidebar-footer-no-briefing-dark.png) |
 | About > Update downloading, size known | [Light mode](previews/about-downloading-light.png) · [Dark mode](previews/about-downloading-dark.png) |
 | About > Update downloading, size unknown | [Light mode](previews/about-downloading-unknown-light.png) · [Dark mode](previews/about-downloading-unknown-dark.png) |
@@ -50,7 +50,9 @@ Open [product.figcraft](product.figcraft) or [website.figcraft](website.figcraft
 | Seat header > Usage, then circular button group | With work plan: [Light](previews/seat-header-usage-actions-plan-light.png) · [Dark](previews/seat-header-usage-actions-plan-dark.png) · No work plan: [Light](previews/seat-header-usage-actions-no-plan-light.png) · [Dark](previews/seat-header-usage-actions-no-plan-dark.png) |
 | File viewer > Circular header controls, Project files selected | [Light mode](previews/file-viewer-circular-controls-light.png) · [Dark mode](previews/file-viewer-circular-controls-dark.png) · Top bar, viewer closed (folder button shown): [Light](previews/file-viewer-top-bar-folder-shown-light.png) · [Dark](previews/file-viewer-top-bar-folder-shown-dark.png) · Viewer open (folder button hidden): [Light](previews/file-viewer-top-bar-folder-hidden-light.png) · [Dark](previews/file-viewer-top-bar-folder-hidden-dark.png) |
 | Quick Entry > Dictation error with draft kept | [Light mode](previews/quick-entry-dictation-error-light.png) · [Dark mode](previews/quick-entry-dictation-error-dark.png) |
-| Settings > Providers > New seats default (Prefer speed, Balanced, Prefer deeper reasoning) | [Light mode](previews/settings-providers-new-seats-light.png) · [Dark mode](previews/settings-providers-new-seats-dark.png) |
+| Settings > Providers > Reasoning for new seats (Default model-style selector; also in the Connected section, 1280 and 760) | [Light mode](previews/settings-providers-new-seats-light.png) · [Dark mode](previews/settings-providers-new-seats-dark.png) |
+| Sidebar project menu > Add Folder… and Remove Folder from Project ▸ (added folders only) | [Light mode](previews/project-menu-add-folder-light.png) · [Dark mode](previews/project-menu-add-folder-dark.png) |
+| Transcript > Mid-scroll with full-pane scroll indicator and bottom edge fade above the composer | [Light mode](previews/transcript-bottom-edge-light.png) · [Dark mode](previews/transcript-bottom-edge-dark.png) |
 | Menu bar status item and Quit hint | [Seats working, all idle, first ⌘Q](previews/menu-bar-and-quit-hint-light.png) |
 | App menu bar > Hull and View menus (Zoom, Install Command Line Tool) | [Hull menu](previews/app-menu-hull-light.png) · [View menu](previews/app-menu-view-light.png) |
 | Website | [Desktop](previews/website-desktop.png) · [Mobile](previews/website-mobile.png) · Changelog: [Desktop](previews/changelog-desktop.png) · [Mobile](previews/changelog-mobile.png) |
