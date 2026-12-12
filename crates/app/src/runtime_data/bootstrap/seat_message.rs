@@ -87,7 +87,7 @@ impl RuntimeProjectData {
 impl super::RuntimeHostData {
     async fn write_image_attachment(
         &self,
-        bytes: Vec<u8>,
+        bytes: impl AsRef<[u8]> + Send + 'static,
         media_type: String,
     ) -> Result<hull_core::ArtifactRef, String> {
         let runtime = self.runtime.clone();
@@ -102,7 +102,7 @@ impl super::RuntimeHostData {
 
     async fn write_file_attachment(
         &self,
-        bytes: Vec<u8>,
+        bytes: impl AsRef<[u8]> + Send + 'static,
     ) -> Result<hull_core::ArtifactRef, String> {
         let runtime = self.runtime.clone();
         self.executor
@@ -124,16 +124,18 @@ impl super::RuntimeHostData {
     ) -> Result<Vec<hull_core::ContentBlock>, String> {
         let mut blocks = Vec::with_capacity(attachments.len());
         for attachment in attachments {
+            // The writer shares the pending buffer instead of copying it.
+            let shared = SharedBytes(attachment.clone());
             blocks.push(match &attachment.contents {
-                super::AttachmentContent::Image { media_type, bytes } => {
+                super::AttachmentContent::Image { media_type, .. } => {
                     hull_core::ContentBlock::Image {
                         artifact: self
-                            .write_image_attachment(bytes.clone(), media_type.clone())
+                            .write_image_attachment(shared, media_type.clone())
                             .await?,
                     }
                 }
-                super::AttachmentContent::File(bytes) => hull_core::ContentBlock::File {
-                    artifact: self.write_file_attachment(bytes.clone()).await?,
+                super::AttachmentContent::File(_) => hull_core::ContentBlock::File {
+                    artifact: self.write_file_attachment(shared).await?,
                     name: attachment.display_name.clone(),
                 },
             });
@@ -460,6 +462,18 @@ async fn await_admission(
                 provisional,
                 completion,
             })
+        }
+    }
+}
+
+/// A pending attachment's bytes, shared with the draft store while they are written.
+struct SharedBytes(std::sync::Arc<super::PendingAttachment>);
+
+impl AsRef<[u8]> for SharedBytes {
+    fn as_ref(&self) -> &[u8] {
+        match &self.0.contents {
+            super::AttachmentContent::Image { bytes, .. }
+            | super::AttachmentContent::File(bytes) => bytes,
         }
     }
 }
