@@ -388,6 +388,23 @@ impl Render for SeatView {
             .update(cx, |preview, cx| {
                 preview.render_split(chat.into_any_element(), window, cx)
             })
+            .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                // Before the focused composer sees Control-Return.
+                if !event.is_held
+                    && cx
+                        .try_global::<crate::keymap::KeymapState>()
+                        .is_some_and(|state| {
+                            crate::keymap::matches_state(
+                                event,
+                                crate::keymap::ActionId::InterruptQueue,
+                                state,
+                            )
+                        })
+                    && this.interrupt_for_queue(cx)
+                {
+                    cx.stop_propagation();
+                }
+            }))
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 let preview = this.file_preview.read(cx);
                 if preview.is_open() && preview.viewer_replaces_host() {
@@ -431,7 +448,7 @@ impl Render for SeatView {
                     && let Some(run) = this.active_run()
                 {
                     let target = this.target;
-                    this.stop_run(target, run, cx);
+                    this.stop_run(target, run, super::StopKind::Stop, cx);
                     cx.stop_propagation();
                 }
             }));

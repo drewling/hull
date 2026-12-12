@@ -1,7 +1,7 @@
 use super::*;
 use crate::components::focus_reveal_region;
 use crate::theme::ActiveHullTheme as _;
-use gpui_component::{Icon, IconName, Sizable as _};
+use gpui_component::IconName;
 use gpui_kit::TestSupportExt;
 
 mod credential_redaction;
@@ -1010,24 +1010,18 @@ fn render_plain_message_row(
     .then(|| {
         let is_user = message.role() == Role::User;
         let weak = weak.clone();
-        crate::components::action_button(
+        crate::components::quiet_icon_action(
             format!("transcript-message-rewind-{suffix}"),
-            crate::components::ActionVariant::QuietIcon,
-            crate::components::ActionSize::Small,
+            IconName::Undo2,
+            (
+                "Rewind to here",
+                format!(
+                    "Rewind to this {}",
+                    if is_user { "message" } else { "reply" }
+                ),
+            ),
+            cx,
         )
-        .small()
-        .size(px(20.0))
-        .px(px(0.0))
-        .child(
-            Icon::new(IconName::Undo2)
-                .with_size(px(14.0))
-                .text_color(cx.hull_theme().text_muted),
-        )
-        .tooltip("Rewind to here")
-        .accessibility_label(format!(
-            "Rewind to this {}",
-            if is_user { "message" } else { "reply" }
-        ))
         .opacity(0.)
         .group_hover("transcript-message", |style| style.opacity(1.))
         .focus(|style| style.opacity(1.))

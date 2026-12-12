@@ -232,3 +232,80 @@ async fn a_message_that_comes_back_after_a_chat_switch_joins_its_own_chats_draft
     drop(data);
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
 }
+
+/// Control-Return ends only the running turn: the waiting message is read next, and the seat
+/// keeps what the user was typing.
+#[gpui::test]
+async fn control_return_interrupts_the_turn_and_the_queued_message_runs_next(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    test_cx.update(|cx| {
+        cx.set_global(crate::keymap::KeymapState::with_path(
+            root.path().join("keymap.json"),
+        ));
+    });
+    let (release, request_seen, server) =
+        crate::runtime_data::test_support::gated_provider(root.path(), 2, None);
+    let mut host =
+        crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
+    let data = host.data();
+    let target = SeatViewTarget {
+        project: None,
+        seat: data.hull_seat_id(),
+    };
+    let (view, window) = super::add_rooted_seat(test_cx, |window, cx| {
+        SeatView::new(data.clone(), target, None, window, cx).unwrap()
+    });
+    window
+        .condition(&view, |view, _| matches!(view.current_run, Ok(None)))
+        .await;
+    window.update(|window, cx| view.update(cx, |view, cx| view.focus_composer(window, cx)));
+    send_text(window, &view, "first message");
+    window
+        .condition(&view, |view, cx| {
+            matches!(view.current_run, Ok(Some(_)))
+                && !view.composer_sending
+                && view.editor.read(cx).value().is_empty()
+        })
+        .await;
+    request_seen
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .expect("the provider receives the first request");
+    let first_run = window.update(|_, cx| view.read(cx).current_run.clone().unwrap().unwrap());
+
+    send_text(window, &view, "second message");
+    window
+        .condition(&view, |view, cx| {
+            view.queued_messages.len() == 1 && view.editor.read(cx).value().is_empty()
+        })
+        .await;
+    window.simulate_input("unsent draft");
+
+    window.simulate_keystrokes("ctrl-enter");
+    // The provider still holds the first request, so only the interrupt can move the seat on.
+    window
+        .condition(
+            &view,
+            move |view, _| matches!(view.current_run, Ok(Some(run)) if run != first_run),
+        )
+        .await;
+    release.send(()).unwrap();
+    request_seen
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .expect("the queued message starts a second request");
+    release.send(()).unwrap();
+    window
+        .condition(&view, |view, _| {
+            view.queued_messages.is_empty() && matches!(view.current_run, Ok(None))
+        })
+        .await;
+    window.update(|_, cx| {
+        assert_eq!(view.read(cx).editor.read(cx).value(), "unsent draft");
+    });
+    drop(server);
+    drop(data);
+    crate::runtime_data::test_support::shutdown_test_host(&mut host);
+}
