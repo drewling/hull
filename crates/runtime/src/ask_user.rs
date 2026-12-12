@@ -253,15 +253,16 @@ async fn load_referenced_run_artifacts(
     {
         return Some(Vec::new());
     }
-    let records = runtime
-        .store_call(move |store| store.transcripts_for_run(run))
+    runtime
+        .store_call(move |store| {
+            let mut artifacts = Vec::new();
+            store.visit_run_messages(run, |message| {
+                crate::transcript_artifacts::push_image_artifacts(&message, &mut artifacts);
+            })?;
+            Ok(artifacts)
+        })
         .await
-        .ok()?;
-    let messages = records
-        .into_iter()
-        .map(|record| record.message)
-        .collect::<Vec<_>>();
-    Some(crate::transcript_artifacts::image_artifacts(&messages))
+        .ok()
 }
 
 #[expect(

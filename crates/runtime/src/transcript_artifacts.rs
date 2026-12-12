@@ -315,6 +315,15 @@ pub(super) fn unique_messages_by_id(messages: Vec<Message>) -> Vec<Message> {
 }
 
 pub(super) fn image_artifacts(messages: &[Message]) -> Vec<ArtifactRef> {
+    let mut artifacts = Vec::new();
+    for message in messages {
+        push_image_artifacts(message, &mut artifacts);
+    }
+    artifacts
+}
+
+/// Adds the images a user or tool message cites that `artifacts` does not hold yet.
+pub(super) fn push_image_artifacts(message: &Message, artifacts: &mut Vec<ArtifactRef>) {
     fn collect(blocks: &[ContentBlock], artifacts: &mut Vec<ArtifactRef>) {
         for block in blocks {
             let artifact = match block {
@@ -337,13 +346,9 @@ pub(super) fn image_artifacts(messages: &[Message]) -> Vec<ArtifactRef> {
         }
     }
 
-    let mut artifacts = Vec::new();
-    for message in messages {
-        if matches!(message.role(), Role::User | Role::Tool) {
-            collect(message.content(), &mut artifacts);
-        }
+    if matches!(message.role(), Role::User | Role::Tool) {
+        collect(message.content(), artifacts);
     }
-    artifacts
 }
 
 fn artifact_write_cause(error: impl std::error::Error + Send + Sync + 'static) -> RuntimeError {
