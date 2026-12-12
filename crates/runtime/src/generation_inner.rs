@@ -221,8 +221,8 @@ impl Runtime {
                     // Read once for this request: counting and dispatch share these validated bytes.
                     let images;
                     'prepare_compaction: {
-                    let compaction_limits = context_compaction::CompactionLimits::for_model(
-                        &route.model,
+                    let compaction_limits = context_compaction::CompactionLimits::new(
+                        self.route_model_limits(&route).await,
                         max_output_tokens,
                     );
                     let effective_history =
@@ -296,7 +296,10 @@ impl Runtime {
                                 break 'prepare_compaction;
                             };
                             if source_prefix.is_empty() {
-                                provider_error = Some(RuntimeError::ContextWindowExceeded);
+                                provider_error = Some(RuntimeError::PromptExceedsBudget {
+                                    prompt_tokens,
+                                    budget_tokens: compaction_limits.input_limit(),
+                                });
                                 break 'generation_turns;
                             }
                             let mut summary_source = source_prefix.clone();
@@ -383,7 +386,10 @@ impl Runtime {
                                 break 'prepare_compaction;
                             };
                             if compaction_limits.budget(compacted_count).needs_compaction {
-                                provider_error = Some(RuntimeError::ContextWindowExceeded);
+                                provider_error = Some(RuntimeError::PromptExceedsBudget {
+                                    prompt_tokens: compacted_count,
+                                    budget_tokens: compaction_limits.input_limit(),
+                                });
                                 break 'generation_turns;
                             }
                             let persist_result = self.persist_transcript(

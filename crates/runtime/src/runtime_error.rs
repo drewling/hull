@@ -223,6 +223,13 @@ pub enum RuntimeError {
     ToolRoundLimit,
     #[error("context cannot fit within the selected model's input budget after compaction")]
     ContextWindowExceeded,
+    #[error(
+        "the prompt is {prompt_tokens} tokens and the selected model's input budget is {budget_tokens} after compaction"
+    )]
+    PromptExceedsBudget {
+        prompt_tokens: u32,
+        budget_tokens: u32,
+    },
     #[error("context compaction is unavailable for this provider request")]
     ContextCompactionUnavailable,
     #[error("provider output exceeded the permitted byte limit")]

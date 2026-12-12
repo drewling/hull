@@ -209,3 +209,82 @@ fn pruning_changes_only_prompt_copy_and_preserves_call_ids() {
     );
     assert!(text.contains("characters omitted"));
 }
+
+#[tokio::test]
+async fn a_catalogue_only_model_gets_its_listed_limits_not_the_unknown_default() {
+    use crate::{RouteModelDiscovery, RouteModels, Runtime};
+    use hull_providers::ProviderModel;
+
+    let directory = tempfile::tempdir().unwrap();
+    let data_dir = directory.path();
+    crate::initialize_host_provider_routes(data_dir).unwrap();
+    let runtime = Runtime::open_local(data_dir).await.unwrap();
+    let route_id = RouteId::from("anthropic_subscription_oauth");
+    let receipt = crate::auth::begin_auth_receipt(data_dir, route_id.as_str()).unwrap();
+    crate::auth::set_credential_async(
+        data_dir,
+        crate::auth::AuthProvider::Anthropic,
+        route_id.as_str(),
+        &hull_providers::CredentialRef::from("synthetic-reference"),
+        &receipt,
+    )
+    .await
+    .unwrap();
+    runtime.refresh_host_provider_routes(data_dir).unwrap();
+    let listed = |id: &str, window| ProviderModel {
+        id: id.to_owned(),
+        display_name: None,
+        context_window_tokens: window,
+        max_output_tokens: None,
+        pricing: None,
+        supported_efforts: Vec::new(),
+    };
+    runtime
+        .store_route_models(
+            &route_id,
+            &RouteModels {
+                outcome: RouteModelDiscovery::Complete {
+                    models: vec![
+                        listed("catalogue-only-model", Some(200_000)),
+                        listed("no-window-model", None),
+                    ],
+                },
+                cached: false,
+                authentication_required: false,
+                refused: false,
+            },
+        )
+        .await
+        .unwrap();
+    let route = |model: &str| {
+        Route::new(
+            route_id.clone(),
+            ProviderId::from("anthropic"),
+            "https://example.invalid",
+            model,
+            None,
+        )
+    };
+
+    let limits = runtime
+        .route_model_limits(&route("catalogue-only-model"))
+        .await;
+    assert_eq!(limits, Some((200_000, None)));
+    // A prompt that the 32k default would have refused fits the listed window.
+    assert!(
+        !super::CompactionLimits::new(limits, None)
+            .budget(33_000)
+            .needs_compaction
+    );
+    assert!(
+        super::CompactionLimits::new(None, None)
+            .budget(33_000)
+            .needs_compaction
+    );
+    assert_eq!(
+        runtime.route_model_limits(&route("no-window-model")).await,
+        None
+    );
+    assert_eq!(runtime.route_model_limits(&route("absent")).await, None);
+    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+}

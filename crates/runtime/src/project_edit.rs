@@ -78,11 +78,7 @@ pub(super) fn record_read(runtime: &Runtime, key: ReadReceiptKey, receipt: ReadR
 /// Record the version Hull just installed so the agent's next edit or patch in the same tool
 /// batch still counts as following its read. Filed one round back because `receipt_for_edit`
 /// only trusts earlier rounds.
-pub(super) fn record_installed_read(
-    runtime: &Runtime,
-    key: ReadReceiptKey,
-    receipt: ReadReceipt,
-) {
+pub(super) fn record_installed_read(runtime: &Runtime, key: ReadReceiptKey, receipt: ReadReceipt) {
     let (project, seat, run, round, path) = key;
     record_read(
         runtime,
@@ -214,7 +210,7 @@ pub(super) async fn edit(
         }) else {
             return error(
                 "invalid_edit",
-                &format!(
+                format!(
                     "offset and old_string must lie inside the bytes read, {}..{}; use an offset in that range or read the page that holds the text",
                     page_range.start, page_range.end
                 ),
