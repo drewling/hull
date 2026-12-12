@@ -186,6 +186,8 @@ impl AppShell {
                             show_screen_persistence_error(window, cx, error);
                         }
                     }
+                    // With nothing to restore the default screen is the one to show.
+                    shell.sync_destination_views(window, cx);
                     cx.notify();
                 })
                 .ok();
