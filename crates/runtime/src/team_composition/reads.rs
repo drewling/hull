@@ -31,11 +31,11 @@ pub(crate) async fn list_project_seats(
             message: "pass the previous project.list_seats next_cursor unchanged, and include_models only as true or false".into(),
         };
     };
-    let include_models = arguments.include_models;
     seat_page_outcome(
         runtime,
         project,
-        (arguments.cursor, include_models),
+        arguments.cursor,
+        arguments.include_models,
         cancellation,
         None,
     )
@@ -71,7 +71,8 @@ pub(crate) async fn list_seats_of_project(
     seat_page_outcome(
         runtime,
         arguments.project_id,
-        (arguments.cursor, arguments.include_models),
+        arguments.cursor,
+        arguments.include_models,
         cancellation,
         Some(caller),
     )
@@ -81,7 +82,8 @@ pub(crate) async fn list_seats_of_project(
 async fn seat_page_outcome(
     runtime: &Runtime,
     project: ProjectId,
-    (cursor, include_models): (Option<ProjectSeatCursor>, bool),
+    cursor: Option<ProjectSeatCursor>,
+    include_models: bool,
     cancellation: CancellationToken,
     caller: Option<(RunId, SeatId)>,
 ) -> ToolOutcome {
@@ -132,14 +134,17 @@ async fn seat_page_outcome(
     let truncated = page.next_cursor.is_some();
     // Each seat's model and effort come from its saved route, resolved against the current route
     // settings; a seat whose route was removed or disabled reports `model: null`.
-    let registry = runtime.route_registry_snapshot().ok();
+    let Ok(registry) = runtime.route_registry_snapshot() else {
+        return crate::tools::tool_error(
+            "project_roster_unavailable",
+            "the model settings are unavailable",
+        );
+    };
     let seats = page
         .seats
         .into_iter()
         .map(|(seat, saved)| {
-            let (model, effort) = registry.as_ref().map_or((None, None), |registry| {
-                seat_model_and_effort(registry, saved.as_ref())
-            });
+            let (model, effort) = seat_model_and_effort(&registry, saved.as_ref());
             serde_json::json!({"id": seat.id, "name": seat.name, "role": seat.role, "pod_id": seat.pod, "model": model, "effort": effort})
         })
         .collect::<Vec<_>>();

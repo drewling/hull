@@ -684,31 +684,19 @@ impl Runtime {
     ) -> Result<StartedDelivery, RuntimeError> {
         let (id, seat, work, from_seat) =
             (message.id, message.seat, message.work, message.from_seat);
-        let (initial_message, execution_work) = if let Some(user) = &message.user_message {
-            let execution_work = match work {
-                Some((project, task)) => Some((
-                    self.store_call(move |store| store.task_input_and_scope(project, task))
-                        .await?
-                        .0,
-                    task,
-                )),
-                None => None,
-            };
-            (user.clone(), execution_work)
-        } else if let Some((project, task)) = work {
-            // A missing or invalid saved input fails delivery and leaves the saved data intact.
+        let (initial_message, execution_work) = if let Some((project, task)) = work {
             let (scope, input) = self
                 .store_call(move |store| store.task_input_and_scope(project, task))
                 .await?;
-            let Some(input) = input else {
-                return Err(RuntimeError::InvalidWorkExecutionInput);
-            };
-            match input.as_slice() {
-                [message] if message.id() == id && message.role() == Role::User => {
-                    (message.clone(), Some((scope, task)))
-                }
+            // A queued user follow-up has its own message, separate from the original task input.
+            let initial = match (&message.user_message, input.as_deref()) {
+                (Some(user), _) => user,
+                (None, Some([saved])) if saved.id() == id && saved.role() == Role::User => saved,
                 _ => return Err(RuntimeError::InvalidWorkExecutionInput),
-            }
+            };
+            (initial.clone(), Some((scope, task)))
+        } else if let Some(user) = &message.user_message {
+            (user.clone(), None)
         } else {
             let (sender, label) = self.sender_label(None, from_seat).await?;
             let mut framed = Message::new(
