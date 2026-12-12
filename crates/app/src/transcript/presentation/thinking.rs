@@ -26,12 +26,13 @@ impl ThinkingRow {
 pub(in crate::transcript) fn render_thinking_row(
     which: ThinkingRow,
     summary: &str,
-    open: bool,
+    state: Option<bool>,
     weak: &gpui::WeakEntity<TranscriptView>,
     cx: &gpui::App,
 ) -> gpui::Div {
     let theme = cx.hull_theme();
     let id = which.id();
+    let open = state == Some(true);
     let header = div()
         .w_full()
         .flex()
@@ -81,33 +82,34 @@ pub(in crate::transcript) fn render_thinking_row(
         },
     );
     let mut row = div().w_full().flex().flex_col().child(toggle);
-    if open {
+    if state.is_some() {
         // Line the text up under the row's title, past the icon.
         let inset = crate::theme::spacing::MD
             + crate::theme::spacing::XS
             + crate::theme::ICON_SIZE
             + crate::theme::spacing::ICON_GAP;
+        let summary = div()
+            .id(format!("{id}-summary"))
+            .debug_selector(|| "transcript-thinking-summary".to_owned())
+            .w_full()
+            .pl(px(inset))
+            .pr(px(crate::theme::spacing::MD))
+            .pb(px(crate::theme::spacing::XS))
+            .child(
+                gpui_kit::base::text::TextView::markdown(
+                    format!("{id}-markdown"),
+                    without_control_and_bidi_keeping_lines(summary),
+                )
+                .image_source(crate::transcript::links::suppress_image)
+                .on_link_click(move |url, _, window, cx| {
+                    crate::transcript::links::open_link(&link_owner, url, None, window, cx);
+                })
+                .selectable(true)
+                .text_size(px(crate::theme::BODY_SIZE))
+                .text_color(theme.text_muted),
+            );
         row = row.child(
-            div()
-                .id(format!("{id}-summary"))
-                .debug_selector(|| "transcript-thinking-summary".to_owned())
-                .w_full()
-                .pl(px(inset))
-                .pr(px(crate::theme::spacing::MD))
-                .pb(px(crate::theme::spacing::XS))
-                .child(
-                    gpui_kit::base::text::TextView::markdown(
-                        format!("{id}-markdown"),
-                        without_control_and_bidi_keeping_lines(summary),
-                    )
-                    .image_source(crate::transcript::links::suppress_image)
-                    .on_link_click(move |url, _, window, cx| {
-                        crate::transcript::links::open_link(&link_owner, url, None, window, cx);
-                    })
-                    .selectable(true)
-                    .text_size(px(crate::theme::BODY_SIZE))
-                    .text_color(theme.text_muted),
-                ),
+            crate::components::DisclosureReveal::new(format!("{id}-reveal"), summary).open(open),
         );
     }
     row
@@ -117,13 +119,11 @@ impl TranscriptView {
     fn toggle_thinking(&mut self, which: ThinkingRow, cx: &mut gpui::Context<Self>) {
         let index = match which {
             ThinkingRow::Saved(key) => {
-                if !self.expanded_thinking.remove(&key) {
-                    self.expanded_thinking.insert(key);
-                }
+                self.expanded_thinking.toggle(key);
                 self.rows.iter().position(|row| row.key() == key)
             }
             ThinkingRow::Live => {
-                self.live_thinking_open = !self.live_thinking_open;
+                self.live_thinking.toggle(());
                 self.rows.len().checked_sub(1)
             }
         };

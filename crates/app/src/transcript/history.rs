@@ -535,8 +535,7 @@ impl TranscriptView {
     pub(super) fn remove_run(&mut self, run: RunId) {
         self.unload_run(run);
         self.expanded_message_details.retain(|key| key.run() != run);
-        self.expanded_tool_calls
-            .retain(|(key, _), _| key.run() != run);
+        self.expanded_tool_calls.retain(|(key, _)| key.run() != run);
         self.expanded_tool_groups.retain(|key| key.run() != run);
         self.expanded_thinking.retain(|key| key.run() != run);
     }

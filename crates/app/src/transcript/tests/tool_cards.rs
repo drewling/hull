@@ -703,7 +703,10 @@ fn click_label(window: &mut gpui::VisualTestContext, prefix: &str) {
 #[gpui::test]
 fn consecutive_tool_calls_share_one_row_that_opens_in_order(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
-    test_cx.update(crate::theme::init_test_app);
+    test_cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_reduce_motion(true);
+    });
     let root = tempfile::tempdir().unwrap();
     let success = |output: &str| ToolOutcome::Success {
         content: vec![ContentBlock::Text {
@@ -859,7 +862,10 @@ fn thinking_row_stays_closed_until_opened_and_keeps_its_place_before_the_tools(
     test_cx: &mut gpui::TestAppContext,
 ) {
     test_cx.executor().allow_parking();
-    test_cx.update(crate::theme::init_test_app);
+    test_cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_reduce_motion(true);
+    });
     let root = tempfile::tempdir().unwrap();
     let (_, mut messages) = shell_round(
         "git status --short",
@@ -894,5 +900,12 @@ fn thinking_row_stays_closed_until_opened_and_keeps_its_place_before_the_tools(
         visible_labels(window)
             .iter()
             .any(|(label, _)| label.starts_with("Hide thinking summary"))
+    );
+
+    click_label(window, "Hide thinking summary");
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        window.debug_bounds("transcript-thinking-summary").is_none(),
+        "closed Thinking leaves the tree once it has shut"
     );
 }

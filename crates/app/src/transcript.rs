@@ -2,6 +2,7 @@
 mod activity;
 #[cfg(test)]
 mod copy_tests;
+mod disclosures;
 mod find;
 mod history;
 pub(crate) mod links;
@@ -33,6 +34,7 @@ use std::{
     time::Duration,
 };
 
+use self::disclosures::Disclosures;
 pub(crate) use self::navigator::navigator_bindings;
 pub(crate) use self::presentation::code_scroll_bindings;
 use self::presentation::transcript_truncation_notice;
@@ -98,18 +100,17 @@ pub(crate) struct TranscriptView {
     copy_task: Option<Task<()>>,
     code_scroll_controls: Rc<HashMap<TranscriptCopyTarget, TranscriptCodeScrollControl>>,
     expanded_message_details: HashSet<TranscriptMessageKey>,
-    /// Open tool rows map to `true`; a row still animating closed maps to `false`.
-    expanded_tool_calls: HashMap<(TranscriptMessageKey, ToolCallId), bool>,
-    /// Open tool-call groups, by the row that starts the group.
-    expanded_tool_groups: HashSet<TranscriptMessageKey>,
+    expanded_tool_calls: Disclosures<(TranscriptMessageKey, ToolCallId)>,
+    /// Tool-call groups, by the row that starts the group.
+    expanded_tool_groups: Disclosures<TranscriptMessageKey>,
     /// What the active run's running shell calls have printed so far.
     live_shell: Rc<HashMap<ToolCallId, hull_runtime::LiveShellOutput>>,
     provisional_text: String,
     /// The reasoning summary of the response still streaming, shown as a Thinking row.
     provisional_reasoning: String,
-    /// Whether the live Thinking row is open; saved rows open by message.
-    live_thinking_open: bool,
-    expanded_thinking: HashSet<TranscriptMessageKey>,
+    /// The live Thinking row; saved rows open by message.
+    live_thinking: Disclosures<()>,
+    expanded_thinking: Disclosures<TranscriptMessageKey>,
     context_usage: hull_runtime::ContextUsageState,
     provisional_attempt: Option<AttemptId>,
     provisional_sequence: u64,
@@ -695,13 +696,13 @@ impl TranscriptView {
             copy_task: None,
             code_scroll_controls: Rc::default(),
             expanded_message_details: HashSet::new(),
-            expanded_tool_calls: HashMap::new(),
-            expanded_tool_groups: HashSet::new(),
+            expanded_tool_calls: Disclosures::default(),
+            expanded_tool_groups: Disclosures::default(),
             live_shell: Rc::default(),
             provisional_text: String::new(),
             provisional_reasoning: String::new(),
-            live_thinking_open: false,
-            expanded_thinking: HashSet::new(),
+            live_thinking: Disclosures::default(),
+            expanded_thinking: Disclosures::default(),
             context_usage: hull_runtime::ContextUsageState::Unknown,
             provisional_attempt: None,
             provisional_sequence: 0,
