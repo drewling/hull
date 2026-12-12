@@ -68,10 +68,10 @@ pub(super) fn safe_path_text(path: &std::path::Path) -> String {
 }
 
 fn is_safe_display_character(character: char) -> bool {
-    !character.is_control()
+    !crate::format::is_control_or_bidi(character)
         && !matches!(
             character as u32,
-            0x061c | 0x200b..=0x200f | 0x202a..=0x202e | 0x2060..=0x2069 | 0xfeff
+            0x200b..=0x200d | 0x2060..=0x2065 | 0xfeff
         )
 }
 
