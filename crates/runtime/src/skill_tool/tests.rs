@@ -159,3 +159,48 @@ fn skill_listing_continues_until_every_skill_has_been_shown() {
     expected.sort();
     assert_eq!(shown, expected);
 }
+
+#[tokio::test]
+#[expect(
+    clippy::await_holding_lock,
+    reason = "The held configuration lock proves a plain message never waits for it."
+)]
+async fn plain_message_looks_up_no_skill_while_a_named_skill_still_resolves() {
+    let root = tempfile::tempdir().expect("temporary runtime root");
+    let user = root.path().join("user-skills");
+    let dir = user.join(".agents/skills/review");
+    fs::create_dir_all(&dir).expect("create skill folder");
+    fs::write(
+        dir.join("SKILL.md"),
+        "---\nname: review\ndescription: Review work.\n---\nbody",
+    )
+    .expect("write skill");
+    let runtime = crate::Runtime::open_with_tools(
+        root.path(),
+        Vec::new(),
+        Vec::new(),
+        vec![crate::ToolRegistration::skill(&user)],
+        None,
+    )
+    .await
+    .expect("open runtime");
+
+    let guard = runtime
+        .inner
+        .skill_config_lock
+        .lock()
+        .expect("configuration lock");
+    let plain = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        runtime.invoked_skill(None, "look at https://example.com/review please"),
+    )
+    .await
+    .expect("a plain message must not wait for skill discovery");
+    drop(guard);
+
+    assert_eq!(plain, None);
+    assert_eq!(
+        runtime.invoked_skill(None, "please /review this").await,
+        Some("review".to_owned())
+    );
+}
