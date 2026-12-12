@@ -181,6 +181,8 @@ pub struct CreateSeatInput {
     pub initial_model: Option<crate::SeatModelRoute>,
     /// The seat's own Git worktree, when it works apart from the project's shared checkout.
     pub checkout: Option<std::path::PathBuf>,
+    /// A brief held for the seat's first assignment; creating the seat runs no work.
+    pub first_brief: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

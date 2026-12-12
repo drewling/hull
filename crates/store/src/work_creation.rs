@@ -14,13 +14,53 @@ pub struct CreateTaskWithInput {
     pub input: Vec<Message>,
 }
 
+/// Takes the seat's held creation brief, once, as a message that leads its first task's input.
+fn take_first_brief(
+    transaction: &rusqlite::Transaction<'_>,
+    seat: SeatId,
+) -> Result<Option<Message>, StoreError> {
+    let brief: Option<String> = transaction
+        .query_row(
+            "SELECT first_brief FROM seats WHERE id=?1",
+            [seat.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
+    if brief.is_some() {
+        transaction.execute(
+            "UPDATE seats SET first_brief=NULL WHERE id=?1",
+            [seat.to_string()],
+        )?;
+    }
+    Ok(brief.map(|text| {
+        Message::new(
+            hull_core::MessageId::new(),
+            hull_core::Role::User,
+            vec![hull_core::ContentBlock::Text { text }],
+        )
+    }))
+}
+
+/// The task input for `seat`, led by its held brief when this is its first task.
+fn first_task_input(
+    transaction: &rusqlite::Transaction<'_>,
+    seat: SeatId,
+    messages: &[Message],
+) -> Result<String, StoreError> {
+    match take_first_brief(transaction, seat)? {
+        Some(brief) => task_input_json(&[&[brief][..], messages].concat()),
+        None => task_input_json(messages),
+    }
+}
+
 pub(super) fn persist_create_work(
     transaction: &rusqlite::Transaction<'_>,
     input: &CreateWorkInput,
 ) -> Result<(), StoreError> {
-    let task_input = task_input_json(&input.input)?;
     validate_scope_parents(transaction, &input.scope)?;
     validate_seat_membership(transaction, input.scope.project(), input.owner)?;
+    let task_input = first_task_input(transaction, input.owner, &input.input)?;
     transaction.execute(
         "INSERT INTO tasks(id,project_id,title,accepted_at,owner,mission_id,slice_id,outcome,done_condition,input_json)
          VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
@@ -225,12 +265,12 @@ impl Store {
             owner,
             input,
         } = input;
-        let input = task_input_json(&input)?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             validate_project_exists(&transaction, project)?;
             validate_seat_membership(&transaction, project, owner)?;
+            let input = first_task_input(&transaction, owner, &input)?;
             transaction.execute(
                 "INSERT INTO tasks(id,project_id,title,accepted_at,owner,input_json)
                  VALUES(?1,?2,?3,?4,?5,?6)",

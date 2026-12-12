@@ -196,9 +196,9 @@ pub(crate) async fn send_message(
                 to.to_owned()
             };
             let reply = if project.is_none() {
-                "The lead can reply in this chat. "
+                format!("{recipient} can reply in this chat. ")
             } else {
-                ""
+                String::new()
             };
             crate::tools::tool_success(
                 serde_json::json!({
@@ -206,7 +206,7 @@ pub(crate) async fn send_message(
                     "seat": seat,
                     "project": work.map(|(project, _)| project),
                     "task": work.map(|(_, task)| task),
-                    "message": format!("Message accepted for delivery. {reply}Do not resend while waiting for a reply."),
+                    "message": format!("Message accepted for delivery to {recipient}. {reply}Do not resend while waiting for a reply."),
                 })
                 .to_string(),
             )

@@ -2,15 +2,11 @@ use crate::runtime_error::RuntimeStoreFailure;
 use crate::seat_checkout::{CheckoutKind, Git};
 use crate::tools::{tool_error, tool_success as success};
 use crate::{
-    Actor, CreateMissionInput, CreatePodInput, CreateSliceInput, CreateWorkInput, PodId, ProjectId,
-    RenamePodInput, RenameSeatInput, RunId, Runtime, RuntimeError, SeatId, SetSeatPodInput,
-    ToolCall, ToolOutcome,
+    Actor, CreateMissionInput, CreatePodInput, CreateSliceInput, PodId, ProjectId, RenamePodInput,
+    RenameSeatInput, RunId, Runtime, RuntimeError, SeatId, SetSeatPodInput, ToolCall, ToolOutcome,
 };
 use hull_core::RunContext;
-use hull_core::{
-    ContentBlock, Message, MessageId, MissionId, ProjectRelativePath, Role, Scope, SliceId, TaskId,
-    WakeId,
-};
+use hull_core::{MissionId, ProjectRelativePath, Scope, SliceId};
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
 
@@ -222,13 +218,7 @@ pub(super) async fn create_seat(
         return ToolOutcome::Cancelled;
     }
 
-    let call_uuid = call.id().as_uuid();
-    let seat = SeatId::from_uuid(call_uuid);
-    let work = match first_instruction_work(project, seat, run, owner, call_uuid, instructions) {
-        Ok(work) => work,
-        Err(outcome) => return outcome,
-    };
-    let task = work.work.task;
+    let seat = SeatId::from_uuid(call.id().as_uuid());
     let checkout = match arguments.checkout {
         CheckoutKind::Shared => None,
         CheckoutKind::Worktree => {
@@ -260,9 +250,10 @@ pub(super) async fn create_seat(
                     actor: Actor::Seat(creator.1),
                     initial_model,
                     checkout: worktree,
+                    first_brief: Some(instructions),
                 },
                 arguments.pod,
-                &work,
+                (run, owner),
             )
         })
         .await;
@@ -285,7 +276,7 @@ pub(super) async fn create_seat(
         ),
     };
     success(format!(
-        "Created seat {seat} and sent its instructions as the first message in work {task}. The role prompt, if provided, is retained separately.{checkout}"
+        "Created seat {seat}. Nothing is running: its instructions are held and go to it once, with the first task you assign it by send_message. The role prompt, if provided, is retained separately.{checkout}"
     ))
 }
 
@@ -407,40 +398,6 @@ async fn resolve_seat_instructions(
         return Err(invalid_seat_arguments());
     }
     Ok(instructions)
-}
-
-fn first_instruction_work(
-    project: ProjectId,
-    seat: SeatId,
-    run: RunId,
-    owner: SeatId,
-    call_uuid: uuid::Uuid,
-    instructions: String,
-) -> Result<hull_core::CreateProjectLeadWorkInput, ToolOutcome> {
-    let task = TaskId::from_uuid(uuid::Uuid::new_v5(&call_uuid, b"seat-first-message-task"));
-    let message = Message::new(
-        MessageId::from_uuid(uuid::Uuid::new_v5(&call_uuid, b"seat-first-message")),
-        Role::User,
-        vec![ContentBlock::Text { text: instructions }],
-    );
-    let Ok(scope) = Scope::new(project, None, None) else {
-        return Err(invalid_seat_arguments());
-    };
-    Ok(hull_core::CreateProjectLeadWorkInput {
-        work: CreateWorkInput {
-            task,
-            scope,
-            title: "Initial seat instructions".into(),
-            outcome: "Understand the assigned instructions before taking project work".into(),
-            done_condition: "Read the instructions and be ready for the next delegated assignment."
-                .into(),
-            owner: seat,
-            input: vec![message],
-        },
-        run,
-        owner,
-        wake: WakeId::from_uuid(uuid::Uuid::new_v5(&call_uuid, b"seat-first-message-wake")),
-    })
 }
 
 #[derive(Deserialize)]

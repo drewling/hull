@@ -96,7 +96,7 @@ async fn admitted_message_to_named_teammate_is_saved_during_drain() {
     clippy::too_many_lines,
     reason = "Exercise seat creation, pod assignment and first instructions through Drain and Store reopen."
 )]
-async fn admitted_seat_creation_assigns_pod_and_queues_first_instructions_during_drain() {
+async fn admitted_seat_creation_assigns_pod_and_holds_first_instructions_during_drain() {
     let root = TempDir::new().unwrap();
     let (project, seat, task, pod) = (
         ProjectId::new(),
@@ -214,22 +214,34 @@ async fn admitted_seat_creation_assigns_pod_and_queues_first_instructions_during
         .collect();
     assert_eq!(helpers.len(), 1);
     assert_eq!(helpers[0].pod, Some(pod));
-    let wakes = reopened
-        .pending_wakes_due(project, hull_core::Timestamp::now(), 10)
+    // Creating the seat started no work; its brief leads the first task it is given.
+    assert!(
+        reopened
+            .pending_wakes_due(project, hull_core::Timestamp::now(), 10)
+            .unwrap()
+            .is_empty()
+    );
+    let first = TaskId::new();
+    reopened
+        .create_task_with_input(hull_store::CreateTaskWithInput {
+            project,
+            task: first,
+            title: "First assignment".into(),
+            owner: helpers[0].id,
+            input: vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Start here.".into(),
+                }],
+            )],
+        })
         .unwrap();
-    assert_eq!(wakes.len(), 1);
-    let hull_core::WakeTarget::Project {
-        project: wake_project,
-        task: wake_task,
-        seat: wake_seat,
-    } = wakes[0].target
-    else {
-        panic!("expected project wake")
-    };
-    assert_eq!(wake_project, project);
-    assert_eq!(wake_seat, helpers[0].id);
-    let input = reopened.task_input(project, wake_task).unwrap().unwrap();
-    assert!(format!("{input:?}").contains("Inspect the issue"));
+    let input = format!(
+        "{:?}",
+        reopened.task_input(project, first).unwrap().unwrap()
+    );
+    assert!(input.contains("Inspect the issue") && input.contains("Start here."));
 }
 
 #[tokio::test]

@@ -5,35 +5,6 @@ struct LeadRunAuthority {
     run: RunId,
 }
 
-fn first_work(
-    project: ProjectId,
-    seat: SeatId,
-    run: RunId,
-    owner: SeatId,
-) -> hull_core::CreateProjectLeadWorkInput {
-    let task = hull_core::TaskId::new();
-    hull_core::CreateProjectLeadWorkInput {
-        work: hull_core::CreateWorkInput {
-            task,
-            scope: Scope::new(project, None, None).unwrap(),
-            title: "Initial instructions".into(),
-            outcome: "Ready".into(),
-            done_condition: "Instructions read".into(),
-            owner: seat,
-            input: vec![hull_core::Message::new(
-                hull_core::MessageId::new(),
-                hull_core::Role::User,
-                vec![hull_core::ContentBlock::Text {
-                    text: "Do the requested work.".into(),
-                }],
-            )],
-        },
-        run,
-        owner,
-        wake: hull_core::WakeId::new(),
-    }
-}
-
 fn lead_run_authority(store: &Store, project: ProjectId, lead: SeatId) -> LeadRunAuthority {
     let task = hull_core::TaskId::new();
     store
@@ -122,8 +93,6 @@ fn live_run_cannot_mutate_an_archived_target() {
     let delegated_seat = SeatId::new();
     let mission = hull_core::MissionId::new();
     let slice = hull_core::SliceId::new();
-    let first_input = first_work(f.target, first_seat, f.run, f.owner);
-    let delegated_input = first_work(f.target, delegated_seat, f.run, f.owner);
     let create_seat = |seat| hull_core::CreateSeatInput {
         project: f.target,
         seat,
@@ -134,6 +103,7 @@ fn live_run_cannot_mutate_an_archived_target() {
         actor: Actor::Seat(f.owner),
         initial_model: None,
         checkout: None,
+        first_brief: None,
     };
     let operations = [
         (
@@ -154,7 +124,7 @@ fn live_run_cannot_mutate_an_archived_target() {
         (
             "create seat",
             f.store
-                .create_seat_for_run(create_seat(first_seat), None, &first_input)
+                .create_seat_for_run(create_seat(first_seat), None, (f.run, f.owner))
                 .map(|_| ()),
         ),
         (
@@ -235,7 +205,7 @@ fn live_run_cannot_mutate_an_archived_target() {
         (
             "delegate work",
             f.store
-                .create_seat_for_run(create_seat(delegated_seat), None, &delegated_input)
+                .create_seat_for_run(create_seat(delegated_seat), None, (f.run, f.owner))
                 .map(|_| ()),
         ),
     ];
@@ -275,20 +245,15 @@ fn live_run_cannot_mutate_an_archived_target() {
         .with_connection(|connection| {
             let uncommitted: i64 = connection.query_row(
                 "SELECT (SELECT COUNT(*) FROM pods WHERE id=?1)
-                     + (SELECT COUNT(*) FROM seats WHERE id=?2)
+                     + (SELECT COUNT(*) FROM seats WHERE id IN (?2, ?5))
                      + (SELECT COUNT(*) FROM missions WHERE id=?3)
-                     + (SELECT COUNT(*) FROM slices WHERE id=?4)
-                     + (SELECT COUNT(*) FROM tasks WHERE id IN (?5, ?6))
-                     + (SELECT COUNT(*) FROM wake_intents WHERE id IN (?7, ?8))",
+                     + (SELECT COUNT(*) FROM slices WHERE id=?4)",
                 rusqlite::params![
                     pod.to_string(),
                     first_seat.to_string(),
                     mission.to_string(),
                     slice.to_string(),
-                    first_input.work.task.to_string(),
-                    delegated_input.work.task.to_string(),
-                    first_input.wake.to_string(),
-                    delegated_input.wake.to_string(),
+                    delegated_seat.to_string(),
                 ],
                 |row| row.get(0),
             )?;
@@ -348,13 +313,10 @@ fn seat_creation_requires_a_live_project_member_run() {
         actor: Actor::Seat(worker),
         initial_model: None,
         checkout: None,
+        first_brief: None,
     };
     assert!(matches!(
-        store.create_seat_for_run(
-            input.clone(),
-            None,
-            &first_work(project, new_seat, authority.run, lead)
-        ),
+        store.create_seat_for_run(input.clone(), None, (authority.run, lead)),
         Err(StoreError::Work(crate::WorkErrorKind::WrongOwner))
     ));
     store
@@ -362,11 +324,7 @@ fn seat_creation_requires_a_live_project_member_run() {
         .unwrap();
     assert!(
         store
-            .create_seat_for_run(
-                input.clone(),
-                None,
-                &first_work(project, new_seat, authority.run, worker)
-            )
+            .create_seat_for_run(input.clone(), None, (authority.run, worker))
             .is_err()
     );
     assert!(
@@ -378,35 +336,11 @@ fn seat_creation_requires_a_live_project_member_run() {
             .any(|seat| seat.id == new_seat)
     );
     let live = lead_run_authority(&store, project, worker);
-    let work = first_work(project, new_seat, live.run, worker);
-    let mut empty_input = work.clone();
-    empty_input.work.input.clear();
-    assert!(matches!(
-        store.create_seat_for_run(input.clone(), None, &empty_input),
-        Err(StoreError::Work(
-            crate::WorkErrorKind::InvalidExecutionInput
-        ))
-    ));
-    assert!(matches!(
-        store.seat_role_prompt(Some(project), new_seat),
-        Err(StoreError::Team(crate::TeamErrorKind::SeatNotFound))
-    ));
-    let mut wrong_target = work.clone();
-    wrong_target.work.owner = worker;
-    assert!(matches!(
-        store.create_seat_for_run(input.clone(), None, &wrong_target),
-        Err(StoreError::Work(
-            crate::WorkErrorKind::InvalidExecutionInput
-        ))
-    ));
-    assert!(matches!(
-        store.seat_role_prompt(Some(project), new_seat),
-        Err(StoreError::Team(crate::TeamErrorKind::SeatNotFound))
-    ));
+    let work = (live.run, worker);
     let mut invalid = input.clone();
     invalid.icon = Some("unapproved".into());
     assert!(matches!(
-        store.create_seat_for_run(invalid, None, &work),
+        store.create_seat_for_run(invalid, None, work),
         Err(StoreError::Team(crate::TeamErrorKind::InvalidSeatInput(
             crate::SeatInputKind::Identity
         )))
@@ -414,7 +348,7 @@ fn seat_creation_requires_a_live_project_member_run() {
     let mut invalid = input.clone();
     invalid.role_prompt = Some("  ".into());
     assert!(matches!(
-        store.create_seat_for_run(invalid, None, &work),
+        store.create_seat_for_run(invalid, None, work),
         Err(StoreError::Team(crate::TeamErrorKind::InvalidSeatInput(
             crate::SeatInputKind::Identity
         )))
@@ -422,13 +356,13 @@ fn seat_creation_requires_a_live_project_member_run() {
     let mut invalid = input.clone();
     invalid.role_prompt = Some("x".repeat(hull_core::MAX_SEAT_ROLE_PROMPT_BYTES + 1));
     assert!(matches!(
-        store.create_seat_for_run(invalid, None, &work),
+        store.create_seat_for_run(invalid, None, work),
         Err(StoreError::Team(crate::TeamErrorKind::InvalidSeatInput(
             crate::SeatInputKind::Identity
         )))
     ));
     assert!(matches!(
-        store.create_seat_for_run(input.clone(), Some(PodId::new()), &work),
+        store.create_seat_for_run(input.clone(), Some(PodId::new()), work),
         Err(StoreError::Team(crate::TeamErrorKind::Pod(
             crate::PodErrorKind::NotFound
         )))
@@ -437,30 +371,8 @@ fn seat_creation_requires_a_live_project_member_run() {
         store.seat_role_prompt(Some(project), new_seat),
         Err(StoreError::Team(crate::TeamErrorKind::SeatNotFound))
     ));
-    let existing_task = hull_core::TaskId::new();
-    store
-        .create_task(project, existing_task, "Existing", worker)
-        .unwrap();
-    let mut conflicting = work.clone();
-    conflicting.work.task = existing_task;
-    assert!(matches!(
-        store.create_seat_for_run(input.clone(), None, &conflicting),
-        Err(StoreError::Persistence(crate::PersistenceError::Sqlite(_)))
-    ));
-    assert!(matches!(
-        store.seat_role_prompt(Some(project), new_seat),
-        Err(StoreError::Team(crate::TeamErrorKind::SeatNotFound))
-    ));
     let pod = create_test_pod(&store, project, worker, "Review");
-    store.create_seat_for_run(input, Some(pod), &work).unwrap();
-    assert_eq!(
-        store.task_input(project, work.work.task).unwrap(),
-        Some(work.work.input.clone())
-    );
-    let snapshot = store.work_snapshot(project, work.work.task, 8).unwrap();
-    assert_eq!(snapshot.owner, new_seat);
-    assert_eq!(snapshot.state, crate::TaskState::Pending);
-    assert_eq!(snapshot.input.as_ref(), Some(&work.work.input));
+    store.create_seat_for_run(input, Some(pod), work).unwrap();
     assert_eq!(
         store
             .project_roster(project, 10)
@@ -471,21 +383,6 @@ fn seat_creation_requires_a_live_project_member_run() {
             .unwrap()
             .pod,
         Some(pod)
-    );
-    assert!(
-        store
-            .pending_wakes_due(project, hull_core::Timestamp::now(), 10_000)
-            .unwrap()
-            .iter()
-            .any(|wake| wake.id == work.wake
-                && wake.state == hull_core::WakeState::Pending
-                && wake.stop_reason.is_none()
-                && wake.target
-                    == hull_core::WakeTarget::Project {
-                        project,
-                        task: work.work.task,
-                        seat: new_seat
-                    })
     );
     assert_eq!(
         store
@@ -516,20 +413,6 @@ fn seat_creation_requires_a_live_project_member_run() {
     );
     drop(store);
     let reopened = Store::open(directory.path().join("team.sqlite3")).unwrap();
-    let reopened_snapshot = reopened.work_snapshot(project, work.work.task, 8).unwrap();
-    assert_eq!(reopened_snapshot.title, snapshot.title);
-    assert_eq!(reopened_snapshot.input, snapshot.input);
-    assert_eq!(reopened_snapshot.owner, snapshot.owner);
-    assert_eq!(reopened_snapshot.state, snapshot.state);
-    assert!(
-        reopened
-            .pending_wakes_due(project, hull_core::Timestamp::now(), 10_000)
-            .unwrap()
-            .iter()
-            .any(|wake| wake.id == work.wake
-                && wake.state == hull_core::WakeState::Pending
-                && wake.stop_reason.is_none())
-    );
     assert_eq!(
         reopened
             .seat_role_prompt(Some(project), new_seat)
@@ -690,4 +573,80 @@ fn lead_slice_creation_rejects_mission_from_another_project() {
         Err(StoreError::Work(crate::WorkErrorKind::MissionNotFound))
     ));
     assert_eq!(store.project_mission_snapshot(project).unwrap(), before);
+}
+
+#[test]
+fn a_new_seat_runs_nothing_and_its_brief_leads_its_first_task_only() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path().join("brief.sqlite3")).unwrap();
+    let project = ProjectId::new();
+    let lead = SeatId::new();
+    create_lead_project(&store, directory.path(), project, lead);
+    let authority = lead_run_authority(&store, project, lead);
+    let seat = SeatId::new();
+    store
+        .create_seat_for_run(
+            hull_core::CreateSeatInput {
+                project,
+                seat,
+                name: "Analyst".into(),
+                role: "worker".into(),
+                icon: None,
+                role_prompt: None,
+                actor: Actor::Seat(lead),
+                initial_model: None,
+                checkout: None,
+                first_brief: Some("You review evidence.".into()),
+            },
+            None,
+            (authority.run, lead),
+        )
+        .unwrap();
+    assert!(
+        store
+            .pending_wakes_due(project, hull_core::Timestamp::now(), 10_000)
+            .unwrap()
+            .iter()
+            .all(|wake| !matches!(
+                wake.target,
+                hull_core::WakeTarget::Project { seat: target, .. } if target == seat
+            ))
+    );
+    let text = |messages: &[hull_core::Message]| -> Vec<String> {
+        messages
+            .iter()
+            .flat_map(|message| message.content())
+            .filter_map(|block| match block {
+                hull_core::ContentBlock::Text { text } => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    let assign = |title: &str, request: &str| {
+        let task = hull_core::TaskId::new();
+        store
+            .create_task_with_input(crate::CreateTaskWithInput {
+                project,
+                task,
+                title: title.into(),
+                owner: seat,
+                input: vec![hull_core::Message::new(
+                    hull_core::MessageId::new(),
+                    hull_core::Role::User,
+                    vec![hull_core::ContentBlock::Text {
+                        text: request.into(),
+                    }],
+                )],
+            })
+            .unwrap();
+        text(&store.task_input(project, task).unwrap().unwrap())
+    };
+    assert_eq!(
+        assign("First", "Check the ledger."),
+        ["You review evidence.", "Check the ledger."]
+    );
+    assert_eq!(
+        assign("Second", "Check the receipts."),
+        ["Check the receipts."]
+    );
 }

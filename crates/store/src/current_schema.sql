@@ -170,6 +170,8 @@ CREATE TABLE seats(
     role TEXT NOT NULL,
     icon TEXT,
     role_prompt TEXT,
+    -- A brief from the creating lead, delivered once with the seat's first assigned task.
+    first_brief TEXT,
     created_at TEXT NOT NULL,
     pod_id TEXT REFERENCES pods(id),
     model_route_current_json TEXT,

@@ -3,7 +3,7 @@ use super::{
     ProjectRoster, ProjectSeatCursor, ProjectSeatPage, SeatId, SeatRecord, Store, StoreError,
     Timestamp, TransactionBehavior, params, parse_id, parse_timestamp, validate_project_exists,
 };
-use hull_core::{Actor, CreateProjectLeadWorkInput, CreateSeatInput, PodId, RunId};
+use hull_core::{Actor, CreateSeatInput, PodId, RunId};
 use std::path::PathBuf;
 
 /// Rejects a name another project seat already uses, ignoring case and surrounding space, so
@@ -60,6 +60,7 @@ fn insert_seat(
         role_prompt,
         initial_model,
         checkout,
+        first_brief,
         ..
     } = input;
     let initial_model = initial_model
@@ -103,8 +104,8 @@ fn insert_seat(
         )));
     }
     transaction.execute(
-        "INSERT INTO seats(id,project_id,name,role,created_at,model_route_current_json,icon,role_prompt,pod_id,checkout_path) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
-        params![seat.to_string(), project.to_string(), name, role, Timestamp::now().to_string(), initial_model, icon, role_prompt, pod.map(|id| id.to_string()), checkout.as_deref().map(|path| std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str()))],
+        "INSERT INTO seats(id,project_id,name,role,created_at,model_route_current_json,icon,role_prompt,pod_id,checkout_path,first_brief) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+        params![seat.to_string(), project.to_string(), name, role, Timestamp::now().to_string(), initial_model, icon, role_prompt, pod.map(|id| id.to_string()), checkout.as_deref().map(|path| std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str())), first_brief],
     )?;
     Ok(())
 }
@@ -179,6 +180,7 @@ impl Store {
             actor: Actor::User,
             initial_model: None,
             checkout: None,
+            first_brief: None,
         })
     }
 
@@ -196,15 +198,16 @@ impl Store {
         })
     }
 
-    /// Creates a project member and its first work under a live run owner's authority.
+    /// Creates a project member under a live run owner's authority. A brief in `input` waits for
+    /// the seat's first assigned task; creating the seat starts no work.
     ///
     /// # Errors
-    /// Returns an error if the actor, run, pod, work or seat is invalid, or persistence fails.
+    /// Returns an error if the actor, run, pod or seat is invalid, or persistence fails.
     pub fn create_seat_for_run(
         &self,
         input: CreateSeatInput,
         pod: Option<PodId>,
-        work: &CreateProjectLeadWorkInput,
+        authority: (RunId, SeatId),
     ) -> Result<(), StoreError> {
         self.with_connection(|connection| {
             let transaction =
@@ -213,27 +216,10 @@ impl Store {
                 &transaction,
                 input.project,
                 input.actor,
-                Some((work.run, work.owner)),
+                Some(authority),
             )?;
-            if work.work.scope.project() != input.project || work.work.owner != input.seat {
-                return Err(StoreError::Work(crate::WorkErrorKind::InvalidExecutionInput));
-            }
-            let task_input = crate::work_creation::task_input_json(&work.work.input)?;
-            crate::work_validation::validate_scope_mission_and_slice(&transaction, &work.work.scope)?;
             ensure_unique_seat_name(&transaction, input.project, &input.name, input.seat)?;
             insert_seat(&transaction, input, pod)?;
-            let first = &work.work;
-            transaction.execute(
-                "INSERT INTO tasks(id,project_id,title,owner,mission_id,slice_id,outcome,done_condition,input_json)
-                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
-                params![first.task.to_string(), first.scope.project().to_string(), first.title, first.owner.to_string(),
-                    first.scope.mission().map(|id| id.to_string()), first.scope.slice().map(|id| id.to_string()),
-                    first.outcome, first.done_condition, task_input],
-            )?;
-            transaction.execute(
-                "INSERT INTO wake_intents(id,project_id,task_id,target_seat,state) VALUES(?1,?2,?3,?4,'pending')",
-                params![work.wake.to_string(), first.scope.project().to_string(), first.task.to_string(), first.owner.to_string()],
-            )?;
             transaction.commit()?;
             Ok(())
         })
