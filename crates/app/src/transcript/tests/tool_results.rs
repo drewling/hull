@@ -596,7 +596,7 @@ fn calls_stay_running_only_while_the_run_can_still_be_running_them() {
     let live = std::collections::HashSet::new();
 
     // The first call is running; the others wait their turn.
-    let pairs = transcript_tool_pairs(&[calls.clone()], &live);
+    let pairs = transcript_tool_pairs(std::slice::from_ref(&calls), &live);
     assert!(ids.iter().all(|id| cancelled(&pairs, *id).is_none()));
 
     // A result for the second call means the first was passed over; the third still runs.
