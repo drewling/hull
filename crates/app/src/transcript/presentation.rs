@@ -323,7 +323,7 @@ impl TranscriptView {
         let rows = self.rows.clone();
         let provisional_text = self.provisional_text.clone();
         let provisional_reasoning = self.provisional_reasoning.clone();
-        let live_thinking_open = self.live_thinking_open;
+        let live_thinking = self.live_thinking.state(&());
         let activity = self
             .tool_activity
             .as_ref()
@@ -366,7 +366,7 @@ impl TranscriptView {
                             render_thinking_row(
                                 ThinkingRow::Live,
                                 &provisional_reasoning,
-                                live_thinking_open,
+                                live_thinking,
                                 weak,
                                 cx,
                             )
@@ -600,7 +600,7 @@ impl TranscriptView {
                                         row.child(render_thinking_row(
                                             ThinkingRow::Live,
                                             &provisional_reasoning,
-                                            live_thinking_open,
+                                            live_thinking,
                                             render_context.weak,
                                             render_context.cx,
                                         ))
@@ -865,7 +865,7 @@ fn render_message_row(
             .child(render_thinking_row(
                 ThinkingRow::Saved(key),
                 summary,
-                render_context.expanded_thinking.contains(&key),
+                render_context.expanded_thinking.state(&key),
                 render_context.weak,
                 render_context.cx,
             ))

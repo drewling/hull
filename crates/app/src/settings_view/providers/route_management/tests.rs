@@ -152,7 +152,10 @@ async fn model_page_settings(
     Box<dyn std::any::Any>,
 ) {
     test_cx.executor().allow_parking();
-    test_cx.update(crate::theme::init_test_app);
+    test_cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_reduce_motion(true);
+    });
     let (root, runtime, executor, project_data) =
         crate::runtime_data::test_support::local_project_fixture();
     let (endpoint, server) = model_list_server(bodies);

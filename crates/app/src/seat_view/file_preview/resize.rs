@@ -97,13 +97,17 @@ impl FilePreview {
     /// Lays out the host's content with the panel beside it. A pane too narrow for both shows
     /// the open panel alone. Escape closes the panel before the host sees it.
     pub(crate) fn render_split(
-        &self,
+        &mut self,
         host: gpui::AnyElement,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let viewer_open = self.file_viewer.is_some();
         let narrow = self.viewer_replaces_host();
+        if viewer_open || narrow {
+            // A file that opens mid-close wins over the panel that was shutting.
+            self.closing = None;
+        }
         let entity = cx.entity();
         self.track_file_resize(div().relative().w_full().flex_1().min_h_0().flex(), cx)
             .on_prepaint(move |bounds, window, cx| {
@@ -139,15 +143,29 @@ impl FilePreview {
                 view.child(self.render_file_viewer(true, window, cx))
             })
             .when(!narrow, |view| {
+                // A panel handed over from another view draws fully open once, then shuts.
+                let first_draw = self
+                    .closing
+                    .as_ref()
+                    .is_some_and(|closing| !closing.started);
                 let progress = crate::interaction_motion::panel_progress(
                     "file-viewer-split",
-                    viewer_open,
+                    viewer_open || first_draw,
                     window,
                     cx,
                 );
+                if first_draw {
+                    if let Some(closing) = &mut self.closing {
+                        closing.started = true;
+                    }
+                    window.request_animation_frame();
+                } else if !viewer_open && progress <= 0. {
+                    self.closing = None;
+                }
                 let divider = FileDivider::Viewer;
                 let width = self.file_panel_width(divider, window);
-                view.when(viewer_open || progress > 0., |view| {
+                let closing = self.closing.is_some();
+                view.when(viewer_open || closing || progress > 0., |view| {
                     view.child(
                         div()
                             .w(px(width * progress))
@@ -159,6 +177,9 @@ impl FilePreview {
                             .overflow_hidden()
                             .when(viewer_open, |clip| {
                                 clip.child(self.render_file_viewer(false, window, cx))
+                            })
+                            .when(!viewer_open && closing, |clip| {
+                                clip.child(self.render_closing_viewer(window, cx))
                             }),
                     )
                     .when(viewer_open, |view| {
@@ -182,6 +203,31 @@ impl FilePreview {
                     })
                 })
             })
+    }
+
+    /// The outgoing panel, drawn as it was and covered so it cannot be clicked while it shrinks.
+    fn render_closing_viewer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
+        let Some(closing) = self.closing.take() else {
+            return div();
+        };
+        self.file_viewer = Some(closing.viewer);
+        self.file_tree = closing.tree;
+        let panel = self
+            .render_file_viewer(false, window, cx)
+            .into_any_element();
+        if let Some(viewer) = self.file_viewer.take() {
+            self.closing = Some(super::Closing {
+                viewer,
+                tree: self.file_tree.take(),
+                started: true,
+            });
+        }
+        div()
+            .relative()
+            .h_full()
+            .flex_none()
+            .child(panel)
+            .child(div().absolute().size_full().top_0().left_0().occlude())
     }
 
     pub(super) fn file_resize_handle(

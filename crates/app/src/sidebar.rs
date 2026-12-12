@@ -25,10 +25,7 @@ mod rows;
 pub(crate) use projects::PROJECT_PAGE_SIZE;
 pub(crate) use projects::load_consistent_project_window;
 
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-};
+use std::{cell::RefCell, rc::Rc};
 
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, FocusHandle, InteractiveElement, IntoElement,
@@ -166,10 +163,10 @@ pub(crate) struct Sidebar {
     /// The seats last listed for a project, so only seats added while the window is open animate in.
     listed_seats: Option<(ProjectId, std::collections::HashSet<hull_core::SeatId>)>,
     entering_seats: std::collections::HashMap<hull_core::SeatId, std::time::Instant>,
-    /// Where the first seat's icon box sits in the expanded list and where the sidebar body
-    /// starts, measured as they paint, so the rail's seat icons can slide to their expanded place.
-    list_seat_icon: Rc<Cell<Option<gpui::Point<Pixels>>>>,
-    body_top: Rc<Cell<Option<Pixels>>>,
+    /// Where each seat's icon slot paints in the rail and in the expanded list, so one icon per
+    /// seat can travel between them as the sidebar opens and closes.
+    rail_icons: rail::SeatIcons,
+    list_icons: rail::SeatIcons,
 }
 
 impl EventEmitter<SidebarEvent> for Sidebar {}
@@ -197,28 +194,13 @@ impl Sidebar {
             scrolled_focus: std::cell::Cell::new(None),
             listed_seats: None,
             entering_seats: std::collections::HashMap::new(),
-            list_seat_icon: Rc::default(),
-            body_top: Rc::default(),
+            rail_icons: rail::SeatIcons::default(),
+            list_icons: rail::SeatIcons::default(),
         }
     }
 
     pub(crate) fn projects(&self) -> &[ProjectListItem] {
         &self.projects
-    }
-
-    /// How far the rail's first seat icon travels to meet the expanded list's; none until the
-    /// list has painted.
-    fn seat_icon_slide(&self) -> (f32, f32) {
-        let (Some(icon), Some(body_top)) = (self.list_seat_icon.get(), self.body_top.get()) else {
-            return (0., 0.);
-        };
-        let inset = (list::SIDEBAR_SEAT_AVATAR_SIZE - crate::theme::INLINE_ICON_SIZE) / 2.;
-        let rail = (SIDEBAR_RAIL_WIDTH - crate::theme::INLINE_ICON_SIZE) / 2.;
-        let rail_row = (rail::SIDEBAR_RAIL_BUTTON - crate::theme::INLINE_ICON_SIZE) / 2.;
-        (
-            f32::from(icon.x) + inset - rail,
-            f32::from(icon.y) + inset - f32::from(body_top) - rail_row,
-        )
     }
 
     pub(crate) fn loaded_project_count(&self) -> Option<usize> {
@@ -418,6 +400,19 @@ impl Sidebar {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let progress = morph.progress;
+        // Between the layouts each seat's icon is drawn once, moving from its rail slot to its list
+        // slot. The list draws its seats only for the open, unarchived selected project.
+        let listed = props.selected_project.is_some_and(|selected| {
+            self.projects
+                .iter()
+                .any(|project| project.id == selected && project.archived_at.is_none())
+        });
+        let travelling =
+            listed && matches!(props.seats, SeatList::Ready(_)) && progress > 0. && progress < 1.;
+        for icons in [&mut self.rail_icons, &mut self.list_icons] {
+            icons.travelling = travelling;
+            icons.slots.borrow_mut().clear();
+        }
         let theme = cx.hull_theme();
         let weak = cx.weak_entity();
         let width = if props.overlay {
@@ -446,15 +441,7 @@ impl Sidebar {
                 cx,
             ));
         self.seat_focus_handles.clear();
-        let body_top = self.body_top.clone();
-        let mut body = div().relative().flex_1().min_h_0().w_full().child(
-            gpui::canvas(
-                move |bounds, _, _| body_top.set(Some(bounds.top())),
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .size_full(),
-        );
+        let mut body = div().relative().flex_1().min_h_0().w_full();
         if progress > 0. || !morph.rail {
             body = body.child(
                 div()
@@ -476,23 +463,35 @@ impl Sidebar {
             );
         }
         if progress < 1. || morph.rail {
-            let (seat_list, seat_focus_handles) =
-                rail::seat_list(props, rail_focus, &handles.seat_scroll, window, cx);
+            let (seat_list, seat_focus_handles) = rail::seat_list(
+                props,
+                rail_focus,
+                &handles.seat_scroll,
+                &self.rail_icons,
+                window,
+                cx,
+            );
             self.seat_focus_handles = seat_focus_handles;
-            // The rail's seat icons slide to where the expanded list draws them as the sidebar opens.
-            let (slide_x, slide_y) = self.seat_icon_slide();
             body = body.child(
                 div()
                     .absolute()
-                    .top(px(slide_y * progress))
+                    .top_0()
                     .bottom_0()
-                    .left(px(slide_x * progress))
+                    .left_0()
                     .w(px(SIDEBAR_RAIL_WIDTH))
                     .flex()
                     .flex_col()
                     .opacity(1. - progress)
                     .child(seat_list),
             );
+        }
+        if let (true, SeatList::Ready(seats)) = (travelling, &props.seats) {
+            body = body.child(rail::travelling_seat_icons(
+                seats.clone(),
+                self.rail_icons.slots.clone(),
+                self.list_icons.slots.clone(),
+                progress,
+            ));
         }
         let footer = div()
             .w_full()

@@ -273,6 +273,75 @@ async fn invalid_image_shows_the_file_error_and_retry(cx: &mut gpui::TestAppCont
 }
 
 #[gpui::test]
+async fn closing_the_wide_viewer_keeps_the_file_drawn_until_the_split_has_shut(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::test_wait::RealCondition as _;
+    let clock = cx.executor().clone();
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("broken.png"), b"not a png").unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![]));
+    let (runtime, data, target, seat, _) = scripted_model_fixture(root.path(), &executor, provider);
+    let (harness, window) = cx.add_window_view(|window, cx| SeatViewFocusHarness {
+        view: SeatView::new(
+            data.host_data(),
+            target,
+            Some((data.clone(), seat)),
+            window,
+            cx,
+        )
+        .unwrap(),
+    });
+    let view = window.update(|_, cx| harness.read(cx).view.clone());
+    window.simulate_resize(gpui::size(px(1280.), px(800.)));
+    window.update(|window, cx| {
+        preview(&view, cx).update(cx, |view, cx| {
+            view.request_file(root.path().join("broken.png"), None, window, cx);
+        });
+    });
+    window
+        .real_condition_for(
+            &view,
+            std::time::Duration::from_secs(10),
+            "file read",
+            |view, cx| view.file_preview.read(cx).is_open(),
+        )
+        .await;
+    window.run_until_parked();
+    clock.advance_clock(crate::interaction_motion::smooth().0);
+    window.update(|window, cx| {
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    window.update(|window, cx| {
+        preview(&view, cx).update(cx, |view, cx| view.close_file_viewer(window, cx));
+        window.draw(cx).clear(cx);
+    });
+    assert!(!window.update(|_, cx| preview(&view, cx).read(cx).is_open()));
+    assert!(
+        window.debug_bounds("file-viewer").is_some(),
+        "the outgoing file stays drawn while the split shrinks"
+    );
+    clock.advance_clock(crate::interaction_motion::smooth().0);
+    for _ in 0..3 {
+        window.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+        });
+    }
+    assert!(
+        window.debug_bounds("file-viewer").is_none(),
+        "the outgoing file is released once the split has shut"
+    );
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 #[expect(
     clippy::too_many_lines,
     reason = "The retry and close preserve one mounted draft journey."

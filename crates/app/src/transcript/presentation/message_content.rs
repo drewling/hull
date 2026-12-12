@@ -1,6 +1,6 @@
 use super::{
-    Role, ToolCallId, TranscriptCodeScrollControl, TranscriptCopyTarget, TranscriptMessageKey,
-    TranscriptToolPairs, TranscriptView, Window, div, point, px,
+    Disclosures, Role, ToolCallId, TranscriptCodeScrollControl, TranscriptCopyTarget,
+    TranscriptMessageKey, TranscriptToolPairs, TranscriptView, Window, div, point, px,
 };
 use crate::theme::ActiveHullTheme as _;
 use gpui::ScrollHandle;
@@ -138,11 +138,11 @@ pub(super) struct TranscriptRenderContext<'a> {
     pub(super) copy_was_focused: &'a std::rc::Rc<std::cell::Cell<bool>>,
     pub(super) code_scroll_controls: &'a HashMap<TranscriptCopyTarget, TranscriptCodeScrollControl>,
     pub(super) expanded_message_details: &'a HashSet<TranscriptMessageKey>,
-    pub(super) expanded_tool_calls: &'a HashMap<(TranscriptMessageKey, ToolCallId), bool>,
+    pub(super) expanded_tool_calls: &'a Disclosures<(TranscriptMessageKey, ToolCallId)>,
     pub(super) tool_pairs: &'a TranscriptToolPairs,
     pub(super) tool_groups: &'a super::tool_calls::ToolGroups,
-    pub(super) expanded_tool_groups: &'a HashSet<TranscriptMessageKey>,
-    pub(super) expanded_thinking: &'a HashSet<TranscriptMessageKey>,
+    pub(super) expanded_tool_groups: &'a Disclosures<TranscriptMessageKey>,
+    pub(super) expanded_thinking: &'a Disclosures<TranscriptMessageKey>,
     pub(super) live_shell: &'a HashMap<ToolCallId, hull_runtime::LiveShellOutput>,
     pub(super) rows: &'a [super::TranscriptRow],
     pub(super) row_index: usize,

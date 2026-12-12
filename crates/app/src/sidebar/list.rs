@@ -11,7 +11,7 @@ use hull_core::ProjectListItem;
 use hull_core::SeatView;
 
 use super::menu::{ProjectMenu, project_actions_button, project_actions_menu};
-use super::rail::seat_avatar;
+use super::rail::SeatIcons;
 use super::{Active, SeatList, Sidebar, SidebarEvent, SidebarProps};
 use crate::components::{empty_state_note, error_state_with_button};
 use crate::hull_row::HullRow;
@@ -125,7 +125,7 @@ impl Sidebar {
                     props,
                     ring,
                     |seat| self.seat_entering(seat, now),
-                    &self.list_seat_icon,
+                    &self.list_icons,
                     &weak,
                     cx,
                 );
@@ -491,7 +491,7 @@ fn project_tree(
     props: &SidebarProps,
     ring: bool,
     entering: impl Fn(hull_core::SeatId) -> bool,
-    first_icon: &std::rc::Rc<std::cell::Cell<Option<gpui::Point<gpui::Pixels>>>>,
+    icons: &SeatIcons,
     weak: &WeakEntity<Sidebar>,
     cx: &gpui::App,
 ) -> Vec<AnyElement> {
@@ -531,9 +531,8 @@ fn project_tree(
                 let selected = props.selected_seat == Some(seat.seat);
                 let focused = ring && props.rail_index == index;
                 let handle = (focused && !props.overlay).then_some(&props.roster_focus);
-                let probe = (index == 0).then(|| first_icon.clone());
                 let content =
-                    div().child(seat_row(seat, selected, focused, handle, probe, weak, cx));
+                    div().child(seat_row(seat, selected, focused, handle, icons, weak, cx));
                 let row = div()
                     .w_full()
                     .when(index + 1 < seats.len(), |row| row.mb(px(spacing::XXXS)))
@@ -570,7 +569,7 @@ fn seat_row(
     selected: bool,
     keyboard_focused: bool,
     focus: Option<&FocusHandle>,
-    icon_probe: Option<std::rc::Rc<std::cell::Cell<Option<gpui::Point<gpui::Pixels>>>>>,
+    icons: &SeatIcons,
     weak: &WeakEntity<Sidebar>,
     cx: &gpui::App,
 ) -> impl IntoElement {
@@ -610,20 +609,7 @@ fn seat_row(
                 .min_w_0()
                 .items_center()
                 .gap(px(spacing::XS))
-                .child(
-                    div()
-                        .relative()
-                        .flex_none()
-                        .child(seat_avatar(seat, SIDEBAR_SEAT_AVATAR_SIZE, cx))
-                        .children(icon_probe.map(|probe| {
-                            gpui::canvas(
-                                move |bounds, _, _| probe.set(Some(bounds.origin)),
-                                |_, _, _, _| {},
-                            )
-                            .absolute()
-                            .size_full()
-                        })),
-                )
+                .child(icons.slot(seat, SIDEBAR_SEAT_AVATAR_SIZE, cx))
                 .child(
                     div()
                         .min_w_0()
