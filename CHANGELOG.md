@@ -2,6 +2,22 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-alpha.33 (2026-12-12)
+
+### New
+
+- Hold Command and scroll over the tiled chats to widen or narrow every column together. The three grips on each tile still resize that tile, and the extra column divider is gone.
+
+### Improved
+
+- Commands, skills and Thinking rows in the transcript sit closer together, so a busy turn takes less room.
+- Hull uses less memory while a reply streams, when a Markdown file is open beside the chat and when you take back a message with a large attachment.
+
+### Fixed
+
+- A group of commands no longer swallows the Thinking row between them. Commands before and after it open on their own.
+- Settings stays sharp while the Briefing row appears or clears in the sidebar.
+
 ## v0.1.0-alpha.32 (2026-12-12)
 
 ### New
