@@ -101,10 +101,8 @@ fn pages_reject_invalid_utf8_offsets_and_malformed_file_content() {
         ),
         Err(PageError::InvalidPage)
     ));
-    assert!(matches!(
-        Request::parse(&json!({"offset":1})),
-        Err(PageError::InvalidPage)
-    ));
+    // A continuation needs only its offset, and an oversized page size is clamped.
+    assert!(Request::parse(&json!({"offset":1,"max_bytes":1_000_000})).is_ok());
 
     let mut malformed = vec![b'a'; 8191];
     malformed.extend_from_slice("🦀".as_bytes());

@@ -33,7 +33,7 @@ impl Request {
             .map_or(Ok(MAX_PAGE_BYTES), |value| {
                 value
                     .as_u64()
-                    .and_then(|value| usize::try_from(value).ok())
+                    .map(|value| usize::try_from(value).unwrap_or(MAX_PAGE_BYTES))
                     .ok_or(PageError::InvalidPage)
             })?;
         let version = arguments
@@ -45,10 +45,8 @@ impl Request {
                     .ok_or(PageError::InvalidPage)
             })
             .transpose()?;
-        if !(4..=MAX_PAGE_BYTES).contains(&max_bytes)
-            || offset.checked_add(max_bytes as u64).is_none()
-            || (offset > 0 && version.is_none())
-        {
+        let max_bytes = max_bytes.clamp(4, MAX_PAGE_BYTES);
+        if offset.checked_add(max_bytes as u64).is_none() {
             return Err(PageError::InvalidPage);
         }
         Ok(Self {
@@ -73,7 +71,7 @@ impl PageError {
         let (code, message) = match self {
             Self::InvalidPage => (
                 "invalid_file_page",
-                "Use a UTF-8 byte boundary offset, max_bytes from 4 to 65536, and the returned version for continuation.",
+                "Use a UTF-8 byte boundary offset (continue at next_offset); max_bytes and version are optional.",
             ),
             Self::InvalidUtf8 => ("file_not_utf8", "The file is not valid UTF-8 text."),
             Self::Changed => (
@@ -114,6 +112,7 @@ pub(super) struct PageRead {
     pub(super) version: ContentHash,
     pub(super) offset: u64,
     pub(super) end_offset: u64,
+    pub(super) complete: bool,
 }
 
 pub(super) fn read(
@@ -181,6 +180,7 @@ pub(super) fn read_file(
         version: hash,
         offset: request.offset,
         end_offset,
+        complete: page.complete,
     })
 }
 

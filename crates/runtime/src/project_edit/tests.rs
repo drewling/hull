@@ -45,21 +45,22 @@ fn edit_receipt_survives_intervening_rounds_but_is_scoped_to_run() {
     );
     assert!(
         ledger
-            .take_for_edit(project, seat, other_run, 2, "src/lib.rs")
+            .receipt_for_edit(project, seat, other_run, 2, "src/lib.rs")
             .is_none()
     );
     assert_eq!(
-        ledger.take_for_edit(project, seat, run, 4, "src/lib.rs"),
+        ledger.receipt_for_edit(project, seat, run, 4, "src/lib.rs"),
         Some(ReadReceipt {
             hash,
             page_range: None,
             identity: identity(),
         })
     );
+    // A receipt stays until a success, a changed file or a new read replaces it.
     assert!(
         ledger
-            .take_for_edit(project, seat, run, 2, "src/lib.rs")
-            .is_none()
+            .receipt_for_edit(project, seat, run, 2, "src/lib.rs")
+            .is_some()
     );
 }
 

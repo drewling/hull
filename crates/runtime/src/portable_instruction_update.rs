@@ -128,7 +128,7 @@ async fn validate_update(
             ));
         }
     };
-    let Some(read_hash) = project_edit::take_read_receipt(
+    let Some(read_hash) = project_edit::read_receipt(
         runtime,
         project,
         seat,

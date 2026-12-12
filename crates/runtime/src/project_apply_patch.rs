@@ -127,7 +127,7 @@ impl Runtime {
                 Operation::Add { .. } => continue,
                 Operation::Update { path, .. } | Operation::Delete { path } => path,
             };
-            let Some(receipt) = crate::project_edit::take_read_receipt(
+            let Some(receipt) = crate::project_edit::read_receipt(
                 self, project, run.owner, run.run, tool_round, path,
             ) else {
                 return patch_error("read_required", &format!("read {path} before patching it"));
