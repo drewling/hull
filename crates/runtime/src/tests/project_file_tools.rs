@@ -603,12 +603,7 @@ async fn tool_error_for(
     let project_root = root.path().join("project");
     fs::create_dir_all(&project_root).unwrap();
     fs::write(project_root.join("notes.txt"), "before\n").unwrap();
-    let (project, seat, task, run) = (
-        ProjectId::new(),
-        SeatId::new(),
-        TaskId::new(),
-        RunId::new(),
-    );
+    let (project, seat, task, run) = (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
     let runtime = test_runtime_with_tools(
         root.path(),
         tool_then_done(tool, arguments),
@@ -675,8 +670,14 @@ async fn write_file_explains_null_and_hash_and_never_treats_quoted_null_as_creat
 #[tokio::test]
 async fn patch_names_the_missing_boundary_marker() {
     for (patch, expected) in [
-        ("*** Update File: notes.txt\n*** End Patch", "*** Begin Patch"),
-        ("*** Begin Patch\n*** Update File: notes.txt", "*** End Patch"),
+        (
+            "*** Update File: notes.txt\n*** End Patch",
+            "*** Begin Patch",
+        ),
+        (
+            "*** Begin Patch\n*** Update File: notes.txt",
+            "*** End Patch",
+        ),
     ] {
         let (code, message, _) = tool_error_for(
             "project.apply_patch",

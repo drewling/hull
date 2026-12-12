@@ -416,6 +416,7 @@ impl Runtime {
                         | "project.create_pod"
                         | "project.rename_seat"
                         | "project.remove_seat"
+                        | "project.remove_team_object"
                         | "project.create_slice"
                         | "project.create_mission"
                         | "project.create_seat"

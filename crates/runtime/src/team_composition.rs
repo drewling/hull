@@ -6,6 +6,7 @@ use crate::{
     RenameSeatInput, RunId, Runtime, RuntimeError, SeatId, SetSeatPodInput, ToolCall, ToolOutcome,
 };
 use hull_core::RunContext;
+use hull_core::TeamObject;
 use hull_core::{MissionId, ProjectRelativePath, Scope, SliceId};
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
@@ -638,6 +639,84 @@ pub(super) async fn remove_seat(
         ),
     };
     success(format!("{removed} {cleanup}"))
+}
+
+pub(super) async fn remove_team_object(
+    runtime: &Runtime,
+    project: ProjectId,
+    context: &RunContext,
+    call: &ToolCall,
+    cancellation: CancellationToken,
+) -> ToolOutcome {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Arguments {
+        #[serde(rename = "project_id")]
+        _project_id: Option<ProjectId>,
+        kind: String,
+        id: String,
+    }
+
+    if cancellation.is_cancelled() {
+        return ToolOutcome::Cancelled;
+    }
+    let Ok(arguments) = serde_json::from_value::<Arguments>(call.arguments().clone()) else {
+        return invalid_arguments();
+    };
+    let id = serde_json::Value::String(arguments.id.clone());
+    let object = match arguments.kind.as_str() {
+        "pod" => serde_json::from_value(id).map(TeamObject::Pod).ok(),
+        "mission" => serde_json::from_value(id).map(TeamObject::Mission).ok(),
+        "slice" => serde_json::from_value(id).map(TeamObject::Slice).ok(),
+        _ => None,
+    };
+    let Some(object) = object else {
+        return tool_error(
+            "invalid_team_command",
+            "pass kind as pod, mission or slice and its ID, not its name",
+        );
+    };
+    let (run, owner) = (context.run, context.owner);
+    match runtime
+        .store_change_with_team_definition(project, Some(project), None, move |store| {
+            store.remove_unused_team_object(project, object, run, owner)
+        })
+        .await
+    {
+        Ok(()) => success(format!("Removed {} {}.", arguments.kind, arguments.id)),
+        Err(RuntimeError::Store(RuntimeStoreFailure(crate::StoreError::Team(
+            hull_store::TeamErrorKind::ObjectInUse(usage),
+        )))) => {
+            let referenced: Vec<String> = [
+                (usage.seats, "seat"),
+                (usage.slices, "slice"),
+                (usage.tasks, "task"),
+                (usage.decisions, "decision"),
+            ]
+            .into_iter()
+            .filter(|(count, _)| *count > 0)
+            .map(|(count, noun)| format!("{count} {noun}(s)"))
+            .collect();
+            tool_error(
+                "team_object_in_use",
+                format!(
+                    "the {} is still referenced by {}; nothing was removed. Move or remove those first.",
+                    arguments.kind,
+                    referenced.join(", ")
+                ),
+            )
+        }
+        Err(RuntimeError::Store(RuntimeStoreFailure(crate::StoreError::Work(
+            hull_store::WorkErrorKind::MissionNotFound | hull_store::WorkErrorKind::SliceNotFound,
+        )))) => tool_error(
+            "team_object_not_found",
+            format!(
+                "the {} was not found in this project; use an ID from project.list_missions",
+                arguments.kind
+            ),
+        ),
+        Err(error) => command_failure(error),
+    }
 }
 
 fn invalid_arguments() -> ToolOutcome {

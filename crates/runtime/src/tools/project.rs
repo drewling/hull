@@ -132,6 +132,23 @@ pub(super) fn remove_seat_schema() -> hull_core::ToolSchema {
     )
 }
 
+pub(super) fn remove_team_object_schema() -> hull_core::ToolSchema {
+    schema(
+        "project.remove_team_object",
+        serde_json::json!({
+            "type": "object",
+            "description": "Remove a pod, mission or slice by ID once nothing refers to it. Nothing cascades: a pod with seats, a mission with slices or work, and a slice with work are refused, and the error says what still refers to it. Move or remove those first. Seats are removed with project.remove_seat.",
+            "properties": {
+                "project_id": {"type": "string", "description": "Target project; omit to use the current project."},
+                "kind": {"type": "string", "enum": ["pod", "mission", "slice"]},
+                "id": {"type": "string", "description": "ID of the pod, mission or slice in that project."}
+            },
+            "required": ["kind", "id"],
+            "additionalProperties": false
+        }),
+    )
+}
+
 pub(super) fn create_slice_schema() -> hull_core::ToolSchema {
     schema(
         "project.create_slice",

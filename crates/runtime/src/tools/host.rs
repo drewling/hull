@@ -67,6 +67,7 @@ pub(crate) fn tool_schemas() -> Vec<ToolSchema> {
         super::project::create_slice_schema(),
         super::project::rename_seat_schema(),
         super::project::remove_seat_schema(),
+        super::project::remove_team_object_schema(),
         schema(
             "project.create_pod",
             serde_json::json!({
@@ -141,6 +142,7 @@ fn validate_hook_input(original: &ToolCall, call: &ToolCall) -> Option<ToolOutco
             | "project.create_slice"
             | "project.rename_seat"
             | "project.remove_seat"
+            | "project.remove_team_object"
     ) && original.arguments().get("project_id") != call.arguments().get("project_id")
     {
         return Some(tool_error(
@@ -199,7 +201,8 @@ async fn execute(
         | "project.create_mission"
         | "project.create_slice"
         | "project.rename_seat"
-        | "project.remove_seat" => {
+        | "project.remove_seat"
+        | "project.remove_team_object" => {
             let target = match call.arguments().get("project_id") {
                 Some(value) => serde_json::from_value::<ProjectId>(value.clone()).ok(),
                 None => context.run.project(),
@@ -241,6 +244,16 @@ async fn execute(
                 }
                 "project.remove_seat" => {
                     crate::team_composition::remove_seat(
+                        runtime,
+                        project,
+                        &context.run,
+                        call,
+                        cancellation,
+                    )
+                    .await
+                }
+                "project.remove_team_object" => {
+                    crate::team_composition::remove_team_object(
                         runtime,
                         project,
                         &context.run,

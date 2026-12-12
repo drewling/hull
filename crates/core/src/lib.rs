@@ -58,6 +58,7 @@ pub use project::{
     ProjectLeadProvision, ProjectLeadState, ProjectListItem, ProjectListPage, ProjectMission,
     ProjectMissionSnapshot, ProjectRecord, ProjectRoster, ProjectSeatCursor, ProjectSeatPage,
     ProjectSlice, RenamePodInput, RenameSeatInput, SEAT_ICON_NAMES, SeatRecord, SetSeatPodInput,
+    TeamObject,
 };
 pub use project_folders::{ProjectFolder, ProjectFolders};
 pub use routine_commands::{
