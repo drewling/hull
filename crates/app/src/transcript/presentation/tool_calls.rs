@@ -91,8 +91,7 @@ fn row_shape(row: &TranscriptRow, pairs: &TranscriptToolPairs) -> Option<(usize,
     for block in message.content() {
         match block {
             ContentBlock::ToolCall(_) => calls += 1,
-            ContentBlock::ToolResult(result)
-                if pairs.paired_results.contains(&(row.run, result.call_id())) => {}
+            ContentBlock::ToolResult(result) if pairs.is_paired(row.run, result.call_id()) => {}
             ContentBlock::Text { .. }
             | ContentBlock::Image { .. }
             | ContentBlock::File { .. }
@@ -175,8 +174,7 @@ fn tool_result<'a>(
 ) -> Option<&'a ToolResult> {
     render_context
         .tool_pairs
-        .results
-        .get(&(key.run(), call.id()))
+        .result(render_context.rows, key.run(), call.id())
 }
 
 /// Failures and questions for the user stay on screen while their group is closed.

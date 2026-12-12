@@ -25,7 +25,7 @@ impl TranscriptView {
                     .bounds_for_item(*index)
                     .is_some_and(|bounds| bounds.intersects(&viewport))
             })
-            .flat_map(|(_, row)| row_question_decisions(row, pairs))
+            .flat_map(|(_, row)| row_question_decisions(row, &self.rows, pairs))
             .collect();
         for (decision, answer) in &self.question_answers {
             answer.update(cx, |answer, cx| {
@@ -39,7 +39,7 @@ impl TranscriptView {
             .rows
             .iter()
             .flat_map(|row| {
-                row_question_decisions(row, &self.tool_pairs)
+                row_question_decisions(row, &self.rows, &self.tool_pairs)
                     .into_iter()
                     .map(move |decision| (decision, row.run, row.message().id()))
             })
@@ -95,7 +95,8 @@ impl TranscriptView {
             });
             cx.observe(&answer, move |this, _, cx| {
                 for (index, row) in this.rows.iter().enumerate() {
-                    if row_question_decisions(row, &this.tool_pairs).contains(&decision) {
+                    if row_question_decisions(row, &this.rows, &this.tool_pairs).contains(&decision)
+                    {
                         this.list.remeasure_items(index..index + 1);
                     }
                 }
@@ -128,13 +129,14 @@ fn question_decision(result: &ToolResult) -> Option<DecisionId> {
 /// messages above and below it.
 pub(super) fn render_question_answers(
     row: &TranscriptRow,
+    rows: &[TranscriptRow],
     pairs: &TranscriptToolPairs,
     answers: &HashMap<DecisionId, gpui::Entity<DecisionsView>>,
     cx: &gpui::App,
 ) -> gpui::Div {
     let theme = cx.hull_theme();
     let mut content = div().w_full().flex().flex_col();
-    for decision in row_question_decisions(row, pairs) {
+    for decision in row_question_decisions(row, rows, pairs) {
         if let Some(answer) = answers.get(&decision) {
             content = content.child(
                 div()
@@ -153,14 +155,17 @@ pub(super) fn render_question_answers(
     content
 }
 
-fn row_question_decisions(row: &TranscriptRow, pairs: &TranscriptToolPairs) -> Vec<DecisionId> {
+fn row_question_decisions(
+    row: &TranscriptRow,
+    rows: &[TranscriptRow],
+    pairs: &TranscriptToolPairs,
+) -> Vec<DecisionId> {
     let mut decisions = Vec::new();
     for block in row.message().content() {
         if let ContentBlock::ToolCall(call) = block
             && call.name() == "project.ask_user"
             && let Some(decision) = pairs
-                .results
-                .get(&(row.run, call.id()))
+                .result(rows, row.run, call.id())
                 .and_then(question_decision)
             && decision.as_uuid() == call.id().as_uuid()
         {
