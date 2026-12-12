@@ -46,20 +46,7 @@ pub(crate) fn tool_schemas() -> Vec<ToolSchema> {
                 "additionalProperties": false
             }),
         ),
-        schema(
-            "search_chat_history",
-            serde_json::json!({
-                "type": "object",
-                "description": "Search past user and assistant chat text, including history cleared from context. Tool calls and tool results are excluded. A project run searches that project's seats; the Hull lead searches all seats. Case-insensitive plain-text match, newest first, at most 50 matches per page. Each call scans up to 64 history records. Pass next_cursor as cursor to continue, even after an empty page. Long text is trimmed around the match.",
-                "properties": {
-                    "query": {"type": "string", "minLength": 1},
-                    "seat_id": {"type": "string"},
-                    "cursor": {"type": "string", "minLength": 1}
-                },
-                "required": ["query"],
-                "additionalProperties": false
-            }),
-        ),
+        super::chat_history::schema(),
         super::away_decision::schema(),
         super::project::host_seat_listing_schema(),
         super::project::create_seat_schema(),
