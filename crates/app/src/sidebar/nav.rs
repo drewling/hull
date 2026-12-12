@@ -52,6 +52,9 @@ pub(super) struct NavItem {
     on_click: Option<Rc<Activate>>,
     /// Clicks and focus belong to the rail button only; the expanded row hands them to `trailing`.
     rail_only_action: bool,
+    /// Size of the row's icon, label and insets, 1 at rest. GPUI cannot scale a subtree, so an
+    /// entrance that scales the row scales these.
+    scale: f32,
 }
 
 impl NavItem {
@@ -82,7 +85,13 @@ impl NavItem {
             focus: None,
             on_click: None,
             rail_only_action: false,
+            scale: 1.0,
         }
+    }
+
+    pub(super) fn scale(mut self, scale: f32) -> Self {
+        self.scale = scale;
+        self
     }
 
     pub(super) fn selected(mut self, selected: bool) -> Self {
@@ -145,13 +154,14 @@ impl NavItem {
         let progress = self.morph.progress;
         let rail_like = self.morph.rail;
         let actionable = !self.rail_only_action || rail_like;
-        let icon_size = lerp(ICON_SIZE, INLINE_ICON_SIZE, progress);
+        let scale = self.scale;
+        let icon_size = lerp(ICON_SIZE, INLINE_ICON_SIZE, progress) * scale;
         let icon = self.icon.size(px(icon_size)).text_color(self.icon_color);
         let mut row = HullRow::new(self.id)
             .selected(self.selected)
             .accessibility_label(self.accessibility_label)
             .w_full()
-            .h(px(lerp(RAIL_BUTTON, self.expanded_row, progress)))
+            .h(px(lerp(RAIL_BUTTON, self.expanded_row, progress) * scale))
             .flex()
             .items_center()
             .relative()
@@ -160,10 +170,10 @@ impl NavItem {
                 (RAIL_BUTTON - ICON_SIZE) / 2.0,
                 SIDEBAR_ROW_PAD_X - spacing::XXXS,
                 progress,
-            )))
+            ) * scale))
             .pr(px(lerp(0.0, self.expanded_pad_right, progress)))
             .rounded(px(CONTROL_RADIUS))
-            .text_size(px(BODY_SIZE));
+            .text_size(px(BODY_SIZE * scale));
         if rail_like {
             row = row.tooltip(self.tooltip);
         }
@@ -188,7 +198,7 @@ impl NavItem {
         let row = row
             .child(
                 div()
-                    .w(px(ICON_SIZE))
+                    .w(px(ICON_SIZE * scale))
                     .flex_none()
                     .flex()
                     .justify_center()

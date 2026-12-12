@@ -218,8 +218,11 @@ pub(super) fn away_row(
 /// Blur in points of the Briefing row at the start of its entrance.
 const BRIEFING_BLUR_RADIUS: f32 = 4.;
 
+/// Scale of the Briefing row's icon and label at the start of its entrance, like a sheet's 0.97.
+const BRIEFING_SCALE: f32 = 0.97;
+
 /// The reopen-briefing entry under the Away row. It eases in and out of the footer: the row grows
-/// from nothing while sliding up a few points, fading and sharpening, so the Away line moves up and Settings
+/// from nothing while sliding up a few points, fading, sharpening and scaling up from 0.97, so the Away line moves up and Settings
 /// stays put, and a toggle mid-way turns the motion around from where it is. Reduce Motion drops the
 /// movement: the row keeps its height and only fades.
 pub(super) fn briefing_row(
@@ -266,6 +269,7 @@ pub(super) fn briefing_row(
     .icon_color(cx.hull_theme().text_muted)
     .accessibility_label(accessibility_label)
     .tooltip(tooltip)
+    .scale(if reduced { 1. } else { BRIEFING_SCALE + (1. - BRIEFING_SCALE) * presence })
     .focus(focus);
     if shown {
         let (open, clear) = (weak.clone(), weak.clone());
