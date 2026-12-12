@@ -52,6 +52,8 @@ pub(super) struct NavItem {
     on_click: Option<Rc<Activate>>,
     /// Clicks and focus belong to the rail button only; the expanded row hands them to `trailing`.
     rail_only_action: bool,
+    /// Size of the visible row content, 1 at rest. The hit target keeps its usual size.
+    content_scale: f32,
 }
 
 impl NavItem {
@@ -82,7 +84,13 @@ impl NavItem {
             focus: None,
             on_click: None,
             rail_only_action: false,
+            content_scale: 1.0,
         }
+    }
+
+    pub(super) fn content_scale(mut self, scale: f32) -> Self {
+        self.content_scale = scale;
+        self
     }
 
     pub(super) fn selected(mut self, selected: bool) -> Self {
@@ -145,8 +153,16 @@ impl NavItem {
         let progress = self.morph.progress;
         let rail_like = self.morph.rail;
         let actionable = !self.rail_only_action || rail_like;
-        let icon_size = lerp(ICON_SIZE, INLINE_ICON_SIZE, progress);
+        let scale = self.content_scale;
+        let icon_size = lerp(ICON_SIZE, INLINE_ICON_SIZE, progress) * scale;
         let icon = self.icon.size(px(icon_size)).text_color(self.icon_color);
+        let icon_column = div()
+            .debug_selector(|| format!("{}-icon", self.id))
+            .w(px(ICON_SIZE * scale))
+            .flex_none()
+            .flex()
+            .justify_center()
+            .child(icon);
         let mut row = HullRow::new(self.id)
             .selected(self.selected)
             .accessibility_label(self.accessibility_label)
@@ -160,10 +176,10 @@ impl NavItem {
                 (RAIL_BUTTON - ICON_SIZE) / 2.0,
                 SIDEBAR_ROW_PAD_X - spacing::XXXS,
                 progress,
-            )))
+            ) * scale))
             .pr(px(lerp(0.0, self.expanded_pad_right, progress)))
             .rounded(px(CONTROL_RADIUS))
-            .text_size(px(BODY_SIZE));
+            .text_size(px(BODY_SIZE * scale));
         if rail_like {
             row = row.tooltip(self.tooltip);
         }
@@ -178,7 +194,7 @@ impl NavItem {
         let label = div()
             .min_w_0()
             .flex_1()
-            .ml(px(lerp(0.0, SIDEBAR_STATUS_GAP, progress)))
+            .ml(px(lerp(0.0, SIDEBAR_STATUS_GAP, progress) * scale))
             .opacity(progress)
             .whitespace_nowrap()
             .text_ellipsis()
@@ -186,14 +202,7 @@ impl NavItem {
             .when_some(self.label_color, |label, color| label.text_color(color))
             .child(self.label);
         let row = row
-            .child(
-                div()
-                    .w(px(ICON_SIZE))
-                    .flex_none()
-                    .flex()
-                    .justify_center()
-                    .child(icon),
-            )
+            .child(icon_column)
             .child(label)
             // Fully closed, the clipped trailing control would still be a keyboard stop.
             .when_some(

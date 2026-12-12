@@ -218,10 +218,12 @@ pub(super) fn away_row(
 /// Blur in points of the Briefing row at the start of its entrance.
 const BRIEFING_BLUR_RADIUS: f32 = 4.;
 
+/// Scale of the Briefing row's visible content at the start of its entrance, like a sheet's 0.97.
+const BRIEFING_SCALE: f32 = 0.97;
+
 /// The reopen-briefing entry under the Away row. It eases in and out of the footer: the row grows
-/// from nothing while sliding up a few points, fading and sharpening, so the Away line moves up and Settings
-/// stays put, and a toggle mid-way turns the motion around from where it is. Reduce Motion drops the
-/// movement: the row keeps its height and only fades.
+/// from nothing while sliding up, fading, sharpening and scaling its content. Away moves up and
+/// Settings stays put. A toggle mid-way reverses the motion. Reduce Motion only fades the row.
 pub(super) fn briefing_row(
     state: AwayBriefingState,
     morph: Morph,
@@ -254,6 +256,14 @@ pub(super) fn briefing_row(
     if presence <= 0. && !shown {
         return None;
     }
+    let (travel, grown) = if reduced {
+        (gpui::px(0.), 1.)
+    } else {
+        (
+            tokens.distance_medium.to_pixels(window.rem_size()),
+            presence,
+        )
+    };
     let (label, accessibility_label, tooltip) = crate::away::footer::briefing_copy();
     let mut item = NavItem::new(
         "away-briefing-reopen",
@@ -266,6 +276,7 @@ pub(super) fn briefing_row(
     .icon_color(cx.hull_theme().text_muted)
     .accessibility_label(accessibility_label)
     .tooltip(tooltip)
+    .content_scale(nav::lerp(BRIEFING_SCALE, 1., grown))
     .focus(focus);
     if shown {
         let (open, clear) = (weak.clone(), weak.clone());
@@ -287,14 +298,6 @@ pub(super) fn briefing_row(
                 spacing::XXS,
             );
     }
-    let (travel, grown) = if reduced {
-        (gpui::px(0.), 1.)
-    } else {
-        (
-            tokens.distance_medium.to_pixels(window.rem_size()),
-            presence,
-        )
-    };
     let height = nav::lerp(FOOTER_SLOTS.0, FOOTER_SLOTS.1, morph.progress);
     Some(
         div()
