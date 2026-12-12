@@ -103,18 +103,16 @@ impl Store {
 pub(crate) fn added_folders_by_project(
     connection: &Connection,
 ) -> Result<std::collections::HashMap<String, Vec<ProjectFolder>>, StoreError> {
-    let mut statement = connection
-        .prepare("SELECT project_id,name,root FROM project_folders ORDER BY project_id,sort_order")?;
+    let mut statement = connection.prepare(
+        "SELECT project_id,name,root FROM project_folders ORDER BY project_id,sort_order",
+    )?;
     let mut rows = statement.query([])?;
     let mut folders = std::collections::HashMap::<String, Vec<ProjectFolder>>::new();
     while let Some(row) = rows.next()? {
-        folders
-            .entry(row.get(0)?)
-            .or_default()
-            .push(ProjectFolder {
-                name: row.get(1)?,
-                root: PathBuf::from(row.get::<_, String>(2)?),
-            });
+        folders.entry(row.get(0)?).or_default().push(ProjectFolder {
+            name: row.get(1)?,
+            root: PathBuf::from(row.get::<_, String>(2)?),
+        });
     }
     Ok(folders)
 }

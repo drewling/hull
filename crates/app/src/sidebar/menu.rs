@@ -327,35 +327,43 @@ pub(super) fn project_actions_menu(
         popup
     } else {
         let (weak, host) = (weak.clone(), host.clone());
-        popup.submenu("Remove Folder from Project", window, cx, move |submenu, _, _| {
-            added_folders.iter().fold(submenu, |submenu, folder| {
-                let (weak, host, folder) = (weak.clone(), host.clone(), folder.clone());
-                submenu.item(
-                    PopupMenuItem::new(folder.name.clone())
-                        .disabled(busy || !active)
-                        .on_click(move |_, _, cx| {
-                            // The view or window may already be closed.
-                            weak.update(cx, |sidebar, cx| {
-                                // The folder may have been removed since the menu was drawn.
-                                let current = sidebar.matches_rendered_host(host.as_ref())
-                                    && sidebar.projects.iter().any(|project| {
-                                        project.id == id
-                                            && project.archived_at == expected
-                                            && project.added_folders.contains(&folder)
-                                    })
-                                    && sidebar
-                                        .props
-                                        .as_ref()
-                                        .is_some_and(|props| !props.command_busy);
-                                if current {
-                                    cx.emit(SidebarEvent::RemoveProjectFolder(id, folder.clone()));
-                                }
-                            })
-                            .ok();
-                        }),
-                )
-            })
-        })
+        popup.submenu(
+            "Remove Folder from Project",
+            window,
+            cx,
+            move |submenu, _, _| {
+                added_folders.iter().fold(submenu, |submenu, folder| {
+                    let (weak, host, folder) = (weak.clone(), host.clone(), folder.clone());
+                    submenu.item(
+                        PopupMenuItem::new(folder.name.clone())
+                            .disabled(busy || !active)
+                            .on_click(move |_, _, cx| {
+                                // The view or window may already be closed.
+                                weak.update(cx, |sidebar, cx| {
+                                    // The folder may have been removed since the menu was drawn.
+                                    let current = sidebar.matches_rendered_host(host.as_ref())
+                                        && sidebar.projects.iter().any(|project| {
+                                            project.id == id
+                                                && project.archived_at == expected
+                                                && project.added_folders.contains(&folder)
+                                        })
+                                        && sidebar
+                                            .props
+                                            .as_ref()
+                                            .is_some_and(|props| !props.command_busy);
+                                    if current {
+                                        cx.emit(SidebarEvent::RemoveProjectFolder(
+                                            id,
+                                            folder.clone(),
+                                        ));
+                                    }
+                                })
+                                .ok();
+                            }),
+                    )
+                })
+            },
+        )
     };
     popup
         .item(PopupMenuItem::separator())

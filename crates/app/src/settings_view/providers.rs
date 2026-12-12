@@ -469,7 +469,8 @@ impl ProviderProfiles {
                         menu.item(PopupMenuItem::new(label).checked(saved == choice).on_click(
                             move |_, window, cx| {
                                 weak.update(cx, |view, cx| {
-                                    view.provider_profiles.save_seat_preference(choice, window, cx);
+                                    view.provider_profiles
+                                        .save_seat_preference(choice, window, cx);
                                 })
                                 .ok();
                             },
@@ -499,7 +500,9 @@ impl ProviderProfiles {
                 div()
                     .text_size(px(crate::theme::META_SIZE))
                     .text_color(theme.text_muted)
-                    .child("Used when no effort was chosen. A model’s own effort choice always wins."),
+                    .child(
+                        "Used when no effort was chosen. A model’s own effort choice always wins.",
+                    ),
             )
     }
 

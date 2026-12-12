@@ -1,7 +1,7 @@
 use gpui::StatefulInteractiveElement as _;
-use gpui::{prelude::FluentBuilder as _, 
+use gpui::{
     Div, FocusHandle, InteractiveElement, IntoElement, ParentElement, Styled, WeakEntity, Window,
-    div, px,
+    div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName};
 
