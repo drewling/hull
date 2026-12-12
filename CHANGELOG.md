@@ -2,6 +2,26 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-alpha.36 (2026-12-12)
+
+### New
+
+- Select terminal output with the mouse, across wrapped lines and scrollback, and copy it with Command-C. Control-C still interrupts the running process.
+- The slash command list now shows which definition wins when a project command, user command or skill share a name, the same hint the command palette gives.
+
+### Improved
+
+- The selected terminal tab is marked with an underline instead of a filled pill.
+- Terminal output redraws without copying the whole screen each time, which keeps fast output light.
+- Project search shows the text around a match in a long line, with an ellipsis where the line was shortened, so matches in minified files and JSON are readable.
+- When attaching several files, each one that fails is named with the reason, and the rest are still attached, in chat and in Quick Entry.
+- Seat activity details use your local time and time zone.
+
+### Fixed
+
+- The MCP settings Copy button no longer keeps saying Copied after you switch the server.
+- File and server names with hidden direction or control marks are cleaned the same way everywhere.
+
 ## v0.1.0-alpha.35 (2026-12-12)
 
 ### New
