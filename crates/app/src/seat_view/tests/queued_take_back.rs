@@ -274,7 +274,7 @@ async fn control_return_interrupts_the_turn_and_the_queued_message_runs_next(
     request_seen
         .recv_timeout(std::time::Duration::from_secs(10))
         .expect("the provider receives the first request");
-    let first_run = window.update(|_, cx| view.read(cx).current_run.clone().unwrap().unwrap());
+    let first_run = window.update(|_, cx| view.read(cx).current_run.unwrap().unwrap());
 
     send_text(window, &view, "second message");
     window
