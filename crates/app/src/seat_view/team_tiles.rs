@@ -858,11 +858,32 @@ impl Render for TeamTiles {
         }
         let theme = cx.hull_theme();
         let rows = GRID_ROWS as f32;
+        // The other tiles fade in behind the selected one, nearest first with a little spread.
+        // The progress settles at 1, so scrolling or streaming never replays it.
+        let entry = if cx.reduce_motion() {
+            1.
+        } else {
+            crate::interaction_motion::panel_progress("team-tiles-enter", true, window, cx)
+        };
+        let selected_column = self
+            .position(self.selected)
+            .map_or(0, |placed| placed.column);
         let tiles: Vec<_> = placed
             .iter()
             .map(|placed| {
                 let tile = self.render_tile(&placed.seat, window, cx);
+                let opacity = if placed.seat.seat == self.selected {
+                    1.
+                } else {
+                    let near = placed.column.abs_diff(selected_column).min(4) as f32 / 4.;
+                    let spread = (placed.seat.seat.to_string().bytes()).fold(0_u32, |sum, byte| {
+                        sum.wrapping_mul(31).wrapping_add(byte.into())
+                    }) % 100;
+                    let delay = 0.45 * near + 0.15 * (spread as f32 / 100.);
+                    ((entry - delay) / (1. - delay)).clamp(0., 1.)
+                };
                 div()
+                    .opacity(opacity)
                     .id(gpui::ElementId::Name(
                         format!("team-cell-{}", placed.seat.seat).into(),
                     ))
