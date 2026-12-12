@@ -52,9 +52,8 @@ pub(super) struct NavItem {
     on_click: Option<Rc<Activate>>,
     /// Clicks and focus belong to the rail button only; the expanded row hands them to `trailing`.
     rail_only_action: bool,
-    /// Size of the row's icon, label and insets, 1 at rest. GPUI cannot scale a subtree, so an
-    /// entrance that scales the row scales these.
-    scale: f32,
+    /// Size of the visible row content, 1 at rest. The hit target keeps its usual size.
+    content_scale: f32,
 }
 
 impl NavItem {
@@ -85,12 +84,12 @@ impl NavItem {
             focus: None,
             on_click: None,
             rail_only_action: false,
-            scale: 1.0,
+            content_scale: 1.0,
         }
     }
 
-    pub(super) fn scale(mut self, scale: f32) -> Self {
-        self.scale = scale;
+    pub(super) fn content_scale(mut self, scale: f32) -> Self {
+        self.content_scale = scale;
         self
     }
 
@@ -154,14 +153,14 @@ impl NavItem {
         let progress = self.morph.progress;
         let rail_like = self.morph.rail;
         let actionable = !self.rail_only_action || rail_like;
-        let scale = self.scale;
+        let scale = self.content_scale;
         let icon_size = lerp(ICON_SIZE, INLINE_ICON_SIZE, progress) * scale;
         let icon = self.icon.size(px(icon_size)).text_color(self.icon_color);
         let mut row = HullRow::new(self.id)
             .selected(self.selected)
             .accessibility_label(self.accessibility_label)
             .w_full()
-            .h(px(lerp(RAIL_BUTTON, self.expanded_row, progress) * scale))
+            .h(px(lerp(RAIL_BUTTON, self.expanded_row, progress)))
             .flex()
             .items_center()
             .relative()
@@ -188,7 +187,7 @@ impl NavItem {
         let label = div()
             .min_w_0()
             .flex_1()
-            .ml(px(lerp(0.0, SIDEBAR_STATUS_GAP, progress)))
+            .ml(px(lerp(0.0, SIDEBAR_STATUS_GAP, progress) * scale))
             .opacity(progress)
             .whitespace_nowrap()
             .text_ellipsis()

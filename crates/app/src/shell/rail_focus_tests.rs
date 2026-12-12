@@ -508,6 +508,13 @@ fn briefing_height(window: &mut gpui::VisualTestContext) -> Option<f32> {
         .map(|bounds| bounds.size.height.into())
 }
 
+fn briefing_content_height(window: &mut gpui::VisualTestContext) -> Option<f32> {
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window
+        .debug_bounds("away-briefing-content")
+        .map(|bounds| bounds.size.height.into())
+}
+
 #[gpui::test]
 async fn briefing_row_eases_in_and_out_and_reverses_from_where_it_is(
     cx: &mut gpui::TestAppContext,
@@ -533,6 +540,11 @@ async fn briefing_row_eases_in_and_out_and_reverses_from_where_it_is(
         grown = step(window).expect("the row is growing in");
     }
     assert!(grown > 0. && grown < 36., "eases in, not at once: {grown}");
+    assert_eq!(
+        briefing_content_height(window),
+        Some(36.),
+        "its action target keeps its normal height while the row enters"
+    );
 
     // Hiding it now turns the motion around from where it is instead of jumping.
     show_briefing(&shell, window, AwayBriefingState::Hidden);
