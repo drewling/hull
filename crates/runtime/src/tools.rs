@@ -1508,10 +1508,16 @@ impl RuntimeTool for SkillTool {
                 .get("name")
                 .and_then(serde_json::Value::as_str)
                 .map(str::to_owned);
+            let offset = call
+                .arguments()
+                .get("offset")
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|offset| usize::try_from(offset).ok())
+                .unwrap_or(0);
             Ok(crate::skill_tool::configured(
                 &context.runtime,
                 (context.run.project(), context.project_root, user_root),
-                name,
+                (name, offset),
                 cancellation,
             )
             .await)
@@ -1666,6 +1672,10 @@ impl ToolRegistration {
                     "name": {
                         "type": "string",
                         "description": "Load this skill by its registered name. Omit to list available skills."
+                    },
+                    "offset": {
+                        "type": "integer",
+                        "description": "When listing, skip this many skills. The listing says which offset continues it."
                     }
                 },
                 "additionalProperties": false

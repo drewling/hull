@@ -100,3 +100,62 @@ async fn cancelled_skill_worker_stays_accounted_until_shutdown_drain() {
         .expect("shutdown task should finish")
         .expect("shutdown should drain");
 }
+
+fn write_skills(root: &std::path::Path, count: usize) {
+    for index in 0..count {
+        let dir = root.join(format!(".agents/skills/skill-{index:03}"));
+        fs::create_dir_all(&dir).expect("create skill folder");
+        fs::write(
+            dir.join("SKILL.md"),
+            format!("---\nname: skill-{index:03}\ndescription: Skill number {index}.\n---\nbody"),
+        )
+        .expect("write skill");
+    }
+}
+
+fn listed_names(outcome: &ToolOutcome) -> (Vec<String>, String) {
+    let ToolOutcome::Success { content } = outcome else {
+        panic!("expected a listing, got {outcome:?}");
+    };
+    let [ContentBlock::Text { text }] = content.as_slice() else {
+        panic!("expected one text block");
+    };
+    let names = text
+        .lines()
+        .filter_map(|line| line.strip_prefix("- "))
+        .filter_map(|line| line.split(" [").next())
+        .map(str::to_owned)
+        .collect();
+    (names, text.clone())
+}
+
+#[test]
+fn skill_listing_continues_until_every_skill_has_been_shown() {
+    let project = tempfile::tempdir().expect("temporary project root");
+    let user = tempfile::tempdir().expect("temporary user root");
+    write_skills(project.path(), 120);
+    let registry = SkillRegistry::discover(Some(project.path()), Some(user.path()));
+
+    let mut shown = Vec::new();
+    let mut offset = 0;
+    loop {
+        let (names, text) = listed_names(&invoke_registry(&registry, false, None, offset));
+        assert!(!names.is_empty());
+        offset += names.len();
+        shown.extend(names);
+        if !text.contains(&format!("call skill with offset {offset} to continue")) {
+            break;
+        }
+    }
+
+    let mut expected = registry
+        .entries()
+        .iter()
+        .filter(|entry| !entry.disable_model_invocation)
+        .map(|entry| entry.name.clone())
+        .collect::<Vec<_>>();
+    assert!(expected.len() > 120);
+    shown.sort();
+    expected.sort();
+    assert_eq!(shown, expected);
+}

@@ -137,7 +137,7 @@ pub struct SkillListEntry {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SkillListPage {
     pub entries: Vec<SkillListEntry>,
-    /// Visible skills beyond the listing cap.
+    /// Visible skills after this page; list again from `offset + entries.len()` to read them.
     pub omitted: usize,
     pub discovery_incomplete: bool,
 }
