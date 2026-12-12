@@ -508,11 +508,13 @@ fn briefing_height(window: &mut gpui::VisualTestContext) -> Option<f32> {
         .map(|bounds| bounds.size.height.into())
 }
 
-fn briefing_content_height(window: &mut gpui::VisualTestContext) -> Option<f32> {
-    window.update(|window, cx| window.draw(cx).clear(cx));
+fn briefing_icon_width(window: &mut gpui::VisualTestContext) -> f32 {
     window
-        .debug_bounds("away-briefing-content")
-        .map(|bounds| bounds.size.height.into())
+        .debug_bounds("away-briefing-reopen-icon")
+        .expect("briefing icon")
+        .size
+        .width
+        .into()
 }
 
 #[gpui::test]
@@ -540,11 +542,7 @@ async fn briefing_row_eases_in_and_out_and_reverses_from_where_it_is(
         grown = step(window).expect("the row is growing in");
     }
     assert!(grown > 0. && grown < 36., "eases in, not at once: {grown}");
-    assert_eq!(
-        briefing_content_height(window),
-        Some(36.),
-        "its action target keeps its normal height while the row enters"
-    );
+    assert!(briefing_icon_width(window) < crate::theme::ICON_SIZE);
 
     // Hiding it now turns the motion around from where it is instead of jumping.
     show_briefing(&shell, window, AwayBriefingState::Hidden);
@@ -566,6 +564,7 @@ async fn briefing_row_eases_in_and_out_and_reverses_from_where_it_is(
         .executor()
         .advance_clock(std::time::Duration::from_secs(1));
     assert_eq!(briefing_height(window), Some(36.));
+    assert_eq!(briefing_icon_width(window), crate::theme::ICON_SIZE);
     show_briefing(&shell, window, AwayBriefingState::Hidden);
     window
         .executor()
@@ -591,6 +590,7 @@ async fn briefing_row_keeps_its_height_and_only_fades_with_reduce_motion(
         Some(36.),
         "it takes its height at once and fades in"
     );
+    assert_eq!(briefing_icon_width(window), crate::theme::ICON_SIZE);
     window
         .executor()
         .advance_clock(std::time::Duration::from_secs(1));

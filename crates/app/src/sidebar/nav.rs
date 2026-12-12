@@ -156,6 +156,13 @@ impl NavItem {
         let scale = self.content_scale;
         let icon_size = lerp(ICON_SIZE, INLINE_ICON_SIZE, progress) * scale;
         let icon = self.icon.size(px(icon_size)).text_color(self.icon_color);
+        let icon_column = div()
+            .debug_selector(|| format!("{}-icon", self.id))
+            .w(px(ICON_SIZE * scale))
+            .flex_none()
+            .flex()
+            .justify_center()
+            .child(icon);
         let mut row = HullRow::new(self.id)
             .selected(self.selected)
             .accessibility_label(self.accessibility_label)
@@ -195,14 +202,7 @@ impl NavItem {
             .when_some(self.label_color, |label, color| label.text_color(color))
             .child(self.label);
         let row = row
-            .child(
-                div()
-                    .w(px(ICON_SIZE * scale))
-                    .flex_none()
-                    .flex()
-                    .justify_center()
-                    .child(icon),
-            )
+            .child(icon_column)
             .child(label)
             // Fully closed, the clipped trailing control would still be a keyboard stop.
             .when_some(
