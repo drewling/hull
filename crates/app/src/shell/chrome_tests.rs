@@ -441,6 +441,42 @@ async fn sidebar_toggle_exposes_accessible_name_and_shortcut_tooltip(
     });
 }
 
+#[gpui::test]
+async fn sidebar_divider_resizes_with_arrow_keys_within_limits(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.bind_keys(crate::components::horizontal_divider_bindings());
+    });
+    let (shell, window, _shell_root) = mount_roster_shell(cx).await;
+    window.simulate_resize(size(px(1280.), px(800.)));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let focus = shell.read(cx).sidebar_resize_focus.clone();
+        focus.focus(window, cx);
+        window.draw(cx).clear(cx);
+        let labels = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            labels
+                .iter()
+                .any(|item| item.label() == Some("Resize sidebar"))
+        );
+    });
+    let width = |window: &mut gpui::VisualTestContext| {
+        window.update(|_, cx| shell.read(cx).sidebar.read(cx).width())
+    };
+    let start = width(window);
+    window.simulate_keystrokes("right");
+    assert_eq!(width(window), start + crate::theme::spacing::SM);
+    for _ in 0..40 {
+        window.simulate_keystrokes("left");
+    }
+    assert_eq!(width(window), crate::sidebar::SIDEBAR_MIN_WIDTH);
+    for _ in 0..40 {
+        window.simulate_keystrokes("right");
+    }
+    assert_eq!(width(window), crate::sidebar::SIDEBAR_MAX_WIDTH);
+}
+
 fn project_switcher_bounds(
     window: &mut gpui::VisualTestContext,
 ) -> Vec<gpui::Bounds<gpui::Pixels>> {

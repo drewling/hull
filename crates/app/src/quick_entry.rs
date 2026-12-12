@@ -332,12 +332,10 @@ impl QuickEntry {
         let destinations = self.destinations.clone();
         let window_handle = window.window_handle();
         cx.spawn(async move |entry, cx| {
-            let page = data
-                .load_projects(0, crate::sidebar::PROJECT_PAGE_SIZE)
-                .await;
+            let page = crate::sidebar::load_consistent_project_window(&data, None).await;
             cx.update_window(window_handle, |_, window, cx| match page {
                 Ok(page) => {
-                    let items = std::iter::once(Destination::hull_chat())
+                    let items: Vec<Destination> = std::iter::once(Destination::hull_chat())
                         .chain(
                             page.projects
                                 .into_iter()
@@ -349,8 +347,15 @@ impl QuickEntry {
                         )
                         .collect();
                     destinations.update(cx, |select, cx| {
+                        // A destination picked while the list loaded stays selected.
+                        let kept = select
+                            .selected_value()
+                            .and_then(|held| {
+                                items.iter().position(|item| item.project == held.project)
+                            })
+                            .unwrap_or(0);
                         select.set_items(items, window, cx);
-                        select.set_selected_index(Some(IndexPath::default()), window, cx);
+                        select.set_selected_index(Some(IndexPath::default().row(kept)), window, cx);
                     });
                 }
                 Err(error) => {

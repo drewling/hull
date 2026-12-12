@@ -27,6 +27,8 @@ pub(crate) struct VoicePreferences {
     pub appearance: Option<gpui::WindowAppearance>,
     /// Hold a plugged-in Mac awake while seats work. Off until the user opts in.
     pub keep_awake: bool,
+    /// Why the last Keep Mac awake save failed, for every surface that toggles it.
+    pub keep_awake_error: Option<String>,
     /// The global shortcut that opens Quick Entry from any app. On until the user turns it off.
     pub quick_entry_shortcut: bool,
     /// Lets other local apps use the running team through `hull mcp`. Off until the user opts in;
@@ -64,6 +66,7 @@ impl VoicePreferences {
             hold_to_talk: flag("hold_to_talk", true),
             appearance,
             keep_awake: flag("keep_awake", false),
+            keep_awake_error: None,
             quick_entry_shortcut: flag("quick_entry_shortcut", true),
             hull_mcp_server: flag("hull_mcp_server", false),
             dismissed_away_briefing: preferences
@@ -115,12 +118,16 @@ impl VoicePreferences {
     }
 
     pub(crate) fn set_keep_awake(&mut self, enabled: bool) -> Result<(), String> {
-        update_preferences(&self.path, |preferences| {
+        let saved = update_preferences(&self.path, |preferences| {
             preferences.insert("keep_awake".to_owned(), enabled.into());
             Ok(())
-        })?;
-        self.keep_awake = enabled;
-        Ok(())
+        });
+        match &saved {
+            Ok(()) => self.keep_awake = enabled,
+            Err(_) => {}
+        }
+        self.keep_awake_error = saved.as_ref().err().cloned();
+        saved
     }
 
     pub(crate) fn set_appearance(
@@ -533,6 +540,19 @@ mod tests {
         assert!(!preferences.keep_awake);
         preferences.set_keep_awake(true).unwrap();
         assert!(VoicePreferences::load(Some(root.path())).keep_awake);
+    }
+
+    #[test]
+    fn a_failed_keep_awake_save_keeps_the_saved_value_and_the_reason_until_a_save_works() {
+        let root = tempfile::tempdir().unwrap();
+        let mut preferences = VoicePreferences::load(Some(root.path()));
+        let path = root.path().join("preferences.json");
+        fs::create_dir(&path).unwrap();
+        assert!(preferences.set_keep_awake(true).is_err());
+        assert!(!preferences.keep_awake && preferences.keep_awake_error.is_some());
+        fs::remove_dir(&path).unwrap();
+        preferences.set_keep_awake(true).unwrap();
+        assert!(preferences.keep_awake && preferences.keep_awake_error.is_none());
     }
 
     #[test]

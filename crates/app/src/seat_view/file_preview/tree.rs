@@ -5,8 +5,8 @@ use std::{
 };
 
 use gpui::{
-    Context, FocusHandle, IntoElement, ParentElement, ScrollHandle, Styled, Window, div,
-    prelude::*, px,
+    Context, FocusHandle, IntoElement, ParentElement, ScrollStrategy, Styled, Task,
+    UniformListScrollHandle, Window, div, prelude::*, px,
 };
 use gpui_component::{
     Icon,
@@ -15,12 +15,12 @@ use gpui_component::{
 use gpui_kit::assets::IconName;
 
 use super::{FileContent, FilePreview, FilePreviewEvent, FileViewer};
-use crate::theme::{
-    ActiveHullTheme as _, BODY_SIZE, ICON_SIZE, ICON_SIZE_SM, INLINE_ICON_SIZE, spacing,
-};
+use crate::theme::{ActiveHullTheme as _, BODY_SIZE, ICON_SIZE_SM, INLINE_ICON_SIZE, spacing};
 
 const FILE_TREE_HEADER_HEIGHT: f32 = 44.0;
 const FILE_TREE_ROW_HEIGHT: f32 = 28.0;
+
+type TreeRow = (PathBuf, bool, usize);
 
 #[derive(Clone, Copy, PartialEq, gpui::Action)]
 #[action(namespace = hull_file_tree, no_json)]
@@ -46,17 +46,27 @@ pub(super) struct FileTree {
     expanded: BTreeSet<PathBuf>,
     entries: BTreeMap<PathBuf, Vec<(PathBuf, bool)>>,
     row_focus: BTreeMap<PathBuf, FocusHandle>,
-    scroll: ScrollHandle,
-    loading: Option<PathBuf>,
+    /// The flattened visible rows: path, is directory, depth. Rebuilt by `reindex`.
+    rows: Rc<Vec<TreeRow>>,
+    scroll: UniformListScrollHandle,
+    /// The directory reads in flight, so one slow folder never blocks the others.
+    reads: BTreeMap<PathBuf, Task<()>>,
     error: Option<Rc<PathBuf>>,
     pub(super) visible: bool,
 }
 
 impl FileTree {
     pub(super) fn is_empty(&self) -> bool {
-        self.loading.is_none()
+        self.reads.is_empty()
             && self.error.is_none()
             && self.entries.get(&self.root).is_some_and(Vec::is_empty)
+    }
+
+    /// A first read with nothing to show yet.
+    fn loading(&self) -> bool {
+        self.reads
+            .keys()
+            .any(|path| !self.entries.contains_key(path))
     }
 
     fn insert_entries(
@@ -67,15 +77,29 @@ impl FileTree {
     ) {
         // Project folders keep the project's order, registered root first.
         if !directory.as_os_str().is_empty() {
-            entries.sort_by(|a, b| {
-                b.1.cmp(&a.1).then_with(|| {
-                    let a = a.0.file_name().unwrap_or_default().to_string_lossy();
-                    let b = b.0.file_name().unwrap_or_default().to_string_lossy();
-                    a.to_lowercase()
-                        .cmp(&b.to_lowercase())
-                        .then_with(|| a.cmp(&b))
-                })
+            entries.sort_by_cached_key(|(path, is_directory)| {
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                (
+                    std::cmp::Reverse(*is_directory),
+                    name.to_lowercase(),
+                    name.into_owned(),
+                )
             });
+        }
+        // A re-read drops what was removed or replaced, with everything beneath it.
+        let current: std::collections::HashSet<_> = entries.iter().collect();
+        let removed: Vec<PathBuf> = self
+            .entries
+            .get(&directory)
+            .into_iter()
+            .flatten()
+            .filter(|old| !current.contains(old))
+            .map(|(path, _)| path.clone())
+            .collect();
+        for path in removed {
+            self.expanded.retain(|kept| !kept.starts_with(&path));
+            self.entries.retain(|kept, _| !kept.starts_with(&path));
+            self.row_focus.retain(|kept, _| !kept.starts_with(&path));
         }
         for (path, _) in &entries {
             if path
@@ -88,6 +112,14 @@ impl FileTree {
             }
         }
         self.entries.insert(directory, entries);
+        self.reindex();
+    }
+
+    /// Flattens the expanded tree once, so a repaint or key press does not walk it again.
+    fn reindex(&mut self) {
+        let mut rows = Vec::new();
+        append_rows(self, &self.root, 0, &mut rows);
+        self.rows = Rc::new(rows);
     }
 
     /// The row a path sits under. With several project folders the tree root is an unnamed,
@@ -131,12 +163,7 @@ impl FileTree {
     }
 }
 
-fn append_rows(
-    tree: &FileTree,
-    directory: &PathBuf,
-    depth: usize,
-    rows: &mut Vec<(PathBuf, bool, usize)>,
-) {
+fn append_rows(tree: &FileTree, directory: &PathBuf, depth: usize, rows: &mut Vec<TreeRow>) {
     if directory == &tree.root && tree.row_focus.contains_key(directory) {
         rows.push((directory.clone(), true, depth));
     }
@@ -200,8 +227,9 @@ impl FilePreview {
             expanded: BTreeSet::new(),
             entries: BTreeMap::new(),
             row_focus: BTreeMap::new(),
-            scroll: ScrollHandle::new(),
-            loading: None,
+            rows: Rc::default(),
+            scroll: UniformListScrollHandle::new(),
+            reads: BTreeMap::new(),
             error: None,
             visible: true,
         });
@@ -241,10 +269,11 @@ impl FilePreview {
         tree.expanded.clear();
         tree.entries.clear();
         tree.row_focus.clear();
-        tree.loading = Some(PathBuf::new());
+        tree.reads.clear();
+        tree.reindex();
         tree.error = None;
         let data = self.data.clone();
-        self.file_tree_task = Some(cx.spawn(async move |this, cx| {
+        let task = cx.spawn(async move |this, cx| {
             let result = async {
                 let folders = data.seat_folders(project).await?;
                 let (root, entries) = if folders.is_multiple() {
@@ -260,15 +289,15 @@ impl FilePreview {
             .await;
             this.update(cx, |this, cx| {
                 if let Some(tree) = &mut this.file_tree {
-                    tree.loading = None;
+                    tree.reads.remove(&PathBuf::new());
                     match result {
                         Ok((folders, root, entries)) => {
                             tree.expanded.insert(root.clone());
                             if !folders.is_multiple() {
                                 tree.row_focus.insert(root.clone(), cx.focus_handle());
                             }
-                            tree.insert_entries(root.clone(), entries, cx);
-                            tree.root = root;
+                            tree.root = root.clone();
+                            tree.insert_entries(root, entries, cx);
                             if let Some(viewer) = &mut this.file_viewer
                                 && matches!(viewer.content, FileContent::Browse)
                             {
@@ -282,7 +311,10 @@ impl FilePreview {
                 }
             })
             .ok();
-        }));
+        });
+        if let Some(tree) = &mut self.file_tree {
+            tree.reads.insert(PathBuf::new(), task);
+        }
         cx.notify();
     }
 
@@ -363,39 +395,48 @@ impl FilePreview {
         }));
     }
 
-    fn toggle_directory(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+    /// Collapses an open directory. Opening one shows what was read before and reads it again, so
+    /// files an agent added or removed meanwhile appear; other folders stay usable during the read.
+    pub(super) fn toggle_directory(
+        &mut self,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(tree) = &mut self.file_tree else {
             return;
         };
-        if tree.loading.is_some() {
-            return;
-        }
         if tree.expanded.remove(&path) {
+            tree.reindex();
             cx.notify();
             return;
         }
         tree.expanded.insert(path.clone());
-        if tree.entries.contains_key(&path) {
+        tree.reindex();
+        if tree.reads.contains_key(&path) {
             cx.notify();
             return;
         }
-        tree.loading = Some(path.clone());
         tree.error = None;
         let data = self.data.clone();
-        self.file_tree_task = Some(cx.spawn_in(window, async move |this, cx| {
-            let result = data.list_user_directory(None, path.clone()).await;
+        let read_path = path.clone();
+        let task = cx.spawn_in(window, async move |this, cx| {
+            let result = data.list_user_directory(None, read_path.clone()).await;
             this.update_in(cx, |this, _, cx| {
                 if let Some(tree) = &mut this.file_tree {
-                    tree.loading = None;
+                    tree.reads.remove(&read_path);
                     match result {
-                        Ok(entries) => tree.insert_entries(path, entries, cx),
-                        Err(_) => tree.error = Some(Rc::new(path)),
+                        Ok(entries) => tree.insert_entries(read_path, entries, cx),
+                        // Keep what an earlier read showed; only a first read has nothing to show.
+                        Err(_) if tree.entries.contains_key(&read_path) => {}
+                        Err(_) => tree.error = Some(Rc::new(read_path)),
                     }
                     cx.notify();
                 }
             })
             .ok();
-        }));
+        });
+        tree.reads.insert(path, task);
         cx.notify();
     }
 
@@ -406,8 +447,7 @@ impl FilePreview {
         cx: &mut Context<Self>,
     ) -> Option<()> {
         let tree = self.file_tree.as_ref()?;
-        let mut rows = Vec::new();
-        append_rows(tree, &tree.root, 0, &mut rows);
+        let rows = tree.rows.clone();
         let index = rows.iter().position(|(path, _, _)| {
             tree.row_focus
                 .get(path)
@@ -415,7 +455,7 @@ impl FilePreview {
         })?;
         let (path, directory, depth) = rows.get(index)?;
         let expanded = tree.expanded.contains(path);
-        let focusable = |(path, _, _): &(PathBuf, bool, usize)| tree.row_focus.contains_key(path);
+        let focusable = |(path, _, _): &TreeRow| tree.row_focus.contains_key(path);
         let next = match direction {
             NavigateFileTree::Up => rows.get(..index)?.iter().rposition(focusable),
             NavigateFileTree::Down => rows
@@ -450,10 +490,143 @@ impl FilePreview {
             && let Some(focus) = tree.row_focus.get(path)
         {
             focus.focus(window, cx);
-            tree.scroll.scroll_to_item(next);
+            tree.scroll.scroll_to_item(next, ScrollStrategy::Nearest);
             cx.notify();
         }
         Some(())
+    }
+
+    /// One row of the virtual list.
+    fn tree_row(
+        &self,
+        (path, is_directory, depth): TreeRow,
+        tab_stop: Option<&FocusHandle>,
+        tree_width: f32,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let Some(tree) = &self.file_tree else {
+            return div().into_any_element();
+        };
+        let theme = cx.hull_theme();
+        let label = if path == tree.root {
+            self.project_name.clone().unwrap_or_else(|| {
+                path.file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+        } else {
+            path.file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned()
+        };
+        let label = crate::transcript::without_control_and_bidi(&label);
+        let selected = self.file_viewer.as_ref().is_some_and(|viewer| {
+            viewer.path == path && !matches!(viewer.content, FileContent::Browse)
+        });
+        let clicked = path.clone();
+        let expanded = tree.expanded.contains(&path);
+        let focus = tree.row_focus.get(&path);
+        let tooltip = if focus.is_some() {
+            path.to_string_lossy().into_owned()
+        } else {
+            "Unsupported file name".to_owned()
+        };
+        // At narrow widths, keep a label slot even for deeply nested files.
+        let indent = (depth as f32 * spacing::SM)
+            .min((tree_width - ICON_SIZE_SM - INLINE_ICON_SIZE - 4. * spacing::SM).max(0.));
+        let folder_menu = self.folder_menu(&tree.root, &path, cx);
+        let row = crate::hull_row::HullRow::new(format!("project-file-{}", path.display()))
+            .selected(selected)
+            .interaction_feedback(focus.is_some())
+            .filled_focus()
+            .items_center()
+            .w_auto()
+            .ml(px(spacing::XXS + indent))
+            .mr(px(spacing::XXS))
+            .rounded(px(crate::theme::CONTROL_RADIUS))
+            .h(px(FILE_TREE_ROW_HEIGHT))
+            .flex_shrink_0()
+            .justify_start()
+            .pl(px(spacing::XXS))
+            .pr(px(spacing::XS))
+            .text_size(px(BODY_SIZE))
+            .when(focus.is_none(), |row| row.text_color(theme.text_faint))
+            .accessibility_label(tooltip.clone())
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap(px(spacing::XXS))
+                    .min_w_0()
+                    .child(if is_directory {
+                        div()
+                            .flex_shrink_0()
+                            .child(crate::components::DisclosureChevron::new(
+                                gpui::ElementId::Name(
+                                    format!("file-chevron-{}", path.display()).into(),
+                                ),
+                                expanded,
+                                ICON_SIZE_SM,
+                            ))
+                            .into_any_element()
+                    } else {
+                        div().w(px(ICON_SIZE_SM)).flex_shrink_0().into_any_element()
+                    })
+                    .child(
+                        Icon::new(if is_directory {
+                            IconName::Folder
+                        } else {
+                            IconName::FileText
+                        })
+                        .size(px(INLINE_ICON_SIZE))
+                        .flex_shrink_0(),
+                    )
+                    .child(
+                        div()
+                            .ml(px(spacing::XXXS))
+                            .min_w_0()
+                            .truncate()
+                            .child(label),
+                    ),
+            )
+            .tooltip(tooltip)
+            .when_some(focus, |row, focus| {
+                let row_focus = focus.clone();
+                let focus = focus.clone().tab_stop(tab_stop == Some(focus));
+                row.track_focus(&focus)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        let Some(tree) = this
+                            .file_tree
+                            .as_ref()
+                            .filter(|tree| this.active && tree.visible)
+                        else {
+                            return;
+                        };
+                        if tree.row_focus.get(&clicked) != Some(&row_focus)
+                            || !tree.contains_visible_row(&clicked, is_directory)
+                        {
+                            return;
+                        }
+                        if is_directory {
+                            this.toggle_directory(clicked.clone(), window, cx);
+                        } else {
+                            this.request_file(clicked.clone(), None, window, cx);
+                        }
+                    }))
+            });
+        match folder_menu {
+            Some(menu) => div()
+                .id(format!("project-folder-menu-{}", path.display()))
+                .flex()
+                .flex_col()
+                .child(row)
+                .context_menu(move |popup, _, _| menu(popup))
+                .into_any_element(),
+            None => row.into_any_element(),
+        }
     }
 
     pub(super) fn render_file_tree(
@@ -465,8 +638,6 @@ impl FilePreview {
             return div().into_any_element();
         };
         let theme = cx.hull_theme();
-        let mut rows = Vec::new();
-        append_rows(tree, &tree.root, 0, &mut rows);
         let tree_width = self.file_panel_width(super::FileDivider::Tree, window);
         let mut body = div()
             .id("project-file-tree")
@@ -491,8 +662,6 @@ impl FilePreview {
             .key_context("ProjectFileTree")
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&tree.scroll)
             .pt(px(spacing::XS))
             .flex()
             .flex_col()
@@ -505,147 +674,43 @@ impl FilePreview {
                     }
                 }),
             );
-        let mut reachable = rows
-            .iter()
-            .filter_map(|(path, _, _)| tree.row_focus.get(path));
-        let tab_stop = reachable
-            .clone()
+        let tab_stop = tree
+            .row_focus
+            .values()
             .find(|focus| focus.is_focused(window))
-            .or_else(|| reachable.next())
+            .or_else(|| {
+                tree.rows
+                    .iter()
+                    .find_map(|(path, _, _)| tree.row_focus.get(path))
+            })
             .cloned();
-        for (path, is_directory, depth) in rows {
-            let label = if path == tree.root {
-                self.project_name.clone().unwrap_or_else(|| {
-                    path.file_name()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .into_owned()
-                })
-            } else {
-                path.file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned()
-            };
-            let label = crate::transcript::without_control_and_bidi(&label);
-            let selected = self.file_viewer.as_ref().is_some_and(|viewer| {
-                viewer.path == path && !matches!(viewer.content, FileContent::Browse)
-            });
-            let clicked = path.clone();
-            let expanded = tree.expanded.contains(&path);
-            let focus = tree.row_focus.get(&path);
-            let tooltip = if focus.is_some() {
-                path.to_string_lossy().into_owned()
-            } else {
-                "Unsupported file name".to_owned()
-            };
-            // At narrow widths, keep a label slot even for deeply nested files.
-            let indent = (depth as f32 * spacing::SM)
-                .min((tree_width - ICON_SIZE_SM - INLINE_ICON_SIZE - 4. * spacing::SM).max(0.));
-            let folder_menu = self.folder_menu(&tree.root, &path, cx);
-            let row = crate::hull_row::HullRow::new(format!("project-file-{}", path.display()))
-                .selected(selected)
-                .interaction_feedback(focus.is_some())
-                .filled_focus()
-                .items_center()
-                .w_auto()
-                .ml(px(spacing::XXS + indent))
-                .mr(px(spacing::XXS))
-                .rounded(px(crate::theme::CONTROL_RADIUS))
-                .h(px(FILE_TREE_ROW_HEIGHT))
-                .flex_shrink_0()
-                .justify_start()
-                .pl(px(spacing::XXS))
-                .pr(px(spacing::XS))
-                .text_size(px(BODY_SIZE))
-                .when(focus.is_none(), |row| row.text_color(theme.text_faint))
-                .accessibility_label(tooltip.clone())
-                .child(
-                    div()
-                        .w_full()
-                        .flex()
-                        .items_center()
-                        .gap(px(spacing::XXS))
-                        .min_w_0()
-                        .child(if is_directory {
-                            div()
-                                .flex_shrink_0()
-                                .child(crate::components::DisclosureChevron::new(
-                                    gpui::ElementId::Name(
-                                        format!("file-chevron-{}", path.display()).into(),
-                                    ),
-                                    expanded,
-                                    ICON_SIZE_SM,
-                                ))
-                                .into_any_element()
-                        } else {
-                            div().w(px(ICON_SIZE_SM)).flex_shrink_0().into_any_element()
-                        })
-                        .child(
-                            Icon::new(if is_directory {
-                                IconName::Folder
-                            } else {
-                                IconName::FileText
-                            })
-                            .size(px(INLINE_ICON_SIZE))
-                            .flex_shrink_0(),
-                        )
-                        .child(
-                            div()
-                                .ml(px(spacing::XXXS))
-                                .min_w_0()
-                                .truncate()
-                                .child(label),
-                        ),
-                )
-                .tooltip(tooltip)
-                .when_some(focus, |row, focus| {
-                    let row_focus = focus.clone();
-                    let focus = focus.clone().tab_stop(tab_stop.as_ref() == Some(focus));
-                    row.track_focus(&focus)
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            let Some(tree) = this
-                                .file_tree
-                                .as_ref()
-                                .filter(|tree| this.active && tree.visible)
-                            else {
-                                return;
-                            };
-                            if tree.row_focus.get(&clicked) != Some(&row_focus)
-                                || !tree.contains_visible_row(&clicked, is_directory)
-                            {
-                                return;
-                            }
-                            if is_directory {
-                                this.toggle_directory(clicked.clone(), window, cx);
-                            } else {
-                                this.request_file(clicked.clone(), None, window, cx);
-                            }
-                        }))
-                });
-            list = list.child(match folder_menu {
-                Some(menu) => div()
-                    .id(format!("project-folder-menu-{}", path.display()))
-                    .flex()
-                    .flex_col()
-                    .child(row)
-                    .context_menu(move |popup, _, _| menu(popup))
-                    .into_any_element(),
-                None => row.into_any_element(),
-            });
-        }
-        if tree.loading.is_some() {
+        let rows = tree.rows.clone();
+        // An empty list would claim the panel and push the status below it to the bottom.
+        if !rows.is_empty() {
             list = list.child(
-                div()
-                    .id("project-file-tree-loading")
-                    .role(gpui::Role::Status)
-                    .aria_label("Loading files…")
-                    .px(px(spacing::SM))
-                    .flex()
-                    .items_center()
-                    .gap(px(spacing::XS))
-                    .child(crate::hull_spinner::hull_spinner(ICON_SIZE, true, cx))
-                    .child("Loading files…"),
+                gpui::uniform_list(
+                    "project-file-tree-rows",
+                    rows.len(),
+                    cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                        range
+                            .filter_map(|index| rows.get(index).cloned())
+                            .map(|row| this.tree_row(row, tab_stop.as_ref(), tree_width, cx))
+                            .collect()
+                    }),
+                )
+                .flex_1()
+                .min_h_0()
+                .track_scroll(&tree.scroll),
+            );
+        }
+        if tree.loading() {
+            list = list.child(
+                crate::components::loading_status(
+                    "project-file-tree-loading",
+                    "Loading files…",
+                    cx,
+                )
+                .px(px(spacing::SM)),
             );
         }
         if let Some(error) = &tree.error {
@@ -676,7 +741,7 @@ impl FilePreview {
                                 let Some(tree) = this.file_tree.as_mut().filter(|tree| {
                                     Rc::ptr_eq(&tree.identity, &identity)
                                         && tree.visible
-                                        && tree.loading.is_none()
+                                        && !tree.loading()
                                         && tree
                                             .error
                                             .as_ref()
@@ -764,8 +829,9 @@ mod tests {
                     expanded: BTreeSet::from([root.clone(), branch.clone()]),
                     entries: BTreeMap::new(),
                     row_focus: BTreeMap::new(),
-                    scroll: ScrollHandle::new(),
-                    loading: None,
+                    rows: Rc::default(),
+                    scroll: UniformListScrollHandle::new(),
+                    reads: BTreeMap::new(),
                     error: None,
                     visible: true,
                 };
@@ -782,8 +848,10 @@ mod tests {
             });
             // The tree reveal mounts closed; with reduced motion the second frame is fully open.
             cx.set_reduce_motion(true);
-            window.draw(cx).clear(cx);
-            window.draw(cx).clear(cx);
+            // The virtual list measures its rows on the first frame and sizes itself on the next.
+            for _ in 0..3 {
+                window.draw(cx).clear(cx);
+            }
             let position = gpui_kit::base::test_support::snapshots(window)
                 .into_iter()
                 .find(|item| item.visible() && item.label() == child.to_str())
@@ -861,7 +929,7 @@ mod tests {
             preview
                 .file_tree
                 .as_ref()
-                .filter(|tree| tree.loading.is_none())
+                .filter(|tree| tree.reads.is_empty())
                 .and_then(|tree| tree.entries.get(&tree.root))
                 .map(|rows| {
                     rows.iter()
@@ -881,7 +949,10 @@ mod tests {
                 [registered.clone(), api.clone()],
                 "the registered root comes first, then the added folder"
             );
-            window.draw(cx).clear(cx);
+            cx.set_reduce_motion(true);
+            for _ in 0..3 {
+                window.draw(cx).clear(cx);
+            }
             let labels = gpui_kit::base::test_support::snapshots(window)
                 .into_iter()
                 .filter_map(|item| item.label().map(str::to_owned))

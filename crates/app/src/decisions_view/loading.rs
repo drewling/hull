@@ -146,6 +146,12 @@ impl DecisionsView {
                 std::fs::remove_file(path.join(".hull-inbox-refresh-fail")).is_ok()
             });
         let request = self.state.begin_load(self.state.filter);
+        self._skeleton_deadline = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(crate::decisions::SKELETON_DELAY)
+                .await;
+            this.update(cx, |_, cx| cx.notify()).ok();
+        }));
         let filter = self.state.filter;
         let project_scope = self.project_scope;
         let data = self.data.clone();

@@ -10,6 +10,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// A load shorter than this never shows the skeleton.
+pub(crate) const SKELETON_DELAY: Duration = Duration::from_millis(150);
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum InboxStatus {
     Loading,
@@ -146,7 +149,7 @@ impl InboxState {
     }
     pub fn skeleton_visible(&self, now: Instant) -> bool {
         self.status == InboxStatus::Loading
-            && now.saturating_duration_since(self.loading_since) >= Duration::from_millis(150)
+            && now.saturating_duration_since(self.loading_since) >= SKELETON_DELAY
     }
     pub fn select(&mut self, selected: Option<DecisionId>) -> bool {
         self.select_internal(selected, true)

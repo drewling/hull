@@ -559,6 +559,18 @@ impl AppShell {
         cx.notify();
     }
 
+    /// Creates the view the current destination shows once its runtime is ready. The transitions
+    /// that can make it ready call this; rendering never starts work.
+    pub(super) fn sync_destination_views(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.initialize_inbox(window, cx);
+        if self.destination == AppDestination::HullConversation
+            && self.hull_conversation.is_none()
+            && self.runtime_host.is_some()
+        {
+            self.open_hull_conversation(window, cx);
+        }
+    }
+
     pub(super) fn initialize_inbox(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.destination.is_inbox()
             && self.inbox.is_none()

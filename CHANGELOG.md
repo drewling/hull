@@ -2,6 +2,24 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-alpha.35 (2026-12-12)
+
+### New
+
+- The sidebar divider takes keyboard focus like the other pane dividers. Tab to it, resize with Left and Right, and double-click to reset the width.
+
+### Improved
+
+- The file tree scrolls smoothly through folders with thousands of files, and closing a folder and opening it again shows files an agent added or removed meanwhile. A slow folder no longer blocks the others.
+- Quick Entry lists every active project, not only the first 500.
+- The menu bar shows a renamed project right away and tells you when Keep Mac awake could not be saved.
+- Settings uses the same sidebar material as the main sidebar in light and dark, with a solid surface in the compact overlay.
+- The Inbox, file tree and work plan loading states match, and the Inbox no longer wakes the app on a timer once it has loaded.
+
+### Fixed
+
+- Starting Hull no longer rebuilds the Inbox or the Hull chat while the window repaints.
+
 ## v0.1.0-alpha.34 (2026-12-12)
 
 ### New

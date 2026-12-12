@@ -79,13 +79,6 @@ impl Render for AppShell {
 
         let titlebar = render_titlebar(self, layout, window, cx);
 
-        self.initialize_inbox(window, cx);
-        if self.destination == AppDestination::HullConversation
-            && self.hull_conversation.is_none()
-            && self.runtime_host.is_some()
-        {
-            self.open_hull_conversation(window, cx);
-        }
         let body = self.render_body(layout, window, cx);
         self.trace_first_usable_frame(window, cx);
         self.sync_runtime_startup_toast(window, cx);
@@ -368,7 +361,11 @@ impl AppShell {
                         .tab_stop(false)
                         .child(self.sidebar.clone())
                         .when(!layout.sidebar_collapsed, |sidebar| {
-                            sidebar.child(sidebar_resize_handle(cx))
+                            sidebar.child(sidebar_resize_handle(
+                                &self.sidebar_resize_focus,
+                                window,
+                                cx,
+                            ))
                         }),
                 );
             }
@@ -567,11 +564,13 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
-        let rows = self
+        let rows: std::collections::HashSet<_> = self
             .project_home
             .as_ref()
             .map(crate::project_home::ProjectHomeModel::selectable_rows)
-            .unwrap_or_default();
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
         self.project_home_row_focus
             .retain(|row, _| rows.contains(row));
         for row in rows {
@@ -754,27 +753,9 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
-        use crate::composer_pill::{
-            Composer, ComposerEvent, ComposerGlow, ComposerRecoveryNotice, ComposerStatus,
-        };
+        use crate::composer_pill::{ComposerGlow, ComposerRecoveryNotice, ComposerStatus};
         use crate::seat_view::welcome::{welcome_column, welcome_scroll};
-        let composer = self.startup_composer.get_or_insert_with(|| {
-            let editor = cx.new(|cx| {
-                gpui_component::input::TextareaState::new(window, cx).placeholder("Message Hull…")
-            });
-            let composer = cx.new(|cx| {
-                Composer::new(crate::seat_view::composer_config(false), editor, None, cx)
-            });
-            cx.subscribe_in(&composer, window, |shell, _, event, window, cx| {
-                if let ComposerEvent::RecoveryAction(..) = event
-                    && let Some(failure) = shell.startup_composer_failure.clone()
-                {
-                    shell.retry_startup_failure(&failure, window, cx);
-                }
-            })
-            .detach();
-            composer
-        });
+        let composer = &self.startup_composer;
         let failure = self
             .runtime_startup_error
             .clone()
@@ -1000,7 +981,7 @@ impl AppShell {
         true
     }
 
-    fn retry_startup_failure(
+    pub(super) fn retry_startup_failure(
         &mut self,
         failure: &Rc<str>,
         window: &mut Window,

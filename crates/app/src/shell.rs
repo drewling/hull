@@ -147,6 +147,7 @@ pub struct AppShell {
     sidebar_toggle_focus: FocusHandle,
     project_files_focus: FocusHandle,
     sidebar_region_focus: FocusHandle,
+    sidebar_resize_focus: FocusHandle,
     sidebar_switcher_focus: FocusHandle,
     /// Whether Away was on at the last change, and the pending exit that keeps its badge on screen
     /// while it fades out.
@@ -170,7 +171,7 @@ pub struct AppShell {
     startup_cancellation: tokio_util::sync::CancellationToken,
     runtime_host: Option<Arc<RuntimeHost>>,
     runtime_startup_error: Option<Rc<str>>,
-    startup_composer: Option<gpui::Entity<crate::composer_pill::Composer>>,
+    startup_composer: gpui::Entity<crate::composer_pill::Composer>,
     startup_composer_failure: Option<Rc<str>>,
     startup_composer_synced: bool,
     startup_welcome_scroll: gpui::ScrollHandle,
@@ -418,6 +419,28 @@ impl AppShell {
             SeatRoster::loading("Hull".to_owned()),
             AppDestination::HullConversation,
         );
+        let startup_composer = {
+            let editor = cx.new(|cx| {
+                gpui_component::input::TextareaState::new(window, cx).placeholder("Message Hull…")
+            });
+            let composer = cx.new(|cx| {
+                crate::composer_pill::Composer::new(
+                    crate::seat_view::composer_config(false),
+                    editor,
+                    None,
+                    cx,
+                )
+            });
+            cx.subscribe_in(&composer, window, |shell, _, event, window, cx| {
+                if let crate::composer_pill::ComposerEvent::RecoveryAction(..) = event
+                    && let Some(failure) = shell.startup_composer_failure.clone()
+                {
+                    shell.retry_startup_failure(&failure, window, cx);
+                }
+            })
+            .detach();
+            composer
+        };
         let project_items = Vec::new();
         #[cfg(target_os = "macos")]
         cx.observe_window_activation(window, |_, window, cx| {
@@ -446,6 +469,7 @@ impl AppShell {
         let main_content_focus = cx.focus_handle();
         let sidebar_toggle_focus = cx.focus_handle().tab_stop(true);
         let sidebar_region_focus = cx.focus_handle();
+        let sidebar_resize_focus = cx.focus_handle().tab_stop(true);
         let sidebar_switcher_focus = cx.focus_handle();
         let no_project_open_folder_focus = cx.focus_handle().tab_stop(true);
         let no_project_open_folder_focus_pending = snapshot.project_name.is_none();
@@ -531,7 +555,7 @@ impl AppShell {
             startup_cancellation: tokio_util::sync::CancellationToken::new(),
             runtime_host: None,
             runtime_startup_error: None,
-            startup_composer: None,
+            startup_composer,
             startup_composer_failure: None,
             startup_composer_synced: false,
             startup_welcome_scroll: gpui::ScrollHandle::new(),
@@ -542,6 +566,7 @@ impl AppShell {
             sidebar_toggle_focus,
             project_files_focus: cx.focus_handle().tab_stop(true),
             sidebar_region_focus,
+            sidebar_resize_focus,
             sidebar_switcher_focus,
             project_picker_task: None,
             workspace_inbox_count,
