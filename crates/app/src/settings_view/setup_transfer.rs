@@ -249,14 +249,23 @@ impl SettingsView {
             };
             let body = review_body(review, &weak, app);
             let footer = review_footer(review, weak.clone(), app);
+            let applying = review.applying;
+            let closed = weak.clone();
             dialog
                 .title("Import setup")
                 .gap(px(crate::components::DIALOG_CONTENT_GAP))
                 .width(px(IMPORT_DIALOG_WIDTH))
-                .keyboard(false)
                 .overlay_closable(false)
                 .close_button(false)
                 .on_ok(|_, _, _| false)
+                // Escape is Cancel: it stays shut while importing and clears the review once gone.
+                .on_cancel(move |_, _, _| !applying)
+                .on_close(move |_, _, app| {
+                    drop(closed.update(app, |view, cx| {
+                        view.setup_review = None;
+                        cx.notify();
+                    }));
+                })
                 .child(body)
                 .footer(footer)
         });

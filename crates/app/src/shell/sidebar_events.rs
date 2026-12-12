@@ -180,7 +180,6 @@ impl AppShell {
             dialog
                 .title(format!("Delete {name} from Hull?"))
                 .width(gpui::px(crate::components::STANDARD_DIALOG_WIDTH))
-                .keyboard(false)
                 .close_button(false)
                 .on_ok(|_, _, _| false)
                 .child(
