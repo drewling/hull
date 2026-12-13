@@ -57,14 +57,13 @@ pub(crate) struct SendSeatMessageInput<'a> {
 }
 
 /// Whether a message answers the request its sender was asked. Only one answer settles a request.
-#[derive(Clone, Copy)]
 pub(crate) enum Settle {
     /// An update or question: the sender's final answer still goes back automatically.
     No,
     /// The sender's own final answer to the request it was asked, which stops the automatic one.
     Final,
-    /// The automatic answer to this request.
-    Request(TaskId),
+    /// The automatic answer to this request, whose task takes the request's title.
+    Request { task: TaskId, title: String },
 }
 
 pub(crate) fn tool_schema() -> ToolSchema {
@@ -240,9 +239,6 @@ pub(crate) async fn send_message(
     }
 }
 
-/// Starts an automatic reply, whose delivery never sends an automatic reply back.
-const REPLY: &str = hull_core::work::REPLY_ENVELOPE;
-
 /// A message handed to its seat, whose turn may still be waiting behind another.
 pub(crate) struct StartedDelivery {
     pub handle: crate::RunHandle,
@@ -264,7 +260,7 @@ fn reply_text(task: TaskId, request: &str, answer: &str) -> String {
     if excerpt.len() < request.trim().len() {
         excerpt.push_str("...");
     }
-    format!("{REPLY} (work {task}, {excerpt:?}):\n\n{answer}")
+    format!("Reply to your message (work {task}, {excerpt:?}):\n\n{answer}")
 }
 
 /// Names the sender so the receiver can act on the message and reply with `send_message`.
@@ -279,114 +275,6 @@ fn failure_text(error: Option<&str>) -> String {
     format!(
         "The work failed before it finished: {reason}. Its completed actions are kept and it will not retry by itself."
     )
-}
-
-/// What a run's final answer needs from its transcript, folded one message at a time so a long
-/// history is never held: whether the run answered `requester` itself or passed work to a project
-/// seat (whose answer comes back and continues the request), whether it is waiting for the user,
-/// and its last reply. An update or question to the requester, or a message to Hull chat, is
-/// neither a reply nor a delegation.
-struct RunEvidence {
-    requester: SeatId,
-    calls: std::collections::HashMap<hull_core::ToolCallId, TrackedCall>,
-    replied: bool,
-    delegated: bool,
-    asked: bool,
-    completed: Option<String>,
-    last_assistant_text: Option<String>,
-}
-
-enum TrackedCall {
-    /// A `send_message` call and whether it was marked final.
-    Send(bool),
-    AskUser,
-    CompleteWork(Option<String>),
-}
-
-impl RunEvidence {
-    fn new(requester: SeatId) -> Self {
-        Self {
-            requester,
-            calls: std::collections::HashMap::new(),
-            replied: false,
-            delegated: false,
-            asked: false,
-            completed: None,
-            last_assistant_text: None,
-        }
-    }
-
-    fn absorb(&mut self, message: &hull_core::Message) {
-        for block in message.content() {
-            match block {
-                ContentBlock::ToolCall(call) => {
-                    let tracked = match call.name() {
-                        "send_message" => {
-                            TrackedCall::Send(call.arguments()["final"].as_bool() == Some(true))
-                        }
-                        "project.ask_user" => TrackedCall::AskUser,
-                        "project.complete_work" => TrackedCall::CompleteWork(
-                            call.arguments()["result"].as_str().map(str::to_owned),
-                        ),
-                        _ => continue,
-                    };
-                    self.calls.insert(call.id(), tracked);
-                }
-                ContentBlock::ToolResult(result) => {
-                    if let ToolOutcome::Success { content } = result.outcome() {
-                        self.absorb_result(result.call_id(), content);
-                    }
-                }
-                _ => {}
-            }
-        }
-        if message.role() == Role::Assistant {
-            self.last_assistant_text = Some(
-                message
-                    .content()
-                    .iter()
-                    .filter_map(|block| match block {
-                        ContentBlock::Text { text } => Some(text.as_str()),
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n\n"),
-            );
-        }
-    }
-
-    fn absorb_result(&mut self, call: hull_core::ToolCallId, content: &[ContentBlock]) {
-        match self.calls.get(&call) {
-            Some(TrackedCall::Send(is_final)) => {
-                for block in content {
-                    let ContentBlock::Text { text } = block else {
-                        continue;
-                    };
-                    let sent: serde_json::Value = serde_json::from_str(text).unwrap_or_default();
-                    if sent["seat"].as_str() == Some(self.requester.to_string().as_str()) {
-                        self.replied |= *is_final;
-                    } else if !sent["task"].is_null() {
-                        self.delegated = true;
-                    }
-                }
-            }
-            Some(TrackedCall::AskUser) => self.asked = true,
-            Some(TrackedCall::CompleteWork(result)) => self.completed.clone_from(result),
-            None => {}
-        }
-    }
-
-    /// The run's final answer, or its completed work's result when it ended without one. None when
-    /// the run is waiting for the user's answer.
-    fn final_answer(self) -> Option<String> {
-        if self.asked {
-            return None;
-        }
-        match self.last_assistant_text {
-            Some(text) if !text.trim().is_empty() => Some(text),
-            _ => self.completed,
-        }
-    }
 }
 
 impl Runtime {
@@ -510,26 +398,38 @@ impl Runtime {
             if let Some(display) = &message.display_text {
                 framed = framed.with_display_text(display.clone());
             }
-            message_work(&message, framed, scope)?
+            let title = match &settles {
+                Settle::Request { title, .. } => title.clone(),
+                _ => hull_core::work::work_title(&message.text),
+            };
+            message_work(&message, framed, scope, title)?
         } else {
             None
         };
-        let hull = self.hull_seat_id();
         let stored = message.clone();
         let inserted = self
             .store_change(project, None, move |store| {
-                let request = match origin {
+                let own = match origin {
                     Some((task, owner)) => store.open_request(task, owner)?,
                     None => None,
                 };
-                let origin = request.as_ref().map(|request| request.0);
-                let settles_request = match settles {
+                let settles_request = match &settles {
                     Settle::No => None,
-                    Settle::Request(task) => Some(task),
-                    // A seat may question another seat, but a final answer to Hull settles its work.
-                    Settle::Final => request
-                        .filter(|(_, requester, _)| seat == hull && *requester == hull)
-                        .map(|(task, _, _)| task),
+                    Settle::Request { task, .. } => Some(*task),
+                    // A seat may question another seat, but a final answer to the seat that
+                    // asked settles the request.
+                    Settle::Final => own
+                        .as_ref()
+                        .filter(|(_, requester, _)| *requester == seat)
+                        .map(|(task, _, _)| *task),
+                };
+                // A final answer continues the request its recipient was asked, as the
+                // automatic one does.
+                let origin = match (&settles, origin) {
+                    (Settle::Final, Some((task, _))) if settles_request.is_some() => {
+                        store.open_request(task, seat)?.map(|request| request.0)
+                    }
+                    _ => own.map(|request| request.0),
                 };
                 let work = work.as_ref().map(|work| (work, origin));
                 if let (Some((run, expected_name)), Some(request)) = (&sender_run, settles_request)
@@ -578,7 +478,7 @@ impl Runtime {
             .store_call(|store| {
                 Ok((
                     store.projects_with_pending_messages()?,
-                    store.unanswered_requests(REPLY)?,
+                    store.unanswered_requests()?,
                 ))
             })
             .await?;
@@ -776,12 +676,11 @@ impl Runtime {
                 let Some((request_task, to, request)) = store.open_request(task, seat)? else {
                     return Ok(None);
                 };
-                let mut evidence = RunEvidence::new(to);
-                store.visit_run_messages(run, |message| evidence.absorb(&message))?;
-                Ok(Some((record, (request_task, to, request), evidence)))
+                let outcome = store.run_outcome(run, task, request_task)?;
+                Ok(Some((record, (request_task, to, request), outcome)))
             })
             .await;
-        let (record, (task, to, request), evidence) = match read {
+        let (record, (task, to, request), outcome) = match read {
             Ok(Some(read)) => read,
             Ok(None) => return,
             Err(error) => {
@@ -789,16 +688,14 @@ impl Runtime {
                 return;
             }
         };
-        // A reply is never answered automatically, and a seat's own wake has no one to answer.
-        if request.starts_with(REPLY) || to == seat {
+        // A seat's own wake has no one to answer. A seat that passed the work on keeps the
+        // request open until that result comes back, and one that asked the user waits for the
+        // answer. Interrupted and cancelled runs stay stopped: the user or a restart ended them.
+        if to == seat {
             return;
         }
-        // A seat that answered its requester itself is done. One that passed the work on keeps
-        // the request open until that result comes back. Interrupted and cancelled runs stay
-        // stopped: the user or a restart ended them.
         let answer = match record.state {
-            _ if evidence.replied => None,
-            RunState::Completed if !evidence.delegated => evidence.final_answer(),
+            RunState::Completed if !outcome.handed_off && !outcome.asked => outcome.reply,
             RunState::Failed => Some(failure_text(record.error.as_deref())),
             _ => None,
         };
@@ -830,7 +727,10 @@ impl Runtime {
                 origin: Some((task, to)),
                 mission: None,
                 slice: None,
-                settles: Settle::Request(task),
+                settles: Settle::Request {
+                    task,
+                    title: hull_core::work::work_title(&request),
+                },
             })
             .await;
         if !matches!(sent, Ok(Some(_))) {
@@ -881,6 +781,7 @@ fn message_work(
     message: &PendingMessage,
     framed: Message,
     scope: Option<(MissionId, Option<SliceId>)>,
+    title: String,
 ) -> Result<Option<CreateWorkInput>, RuntimeError> {
     let Some((project, task)) = message.work else {
         return Ok(None);
@@ -893,7 +794,7 @@ fn message_work(
             scope.and_then(|(_, slice)| slice),
         )
         .map_err(|_| RuntimeError::InvalidSeatMessage)?,
-        title: hull_core::work::work_title(&message.text),
+        title,
         outcome: message.text.clone(),
         done_condition: "The message is handled and any reply it needs has been sent.".into(),
         owner: message.seat,

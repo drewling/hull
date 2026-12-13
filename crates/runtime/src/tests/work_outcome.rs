@@ -33,22 +33,19 @@ impl Provider for LandingTokenCounter {
     }
 }
 
-fn assert_landing_requests(provider: &ScriptedProvider) {
-    assert_eq!(provider.request_count(), 2);
-    provider.requests(|requests| {
-        assert!(has_tool_result(&requests[1]));
-        assert!(requests[1].tools.is_empty());
-    });
-}
-
-async fn assert_landing_wrote_final_turn(runtime: &Runtime, project: ProjectId, run: RunId) {
+/// A successful completion is the run's last model call: its result is the final reply.
+async fn assert_completion_result_is_the_final_reply(
+    runtime: &Runtime,
+    project: ProjectId,
+    run: RunId,
+) {
     let transcript = runtime.load_transcript_history(run).await.unwrap();
     assert!(transcript.iter().any(|message| {
         message.role() == Role::Assistant
             && message
                 .content()
                 .iter()
-                .any(|block| matches!(block, ContentBlock::Text { text } if text == "done"))
+                .any(|block| matches!(block, ContentBlock::Text { text } if text == "Recorded explicit completion"))
     }));
     assert_eq!(
         runtime
@@ -74,8 +71,7 @@ struct CompletionFixture {
     message_id: MessageId,
 }
 
-fn landing_script(
-    propose_tool_on_landing: bool,
+fn completion_script(
     propose_second_tool_on_completion: bool,
     evidence: &ArtifactRef,
 ) -> Arc<ScriptedProvider> {
@@ -93,23 +89,10 @@ fn landing_script(
     } else {
         tool_turn("file-call-1", "project.complete_work", arguments)
     };
-    let landing_turn = if propose_tool_on_landing {
-        tool_turn(
-            "landing-proposal",
-            "project.complete_work",
-            serde_json::json!({"result": "must not run", "evidence": []}),
-        )
-    } else {
-        text_turn("done")
-    };
-    Arc::new(ScriptedProvider::new(vec![
-        with_usage(first_turn, 5, 2),
-        landing_turn,
-    ]))
+    Arc::new(ScriptedProvider::new(vec![with_usage(first_turn, 5, 2)]))
 }
 
 async fn completion_fixture(
-    propose_tool_on_landing: bool,
     propose_second_tool_on_completion: bool,
     track_post_tool_hook: bool,
     evidence_bytes: &[u8],
@@ -129,11 +112,7 @@ async fn completion_fixture(
     let evidence_path = root.path().join("artifacts").join(evidence.path.as_str());
     std::fs::create_dir_all(evidence_path.parent().unwrap()).unwrap();
     std::fs::write(evidence_path, evidence_bytes).unwrap();
-    let scripted = landing_script(
-        propose_tool_on_landing,
-        propose_second_tool_on_completion,
-        &evidence,
-    );
+    let scripted = completion_script(propose_second_tool_on_completion, &evidence);
     let provider = Arc::new(LandingTokenCounter {
         inner: scripted.clone(),
         count_calls: count_calls.clone(),
@@ -307,7 +286,7 @@ async fn completion_tool_settles_effect_and_finishes_run_before_restart() {
         count_calls,
         command_id: generation_command_id,
         message_id: user_message_id,
-    } = completion_fixture(false, false, false, b"completed output").await;
+    } = completion_fixture(false, false, b"completed output").await;
     assert_eq!(
         runtime
             .work_snapshot(project, task, 16)
@@ -345,9 +324,9 @@ async fn completion_tool_settles_effect_and_finishes_run_before_restart() {
     assert_eq!(completion.actor, hull_core::Actor::Seat(seat));
     assert_eq!(completion.evidence.len(), 1);
     assert_eq!(completion.evidence[0], snapshot.evidence[0].artifact);
-    assert_landing_requests(&provider);
+    assert_eq!(provider.request_count(), 1);
     assert_eq!(count_calls.load(Ordering::SeqCst), 1);
-    assert_landing_wrote_final_turn(&runtime, project, run).await;
+    assert_completion_result_is_the_final_reply(&runtime, project, run).await;
     assert_eq!(snapshot.accepted_at, None);
     let accepted_at = accept_completed_task(&runtime, project, task, seat).await;
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
@@ -359,56 +338,8 @@ async fn completion_tool_settles_effect_and_finishes_run_before_restart() {
 }
 
 #[tokio::test]
-async fn completed_work_landing_rejects_proposed_tools_without_dispatch() {
-    let fixture = completion_fixture(true, false, false, b"completed output").await;
-    let result = generate_command(
-        &fixture.runtime,
-        fixture.command_id,
-        fixture.run,
-        fixture.task,
-        Scope::new(fixture.project, None, None).unwrap(),
-        fixture.seat,
-        fixture.message_id,
-        "Complete the work explicitly",
-        Some(64),
-    )
-    .await;
-    assert!(matches!(result, Err(RuntimeError::TextOnlyToolCall)));
-
-    let snapshot = fixture
-        .runtime
-        .work_snapshot(fixture.project, fixture.task, 16)
-        .await
-        .unwrap();
-    assert_eq!(
-        snapshot.completion.unwrap().result,
-        "Recorded explicit completion"
-    );
-    assert_landing_requests(&fixture.provider);
-    assert_eq!(fixture.count_calls.load(Ordering::SeqCst), 1);
-    let transcript = fixture
-        .runtime
-        .load_transcript_history(fixture.run)
-        .await
-        .unwrap();
-    assert!(transcript.iter().any(|message| {
-        message.role() == Role::System
-            && message.content().iter().any(|block| {
-                matches!(block, ContentBlock::Text { text }
-                    if text.contains("Tools were unavailable in this final text-only turn")
-                        && text.contains("none were dispatched"))
-            })
-    }));
-    assert!(!transcript.iter().any(|message| {
-        message.content().iter().any(|block| {
-            matches!(block, ContentBlock::Text { text } if text.contains("Unattended turn limit reached"))
-        })
-    }));
-}
-
-#[tokio::test]
 async fn same_turn_completion_records_later_proposal_as_not_dispatched() {
-    let fixture = completion_fixture(false, true, true, b"completed output").await;
+    let fixture = completion_fixture(true, true, b"completed output").await;
     generate_command(
         &fixture.runtime,
         fixture.command_id,
@@ -436,7 +367,8 @@ async fn same_turn_completion_records_later_proposal_as_not_dispatched() {
         !fixture.root.path().join("post-tool-hook-ran").exists(),
         "post-tool hooks must not run for a synthesized run_completed result"
     );
-    assert_landing_wrote_final_turn(&fixture.runtime, fixture.project, fixture.run).await;
+    assert_completion_result_is_the_final_reply(&fixture.runtime, fixture.project, fixture.run)
+        .await;
 }
 
 #[expect(
@@ -621,46 +553,49 @@ async fn a_declared_result_appears_while_other_work_is_still_open() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
+/// A completion that fails leaves the work open and the model free to recover; only a successful
+/// one ends the run without another generation.
 #[tokio::test]
-async fn a_result_saved_with_a_reply_envelope_title_reads_as_its_request() {
+async fn a_failed_completion_is_recoverable_in_the_same_run() {
     let data = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let missing = ArtifactRef {
+        path: ProjectRelativePath::new(format!("{project}/missing.txt")).unwrap(),
+        content_hash: ContentHash::sha256(b"never written"),
+        media_type: Some("text/plain".into()),
+    };
     let provider = Arc::new(ScriptedProvider::new(vec![
         tool_turn(
-            "deliver",
+            "complete",
             "project.complete_work",
-            serde_json::json!({"result": "Delivered the report"}),
+            serde_json::json!({"result": "Delivered", "evidence": [missing]}),
         ),
-        text_turn("done"),
+        text_turn("The evidence was not found; the answer is seven."),
     ]));
-    let project = ProjectId::new();
     let runtime = test_runtime_with_tools(
         data.path(),
-        provider,
+        provider.clone(),
         vec![ToolRegistration::project_complete_work(project)],
     );
     let (seat, task) = (SeatId::new(), TaskId::new());
     runtime
-        .create_project(project, "Results".into(), data.path().to_path_buf())
+        .create_project(project, "Recover".into(), data.path().to_path_buf())
         .await
         .unwrap();
     create_test_seat(&runtime, project, seat).await;
-    // How replies were saved before their titles named the request: the first 96 characters.
-    let envelope = format!(
-        "Reply to your message (work {task}, \"Write campaigns/02-phase1-quiet-start.md and list the targets\"):"
-    );
     runtime
         .create_work(hull_core::CreateWorkInput {
             task,
             scope: Scope::new(project, None, None).unwrap(),
-            title: envelope.chars().take(96).collect(),
-            outcome: format!("{envelope}\n\nDone."),
+            title: "Deliver".into(),
+            outcome: "Deliver the answer".into(),
             done_condition: "Handled".into(),
             owner: seat,
             input: vec![hull_core::Message::new(
                 hull_core::MessageId::new(),
                 hull_core::Role::User,
                 vec![hull_core::ContentBlock::Text {
-                    text: envelope.clone(),
+                    text: "deliver".into(),
                 }],
             )],
         })
@@ -674,18 +609,13 @@ async fn a_result_saved_with_a_reply_envelope_title_reads_as_its_request() {
         Scope::new(project, None, None).unwrap(),
         seat,
         MessageId::new(),
-        "deliver the report",
+        "deliver",
         Some(64),
     )
     .await
     .unwrap();
-    let page = runtime
-        .project_completed_work_page(project, 0)
-        .await
-        .unwrap();
-    assert_eq!(
-        page.items[0].title,
-        "Write campaigns/02-phase1-quiet-start.md and list the targets"
-    );
+    assert_eq!(provider.request_count(), 2);
+    let snapshot = runtime.work_snapshot(project, task, 16).await.unwrap();
+    assert!(snapshot.completion.is_none());
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
