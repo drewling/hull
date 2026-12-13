@@ -276,62 +276,54 @@ impl AppShell {
             return false;
         };
         let direction = if keymap::matches_state(event, ActionId::NextProjectHomeRow, keymap) {
-            Some(1)
+            Some(1isize)
         } else if keymap::matches_state(event, ActionId::PreviousProjectHomeRow, keymap) {
             Some(-1)
         } else {
             None
         };
         if let Some(direction) = direction {
-            let selected = self
-                .project_home
-                .as_mut()
-                .and_then(|home| home.move_selected_row(direction));
-            if let Some(focus_handle) =
-                selected.and_then(|row| self.project_home_row_focus.get(&row).cloned())
-            {
-                focus_handle.focus(window, cx);
+            let moved = self
+                .project_home_view
+                .update(cx, |view, cx| view.move_selection(direction, window, cx));
+            if moved {
                 window.prevent_default();
                 cx.notify();
-                return true;
             }
-            return false;
+            return moved;
         }
 
-        if !cx.try_global::<KeymapState>().is_some_and(|keymap| {
-            keymap::matches_state(event, ActionId::OpenProjectHomeRow, keymap)
-        }) {
+        if !keymap::matches_state(event, ActionId::OpenProjectHomeRow, keymap) {
             return false;
         }
-        let Some(selected) = self
-            .project_home
-            .as_ref()
-            .and_then(|home| home.selected_row)
-        else {
-            return false;
-        };
-        if !self
-            .project_home_row_focus
-            .get(&selected)
-            .is_some_and(|focus| focus.is_focused(window))
-        {
-            return false;
+        let opened = self
+            .project_home_view
+            .update(cx, |view, cx| view.open_selected(window, cx));
+        if opened {
+            window.prevent_default();
         }
+        opened
+    }
+
+    pub(super) fn on_project_home_event(
+        &mut self,
+        _: &gpui::Entity<super::project_home_view::ProjectHomeView>,
+        event: &super::project_home_view::OpenProjectHomeRow,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(project) = self.project_home.as_ref().map(|home| home.project) else {
-            return false;
+            return;
         };
-        match selected {
+        match event.0 {
             ProjectHomeRow::Mission(mission) => {
-                let Ok(scope) = hull_core::Scope::new(project, Some(mission), None) else {
-                    return false;
-                };
-                self.open_project_scope(scope, window, cx);
+                if let Ok(scope) = hull_core::Scope::new(project, Some(mission), None) {
+                    self.open_project_scope(scope, window, cx);
+                }
             }
             ProjectHomeRow::Question(id) => self.open_notified_decision(project, id, window, cx),
             ProjectHomeRow::Inbox => self.enter_project_inbox(project, window, cx),
         }
-        window.prevent_default();
-        true
     }
 
     fn handle_away_shortcut(

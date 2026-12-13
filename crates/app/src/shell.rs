@@ -73,6 +73,7 @@ mod project_completed_work_rendering;
 mod project_events;
 mod project_home_metadata;
 mod project_home_rendering;
+mod project_home_view;
 mod project_management;
 mod project_rename;
 mod project_root_recovery;
@@ -234,10 +235,8 @@ pub struct AppShell {
     roster_retry_focus: FocusHandle,
     no_project_open_folder_focus: FocusHandle,
     no_project_open_folder_focus_pending: bool,
-    project_home_title_focus: FocusHandle,
     /// J/K stops on Project Home; key handlers focus them outside render.
-    project_home_row_focus: std::collections::HashMap<ProjectHomeRow, FocusHandle>,
-    project_home_scroll: gpui::ScrollHandle,
+    project_home_view: gpui::Entity<project_home_view::ProjectHomeView>,
     overlay_focus_handle: FocusHandle,
     rail_index: usize,
     selected_index: Option<usize>,
@@ -473,7 +472,9 @@ impl AppShell {
         let sidebar_switcher_focus = cx.focus_handle();
         let no_project_open_folder_focus = cx.focus_handle().tab_stop(true);
         let no_project_open_folder_focus_pending = snapshot.project_name.is_none();
-        let project_home_title_focus = cx.focus_handle().tab_stop(true);
+        let project_home_view = cx.new(project_home_view::ProjectHomeView::new);
+        cx.subscribe_in(&project_home_view, window, Self::on_project_home_event)
+            .detach();
         let overlay_focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
         let rename_input = cx.new(|cx| InputState::new(window, cx).placeholder("Project name"));
@@ -618,9 +619,7 @@ impl AppShell {
             roster_retry_focus: cx.focus_handle(),
             no_project_open_folder_focus,
             no_project_open_folder_focus_pending,
-            project_home_title_focus,
-            project_home_row_focus: std::collections::HashMap::new(),
-            project_home_scroll: gpui::ScrollHandle::new(),
+            project_home_view,
             overlay_focus_handle,
             rail_index: 0,
             selected_index: None,

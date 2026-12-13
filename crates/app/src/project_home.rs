@@ -148,7 +148,6 @@ pub(crate) struct ProjectHomeModel {
     pub seats_read: ProjectSelection,
     pub needs_you: ProjectHomeSection<Vec<hull_core::DecisionSnapshot>>,
     pub active_work_expanded: bool,
-    pub selected_row: Option<ProjectHomeRow>,
     pub cost: Option<ProjectCostSummary>,
     pub mission_usage: ProjectHomeSection<UsageTotals>,
     pub mission_usage_mission: Option<hull_core::MissionId>,
@@ -212,7 +211,6 @@ impl ProjectHomeModel {
             seats_read: selection,
             needs_you: ProjectHomeSection::Loading,
             active_work_expanded: false,
-            selected_row: None,
             cost: None,
             mission_usage: ProjectHomeSection::Loading,
             mission_usage_mission: None,
@@ -277,17 +275,6 @@ impl ProjectHomeModel {
             rows.extend(tree.missions.iter().map(|m| ProjectHomeRow::Mission(m.id)));
         }
         rows
-    }
-
-    pub(crate) fn move_selected_row(&mut self, delta: i8) -> Option<ProjectHomeRow> {
-        let rows = self.selectable_rows();
-        let current = self
-            .selected_row
-            .and_then(|selected| rows.iter().position(|row| *row == selected));
-        let index = crate::list_nav::step_clamped(current, rows.len(), isize::from(delta))?;
-        let selected = rows[index];
-        self.selected_row = Some(selected);
-        Some(selected)
     }
 
     pub(crate) fn role_for_seat(&self, project: ProjectId, seat: SeatId) -> Option<&str> {
@@ -532,12 +519,6 @@ impl ProjectHomeModel {
             Ok(questions) => ProjectHomeSection::Ready(questions),
             Err(error) => ProjectHomeSection::Failed(error),
         };
-        if self
-            .selected_row
-            .is_some_and(|row| !self.selectable_rows().contains(&row))
-        {
-            self.selected_row = None;
-        }
     }
 
     /// Update the seat and cost sections from the event consumer's coherent snapshot while
