@@ -102,6 +102,14 @@ also includes clean shared mappings. `vmmap` reported major dirty categories inc
 of malloc allocations, 4 MiB of GPU buffers and 6 MiB of static data. These categories guide further investigation but do
 not establish an exact UI-only allocation or replace the RSS-over-Runtime budget.
 
+`vmmap -v` on build 5a02e7ec6 (idle, empty store, 116 MiB `ps` RSS) split the RSS as follows: 47 MiB dirty footprint (16 MiB
+IOSurface, 15 MiB malloc, 4 MiB GPU, 6 MiB `__DATA`), 25 MiB resident clean `__TEXT` of the 102 MiB `hull-app` image, 11 MiB of
+clean mapped files (4.3 MiB is the system SF Symbols asset catalog) and the rest clean system-framework pages. The Runtime-only
+process loads none of AppKit, Metal or CoreSVG, so about 65 MiB of the 98 MiB "extra" is clean, file-backed and reclaimable,
+not Hull allocations; the dirty part is 33 MiB over the Runtime. Size-optimizing the GPUI crates (`opt-level = "s"`) saved only
+1.8 MiB RSS and was not kept. Reaching 64 MiB by RSS would need the shared pages gone, so the budget row needs an owner decision:
+measure physical footprint instead, or accept the RSS figure. #7049 stays open for that decision.
+
 Separately, the signed 59dfe062d build settled at 139.5 MiB RSS and 74 MiB physical footprint after opening Settings, Inbox
 and Hull in an empty scratch window. `footprint -s` attributed 32 MiB to IOSurface. A single run cannot establish a leak.
 
