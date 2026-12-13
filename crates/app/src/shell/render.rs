@@ -586,6 +586,7 @@ impl AppShell {
                 lead_read_busy: self.lead_read_retry_task.is_some()
                     || self.project_home_task.is_some(),
                 scroll: &scroll,
+                view: self.project_home_view.downgrade(),
                 row_focus: &row_focus,
                 stop_team: self.stop_team_state(),
                 project_id: self

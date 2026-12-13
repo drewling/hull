@@ -312,9 +312,16 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(project) = self.project_home.as_ref().map(|home| home.project) else {
+        let Some(home) = self.project_home.as_ref() else {
             return;
         };
+        // A click can land on a row the model has since dropped.
+        if self.destination != AppDestination::ProjectHome
+            || !home.selectable_rows().contains(&event.0)
+        {
+            return;
+        }
+        let project = home.project;
         match event.0 {
             ProjectHomeRow::Mission(mission) => {
                 if let Ok(scope) = hull_core::Scope::new(project, Some(mission), None) {

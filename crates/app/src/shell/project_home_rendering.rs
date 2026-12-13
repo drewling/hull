@@ -12,6 +12,7 @@ pub(super) struct ProjectHomeViewInput<'a> {
     pub(super) fallback_project_name: Option<&'a str>,
     pub(super) project_id: Option<ProjectId>,
     pub(super) scroll: &'a gpui::ScrollHandle,
+    pub(super) view: gpui::WeakEntity<super::project_home_view::ProjectHomeView>,
     pub(super) row_focus: &'a std::collections::HashMap<ProjectHomeRow, gpui::FocusHandle>,
     pub(super) completed_results:
         Option<&'a gpui::Entity<super::completed_results::CompletedResults>>,
@@ -745,7 +746,7 @@ fn project_home_sections(
             .children(
                 super::project_active_work_rendering::project_home_needs_you(
                     model,
-                    shell,
+                    &input.view,
                     input.scroll,
                     input.row_focus,
                     window,
@@ -757,7 +758,7 @@ fn project_home_sections(
             );
         super::project_active_work_rendering::project_home_missions(
             model,
-            shell,
+            &input.view,
             input.scroll,
             input.row_focus,
             window,

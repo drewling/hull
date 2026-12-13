@@ -69,6 +69,12 @@ impl ProjectHomeView {
         true
     }
 
+    /// Selects `row` and asks the shell to open it; the one path for pointer and keyboard.
+    pub(super) fn open(&mut self, row: ProjectHomeRow, cx: &mut Context<Self>) {
+        self.selected = Some(row);
+        cx.emit(OpenProjectHomeRow(row));
+    }
+
     /// Opens the selected row when it holds focus; false otherwise.
     pub(super) fn open_selected(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
         let Some(row) = self.selected.filter(|row| {
@@ -78,7 +84,7 @@ impl ProjectHomeView {
         }) else {
             return false;
         };
-        cx.emit(OpenProjectHomeRow(row));
+        self.open(row, cx);
         true
     }
 }
