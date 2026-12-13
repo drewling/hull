@@ -390,7 +390,9 @@ fn reading_the_whole_result_drops_the_queued_reply_and_closes_the_request() {
     store
         .create_project(project, "Reads", directory.path())
         .unwrap();
-    store.create_seat(project, owner, "Owner", "worker").unwrap();
+    store
+        .create_seat(project, owner, "Owner", "worker")
+        .unwrap();
     let message = |seat, from_seat, work, text: &str| PendingMessage {
         id: MessageId::new(),
         seat,
@@ -415,9 +417,11 @@ fn reading_the_whole_result_drops_the_queued_reply_and_closes_the_request() {
         .insert_pending_message(&ask, Some((&work, None)))
         .unwrap();
     let reply = message(requester, owner, None, "forty");
-    assert!(store
-        .insert_final_reply_message(&reply, None, request)
-        .unwrap());
+    assert!(
+        store
+            .insert_final_reply_message(&reply, None, request)
+            .unwrap()
+    );
     assert_eq!(store.pending_messages(None).unwrap().len(), 1);
     // Someone else reading the result changes nothing; the requester's read drops the reply.
     store.mark_result_read(request, owner).unwrap();
