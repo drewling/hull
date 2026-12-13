@@ -100,7 +100,7 @@ async fn start_http_fixture(
 }
 
 #[tokio::test]
-async fn stdio_connects_and_invokes_one_tool() {
+async fn stdio_discovery_does_not_clear_a_failed_call_but_a_successful_call_does() {
     if !python_available() {
         eprintln!("skipped: python3 not found on PATH");
         return;
@@ -138,6 +138,12 @@ async fn stdio_connects_and_invokes_one_tool() {
     let catalog = session.discover_tools().await.unwrap();
     assert_eq!(catalog.tools.len(), 1);
     let schema = tool_schema(&catalog.tools, "echo");
+    let failed = make_call(
+        project,
+        catalog.revision.clone(),
+        schema.clone(),
+        "fixture error",
+    );
     let call = make_call(project, catalog.revision, schema, "hello from Hull");
     let mut expired = call.clone();
     expired.deadline =
@@ -149,6 +155,18 @@ async fn stdio_connects_and_invokes_one_tool() {
     assert!(matches!(error, hull_mcp::McpError::Caused { context, .. }
         if matches!(*context, hull_mcp::McpError::DeadlineBeforeDispatch)));
     assert_eq!(log_lines(&call_log), 0);
+    assert!(!session.last_call_failed());
+    let (failure, _) = session
+        .invoke_with_dispatch_hook(&failed, &CancellationToken::new(), || ())
+        .await
+        .unwrap();
+    assert!(matches!(
+        failure.outcome(),
+        hull_core::ToolOutcome::Error { .. }
+    ));
+    session.discover_tools().await.unwrap();
+    assert!(session.last_call_failed());
+    assert_eq!(log_lines(&call_log), 1);
     let (result, images) = session
         .invoke_with_dispatch_hook(&call, &CancellationToken::new(), || ())
         .await
@@ -172,7 +190,8 @@ async fn stdio_connects_and_invokes_one_tool() {
             ]
         }
     );
-    assert_eq!(log_lines(&call_log), 1);
+    assert_eq!(log_lines(&call_log), 2);
+    assert!(!session.last_call_failed());
 
     session.close().await.unwrap();
     session.close().await.unwrap();

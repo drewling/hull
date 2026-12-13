@@ -69,6 +69,8 @@ def dispatch(message):
             with socket.create_connection((host, int(port)), timeout=60) as barrier:
                 barrier.recv(1)
         text = (params.get("arguments") or {}).get("text", "ok")
+        if text == "fixture error":
+            return {"jsonrpc": "2.0", "id": request_id, "result": {"isError": True, "content": []}}
         if text == "stall":
             time.sleep(0.5)
         if text == "rendezvous":
