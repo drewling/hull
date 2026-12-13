@@ -123,6 +123,7 @@ impl Runtime {
             let mut final_text = String::new();
             let mut final_reasoning = String::new();
             let mut reported_task_result = None;
+            let mut yielding_for_reply = false;
             let mut provider_error = None;
             let mut context_window_retry_used = false;
             let mut context_window_retry_pending = false;
@@ -604,6 +605,7 @@ impl Runtime {
                             final_text: &mut final_text,
                             final_reasoning: &mut final_reasoning,
                             reported_task_result: &mut reported_task_result,
+                            yielding_for_reply: &mut yielding_for_reply,
                             protected_context: &mut protected_context,
                             turn_loop: &mut turn_loop,
                         },
@@ -662,6 +664,7 @@ impl Runtime {
                 && !was_cancelled
                 && !max_turns_stop_requested
                 && !awaiting_user_answer
+                && !yielding_for_reply
                 && !cancellation.is_cancelled()
                 && let Some(message) = final_assistant_message
                 && let (Some(project), Some(task)) = (project, task)

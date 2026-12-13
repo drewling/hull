@@ -26,6 +26,7 @@ pub(super) struct ToolTurnState<'a> {
     pub(super) final_text: &'a mut String,
     pub(super) final_reasoning: &'a mut String,
     pub(super) reported_task_result: &'a mut Option<(hull_core::TaskId, hull_core::RunId, String)>,
+    pub(super) yielding_for_reply: &'a mut bool,
     pub(super) protected_context: &'a mut Vec<Message>,
     pub(super) turn_loop: &'a mut turn_loop::TurnLoop,
 }
@@ -59,6 +60,7 @@ pub(super) async fn run(
         final_text,
         final_reasoning,
         reported_task_result,
+        yielding_for_reply,
         protected_context,
         turn_loop,
     } = state;
@@ -67,6 +69,8 @@ pub(super) async fn run(
     let narration = turn.text.clone();
     // The answer a successful `project.complete_work` leaves as the run's final reply.
     let mut completed_answer: Option<String> = None;
+    let mut wait_for_reply = false;
+    let mut all_tools_succeeded = true;
     let mut assistant_content = Vec::with_capacity(turn.tool_calls.len() + 1);
     if !turn.text.is_empty() {
         assistant_content.push(ContentBlock::Text { text: turn.text });
@@ -173,6 +177,7 @@ pub(super) async fn run(
             }
         };
         let succeeded = matches!(tool_result.outcome(), ToolOutcome::Success { .. });
+        all_tools_succeeded &= succeeded;
         let completed_work_tool_succeeded =
             effective_call.name() == "project.complete_work" && succeeded;
         if context.owner == hull_core::SeatId::HULL_LEAD
@@ -253,6 +258,14 @@ pub(super) async fn run(
             .await?;
         protected_context.extend(feedback.iter().cloned());
         conversation.extend(feedback);
+        all_tools_succeeded &= post_hooks_succeeded;
+        if effective_call.name() == "send_message"
+            && succeeded
+            && post_hooks_succeeded
+            && accepted_wait_for_reply(result.outcome())
+        {
+            wait_for_reply = true;
+        }
         if cancellation.is_cancelled() {
             *provider_error = Some(RuntimeError::Provider(
                 hull_providers::ProviderError::Cancelled,
@@ -280,10 +293,30 @@ pub(super) async fn run(
     if let (Some(answer), None) = (completed_answer.as_ref(), provider_error.as_ref()) {
         *final_text = answer.clone();
     }
-    let should_stop_generation =
-        provider_error.is_some() || *awaiting_user_answer || completed_answer.is_some();
+    let should_stop_generation = provider_error.is_some()
+        || *awaiting_user_answer
+        || completed_answer.is_some()
+        || (wait_for_reply && all_tools_succeeded);
+    *yielding_for_reply = wait_for_reply && all_tools_succeeded && completed_answer.is_none();
     if !should_stop_generation {
         turn_loop.record_tool_round();
     }
     Ok(should_stop_generation)
+}
+
+fn accepted_wait_for_reply(outcome: &ToolOutcome) -> bool {
+    let ToolOutcome::Success { content } = outcome else {
+        return false;
+    };
+    let [ContentBlock::Text { text }] = content.as_slice() else {
+        return false;
+    };
+    serde_json::from_str::<serde_json::Value>(text)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("wait_for_reply")
+                .and_then(serde_json::Value::as_bool)
+        })
+        .unwrap_or(false)
 }
