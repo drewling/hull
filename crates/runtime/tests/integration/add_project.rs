@@ -9,24 +9,10 @@ use hull_runtime::{
 };
 use std::sync::Arc;
 
-/// Hull chat with no project yet adds a folder twice and a bad path; one project appears.
-#[tokio::test]
-async fn hull_chat_adds_a_folder_once_before_any_project_exists() {
-    let root = tempfile::tempdir().unwrap();
-    let folder = root.path().join("garden");
-    std::fs::create_dir_all(&folder).unwrap();
-    let path = folder.canonicalize().unwrap();
-    let call =
-        |id: &str, path: &str| tool_turn(id, "add_project", serde_json::json!({"path": path}));
-    let provider = Arc::new(ScriptedProvider::new(vec![
-        call("first", path.to_str().unwrap()),
-        call("again", path.to_str().unwrap()),
-        call("relative", "garden"),
-        text_turn("Done"),
-    ]));
+async fn open_runtime(root: &std::path::Path, provider: &Arc<ScriptedProvider>) -> Runtime {
     let provider_id = ProviderId::from("hull-provider");
     let runtime = Runtime::open_with_tools(
-        root.path(),
+        root,
         vec![Route::new(
             RouteId::from("hull-route"),
             provider_id.clone(),
@@ -51,6 +37,25 @@ async fn hull_chat_adds_a_folder_once_before_any_project_exists() {
             ..HostProviderRouteSettings::default()
         })
         .unwrap();
+    runtime
+}
+
+/// Hull chat with no project yet adds a folder twice and a bad path; one project appears.
+#[tokio::test]
+async fn hull_chat_adds_a_folder_once_before_any_project_exists() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("garden");
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.canonicalize().unwrap();
+    let call =
+        |id: &str, path: &str| tool_turn(id, "add_project", serde_json::json!({"path": path}));
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        call("first", path.to_str().unwrap()),
+        call("again", path.to_str().unwrap()),
+        call("relative", "garden"),
+        text_turn("Done"),
+    ]));
+    let runtime = open_runtime(root.path(), &provider).await;
     assert!(
         runtime
             .list_projects(0, 10)
@@ -128,33 +133,7 @@ async fn fresh_project_seats_receive_project_tools_without_opening_the_project()
         text_turn("Done"),
         text_turn("Done"),
     ]));
-    let provider_id = ProviderId::from("hull-provider");
-    let runtime = Runtime::open_with_tools(
-        root.path(),
-        vec![Route::new(
-            RouteId::from("hull-route"),
-            provider_id.clone(),
-            "https://example.invalid",
-            "scripted-model",
-            None,
-        )],
-        vec![ProviderRegistration {
-            id: provider_id,
-            name: "scripted".into(),
-            adapter: provider.clone(),
-        }],
-        Vec::new(),
-        None,
-    )
-    .await
-    .unwrap();
-    runtime
-        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
-            default_route: Some(RouteId::from("hull-route")),
-            configured_routes: vec![RouteId::from("hull-route")],
-            ..HostProviderRouteSettings::default()
-        })
-        .unwrap();
+    let runtime = open_runtime(root.path(), &provider).await;
     let project = match runtime
         .add_folder_as_project(folder.canonicalize().unwrap())
         .await
@@ -177,6 +156,13 @@ async fn fresh_project_seats_receive_project_tools_without_opening_the_project()
 
     for seat in [lead, worker] {
         let task = TaskId::new();
+        let message = Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text {
+                text: "Do the work".into(),
+            }],
+        );
         runtime
             .create_work(CreateWorkInput {
                 task,
@@ -185,13 +171,7 @@ async fn fresh_project_seats_receive_project_tools_without_opening_the_project()
                 outcome: "Done".into(),
                 done_condition: "Answer".into(),
                 owner: seat,
-                input: vec![Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "Do the work".into(),
-                    }],
-                )],
+                input: vec![message.clone()],
             })
             .await
             .unwrap();
@@ -199,13 +179,7 @@ async fn fresh_project_seats_receive_project_tools_without_opening_the_project()
             .send_to_seat_with_cancellation(
                 DeliverSeatMessageInput {
                     seat,
-                    message: Message::new(
-                        MessageId::new(),
-                        Role::User,
-                        vec![ContentBlock::Text {
-                            text: "Do the work".into(),
-                        }],
-                    ),
+                    message,
                     execution: SeatMessageExecution {
                         run: RunId::new(),
                         work: Some((Scope::of_project(project), task)),
