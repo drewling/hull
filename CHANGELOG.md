@@ -2,22 +2,6 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
-## v0.1.0-alpha.46 (2026-12-13)
-
-Hull's idle window still uses more memory than targeted, about 116 MiB resident in our test. Most of it is window surfaces, system-mapped code and a spread of small allocations. This release updates the measurements only.
-
-## v0.1.0-alpha.45 (2026-12-13)
-
-Hull used 116 MiB of resident memory with an empty window in our test. That included 25 MiB of app code and 11 MiB of mapped files. This release updates the measurements only.
-
-## v0.1.0-alpha.44 (2026-12-13)
-
-Hull stayed within its memory target while 20 seats streamed replies in our test. An idle window still used more memory than targeted. This release updates the measurements only.
-
-## v0.1.0-alpha.43 (2026-12-13)
-
-Hull’s idle memory use remains above target. This release updates the measurements and leaves app behavior unchanged.
-
 ## v0.1.0-alpha.42 (2026-12-13)
 
 ### Improved
