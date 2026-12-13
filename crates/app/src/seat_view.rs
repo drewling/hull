@@ -182,8 +182,9 @@ pub(crate) struct SeatView {
     welcome_composer_top: std::rc::Rc<std::cell::Cell<Option<gpui::Pixels>>>,
     docked_composer_top: std::rc::Rc<std::cell::Cell<Option<gpui::Pixels>>>,
     was_welcome: bool,
-    /// The running glide: which one it is (a new one replays) and where it starts.
-    composer_glide: Option<(usize, gpui::Pixels)>,
+    /// The running glide: which one it is (a new one replays), where it starts and whether it has
+    /// finished. A finished glide is never drawn again, so returning to the chat shows it docked.
+    composer_glide: Option<(usize, gpui::Pixels, std::rc::Rc<std::cell::Cell<bool>>)>,
     glides: usize,
     welcome_example_focus: [(FocusHandle, std::rc::Rc<std::cell::Cell<bool>>); 3],
     transcript: Entity<crate::transcript::TranscriptView>,
@@ -1093,6 +1094,7 @@ impl SeatView {
         self.active = active;
         // A welcome left behind while hidden is not a first send.
         self.was_welcome &= active;
+        self.composer_glide = None;
         self.docked_composer_top.take();
         self.transcript
             .update(cx, |transcript, cx| transcript.set_active(active, cx));

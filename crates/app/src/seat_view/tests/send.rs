@@ -2388,3 +2388,95 @@ async fn clearing_the_chat_glides_the_composer_back_up(test_cx: &mut gpui::TestA
         tops.cleared
     );
 }
+
+/// Hides and shows the seat view, as leaving it for another page and returning does.
+struct HideableSeat {
+    view: Entity<SeatView>,
+    hidden: bool,
+}
+
+impl Render for HideableSeat {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .when(!self.hidden, |root| root.child(self.view.clone()))
+    }
+}
+
+#[gpui::test]
+async fn returning_to_a_chat_shows_the_composer_docked_not_gliding(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    crate::theme::prepare_test_app_context(test_cx);
+    let fixture = HullChatResponseFixture::new();
+    let target = SeatViewTarget {
+        project: None,
+        seat: fixture.data.hull_seat_id(),
+    };
+    let data = fixture.data.clone();
+    let draft_path = fixture.root.path().join("composer-draft.json");
+    let (page, window) = test_cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| {
+            SeatView::new_with_draft_preferences_path(data, target, None, draft_path, window, cx)
+        });
+        HideableSeat {
+            view,
+            hidden: false,
+        }
+    });
+    let view = window.update(|_, cx| page.read(cx).view.clone());
+    window.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(900.)));
+    window
+        .condition(&view, |view, cx| {
+            matches!(view.current_run, Ok(None))
+                && view.transcript.read(cx).is_empty_hull_chat()
+                && !view.composer_sending
+        })
+        .await;
+    window.update(|window, cx| view.update(cx, |view, cx| view.focus_composer(window, cx)));
+    window.simulate_input("Hello Hull");
+    window.simulate_keystrokes("enter");
+    window
+        .condition(&view, |view, cx| {
+            !view.transcript.read(cx).is_empty_hull_chat()
+        })
+        .await;
+    let gliding = composer_send_top(window);
+    let leave_and_return = |window: &mut gpui::VisualTestContext| {
+        window.update(|_, cx| {
+            view.update(cx, |view, cx| view.set_active(false, cx));
+            page.update(cx, |page, cx| (page.hidden = true, cx.notify()).1);
+        });
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        window.update(|_, cx| {
+            view.update(cx, |view, cx| view.set_active(true, cx));
+            page.update(cx, |page, cx| (page.hidden = false, cx.notify()).1);
+        });
+        composer_send_top(window)
+    };
+    // Returning in the middle of the glide, and after it, both show the docked composer.
+    window
+        .executor()
+        .advance_clock(std::time::Duration::from_millis(1));
+    let mid_glide_return = leave_and_return(window);
+    window
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    let docked = composer_send_top(window);
+    let settled_return = leave_and_return(window);
+    assert!(gliding < docked - 1., "the glide was under way: {gliding}");
+    assert!(
+        (mid_glide_return - docked).abs() < 1.,
+        "docked at once when returning mid-glide: {mid_glide_return} of {docked}"
+    );
+    assert!(
+        (settled_return - docked).abs() < 1.,
+        "docked at once when returning later: {settled_return} of {docked}"
+    );
+    fixture
+        .executor
+        .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
