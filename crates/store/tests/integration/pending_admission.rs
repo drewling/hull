@@ -393,7 +393,7 @@ fn waiting_hull_admits_both_final_answers_once_after_reopen() {
         model: "model".into(),
     };
     store.begin_run(&run).unwrap();
-    let [(a, quick), (b, slow)] = ["Quick", "Slow"].map(|name| {
+    let [(a, quick), (b, slow), (c, stopped)] = ["Quick", "Slow", "Stopped"].map(|name| {
         let task = TaskId::new();
         let owner = SeatId::new();
         store.create_seat(project, owner, name, "worker").unwrap();
@@ -433,7 +433,16 @@ fn waiting_hull_admits_both_final_answers_once_after_reopen() {
             },
         )
     });
-    store.group_hull_assignments(run.id, &[a, b]).unwrap();
+    store.group_hull_assignments(run.id, &[a, b, c]).unwrap();
+    store
+        .begin_run(&NewRun {
+            id: RunId::new(),
+            target: RunTarget::Project { project, task: c },
+            seat: stopped.from_seat,
+            route_id: "route".into(),
+            model: "model".into(),
+        })
+        .unwrap();
     store
         .finish_run(run.id, RunState::Completed, hull, None)
         .unwrap();
@@ -451,6 +460,10 @@ fn waiting_hull_admits_both_final_answers_once_after_reopen() {
     assert_eq!(store.pending_hull_reply(&plain).unwrap(), Some(plain));
     drop(store);
     let store = open_store(&dir);
+    assert_eq!(
+        store.waiting_hull_reply(project, c).unwrap(),
+        Some(quick.clone())
+    );
     store.insert_final_reply_message(&slow, None, b).unwrap();
     let combined = store
         .pending_hull_reply(&framed(&store, &slow))

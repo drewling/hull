@@ -241,7 +241,9 @@ pub(super) fn hull_reply(
         "SELECT t.reply_message_id,p.from_seat,p.text,p.display_text
          FROM tasks t LEFT JOIN pending_messages p ON p.id=t.reply_message_id AND p.seat_id=t.requester_seat
          WHERE t.requester_seat=?1 AND t.id=?2
-         AND (t.state!='cancelled' OR t.reply_message_id IS NOT NULL)")?;
+         AND (t.reply_message_id IS NOT NULL OR (t.state!='cancelled' AND NOT EXISTS(
+             SELECT 1 FROM runs r WHERE r.rowid=(SELECT rowid FROM runs WHERE task_id=t.id
+             ORDER BY started_at DESC, rowid DESC LIMIT 1) AND r.state IN ('cancelled','interrupted'))))")?;
     let mut ids = Vec::new();
     let mut content = Vec::new();
     let mut display = Vec::new();
@@ -309,6 +311,48 @@ impl Store {
             tx.commit()?;
             Ok(())
         })
+    }
+
+    /// An earlier reply may be waiting on a seat that has just stopped.
+    ///
+    /// # Errors
+    /// Returns an error if the assignment or its pending replies cannot be read.
+    pub fn waiting_hull_reply(
+        &self,
+        project: ProjectId,
+        task: TaskId,
+    ) -> Result<Option<PendingMessage>, StoreError> {
+        let (_, input) = self.task_input_and_scope(project, task)?;
+        let Some(group) = input
+            .as_deref()
+            .and_then(|messages| messages.first())
+            .and_then(Message::reply_group)
+        else {
+            return Ok(None);
+        };
+        let id: Option<MessageId> = self.with_connection(|connection| {
+            let mut query = connection.prepare(
+                "SELECT p.id FROM tasks t JOIN pending_messages p ON p.id=t.reply_message_id
+                WHERE t.id=?1 AND t.requester_seat=?2 AND p.seat_id=t.requester_seat",
+            )?;
+            for member in group {
+                let id: Option<String> = query
+                    .query_row(
+                        params![member.to_string(), SeatId::HULL_LEAD.to_string()],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                if let Some(id) = id {
+                    return Ok(Some(parse_id(&id)?));
+                }
+            }
+            Ok(None)
+        })?;
+        let Some(id) = id else { return Ok(None) };
+        Ok(self
+            .pending_messages(None)?
+            .into_iter()
+            .find(|pending| pending.id == id))
     }
 
     /// Prepares one complete reply. Earlier arrivals stay pending until the last answer.

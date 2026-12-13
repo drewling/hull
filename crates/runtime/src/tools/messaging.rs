@@ -710,6 +710,17 @@ impl Runtime {
         let answer = match record.state {
             RunState::Completed if !outcome.handed_off && !outcome.asked => outcome.reply,
             RunState::Failed => Some(failure_text(record.error.as_deref())),
+            RunState::Cancelled | RunState::Interrupted if to == self.hull_seat_id() => {
+                match self
+                    .store_call(move |store| store.waiting_hull_reply(project, task))
+                    .await
+                {
+                    Ok(Some(pending)) => self.spawn_delivery(pending),
+                    Ok(None) => (),
+                    Err(error) => tracing::warn!(%error, "waiting reply could not be read"),
+                }
+                return;
+            }
             _ => None,
         };
         let Some(answer) = answer else { return };
