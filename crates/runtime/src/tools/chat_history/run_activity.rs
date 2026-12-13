@@ -173,7 +173,7 @@ fn summarize(value: &Value) -> Value {
 
 fn scalar(value: &Value) -> Value {
     match value {
-        Value::String(text) => match clip(text, VALUE_CHARS) {
+        Value::String(text) => match clip(&redact_url_values(text), VALUE_CHARS) {
             (shown, false) => json!(shown),
             (shown, true) => json!(format!("{shown}... ({} chars)", text.chars().count())),
         },
@@ -181,6 +181,36 @@ fn scalar(value: &Value) -> Value {
         Value::Object(fields) => json!(format!("{{{} fields}}", fields.len())),
         other => other.clone(),
     }
+}
+
+/// Keeps a URL useful for identifying a host and path while omitting credentials and opaque parts.
+fn redact_url_values(value: &str) -> String {
+    let Ok(mut url) = url::Url::parse(value) else {
+        return value.to_owned();
+    };
+    if url.username().is_empty()
+        && url.password().is_none()
+        && url.query().is_none()
+        && url.fragment().is_none()
+    {
+        return value.to_owned();
+    }
+    let names: Vec<String> = url
+        .query_pairs()
+        .map(|(name, _)| name.into_owned())
+        .collect();
+    if url.set_username("").is_err() || url.set_password(None).is_err() {
+        return String::new();
+    }
+    url.set_fragment(None);
+    if names.is_empty() {
+        url.set_query(None);
+    } else {
+        url.query_pairs_mut()
+            .clear()
+            .extend_pairs(names.iter().map(|name| (name, "")));
+    }
+    url.into()
 }
 
 fn outcome(outcome: &ToolOutcome) -> Value {

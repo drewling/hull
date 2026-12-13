@@ -419,11 +419,10 @@ fn find_in_page(
     source
         .read_exact(&mut bytes)
         .map_err(|_| PageEditError::Changed)?;
-    let Ok(text) = String::from_utf8(bytes) else {
-        return Ok(Vec::new());
-    };
-    Ok(text
-        .match_indices(old)
+    Ok(bytes
+        .windows(old.len())
+        .enumerate()
+        .filter(|(_, candidate)| *candidate == old.as_bytes())
         .take(MAX_REPORTED_MATCHES)
         .map(|(at, _)| page.start + at as u64)
         .collect())

@@ -329,7 +329,7 @@ async fn run_activity_shows_each_call_and_result_in_order_and_enforces_scope() {
         ),
         (
             "project.edit",
-            json!({"path": "a.txt", "old_string": "x", "new_string": null, "api_token": "hunter2"}),
+            json!({"path": "a.txt", "old_string": "x", "new_string": null, "api_token": "hunter2", "redirect": "https://secret-user:secret-password@example.test/path?token=hunter2#secret-fragment"}),
             super::super::tool_error("edit_match_failed", "old_string does not match"),
         ),
         (
@@ -441,12 +441,22 @@ async fn run_activity_shows_each_call_and_result_in_order_and_enforces_scope() {
     assert!(failed_arguments["new_string"].is_null());
     assert_eq!(failed_arguments["api_token"], "[redacted]");
     assert_eq!(
+        failed_arguments["redirect"],
+        "https://example.test/path?token="
+    );
+    assert_eq!(
         messages[6]["tool_calls"][0]["arguments"]["new_string"],
         "null"
     );
     assert_eq!(messages[7]["tool_results"][0]["status"], "success");
     let everything = json!([first, second]).to_string();
-    assert!(!everything.contains("hunter2") && !everything.contains("word word"));
+    assert!(
+        !everything.contains("hunter2")
+            && !everything.contains("secret-user")
+            && !everything.contains("secret-password")
+            && !everything.contains("secret-fragment")
+            && !everything.contains("word word")
+    );
     // Another project cannot read it; neither can a missing run.
     for (caller, id) in [(Some(other), run), (Some(project), RunId::new())] {
         let call = ToolCall::new(

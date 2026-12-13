@@ -1,7 +1,8 @@
-use super::{ReadLedger, ReadReceipt, replace_text_to_file};
+use super::{ReadLedger, ReadReceipt, find_in_page, replace_text_to_file};
 use crate::project_file_write::ProjectMutationEntryIdentity;
 use hull_core::{ContentHash, ProjectId, RunId, SeatId};
-use std::io::Read;
+use std::io::{Read, Write};
+use std::ops::Range;
 
 fn identity() -> ProjectMutationEntryIdentity {
     ProjectMutationEntryIdentity {
@@ -84,4 +85,15 @@ fn edit_falls_back_to_line_endings_and_trailing_whitespace_only() {
     .unwrap();
     assert_eq!(matches, 1);
     assert_eq!(edited, "gamma\r\ndelta\r\n");
+}
+
+#[test]
+fn mismatch_finds_overlapping_byte_matches_inside_a_read_page() {
+    let mut source = tempfile::tempfile().unwrap();
+    source.write_all(b"aaa").unwrap();
+
+    assert_eq!(
+        find_in_page(&mut source, &Range { start: 0, end: 3 }, "aa").unwrap(),
+        [0, 1]
+    );
 }
