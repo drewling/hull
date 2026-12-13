@@ -13,8 +13,8 @@
 //!
 //! Environment knobs for long-run comparisons: `MEASURE_RESULT_BYTES` sizes the file each tool call
 //! reads (default 2048, inline reads stop at 128 KiB), `MEASURE_HOOK=1` adds a user `PostToolUse` hook
-//! that reads and drops its input, and `MEASURE_IMAGES=N` attaches N PNGs of `MEASURE_IMAGE_BYTES`
-//! (default 262144) to each run's first message, so each round has attachments to load.
+//! that reads and drops its input (use 0 for the same host context without a hook).
+//! `MEASURE_IMAGES=N` attaches N PNGs of `MEASURE_IMAGE_BYTES` (default 262144) to each run's first message, so each round has attachments to load.
 
 use futures_util::stream;
 use hull_core::{
@@ -164,7 +164,8 @@ async fn main() -> Result<(), Failure> {
         root.join("file.txt"),
         "measure ".repeat(env_number("MEASURE_RESULT_BYTES", 2048) / 8),
     )?;
-    if std::env::var_os("MEASURE_HOOK").is_some() {
+    let hook = std::env::var("MEASURE_HOOK").ok();
+    if hook.as_deref() == Some("1") {
         fs::create_dir_all(scratch.join("data"))?;
         fs::write(
             scratch.join("data/hooks.json"),
@@ -194,12 +195,31 @@ async fn main() -> Result<(), Failure> {
             adapter: Arc::new(provider),
         }],
         vec![ToolRegistration::project_file_read(project, &root)],
-        None,
+        if hook.is_some() {
+            Some(
+                hull_runtime::capture_login_shell_environment(
+                    std::path::Path::new("/bin/sh"),
+                    vec![
+                        ("HOME".into(), scratch.as_os_str().to_owned()),
+                        ("PATH".into(), "/usr/bin:/bin".into()),
+                    ],
+                    tokio_util::sync::CancellationToken::new(),
+                )
+                .await?,
+            )
+        } else {
+            None
+        },
     )
     .await?;
     runtime
         .create_project(project, "Measure".into(), root.clone())
         .await?;
+    if hook.is_some() {
+        runtime
+            .register_host_project_context(&scratch.join("data"), project)
+            .await?;
+    }
     let mut work = Vec::new();
     for index in 0..seats {
         let (seat, task) = (SeatId::new(), TaskId::new());

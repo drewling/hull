@@ -82,9 +82,9 @@ attached to the first message, before the shipped attachment reuse (alpha.29) an
 about 0.51 s and 0.18 to 0.28 s for the 100 rounds, so attachments are read once per run instead of once per round. The text
 runs were unchanged in wall time (0.23 to 0.27 s). The post-tool hook borrows the result from the shared message (no clone of the
 owned outcome); `run_post_tool_use_hooks` now also skips encoding the result when no handler matches. `MEASURE_RESULT_BYTES`,
-`MEASURE_IMAGES` and `MEASURE_IMAGE_BYTES` size these runs. Peak with a hook command configured was not measured: the example
-cannot register hooks through the public Runtime constructors. By construction a hook adds one encoded copy of the result per
-call plus one per matching handler.
+`MEASURE_IMAGES` and `MEASURE_IMAGE_BYTES` size these runs. With the project host context registered in both runs, 100 reads of 128 KiB peaked
+at 14.73 MB live without a hook (`MEASURE_HOOK=0`) and 15.00 MB with a command consuming each result (`MEASURE_HOOK=1`).
+The latter transcript recorded 100 completed PostToolUse invocations. Use a fresh scratch directory for each run.
 
 ## GOAL item to modules
 
