@@ -413,18 +413,12 @@ impl FilePreview {
                             .iter()
                             .any(|path| path.file_name() == name.as_deref()) =>
                 {
-                    wake.send_if_modified(|_| true);
+                    // Mark a save without overwriting a pending watcher failure.
+                    wake.send_modify(|_| {});
                 }
-                Ok(_) => return,
+                Ok(_) => {}
                 Err(error) => {
-                    wake.send_if_modified(|failure| {
-                        if failure.is_none() {
-                            *failure = Some(error.to_string());
-                            true
-                        } else {
-                            false
-                        }
-                    });
+                    wake.send_modify(|failure| *failure = Some(error.to_string()));
                 }
             })
             .and_then(|mut watcher| {
@@ -517,41 +511,36 @@ impl FilePreview {
                 if this.loaded.as_ref() != Some(&(path.clone(), hash)) {
                     return;
                 }
+                if reread.is_ok() && this.file_watch.is_some() {
+                    this.stale = None;
+                }
                 match reread {
                     Err(reason) => {
                         this.stale = Some(
                             format!("Couldn’t refresh; showing the last version. {reason}").into(),
                         );
                     }
-                    Ok(Reread::Same) => {
-                        if this.file_watch.is_some() {
-                            this.stale = None;
-                        }
-                    }
+                    Ok(Reread::Same) => {}
                     Ok(Reread::Pdf(new_hash, document)) => {
                         if let Some(viewer) = &mut this.file_viewer {
-                            let page = match &viewer.content {
-                                FileContent::Pdf(pages) => pages.page.min(document.page_count()),
-                                _ => 1,
+                            let (page, image) = match &mut viewer.content {
+                                FileContent::Pdf(pages) => {
+                                    (pages.page.min(document.page_count()), pages.image.take())
+                                }
+                                _ => (1, None),
                             };
                             viewer.content = FileContent::Pdf(PdfPages {
                                 document,
                                 page,
-                                image: None,
+                                image,
                             });
                             this.loaded = Some((path.clone(), new_hash));
-                            if this.file_watch.is_some() {
-                                this.stale = None;
-                            }
                             // Draws the kept page from the new document over the old image.
                             this.turn_pdf_page(0, window, cx);
                         }
                     }
                     Ok(Reread::Bytes(new_hash, bytes)) => {
                         this.loaded = Some((path.clone(), new_hash));
-                        if this.file_watch.is_some() {
-                            this.stale = None;
-                        }
                         this.redraw_open_file(&path, bytes, window, cx);
                     }
                 }
