@@ -73,7 +73,16 @@ streaming 300 deltas over about 6 s in the windowed app: idle 92 to 114 MB, peak
 switching and preview open/close, offscreen: 20 cycles idle 116.5, peak 129.3, settled 129.3 MB; 60 cycles idle 116.7, peak
 131.5, settled 131.5 MB, so more cycles added about 2 MB and no growth that keeps climbing. Against the Runtime's 14.6 MB idle
 that is roughly 80 to 102 MB extra, over the 64 MiB median target (a miss to investigate, not a pass); streaming itself added
-7 to 15 MB, and switching and previews about 13 MB over idle. 20 seats were not measured.
+7 to 15 MB, and switching and previews about 13 MB over idle.
+
+Attribution (#7049), same host, signed Dev build of 9671567c1, windowed app idle on a scratch store (`vmmap -summary`,
+`footprint <pid>`): `ps` RSS 110 MB but physical footprint 47 MB (peak 93.5 MB at launch). RSS counts about 60 MB of clean,
+shared system-library and binary pages (`__AUTH_CONST` 30 MB, `__DATA_CONST` 19 MB, `__DATA` 8 MB) that the footprint does not
+charge to Hull. Dirty memory: window IOSurface 16 MB (the drawable, set by window size), malloc 15 MB, GPU buffers 4 MB, static
+data about 6 MB. Against the Runtime's 14.5 MB idle the footprint adds about 33 MB, under the 64 MiB target; the RSS figure
+(`measure-seats --app`: 113.9 MB settled at 1, 5 and 20 seats, so seats add no measurable idle UI memory) overstates the cost by
+the shared pages. Nothing retained was large enough to remove without losing behavior, so no code changed; judge the target
+by physical footprint and keep RSS only to compare builds.
 
 Long tool-heavy runs (#6921), `measure_seats` release example, one seat, 100 `project.read_file` rounds, tool results of
 128 KiB (13.1 MB of results) and 2 KiB: peak live heap bytes 14.3 MB and 1.2 MB, so the loop holds each result once plus about

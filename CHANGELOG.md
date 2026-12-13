@@ -2,6 +2,12 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-alpha.41 (2026-12-13)
+
+### Improved
+
+- Clicking a row on Project Home (a question, "more in Inbox" or a mission) now selects it and opens it the same way the keyboard does, so selection and focus stay in step.
+
 ## v0.1.0-alpha.40 (2026-12-13)
 
 ### New
