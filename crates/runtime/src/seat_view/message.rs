@@ -115,6 +115,8 @@ impl Runtime {
         }
         if project.is_none() {
             self.expand_host_command(&mut input).await?;
+        } else if let Some(project) = project {
+            self.open_project_context(project).await?;
         }
         if cancellation
             .as_ref()
