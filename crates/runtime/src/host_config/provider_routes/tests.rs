@@ -171,6 +171,112 @@ async fn idle_host_mcp_child_stops_and_the_next_run_starts_it_again() {
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
 }
 
+/// An HTTP server that forgets its session (Google Drive, after a while) must not leave every
+/// later call failing: the next run connects a fresh session.
+#[tokio::test]
+async fn host_http_server_that_ended_its_session_is_reconnected_by_the_next_run() {
+    use std::process::Stdio;
+    use tokio::io::{AsyncBufReadExt, BufReader};
+
+    let directory = tempfile::tempdir().unwrap();
+    let data_dir = directory.path().join("data");
+    fs::create_dir_all(&data_dir).unwrap();
+    let initialize_log = directory.path().join("initialize.log");
+    let fixture = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../mcp/tests/fixtures/server.py");
+    let mut server = tokio::process::Command::new("python3")
+        .arg(fixture)
+        .arg("http")
+        .env("MCP_LIFECYCLE", "initialize")
+        .env("MCP_INIT_LOG", &initialize_log)
+        .env("MCP_EXPIRE_ON_CALL", directory.path().join("expired"))
+        .env("MCP_CALL_LOG", directory.path().join("calls.jsonl"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(server.stdout.take().unwrap()).lines();
+    let ready = lines.next_line().await.unwrap().unwrap();
+    let port = ready.strip_prefix("READY ").unwrap();
+    fs::write(
+        data_dir.join("mcp.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "mcpServers": { "fixture": { "type": "http", "url": format!("http://127.0.0.1:{port}/mcp") } }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let env = environment(directory.path()).await;
+    let runtime = super::open_project_free_host_runtime(&data_dir, env)
+        .await
+        .unwrap()
+        .runtime;
+    runtime.start_host_mcp().await.unwrap();
+    let registration = || {
+        runtime
+            .scope_tools(None)
+            .unwrap()
+            .into_iter()
+            .find_map(|(name, tool)| {
+                let hash = tool.schema().schema_hash.clone();
+                match tool.backend {
+                    crate::ToolBackend::Mcp {
+                        session,
+                        catalog_revision,
+                        ..
+                    } if name == "mcp__fixture__echo" => Some((session, catalog_revision, hash)),
+                    _ => None,
+                }
+            })
+            .unwrap()
+    };
+    let (session, revision, schema_hash) = registration();
+    let call = hull_core::McpCall::new(
+        hull_core::RunContext {
+            run: hull_core::RunId::new(),
+            owner: hull_core::SeatId::new(),
+            target: hull_core::RunTarget::Project {
+                project: ProjectId::new(),
+                task: hull_core::TaskId::new(),
+            },
+        },
+        hull_core::ToolCall::new(
+            hull_core::ToolCallId::new(),
+            "echo",
+            serde_json::json!({ "text": "hello" }),
+        )
+        .unwrap(),
+        revision,
+        schema_hash,
+        hull_core::Timestamp::from_utc(
+            hull_core::Timestamp::now().as_utc() + Duration::from_secs(30),
+        )
+        .unwrap(),
+    );
+    session
+        .invoke_with_dispatch_hook(&call, &tokio_util::sync::CancellationToken::new(), || ())
+        .await
+        .unwrap_err();
+    assert!(session.is_lost());
+
+    runtime.start_host_mcp().await.unwrap();
+    let (fresh, revision, _) = registration();
+    assert!(!std::sync::Arc::ptr_eq(&session, &fresh));
+    assert_eq!(
+        fs::read_to_string(&initialize_log).unwrap().lines().count(),
+        2
+    );
+    let mut retry = call.clone();
+    retry.catalog_revision = revision;
+    fresh
+        .invoke_with_dispatch_hook(&retry, &tokio_util::sync::CancellationToken::new(), || ())
+        .await
+        .unwrap();
+    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+}
+
 #[test]
 fn default_route_write_rejects_near_limit_rewrite_without_corrupting_config() {
     let directory = tempfile::tempdir().unwrap();

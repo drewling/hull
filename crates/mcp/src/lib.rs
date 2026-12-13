@@ -30,10 +30,11 @@ use hull_core::{
 use rmcp::{
     ClientHandler, ClientLifecycleMode, ClientServiceExt, Peer, RoleClient,
     model::{CallToolRequestParams, ProtocolVersion},
-    service::{NotificationContext, RunningService},
+    service::{NotificationContext, RunningService, ServiceError},
     transport::{
         StreamableHttpClientTransport, TokioChildProcess, TransportAdapterIdentity,
         auth::AuthClient,
+        streamable_http_client::{HttpStatusError, StreamableHttpError},
     },
 };
 use thiserror::Error;
@@ -152,6 +153,8 @@ pub struct McpSession {
     retiring: std::sync::Mutex<bool>,
     admitted: tokio_util::task::TaskTracker,
     instructions: Option<String>,
+    /// Set when the server ended this session or the connection dropped; nothing can use it again.
+    lost: AtomicBool,
 }
 
 #[derive(Default)]
@@ -226,6 +229,25 @@ impl StdError for McpErrorSource {
     }
 }
 
+/// The kind of transport or protocol failure behind a failed call. The server's own message is
+/// never carried, so it cannot leak a URL, a credential or account data.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FailureCause {
+    /// The server answered with a JSON-RPC error; the number is its code.
+    ServerError(i32),
+    /// The server refused the credentials. It rejected the request without running it.
+    AuthRejected,
+    /// The server no longer knows this session (HTTP 404). It rejected the request without running it.
+    SessionExpired,
+    /// The server answered HTTP 429 or 5xx; the number is the status.
+    HttpStatus(u16),
+    TimedOut,
+    /// The connection could not be opened.
+    Unreachable,
+    /// The connection closed.
+    ConnectionLost,
+}
+
 impl McpError {
     /// True when the server rejected the connection with 401 and [`sign_in`] can fix it.
     #[must_use]
@@ -252,13 +274,48 @@ impl McpError {
         }
     }
 
-    /// The wrapped transport or protocol failure's text, for the caller to scrub before showing it.
+    /// Why a call failed, read from the failure's own types rather than its text. `None` when the
+    /// failure is not one of the known kinds.
     #[must_use]
-    pub fn cause_text(&self) -> Option<String> {
-        match self {
-            Self::Caused { source, .. } => Some(source.0.to_string()),
-            _ => None,
+    pub fn cause(&self) -> Option<FailureCause> {
+        let Self::Caused { source, .. } = self else {
+            return None;
+        };
+        let error: &(dyn StdError + 'static) = source.0.as_ref();
+        if let Some(service) = error.downcast_ref::<ServiceError>() {
+            match service {
+                ServiceError::McpError(data) => {
+                    return Some(FailureCause::ServerError(data.code.0));
+                }
+                ServiceError::Timeout { .. } => return Some(FailureCause::TimedOut),
+                ServiceError::TransportClosed => return Some(FailureCause::ConnectionLost),
+                _ if service.is_authorization_required() || service.auth_challenge().is_some() => {
+                    return Some(FailureCause::AuthRejected);
+                }
+                _ => {}
+            }
         }
+        let mut current = Some(error);
+        while let Some(error) = current {
+            if matches!(
+                error.downcast_ref::<StreamableHttpError<reqwest::Error>>(),
+                Some(StreamableHttpError::SessionExpired)
+            ) {
+                return Some(FailureCause::SessionExpired);
+            }
+            if let Some(status) = error.downcast_ref::<HttpStatusError>() {
+                return Some(FailureCause::HttpStatus(status.status));
+            }
+            if let Some(error) = error.downcast_ref::<reqwest::Error>() {
+                if error.is_timeout() {
+                    return Some(FailureCause::TimedOut);
+                } else if error.is_connect() {
+                    return Some(FailureCause::Unreachable);
+                }
+            }
+            current = error.source();
+        }
+        None
     }
 
     fn caused(context: Self, source: impl StdError + Send + Sync + 'static) -> Self {
@@ -438,6 +495,7 @@ impl McpSession {
             retiring: std::sync::Mutex::new(false),
             admitted: tokio_util::task::TaskTracker::new(),
             instructions,
+            lost: AtomicBool::new(false),
         })
     }
 
@@ -450,6 +508,12 @@ impl McpSession {
     #[must_use]
     pub fn key(&self) -> &SessionKey {
         &self.key
+    }
+
+    /// True once the server ended the session or the connection closed, so a new session is needed.
+    #[must_use]
+    pub fn is_lost(&self) -> bool {
+        self.lost.load(Ordering::SeqCst) || self.peer.is_transport_closed()
     }
 
     /// List every tool, including all server-provided pages, and refresh the
@@ -591,7 +655,14 @@ impl McpSession {
             () = self.cancellation.cancelled() => return Err(McpError::CallFailed("session closed after dispatch".into())),
             () = tokio::time::sleep_until(deadline) => return Err(McpError::CallFailed("no reply before the call deadline".into())),
             result = self.peer.call_tool_once(request) => result.map_err(|source| {
-                McpError::caused(McpError::CallFailed("MCP tool call failed".into()), source)
+                let error = McpError::caused(McpError::CallFailed("MCP tool call failed".into()), source);
+                if matches!(
+                    error.cause(),
+                    Some(FailureCause::SessionExpired | FailureCause::ConnectionLost)
+                ) {
+                    self.lost.store(true, Ordering::SeqCst);
+                }
+                error
             })?,
         };
         let rmcp::model::CallToolResponse::Complete(response) = response else {

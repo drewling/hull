@@ -733,8 +733,15 @@ async fn seat_code_mode_runs_project_mcp_and_file_tools() {
 async fn a_failed_mcp_call_is_returned_to_the_model_and_the_run_continues() {
     let root = tempfile::tempdir().unwrap();
     let http_log = root.path().join("http-calls.jsonl");
-    let (mut http_child, endpoint) =
-        start_http_fixture(&http_log, None, &[("MCP_EXPIRE_ON_CALL", Path::new("1"))]).await;
+    let (mut http_child, endpoint) = start_http_fixture(
+        &http_log,
+        None,
+        &[
+            ("MCP_LIFECYCLE", Path::new("initialize")),
+            ("MCP_EXPIRE_ON_CALL", &root.path().join("expired")),
+        ],
+    )
+    .await;
     let project = ProjectId::new();
     let registration = McpServerRegistration::streamable_http(
         project,
@@ -771,7 +778,7 @@ async fn a_failed_mcp_call_is_returned_to_the_model_and_the_run_continues() {
             .any(|block| {
                 matches!(block, ContentBlock::ToolResult(result)
                     if matches!(result.outcome(), ToolOutcome::Error { code, message }
-                        if code == "mcp_call_failed" && message.contains("cause:") && message.contains("It may still have acted")))
+                        if code == "mcp_session_expired" && message.contains("not replayed")))
             });
         assert!(failed, "the model sees why the call failed");
     });

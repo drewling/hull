@@ -1,5 +1,6 @@
 use super::{CancellationToken, McpError, McpSession, RuntimeError, ToolOutcome};
 use hull_core::{McpCall, Timestamp, ToolCall};
+use hull_mcp::FailureCause;
 
 pub(super) async fn invoke_registered_mcp(
     runtime: &crate::Runtime,
@@ -65,30 +66,19 @@ pub(super) async fn invoke_registered_mcp(
     Ok(outcome)
 }
 
-/// Maps transport failures to safe explanations without rendering arbitrary server text.
-fn cause_summary(cause: Option<&str>) -> &'static str {
-    let Some(cause) = cause else {
-        return "the cause is unknown";
-    };
-    let cause = cause.to_ascii_lowercase();
-    if cause.contains("connection refused") {
-        "the server refused the connection"
-    } else if cause.contains("timed out") || cause.contains("timeout") {
-        "the server did not respond in time"
-    } else if cause.contains("dns error")
-        || cause.contains("failed to lookup address")
-        || cause.contains("name or service not known")
-    {
-        "the server address could not be resolved"
-    } else if cause.contains("unauthorized")
-        || cause.contains("authentication failed")
-        || cause.contains("authentication required")
-    {
-        "the server rejected authentication"
-    } else if cause.contains("connection reset") || cause.contains("broken pipe") {
-        "the connection closed unexpectedly"
-    } else {
-        "the cause is unknown"
+/// Safe wording for a failure kind; the server's own text is never shown.
+fn cause_summary(cause: Option<FailureCause>) -> String {
+    match cause {
+        None => "the cause is unknown".into(),
+        Some(FailureCause::ServerError(code)) => {
+            format!("the server answered with error code {code}")
+        }
+        Some(FailureCause::AuthRejected) => "the server rejected authentication".into(),
+        Some(FailureCause::SessionExpired) => "the server ended its session".into(),
+        Some(FailureCause::HttpStatus(status)) => format!("the server answered HTTP {status}"),
+        Some(FailureCause::TimedOut) => "the server did not respond in time".into(),
+        Some(FailureCause::Unreachable) => "the server could not be reached".into(),
+        Some(FailureCause::ConnectionLost) => "the connection closed unexpectedly".into(),
     }
 }
 
@@ -106,18 +96,27 @@ pub(super) async fn invoke_mcp_tool(
         Err(error) => error,
     };
     // A transport failure arrives wrapped with its cause; the kind is the wrapped error.
-    let cause = error.cause_text();
+    let cause = error.cause();
     while let McpError::Caused { context, .. } = error {
         error = *context;
     }
     let outcome = match error {
         McpError::CancelledBeforeDispatch | McpError::Closed => ToolOutcome::Cancelled,
         McpError::CallFailed(_) if cancellation.is_cancelled() => ToolOutcome::Cancelled,
+        // These two are rejected before the server runs anything, so the call is safe to repeat.
+        McpError::CallFailed(_) if cause == Some(FailureCause::AuthRejected) => ToolOutcome::Error {
+            code: "mcp_needs_sign_in".into(),
+            message: "The MCP server rejected authentication, so the call did not run. The user signs in again from Settings > MCP.".into(),
+        },
+        McpError::CallFailed(_) if cause == Some(FailureCause::SessionExpired) => ToolOutcome::Error {
+            code: "mcp_session_expired".into(),
+            message: "The MCP server ended its session and rejected the call before running it. Hull reconnects on the next turn; the call was not replayed.".into(),
+        },
         McpError::CallFailed(reason) => ToolOutcome::Error {
             code: "mcp_call_failed".into(),
             message: format!(
                 "MCP call failed after it was sent ({reason}; cause: {}). It may still have acted; check state before retrying. It is not replayed.",
-                cause_summary(cause.as_deref())
+                cause_summary(cause)
             ),
         },
         McpError::ScopeMismatch => return Err(RuntimeError::McpCallRejected),
@@ -129,7 +128,7 @@ pub(super) async fn invoke_mcp_tool(
             code: "mcp_call_not_sent".into(),
             message: format!(
                 "The MCP call was not sent: the server could not be reached or its tools changed (cause: {}). Nothing ran; check mcp_servers before retrying.",
-                cause_summary(cause.as_deref())
+                cause_summary(cause)
             ),
         },
     };
