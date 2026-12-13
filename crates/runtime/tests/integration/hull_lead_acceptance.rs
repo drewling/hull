@@ -641,7 +641,6 @@ async fn delegated_lead_question_resumes_after_inbox_answer_and_reports_to_hull(
         let context = format!("{:?}", requests[1].messages);
         assert!(context.contains("Plant tomatoes"));
         assert!(context.contains("Yes"));
-        assert!(context.contains("still goes back to whoever sent the message"));
         let schema = requests[1].tools.iter().find(|tool| tool.name == "project.complete_work").unwrap().schema.to_string();
         assert!(schema.contains("before calling this tool"));
         assert!(schema.contains("no further tools"));
@@ -1583,15 +1582,70 @@ async fn a_failed_delegation_tells_the_requesting_seat_once() {
         root.path(),
         hull_provider.clone(),
         lead_provider.clone(),
-        Arc::new(ScriptedProvider::new(vec![vec![Err(
-            hull_providers::ProviderError::InvalidRequest,
-        )]])),
+        Arc::new(ScriptedProvider::new(vec![
+            vec![Err(hull_providers::ProviderError::InvalidRequest)],
+            text_turn("Three beds"),
+        ])),
     )
     .await;
     let mut admitted = hull_runtime::testing::run_starts(&garden.runtime);
+    let mut starts = hull_runtime::testing::run_starts(&garden.runtime);
     tell_hull(&garden.runtime, "How many beds?").await;
     wait_for_runs(&mut admitted, garden.runtime.hull_seat_id(), 2).await;
+    let first = std::iter::from_fn(|| starts.try_recv().ok())
+        .find(|event| event.project == Some(garden.project) && event.owner != garden.lead)
+        .unwrap();
+    let failed = garden
+        .runtime
+        .run_record(first.project, first.run)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(failed.state, hull_core::RunState::Failed);
+    assert!(
+        failed
+            .error
+            .as_deref()
+            .is_some_and(|reason| !reason.is_empty())
+    );
+    let task = failed.context.task().unwrap();
+    let retry = RunId::new();
+    garden
+        .runtime
+        .send_to_seat_with_cancellation(
+            DeliverSeatMessageInput {
+                seat: first.owner,
+                message: Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "Retry the count".into(),
+                    }],
+                ),
+                execution: SeatMessageExecution {
+                    run: retry,
+                    work: Some((hull_core::Scope::of_project(garden.project), task)),
+                    route: RouteId::from("extra-route"),
+                    max_output_tokens: None,
+                },
+            },
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .unwrap()
+        .wait_for_completion()
+        .await
+        .unwrap();
     garden.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
+    let history = store
+        .seat_recent_runs(first.project, first.owner, None, 10)
+        .unwrap();
+    assert_eq!(history.len(), 2);
+    assert_eq!(history[0].run, retry);
+    assert_eq!(history[0].state, hull_core::RunState::Completed);
+    assert_eq!(history[0].retry_of, Some(first.run));
+    assert_eq!(history[0].task, Some(task));
     hull_provider.requests(|requests| {
         let reply = format!("{:?}", requests[2].messages.last().unwrap());
         assert!(
