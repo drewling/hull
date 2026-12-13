@@ -4,7 +4,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 
 ## v0.1.0-alpha.44 (2026-12-13)
 
-Hull’s idle memory is now measured as physical footprint, the memory the app itself owns. An idle window uses 47 MiB, within the 64 MiB target. This release changes measurements only; app behavior is unchanged.
+Memory profiling now records the idle app's physical footprint alongside RSS, helping target the remaining idle-memory work. App behavior is unchanged.
 
 ## v0.1.0-alpha.43 (2026-12-13)
 

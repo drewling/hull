@@ -48,7 +48,7 @@ def sample(pid):
 
 
 def physical_footprint_mb(pid):
-    """Physical memory the app owns, excluding clean shared pages. It is the idle UI budget metric."""
+    """Private physical memory. RSS remains the release budget metric."""
     output = subprocess.run(["footprint", "-s", str(pid)], capture_output=True, text=True).stdout
     match = re.search(r"^\s*phys_footprint:\s+([\d.]+)\s*([KMG])B?\s*$", output, re.MULTILINE)
     if match is None:

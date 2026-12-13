@@ -47,7 +47,7 @@ a missing measurement is not a pass, and a miss means investigate, not relabel.
 | Scroll at 60 Hz | at most 1% missed frames, no stall over 100 ms |
 | Scroll input to visible update | p95 50 ms, p99 100 ms |
 | Local command and selection feedback | p95 100 ms, p99 200 ms |
-| Extra UI memory over Runtime | idle at 1 seat: median 64 MiB of physical footprint. RSS: median 128 MiB at 20 active, peak 256 MiB at 100-seat render stress |
+| Extra UI RSS over Runtime | median 64 MiB at 1 idle seat, 128 MiB at 20 active; peak 256 MiB at 100-seat render stress |
 
 Startup, idle RSS and idle CPU at 1, 5 and 20 seats: `crates/cli/examples/footprint.rs` (the
 command is in its doc comment).
@@ -60,7 +60,7 @@ periods in both columns is the thing to investigate before calling it a leak. Ad
 `hull-app` (build it with `scripts/ui-capture/dev.sh build`) with each seat holding a finished run
 of that many tool replies, and reports the app's peak from launch, its settled median and its child
 processes apart. Compare the app's settled figure minus the Runtime's idle figure at the same seat
-count with the RSS parts of the "Extra UI memory over Runtime" row, in like units (`ps` reports KiB). `--app-stream N` streams one reply of N deltas through the app's default seat from a loopback
+count with the "Extra UI RSS over Runtime" row, in like units (`ps` reports KiB). `--app-stream N` streams one reply of N deltas through the app's default seat from a loopback
 chat-completions server (loopback `http://127.0.0.1:<port>` is accepted for `chat_completions` routes),
 sent with the `hull` CLI over `hull.sock`, and reports idle, peak and settled app RSS. The script does
 not drive the windowed app's UI. `--app-ui N` instead plays N cycles of seat switching and opening and closing the file preview
@@ -68,8 +68,8 @@ not drive the windowed app's UI. `--app-ui N` instead plays N cycles of seat swi
 reports idle, peak and settled app RSS; the app there has no native window, so it is the same Runtime, store and views without
 the window server's share.
 
-App rows also report the app's physical footprint when macOS supplies it. The idle budget uses it because RSS also
-counts clean pages of system frameworks and the dyld shared cache, which the app neither allocates nor can release.
+App rows also report the app's private physical footprint when macOS supplies it. It is diagnostic
+context for clean shared mappings; it does not replace the RSS release budget.
 
 On 2026-12-13, we ran `scripts/measure-seats --app --idle 5 --app-settle 5 --app-seconds 10 --app-stream 300 --json`
 on an Apple M5 (24 GB, macOS 27.2) with signed Dev builds 59dfe062d and 44cb2d9e1. Only documentation changed between builds.
@@ -82,8 +82,7 @@ All figures below are in MiB.
 | 5 | 14.6 | 113.1 | 98.5 |
 | 20 | 14.8 | 113.0 | 98.2 |
 
-Measured on footprint, the idle windowed app is 47.0 MiB at 1, 5 and 20 seats, 32.5 MiB above the 14.5 MiB Runtime RSS and
-within the 64 MiB idle target; its 113 MiB RSS is 98 MiB above the Runtime because of those shared pages. One 300-delta stream started at 113.2 MiB, peaked at 120.1 MiB
+The 64 MiB idle target remains missed by 34.4 MiB at one seat. One 300-delta stream started at 113.2 MiB, peaked at 120.1 MiB
 and settled at 120.2 MiB. In a separate windowed run, 20 seeded workers each streamed 300 deltas from the same loopback fixture
 via concurrent `hull seat … send` calls. Median RSS across 65 samples with all 20 streams active was 129.9 MiB, or 115.1 MiB
 above the 20-seat idle Runtime, within the 128 MiB target. Offscreen preview RSS was 115.6, 128.5 and 128.4 MiB at 20 cycles and 115.8,
@@ -92,10 +91,8 @@ above the 20-seat idle Runtime, within the 128 MiB target. Offscreen preview RSS
 For attribution (#7049), `vmmap -summary` and `footprint` on signed Dev build 237b50043 measured an idle, windowed app with
 an empty store at 113.3 MiB RSS and 47.0 MiB physical footprint. The footprint is a whole-process measurement, while RSS
 also includes clean shared mappings. `vmmap` reported major dirty categories including 15.9 MiB of window IOSurface, 15 MiB
-of malloc allocations, 4 MiB of GPU buffers and 6 MiB of static data. The 15.9 MiB is the single 2560x1600 BGRA
-drawable of the default window; the layer already caps drawables at 2 and the instance buffers start at 2 MiB, so no
-Hull-owned retention above that drawable was found to cut. Clean `__TEXT`, `__AUTH_CONST` and `__DATA_CONST` mappings
-(about 75 MiB resident) make up most of the RSS gap.
+of malloc allocations, 4 MiB of GPU buffers and 6 MiB of static data. These categories guide further investigation but do
+not establish an exact UI-only allocation or replace the RSS-over-Runtime budget.
 
 Separately, the signed 59dfe062d build settled at 139.5 MiB RSS and 74 MiB physical footprint after opening Settings, Inbox
 and Hull in an empty scratch window. `footprint -s` attributed 32 MiB to IOSurface. A single run cannot establish a leak.

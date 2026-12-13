@@ -36,7 +36,6 @@ Binding calls that shape the build. Replace an entry when it changes.
 - **2026-11-23 Work acceptance.** Only an explicit action by the user or an agent accepts work; agent-to-agent acceptance does not require a manual user action.
 - **2026-10-22 Decisions and notifications.** Urgency is Normal or Urgent, set by the asker. Notify only for newly actionable items, with generic previews by default.
 - **2026-10-21 Native dependencies.** SQLite, AWS-LC and sherpa-onnx are fine behind Rust boundaries. Hull's own code is Rust.
-- **2026-12-13 Idle UI memory budget.** The 64 MiB idle budget for UI over Runtime is physical footprint, as `footprint` reports it, not RSS. RSS counts clean system-framework pages the app cannot release (about 75 MiB of the windowed app's 113 MiB). The 20-seat and 100-seat limits stay on RSS.
 
 ## User model and autonomy
 
