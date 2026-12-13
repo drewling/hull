@@ -55,14 +55,28 @@ pub(super) async fn prepare(
     Ok((prompt_veto, pre_dispatch_error))
 }
 
+type Instructions = std::collections::BTreeMap<String, std::collections::BTreeSet<String>>;
+
 /// Model-facing schemas and the MCP tool names reachable only through `code_mode`.
+#[derive(Default)]
+pub(super) struct PreparedTools {
+    pub(super) schemas: std::sync::Arc<[ToolSchema]>,
+    pub(super) code_tools: Vec<String>,
+    /// What the `code_mode` description was built from, so an unchanged catalog keeps it.
+    code_inputs: (Vec<ToolSchema>, Instructions),
+}
+
+/// Rereads settings, projects and registrations on every call, so authorization never rests on an
+/// old list; only the `code_mode` signature text is reused when `previous` was built from the same
+/// tools and server guidance.
 ///
 /// MCP tools stay out of the direct list so their schemas do not fill every request; the
 /// `code_mode` description carries one compact signature per tool instead.
 pub(super) async fn prepare_tool_schemas(
     runtime: &Runtime,
     project: Option<ProjectId>,
-) -> Result<(std::sync::Arc<[ToolSchema]>, Vec<String>), RuntimeError> {
+    previous: Option<&PreparedTools>,
+) -> Result<PreparedTools, RuntimeError> {
     let github_skill_install_enabled = match runtime.github_skill_agent_install_enabled().await {
         Ok(enabled) => enabled,
         Err(error) => {
@@ -88,8 +102,7 @@ pub(super) async fn prepare_tool_schemas(
     }
     // Keyed by text: servers run by one program share their guidance. Sorted, so the tool list
     // and the provider's cached prefix stay the same across restarts.
-    let mut instructions =
-        std::collections::BTreeMap::<String, std::collections::BTreeSet<String>>::new();
+    let mut instructions = Instructions::new();
     let mut code_only = Vec::new();
     let mut direct = Vec::new();
     for tool in tools.into_values() {
@@ -105,13 +118,24 @@ pub(super) async fn prepare_tool_schemas(
             direct.push(tool.schema().clone());
         }
     }
+    let reusable = previous
+        .filter(|previous| previous.code_inputs == (code_only.clone(), instructions.clone()));
     if let Some(code_mode) = direct.iter_mut().find(|schema| schema.name == "code_mode") {
-        *code_mode = crate::tools::code_mode::schema(&code_only, &instructions);
+        *code_mode = match reusable.and_then(|previous| {
+            previous
+                .schemas
+                .iter()
+                .find(|schema| schema.name == "code_mode")
+        }) {
+            Some(schema) => schema.clone(),
+            None => crate::tools::code_mode::schema(&code_only, &instructions),
+        };
     }
-    Ok((
-        direct.into(),
-        code_only.into_iter().map(|schema| schema.name).collect(),
-    ))
+    Ok(PreparedTools {
+        schemas: direct.into(),
+        code_tools: code_only.iter().map(|schema| schema.name.clone()).collect(),
+        code_inputs: (code_only, instructions),
+    })
 }
 
 #[cfg(test)]
@@ -136,7 +160,10 @@ mod tests {
         let project = ProjectId::new();
 
         for scope in [None, Some(project)] {
-            let (schemas, _) = prepare_tool_schemas(&runtime, scope).await.unwrap();
+            let schemas = prepare_tool_schemas(&runtime, scope, None)
+                .await
+                .unwrap()
+                .schemas;
             assert!(
                 !schemas
                     .iter()
@@ -149,7 +176,10 @@ mod tests {
             .await
             .unwrap();
         for scope in [None, Some(project)] {
-            let (schemas, _) = prepare_tool_schemas(&runtime, scope).await.unwrap();
+            let schemas = prepare_tool_schemas(&runtime, scope, None)
+                .await
+                .unwrap()
+                .schemas;
             assert!(
                 schemas
                     .iter()
@@ -162,13 +192,63 @@ mod tests {
             .await
             .unwrap();
         for scope in [None, Some(project)] {
-            let (schemas, _) = prepare_tool_schemas(&runtime, scope).await.unwrap();
+            let schemas = prepare_tool_schemas(&runtime, scope, None)
+                .await
+                .unwrap()
+                .schemas;
             assert!(
                 !schemas
                     .iter()
                     .any(|schema| schema.name == "github_skill_install")
             );
         }
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+
+    /// The signature text is rebuilt only when the tools or server guidance behind it changed; the
+    /// tool list itself is always read fresh.
+    #[tokio::test]
+    async fn code_mode_text_is_reused_only_for_an_unchanged_catalog() {
+        let scratch = TempDir::new().unwrap();
+        let runtime = Runtime::new(
+            Store::open(scratch.path().join("hull.sqlite")).unwrap(),
+            scratch.path().join("artifacts"),
+            Vec::<Route>::new(),
+            Vec::new(),
+        )
+        .unwrap();
+        let described = |prepared: &super::PreparedTools| {
+            prepared
+                .schemas
+                .iter()
+                .find(|schema| schema.name == "code_mode")
+                .unwrap()
+                .schema["description"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        let mut previous = prepare_tool_schemas(&runtime, None, None).await.unwrap();
+        let fresh = described(&previous);
+        let mut marked = previous.schemas.to_vec();
+        marked
+            .iter_mut()
+            .find(|schema| schema.name == "code_mode")
+            .unwrap()
+            .schema["description"] = "kept".into();
+        previous.schemas = marked.into();
+        let same = prepare_tool_schemas(&runtime, None, Some(&previous))
+            .await
+            .unwrap();
+        assert_eq!(described(&same), "kept");
+        previous
+            .code_inputs
+            .1
+            .insert("old guidance".into(), Default::default());
+        let changed = prepare_tool_schemas(&runtime, None, Some(&previous))
+            .await
+            .unwrap();
+        assert_eq!(described(&changed), fresh);
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     }
 
@@ -216,7 +296,10 @@ mod tests {
         .await
         .unwrap();
 
-        let (schemas, _) = prepare_tool_schemas(&runtime, None).await.unwrap();
+        let schemas = prepare_tool_schemas(&runtime, None, None)
+            .await
+            .unwrap()
+            .schemas;
         let code_mode = schemas
             .iter()
             .find(|schema| schema.name == "code_mode")
