@@ -55,6 +55,7 @@ Open [product.figcraft](product.figcraft) or [website.figcraft](website.figcraft
 | Transcript > Mid-scroll with full-pane scroll indicator and bottom edge fade above the composer | [Light mode](previews/transcript-bottom-edge-light.png) · [Dark mode](previews/transcript-bottom-edge-dark.png) |
 | Menu bar status item and Quit hint | [Seats working, all idle, first ⌘Q](previews/menu-bar-and-quit-hint-light.png) |
 | App menu bar > Hull and View menus (Zoom, Install Command Line Tool) | [Hull menu](previews/app-menu-hull-light.png) · [View menu](previews/app-menu-view-light.png) |
+| Public demo states (README, website poster, reduced-motion still and videos) | [1 Builder](previews/public-demo-1-builder.png) · [2 Away briefing](previews/public-demo-2-away.png) · [3 Inbox question](previews/public-demo-3-inbox.png) · [4 Answer chosen](previews/public-demo-4-chosen.png) · [5 Answer recorded](previews/public-demo-5-answered.png) · [6 Palette](previews/public-demo-6-palette.png) · [7 Hull delegates](previews/public-demo-7-delegation.png) · [8 Builder, narrow 440 px](previews/public-demo-8-builder-narrow.png) for phones.  `scripts/ui-capture/demo-assets.sh` exports these at 2x and refuses any transparent pixel. |
 | Website | [Desktop](previews/website-desktop.png) · [Mobile](previews/website-mobile.png) · Changelog: [Desktop](previews/changelog-desktop.png) · [Mobile](previews/changelog-mobile.png) |
 
 ## Choose and place the design

@@ -56,7 +56,7 @@ When changing offscreen-capture Rust code or fixtures, compile with `cargo check
 
 For other Away briefing states, `HULL_AWAY_CAPTURE` also accepts `long`, `empty`, `partial`, `loading`, and `failed`. The `updates` fixture adds 30 synthetic completed-work records only to the fresh scratch store; its scenario scrolls to the oldest update without opening any work.
 
-For realistic product captures, set `HULL_CAPTURE_DEMO=1` (a "Shop checkout" project with a Builder conversation and seven questions opened over the last few hours) or `HULL_CAPTURE_DEMO=away` (the same, with the questions arriving during an Away interval so the briefing lists them), and `HULL_CAPTURE_CONFIGURED_MODEL=1` for a ready composer. `demo-assets.sh` uses these to rebuild the website video and README images.
+For realistic product captures, set `HULL_CAPTURE_DEMO=1` (a "Shop checkout" project with a Builder conversation and seven questions opened over the last few hours) or `HULL_CAPTURE_DEMO=away` (the same, with the questions arriving during an Away interval so the briefing lists them), and `HULL_CAPTURE_CONFIGURED_MODEL=1` for a ready composer. The captures are for testing the app. The public README and website images come from FigCraft through `demo-assets.sh`, because a capture can contain transparent glass holes (see [Demo loop](../../website/README.md#demo-loop)).
 
 For a populated MCP registry, set `HULL_CAPTURE_MCP_ROWS=1` and use `mcp-managed-rows.scn`. It seeds one disabled synthetic HTTP server in the new scratch data directory; no server is contacted. Set `HULL_CAPTURE_MCP_ROWS=on` instead for an enabled server whose reserved loopback port has no listener. This never contacts an external service and does not establish a successful MCP connection.
 

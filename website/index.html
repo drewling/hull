@@ -16,7 +16,8 @@
   <meta name="twitter:card" content="summary_large_image">
   <meta name="theme-color" content="#fafaf9">
   <link rel="icon" href="img/favicon.png">
-  <link rel="preload" href="img/demo-poster.webp" as="image" fetchpriority="high">
+  <link rel="preload" href="img/demo-poster.webp" as="image" fetchpriority="high" media="(min-width: 761px)">
+  <link rel="preload" href="img/demo-narrow.webp" as="image" fetchpriority="high" media="(max-width: 760px)">
   <link rel="preload" href="fonts/instrument-serif-italic.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -54,7 +55,7 @@
         <source src="img/demo.webm" type="video/webm">
         <source src="img/demo.mp4" type="video/mp4">
       </video>
-      <img class="shot still" src="img/demo-poster.webp" width="1600" height="1000" fetchpriority="high" alt="Hull with Builder’s conversation open: it found why payment retries double-charged customers, fixed it with a test, and left two decisions in your Inbox.">
+      <picture><source media="(max-width: 760px)" srcset="img/demo-narrow.webp" width="880" height="1428"><img class="shot still" src="img/demo-poster.webp" width="1600" height="1000" fetchpriority="high" alt="Hull with Builder’s conversation open: it found why payment retries double-charged customers, fixed it with a test, and left one decision for you in the Inbox."></picture>
       </div>
       <div class="cards" aria-hidden="true">
         <div class="card glass c1"><p class="card-meta"><span class="seat" style="--tone:#7044a5"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3M12 12V8"/></svg></span>Reviewer asks · blocks release</p><p>Ship 2.4.1 now, or hold for the webhook change?</p></div>
@@ -133,6 +134,8 @@
     const bar = document.querySelector(".bar");
     const glass = () => bar.classList.toggle("scrolled", scrollY > 8);
     addEventListener("scroll", glass, { passive: true }); glass();
+    // Below 760 px the hero is the narrow still (CSS), so the video is dropped rather than downloaded.
+    if (matchMedia("(max-width: 760px)").matches) document.querySelector("video.demo").remove();
     if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
       const io = new IntersectionObserver((es) => es.forEach((e) => {
         if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); }
