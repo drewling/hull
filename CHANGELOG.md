@@ -4,7 +4,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 
 ## v0.1.0-alpha.44 (2026-12-13)
 
-This release documents repeat idle, streaming and preview-cycle memory measurements to guide the remaining idle-memory work. App behavior is unchanged.
+Hull stayed within its memory target while 20 seats streamed replies in our test. An idle window still used more memory than targeted. This release updates the measurements only.
 
 ## v0.1.0-alpha.43 (2026-12-13)
 
