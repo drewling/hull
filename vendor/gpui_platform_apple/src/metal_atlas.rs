@@ -12,7 +12,7 @@ use objc2_metal::{
 use parking_lot::Mutex;
 use std::{borrow::Cow, ptr::NonNull, sync::Arc};
 
-const DEFAULT_ATLAS_SIZE: Size<DevicePixels> = Size {
+const GLYPH_ATLAS_SIZE: Size<DevicePixels> = Size {
     width: DevicePixels(512),
     height: DevicePixels(512),
 };
@@ -25,7 +25,7 @@ const MAX_ATLAS_SIZE: Size<DevicePixels> = Size {
 const MAX_PACKED_TILES_PER_TEXTURE: u32 = 16_384;
 
 fn is_dedicated_size(size: Size<DevicePixels>) -> bool {
-    size.width > DEFAULT_ATLAS_SIZE.width || size.height > DEFAULT_ATLAS_SIZE.height
+    size.width > GLYPH_ATLAS_SIZE.width || size.height > GLYPH_ATLAS_SIZE.height
 }
 
 pub(crate) struct MetalAtlasFrameGuard {
@@ -297,8 +297,13 @@ impl MetalAtlasTextures {
     ) -> Result<&mut MetalAtlasTexture> {
         let size = if dedicated {
             min_size.min(&MAX_ATLAS_SIZE)
+        } else if is_image {
+            Size {
+                width: DevicePixels(1024),
+                height: DevicePixels(1024),
+            }
         } else {
-            DEFAULT_ATLAS_SIZE
+            GLYPH_ATLAS_SIZE
         };
         let texture_descriptor = MTLTextureDescriptor::new();
         // SAFETY: Both dimensions are positive and bounded by MAX_ATLAS_SIZE.
