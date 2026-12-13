@@ -205,6 +205,36 @@ async fn terminal_opens_a_shell_in_the_seats_folder(test_cx: &mut gpui::TestAppC
         );
     });
 
+    // Closing the last tab with Command-W, then ending a shell with `exit`, each drop the panel
+    // and return focus to the composer.
+    for end in ["cmd-w", "exit"] {
+        window.update(|window, cx| view.update(cx, |view, cx| view.open_terminal(window, cx)));
+        window
+            .real_condition_for(&view, SHELL_WAIT, "Terminal opens", |view, _| {
+                view.terminal.is_some()
+            })
+            .await;
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        if end == "exit" {
+            window.write_to_clipboard(gpui::ClipboardItem::new_string("exit".to_owned()));
+            window.simulate_keystrokes("cmd-v enter");
+        } else {
+            window.simulate_keystrokes(end);
+        }
+        window
+            .real_condition_for(&view, SHELL_WAIT, "the terminal panel closes", |view, _| {
+                view.terminal.is_none()
+            })
+            .await;
+        window.update(|window, cx| {
+            let composer = view.read(cx).editor.read(cx).focus_handle(cx);
+            assert!(
+                composer.is_focused(window),
+                "{end} returns focus to the composer"
+            );
+        });
+    }
+
     window.update(|_, cx| view.update(cx, |view, _| view.terminal = None));
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))
