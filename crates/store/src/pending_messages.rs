@@ -213,7 +213,114 @@ fn sender_label(
     })
 }
 
+/// A wait belongs to the accepted assignments in one Hull tool turn. Only final replies
+/// have a task pointing back to their message. Questions and updates bypass the group.
+pub(super) fn hull_reply(
+    connection: &rusqlite::Connection,
+    id: MessageId,
+    original: &Message,
+) -> Result<Option<(Message, Vec<String>)>, StoreError> {
+    let hull = SeatId::HULL_LEAD.to_string();
+    let Some(input): Option<Option<String>> = connection
+        .query_row(
+            "SELECT t.input_json FROM pending_messages p
+         LEFT JOIN tasks t ON t.reply_message_id=p.id AND t.requester_seat=p.seat_id
+         WHERE p.id=?1 AND p.seat_id=?2",
+            params![id.to_string(), hull],
+            |row| row.get(0),
+        )
+        .optional()?
+    else {
+        return Ok(None);
+    };
+    let input: Vec<Message> = serde_json::from_str(input.as_deref().unwrap_or("[]"))?;
+    let Some(tasks) = input.first().and_then(Message::reply_group) else {
+        return Ok(Some((original.clone(), vec![])));
+    };
+    let mut statement = connection.prepare(
+        "SELECT t.reply_message_id,p.from_seat,p.text,p.display_text
+         FROM tasks t LEFT JOIN pending_messages p ON p.id=t.reply_message_id AND p.seat_id=t.requester_seat
+         WHERE t.requester_seat=?1 AND t.id=?2
+         AND (t.state!='cancelled' OR t.reply_message_id IS NOT NULL)")?;
+    let mut ids = Vec::new();
+    let mut content = Vec::new();
+    let mut display = Vec::new();
+    for task in tasks {
+        let mut rows = statement.query(params![hull, task.to_string()])?;
+        let Some(row) = rows.next()? else { continue };
+        let Some(reply) = row.get::<_, Option<String>>(0)? else {
+            return Ok(None);
+        };
+        let Some(from) = row.get::<_, Option<String>>(1)? else {
+            continue;
+        };
+        let (sender, label) = sender_label(connection, None, parse_id(&from)?)?;
+        let text: String = row.get(2)?;
+        let summary = row
+            .get::<_, Option<String>>(3)?
+            .unwrap_or_else(|| text.clone());
+        content.push(ContentBlock::Text {
+            text: format!("Message from {sender}:\n\n{text}"),
+        });
+        display.push(format!("{label}: {summary}"));
+        if reply != id.to_string() {
+            ids.push(reply);
+        }
+    }
+    if ids.is_empty() {
+        return Ok(Some((original.clone(), ids)));
+    }
+    Ok(Some((
+        Message::new(id, Role::User, content)
+            .with_sender_label("Team".into())
+            .with_display_text(display.join("\n\n")),
+        ids,
+    )))
+}
+
 impl Store {
+    /// Remember the tasks in a single handoff on their saved assignment inputs, outside provider content.
+    ///
+    /// # Errors
+    /// Fails if the run no longer owns Hull or the assignments cannot be saved.
+    pub fn group_hull_assignments(&self, run: RunId, tasks: &[TaskId]) -> Result<(), StoreError> {
+        self.with_connection(|connection| {
+            let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            crate::runs::validate_live_message_sender(&tx, run, SeatId::HULL_LEAD)?;
+            for task in tasks {
+                let json: String = tx.query_row(
+                    "SELECT input_json FROM tasks WHERE id=?1 AND requester_seat=?2",
+                    params![task.to_string(), SeatId::HULL_LEAD.to_string()],
+                    |row| row.get(0),
+                )?;
+                let mut input: Vec<Message> = serde_json::from_str(&json)?;
+                let first = input.first_mut().ok_or(StoreError::Work(
+                    crate::WorkErrorKind::InvalidExecutionInput,
+                ))?;
+                first.set_reply_group(tasks);
+                tx.execute(
+                    "UPDATE tasks SET input_json=?2 WHERE id=?1",
+                    params![
+                        task.to_string(),
+                        crate::work_creation::task_input_json(&input)?
+                    ],
+                )?;
+            }
+            tx.commit()?;
+            Ok(())
+        })
+    }
+
+    /// Prepares one complete reply. Earlier arrivals stay pending until the last answer.
+    ///
+    /// # Errors
+    /// Fails if the message was withdrawn or the store cannot read the replies.
+    pub fn pending_hull_reply(&self, message: &Message) -> Result<Option<Message>, StoreError> {
+        self.with_connection(|connection| {
+            Ok(hull_reply(connection, message.id(), message)?.map(|(reply, _)| reply))
+        })
+    }
+
     /// Resolves a unique seat name within one project using ASCII-insensitive comparison.
     ///
     /// # Errors

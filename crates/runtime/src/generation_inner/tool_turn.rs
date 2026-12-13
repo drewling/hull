@@ -70,6 +70,7 @@ pub(super) async fn run(
     // The answer a successful `project.complete_work` leaves as the run's final reply.
     let mut completed_answer: Option<String> = None;
     let mut wait_for_reply = false;
+    let mut assignments = Vec::new();
     let mut all_tools_succeeded = true;
     let mut assistant_content = Vec::with_capacity(turn.tool_calls.len() + 1);
     if !turn.text.is_empty() {
@@ -262,9 +263,10 @@ pub(super) async fn run(
         if effective_call.name() == "send_message"
             && succeeded
             && post_hooks_succeeded
-            && accepted_wait_for_reply(result.outcome())
+            && let Some((task, wait)) = accepted_assignment(result.outcome())
         {
-            wait_for_reply = true;
+            assignments.push(task);
+            wait_for_reply |= wait;
         }
         if cancellation.is_cancelled() {
             *provider_error = Some(RuntimeError::Provider(
@@ -298,25 +300,32 @@ pub(super) async fn run(
         || completed_answer.is_some()
         || (wait_for_reply && all_tools_succeeded);
     *yielding_for_reply = wait_for_reply && all_tools_succeeded && completed_answer.is_none();
+    if *yielding_for_reply
+        && context.project().is_none()
+        && assignments.len() > 1
+        && !*awaiting_user_answer
+        && provider_error.is_none()
+    {
+        runtime
+            .store_call(move |store| store.group_hull_assignments(run, &assignments))
+            .await?;
+    }
     if !should_stop_generation {
         turn_loop.record_tool_round();
     }
     Ok(should_stop_generation)
 }
 
-fn accepted_wait_for_reply(outcome: &ToolOutcome) -> bool {
+fn accepted_assignment(outcome: &ToolOutcome) -> Option<(hull_core::TaskId, bool)> {
     let ToolOutcome::Success { content } = outcome else {
-        return false;
+        return None;
     };
     let [ContentBlock::Text { text }] = content.as_slice() else {
-        return false;
+        return None;
     };
-    serde_json::from_str::<serde_json::Value>(text)
-        .ok()
-        .and_then(|value| {
-            value
-                .get("wait_for_reply")
-                .and_then(serde_json::Value::as_bool)
-        })
-        .unwrap_or(false)
+    let value: serde_json::Value = serde_json::from_str(text).ok()?;
+    Some((
+        serde_json::from_value(value.get("task")?.clone()).ok()?,
+        value.get("wait_for_reply")?.as_bool()?,
+    ))
 }

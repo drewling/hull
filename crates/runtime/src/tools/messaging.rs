@@ -660,11 +660,13 @@ impl Runtime {
     async fn finish_delivery(&self, started: StartedDelivery) {
         let StartedDelivery { handle, answer } = started;
         let finished = handle.wait_for_completion().await;
+        let hull_delivery = answer.is_none();
         if let Some(answer) = answer {
             self.send_final_answer(answer).await;
         }
         match finished {
             Ok(()) => crate::ask_user::route_waiting_away_questions(self).await,
+            Err(RuntimeError::RunNotActive) if hull_delivery => (),
             Err(error) => tracing::warn!(%error, "message delivery did not complete"),
         }
     }

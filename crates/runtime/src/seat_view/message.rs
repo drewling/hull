@@ -684,7 +684,7 @@ impl Runtime {
 
     async fn run_seat_message(&self, request: SeatMessageRun) {
         let SeatMessageRun {
-            input,
+            mut input,
             pending_message,
             started,
             completion,
@@ -694,6 +694,30 @@ impl Runtime {
         } = request;
         let _cancellation_finished = cancellation_finished;
         let (admission_sender, mut admission) = oneshot::channel();
+        if input.seat == self.hull_seat_id()
+            && pending_message
+                .as_ref()
+                .is_some_and(|message| message.from_seat != input.seat)
+        {
+            let original = input.message;
+            match self
+                .store_call(move |store| store.pending_hull_reply(&original))
+                .await
+            {
+                Ok(Some(reply)) => input.message = reply,
+                Ok(None) => {
+                    if let Some(receipt) = submission {
+                        drop(receipt.send(Ok(())));
+                    }
+                    drop(started.send(Err(RuntimeError::RunNotActive)));
+                    return;
+                }
+                Err(error) => {
+                    drop(started.send(Err(error)));
+                    return;
+                }
+            }
+        }
         let execution = input.execution;
         // Project pending deliveries are constructed internally without a caller-supplied route.
         // Their execution placeholder must not become a fallback when a real route shares its name.
