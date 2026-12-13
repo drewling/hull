@@ -2,6 +2,10 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-alpha.44 (2026-12-13)
+
+Hull stayed within its memory target while 20 seats streamed replies in our test. An idle window still used more memory than targeted. This release updates the measurements only.
+
 ## v0.1.0-alpha.43 (2026-12-13)
 
 Hull’s idle memory use remains above target. This release updates the measurements and leaves app behavior unchanged.

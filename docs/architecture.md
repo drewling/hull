@@ -71,22 +71,30 @@ the window server's share.
 App rows also report the app's private physical footprint when macOS supplies it. It is diagnostic
 context for clean shared mappings; it does not replace the RSS release budget.
 
-On 2026-12-13, we ran `scripts/measure-seats --app --idle 5 --app-settle 5 --app-seconds 10 --app-stream 300 --json`
-on an Apple M5 (24 GB, macOS 27.2) with signed Dev builds 59dfe062d and 44cb2d9e1. Only documentation changed between builds.
-Idle RSS medians exclude child processes. The app's physical footprint was 47 MiB at each seat count.
+On 2026-12-13, we ran `scripts/measure-seats --app --idle 5 --app-settle 5 --app-seconds 10 --app-stream 300 --app-ui 20 --json`
+on an Apple M5 (24 GB, macOS 27.2) with signed Dev binary faa8b250b. Idle RSS medians exclude child processes. The app's
+physical footprint was 47 MiB at each seat count.
 All figures below are in MiB.
 
 | Idle seats | Runtime RSS | Windowed app RSS | Extra UI RSS |
 |---|---:|---:|---:|
-| 1 | 14.7 | 113.1 | 98.4 |
-| 5 | 14.6 | 113.1 | 98.5 |
-| 20 | 14.8 | 113.0 | 98.2 |
+| 1 | 14.6 | 113.4 | 98.8 |
+| 5 | 14.7 | 113.5 | 98.8 |
+| 20 | 14.8 | 113.2 | 98.4 |
 
-The 64 MiB idle target remains missed by 34.4 MiB at one seat. One 300-delta stream started at 113.2 MiB, peaked at 120.1 MiB
-and settled at 120.2 MiB. In a separate windowed run, 20 seeded workers each streamed 300 deltas from the same loopback fixture
-via concurrent `hull seat … send` calls. Median RSS across 65 samples with all 20 streams active was 129.9 MiB, or 115.1 MiB
-above the 20-seat idle Runtime, within the 128 MiB target. Offscreen preview RSS was 115.6, 128.5 and 128.4 MiB at 20 cycles and 115.8,
-130.2 and 130.2 MiB at 60 cycles for idle, peak and settled RSS respectively.
+Two scratch windows still showed “Starting Hull…” after the runtime attached. Treat the table and the single-stream
+readings (113.3 idle, 120.1 during streaming, 120.2 settled) as provisional. The script does not check for a rendered frame.
+
+We repeated the windowed checks on a 1440×960 virtual display at 1×, moving the 1280×800 window there after launch
+and checking screenshots after four seconds for a loaded home screen. With 1 and 20 idle seats, median app RSS was
+116.8 and 117.0 MiB respectively, or 102.2 MiB above Runtime in both cases. One idle seat exceeded the 64 MiB target
+by 38.2 MiB (#7049). A single 300-delta stream measured 116.5 idle, 123.6 peak during streaming and 123.7 settled.
+In a separate run, 20 seeded workers each streamed 300 deltas from the loopback fixture via concurrent
+`hull seat … send` calls. Median RSS across 72 samples with all streams active was 134.3 MiB, or 119.5 MiB above
+the 20-seat idle Runtime, within the 128 MiB target. Display scale affects surface sizes, so compare like displays.
+
+Offscreen preview RSS was 115.4, 128.2 and 128.2 MiB at 20 cycles for idle, peak and settled RSS respectively.
+The earlier 60-cycle run measured 115.8, 130.2 and 130.2 MiB.
 
 For attribution (#7049), `vmmap -summary` and `footprint` on signed Dev build 237b50043 measured an idle, windowed app with
 an empty store at 113.3 MiB RSS and 47.0 MiB physical footprint. The footprint is a whole-process measurement, while RSS
