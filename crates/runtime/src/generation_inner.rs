@@ -639,7 +639,7 @@ impl Runtime {
             // A failed run publishes no partial answer, except the notice for a blocked prompt and
             // the closing summary of a run stopped at its turn limit; a blank answer is saved only for a run that completed.
             let prompt_blocked = matches!(provider_error, Some(RuntimeError::PromptBlocked(_)));
-            if (completed && !was_cancelled)
+            if (completed && !was_cancelled && !yielding_for_reply)
                 || (!final_text.is_empty()
                     && (was_cancelled || prompt_blocked || max_turns_stop_requested))
             {
@@ -664,7 +664,6 @@ impl Runtime {
                 && !was_cancelled
                 && !max_turns_stop_requested
                 && !awaiting_user_answer
-                && !yielding_for_reply
                 && !cancellation.is_cancelled()
                 && let Some(message) = final_assistant_message
                 && let (Some(project), Some(task)) = (project, task)

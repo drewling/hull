@@ -153,6 +153,18 @@ async fn successful_wait_for_reply_ends_the_delegator_turn_without_another_model
             .state,
         RunState::Completed
     );
+    let page = runtime
+        .transcript_page(Some(project), run, None, 100, 65536)
+        .await
+        .unwrap();
+    assert!(
+        page.blocks.iter().all(|block| block
+            .message
+            .content()
+            .iter()
+            .all(|part| !matches!(part, ContentBlock::Text { text } if text.is_empty()))),
+        "an empty answer breaks the next provider request"
+    );
     assert_eq!(provider.request_count(), 1);
 }
 

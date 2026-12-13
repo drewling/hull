@@ -385,6 +385,10 @@ impl Runtime {
         scope: Option<(MissionId, Option<SliceId>)>,
         settles: Settle,
     ) -> Result<Option<(ProjectId, TaskId)>, SendMessageFailure> {
+        // Opening a project drains its saved messages. Do that before saving this one.
+        if let Some(project) = project {
+            self.open_project_context(project).await?;
+        }
         let text = text + &self.worktree_note(from_seat).await?;
         let message = PendingMessage {
             id: MessageId::new(),
