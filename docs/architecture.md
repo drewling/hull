@@ -72,7 +72,7 @@ App rows also report the app's private physical footprint when macOS supplies it
 context for clean shared mappings; it does not replace the RSS release budget.
 
 On 2026-12-13, we ran `scripts/measure-seats --app --idle 5 --app-settle 5 --app-seconds 10 --app-stream 300 --json`
-on the same host with signed Dev builds 59dfe062d and 44cb2d9e1. Only documentation changed between builds.
+on an Apple M5 (24 GB, macOS 27.2) with signed Dev builds 59dfe062d and 44cb2d9e1. Only documentation changed between builds.
 Idle RSS medians exclude child processes. The app's physical footprint was 47 MiB at each seat count.
 All figures below are in MiB.
 
