@@ -312,6 +312,9 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.destination != AppDestination::ProjectHome {
+            return;
+        }
         let Some(project) = self.project_home.as_ref().map(|home| home.project) else {
             return;
         };
@@ -322,7 +325,7 @@ impl AppShell {
                 }
             }
             ProjectHomeRow::Question(id) => self.open_notified_decision(project, id, window, cx),
-            ProjectHomeRow::Inbox => self.enter_project_inbox(project, window, cx),
+            ProjectHomeRow::Inbox(project) => self.enter_project_inbox(project, window, cx),
         }
     }
 

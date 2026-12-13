@@ -1,18 +1,21 @@
 # Project home
-Job: "What is this project doing and what's stuck?" One scrolling page (max width 880) for a project: header, Missions, Active work, one Inbox link, and Completed results. Primary action: Message lead (Cmd-N). Section order and data are in [ia.md](../ia.md).
+Job: "What is this project doing and what's stuck?" One scrolling page (max width 880) for a project: header, Needs you, Underway, Delivered and Missions. Primary action: Message lead (Cmd-N). Section order and data are in [ia.md](../ia.md).
 
 ## Layout
 ```
 Header: name, folder · N seats · {w} working, {i} idle · cost      [Stop team] [Message lead]
 If older data was moved aside, show its backup name in a persistent inline strip below the header with a keyboard-accessible Dismiss action; never cover the primary action.
 (one muted project notice line, only when something is wrong)
+NEEDS YOU
+  Decide how seats are grouped                        Answer >
+  5 more in Inbox                                           >
+UNDERWAY
+  o Investigate startup issue                         Queued
+DELIVERED
+  Empty state copy                          Follow up  Accept
 MISSIONS
   Hull v1 sidebar (link) ............................. 1 waiting on you
   User model (link)
-ACTIVE WORK (only when something is active)
-  o Title ............................................ Waiting on you
-    Mission · 2 questions · Builder
-  5 waiting in Inbox                                   >
 ```
 Active work rows share a bordered container; each completed result has its own bordered card. Mission and slice rows open a scoped view. Words are for a person: never "wake", "admission", "recovery", "lease" or "obligation".
 
@@ -28,11 +31,11 @@ Active work rows share a bordered container; each completed result has its own b
 | Project not ready | Status "Paused"; one notice: "Hull is getting this project ready. Scheduled work is paused while Hull retries." or "This project is unavailable. Scheduled work is on hold."; retry failure "Couldn't get this project ready. Try again." |
 | Active work row | Dot, title, status word in an aligned column; line 2 joins the work kind (Project, Mission or Slice), "{n} waiting to start", question count, seat names with "·" and drops empty parts; no meta means one line; seat names appear once each ("Builder 1, Builder 2" for twins); recorded-only status reads "Running (last seen {age} ago)". Rows are inert (no hover, no Enter) until work detail exists. |
 | Completed results | Pages of 5 completed tasks, unaccepted first, with Previous results and More results controls; show title and result summary, plus a focusable Accept button. Accept is an explicit user action; while pending it reads "Accepting…". After success, show "Accepted: {title}" and refresh the page; accepted rows read "Accepted" as muted text, not a button. Failure leaves Accept available and shows "Couldn't accept this result. Try again." |
-| Inbox link | One row "{n} waiting in Inbox" ("1 waiting in Inbox") that opens the Inbox on Waiting on you; shown only when n > 0, never "0 waiting"; unknown count shows nothing. Project home never lists questions; answer them in the Inbox or inline in the thread. |
+| Needs you | Up to five questions, oldest first. A question opens it in the Inbox. When more remain, “{n} more in Inbox” opens the project Inbox. Hide the section when empty. |
 | Missions | One "Missions" heading over a bordered list. The mission name is the link (accent colour); no "Mission" prefix and no "Open" text. The whole row opens the mission, takes hover and a visible focus ring, and is a J/K and Enter stop. "{n} waiting on you" shows at the right only when n > 0. Active work and its heading appear only when something is active; an idle project shows no Active work heading and no "0". |
 | Scoped view | Return link "Back to {project}" left-aligned with the title, then the title, a "{n} waiting on you" link row to the Inbox (only when n > 0), Slices (names are links, each with its own waiting count), Active work (only when active) and a muted usage line last; an idle mission drops the waiting row and Active work and prefixes the usage line with "Idle · "; Active work filtered to the scope, and the "{n} waiting on you" count links to the Inbox (a mission includes its slices); both empty reads "Nothing running here yet."; failure "Couldn't load this mission" with Retry; removed reads "This mission or slice is no longer available." |
 | Stop team | A secondary button left of Message lead, only while a seat in the project is running. Tooltip "Stop every seat and drop waiting messages (⌘.)". It cancels every run, drops every waiting message and cancels that work's tasks, so no seat starts again and nothing is left waiting to start; while stopping it reads "Stopping…" and is disabled; a failure shows the toast "Couldn't stop the team. Try again." |
 | Long and many | Titles truncate with a tooltip; Active work shows 8 rows then "Show all N" |
 
 ## Keys
-Cmd-. stops the team while a seat is running (also the palette command "Stop team"). J and K move through selectable rows in page order, Enter on the Inbox link opens the Inbox, Cmd-N opens the lead chat, Esc back to the sidebar. Completed-result Accept buttons are tabbable and activate with Enter or Space. In the scoped view Back is the first Tab stop.
+Cmd-. stops the team while a seat is running (also the palette command "Stop team"). J and K move through questions, the Inbox link and missions in page order. Clicking a row selects and opens it just like pressing Enter on the focused row. Keep selection by row identity through refreshes and retries within the same project. Cmd-N opens the lead chat. Esc back to the sidebar. Completed-result Accept buttons are tabbable and activate with Enter or Space. In the scoped view Back is the first Tab stop.

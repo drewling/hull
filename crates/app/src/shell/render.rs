@@ -564,13 +564,6 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
-        let rows = self
-            .project_home
-            .as_ref()
-            .map(crate::project_home::ProjectHomeModel::selectable_rows)
-            .unwrap_or_default();
-        self.project_home_view
-            .update(cx, |view, cx| view.set_rows(rows, cx));
         let view = self.project_home_view.read(cx);
         let (scroll, title_focus) = (view.scroll.clone(), view.title_focus.clone());
         let row_focus = view.row_focus().clone();
@@ -586,6 +579,7 @@ impl AppShell {
                 lead_read_busy: self.lead_read_retry_task.is_some()
                     || self.project_home_task.is_some(),
                 scroll: &scroll,
+                view: self.project_home_view.downgrade(),
                 row_focus: &row_focus,
                 stop_team: self.stop_team_state(),
                 project_id: self

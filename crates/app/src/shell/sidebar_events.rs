@@ -264,6 +264,7 @@ impl AppShell {
             self.reset_project_event_consumer();
             self.runtime_data = None;
             self.project_home = None;
+            self.sync_project_home_rows(cx);
             self.snapshot = crate::view_model::SeatRoster::loading("Hull".to_owned());
             self.open_hull_conversation(window, cx);
         }

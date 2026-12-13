@@ -277,6 +277,7 @@ impl AppShell {
             .as_mut()
             .is_some_and(|home| home.apply_event_sections(outcome))
         {
+            self.sync_project_home_rows(cx);
             self.reconcile_project_lead_failure();
         }
         if let Some(results) = &self.completed_results {

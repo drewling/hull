@@ -278,7 +278,7 @@ fn waiting_questions_come_first_and_extra_ones_are_left_to_the_inbox() {
 
     home.apply_needs_you(Ok(questions));
     let mut expected = listed;
-    expected.push(ProjectHomeRow::Inbox);
+    expected.push(ProjectHomeRow::Inbox(home.project));
     assert_eq!(home.selectable_rows(), expected);
     assert_eq!(home.exact_visible_needs_you_count(), Some(7));
 }

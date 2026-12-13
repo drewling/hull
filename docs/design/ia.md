@@ -6,7 +6,7 @@ The app's structure and jobs. The [product FigCraft file](product.figcraft) is t
 
 Sidebar, top to bottom: **Hull** conversation, **Inbox** (global count), then **projects**; the open project lists its seats, those without a pod first, then each pod's name above its seats. Footer: away switch and settings. It collapses to a 48px icon rail and never hides entirely. The main area shows whatever is selected.
 
-- One rolled-up needs-you count sits on the open project row; Project home shows it once as "N waiting in Inbox" between Active work and Completed results; seats carry no waiting badges. Missions show as Active work rows on Project Home.
+- One rolled-up needs-you count sits on the open project row; seats carry no waiting badges. [Project home](screens/project-home.md) lists questions under Needs you and missions in their own section.
 - Seat rows are one line: the seat role, then the current task in muted text when there is one. A status dot only for a seat confirmed working.
 - Agents manage the team, so the tree only displays it. The one manual team control is a seat's provider and model. Stopping work, for one seat or the whole team (Stop team), is a run control rather than team management, and is always allowed while something runs.
 - Unknown values (cost, count, status) show as unknown or loading, never as zero.

@@ -64,7 +64,7 @@ pub(super) fn project_home_active_work(
 /// Questions waiting on the user, first on the page. A row opens that question in the Inbox.
 pub(super) fn project_home_needs_you(
     model: &ProjectHomeModel,
-    shell: &gpui::WeakEntity<AppShell>,
+    view: &gpui::WeakEntity<super::project_home_view::ProjectHomeView>,
     scroll: &gpui::ScrollHandle,
     row_focus: &std::collections::HashMap<ProjectHomeRow, gpui::FocusHandle>,
     window: &mut gpui::Window,
@@ -99,14 +99,12 @@ pub(super) fn project_home_needs_you(
         .filter(|total| *total > questions.len())
     {
         rows.push((
-            ProjectHomeRow::Inbox,
+            ProjectHomeRow::Inbox(model.project),
             "project-home-inbox".into(),
             format!("{} more in Inbox", total - questions.len()),
             None,
         ));
     }
-    let selection = model.selection;
-    let project = model.project;
     for (index, (row, id, title, owner)) in rows.into_iter().enumerate() {
         let Some(focus) = row_focus.get(&row).cloned() else {
             continue;
@@ -117,7 +115,7 @@ pub(super) fn project_home_needs_you(
             })
             .read(cx)
             .clone();
-        let weak = shell.clone();
+        let view = view.clone();
         let is_question = matches!(row, ProjectHomeRow::Question(_));
         let label = match &owner {
             Some(owner) => format!("{title}, {owner}"),
@@ -182,24 +180,9 @@ pub(super) fn project_home_needs_you(
                                     .size(px(crate::theme::ICON_SIZE)),
                                 ),
                         )
-                        .on_click(move |_, window, cx| {
+                        .on_click(move |_, _, cx| {
                             // The view or window may already be closed.
-                            weak.update(cx, |shell, cx| {
-                                if shell.destination == AppDestination::ProjectHome
-                                    && shell
-                                        .project_home
-                                        .as_ref()
-                                        .is_some_and(|home| home.selection == selection)
-                                {
-                                    match row {
-                                        ProjectHomeRow::Question(id) => {
-                                            shell.open_notified_decision(project, id, window, cx);
-                                        }
-                                        _ => shell.enter_project_inbox(project, window, cx),
-                                    }
-                                }
-                            })
-                            .ok();
+                            view.update(cx, |view, cx| view.open(row, cx)).ok();
                         }),
                 ),
         );
@@ -213,7 +196,7 @@ pub(super) fn project_home_needs_you(
 /// One row per mission; the name is the link and the whole row opens the mission's scope view.
 pub(super) fn project_home_missions(
     model: &ProjectHomeModel,
-    shell: &gpui::WeakEntity<AppShell>,
+    view: &gpui::WeakEntity<super::project_home_view::ProjectHomeView>,
     scroll: &gpui::ScrollHandle,
     row_focus: &std::collections::HashMap<ProjectHomeRow, gpui::FocusHandle>,
     window: &mut gpui::Window,
@@ -227,10 +210,8 @@ pub(super) fn project_home_missions(
         return None;
     }
     let mut list = div().w_full().flex().flex_col();
-    let selection = model.selection;
     for (index, mission) in tree.missions.iter().enumerate() {
-        let scope = hull_core::Scope::new(model.project, Some(mission.id), None).ok()?;
-        let weak = shell.clone();
+        let view = view.clone();
         let waiting = mission.needs_you_count;
         let focus = row_focus.get(&ProjectHomeRow::Mission(mission.id))?.clone();
         let was_focused = window
@@ -284,19 +265,12 @@ pub(super) fn project_home_missions(
                                     .child(format!("{waiting} waiting on you")),
                             )
                         })
-                        .on_click(move |_, window, cx| {
-                            // The view or window may already be closed.
-                            weak.update(cx, |shell, cx| {
-                                if shell.destination == AppDestination::ProjectHome
-                                    && shell
-                                        .project_home
-                                        .as_ref()
-                                        .is_some_and(|home| home.selection == selection)
-                                {
-                                    shell.open_project_scope(scope, window, cx);
-                                }
-                            })
-                            .ok();
+                        .on_click({
+                            let row = ProjectHomeRow::Mission(mission.id);
+                            move |_, _, cx| {
+                                // The view or window may already be closed.
+                                view.update(cx, |view, cx| view.open(row, cx)).ok();
+                            }
                         }),
                 ),
         );
