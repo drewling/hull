@@ -285,8 +285,9 @@ impl SeatView {
             tiles.update(cx, |tiles, cx| tiles.share_transcript(seat, transcript, cx));
         }
         if left {
-            self.transcript
-                .update(cx, |transcript, _| transcript.set_turn_navigator_hidden(false));
+            self.transcript.update(cx, |transcript, _| {
+                transcript.set_turn_navigator_hidden(false)
+            });
         }
         self.team_tiles = tiles;
         cx.notify();

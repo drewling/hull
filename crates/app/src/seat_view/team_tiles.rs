@@ -334,7 +334,9 @@ impl TeamTiles {
         if self.shared.is_some_and(|previous| previous != seat) {
             self.tiles.remove(&self.shared.take().unwrap_or(seat));
         }
-        transcript.update(cx, |transcript, _| transcript.set_turn_navigator_hidden(true));
+        transcript.update(cx, |transcript, _| {
+            transcript.set_turn_navigator_hidden(true)
+        });
         cx.observe(&transcript, |_, _, cx| cx.notify()).detach();
         let focus = self
             .tiles
@@ -988,7 +990,11 @@ impl Render for TeamTiles {
         let tiles: Vec<_> = ordered
             .map(|placed| {
                 // The selected tile's header folds away as it fills the chat area, which has none.
-                let header = if placed.seat == self.selected { entry } else { 1. };
+                let header = if placed.seat == self.selected {
+                    entry
+                } else {
+                    1.
+                };
                 let tile = self.render_tile(&seats[placed.index], header, window, cx);
                 let opacity = if placed.seat == self.selected {
                     1.
