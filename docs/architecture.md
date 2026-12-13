@@ -71,22 +71,23 @@ the window server's share.
 App rows also report the app's private physical footprint when macOS supplies it. It is diagnostic
 context for clean shared mappings; it does not replace the RSS release budget.
 
-On 2026-12-13, we ran `scripts/measure-seats --app --idle 5 --app-settle 5 --app-seconds 10 --app-stream 300 --json`
-on an Apple M5 (24 GB, macOS 27.2) with signed Dev builds 59dfe062d and 44cb2d9e1. Only documentation changed between builds.
-Idle RSS medians exclude child processes. The app's physical footprint was 47 MiB at each seat count.
+On 2026-12-13, we ran `scripts/measure-seats --app --idle 5 --app-settle 5 --app-seconds 10 --app-stream 300 --app-ui 20 --json`
+on an Apple M5 (24 GB, macOS 27.2) with signed Dev binary faa8b250b. Idle RSS medians exclude child processes. The app's
+physical footprint was 47 MiB at each seat count. The prior 59dfe062d and 44cb2d9e1 measurements remain below for reference.
 All figures below are in MiB.
 
 | Idle seats | Runtime RSS | Windowed app RSS | Extra UI RSS |
 |---|---:|---:|---:|
-| 1 | 14.7 | 113.1 | 98.4 |
-| 5 | 14.6 | 113.1 | 98.5 |
-| 20 | 14.8 | 113.0 | 98.2 |
+| 1 | 14.6 | 113.4 | 98.8 |
+| 5 | 14.7 | 113.5 | 98.8 |
+| 20 | 14.8 | 113.2 | 98.4 |
 
-The 64 MiB idle target remains missed by 34.4 MiB at one seat. One 300-delta stream started at 113.2 MiB, peaked at 120.1 MiB
-and settled at 120.2 MiB. In a separate windowed run, 20 seeded workers each streamed 300 deltas from the same loopback fixture
-via concurrent `hull seat … send` calls. Median RSS across 65 samples with all 20 streams active was 129.9 MiB, or 115.1 MiB
-above the 20-seat idle Runtime, within the 128 MiB target. Offscreen preview RSS was 115.6, 128.5 and 128.4 MiB at 20 cycles and 115.8,
-130.2 and 130.2 MiB at 60 cycles for idle, peak and settled RSS respectively.
+The 64 MiB idle target remains missed by 34.8 MiB at one seat. One 300-delta stream started at 113.3 MiB, peaked at 120.1 MiB
+and settled at 120.2 MiB. In a separate windowed run, 20 workers streamed concurrently through the local adaptation; the median
+across 72 samples while all were active was 129.484375 MiB. Preview cycling measured 115.4, 128.2 and 128.2 MiB at 20 cycles for
+idle, peak and settled RSS respectively. Two scratch windows on this host remained at Starting Hull after host attachment, although
+one responded to Settings in its window title. These windowed figures are provisional process measurements, not confirmed post-render
+budget measurements.
 
 For attribution (#7049), `vmmap -summary` and `footprint` on signed Dev build 237b50043 measured an idle, windowed app with
 an empty store at 113.3 MiB RSS and 47.0 MiB physical footprint. The footprint is a whole-process measurement, while RSS
