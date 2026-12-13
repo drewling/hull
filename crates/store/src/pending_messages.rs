@@ -480,6 +480,31 @@ impl Store {
         })
     }
 
+    /// Records that `reader`, who asked for `task`, has read its whole final result, so no
+    /// automatic reply repeats it. Drops a reply still queued for the reader. A request nobody
+    /// asked for is untouched.
+    ///
+    /// # Errors
+    /// Returns an error if the write fails.
+    pub fn mark_result_read(&self, task: TaskId, reader: SeatId) -> Result<(), StoreError> {
+        self.with_connection(|connection| {
+            let (task, reader) = (task.to_string(), reader.to_string());
+            // A reply still queued for the reader would repeat what it just read.
+            connection.execute(
+                "DELETE FROM pending_messages WHERE seat_id=?2 AND id=(
+                     SELECT reply_message_id FROM tasks WHERE id=?1 AND requester_seat=?2)",
+                params![task, reader],
+            )?;
+            connection.execute(
+                "UPDATE tasks SET reply_message_id='result-read'
+                 WHERE id=?1 AND requester_seat=?2 AND (reply_message_id IS NULL OR NOT EXISTS(
+                     SELECT 1 FROM pending_messages WHERE id=reply_message_id))",
+                params![task, reader],
+            )?;
+            Ok(())
+        })
+    }
+
     /// What `run`'s answer to `request` depends on, read without its transcript: whether it asked
     /// the user a question, whether it handed work to another seat whose reply has not yet
     /// reached it, and its final reply, or else the result it declared for `task`.

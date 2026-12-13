@@ -166,6 +166,27 @@ async fn read_task_result_page(
     if cancellation.is_cancelled() {
         return ToolOutcome::Cancelled;
     }
+    // The requester has now seen the whole result, so the automatic reply would repeat it. A
+    // partial page, a failure or a missing result stays unseen and still gets its reply.
+    if let TaskResultPage::Text {
+        run,
+        next_cursor: None,
+        ..
+    } = &page
+    {
+        if run.state == RunState::Completed {
+            let reader = match caller {
+                TaskResultCaller::Project { owner, .. } => owner,
+                TaskResultCaller::Hull { .. } => runtime.hull_seat_id(),
+            };
+            if let Err(error) = runtime
+                .store_call(move |store| store.mark_result_read(task, reader))
+                .await
+            {
+                tracing::warn!(%error, "task result read was not recorded");
+            }
+        }
+    }
     task_result_page_response(project, task, page)
 }
 

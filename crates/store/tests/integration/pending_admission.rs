@@ -378,3 +378,51 @@ fn concurrent_final_replies_settle_a_request_once() {
     assert!(replies.iter().any(|reply| reply.id == pending[0].id));
     assert!(store.open_request(request, owner).unwrap().is_none());
 }
+
+#[test]
+fn reading_the_whole_result_drops_the_queued_reply_and_closes_the_request() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = ProjectId::new();
+    let requester = SeatId::HULL_LEAD;
+    let owner = SeatId::new();
+    let request = TaskId::new();
+    store
+        .create_project(project, "Reads", directory.path())
+        .unwrap();
+    store.create_seat(project, owner, "Owner", "worker").unwrap();
+    let message = |seat, from_seat, work, text: &str| PendingMessage {
+        id: MessageId::new(),
+        seat,
+        work,
+        from_seat,
+        text: text.into(),
+        display_text: None,
+        created_at: Timestamp::now(),
+        user_message: None,
+    };
+    let ask = message(owner, requester, Some((project, request)), "count the beds");
+    let work = CreateWorkInput {
+        task: request,
+        scope: Scope::of_project(project),
+        title: "Beds".into(),
+        outcome: "count the beds".into(),
+        done_condition: "Done".into(),
+        owner,
+        input: vec![framed(&store, &ask)],
+    };
+    store
+        .insert_pending_message(&ask, Some((&work, None)))
+        .unwrap();
+    let reply = message(requester, owner, None, "forty");
+    assert!(store
+        .insert_final_reply_message(&reply, None, request)
+        .unwrap());
+    assert_eq!(store.pending_messages(None).unwrap().len(), 1);
+    // Someone else reading the result changes nothing; the requester's read drops the reply.
+    store.mark_result_read(request, owner).unwrap();
+    assert_eq!(store.pending_messages(None).unwrap().len(), 1);
+    store.mark_result_read(request, requester).unwrap();
+    assert!(store.pending_messages(None).unwrap().is_empty());
+    assert!(store.open_request(request, owner).unwrap().is_none());
+}
