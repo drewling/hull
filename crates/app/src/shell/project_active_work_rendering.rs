@@ -99,7 +99,7 @@ pub(super) fn project_home_needs_you(
         .filter(|total| *total > questions.len())
     {
         rows.push((
-            ProjectHomeRow::Inbox,
+            ProjectHomeRow::Inbox(model.project),
             "project-home-inbox".into(),
             format!("{} more in Inbox", total - questions.len()),
             None,

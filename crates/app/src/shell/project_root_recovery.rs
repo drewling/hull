@@ -24,6 +24,7 @@ impl AppShell {
         // Reselecting the same project carries its running check, but not the old focus intent.
         let same_selection = home.selection == selection;
         home.finish_root_recovery(outcome);
+        self.sync_project_home_rows(cx);
         if matches!(
             outcome,
             crate::runtime_data::ProjectRootRecoveryOutcome::Recovered

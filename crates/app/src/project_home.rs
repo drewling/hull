@@ -60,7 +60,7 @@ pub(crate) enum ProjectHomeRow {
     Question(hull_core::DecisionId),
     Mission(hull_core::MissionId),
     /// Opens the project's Inbox when more questions wait than Project Home lists.
-    Inbox,
+    Inbox(ProjectId),
 }
 
 /// Questions listed on Project Home before the rest are left to the Inbox.
@@ -267,7 +267,7 @@ impl ProjectHomeModel {
             .exact_visible_needs_you_count()
             .is_some_and(|count| count > PROJECT_HOME_QUESTION_LIMIT)
         {
-            rows.push(ProjectHomeRow::Inbox);
+            rows.push(ProjectHomeRow::Inbox(self.project));
         }
         if let ProjectHomeSection::Ready(tree) = &self.mission_tree
             && !self.shows_unavailable_folder_recovery()

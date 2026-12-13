@@ -45,6 +45,9 @@ impl AppShell {
     }
 
     pub(super) fn set_destination(&mut self, destination: AppDestination, cx: &mut Context<Self>) {
+        if destination == AppDestination::ProjectHome {
+            self.sync_project_home_rows(cx);
+        }
         if destination.is_inbox()
             && !self.destination.is_inbox()
             && let Some(inbox) = &self.inbox

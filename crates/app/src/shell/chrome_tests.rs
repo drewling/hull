@@ -449,6 +449,7 @@ async fn project_home_selection_survives_mission_changes_and_failed_retry(
         window.update(|window, cx| {
             shell.update(cx, |shell, cx| {
                 shell.project_home.as_mut().unwrap().mission_tree = section;
+                shell.sync_project_home_rows(cx);
                 cx.notify();
             });
             window.draw(cx).clear(cx);

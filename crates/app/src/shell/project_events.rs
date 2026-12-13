@@ -184,6 +184,7 @@ impl AppShell {
                 } else {
                     *section(home).1 = ProjectHomeSection::Failed(failure);
                 }
+                shell.sync_project_home_rows(cx);
                 cx.notify();
             })
             .ok();
@@ -299,6 +300,7 @@ impl AppShell {
         });
         self.set_completed_results(results, cx);
         self.project_home = Some(home);
+        self.sync_project_home_rows(cx);
         self.refresh_selected_mission_usage(cx);
         let project_name = data.project_name().to_owned();
         let window_handle = self.window_handle;
@@ -353,6 +355,7 @@ impl AppShell {
                     if let Some(model) = shell.project_home.as_mut()
                         && model.apply_sections(outcome)
                     {
+                        shell.sync_project_home_rows(cx);
                         shell.reconcile_project_lead_failure();
                         let selected_seat = shell
                             .selected_index

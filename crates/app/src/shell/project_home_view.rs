@@ -2,13 +2,16 @@
 //! the events this entity emits.
 
 use super::ProjectHomeRow;
+use crate::project_home::ProjectHomeModel;
 use gpui::{Context, EventEmitter, FocusHandle, ScrollHandle, Window};
+use hull_core::ProjectId;
 use std::collections::HashMap;
 
-/// The selected row was activated with the keyboard.
+/// A current Project Home row was activated.
 pub(super) struct OpenProjectHomeRow(pub(super) ProjectHomeRow);
 
 pub(super) struct ProjectHomeView {
+    project: Option<ProjectId>,
     rows: Vec<ProjectHomeRow>,
     /// Outlives its row while a section reloads or fails, so a retry restores it.
     selected: Option<ProjectHomeRow>,
@@ -22,6 +25,7 @@ impl EventEmitter<OpenProjectHomeRow> for ProjectHomeView {}
 impl ProjectHomeView {
     pub(super) fn new(cx: &mut Context<Self>) -> Self {
         Self {
+            project: None,
             rows: Vec::new(),
             selected: None,
             row_focus: HashMap::new(),
@@ -34,9 +38,17 @@ impl ProjectHomeView {
         &self.row_focus
     }
 
-    /// Keeps one focus handle per current row, plus the selected one.
-    pub(super) fn set_rows(&mut self, rows: Vec<ProjectHomeRow>, cx: &mut Context<Self>) {
-        if self.rows == rows {
+    /// Reconciles rows after the Project Home model changes.
+    pub(super) fn sync(&mut self, model: Option<&ProjectHomeModel>, cx: &mut Context<Self>) {
+        let project = model.map(|model| model.project);
+        let project_changed = self.project != project;
+        if project_changed {
+            self.selected = None;
+            self.row_focus.clear();
+        }
+        self.project = project;
+        let rows = model.map_or_else(Vec::new, ProjectHomeModel::selectable_rows);
+        if !project_changed && self.rows == rows {
             return;
         }
         self.row_focus
@@ -70,9 +82,13 @@ impl ProjectHomeView {
     }
 
     /// Selects `row` and asks the shell to open it; the one path for pointer and keyboard.
-    pub(super) fn open(&mut self, row: ProjectHomeRow, cx: &mut Context<Self>) {
+    pub(super) fn open(&mut self, row: ProjectHomeRow, cx: &mut Context<Self>) -> bool {
+        if !self.rows.contains(&row) {
+            return false;
+        }
         self.selected = Some(row);
         cx.emit(OpenProjectHomeRow(row));
+        true
     }
 
     /// Opens the selected row when it holds focus; false otherwise.
@@ -84,7 +100,15 @@ impl ProjectHomeView {
         }) else {
             return false;
         };
-        self.open(row, cx);
-        true
+        self.open(row, cx)
+    }
+}
+
+impl super::AppShell {
+    /// Keeps Project Home interaction state aligned with its latest model outside rendering.
+    pub(super) fn sync_project_home_rows(&mut self, cx: &mut Context<Self>) {
+        let model = self.project_home.as_ref();
+        self.project_home_view
+            .update(cx, |view, cx| view.sync(model, cx));
     }
 }

@@ -564,13 +564,6 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
-        let rows = self
-            .project_home
-            .as_ref()
-            .map(crate::project_home::ProjectHomeModel::selectable_rows)
-            .unwrap_or_default();
-        self.project_home_view
-            .update(cx, |view, cx| view.set_rows(rows, cx));
         let view = self.project_home_view.read(cx);
         let (scroll, title_focus) = (view.scroll.clone(), view.title_focus.clone());
         let row_focus = view.row_focus().clone();
