@@ -31,6 +31,7 @@ strip = "symbols"
 
 [profile.release.package.hull-app]
 opt-level = "s"
+strip = "symbols"
 
 [profile.release.package.gpui]
 opt-level = "s"
