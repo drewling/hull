@@ -431,6 +431,16 @@ async fn public_runtime_file_tool_persists_effect_and_restart_does_not_repeat_it
         .unwrap()
         .transcripts_for_run(acceptance.run)
         .unwrap();
+    assert!(
+        transcript
+            .iter()
+            .flat_map(|record| record.message.content())
+            .any(|block| matches!(
+                block,
+                hull_core::ContentBlock::ToolCall(call) if call.name() == "project.write_file"
+                    && call.arguments().get("expected_hash") == Some(&serde_json::Value::Null)
+            ))
+    );
     assert!(transcript.iter().any(
         |record| record.message.content().iter().any(|block| matches!(
             block,
