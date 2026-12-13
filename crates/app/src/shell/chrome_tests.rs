@@ -399,6 +399,35 @@ async fn project_mission_and_slice_rows_open_with_keyboard(test_cx: &mut gpui::T
 }
 
 #[gpui::test]
+fn project_home_ignores_a_late_inbox_click_after_switching_projects(cx: &mut gpui::TestAppContext) {
+    use crate::project_home::{PROJECT_HOME_QUESTION_LIMIT, ProjectHomeModel, ProjectHomeSection};
+    let home = || {
+        let selection = crate::runtime_data::ProjectSelection::new(
+            hull_core::ProjectId::new(),
+            hull_core::CommandId::new(),
+        );
+        let mut home = ProjectHomeModel::new(selection, "Project");
+        home.needs_you = ProjectHomeSection::Ready(
+            (0..=PROJECT_HOME_QUESTION_LIMIT)
+                .map(|_| crate::decisions::test_support::fixture().0)
+                .collect(),
+        );
+        home
+    };
+    let (first, second) = (home(), home());
+    let view = cx.new(project_home_view::ProjectHomeView::new);
+    view.update(cx, |view, cx| {
+        view.sync(Some(&first), cx);
+        let old = ProjectHomeRow::Inbox(first.project);
+        assert!(view.open(old, cx));
+        view.sync(Some(&second), cx);
+        assert!(!view.row_focus().contains_key(&old));
+        assert!(!view.open(old, cx));
+        assert!(view.open(ProjectHomeRow::Inbox(second.project), cx));
+    });
+}
+
+#[gpui::test]
 async fn project_home_selection_survives_mission_changes_and_failed_retry(
     test_cx: &mut gpui::TestAppContext,
 ) {
