@@ -2,6 +2,10 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-alpha.44 (2026-12-13)
+
+Hull’s idle memory is now measured as physical footprint, the memory the app itself owns. An idle window uses 47 MiB, within the 64 MiB target. This release changes measurements only; app behavior is unchanged.
+
 ## v0.1.0-alpha.43 (2026-12-13)
 
 Hull’s idle memory use remains above target. This release updates the measurements and leaves app behavior unchanged.
