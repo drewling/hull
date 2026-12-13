@@ -102,6 +102,11 @@ also includes clean shared mappings. `vmmap` reported major dirty categories inc
 of malloc allocations, 4 MiB of GPU buffers and 6 MiB of static data. These categories guide further investigation but do
 not establish an exact UI-only allocation or replace the RSS-over-Runtime budget.
 
+On signed Dev build 5a02e7ec6, the idle app with an empty store measured 116 MiB RSS and 47 MiB physical footprint.
+`vmmap -v` showed 25 MiB of clean resident app code (`__TEXT`) and 11 MiB of clean mapped files, including 4.3 MiB
+for the system SF Symbols catalog. Building the GPUI crates with `opt-level = "s"` saved 1.8 MiB RSS in that test.
+We reverted the experiment. #7049 remains open to reduce retained memory and repeat the idle, streaming and preview checks.
+
 Separately, the signed 59dfe062d build settled at 139.5 MiB RSS and 74 MiB physical footprint after opening Settings, Inbox
 and Hull in an empty scratch window. `footprint -s` attributed 32 MiB to IOSurface. A single run cannot establish a leak.
 
