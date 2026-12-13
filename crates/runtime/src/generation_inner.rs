@@ -591,7 +591,6 @@ impl Runtime {
                             compaction_history: &mut compaction_history,
                             current_transcript_ids: &mut current_transcript_ids,
                             conversation: &mut conversation,
-                            final_landing: &mut final_landing,
                             provider_error: &mut provider_error,
                             awaiting_user_answer: &mut awaiting_user_answer,
                             final_text: &mut final_text,

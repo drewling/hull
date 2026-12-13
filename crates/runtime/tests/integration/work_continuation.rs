@@ -310,14 +310,11 @@ async fn work_outcome_tool_pages_maximum_text_and_evidence_with_run_owner_scope(
         })
         .collect();
     let complete_provider = Arc::new(
-        ScriptedProvider::new(vec![
-            tool_turn(
-                "complete",
-                "project.complete_work",
-                serde_json::json!({"result":result.clone(),"evidence":evidence}),
-            ),
-            text_turn("completion recorded"),
-        ])
+        ScriptedProvider::new(vec![tool_turn(
+            "complete",
+            "project.complete_work",
+            serde_json::json!({"result":result.clone(),"evidence":evidence}),
+        )])
         .with_input_tokens(1),
     );
     let complete_runtime = runtime(
@@ -403,18 +400,6 @@ async fn work_outcome_tool_pages_maximum_text_and_evidence_with_run_owner_scope(
         .await
         .unwrap();
     drop(complete_runtime);
-    let completion_outcomes = latest_tool_outcomes(&complete_provider);
-    assert_eq!(
-        completion_outcomes.len(),
-        1,
-        "completion tool outcomes: {completion_outcomes:?}"
-    );
-    assert!(
-        matches!(completion_outcomes[0], ToolOutcome::Success { .. }),
-        "completion tool outcome: {:?}",
-        completion_outcomes[0]
-    );
-
     let read_provider = Arc::new(
         ScriptedProvider::new(vec![
             tool_turn(

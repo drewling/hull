@@ -57,6 +57,14 @@ pub struct PendingMessage {
     pub user_message: Option<Message>,
 }
 
+/// What a finished run's answer depends on; see [`Store::run_outcome`].
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RunOutcome {
+    pub asked: bool,
+    pub handed_off: bool,
+    pub reply: Option<String>,
+}
+
 pub(super) fn insert_pending_in_transaction(
     transaction: &rusqlite::Transaction<'_>,
     message: &PendingMessage,
@@ -349,12 +357,14 @@ impl Store {
                     ));
                 }
                 persist_create_work(&transaction, work)?;
+                // A reply is born settled: it answers a request, so nothing is owed back for it.
                 transaction.execute(
-                    "UPDATE tasks SET requester_seat=?2,origin_task=?3 WHERE id=?1",
+                    "UPDATE tasks SET requester_seat=?2,origin_task=?3,reply_message_id=?4 WHERE id=?1",
                     params![
                         work.task.to_string(),
                         message.from_seat.to_string(),
-                        origin.map(|task| task.to_string())
+                        origin.map(|task| task.to_string()),
+                        settles_request.map(|_| message.id.to_string())
                     ],
                 )?;
             }
@@ -470,6 +480,40 @@ impl Store {
         })
     }
 
+    /// What `run`'s answer to `request` depends on, read without its transcript: whether it asked
+    /// the user a question, whether it handed work to another seat whose reply has not yet
+    /// reached it, and its final reply, or else the result it declared for `task`.
+    ///
+    /// # Errors
+    /// Returns an error if the read fails.
+    pub fn run_outcome(
+        &self,
+        run: RunId,
+        task: TaskId,
+        request: TaskId,
+    ) -> Result<RunOutcome, StoreError> {
+        self.with_connection(|connection| {
+            let (asked, handed_off, reply) = connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM decisions WHERE source_run_id=?1),
+                    EXISTS(SELECT 1 FROM tasks sent
+                        JOIN tasks request ON request.id=?3 JOIN runs run ON run.id=?1
+                        WHERE sent.origin_task=request.id AND sent.requester_seat=run.seat_id
+                            AND sent.owner<>request.requester_seat AND sent.state<>'cancelled'
+                            AND (sent.reply_message_id IS NULL OR EXISTS(
+                                SELECT 1 FROM pending_messages WHERE id=sent.reply_message_id))),
+                    COALESCE((SELECT text FROM run_final_replies WHERE run_id=?1),
+                        (SELECT outcome_result FROM tasks WHERE id=?2))",
+                params![run.to_string(), task.to_string(), request.to_string()],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )?;
+            Ok(RunOutcome {
+                asked,
+                handed_off,
+                reply,
+            })
+        })
+    }
+
     /// Deletes a saved message the user took back before its seat read it.
     ///
     /// # Errors
@@ -483,7 +527,7 @@ impl Store {
 
     /// The seat's latest finished run on each request nobody has answered yet, as the run, its
     /// project and task, and the seat that owes the answer. A request whose requester is its own
-    /// seat, or whose text starts with `reply_prefix`, never gets an automatic answer. Finishing
+    /// seat, or that is itself a reply, never gets an automatic answer. Finishing
     /// a run and saving its answer are separate writes, so a restart between them leaves one here.
     /// Same request rules as [`Store::open_request`].
     ///
@@ -491,7 +535,6 @@ impl Store {
     /// Returns an error if the read fails or a stored ID is malformed.
     pub fn unanswered_requests(
         &self,
-        reply_prefix: &str,
     ) -> Result<Vec<(RunId, ProjectId, TaskId, SeatId)>, StoreError> {
         self.with_connection(|connection| {
             let mut statement = connection.prepare(
@@ -504,10 +547,9 @@ impl Store {
                      AND run.rowid=(SELECT latest.rowid FROM runs latest WHERE latest.task_id=run.task_id
                          AND latest.seat_id=run.seat_id ORDER BY latest.started_at DESC, latest.rowid DESC LIMIT 1)
                      AND request.requester_seat IS NOT NULL AND request.requester_seat<>run.seat_id
-                     AND request.reply_message_id IS NULL AND request.outcome IS NOT NULL
-                     AND substr(request.outcome,1,length(?1))<>?1",
+                     AND request.reply_message_id IS NULL AND request.outcome IS NOT NULL",
             )?;
-            let rows = statement.query_map([reply_prefix], |row| {
+            let rows = statement.query_map([], |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, row.get::<_, String>(3)?))
             })?;
             rows.map(|row| {
