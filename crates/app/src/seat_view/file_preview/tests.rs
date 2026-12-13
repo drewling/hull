@@ -547,6 +547,78 @@ fn blank_pdf(count: usize) -> Vec<u8> {
 }
 
 #[gpui::test]
+async fn refresh_replaces_an_initial_pdf_error_with_the_saved_document(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::test_wait::RealCondition as _;
+
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().canonicalize().unwrap().join("replaced.pdf");
+    std::fs::write(&path, b"not a PDF").unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![]));
+    let (runtime, data, target, seat, _) = scripted_model_fixture(root.path(), &executor, provider);
+    let (harness, window) = cx.add_window_view(|window, cx| SeatViewFocusHarness {
+        view: SeatView::new(
+            data.host_data(),
+            target,
+            Some((data.clone(), seat)),
+            window,
+            cx,
+        )
+        .unwrap(),
+    });
+    let view = window.update(|_, cx| harness.read(cx).view.clone());
+    window.update(|window, cx| {
+        preview(&view, cx).update(cx, |preview, cx| {
+            preview.request_file(path.clone(), None, window, cx);
+        });
+    });
+    window
+        .real_condition_for(
+            &view,
+            std::time::Duration::from_secs(10),
+            "initial PDF failure",
+            |view, cx| {
+                matches!(
+                    view.file_preview.read(cx).file_viewer,
+                    Some(FileViewer {
+                        content: FileContent::Error(_),
+                        ..
+                    })
+                )
+            },
+        )
+        .await;
+
+    std::fs::write(&path, blank_pdf(1)).unwrap();
+    window.update(|window, cx| {
+        preview(&view, cx).update(cx, |preview, cx| preview.refresh_open_file(window, cx));
+    });
+    window
+        .real_condition_for(
+            &view,
+            std::time::Duration::from_secs(10),
+            "saved PDF",
+            |view, cx| {
+                matches!(
+                    view.file_preview.read(cx).file_viewer,
+                    Some(FileViewer {
+                        content: FileContent::Pdf(_),
+                        ..
+                    })
+                )
+            },
+        )
+        .await;
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 #[expect(
     clippy::too_many_lines,
     reason = "One mounted journey from the PDF link through paging and back to the composer."

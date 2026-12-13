@@ -124,6 +124,8 @@ pub(crate) struct FilePreview {
     file_viewer_task: Option<Task<()>>,
     /// A hash of the bytes the open file was drawn from, to tell a real change from a no-op save.
     loaded: Option<(PathBuf, u64)>,
+    /// A folder event arrived while the first read was still in flight.
+    refresh_after_initial_load: bool,
     reload_task: Option<Task<()>>,
     /// Why the open file could not be re-read, while its last readable version stays drawn.
     stale: Option<Arc<str>>,
@@ -181,6 +183,7 @@ impl FilePreview {
             project_folders: None,
             file_viewer_task: None,
             loaded: None,
+            refresh_after_initial_load: false,
             reload_task: None,
             stale: None,
             file_watch: None,
@@ -221,7 +224,7 @@ impl FilePreview {
             }),
         };
         self.closing = None;
-        self.file_viewer_task = None;
+        self.clear_open_file_state();
         self.file_request_task = None;
         next.file_viewer_width = self.file_viewer_width;
         next.file_tree_width = self.file_tree_width;
@@ -244,7 +247,7 @@ impl FilePreview {
         self.origin = origin;
         self.project_name = project_name;
         self.file_request_task = None;
-        self.file_viewer_task = None;
+        self.clear_open_file_state();
         self.project_folders_task = None;
         self.file_tree = None;
         self.file_viewer = None;
@@ -253,6 +256,15 @@ impl FilePreview {
         self.file_viewer_resize_owner = Rc::new(());
         self.file_viewer_focus = None;
         cx.notify();
+    }
+
+    fn clear_open_file_state(&mut self) {
+        self.file_viewer_task = None;
+        self.reload_task = None;
+        self.loaded = None;
+        self.refresh_after_initial_load = false;
+        self.stale = None;
+        self.file_watch = None;
     }
 
     pub(crate) fn request_file(
@@ -323,9 +335,7 @@ impl FilePreview {
         cx: &mut Context<Self>,
     ) {
         // A finished refresh for the previous file must not replace this new viewer.
-        drop(self.reload_task.take());
-        self.loaded = None;
-        self.stale = None;
+        self.clear_open_file_state();
         self.file_viewer = Some(FileViewer {
             path: path.clone(),
             lines: lines.clone(),
@@ -368,6 +378,9 @@ impl FilePreview {
                     if let Some(viewer) = &mut this.file_viewer {
                         viewer.content = content;
                     }
+                    if std::mem::take(&mut this.refresh_after_initial_load) {
+                        this.refresh_open_file(window, cx);
+                    }
                     cx.notify();
                 }
             })
@@ -389,24 +402,35 @@ impl FilePreview {
         let Some(folder) = path.parent() else {
             return;
         };
-        let (wake, mut woken) = tokio::sync::mpsc::channel(1);
+        let (wake, mut woken) = tokio::sync::watch::channel(None::<String>);
         let name = path.file_name().map(std::ffi::OsString::from);
-        let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-            if let Ok(event) = event
-                && !event.kind.is_access()
-                && event
-                    .paths
-                    .iter()
-                    .any(|path| path.file_name() == name.as_deref())
-            {
-                // A full channel already has a refresh pending.
-                wake.try_send(()).ok();
-            }
-        })
-        .and_then(|mut watcher| {
-            watcher.watch(folder, notify::RecursiveMode::NonRecursive)?;
-            Ok(watcher)
-        });
+        let watcher =
+            notify::recommended_watcher(move |event: notify::Result<notify::Event>| match event {
+                Ok(event)
+                    if !event.kind.is_access()
+                        && event
+                            .paths
+                            .iter()
+                            .any(|path| path.file_name() == name.as_deref()) =>
+                {
+                    wake.send_if_modified(|_| true);
+                }
+                Ok(_) => return,
+                Err(error) => {
+                    wake.send_if_modified(|failure| {
+                        if failure.is_none() {
+                            *failure = Some(error.to_string());
+                            true
+                        } else {
+                            false
+                        }
+                    });
+                }
+            })
+            .and_then(|mut watcher| {
+                watcher.watch(folder, notify::RecursiveMode::NonRecursive)?;
+                Ok(watcher)
+            });
         let watcher = match watcher {
             Ok(watcher) => watcher,
             Err(error) => {
@@ -417,13 +441,26 @@ impl FilePreview {
             }
         };
         let task = cx.spawn_in(window, async move |this, cx| {
-            while woken.recv().await.is_some() {
+            while woken.changed().await.is_ok() {
                 cx.background_executor().timer(FILE_WATCH_QUIET).await;
-                while woken.try_recv().is_ok() {}
+                let failure = woken.borrow_and_update().clone();
                 if this
-                    .update_in(cx, |this, window, cx| this.refresh_open_file(window, cx))
+                    .update_in(cx, |this, window, cx| match failure.as_ref() {
+                        Some(error) => {
+                            this.file_watch = None;
+                            this.stale = Some(
+                                format!("Saves to this file won’t appear on their own ({error}).")
+                                    .into(),
+                            );
+                            cx.notify();
+                        }
+                        None => this.refresh_open_file(window, cx),
+                    })
                     .is_err()
                 {
+                    break;
+                }
+                if failure.is_some() {
                     break;
                 }
             }
@@ -439,6 +476,13 @@ impl FilePreview {
     /// drawn and marks it stale until a read succeeds.
     pub(crate) fn refresh_open_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((path, hash)) = self.loaded.clone() else {
+            if self
+                .file_viewer
+                .as_ref()
+                .is_some_and(|viewer| matches!(viewer.content, FileContent::Loading))
+            {
+                self.refresh_after_initial_load = true;
+            }
             return;
         };
         if !self
@@ -453,15 +497,19 @@ impl FilePreview {
         self.reload_task = Some(cx.spawn_in(window, async move |this, cx| {
             let read = data.read_user_confirmed_file(path.clone()).await;
             let reread = match read {
-                Ok(bytes) if bytes_hash(&bytes) == hash => Ok(Reread::Same),
-                Ok(bytes) if is_pdf(&path) => {
+                Ok(bytes) => {
                     let new_hash = bytes_hash(&bytes);
-                    cx.background_spawn(async move { pdf::PdfDocument::open(&bytes) })
-                        .await
-                        .map(|document| Reread::Pdf(new_hash, Arc::new(document)))
-                        .ok_or_else(|| "the PDF could not be rendered".to_owned())
+                    if new_hash == hash {
+                        Ok(Reread::Same)
+                    } else if is_pdf(&path) {
+                        cx.background_spawn(async move { pdf::PdfDocument::open(&bytes) })
+                            .await
+                            .map(|document| Reread::Pdf(new_hash, Arc::new(document)))
+                            .ok_or_else(|| "the PDF could not be rendered".to_owned())
+                    } else {
+                        Ok(Reread::Bytes(new_hash, bytes))
+                    }
                 }
-                Ok(bytes) => Ok(Reread::Bytes(bytes_hash(&bytes), bytes)),
                 Err(reason) => Err(reason),
             };
             this.update_in(cx, |this, window, cx| {
@@ -475,24 +523,35 @@ impl FilePreview {
                             format!("Couldn’t refresh; showing the last version. {reason}").into(),
                         );
                     }
-                    Ok(Reread::Same) => this.stale = None,
-                    Ok(Reread::Pdf(new_hash, document)) => {
-                        if let Some(FileViewer {
-                            content: FileContent::Pdf(pages),
-                            ..
-                        }) = &mut this.file_viewer
-                        {
-                            pages.page = pages.page.min(document.page_count());
-                            pages.document = document;
-                            this.loaded = Some((path.clone(), new_hash));
+                    Ok(Reread::Same) => {
+                        if this.file_watch.is_some() {
                             this.stale = None;
+                        }
+                    }
+                    Ok(Reread::Pdf(new_hash, document)) => {
+                        if let Some(viewer) = &mut this.file_viewer {
+                            let page = match &viewer.content {
+                                FileContent::Pdf(pages) => pages.page.min(document.page_count()),
+                                _ => 1,
+                            };
+                            viewer.content = FileContent::Pdf(PdfPages {
+                                document,
+                                page,
+                                image: None,
+                            });
+                            this.loaded = Some((path.clone(), new_hash));
+                            if this.file_watch.is_some() {
+                                this.stale = None;
+                            }
                             // Draws the kept page from the new document over the old image.
                             this.turn_pdf_page(0, window, cx);
                         }
                     }
                     Ok(Reread::Bytes(new_hash, bytes)) => {
                         this.loaded = Some((path.clone(), new_hash));
-                        this.stale = None;
+                        if this.file_watch.is_some() {
+                            this.stale = None;
+                        }
                         this.redraw_open_file(&path, bytes, window, cx);
                     }
                 }
@@ -539,12 +598,8 @@ impl FilePreview {
     }
 
     pub(crate) fn close_file_viewer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        drop(self.file_viewer_task.take());
-        drop(self.reload_task.take());
         drop(self.file_request_task.take());
-        self.loaded = None;
-        self.stale = None;
-        self.file_watch = None;
+        self.clear_open_file_state();
         if self.file_browser_visible() {
             cx.emit(FilePreviewEvent::BrowserVisibilityChanged);
         }
@@ -954,6 +1009,14 @@ impl FilePreview {
                             .on_click(cx.listener(
                                 |this, _, window, cx| {
                                     if this.active {
+                                        if this.file_watch.is_none()
+                                            && let Some(path) = this
+                                                .file_viewer
+                                                .as_ref()
+                                                .map(|viewer| viewer.path.clone())
+                                        {
+                                            this.watch_open_file(&path, window, cx);
+                                        }
                                         this.refresh_open_file(window, cx);
                                     }
                                 },
