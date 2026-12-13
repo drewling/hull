@@ -25,6 +25,7 @@ pub(super) struct ToolTurnState<'a> {
     pub(super) awaiting_user_answer: &'a mut bool,
     pub(super) final_text: &'a mut String,
     pub(super) final_reasoning: &'a mut String,
+    pub(super) reported_task_result: &'a mut Option<(hull_core::TaskId, hull_core::RunId, String)>,
     pub(super) protected_context: &'a mut Vec<Message>,
     pub(super) turn_loop: &'a mut turn_loop::TurnLoop,
 }
@@ -57,6 +58,7 @@ pub(super) async fn run(
         awaiting_user_answer,
         final_text,
         final_reasoning,
+        reported_task_result,
         protected_context,
         turn_loop,
     } = state;
@@ -173,6 +175,15 @@ pub(super) async fn run(
         let succeeded = matches!(tool_result.outcome(), ToolOutcome::Success { .. });
         let completed_work_tool_succeeded =
             effective_call.name() == "project.complete_work" && succeeded;
+        if context.owner == hull_core::SeatId::HULL_LEAD
+            && effective_call.name() == "project.read_task_result"
+            && let Some(result) = crate::team_composition::completed_task_result(
+                &effective_call,
+                tool_result.outcome(),
+            )
+        {
+            *reported_task_result = Some(result);
+        }
         let cancelled = matches!(tool_result.outcome(), ToolOutcome::Cancelled);
         let invalid_project_root = matches!(
             tool_result.outcome(),
