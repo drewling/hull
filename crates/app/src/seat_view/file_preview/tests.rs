@@ -687,12 +687,54 @@ async fn pdf_link_pages_beside_the_conversation(cx: &mut gpui::TestAppContext) {
         .unwrap();
 }
 
-/// A file saved elsewhere while it is open is re-read and redrawn; a deleted one shows its error.
+trait Follows {
+    async fn follows(
+        &mut self,
+        clock: &gpui::BackgroundExecutor,
+        view: &gpui::Entity<SeatView>,
+        expected: &'static str,
+        predicate: impl FnMut(&mut SeatView, &mut gpui::Context<SeatView>) -> bool,
+    );
+}
+
+impl Follows for gpui::VisualTestContext {
+    /// Waits for a real file event; the viewer's quiet period runs on the simulated clock, so each
+    /// poll advances it.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "File events arrive from a real watcher thread."
+    )]
+    async fn follows(
+        &mut self,
+        clock: &gpui::BackgroundExecutor,
+        view: &gpui::Entity<SeatView>,
+        expected: &'static str,
+        mut predicate: impl FnMut(&mut SeatView, &mut gpui::Context<SeatView>) -> bool,
+    ) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            clock.advance_clock(super::FILE_WATCH_QUIET * 2);
+            if view.update(self, &mut predicate) {
+                return;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for {expected}"
+            );
+            self.run_until_parked();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+}
+
+/// A file saved elsewhere while it is open is redrawn without a request; a deleted one stays
+/// visible, marked stale, until it is written again.
 #[gpui::test]
 async fn an_open_file_follows_saves_made_elsewhere(cx: &mut gpui::TestAppContext) {
     use crate::test_wait::RealCondition as _;
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
+    let clock = cx.executor();
     let root = tempfile::tempdir().unwrap();
     let file = root.path().join("notes.md");
     std::fs::write(&file, "first").unwrap();
@@ -727,27 +769,28 @@ async fn an_open_file_follows_saves_made_elsewhere(cx: &mut gpui::TestAppContext
     window
         .real_condition_for(&view, wait, "first read", shows("first"))
         .await;
-    std::fs::write(&file, "second").unwrap();
-    window.update(|window, cx| {
-        preview(&view, cx).update(cx, |view, cx| view.refresh_open_file(window, cx));
-    });
+    // An atomic replacement, as an editor saves, with no refresh requested by the test.
+    let staged = root.path().join(".notes.md.tmp");
+    std::fs::write(&staged, "second").unwrap();
+    std::fs::rename(&staged, &file).unwrap();
     window
-        .real_condition_for(&view, wait, "reread", shows("second"))
+        .follows(&clock, &view, "reread", shows("second"))
         .await;
     std::fs::remove_file(&file).unwrap();
-    window.update(|window, cx| {
-        preview(&view, cx).update(cx, |view, cx| view.refresh_open_file(window, cx));
-    });
     window
-        .real_condition_for(&view, wait, "deleted", |view, cx| {
-            matches!(
-                view.file_preview
-                    .read(cx)
-                    .file_viewer
-                    .as_ref()
-                    .map(|v| &v.content),
-                Some(FileContent::Error(_))
-            )
+        .follows(&clock, &view, "deleted", |view, cx| {
+            let preview = view.file_preview.read(cx);
+            preview.stale.is_some()
+                && matches!(
+                    preview.file_viewer.as_ref().map(|v| &v.content),
+                    Some(FileContent::Markdown(shown)) if shown == "second"
+                )
+        })
+        .await;
+    std::fs::write(&file, "third").unwrap();
+    window
+        .follows(&clock, &view, "recreated", |view, cx| {
+            view.file_preview.read(cx).stale.is_none() && shows("third")(view, cx)
         })
         .await;
     executor

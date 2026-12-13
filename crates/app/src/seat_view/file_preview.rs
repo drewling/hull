@@ -72,6 +72,22 @@ pub(super) enum FileContent {
     ResolutionError(Arc<str>),
 }
 
+/// A watcher on the folder of the open file and the task that turns its events into refreshes.
+struct FileWatch {
+    _watcher: notify::RecommendedWatcher,
+    _task: Task<()>,
+}
+
+/// A save is often several events (write, rename, attribute change); one refresh follows them.
+const FILE_WATCH_QUIET: std::time::Duration = std::time::Duration::from_millis(150);
+
+/// What a refresh read, compared with the version on screen.
+enum Reread {
+    Same,
+    Pdf(u64, Arc<pdf::PdfDocument>),
+    Bytes(u64, Vec<u8>),
+}
+
 pub(super) struct PdfPages {
     document: Arc<pdf::PdfDocument>,
     /// The 1-based page shown, or being rendered to replace `image`.
@@ -109,6 +125,10 @@ pub(crate) struct FilePreview {
     /// A hash of the bytes the open file was drawn from, to tell a real change from a no-op save.
     loaded: Option<(PathBuf, u64)>,
     reload_task: Option<Task<()>>,
+    /// Why the open file could not be re-read, while its last readable version stays drawn.
+    stale: Option<Arc<str>>,
+    /// Observes the open file's folder for its saves; dropped with the viewer.
+    file_watch: Option<FileWatch>,
     file_tree: Option<tree::FileTree>,
     project_folders_task: Option<Task<()>>,
     file_request_task: Option<Task<()>>,
@@ -162,6 +182,8 @@ impl FilePreview {
             file_viewer_task: None,
             loaded: None,
             reload_task: None,
+            stale: None,
+            file_watch: None,
             file_tree: None,
             project_folders_task: None,
             file_request_task: None,
@@ -303,15 +325,18 @@ impl FilePreview {
         // A finished refresh for the previous file must not replace this new viewer.
         drop(self.reload_task.take());
         self.loaded = None;
+        self.stale = None;
         self.file_viewer = Some(FileViewer {
             path: path.clone(),
             lines: lines.clone(),
             content: FileContent::Loading,
         });
         let data = self.data.clone();
+        self.watch_open_file(&path, window, cx);
         self.focus_file_preview(window, cx);
         self.file_viewer_task = Some(cx.spawn_in(window, async move |this, cx| {
             let result = data.read_user_confirmed_file(path.clone()).await;
+            let hash = result.as_ref().ok().map(|bytes| bytes_hash(bytes));
             // A PDF is parsed once here; an unreadable one fails the whole file.
             let (result, pdf) = match result {
                 Ok(bytes) if is_pdf(&path) => {
@@ -333,12 +358,10 @@ impl FilePreview {
                 if this.file_viewer.as_ref().is_some_and(|viewer| {
                     viewer.path == path && matches!(viewer.content, FileContent::Loading)
                 }) {
+                    this.loaded = hash.map(|hash| (path.clone(), hash));
                     let content = match (result, pdf) {
                         (_, Some(Some(pages))) => FileContent::Pdf(pages),
-                        (Some(Ok(bytes)), _) => {
-                            this.loaded = Some((path.clone(), bytes_hash(&bytes)));
-                            file_content(&path, bytes, lines, window, cx)
-                        }
+                        (Some(Ok(bytes)), _) => file_content(&path, bytes, lines, window, cx),
                         (Some(Err(reason)), _) => FileContent::Error(reason.into()),
                         _ => FileContent::Error("the PDF could not be rendered".into()),
                     };
@@ -353,51 +376,166 @@ impl FilePreview {
         cx.notify();
     }
 
-    /// Re-reads the open file after the project changed, and redraws it only when its bytes
-    /// differ. A failed read leaves the viewer's Retry in place of the old content.
+    /// Wakes `refresh_open_file` once per burst of changes to `path`, saved in place or replaced.
+    /// The folder is watched, not the file, because an atomic save swaps the file itself.
+    fn watch_open_file(
+        &mut self,
+        path: &std::path::Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use notify::Watcher as _;
+        self.file_watch = None;
+        let Some(folder) = path.parent() else {
+            return;
+        };
+        let (wake, mut woken) = tokio::sync::mpsc::channel(1);
+        let name = path.file_name().map(std::ffi::OsString::from);
+        let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+            if let Ok(event) = event
+                && !event.kind.is_access()
+                && event
+                    .paths
+                    .iter()
+                    .any(|path| path.file_name() == name.as_deref())
+            {
+                // A full channel already has a refresh pending.
+                wake.try_send(()).ok();
+            }
+        })
+        .and_then(|mut watcher| {
+            watcher.watch(folder, notify::RecursiveMode::NonRecursive)?;
+            Ok(watcher)
+        });
+        let watcher = match watcher {
+            Ok(watcher) => watcher,
+            Err(error) => {
+                tracing::warn!(%error, "could not watch the open file");
+                self.stale =
+                    Some(format!("Saves to this file won’t appear on their own ({error}).").into());
+                return;
+            }
+        };
+        let task = cx.spawn_in(window, async move |this, cx| {
+            while woken.recv().await.is_some() {
+                cx.background_executor().timer(FILE_WATCH_QUIET).await;
+                while woken.try_recv().is_ok() {}
+                if this
+                    .update_in(cx, |this, window, cx| this.refresh_open_file(window, cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
+        self.file_watch = Some(FileWatch {
+            _watcher: watcher,
+            _task: task,
+        });
+    }
+
+    /// Re-reads the open file and redraws it in place only when its bytes differ, keeping the
+    /// reading position, selection, PDF page and focus. A failed read keeps the last version
+    /// drawn and marks it stale until a read succeeds.
     pub(crate) fn refresh_open_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((path, hash)) = self.loaded.clone() else {
             return;
         };
-        if !self.file_viewer.as_ref().is_some_and(|viewer| {
-            viewer.path == path
-                && matches!(
-                    viewer.content,
-                    FileContent::Markdown(_) | FileContent::Source(_) | FileContent::Image(_)
-                )
-        }) {
+        if !self
+            .file_viewer
+            .as_ref()
+            .is_some_and(|viewer| viewer.path == path)
+        {
             return;
         }
         let data = self.data.clone();
+        // A newer refresh drops this task, so an older read can never land after it.
         self.reload_task = Some(cx.spawn_in(window, async move |this, cx| {
-            let result = data.read_user_confirmed_file(path.clone()).await;
+            let read = data.read_user_confirmed_file(path.clone()).await;
+            let reread = match read {
+                Ok(bytes) if bytes_hash(&bytes) == hash => Ok(Reread::Same),
+                Ok(bytes) if is_pdf(&path) => {
+                    let new_hash = bytes_hash(&bytes);
+                    cx.background_spawn(async move { pdf::PdfDocument::open(&bytes) })
+                        .await
+                        .map(|document| Reread::Pdf(new_hash, Arc::new(document)))
+                        .ok_or_else(|| "the PDF could not be rendered".to_owned())
+                }
+                Ok(bytes) => Ok(Reread::Bytes(bytes_hash(&bytes), bytes)),
+                Err(reason) => Err(reason),
+            };
             this.update_in(cx, |this, window, cx| {
-                // A different file, or a newer load, may have replaced this one meanwhile.
+                // A different file or a newer load may have replaced this one meanwhile.
                 if this.loaded.as_ref() != Some(&(path.clone(), hash)) {
                     return;
                 }
-                match result {
-                    Ok(bytes) if bytes_hash(&bytes) == hash => {}
-                    Ok(bytes) => {
-                        this.loaded = Some((path.clone(), bytes_hash(&bytes)));
-                        let lines = this.file_viewer.as_ref().and_then(|v| v.lines.clone());
-                        let content = file_content(&path, bytes, lines, window, cx);
-                        if let Some(viewer) = &mut this.file_viewer {
-                            viewer.content = content;
-                        }
-                        cx.notify();
-                    }
+                match reread {
                     Err(reason) => {
-                        this.loaded = None;
-                        if let Some(viewer) = &mut this.file_viewer {
-                            viewer.content = FileContent::Error(reason.into());
+                        this.stale = Some(
+                            format!("Couldn’t refresh; showing the last version. {reason}").into(),
+                        );
+                    }
+                    Ok(Reread::Same) => this.stale = None,
+                    Ok(Reread::Pdf(new_hash, document)) => {
+                        if let Some(FileViewer {
+                            content: FileContent::Pdf(pages),
+                            ..
+                        }) = &mut this.file_viewer
+                        {
+                            pages.page = pages.page.min(document.page_count());
+                            pages.document = document;
+                            this.loaded = Some((path.clone(), new_hash));
+                            this.stale = None;
+                            // Draws the kept page from the new document over the old image.
+                            this.turn_pdf_page(0, window, cx);
                         }
-                        cx.notify();
+                    }
+                    Ok(Reread::Bytes(new_hash, bytes)) => {
+                        this.loaded = Some((path.clone(), new_hash));
+                        this.stale = None;
+                        this.redraw_open_file(&path, bytes, window, cx);
                     }
                 }
+                cx.notify();
             })
             .ok();
         }));
+    }
+
+    /// Swaps in new bytes: a source file keeps its editor, so scroll, focus and a still-valid
+    /// selection stay; anything else is drawn afresh and the old image is released.
+    fn redraw_open_file(
+        &mut self,
+        path: &std::path::Path,
+        bytes: Vec<u8>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(viewer) = &mut self.file_viewer else {
+            return;
+        };
+        let text = std::str::from_utf8(&bytes)
+            .ok()
+            .filter(|text| !text.contains('\0'));
+        if let (FileContent::Source(editor), Some(text)) = (&viewer.content, text) {
+            editor.update(cx, |state, cx| {
+                let (scroll, selection) = (state.scroll_offset(), state.selected_range());
+                let reversed = state.is_selection_reversed();
+                let old = state.value();
+                let keep = old.get(selection.clone()) == text.get(selection.clone())
+                    && text.get(selection.clone()).is_some();
+                state.set_value(text.to_owned(), window, cx);
+                state.set_scroll_offset(scroll, cx);
+                if keep {
+                    state.set_selected_range_with_direction(selection, reversed, cx);
+                }
+            });
+            return;
+        }
+        let content = file_content(path, bytes, viewer.lines.clone(), window, cx);
+        if let FileContent::Image(old) = std::mem::replace(&mut viewer.content, content) {
+            old.remove_asset(cx);
+        }
     }
 
     pub(crate) fn close_file_viewer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -405,6 +543,8 @@ impl FilePreview {
         drop(self.reload_task.take());
         drop(self.file_request_task.take());
         self.loaded = None;
+        self.stale = None;
+        self.file_watch = None;
         if self.file_browser_visible() {
             cx.emit(FilePreviewEvent::BrowserVisibilityChanged);
         }
@@ -774,6 +914,53 @@ impl FilePreview {
                             })),
                     ),
             )
+            .when_some(self.stale.clone(), |panel, reason| {
+                panel.child(
+                    div()
+                        .id("file-viewer-stale")
+                        .role(gpui::Role::Status)
+                        .aria_label("Couldn’t refresh this file. Showing the last version.")
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .gap(px(spacing::XS))
+                        .px(px(spacing::MD))
+                        .py(px(spacing::XS))
+                        .bg(theme.surface)
+                        .border_b_1()
+                        .border_color(theme.border)
+                        .child(
+                            Icon::new(IconName::TriangleAlert)
+                                .size(px(INLINE_ICON_SIZE))
+                                .flex_shrink_0()
+                                .text_color(theme.status_waiting),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(META_SIZE))
+                                .text_color(theme.text_muted)
+                                .child(crate::format::without_control_and_bidi(&reason)),
+                        )
+                        .child(
+                            crate::components::action_button(
+                                "retry-file-refresh",
+                                crate::components::ActionVariant::Default,
+                                crate::components::ActionSize::Small,
+                            )
+                            .label("Retry")
+                            .on_click(cx.listener(
+                                |this, _, window, cx| {
+                                    if this.active {
+                                        this.refresh_open_file(window, cx);
+                                    }
+                                },
+                            )),
+                        ),
+                )
+            })
             .child(
                 div()
                     .relative()
