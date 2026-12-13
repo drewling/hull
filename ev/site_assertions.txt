@@ -1,0 +1,121 @@
+=== 390 light
+FAIL img img/icon.webp -> img/icon.webp 0x0
+FAIL img img/icon.webp -> img/icon.webp 0x0
+OK   img img/demo-poster.webp -> img/demo-narrow.webp 880x1428
+OK   img img/feature-watch.webp -> img/feature-watch.webp 1440x1344
+OK   img img/feature-start.webp -> img/feature-start.webp 1440x1344
+OK   img img/feature-away.webp -> img/feature-away.webp 1440x1344
+FAIL img img/icon.webp -> img/icon.webp 0x0
+OK   HEAD img/demo-narrow.webp 200
+OK   HEAD fonts/instrument-serif-italic.woff2 200
+hero-shot opacity=1 --p(after scroll)=1.000
+hero-shot at top after settle: opacity=1 --p=0.037 hiddenReveals=0
+viewport=390 dark=false reduced=false failures=3
+=== 390 dark
+OK   img img/icon.webp -> img/icon.webp 144x144
+OK   img img/icon.webp -> img/icon.webp 144x144
+OK   img img/demo-poster.webp -> img/demo-narrow.webp 880x1428
+OK   img img/feature-watch.webp -> img/feature-watch.webp 1440x1344
+OK   img img/feature-start.webp -> img/feature-start.webp 1440x1344
+OK   img img/feature-away.webp -> img/feature-away.webp 1440x1344
+OK   img img/icon.webp -> img/icon.webp 144x144
+OK   HEAD img/demo-narrow.webp 200
+OK   HEAD fonts/instrument-serif-italic.woff2 200
+hero-shot opacity=1 --p(after scroll)=1.000
+hero-shot at top after settle: opacity=1 --p=0.037 hiddenReveals=0
+viewport=390 dark=true reduced=false failures=0
+=== 768 light
+OK   img img/icon.webp -> img/icon.webp 144x144
+OK   img img/icon.webp -> img/icon.webp 144x144
+OK   img img/demo-poster.webp -> img/demo-poster.webp 1600x1000
+OK   img img/feature-watch.webp -> img/feature-watch.webp 1440x1344
+OK   img img/feature-start.webp -> img/feature-start.webp 1440x1344
+OK   img img/feature-away.webp -> img/feature-away.webp 1440x1344
+OK   img img/icon.webp -> img/icon.webp 144x144
+video poster=img/demo-poster.webp current=demo.webm ready=4 err=none paused=true
+OK   HEAD img/demo-poster.webp 200
+OK   HEAD img/demo.webm 200
+OK   HEAD img/demo.mp4 200
+OK   HEAD img/demo-narrow.webp 200
+OK   HEAD fonts/instrument-serif-italic.woff2 200
+hero-shot opacity=1 --p(after scroll)=1.000
+hero-shot at top after settle: opacity=1 --p=0.000 hiddenReveals=0
+viewport=768 dark=false reduced=false failures=0
+=== 768 dark
+OK   img img/icon.webp -> img/icon.webp 144x144
+OK   img img/icon.webp -> img/icon.webp 144x144
+OK   img img/demo-poster.webp -> img/demo-poster.webp 1600x1000
+OK   img img/feature-watch.webp -> img/feature-watch.webp 1440x1344
+OK   img img/feature-start.webp -> img/feature-start.webp 1440x1344
+OK   img img/feature-away.webp -> img/feature-away.webp 1440x1344
+OK   img img/icon.webp -> img/icon.webp 144x144
+video poster=img/demo-poster.webp current=demo.webm ready=4 err=none paused=true
+OK   HEAD img/demo-poster.webp 200
+OK   HEAD img/demo.webm 200
+OK   HEAD img/demo.mp4 200
+OK   HEAD img/demo-narrow.webp 200
+OK   HEAD fonts/instrument-serif-italic.woff2 200
+hero-shot opacity=1 --p(after scroll)=1.000
+hero-shot at top after settle: opacity=1 --p=0.000 hiddenReveals=0
+viewport=768 dark=true reduced=false failures=0
+=== 1440 light
+OK   img img/icon.webp -> img/icon.webp 144x144
+OK   img img/icon.webp -> img/icon.webp 144x144
+OK   img img/demo-poster.webp -> img/demo-poster.webp 1600x1000
+OK   img img/feature-watch.webp -> img/feature-watch.webp 1440x1344
+OK   img img/feature-start.webp -> img/feature-start.webp 1440x1344
+OK   img img/feature-away.webp -> img/feature-away.webp 1440x1344
+OK   img img/icon.webp -> img/icon.webp 144x144
+video poster=img/demo-poster.webp current=demo.webm ready=4 err=none paused=true
+OK   HEAD img/demo-poster.webp 200
+OK   HEAD img/demo.webm 200
+OK   HEAD img/demo.mp4 200
+OK   HEAD img/demo-narrow.webp 200
+OK   HEAD fonts/instrument-serif-italic.woff2 200
+hero-shot opacity=1 --p(after scroll)=1.000
+hero-shot at top after settle: opacity=1 --p=0.000 hiddenReveals=0
+viewport=1440 dark=false reduced=false failures=0
+=== 1440 dark
+OK   img img/icon.webp -> img/icon.webp 144x144
+OK   img img/icon.webp -> img/icon.webp 144x144
+OK   img img/demo-poster.webp -> img/demo-poster.webp 1600x1000
+OK   img img/feature-watch.webp -> img/feature-watch.webp 1440x1344
+OK   img img/feature-start.webp -> img/feature-start.webp 1440x1344
+OK   img img/feature-away.webp -> img/feature-away.webp 1440x1344
+OK   img img/icon.webp -> img/icon.webp 144x144
+video poster=img/demo-poster.webp current=demo.webm ready=4 err=none paused=true
+OK   HEAD img/demo-poster.webp 200
+OK   HEAD img/demo.webm 200
+OK   HEAD img/demo.mp4 200
+OK   HEAD img/demo-narrow.webp 200
+OK   HEAD fonts/instrument-serif-italic.woff2 200
+hero-shot opacity=1 --p(after scroll)=1.000
+hero-shot at top after settle: opacity=1 --p=0.000 hiddenReveals=0
+viewport=1440 dark=true reduced=false failures=0
+=== 390 light
+OK   img img/icon.webp -> img/icon.webp 144x144
+OK   img img/icon.webp -> img/icon.webp 144x144
+OK   img img/demo-poster.webp -> img/demo-narrow.webp 880x1428
+OK   img img/feature-watch.webp -> img/feature-watch.webp 1440x1344
+OK   img img/feature-start.webp -> img/feature-start.webp 1440x1344
+OK   img img/feature-away.webp -> img/feature-away.webp 1440x1344
+OK   img img/icon.webp -> img/icon.webp 144x144
+OK   HEAD img/demo-narrow.webp 200
+OK   HEAD fonts/instrument-serif-italic.woff2 200
+hero-shot opacity=1 --p(after scroll)=1.000
+hero-shot at top after settle: opacity=1 --p=0.037 hiddenReveals=0
+viewport=390 dark=false reduced=false failures=0
+=== 390 dark
+OK   img img/icon.webp -> img/icon.webp 144x144
+OK   img img/icon.webp -> img/icon.webp 144x144
+OK   img img/demo-poster.webp -> img/demo-narrow.webp 880x1428
+OK   img img/feature-watch.webp -> img/feature-watch.webp 1440x1344
+OK   img img/feature-start.webp -> img/feature-start.webp 1440x1344
+OK   img img/feature-away.webp -> img/feature-away.webp 1440x1344
+OK   img img/icon.webp -> img/icon.webp 144x144
+OK   HEAD img/demo-narrow.webp 200
+OK   HEAD fonts/instrument-serif-italic.woff2 200
+hero-shot opacity=1 --p(after scroll)=1.000
+hero-shot at top after settle: opacity=1 --p=0.037 hiddenReveals=0
+viewport=390 dark=true reduced=false failures=0
+viewport=1024 dark=false reduced=false failures=0

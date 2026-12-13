@@ -1,0 +1,12 @@
+assets/readme/hero.webp 2000x1250 alpha_min=255 | composer: alpha_min=255 mean_rgb=252 | model selector: alpha_min=255 mean_rgb=233 | header buttons: alpha_min=255 mean_rgb=246
+assets/readme/away.webp 2000x1250 alpha_min=255 | composer: alpha_min=255 mean_rgb=255 | model selector: alpha_min=255 mean_rgb=255 | header buttons: alpha_min=255 mean_rgb=255
+assets/readme/palette.webp 2000x1250 alpha_min=255 | composer: alpha_min=255 mean_rgb=252 | model selector: alpha_min=255 mean_rgb=233 | header buttons: alpha_min=255 mean_rgb=246
+assets/readme/root-delegation.webp 2000x1250 alpha_min=255 | composer: alpha_min=255 mean_rgb=252 | model selector: alpha_min=255 mean_rgb=233 | header buttons: alpha_min=255 mean_rgb=255
+website/img/demo-poster.webp 1600x1000 alpha_min=255 | composer: alpha_min=255 mean_rgb=252 | model selector: alpha_min=255 mean_rgb=233 | header buttons: alpha_min=255 mean_rgb=246
+/Users/light/.openrig/worktrees/release-a39/assets/readme/demo.webp all 24 frames alpha 255
+assets/readme/demo.webp 1280x800 alpha_min=255 | composer: alpha_min=255 mean_rgb=252 | model selector: alpha_min=255 mean_rgb=232 | header buttons: alpha_min=255 mean_rgb=246
+website/img/demo.mp4 1920x1200 alpha_min=255 | composer: alpha_min=255 mean_rgb=252 | model selector: alpha_min=255 mean_rgb=232 | header buttons: alpha_min=255 mean_rgb=246
+website/img/demo.webm 1920x1200 alpha_min=255 | composer: alpha_min=255 mean_rgb=252 | model selector: alpha_min=255 mean_rgb=232 | header buttons: alpha_min=255 mean_rgb=246
+ALL OK
+RGB
+website/img/demo-narrow.webp (880, 1428) alpha_min 255 | composer 250 | model selector 236 | header buttons 247
