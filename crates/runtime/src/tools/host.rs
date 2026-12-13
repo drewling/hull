@@ -59,7 +59,7 @@ pub(crate) fn tool_schemas() -> Vec<ToolSchema> {
             "project.create_pod",
             serde_json::json!({
                 "type": "object",
-                "description": "Create a pod in a named project, or omit project_id to use the current project.",
+                "description": "Create a pod in a named project, or omit project_id to use the current project. Remove it with project.remove_team_object.",
                 "properties": {
                     "project_id": {"type": "string"},
                     "name": {"type": "string"}

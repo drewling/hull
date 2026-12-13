@@ -310,6 +310,35 @@ impl Runtime {
             .await
     }
 
+    /// Audit comments for the file: the model and effort each saved route resolves to now.
+    fn team_file_model_notes(
+        &self,
+        definition: &ProjectTeamDefinition,
+    ) -> std::collections::BTreeMap<String, String> {
+        let registry = self.route_registry_snapshot().ok();
+        definition
+            .seats
+            .iter()
+            .filter_map(|seat| seat.model.as_ref())
+            .map(|route| {
+                let resolved = registry.as_ref().and_then(|registry| {
+                    match crate::team_composition::seat_model_and_effort(registry, Some(route)) {
+                        (Some(model), effort) => Some((model, effort)),
+                        (None, _) => None,
+                    }
+                });
+                let note = match resolved {
+                    Some((model, Some(effort))) => {
+                        format!("model at export: {model}, effort {effort}")
+                    }
+                    Some((model, None)) => format!("model at export: {model}"),
+                    None => "model at export: unresolved".to_owned(),
+                };
+                (route.route_id.clone(), note)
+            })
+            .collect()
+    }
+
     async fn write_team_definition_file(
         &self,
         project: ProjectId,
@@ -317,11 +346,17 @@ impl Runtime {
         definition: ProjectTeamDefinition,
         expected_hash: Option<ContentHash>,
     ) -> Result<ContentHash, ProjectTeamFileWriteError> {
+        let model_notes = self.team_file_model_notes(&definition);
         let hash = tokio::task::spawn_blocking(move || {
             if bound_root.verify_current().is_err() {
                 return Err(ProjectTeamFileWriteError::Conflict);
             }
-            let hash = write_project_team_file(&bound_root, &definition, expected_hash.as_ref())?;
+            let hash = write_project_team_file(
+                &bound_root,
+                &definition,
+                &model_notes,
+                expected_hash.as_ref(),
+            )?;
             if bound_root.verify_current().is_err() {
                 return Err(ProjectTeamFileWriteError::Conflict);
             }

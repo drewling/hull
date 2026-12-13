@@ -16,10 +16,10 @@ pub(super) fn seat_listing_schema() -> hull_core::ToolSchema {
         "project.list_seats",
         serde_json::json!({
             "type": "object",
-            "description": "List a project's seats (ID, name, role, pod, and the model and effort each runs on; model is null when its route is unavailable) and the user's seat_preference (speed, balanced, or deeper_reasoning). Pass include_models: true only when choosing a model for a new seat: it adds seat_models, the available models with their efforts.",
+            "description": "List a project's seats (ID, name, role, pod, and the model and effort each runs on; model is null when its route is unavailable) and the user's seat_preference (speed, balanced, or deeper_reasoning). Pass include_models: true only when choosing a model other than your own for a new seat: it adds seat_models, ready models first, each with its efforts, the effort Hull would pick for seat_preference, and its context window when known.",
             "properties": {
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
-                "include_models": {"type": "boolean", "description": "Add seat_models, the models available for new seats. Omit for ordinary roster lookups."},
+                "include_models": {"type": "boolean", "description": "Add seat_models: ready is true when a signed-in route already runs the model; false means only the provider catalog lists it. Omit for ordinary roster lookups."},
                 "cursor": {
                     "type": ["object", "null"],
                     "properties": {
@@ -54,7 +54,7 @@ fn hull_chat_read(base: &hull_core::ToolSchema, description: &str) -> hull_core:
 pub(super) fn host_seat_listing_schema() -> hull_core::ToolSchema {
     hull_chat_read(
         &seat_listing_schema(),
-        "List a project's seats (ID, name, role, pod, and the model and effort each runs on; model is null when its route is unavailable) and the user's seat_preference (speed, balanced, or deeper_reasoning). Pass include_models: true only when choosing a model for a new seat: it adds seat_models, the available models with their efforts. Pass next_cursor as cursor, unchanged, to continue.",
+        "List a project's seats (ID, name, role, pod, and the model and effort each runs on; model is null when its route is unavailable) and the user's seat_preference (speed, balanced, or deeper_reasoning). Pass include_models: true only when choosing a model other than your own for a new seat: it adds seat_models, ready models first, each with its efforts, the effort Hull would pick for seat_preference, and its context window when known. Pass next_cursor as cursor, unchanged, to continue.",
     )
 }
 
@@ -154,7 +154,7 @@ pub(super) fn create_slice_schema() -> hull_core::ToolSchema {
         "project.create_slice",
         serde_json::json!({
             "type": "object",
-            "description": "Add a named slice of work to an existing mission.",
+            "description": "Add a named slice of work to an existing mission. Remove it with project.remove_team_object.",
             "properties": {
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
                 "mission_id": {"type": "string", "description": "ID of an existing mission in the current project."},
@@ -171,7 +171,7 @@ pub(super) fn create_mission_schema() -> hull_core::ToolSchema {
         "project.create_mission",
         serde_json::json!({
             "type": "object",
-            "description": "Create a mission: a named project goal with an optional done condition.",
+            "description": "Create a mission: a named project goal with an optional done condition. Remove it with project.remove_team_object. Direct requests need no mission.",
             "properties": {
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
                 "name": {"type": "string", "minLength": 1},
@@ -189,7 +189,7 @@ pub(super) fn create_seat_schema() -> hull_core::ToolSchema {
         "project.create_seat",
         serde_json::json!({
             "type": "object",
-            "description": "Add a seat to a project's team with a role, model and a brief. Creating the seat runs nothing and no reply comes back: its brief goes to it once, with the first task you assign by send_message, whose reply arrives as your next message.",
+            "description": "Add a seat to a project's team with a role, model and a brief. Remove it with project.remove_seat when it is no longer needed. Creating the seat runs nothing and no reply comes back: its brief goes to it once, with the first task you assign by send_message, whose reply arrives as your next message.",
             "properties": {
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
                 "name": {"type": "string"},
@@ -425,7 +425,7 @@ pub(crate) fn project_file_write_schema() -> hull_core::ToolSchema {
         "project.write_file",
         serde_json::json!({
             "type": "object",
-            "description": "Write a UTF-8 file atomically. Paths are relative to your working folder unless absolute; parent components and symlinks are followed.",
+            "description": "Write a UTF-8 file atomically. Paths are relative to your working folder unless absolute; parent components and symlinks are followed. To delete a file you created, read it whole, then use project.apply_patch with `*** Delete File:`.",
             "properties": {
                 "path": {"type": "string", "description": "File path relative to your working folder unless absolute."},
                 "content": {"type": "string"},
