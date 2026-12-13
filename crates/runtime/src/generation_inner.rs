@@ -82,14 +82,13 @@ impl Runtime {
         {
             let project = context.project();
             let mut pre_dispatch_error = pre_dispatch_error.take();
-            let (mut tool_schemas, mut code_tools) =
-                match setup::prepare_tool_schemas(self, project).await {
-                    Ok(prepared) => prepared,
-                    Err(error) => {
-                        pre_dispatch_error.get_or_insert(error);
-                        (std::sync::Arc::default(), Vec::new())
-                    }
-                };
+            let mut prepared = match setup::prepare_tool_schemas(self, project, None).await {
+                Ok(prepared) => prepared,
+                Err(error) => {
+                    pre_dispatch_error.get_or_insert(error);
+                    setup::PreparedTools::default()
+                }
+            };
             let context::RouteContext {
                 mut conversation,
                 raw_projected_transcript,
@@ -162,7 +161,7 @@ impl Runtime {
                     .find(|message| message.role() == Role::User)
                     .map(Message::content)
                 {
-                    Some(content) if tool_schemas.iter().any(|tool| tool.name == "skill") => {
+                    Some(content) if prepared.schemas.iter().any(|tool| tool.name == "skill") => {
                         match crate::message_helpers::typed_text_with_attachments(content) {
                             Some((text, _)) => {
                                 self.invoked_skill(project, text).await.and_then(skill_load_turn)
@@ -227,7 +226,7 @@ impl Runtime {
                     let call_tools = if call_kind == turn_loop::CallKind::Landing {
                         std::sync::Arc::default()
                     } else {
-                        tool_schemas.clone()
+                        prepared.schemas.clone()
                     };
                     let mut compaction_applied = false;
                     // Counting and dispatch share these validated bytes; later rounds reuse what an
@@ -591,7 +590,7 @@ impl Runtime {
                             provider_adapter: &provider.adapter,
                             route: &route,
                             request_tool_names: &request_tool_names,
-                            code_tools: &code_tools,
+                            code_tools: &prepared.code_tools,
                             cancellation: &cancellation,
                         },
                         tool_turn::ToolTurnState {
@@ -613,8 +612,8 @@ impl Runtime {
                         break 'generation_turns;
                     }
                     if refresh_tools {
-                        (tool_schemas, code_tools) =
-                            setup::prepare_tool_schemas(self, project).await?;
+                        prepared =
+                            setup::prepare_tool_schemas(self, project, Some(&prepared)).await?;
                     }
                 }
                 Ok(())
