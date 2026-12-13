@@ -1,5 +1,5 @@
 pub use chat_history_search::{
-    ChatHistoryCandidate, ChatHistoryPosition, ChatHistorySource, RecentRun,
+    ChatHistoryCandidate, ChatHistoryPosition, ChatHistorySource, RecentRun, RunScope,
 };
 pub use file_replace::{ProjectFileWriteError, replace_in_directory};
 pub use hull_core::DecisionSnapshot;
@@ -76,7 +76,7 @@ use hull_core::{
 };
 pub use hull_core::{DueWakePage, WakeIntent, WakeState};
 /// Complete project-scoped Active-work candidates and their durable read cursor.
-pub use pending_messages::PendingMessage;
+pub use pending_messages::{PendingMessage, RunOutcome};
 pub use persistence::PersistenceError;
 pub use portable_instruction_update::ReplaceLeadSeatInstruction;
 pub use project_active_work::ProjectToolActiveWorkPage;

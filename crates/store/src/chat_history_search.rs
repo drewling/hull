@@ -1,6 +1,6 @@
 use crate::{Store, StoreError, parse_id};
 use hull_core::{Message, MessageId, ProjectId, RunId, RunState, SeatId, TaskId};
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 /// Newest first by timestamp, with a stable tie-breaker within each source table.
@@ -80,7 +80,67 @@ enum StoredToolOutcome {
     Cancelled,
 }
 
+/// A run's owner and project, for scope checks before its transcript is read.
+pub struct RunScope {
+    pub seat: SeatId,
+    pub project: Option<ProjectId>,
+    pub state: RunState,
+}
+
 impl Store {
+    /// Reads one run's scope; `None` when the run does not exist or was rewound.
+    ///
+    /// # Errors
+    /// Returns an error if the database or a persisted value is invalid.
+    pub fn run_scope(&self, run: RunId) -> Result<Option<RunScope>, StoreError> {
+        self.with_connection(|connection| {
+            let row: Option<(String, Option<String>, String)> = connection
+                .query_row(
+                    "SELECT seat_id,project_id,state FROM runs WHERE id=?1 AND NOT rewound",
+                    [run.to_string()],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .optional()?;
+            row.map(|(seat, project, state)| {
+                Ok(RunScope {
+                    seat: parse_id(&seat)?,
+                    project: project.as_deref().map(parse_id).transpose()?,
+                    state: crate::runs::parse_run_state(&state)?,
+                })
+            })
+            .transpose()
+        })
+    }
+
+    /// Reads up to `limit` of a run's transcript records after `after` (from the start when `None`), in order.
+    ///
+    /// # Errors
+    /// Returns an error if the database or a persisted message is invalid.
+    pub fn run_transcript_after(
+        &self,
+        run: RunId,
+        after: Option<u64>,
+        limit: u32,
+    ) -> Result<Vec<hull_core::TranscriptRecord>, StoreError> {
+        self.with_connection(|connection| {
+            let mut statement = connection.prepare(
+                "SELECT sequence,message_json,created_at FROM transcripts
+                  WHERE run_id=?1 AND NOT rewound AND (?2 IS NULL OR sequence>?2) ORDER BY sequence LIMIT ?3",
+            )?;
+            let rows = statement
+                .query_map(
+                    params![
+                        run.to_string(),
+                        after.map(|after| i64::try_from(after).unwrap_or(i64::MAX)),
+                        limit
+                    ],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )?
+                .collect::<Result<Vec<_>, _>>()?;
+            crate::transcript::decode_transcripts(run, rows)
+        })
+    }
+
     /// Reads a bounded page of a seat's runs, newest first, with no transcript content.
     /// `before` is the `row` of the last run already read.
     ///

@@ -7,6 +7,8 @@ use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+mod run_activity;
+
 const PAGE_MATCHES: usize = 50;
 const PAGE_RUNS: u32 = 20;
 const FAILED_TOOLS_SHOWN: usize = 5;
@@ -18,6 +20,7 @@ const EXCERPT_CHARS: usize = 1_200;
 struct Search {
     query: Option<String>,
     seat_id: Option<SeatId>,
+    run_id: Option<RunId>,
     cursor: Option<String>,
 }
 
@@ -36,19 +39,29 @@ pub(super) async fn search(
     let Ok(request) = serde_json::from_value::<Search>(call.arguments().clone()) else {
         return super::invalid_tool_arguments();
     };
-    let result = match (request.query, request.seat_id) {
-        (Some(query), seat) => runtime
+    let result = match (request.query, request.seat_id, request.run_id) {
+        (None, None, Some(run)) => runtime
+            .run_activity(project, run, request.cursor)
+            .await
+            .map(|page| json!(page)),
+        (_, _, Some(_)) => {
+            return super::tool_error(
+                "invalid_tool_arguments",
+                "Pass `run_id` alone (with its cursor) to read one run's actions.",
+            );
+        }
+        (Some(query), seat, None) => runtime
             .search_chat_history(project, seat, query, request.cursor)
             .await
             .map(|page| json!(page)),
-        (None, Some(seat)) => runtime
+        (None, Some(seat), None) => runtime
             .recent_seat_activity(project, seat, request.cursor)
             .await
             .map(|page| json!(page)),
-        (None, None) => {
+        (None, None, None) => {
             return super::tool_error(
                 "invalid_tool_arguments",
-                "Pass `query` to search text, or `seat_id` alone for that seat's recent runs.",
+                "Pass `query` to search text, `seat_id` alone for that seat's recent runs, or `run_id` alone for one run's actions.",
             );
         }
     };
@@ -69,10 +82,11 @@ pub(super) fn schema() -> hull_core::ToolSchema {
         "search_chat_history",
         json!({
             "type": "object",
-            "description": "Search past user and assistant chat text, including history cleared from context. Tool calls and tool results are excluded. A project run searches that project's seats; the Hull lead searches all seats. Case-insensitive plain-text match, newest first, at most 50 matches per page. Each call scans up to 64 history records. Pass next_cursor as cursor to continue, even after an empty page. Long text is trimmed around the match. Pass seat_id without query for that seat's 20 most recent runs instead: each with its task, run, model, who asked, how its tool calls ended, and retry_of when it continued an earlier run of the same task (a run with no retry_of is a separate submission).",
+            "description": "Search past user and assistant chat text, including history cleared from context. Tool calls and tool results are excluded. A project run searches that project's seats; the Hull lead searches all seats. Case-insensitive plain-text match, newest first, at most 50 matches per page. Each call scans up to 64 history records. Pass next_cursor as cursor to continue, even after an empty page. Long text is trimmed around the match. Pass seat_id without query for that seat's 20 most recent runs instead: each with its task, run, model, who asked, how its tool calls ended, and retry_of when it continued an earlier run of the same task (a run with no retry_of is a separate submission). Pass run_id alone (from those listings) to read that run in order, 20 messages per page: visible text, each tool call's name and argument summary (typed values kept, long text trimmed, credential-named fields redacted) and each result's status, error and scalar fields such as offset, size, truncation or exit code. Result bodies are not returned. Pass next_cursor as cursor until it is null; the run must belong to the caller's scope.",
             "properties": {
                 "query": {"type": "string", "minLength": 1},
                 "seat_id": {"type": "string"},
+                "run_id": {"type": "string"},
                 "cursor": {"type": "string", "minLength": 1}
             },
             "additionalProperties": false

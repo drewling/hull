@@ -26,10 +26,6 @@ pub(super) fn turn_failure_message(
         Ok(Err(hull_runtime::RuntimeError::ProviderRoutePreflight(error))) => {
             Some(provider_error_message(error))
         }
-        Ok(Err(hull_runtime::RuntimeError::SavedPlanRefreshFailed(_))) => Some(
-            "The saved work plan could not be read before provider dispatch. Refresh it before trying again."
-                .to_owned(),
-        ),
         Ok(Err(hull_runtime::RuntimeError::ProjectRootChanged)) => Some(
             "Project folder changed or is unavailable. Reopen it before trying again.".to_owned(),
         ),

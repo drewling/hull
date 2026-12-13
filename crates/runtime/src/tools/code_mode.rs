@@ -33,7 +33,7 @@ const DIRECT_ONLY: [&str; 5] = [
     "send_message",
 ];
 
-const DESCRIPTION: &str = "Run JavaScript (an async function body; await and return work) to call tools as tools[\"tool.name\"](arguments), which returns the tool result object. Chain calls and filter results in code, then return or text(value) only what you need: intermediate results never enter the conversation. Calls use the same authorization and hooks as direct calls. Ask, complete, answer decisions and send messages must be called directly. Browser timers such as setTimeout are unavailable.";
+const DESCRIPTION: &str = "Run JavaScript (an async function body; await and return work) to call tools as tools[\"tool.name\"](arguments). Chain calls and filter results in code, then return or text(value) only what you need: intermediate results never enter the conversation. A call never throws when the tool fails; it returns {status, detail}: status \"success\" (detail.content has the result), \"error\" (detail.code, detail.message), \"denied\" or \"cancelled\". Check it, for example `const r = await tools[\"x\"](a); if (r.status !== \"success\") throw new Error(JSON.stringify(r.detail));`. tools[name] is undefined for a name not listed here. Calls use the same authorization and hooks as direct calls. Ask, complete, answer decisions and send messages must be called directly. Browser timers such as setTimeout are unavailable.";
 
 /// The `code_mode` schema. Tools in `code_only` are not offered directly, so each gets a
 /// one-line signature here. Types repeated across tools are named once and a field nearly
@@ -84,7 +84,9 @@ pub(crate) fn schema(
             let without = code_only
                 .iter()
                 .zip(&tool_fields)
-                .filter(|(tool, _)| tool.schema["properties"].get(name).is_none())
+                .filter(|(tool, _)| {
+                    tool.schema["properties"].get(name).is_none() || is_required(&tool.schema, name)
+                })
                 .map(|(tool, _)| tool.name.as_str())
                 .collect::<Vec<_>>();
             let except = if without.is_empty() {
@@ -329,10 +331,20 @@ pub(super) async fn execute(
 /// The calls made so far, one per line, or nothing when the script made none.
 fn call_summary(calls: &Mutex<Vec<String>>) -> String {
     let calls = calls.lock().unwrap_or_else(PoisonError::into_inner);
+    let unsuccessful = calls
+        .iter()
+        .filter(|call| !call.ends_with(": success"))
+        .count();
     if calls.is_empty() {
         String::new()
-    } else {
+    } else if unsuccessful == 0 {
         format!("\nTool calls:\n{}", calls.join("\n"))
+    } else {
+        format!(
+            "\nTool calls ({unsuccessful} of {} did not succeed; the script finishing does not mean they did):\n{}",
+            calls.len(),
+            calls.join("\n")
+        )
     }
 }
 
@@ -537,10 +549,12 @@ fn run(
             r#"globalThis.ALL_TOOLS = {names};
 const output = [];
 globalThis.text = value => output.push(typeof value === 'string' ? value : JSON.stringify(value));
+const known = new Set(ALL_TOOLS);
 globalThis.tools = new Proxy(Object.create(null), {{
-  get: (_, name) => args => JSON.parse(__tool(String(name), JSON.stringify(args ?? {{}}))),
+  get: (_, name) => known.has(name) ? args => JSON.parse(__tool(name, JSON.stringify(args ?? {{}}))) : undefined,
+  has: (_, name) => known.has(name),
   ownKeys: () => ALL_TOOLS,
-  getOwnPropertyDescriptor: (_, name) => ALL_TOOLS.includes(name) ? {{ configurable: true, enumerable: true, value: undefined }} : undefined
+  getOwnPropertyDescriptor: (_, name) => known.has(name) ? {{ configurable: true, enumerable: true, value: undefined }} : undefined
 }});"#
         );
         ctx.eval::<(), _>(prelude)
@@ -627,15 +641,24 @@ mod tests {
             tool("f", serde_json::json!({})),
             tool("g", serde_json::json!({})),
             tool("h", serde_json::json!({})),
+            tool("i", serde_json::json!({})),
+            tool("j", serde_json::json!({})),
+            tool("k", serde_json::json!({})),
             tool("d", serde_json::json!({"session": {"type": "number"}})),
+            super::tool_schema(
+                "r",
+                serde_json::json!({"type": "object", "properties": {"session": {"type": "string"}}, "required": ["session"]}),
+            ),
             super::tool_schema("e", serde_json::json!({"type": "object"})),
         ];
         let schema = super::schema(&tools, &std::collections::BTreeMap::new());
         let description = schema.schema["description"].as_str().unwrap();
         assert!(description.contains("\nT1 = \"background\"|\"foreground\"\n"));
-        assert!(description.contains("Every tool except e also takes session?: string"));
+        assert!(description.contains("Every tool except r, e also takes session?: string"));
         assert!(description.contains(r#"- tools["a"]({mode: T1})"#));
         assert!(description.contains(r#"- tools["b"]({mode: T1, size?: number})"#));
+        // A tool that requires the field is not told it is optional.
+        assert!(description.contains(r#"- tools["r"]({session: string})"#));
         // A tool that types the field differently keeps its own.
         assert!(description.contains(r#"- tools["d"]({mode: T1, session?: number})"#));
         assert_eq!(description.matches("\"background\"").count(), 1);

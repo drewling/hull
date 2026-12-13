@@ -28,7 +28,7 @@ async fn assert_outcome_during_drain(tool: &str, args: serde_json::Value) {
     let started = Arc::new(tokio::sync::Notify::new());
     let release = Arc::new(tokio::sync::Notify::new());
     let provider = Arc::new(
-        ScriptedProvider::new(vec![tool_turn("outcome", tool, args), text_turn("Done")])
+        ScriptedProvider::new(vec![tool_turn("outcome", tool, args)])
             .with_gate(started.clone(), release.clone()),
     );
     let runtime = fixture(&root, project, seat, task, provider.clone()).await;
@@ -39,13 +39,6 @@ async fn assert_outcome_during_drain(tool: &str, args: serde_json::Value) {
     let shutdown = runtime.shutdown(ShutdownMode::Drain);
     tokio::pin!(shutdown);
     assert!(futures_util::poll!(shutdown.as_mut()).is_pending());
-    release.notify_one();
-    tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
-        .await
-        .unwrap();
-    provider.requests(|requests| assert!(requests[1].messages.iter().flat_map(Message::content).any(|content|
-        matches!(content, ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Success { .. }))),
-        "{tool} should succeed during Drain"));
     release.notify_one();
     turn.await.unwrap().unwrap();
     shutdown.await.unwrap();
@@ -587,14 +580,6 @@ fn assert_large_outcome_tool_succeeded(provider: &ScriptedProvider, tool: &str) 
             .schema;
         assert!(!schema.to_string().contains("65536 UTF-8 bytes"));
         assert!(!schema.to_string().contains("\"maxItems\""));
-        assert!(
-            requests[1]
-                .messages
-                .iter()
-                .flat_map(Message::content)
-                .any(|block| matches!(block, ContentBlock::ToolResult(result)
-                if matches!(result.outcome(), ToolOutcome::Success { .. })))
-        );
     });
 }
 

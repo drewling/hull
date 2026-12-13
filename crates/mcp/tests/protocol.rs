@@ -288,7 +288,7 @@ async fn expired_http_session_fails_the_call_without_reinitializing_or_replaying
     let (_child, port) = start_http_fixture(&[
         ("MCP_LIFECYCLE", "initialize".as_ref()),
         ("MCP_INIT_LOG", initialize_log.as_os_str()),
-        ("MCP_EXPIRE_ON_CALL", "1".as_ref()),
+        ("MCP_EXPIRE_ON_CALL", root.join("expired").as_os_str()),
     ])
     .await;
     let endpoint = format!("http://127.0.0.1:{port}/mcp");
@@ -310,7 +310,9 @@ async fn expired_http_session_fails_the_call_without_reinitializing_or_replaying
         .invoke_with_dispatch_hook(&call, &CancellationToken::new(), || ())
         .await;
 
-    assert!(outcome.is_err());
+    let error = outcome.unwrap_err();
+    assert_eq!(error.cause(), Some(hull_mcp::FailureCause::SessionExpired));
+    assert!(session.is_lost(), "the dead session is not reused");
     assert_eq!(log_lines(&initialize_log), 1);
 }
 

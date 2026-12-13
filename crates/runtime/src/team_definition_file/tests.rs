@@ -9,7 +9,13 @@ use tempfile::TempDir;
 fn team_definition_file_round_trips_authored_data_and_omits_runtime_secrets() {
     let root = tempfile::tempdir().expect("project root");
     let definition = definition();
-    write_project_team_file(&bound_root(root.path()), &definition, None).expect("write team file");
+    write_project_team_file(
+        &bound_root(root.path()),
+        &definition,
+        &Default::default(),
+        None,
+    )
+    .expect("write team file");
 
     let path = root.path().join(TEAM_DEFINITION_FILE_PATH);
     let text = fs::read_to_string(&path).expect("read written file");
@@ -38,6 +44,24 @@ fn team_definition_file_round_trips_authored_data_and_omits_runtime_secrets() {
 }
 
 #[test]
+fn model_route_gets_an_audit_comment_that_is_never_read_back() {
+    let root = tempfile::tempdir().expect("project root");
+    let definition = definition();
+    let notes = std::collections::BTreeMap::from([(
+        "route-a".to_owned(),
+        "model at export: big, effort high".to_owned(),
+    )]);
+    write_project_team_file(&bound_root(root.path()), &definition, &notes, None)
+        .expect("write team file");
+    let text = fs::read_to_string(root.path().join(TEAM_DEFINITION_FILE_PATH)).unwrap();
+    assert!(text.contains("# model at export: big, effort high\nmodel_route = \"route-a\"\n"));
+    assert_eq!(
+        read_project_team_file(&bound_root(root.path())).status,
+        ProjectTeamFileStatus::Found(definition)
+    );
+}
+
+#[test]
 fn missing_and_invalid_team_files_are_reported_without_replacing_invalid_bytes() {
     let root = tempfile::tempdir().expect("project root");
     let missing = read_project_team_file(&bound_root(root.path()));
@@ -57,6 +81,7 @@ fn missing_and_invalid_team_files_are_reported_without_replacing_invalid_bytes()
         write_project_team_file(
             &bound_root(root.path()),
             &definition(),
+            &Default::default(),
             invalid.expected_hash.as_ref()
         ),
         Err(ProjectTeamFileWriteError::InvalidFile)
@@ -71,7 +96,13 @@ fn missing_and_invalid_team_files_are_reported_without_replacing_invalid_bytes()
 fn team_file_writer_rejects_a_stale_read_without_overwriting_external_edits() {
     let root = tempfile::tempdir().expect("project root");
     let definition = definition();
-    write_project_team_file(&bound_root(root.path()), &definition, None).expect("initial write");
+    write_project_team_file(
+        &bound_root(root.path()),
+        &definition,
+        &Default::default(),
+        None,
+    )
+    .expect("initial write");
     let stale = read_project_team_file(&bound_root(root.path()));
     let path = root.path().join(TEAM_DEFINITION_FILE_PATH);
     fs::write(
@@ -86,6 +117,7 @@ fn team_file_writer_rejects_a_stale_read_without_overwriting_external_edits() {
         write_project_team_file(
             &bound_root(root.path()),
             &definition,
+            &Default::default(),
             stale.expected_hash.as_ref()
         ),
         Err(ProjectTeamFileWriteError::Conflict)
@@ -118,7 +150,7 @@ fn team_file_reader_and_writer_reject_a_replaced_project_root() {
         read_project_team_file(&bound).status,
         ProjectTeamFileStatus::Unavailable(_)
     ));
-    assert!(write_project_team_file(&bound, &definition(), None).is_err());
+    assert!(write_project_team_file(&bound, &definition(), &Default::default(), None).is_err());
     assert_eq!(
         fs::read_to_string(replacement).expect("replacement file bytes"),
         "replacement bytes"
@@ -141,7 +173,15 @@ fn team_file_reader_and_writer_do_not_follow_a_symlink() {
     let read = read_project_team_file(&bound_root(root.path()));
     assert!(matches!(read.status, ProjectTeamFileStatus::Unavailable(_)));
     assert!(read.expected_hash.is_none());
-    assert!(write_project_team_file(&bound_root(root.path()), &definition(), None).is_err());
+    assert!(
+        write_project_team_file(
+            &bound_root(root.path()),
+            &definition(),
+            &Default::default(),
+            None
+        )
+        .is_err()
+    );
     assert_eq!(
         fs::read_to_string(outside_file).expect("outside bytes"),
         "outside data"

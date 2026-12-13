@@ -620,7 +620,16 @@ async fn busy_seat_runtime(
     provider: Arc<ScriptedProvider>,
     ids: BusySeat,
 ) -> Runtime {
-    let runtime = test_runtime_with_tools(root, provider, Vec::new());
+    busy_seat_runtime_with_tools(root, provider, ids, Vec::new()).await
+}
+
+async fn busy_seat_runtime_with_tools(
+    root: &std::path::Path,
+    provider: Arc<ScriptedProvider>,
+    ids: BusySeat,
+    tools: Vec<ToolRegistration>,
+) -> Runtime {
+    let runtime = test_runtime_with_tools(root, provider, tools);
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
             default_route: Some(RouteId::from("scripted-route")),
@@ -985,6 +994,20 @@ fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
 /// The next launch saves it once, and a later one finds nothing more to do.
 #[tokio::test]
 async fn an_answer_lost_between_finishing_and_saving_is_delivered_once_after_a_restart() {
+    answer_lost_between_finishing_and_saving("Count the beds").await;
+}
+
+/// What a request says never decides whether it is answered: one that opens with the words of an
+/// automatic reply is still a request, and the answer it brings back is not answered in turn.
+#[tokio::test]
+async fn a_request_that_opens_like_a_reply_is_still_answered_once_after_a_restart() {
+    answer_lost_between_finishing_and_saving(
+        "Reply to your message from yesterday and count the beds",
+    )
+    .await;
+}
+
+async fn answer_lost_between_finishing_and_saving(request_text: &str) {
     let root = tempfile::tempdir().unwrap();
     let ids = BusySeat {
         project: ProjectId::new(),
@@ -1007,7 +1030,7 @@ async fn an_answer_lost_between_finishing_and_saving_is_delivered_once_after_a_r
         seat: ids.bravo,
         work: Some((ids.project, request)),
         from_seat: ids.alpha,
-        text: "Count the beds".into(),
+        text: request_text.into(),
         display_text: None,
         created_at: Timestamp::now(),
         user_message: None,
@@ -1016,17 +1039,13 @@ async fn an_answer_lost_between_finishing_and_saving_is_delivered_once_after_a_r
     let work = hull_core::CreateWorkInput {
         task: request,
         scope: Scope::of_project(ids.project),
-        title: "Count the beds".into(),
-        outcome: "Count the beds".into(),
+        title: request_text.into(),
+        outcome: request_text.into(),
         done_condition: "Replied".into(),
         owner: ids.bravo,
         input: vec![saved_input(
             id,
-            (
-                "Alpha (a teammate on this project)",
-                "Alpha",
-                "Count the beds",
-            ),
+            ("Alpha (a teammate on this project)", "Alpha", request_text),
         )],
     };
     runtime
@@ -1044,6 +1063,15 @@ async fn an_answer_lost_between_finishing_and_saving_is_delivered_once_after_a_r
         .unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
+    // A row the answer does not need is never decoded to deliver it.
+    rusqlite::Connection::open(root.path().join("store.sqlite"))
+        .unwrap()
+        .execute(
+            "INSERT INTO transcripts(run_id,sequence,attempt,message_id,created_at,message_json)
+             SELECT run_id,1000,1,?1,created_at,'not a message' FROM transcripts LIMIT 1",
+            [MessageId::new().to_string()],
+        )
+        .unwrap();
 
     for launch in 0..3 {
         let provider = Arc::new(ScriptedProvider::new(vec![text_turn("Thanks")]));
@@ -1072,13 +1100,89 @@ async fn an_answer_lost_between_finishing_and_saving_is_delivered_once_after_a_r
         assert_eq!(heard.len(), usize::from(launch == 0), "launch {launch}");
         if launch == 0 {
             assert_eq!(
-                heard[0].matches("Reply to your message").count(),
+                heard[0].matches("Reply to your message (work").count(),
                 1,
                 "{heard:?}"
             );
             assert!(heard[0].contains("The beds are counted"), "{heard:?}");
         }
     }
+}
+
+/// A seat that answers its requester with `final` has answered once: no automatic answer repeats
+/// it, and the answer it sent is not answered back.
+#[tokio::test]
+async fn an_explicit_final_answer_is_delivered_once_and_never_echoed() {
+    let root = tempfile::tempdir().unwrap();
+    let ids = BusySeat {
+        project: ProjectId::new(),
+        alpha: SeatId::new(),
+        bravo: SeatId::new(),
+        task: TaskId::new(),
+    };
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "answer",
+            "send_message",
+            serde_json::json!({"to": "Alpha", "text": "Forty beds", "final": true}),
+        ),
+        text_turn("Forty beds"),
+        text_turn("Thanks"),
+    ]));
+    let runtime = busy_seat_runtime_with_tools(
+        root.path(),
+        provider.clone(),
+        ids,
+        vec![ToolRegistration::project_send_message(ids.project)],
+    )
+    .await;
+    let (request, id) = (TaskId::new(), MessageId::new());
+    let pending = hull_store::PendingMessage {
+        id,
+        seat: ids.bravo,
+        work: Some((ids.project, request)),
+        from_seat: ids.alpha,
+        text: "Count the beds".into(),
+        display_text: None,
+        created_at: Timestamp::now(),
+        user_message: None,
+    };
+    let (row, work) = (
+        pending.clone(),
+        hull_core::CreateWorkInput {
+            task: request,
+            scope: Scope::of_project(ids.project),
+            title: "Count the beds".into(),
+            outcome: "Count the beds".into(),
+            done_condition: "Replied".into(),
+            owner: ids.bravo,
+            input: vec![saved_input(
+                id,
+                (
+                    "Alpha (a teammate on this project)",
+                    "Alpha",
+                    "Count the beds",
+                ),
+            )],
+        },
+    );
+    runtime
+        .store_call(move |store| store.insert_pending_message(&row, Some((&work, None))))
+        .await
+        .unwrap();
+    runtime.spawn_delivery(pending);
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while provider.request_count() < 3 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("Alpha should hear the answer");
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    // Bravo's call and closing text, then Alpha's one turn; nothing answers Alpha or Bravo again.
+    assert_eq!(provider.request_count(), 3);
+    let heard = provider.requests(|requests| format!("{:?}", requests[2].messages));
+    assert_eq!(heard.matches("Message from Bravo").count(), 1, "{heard}");
 }
 
 /// Reopens the runtime on an existing data directory.

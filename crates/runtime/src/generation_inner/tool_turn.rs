@@ -21,7 +21,6 @@ pub(super) struct ToolTurnState<'a> {
     pub(super) compaction_history: &'a mut Vec<Message>,
     pub(super) current_transcript_ids: &'a mut HashSet<MessageId>,
     pub(super) conversation: &'a mut Vec<Message>,
-    pub(super) final_landing: &'a mut bool,
     pub(super) provider_error: &'a mut Option<RuntimeError>,
     pub(super) awaiting_user_answer: &'a mut bool,
     pub(super) final_text: &'a mut String,
@@ -54,7 +53,6 @@ pub(super) async fn run(
         compaction_history,
         current_transcript_ids,
         conversation,
-        final_landing,
         provider_error,
         awaiting_user_answer,
         final_text,
@@ -64,6 +62,9 @@ pub(super) async fn run(
     } = state;
 
     let run = context.run;
+    let narration = turn.text.clone();
+    // The answer a successful `project.complete_work` leaves as the run's final reply.
+    let mut completed_answer: Option<String> = None;
     let mut assistant_content = Vec::with_capacity(turn.tool_calls.len() + 1);
     if !turn.text.is_empty() {
         assistant_content.push(ContentBlock::Text { text: turn.text });
@@ -97,7 +98,7 @@ pub(super) async fn run(
         } else {
             (None, None)
         };
-        let completion_landing_already_pending = *final_landing;
+        let completion_landing_already_pending = completed_answer.is_some();
         let (effective_call, tool_result) = if completion_landing_already_pending {
             (
                 call,
@@ -214,7 +215,15 @@ pub(super) async fn run(
             break;
         }
         if completed_work_tool_succeeded {
-            *final_landing = true;
+            // The delivered result is the final reply; no further generation restates it.
+            let result = effective_call.arguments()["result"]
+                .as_str()
+                .unwrap_or_default();
+            completed_answer = Some(if result.trim().is_empty() {
+                narration.clone()
+            } else {
+                result.to_owned()
+            });
         }
         // Hooks borrow the outcome from the shared message instead of copying a large result.
         let [ContentBlock::ToolResult(result)] = result_message.content() else {
@@ -257,7 +266,11 @@ pub(super) async fn run(
             final_text.push_str("Waiting for your answer before continuing this work.");
         }
     }
-    let should_stop_generation = provider_error.is_some() || *awaiting_user_answer;
+    if let (Some(answer), None) = (completed_answer.as_ref(), provider_error.as_ref()) {
+        *final_text = answer.clone();
+    }
+    let should_stop_generation =
+        provider_error.is_some() || *awaiting_user_answer || completed_answer.is_some();
     if !should_stop_generation {
         turn_loop.record_tool_round();
     }

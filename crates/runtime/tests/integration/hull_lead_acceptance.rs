@@ -627,7 +627,6 @@ async fn delegated_lead_question_resumes_after_inbox_answer_and_reports_to_hull(
                 "project.complete_work",
                 serde_json::json!({"result":"Tomatoes planted"}),
             ),
-            text_turn("Reported to Hull"),
         ])
         .await;
     let completed = runtime.work_snapshot(project, task, 100).await.unwrap();
@@ -636,7 +635,7 @@ async fn delegated_lead_question_resumes_after_inbox_answer_and_reports_to_hull(
         "the lead explicitly completed its delegated work after reporting"
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    assert_eq!(lead_provider.request_count(), 4);
+    assert_eq!(lead_provider.request_count(), 3);
     assert_eq!(hull_provider.request_count(), 3);
     lead_provider.requests(|requests| {
         let context = format!("{:?}", requests[1].messages);
@@ -1530,13 +1529,11 @@ async fn a_run_that_replied_before_failing_sends_no_failure_notice() {
     let lead_provider = Arc::new(ScriptedProvider::new(vec![
         tell("delegate", "Counter", "Count the beds"),
         text_turn("I've asked the Counter"),
-        text_turn("Thanks"),
         text_turn("Verified: 2 beds"),
     ]));
     let counter_provider = Arc::new(ScriptedProvider::new(vec![
         tell_final("reply", "Lead", "2 beds"),
         vec![Err(hull_providers::ProviderError::InvalidRequest)],
-        text_turn("Done"),
     ]));
     let garden = garden_with_counter(
         root.path(),

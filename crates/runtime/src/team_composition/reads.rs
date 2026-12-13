@@ -8,6 +8,44 @@ use hull_core::ContentBlock;
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
 
+/// Names the argument a caller got wrong, so the correction is the next useful step. Mentions a
+/// cursor only when the caller actually passed one.
+fn invalid_read_arguments<Cursor: serde::de::DeserializeOwned>(
+    call: &ToolCall,
+    needs_project: bool,
+    has_limit: bool,
+) -> ToolOutcome {
+    let arguments = call.arguments();
+    let message = if needs_project
+        && arguments
+            .get("project_id")
+            .is_none_or(|value| value.is_null() || value.as_str() == Some(""))
+    {
+        "project_id is required: call list_projects and pass one of its ids.".to_owned()
+    } else if needs_project
+        && arguments
+            .get("project_id")
+            .is_some_and(|value| serde_json::from_value::<ProjectId>(value.clone()).is_err())
+    {
+        "project_id is not a valid project id: pass an id from list_projects unchanged.".to_owned()
+    } else if has_limit
+        && arguments
+            .get("limit")
+            .is_some_and(|value| !value.as_u64().is_some_and(|n| (1..=100).contains(&n)))
+    {
+        "limit must be a whole number from 1 to 100.".to_owned()
+    } else if arguments
+        .get("cursor")
+        .is_some_and(|value| serde_json::from_value::<Cursor>(value.clone()).is_err())
+    {
+        "cursor must be the next_cursor of the previous page, unchanged; omit it on a first call."
+            .to_owned()
+    } else {
+        "Arguments do not match this tool's schema; send only the fields it lists.".to_owned()
+    };
+    crate::tools::tool_error("invalid_arguments", message)
+}
+
 pub(crate) async fn list_project_seats(
     runtime: &Runtime,
     project: ProjectId,
@@ -26,10 +64,7 @@ pub(crate) async fn list_project_seats(
         return ToolOutcome::Cancelled;
     }
     let Ok(arguments) = serde_json::from_value::<Arguments>(call.arguments().clone()) else {
-        return ToolOutcome::Error {
-            code: "invalid_arguments".into(),
-            message: "pass the previous project.list_seats next_cursor unchanged, and include_models only as true or false".into(),
-        };
+        return invalid_read_arguments::<ProjectSeatCursor>(call, false, false);
     };
     seat_page_outcome(
         runtime,
@@ -62,10 +97,7 @@ pub(crate) async fn list_seats_of_project(
         return ToolOutcome::Cancelled;
     }
     let Ok(arguments) = serde_json::from_value::<Arguments>(call.arguments().clone()) else {
-        return ToolOutcome::Error {
-            code: "invalid_arguments".into(),
-            message: "pass a project_id from list_projects and, to continue, the previous next_cursor unchanged".into(),
-        };
+        return invalid_read_arguments::<ProjectSeatCursor>(call, true, false);
     };
     // Active-project visibility and roster contents must come from the same Store snapshot.
     seat_page_outcome(
@@ -118,7 +150,7 @@ async fn seat_page_outcome(
                     hull_store::ReadErrorKind::InvalidCursor,
                 ))) => (
                     "invalid_project_roster_cursor",
-                    "pass the previous project.list_seats next_cursor unchanged",
+                    "cursor must be the next_cursor of the previous page for this project, unchanged; omit it on a first call",
                 ),
                 _ => (
                     "project_roster_unavailable",
@@ -159,7 +191,25 @@ async fn seat_page_outcome(
             Ok(models) => (models, None),
             Err(error) => (Vec::new(), Some(error.to_string())),
         };
-        result["seat_models"] = models.into_iter().map(|(model, source, efforts)| serde_json::json!({"model": model, "source": source, "efforts": efforts})).collect();
+        let preference = runtime
+            .inner
+            .data_dir
+            .as_deref()
+            .map(|dir| runtime.seat_preference(dir))
+            .unwrap_or_default();
+        result["seat_models"] = models
+            .into_iter()
+            .map(|choice| {
+                serde_json::json!({
+                    "model": choice.model,
+                    "source": choice.source(),
+                    "ready": choice.ready,
+                    "efforts": choice.efforts,
+                    "default_effort": choice.default_effort(preference),
+                    "context_window_tokens": choice.context_window_tokens,
+                })
+            })
+            .collect();
         result["seat_models_error"] = models_error.into();
     }
     ToolOutcome::Success {
@@ -169,7 +219,7 @@ async fn seat_page_outcome(
     }
 }
 
-fn seat_model_and_effort(
+pub(crate) fn seat_model_and_effort(
     registry: &crate::RouteRegistry,
     saved: Option<&hull_core::SeatModelRoute>,
 ) -> (Option<String>, Option<String>) {
@@ -222,14 +272,7 @@ pub(crate) async fn list_active_work_of_project(
     }
     let Ok(arguments) = serde_json::from_value::<ActiveWorkArguments>(call.arguments().clone())
     else {
-        return crate::tools::tool_error(
-            "invalid_arguments",
-            if call.arguments().get("project_id").is_none() {
-                "Pass project_id, from list_projects."
-            } else {
-                "Pass the previous next_cursor unchanged, with the project_id it came from."
-            },
-        );
+        return invalid_read_arguments::<ActiveWorkCursor>(call, true, true);
     };
     let project = arguments.project_id;
     if arguments
@@ -383,10 +426,7 @@ pub(crate) async fn list_project_active_work(
     let Ok(arguments) =
         serde_json::from_value::<LocalActiveWorkArguments>(call.arguments().clone())
     else {
-        return crate::tools::tool_error(
-            "invalid_arguments",
-            "Pass a page limit and the previous local next_cursor unchanged.",
-        );
+        return invalid_read_arguments::<LocalActiveWorkCursor>(call, false, true);
     };
     let limit = arguments.limit.unwrap_or(25);
     if !(1..=100).contains(&limit) {
@@ -577,5 +617,44 @@ mod seat_preference_tests {
             let result: serde_json::Value = serde_json::from_str(text).unwrap();
             assert_eq!(result["seat_preference"], expected);
         }
+    }
+}
+
+#[cfg(test)]
+mod invalid_argument_tests {
+    use super::{ActiveWorkCursor, invalid_read_arguments};
+    use crate::{ToolCall, ToolOutcome};
+    use hull_core::ToolCallId;
+
+    fn message(arguments: serde_json::Value) -> String {
+        let call = ToolCall::new(ToolCallId::new(), "project.list_active_work", arguments).unwrap();
+        match invalid_read_arguments::<ActiveWorkCursor>(&call, true, true) {
+            ToolOutcome::Error { message, .. } => message,
+            _ => panic!("expected an error"),
+        }
+    }
+
+    #[test]
+    fn each_mistake_names_its_own_correction() {
+        let first_call = [
+            serde_json::json!({}),
+            serde_json::json!({"project_id": ""}),
+            serde_json::json!({"project_id": null}),
+        ];
+        for arguments in first_call {
+            let text = message(arguments);
+            assert!(text.contains("list_projects"), "{text}");
+            assert!(!text.contains("cursor"), "{text}");
+        }
+        let project = hull_core::ProjectId::new();
+        assert!(message(serde_json::json!({"project_id": "nope"})).contains("not a valid"));
+        assert!(
+            message(serde_json::json!({"project_id": project, "limit": 0}))
+                .contains("limit must be")
+        );
+        assert!(
+            message(serde_json::json!({"project_id": project, "cursor": {"x": 1}}))
+                .contains("cursor must be")
+        );
     }
 }

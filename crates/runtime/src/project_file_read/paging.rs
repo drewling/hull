@@ -1,4 +1,13 @@
 //! Bounded observed-version reads. These do not promise an atomic filesystem snapshot.
+//!
+//! Every page reads and hashes the whole file (about `total_bytes` of work per page, so a
+//! sequential pass costs `total_bytes^2 / MAX_PAGE_BYTES`). That is the price of the version
+//! contract: `version` is the SHA-256 of the whole content and a page, a continuation and a
+//! page edit are only trustworthy if the content still hashes to it. Skipping the scan needs
+//! size/mtime or a cache keyed on them, which cannot prove a same-length rewrite outside the page
+//! is absent, and an unbounded content cache is not allowed. Memory stays bounded (one 8 KiB
+//! buffer plus the page) and cancellation is checked per chunk. Changing the contract, for
+//! example to a per-page hash, would need its own decision.
 use super::open::open_path;
 use hull_core::{ContentHash, ToolOutcome};
 use serde::Serialize;

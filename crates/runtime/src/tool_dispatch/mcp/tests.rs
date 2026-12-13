@@ -1,19 +1,15 @@
 use super::cause_summary;
+use hull_mcp::FailureCause;
 
 #[test]
-fn mcp_failure_cause_is_withheld() {
-    let summary = cause_summary(Some(
-        "error sending request for url (https://user:pass@server.example/mcp?apiKey=abc123): connection refused",
-    ));
-
-    assert_eq!(summary, "the server refused the connection");
+fn failure_wording_names_the_kind_and_never_server_text() {
+    assert_eq!(cause_summary(None), "the cause is unknown");
     assert_eq!(
-        cause_summary(Some("connection refused by peer")),
-        "the server refused the connection"
+        cause_summary(Some(FailureCause::ServerError(-32602))),
+        "the server answered with error code -32602"
     );
     assert_eq!(
-        cause_summary(Some("request timed out")),
+        cause_summary(Some(FailureCause::TimedOut)),
         "the server did not respond in time"
     );
-    assert_eq!(cause_summary(None), "the cause is unknown");
 }

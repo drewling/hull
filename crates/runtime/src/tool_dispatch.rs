@@ -438,8 +438,12 @@ impl Runtime {
             }
             registration
         };
-        // An idle host server was stopped; a run that prepared its tools earlier starts it again.
-        if registration.is_none() && self.start_host_mcp().await.is_ok() {
+        // An idle host server was stopped, or its session ended; a run that prepared its tools
+        // earlier connects it again.
+        let lost = registration.as_ref().is_none_or(|tool| {
+            matches!(&tool.backend, ToolBackend::Mcp { project: None, session, .. } if session.is_lost())
+        });
+        if lost && self.start_host_mcp().await.is_ok() {
             registration = self.scope_tool(scope, call.name())?;
         }
         let Some(mut registration) = registration else {

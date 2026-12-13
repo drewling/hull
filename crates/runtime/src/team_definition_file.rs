@@ -12,6 +12,7 @@ use hull_store::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeMap,
     fs::{self, File},
     io::{Cursor, Read},
     os::{
@@ -342,10 +343,12 @@ fn parse_team_definition_file(bytes: &[u8], hash: ContentHash) -> ProjectTeamFil
 pub(crate) fn write_project_team_file(
     bound: &BoundProjectRoot,
     definition: &ProjectTeamDefinition,
+    model_notes: &BTreeMap<String, String>,
     expected_hash: Option<&ContentHash>,
 ) -> Result<ContentHash, ProjectTeamFileWriteError> {
     let file = TeamDefinitionFile::from_definition(definition);
     let text = toml::to_string_pretty(&file).map_err(|_| ProjectTeamFileWriteError::Serialize)?;
+    let text = annotate_model_routes(&text, model_notes);
     if text.len() > MAX_TEAM_DEFINITION_BYTES {
         return Err(ProjectTeamFileWriteError::TooLarge);
     }
@@ -390,6 +393,25 @@ pub(crate) fn write_project_team_file(
         .verify_current()
         .map_err(|_| ProjectTeamFileWriteError::Conflict)?;
     Ok(content_hash)
+}
+
+/// Puts a comment above each `model_route` line saying which model the route resolved to at
+/// export. The route stays the only authoritative value; the comment is never read back.
+fn annotate_model_routes(text: &str, notes: &BTreeMap<String, String>) -> String {
+    let mut annotated = String::with_capacity(text.len());
+    for line in text.lines() {
+        let route = line
+            .strip_prefix("model_route = ")
+            .map(|value| value.trim_matches(['"', '\'']));
+        if let Some(note) = route.and_then(|route| notes.get(route)) {
+            annotated.push_str("# ");
+            annotated.extend(note.chars().filter(|c| !c.is_control()));
+            annotated.push('\n');
+        }
+        annotated.push_str(line);
+        annotated.push('\n');
+    }
+    annotated
 }
 
 fn missing_read() -> ProjectTeamFileRead {

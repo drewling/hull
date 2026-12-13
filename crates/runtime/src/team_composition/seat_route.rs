@@ -46,11 +46,25 @@ impl SeatPreference {
     }
 }
 
-struct ModelChoice {
-    model: String,
+pub(crate) struct ModelChoice {
+    pub(crate) model: String,
     source_route: RouteId,
     /// Effort levels the provider catalog lists for this model; none means no override is offered.
-    efforts: Vec<String>,
+    pub(crate) efforts: Vec<String>,
+    /// A signed-in route already runs this model; otherwise it is only listed by the catalog.
+    pub(crate) ready: bool,
+    pub(crate) context_window_tokens: Option<u32>,
+}
+
+impl ModelChoice {
+    pub(crate) fn source(&self) -> &str {
+        self.source_route.as_str()
+    }
+
+    /// The effort a seat gets on this model when its creator names none.
+    pub(crate) fn default_effort(&self, preference: SeatPreference) -> Option<String> {
+        preference.effort(&self.efforts)
+    }
 }
 
 impl Runtime {
@@ -87,58 +101,62 @@ impl Runtime {
             }
             let source_route = route.credential_route.clone().unwrap_or(route.id.clone());
             let recorded = self.recorded_models(&source_route).await?;
-            let mut models: Vec<(String, Vec<String>)> = if route.credential_route.is_none() {
-                recorded
-                    .iter()
-                    .filter(|model| model.id != route.model)
-                    .map(|model| (model.id.clone(), model.supported_efforts.clone()))
-                    .collect()
-            } else {
-                Vec::new()
-            };
-            let own = recorded
-                .iter()
-                .find(|model| model.id == route.model)
-                .map(|model| model.supported_efforts.clone())
-                .unwrap_or_default();
-            models.insert(0, (route.model.clone(), own));
-            for (model, efforts) in models {
-                if !choices
-                    .iter()
-                    .any(|choice| choice.model == model && choice.source_route == source_route)
+            let mut models: Vec<(&hull_providers::ProviderModel, bool)> =
+                if route.credential_route.is_none() {
+                    recorded
+                        .iter()
+                        .filter(|model| model.id != route.model)
+                        .map(|model| (model, false))
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+            if let Some(own) = recorded.iter().find(|model| model.id == route.model) {
+                models.insert(0, (own, true));
+            }
+            let own_listed = models.first().is_some_and(|(_, ready)| *ready);
+            let unlisted;
+            if !own_listed {
+                unlisted = hull_providers::ProviderModel {
+                    id: route.model.clone(),
+                    display_name: None,
+                    context_window_tokens: None,
+                    max_output_tokens: None,
+                    pricing: None,
+                    supported_efforts: Vec::new(),
+                };
+                models.insert(0, (&unlisted, true));
+            }
+            for (model, ready) in models {
+                if let Some(existing) = choices
+                    .iter_mut()
+                    .find(|choice| choice.model == model.id && choice.source_route == source_route)
                 {
+                    existing.ready |= ready;
+                } else {
                     choices.push(ModelChoice {
-                        model,
+                        model: model.id.clone(),
                         source_route: source_route.clone(),
                         efforts: if route.supports_effort {
-                            efforts
+                            model.supported_efforts.clone()
                         } else {
                             Vec::new()
                         },
+                        ready,
+                        context_window_tokens: model.context_window_tokens,
                     });
                 }
             }
         }
+        // Models a signed-in route already runs lead; the sort keeps route order within each group.
+        choices.sort_by_key(|choice| !choice.ready);
         Ok(choices)
     }
 
     /// Models a seat can be created with, with source and effort levels, for agents choosing one.
-    pub(crate) async fn seat_model_options(
-        &self,
-    ) -> Result<Vec<(String, String, Vec<String>)>, RuntimeError> {
+    pub(crate) async fn seat_model_options(&self) -> Result<Vec<ModelChoice>, RuntimeError> {
         let registry = self.route_registry_snapshot()?;
-        Ok(self
-            .seat_model_choices(&registry)
-            .await?
-            .into_iter()
-            .map(|choice| {
-                (
-                    choice.model,
-                    choice.source_route.as_str().to_owned(),
-                    choice.efforts,
-                )
-            })
-            .collect())
+        self.seat_model_choices(&registry).await
     }
 
     /// The route a new seat starts on. An omitted model follows the creating seat; an omitted
@@ -354,9 +372,23 @@ mod tests {
         let efforts = |id: &str| {
             options
                 .iter()
-                .find(|(model, _, _)| model == id)
-                .map(|(_, _, efforts)| efforts.clone())
+                .find(|choice| choice.model == id)
+                .map(|choice| choice.efforts.clone())
         };
+        // The signed-in route's own model leads; catalog-only models follow it.
+        assert_eq!(options[0].model, hull_providers::DEFAULT_ANTHROPIC_MODEL);
+        assert!(options[0].ready);
+        assert!(
+            options
+                .iter()
+                .any(|choice| choice.model == "no-levels" && !choice.ready)
+        );
+        assert!(
+            options
+                .iter()
+                .skip_while(|choice| choice.ready)
+                .all(|choice| !choice.ready)
+        );
         assert_eq!(
             efforts(hull_providers::DEFAULT_ANTHROPIC_MODEL).unwrap(),
             ["low", "xhigh", "max"]
