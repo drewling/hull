@@ -33,7 +33,7 @@ const DIRECT_ONLY: [&str; 5] = [
     "send_message",
 ];
 
-const DESCRIPTION: &str = "Run JavaScript (an async function body; await and return work) to call tools as tools[\"tool.name\"](arguments), which returns the tool result object. Chain calls and filter results in code, then return or text(value) only what you need: intermediate results never enter the conversation. Calls use the same authorization and hooks as direct calls. Ask, complete, answer decisions and send messages must be called directly. Browser timers such as setTimeout are unavailable.";
+const DESCRIPTION: &str = "Run JavaScript (an async function body; await and return work) to call tools as tools[\"tool.name\"](arguments). Chain calls and filter results in code, then return or text(value) only what you need: intermediate results never enter the conversation. A call never throws when the tool fails; it returns {status, detail}: status \"success\" (detail.content has the result), \"error\" (detail.code, detail.message), \"denied\" or \"cancelled\". Check it, for example `const r = await tools[\"x\"](a); if (r.status !== \"success\") throw new Error(JSON.stringify(r.detail));`. tools[name] is undefined for a name not listed here. Calls use the same authorization and hooks as direct calls. Ask, complete, answer decisions and send messages must be called directly. Browser timers such as setTimeout are unavailable.";
 
 /// The `code_mode` schema. Tools in `code_only` are not offered directly, so each gets a
 /// one-line signature here. Types repeated across tools are named once and a field nearly
@@ -329,10 +329,20 @@ pub(super) async fn execute(
 /// The calls made so far, one per line, or nothing when the script made none.
 fn call_summary(calls: &Mutex<Vec<String>>) -> String {
     let calls = calls.lock().unwrap_or_else(PoisonError::into_inner);
+    let unsuccessful = calls
+        .iter()
+        .filter(|call| !call.ends_with(": success"))
+        .count();
     if calls.is_empty() {
         String::new()
-    } else {
+    } else if unsuccessful == 0 {
         format!("\nTool calls:\n{}", calls.join("\n"))
+    } else {
+        format!(
+            "\nTool calls ({unsuccessful} of {} did not succeed; the script finishing does not mean they did):\n{}",
+            calls.len(),
+            calls.join("\n")
+        )
     }
 }
 
@@ -537,10 +547,12 @@ fn run(
             r#"globalThis.ALL_TOOLS = {names};
 const output = [];
 globalThis.text = value => output.push(typeof value === 'string' ? value : JSON.stringify(value));
+const known = new Set(ALL_TOOLS);
 globalThis.tools = new Proxy(Object.create(null), {{
-  get: (_, name) => args => JSON.parse(__tool(String(name), JSON.stringify(args ?? {{}}))),
+  get: (_, name) => known.has(name) ? args => JSON.parse(__tool(name, JSON.stringify(args ?? {{}}))) : undefined,
+  has: (_, name) => known.has(name),
   ownKeys: () => ALL_TOOLS,
-  getOwnPropertyDescriptor: (_, name) => ALL_TOOLS.includes(name) ? {{ configurable: true, enumerable: true, value: undefined }} : undefined
+  getOwnPropertyDescriptor: (_, name) => known.has(name) ? {{ configurable: true, enumerable: true, value: undefined }} : undefined
 }});"#
         );
         ctx.eval::<(), _>(prelude)

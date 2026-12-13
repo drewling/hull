@@ -156,21 +156,45 @@ async fn code_mode_calls_a_server_the_agent_just_added_in_the_same_run() {
     assert!(results.contains("via host"), "{results}");
 }
 
-#[tokio::test]
-async fn code_mode_tells_the_model_when_a_tool_name_does_not_exist() {
+const DONE: &str = "data: {\"choices\":[{\"delta\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+
+async fn code_mode_results(code: &str) -> String {
     let root = tempfile::tempdir().unwrap();
     let (endpoint, server) = provider(vec![
-        sse_tool_call(
-            "code_mode",
-            &serde_json::json!({"code": "return JSON.stringify(await tools.echo({text: 'bare'}));"}),
-        ),
-        "data: {\"choices\":[{\"delta\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n".into(),
+        sse_tool_call("code_mode", &serde_json::json!({"code": code})),
+        DONE.into(),
     ]);
     write_route(root.path(), &endpoint);
     let results = echo_results(&run_hull_chat(root.path()).await);
     server.join().unwrap();
-    assert!(results.contains("No tool named echo"), "{results}");
-    assert!(!results.contains("called directly"), "{results}");
+    results
+}
+
+#[tokio::test]
+async fn code_mode_lookup_uses_the_exposed_names_not_javascript_properties() {
+    let results = code_mode_results(
+        "return [typeof tools.todo, typeof tools['project.create_routine'], 'nope' in tools, typeof tools.code_mode, typeof tools.toString, Object.keys(tools).includes('todo')].join();",
+    )
+    .await;
+    assert!(results.contains("function,undefined,false,undefined,undefined,true"), "{results}");
+}
+
+#[tokio::test]
+async fn code_mode_names_failed_nested_calls_even_when_the_script_returns_ok() {
+    let results = code_mode_results(
+        "await tools.todo({action: 'bogus'}); await tools.todo({action: 'read'}); return 'ok';",
+    )
+    .await;
+    assert!(results.contains("ok"), "{results}");
+    assert!(results.contains("1 of 2 did not succeed"), "{results}");
+    assert!(results.contains("todo: error"), "{results}");
+}
+
+#[tokio::test]
+async fn code_mode_script_that_throws_before_any_call_reports_no_tool_calls() {
+    let results = code_mode_results("throw new Error('early');").await;
+    assert!(results.contains("code_mode_failed") && results.contains("early"), "{results}");
+    assert!(!results.contains("Tool calls"), "{results}");
 }
 
 #[tokio::test]
