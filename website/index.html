@@ -134,8 +134,6 @@
     const bar = document.querySelector(".bar");
     const glass = () => bar.classList.toggle("scrolled", scrollY > 8);
     addEventListener("scroll", glass, { passive: true }); glass();
-    // Below 760 px the hero is the narrow still (CSS), so the video is dropped rather than downloaded.
-    if (matchMedia("(max-width: 760px)").matches) document.querySelector("video.demo").remove();
     if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
       const io = new IntersectionObserver((es) => es.forEach((e) => {
         if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); }
