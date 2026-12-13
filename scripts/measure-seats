@@ -50,7 +50,7 @@ def sample(pid):
 def physical_footprint_mb(pid):
     """Private physical memory. RSS remains the release budget metric."""
     output = subprocess.run(["footprint", "-s", str(pid)], capture_output=True, text=True).stdout
-    match = re.search(r"^Physical footprint:\s+([\d.]+)([KMG])$", output, re.MULTILINE)
+    match = re.search(r"^\s*phys_footprint:\s+([\d.]+)\s*([KMG])B?\s*$", output, re.MULTILINE)
     if match is None:
         return None
     value, unit = match.groups()
