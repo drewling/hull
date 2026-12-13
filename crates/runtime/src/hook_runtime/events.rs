@@ -124,9 +124,14 @@ impl Runtime {
                     .as_deref()
                     .is_none_or(|matcher| matcher == call.name())
         });
+        let mut handlers = handlers.peekable();
+        let mut succeeded = true;
+        if handlers.peek().is_none() {
+            return Ok((visible_messages, succeeded));
+        }
+        // Encoded once, and only when a handler will read it: a large result is not copied for nothing.
         let outcome =
             serde_json::to_value(tool_outcome).map_err(|_| RuntimeError::CommandPayloadEncoding)?;
-        let mut succeeded = true;
         for handler in handlers {
             let event_input = serde_json::json!({
                 "tool_name": call.name(),

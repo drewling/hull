@@ -7,6 +7,10 @@
   scripts/measure-seats --app-stream 300
                                    stream one reply through the app's seat from a loopback server, driven
                                    by the hull CLI, and report idle, peak and settled app RSS
+  scripts/measure-seats --app-ui 20
+                                   in the offscreen Dev app, switch seats and open and close the file
+                                   preview 20 times from the scenario driver, and report idle, peak and
+                                   settled app RSS
   scripts/measure-seats --app --app-rounds 200
                                    seed each seat with a finished run of 200 tool replies first, so the
                                    app opens, renders and retains that history; the peak while it opens
@@ -211,6 +215,54 @@ def measure_app_stream(app, cli, chunks, scratch):
             os.kill(pid, signal.SIGTERM)
 
 
+def measure_app_ui(cycles):
+    """Drive seat switching and the file preview through the offscreen scenario and sample the app.
+
+    `dev.sh shot` runs the signed Dev app with a private scratch store and plays the scenario's clicks
+    and keys; the app is found by its scratch data directory.
+    """
+    scenario = "sleep:4000\n" + "".join(UI_CYCLE for _ in range(cycles)) + "sleep:6000\nshot end\n"
+    with tempfile.TemporaryDirectory(prefix="hull-measure-") as out:
+        Path(out, "cycle.scn").write_text(scenario)
+        env = {**os.environ, "HULL_CAPTURE_VIEWER": "1"}
+        shot = subprocess.Popen([str(ROOT / "scripts/ui-capture/dev.sh"), "shot", f"{out}/frames", f"{out}/cycle.scn", "light", "1280x1000"],
+                                env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        samples, pid = [], None
+        while shot.poll() is None:
+            if pid is None:
+                # The launchd wrapper shell carries the same arguments; the app is the larger process.
+                found = subprocess.run(["pgrep", "-f", "hull-app.*hull-shot"], capture_output=True, text=True).stdout.split()
+                sizes = {int(p): sample(int(p)) for p in found}
+                pid = max((p for p in sizes if sizes[p]), key=lambda p: sizes[p][0], default=None)
+                if pid is not None and sizes[pid][0] < 20:
+                    pid = None
+            elif (s := sample(pid)) is not None:
+                samples.append((time.monotonic(), s[0]))
+            time.sleep(0.1)
+        if shot.returncode != 0 or len(samples) < 20:
+            sys.exit("the seat-switching and preview scenario did not complete")
+        rss = [s[1] for s in samples]
+        tail = rss[-30:]
+        return {"cycles": cycles, "idle_mb": round(statistics.median(rss[:20]), 1), "peak_mb": round(max(rss), 1),
+                "settled_mb": round(statistics.median(tail), 1)}
+
+
+# Seat rows and the project file list at 1280x1000: switch seats, open the file preview, close it.
+UI_CYCLE = """click:60,216
+sleep:300
+click:60,246
+sleep:300
+click:60,186
+wait-for-button Browse project files
+click-button Browse project files
+sleep:500
+click:1127,440
+sleep:500
+esc
+sleep:300
+"""
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--seats", default="1,5,20")
@@ -222,6 +274,7 @@ def main():
     parser.add_argument("--app-seconds", type=int, default=30)
     parser.add_argument("--app-rounds", type=int, default=0, help="tool replies per seat already in the history the app opens")
     parser.add_argument("--app-stream", type=int, metavar="CHUNKS", help="also stream one reply of CHUNKS deltas (20 ms apart) through the app's seat from a loopback server")
+    parser.add_argument("--app-ui", type=int, metavar="CYCLES", help="switch seats and open and close the file preview CYCLES times in the offscreen Dev app")
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--write-baseline", action="store_true")
     parser.add_argument("--json", action="store_true")
@@ -244,7 +297,7 @@ def main():
     subprocess.run(["cargo", "build", "--release", "-p", "hull-runtime", "--example", "measure_seats"], cwd=ROOT, env=env, check=True)
     binary = str(TARGET / "release/examples/measure_seats")
     app = str(TARGET / "signed/hull-app")
-    if (args.app or args.app_stream) and not Path(app).exists():
+    if (args.app or args.app_stream or args.app_ui) and not Path(app).exists():
         sys.exit("run scripts/ui-capture/dev.sh build first")
 
     stream = None
@@ -252,6 +305,7 @@ def main():
         with tempfile.TemporaryDirectory(prefix="hull-measure-") as scratch:
             stream = measure_app_stream(app, str(TARGET / "signed/hull"), args.app_stream, scratch)
 
+    ui = measure_app_ui(args.app_ui) if args.app_ui else None
     rows = {}
     for seats in counts:
         with tempfile.TemporaryDirectory(prefix="hull-measure-") as scratch:
@@ -273,9 +327,13 @@ def main():
     }
     if stream:
         report["app_stream"] = {"chunks": args.app_stream, **stream}
+    if ui:
+        report["app_ui"] = ui
     if args.json:
         print(json.dumps(report, indent=2))
     else:
+        if ui:
+            print("app seat switching and preview (offscreen):", json.dumps(ui))
         if stream:
             print("app streaming (1 seat):", json.dumps(stream))
         print(f"{report['machine']} | commit {report['commit']} | load {report['load_average_at_start']}")

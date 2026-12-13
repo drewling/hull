@@ -10,6 +10,11 @@
 //! each a new task and run per seat. After every period it prints a `PERIOD` line with the live heap
 //! bytes (a counting allocator, so retained allocations are separate from allocator high-water RSS),
 //! the peak live bytes during the period and the completed runs, tasks and tool calls.
+//!
+//! Environment knobs for long-run comparisons: `MEASURE_RESULT_BYTES` sizes the file each tool call
+//! reads (default 2048, inline reads stop at 128 KiB), `MEASURE_HOOK=1` adds a user `PostToolUse` hook
+//! that reads and drops its input, and `MEASURE_IMAGES=N` attaches N PNGs of `MEASURE_IMAGE_BYTES`
+//! (default 262144) to each run's first message, so each round has attachments to load.
 
 use futures_util::stream;
 use hull_core::{
@@ -149,7 +154,23 @@ async fn main() -> Result<(), Failure> {
 
     let root = scratch.join("project");
     fs::create_dir_all(&root)?;
-    fs::write(root.join("file.txt"), "measure ".repeat(256))?;
+    let env_number = |name: &str, default: usize| {
+        std::env::var(name)
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(default)
+    };
+    fs::write(
+        root.join("file.txt"),
+        "measure ".repeat(env_number("MEASURE_RESULT_BYTES", 2048) / 8),
+    )?;
+    if std::env::var_os("MEASURE_HOOK").is_some() {
+        fs::create_dir_all(scratch.join("data"))?;
+        fs::write(
+            scratch.join("data/hooks.json"),
+            r#"{"hooks":{"PostToolUse":[{"hooks":[{"type":"command","command":"cat >/dev/null"}]}]}}"#,
+        )?;
+    }
     let project = ProjectId::new();
     let provider_id = ProviderId::from("measure");
     let route = RouteId::from("measure-route");
@@ -202,6 +223,10 @@ async fn main() -> Result<(), Failure> {
     phase("idle");
     tokio::time::sleep(Duration::from_secs(idle)).await;
 
+    let images = env_number("MEASURE_IMAGES", 0);
+    let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+    png.resize(env_number("MEASURE_IMAGE_BYTES", 262_144), 0);
+    let png: Arc<[u8]> = Arc::from(png);
     let (mut tasks, mut runs_done) = (work.len(), 0);
     for period in 1..=periods {
         if period > 1 {
@@ -215,20 +240,32 @@ async fn main() -> Result<(), Failure> {
         }
         PEAK.store(LIVE.load(Ordering::Relaxed), Ordering::Relaxed);
         phase(&format!("work-{period}"));
-        let runs = work.iter().map(|&(seat, task)| {
+        let mut attachments = Vec::new();
+        for _ in 0..work.len() * images {
+            attachments.push(
+                runtime
+                    .write_image_attachment(png.clone(), "image/png".into())
+                    .await?,
+            );
+        }
+        let runs = work.iter().enumerate().map(|(index, &(seat, task))| {
             let execution = SeatMessageExecution {
                 run: RunId::new(),
                 work: Some((Scope::of_project(project), task)),
                 route: route.clone(),
                 max_output_tokens: Some(64),
             };
-            let message = Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "read the file".into(),
-                }],
+            let mut content = vec![ContentBlock::Text {
+                text: "read the file".into(),
+            }];
+            content.extend(
+                attachments[index * images..(index + 1) * images]
+                    .iter()
+                    .map(|artifact| ContentBlock::Image {
+                        artifact: artifact.clone(),
+                    }),
             );
+            let message = Message::new(MessageId::new(), Role::User, content);
             runtime.generate(seat, execution, vec![message], None)
         });
         for result in futures_util::future::join_all(runs).await {

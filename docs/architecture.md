@@ -63,14 +63,28 @@ processes apart. Compare the app's settled figure minus the Runtime's idle figur
 count with the "Extra UI RSS over Runtime" row, in like units (`ps` reports KiB). `--app-stream N` streams one reply of N deltas through the app's default seat from a loopback
 chat-completions server (loopback `http://127.0.0.1:<port>` is accepted for `chat_completions` routes),
 sent with the `hull` CLI over `hull.sock`, and reports idle, peak and settled app RSS. The script does
-not drive seat switching or closing previews: those need UI input, so measure them by hand in the Dev
-build and record the machine, commit and load next to the numbers.
+not drive the windowed app's UI. `--app-ui N` instead plays N cycles of seat switching and opening and closing the file preview
+(`UI_CYCLE` in the script) through the Dev app's offscreen scenario driver (`scripts/ui-capture/dev.sh shot`, scratch store) and
+reports idle, peak and settled app RSS; the app there has no native window, so it is the same Runtime, store and views without
+the window server's share.
 
-Measured 2026-12-12 on the signed Dev app at one seat, 300 deltas over about 6 s: idle 94 to 114 MB
-(two launches), peak while streaming 105 to 121 MB, settled 102 to 122 MB. Against the Runtime's
-13.5 MB idle (`scripts/measure-seats.baseline.json`) that is roughly 80 to 108 MB extra, over the
-64 MiB median target; streaming itself added about 7 to 11 MB and settled back near the peak. Seat
-switching, preview closing and 20 seats were not measured.
+Measured 2026-12-12 on an Apple M5, 24 GB, macOS 27.2, signed Dev build of db87df67c, one seat, a busy host (load 4 to 20):
+streaming 300 deltas over about 6 s in the windowed app: idle 92 to 114 MB, peak 105 to 121 MB, settled 102 to 122 MB. Seat
+switching and preview open/close, offscreen: 20 cycles idle 116.5, peak 129.3, settled 129.3 MB; 60 cycles idle 116.7, peak
+131.5, settled 131.5 MB, so more cycles added about 2 MB and no growth that keeps climbing. Against the Runtime's 14.6 MB idle
+that is roughly 80 to 102 MB extra, over the 64 MiB median target (a miss to investigate, not a pass); streaming itself added
+7 to 15 MB, and switching and previews about 13 MB over idle. 20 seats were not measured.
+
+Long tool-heavy runs (#6921), `measure_seats` release example, one seat, 100 `project.read_file` rounds, tool results of
+128 KiB (13.1 MB of results) and 2 KiB: peak live heap bytes 14.3 MB and 1.2 MB, so the loop holds each result once plus about
+10% overhead and nothing is dropped; the model still sees every result until compaction. A run with four 1 MiB screenshots
+attached to the first message, before the shipped attachment reuse (alpha.29) and after: peak live 8.27 MB and 7.86 MB, wall
+about 0.51 s and 0.18 to 0.28 s for the 100 rounds, so attachments are read once per run instead of once per round. The text
+runs were unchanged in wall time (0.23 to 0.27 s). The post-tool hook borrows the result from the shared message (no clone of the
+owned outcome); `run_post_tool_use_hooks` now also skips encoding the result when no handler matches. `MEASURE_RESULT_BYTES`,
+`MEASURE_IMAGES` and `MEASURE_IMAGE_BYTES` size these runs. Peak with a hook command configured was not measured: the example
+cannot register hooks through the public Runtime constructors. By construction a hook adds one encoded copy of the result per
+call plus one per matching handler.
 
 ## GOAL item to modules
 
