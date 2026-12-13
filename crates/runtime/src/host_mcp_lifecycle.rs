@@ -56,10 +56,9 @@ impl Runtime {
     pub(crate) async fn start_host_mcp(&self) -> Result<(), RuntimeError> {
         self.touch_host_mcp();
         let pending = || {
-            self.inner
-                .host_mcp
-                .read()
-                .is_ok_and(|context| context.start_pending)
+            self.inner.host_mcp.read().is_ok_and(|context| {
+                context.start_pending || context.sessions.iter().any(|session| session.is_lost())
+            })
         };
         if !pending() {
             return Ok(());
@@ -126,7 +125,7 @@ impl Runtime {
         for registration in registrations {
             if let Some(session) = old_sessions
                 .iter()
-                .find(|session| session.key() == &registration.key)
+                .find(|session| session.key() == &registration.key && !session.is_lost())
             {
                 tools.extend(old_tools.iter().filter(|(_, tool)| {
                     matches!(&tool.backend, crate::ToolBackend::Mcp { session: owner, .. } if Arc::ptr_eq(owner, session))
