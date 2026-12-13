@@ -84,7 +84,9 @@ pub(crate) fn schema(
             let without = code_only
                 .iter()
                 .zip(&tool_fields)
-                .filter(|(tool, _)| tool.schema["properties"].get(name).is_none())
+                .filter(|(tool, _)| {
+                    tool.schema["properties"].get(name).is_none() || is_required(&tool.schema, name)
+                })
                 .map(|(tool, _)| tool.name.as_str())
                 .collect::<Vec<_>>();
             let except = if without.is_empty() {
@@ -627,15 +629,24 @@ mod tests {
             tool("f", serde_json::json!({})),
             tool("g", serde_json::json!({})),
             tool("h", serde_json::json!({})),
+            tool("i", serde_json::json!({})),
+            tool("j", serde_json::json!({})),
+            tool("k", serde_json::json!({})),
             tool("d", serde_json::json!({"session": {"type": "number"}})),
+            super::tool_schema(
+                "r",
+                serde_json::json!({"type": "object", "properties": {"session": {"type": "string"}}, "required": ["session"]}),
+            ),
             super::tool_schema("e", serde_json::json!({"type": "object"})),
         ];
         let schema = super::schema(&tools, &std::collections::BTreeMap::new());
         let description = schema.schema["description"].as_str().unwrap();
         assert!(description.contains("\nT1 = \"background\"|\"foreground\"\n"));
-        assert!(description.contains("Every tool except e also takes session?: string"));
+        assert!(description.contains("Every tool except r, e also takes session?: string"));
         assert!(description.contains(r#"- tools["a"]({mode: T1})"#));
         assert!(description.contains(r#"- tools["b"]({mode: T1, size?: number})"#));
+        // A tool that requires the field is not told it is optional.
+        assert!(description.contains(r#"- tools["r"]({session: string})"#));
         // A tool that types the field differently keeps its own.
         assert!(description.contains(r#"- tools["d"]({mode: T1, session?: number})"#));
         assert_eq!(description.matches("\"background\"").count(), 1);
