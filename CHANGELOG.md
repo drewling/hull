@@ -4,7 +4,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 
 ## v0.1.0-alpha.45 (2026-12-13)
 
-We traced where Hull's idle window memory goes: 33 MiB of it is Hull's own and the rest is system pages that cost nothing under memory pressure. This release updates the measurements only.
+We documented a detailed idle-window memory breakdown from the tested build. The follow-up remains open to relate it to the Runtime baseline and target. This release updates measurements only.
 
 ## v0.1.0-alpha.44 (2026-12-13)
 
