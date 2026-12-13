@@ -689,3 +689,80 @@ async fn patch_names_the_missing_boundary_marker() {
         assert!(message.contains(expected), "{message}");
     }
 }
+
+#[tokio::test]
+async fn page_edit_with_a_wrong_offset_reports_the_range_and_where_the_text_is() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    fs::create_dir_all(&project_root).unwrap();
+    // alpha is 2 bytes, so the page read starts at byte 2; "wörld" sits at 11 and 22 (ö is 2 bytes).
+    let contents = "αbeta one wörld two wörld\n";
+    fs::write(project_root.join("notes.txt"), contents).unwrap();
+    let edit = |old: &str, offset: u64| serde_json::json!({"path":"notes.txt","old_string":old,"new_string":"x","offset":offset});
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "read",
+            "project.read_file",
+            serde_json::json!({"path":"notes.txt","offset":2}),
+        ),
+        tool_turn("unique", "project.edit", edit("beta one", 3)),
+        tool_turn("repeated", "project.edit", edit("wörld", 12)),
+        tool_turn("repeated-late", "project.edit", edit("wörld", 23)),
+        tool_turn("outside", "project.edit", edit("αbeta", 2)),
+        text_turn("done"),
+    ]));
+    let (project, seat, task, run) = (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        provider,
+        vec![
+            ToolRegistration::project_file_read(project, project_root.clone()),
+            ToolRegistration::project_edit(project, project_root.clone()),
+        ],
+    );
+    create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
+    generate_command(
+        &runtime,
+        CommandId::new(),
+        run,
+        task,
+        Scope::new(project, None, None).unwrap(),
+        seat,
+        MessageId::new(),
+        "edit the file",
+        Some(64),
+    )
+    .await
+    .unwrap();
+    let transcript = runtime.load_transcript_history(run).await.unwrap();
+    let errors: Vec<String> = transcript
+        .iter()
+        .flat_map(|message| message.content())
+        .filter_map(|block| match block {
+            ContentBlock::ToolResult(result) => match result.outcome() {
+                ToolOutcome::Error { message, .. } => Some(message.clone()),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    assert_file_contents(&project_root.join("notes.txt"), contents);
+    let range = format!("bytes read: 2..{}", contents.len());
+    assert_eq!(errors.len(), 4, "{errors:?}");
+    assert!(
+        errors[0].contains("byte offset 3")
+            && errors[0].contains(&range)
+            && errors[0].contains("once")
+            && errors[0].contains("offset 2;"),
+        "{}",
+        errors[0]
+    );
+    assert!(
+        errors[1].contains("byte offset 12") && errors[1].contains("offsets 11, 22"),
+        "{}",
+        errors[1]
+    );
+    assert!(errors[2].contains("offsets 11, 22"), "{}", errors[2]);
+    assert!(errors[3].contains("does not occur"), "{}", errors[3]);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}

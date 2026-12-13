@@ -1,5 +1,5 @@
 pub use chat_history_search::{
-    ChatHistoryCandidate, ChatHistoryPosition, ChatHistorySource, RecentRun,
+    ChatHistoryCandidate, ChatHistoryPosition, ChatHistorySource, RecentRun, RunScope,
 };
 pub use file_replace::{ProjectFileWriteError, replace_in_directory};
 pub use hull_core::DecisionSnapshot;
