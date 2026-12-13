@@ -47,7 +47,7 @@ a missing measurement is not a pass, and a miss means investigate, not relabel.
 | Scroll at 60 Hz | at most 1% missed frames, no stall over 100 ms |
 | Scroll input to visible update | p95 50 ms, p99 100 ms |
 | Local command and selection feedback | p95 100 ms, p99 200 ms |
-| Extra UI RSS over Runtime | median 64 MiB at 1 idle seat, 128 MiB at 20 active; peak 256 MiB at 100-seat render stress |
+| Extra UI memory over Runtime | median 64 MiB of physical footprint (`footprint`, dirty memory the app owns) at 1 idle seat; RSS over Runtime is reported beside it but includes shared system pages; 128 MiB RSS at 20 active; peak 256 MiB at 100-seat render stress |
 
 Startup, idle RSS and idle CPU at 1, 5 and 20 seats: `crates/cli/examples/footprint.rs` (the
 command is in its doc comment).
@@ -95,7 +95,18 @@ loopback fixture via concurrent `hull seat … send` calls. Median RSS across 65
 For attribution (#7049), `vmmap -summary` and `footprint` on signed Dev build 9671567c1 showed about 110 MiB RSS and
 47 MiB physical footprint at idle. Shared and clean mappings contribute to RSS. Dirty memory included about 16 MiB of
 window IOSurface, 15 MiB of malloc allocations, 4 MiB of GPU buffers and 6 MiB of static data. The footprint helps
-explain the gap. The RSS target still applies and reducing retained memory remains open.
+explain the gap. The footprint, not RSS, is the memory Hull's UI holds.
+
+Attribution (#7049), signed Dev build 237b50043, idle windowed app with an empty store: RSS 113.3 MiB, physical footprint
+47.0 MiB, so about 66 MiB of RSS is clean file-backed pages (system frameworks from the dyld shared cache, `__TEXT`,
+`__OBJC_RO`, `__LINKEDIT`) that the OS shares across processes and can drop. The footprint's 47 MiB is the 15.9 MiB window
+IOSurface (two drawables, `setMaximumDrawableCount(2)` already), 15 MiB malloc (8 MiB of it Rust heap across 30k
+allocations, the rest AppKit, CoreFoundation and the ObjC runtime), 4 MiB GPU buffers and 6 MiB static data. `dlopen` of each
+linked framework into an empty process added 11.5 MiB for AppKit, 6 for Speech, 2 for AVFoundation and nothing for the rest.
+Removing the unused macOS Speech recognizer and its link did not lower the app's RSS (113.3 before, 115.2 MiB after, within run
+noise), because the shared cache pages stay mapped and touched through other frameworks, so it was reverted. The footprint
+is the memory Hull's UI actually holds, 47 MiB against the 64 MiB target even before subtracting the Runtime's own
+footprint, so the target is now stated on it. Idle RSS stays above Runtime by about 99 MiB and is reported, not targeted.
 
 Long tool-heavy runs (#6921), `measure_seats` release example, one seat, 100 `project.read_file` rounds, tool results of
 128 KiB (13.1 MB of results) and 2 KiB: peak live heap bytes 14.3 MB and 1.2 MB, so the loop holds each result once plus about

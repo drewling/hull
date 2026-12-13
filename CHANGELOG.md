@@ -2,6 +2,12 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-alpha.43 (2026-12-13)
+
+### Improved
+
+- Hull's window holds about 47 MiB of its own memory when idle, whether it has 1, 5 or 20 seats. This release measures and documents where that memory goes. It changes no behavior.
+
 ## v0.1.0-alpha.42 (2026-12-13)
 
 ### Improved
