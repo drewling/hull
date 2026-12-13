@@ -118,11 +118,15 @@ pub(super) async fn prepare_tool_schemas(
             direct.push(tool.schema().clone());
         }
     }
-    let reusable = previous.filter(|previous| previous.code_inputs == (code_only.clone(), instructions.clone()));
+    let reusable = previous
+        .filter(|previous| previous.code_inputs == (code_only.clone(), instructions.clone()));
     if let Some(code_mode) = direct.iter_mut().find(|schema| schema.name == "code_mode") {
-        *code_mode = match reusable
-            .and_then(|previous| previous.schemas.iter().find(|schema| schema.name == "code_mode"))
-        {
+        *code_mode = match reusable.and_then(|previous| {
+            previous
+                .schemas
+                .iter()
+                .find(|schema| schema.name == "code_mode")
+        }) {
             Some(schema) => schema.clone(),
             None => crate::tools::code_mode::schema(&code_only, &instructions),
         };
@@ -156,7 +160,10 @@ mod tests {
         let project = ProjectId::new();
 
         for scope in [None, Some(project)] {
-            let schemas = prepare_tool_schemas(&runtime, scope, None).await.unwrap().schemas;
+            let schemas = prepare_tool_schemas(&runtime, scope, None)
+                .await
+                .unwrap()
+                .schemas;
             assert!(
                 !schemas
                     .iter()
@@ -169,7 +176,10 @@ mod tests {
             .await
             .unwrap();
         for scope in [None, Some(project)] {
-            let schemas = prepare_tool_schemas(&runtime, scope, None).await.unwrap().schemas;
+            let schemas = prepare_tool_schemas(&runtime, scope, None)
+                .await
+                .unwrap()
+                .schemas;
             assert!(
                 schemas
                     .iter()
@@ -182,7 +192,10 @@ mod tests {
             .await
             .unwrap();
         for scope in [None, Some(project)] {
-            let schemas = prepare_tool_schemas(&runtime, scope, None).await.unwrap().schemas;
+            let schemas = prepare_tool_schemas(&runtime, scope, None)
+                .await
+                .unwrap()
+                .schemas;
             assert!(
                 !schemas
                     .iter()
@@ -228,7 +241,10 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(described(&same), "kept");
-        previous.code_inputs.1.insert("old guidance".into(), Default::default());
+        previous
+            .code_inputs
+            .1
+            .insert("old guidance".into(), Default::default());
         let changed = prepare_tool_schemas(&runtime, None, Some(&previous))
             .await
             .unwrap();
@@ -280,7 +296,10 @@ mod tests {
         .await
         .unwrap();
 
-        let schemas = prepare_tool_schemas(&runtime, None, None).await.unwrap().schemas;
+        let schemas = prepare_tool_schemas(&runtime, None, None)
+            .await
+            .unwrap()
+            .schemas;
         let code_mode = schemas
             .iter()
             .find(|schema| schema.name == "code_mode")

@@ -176,7 +176,10 @@ async fn code_mode_lookup_uses_the_exposed_names_not_javascript_properties() {
         "return [typeof tools.todo, typeof tools['project.create_routine'], 'nope' in tools, typeof tools.code_mode, typeof tools.toString, Object.keys(tools).includes('todo')].join();",
     )
     .await;
-    assert!(results.contains("function,undefined,false,undefined,undefined,true"), "{results}");
+    assert!(
+        results.contains("function,undefined,false,undefined,undefined,true"),
+        "{results}"
+    );
 }
 
 #[tokio::test]
@@ -193,7 +196,10 @@ async fn code_mode_names_failed_nested_calls_even_when_the_script_returns_ok() {
 #[tokio::test]
 async fn code_mode_script_that_throws_before_any_call_reports_no_tool_calls() {
     let results = code_mode_results("throw new Error('early');").await;
-    assert!(results.contains("code_mode_failed") && results.contains("early"), "{results}");
+    assert!(
+        results.contains("code_mode_failed") && results.contains("early"),
+        "{results}"
+    );
     assert!(!results.contains("Tool calls"), "{results}");
 }
 
