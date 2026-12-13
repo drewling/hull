@@ -604,6 +604,7 @@ async fn tool_error_for(
     fs::create_dir_all(&project_root).unwrap();
     fs::write(project_root.join("notes.txt"), "before\n").unwrap();
     let (project, seat, task, run) = (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
+    let expected_arguments = arguments.clone();
     let runtime = test_runtime_with_tools(
         root.path(),
         tool_then_done(tool, arguments),
@@ -624,6 +625,9 @@ async fn tool_error_for(
     .await
     .unwrap();
     let transcript = runtime.load_transcript_history(run).await.unwrap();
+    assert!(transcript.iter().flat_map(|message| message.content()).any(|block|
+        matches!(block, ContentBlock::ToolCall(call) if call.name() == tool && call.arguments() == &expected_arguments)
+    ));
     let (code, message) = transcript
         .iter()
         .flat_map(|message| message.content())
@@ -664,6 +668,28 @@ async fn write_file_explains_null_and_hash_and_never_treats_quoted_null_as_creat
     )
     .await;
     assert_ne!(code, "invalid_hash");
+    assert_eq!(contents, "before\n");
+
+    let (code, _, contents) = tool_error_for(
+        "project.write_file",
+        serde_json::json!({
+            "path":"notes.txt",
+            "content":"after",
+            "expected_hash":ContentHash::sha256(b"stale").to_string(),
+        }),
+        ToolRegistration::project_file_write,
+    )
+    .await;
+    assert_eq!(code, "write_conflict");
+    assert_eq!(contents, "before\n");
+
+    let (code, _, contents) = tool_error_for(
+        "project.write_file",
+        serde_json::json!({"path":"notes.txt","content":"after"}),
+        ToolRegistration::project_file_write,
+    )
+    .await;
+    assert_eq!(code, "invalid_tool_arguments");
     assert_eq!(contents, "before\n");
 }
 

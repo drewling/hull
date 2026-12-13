@@ -44,12 +44,11 @@ impl Runtime {
         registry
             .into_iter()
             .map(|(name, server)| {
-                let status = if server_enabled(&server)
-                    && host
-                        .sessions
-                        .iter()
-                        .any(|session| session.key().server() == name)
-                {
+                let session = host
+                    .sessions
+                    .iter()
+                    .find(|session| session.key().server() == name && server_enabled(&server));
+                let status = if session.is_some() {
                     HostMcpRecordedStatus::ToolsListed
                 } else if let Some(failure) = failures
                     .get(&None)
@@ -68,6 +67,7 @@ impl Runtime {
                     name.clone(),
                     &server,
                     status,
+                    session.is_some_and(|session| session.last_call_failed()),
                     is_builtin(&name, &saved_registry),
                 )
             })
@@ -369,6 +369,7 @@ fn summarize(
     name: String,
     server: &Value,
     status: HostMcpRecordedStatus,
+    last_call_failed: bool,
     built_in: bool,
 ) -> Result<HostMcpSummary, RuntimeError> {
     let present = |field| server.get(field).is_some_and(|value| !value.is_null());
@@ -384,6 +385,7 @@ fn summarize(
         enabled: server_enabled(server),
         built_in,
         status,
+        last_call_failed,
         revision: revision(server)?,
         fields: HostMcpFieldPresence {
             command: present("command"),

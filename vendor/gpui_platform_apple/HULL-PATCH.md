@@ -10,5 +10,7 @@ Published `gpui_platform_apple` 0.3.0 (standalone GPUI `v0.3.0`) plus the render
   Zero and destination factor OneMinusSourceAlpha, which clears the target where the quad covers.
   `Quads` batches are split into runs of normal and `Clear` quads; `draw_quads` takes a `clear` flag
   to choose the pipeline.
+- `src/metal_renderer.rs`: cap a window’s Metal layer at two drawables. A third idle
+  2560 × 1600 BGRA surface held another 15.9 MiB on the measured Mac (#7049).
 
-Drop this patch when upstream gains an equivalent.
+Drop the cutout patch when upstream gains an equivalent.

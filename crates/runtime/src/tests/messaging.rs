@@ -69,6 +69,106 @@ async fn send_message_reports_failure_without_resending() {
 }
 
 #[tokio::test]
+async fn successful_wait_for_reply_ends_the_delegator_turn_without_another_model_call() {
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let sender = SeatId::new();
+    let worker = SeatId::new();
+    let sender_task = TaskId::new();
+    let worker_task = TaskId::new();
+    let provider = Arc::new(ScriptedProvider::new(vec![tool_turn(
+        "delegate",
+        "send_message",
+        serde_json::json!({
+            "project_id": project,
+            "seat_id": worker,
+            "text": "Investigate this",
+            "wait_for_reply": true,
+        }),
+    )]));
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        provider.clone(),
+        vec![ToolRegistration::project_send_message(project)],
+    );
+    runtime
+        .create_project(project, "Wait".into(), root.path().into())
+        .await
+        .unwrap();
+    for (seat, task, name) in [
+        (sender, sender_task, "Sender"),
+        (worker, worker_task, "Worker"),
+    ] {
+        runtime
+            .create_seat(project, seat, name.into(), "worker".into())
+            .await
+            .unwrap();
+        runtime
+            .create_task(project, task, "Work".into(), seat)
+            .await
+            .unwrap();
+    }
+    runtime
+        .store_call(move |store| {
+            store.begin_run(&hull_store::NewRun {
+                id: RunId::new(),
+                target: hull_core::RunTarget::Project {
+                    project,
+                    task: worker_task,
+                },
+                seat: worker,
+                route_id: "scripted-route".into(),
+                model: "scripted".into(),
+            })
+        })
+        .await
+        .unwrap();
+    let run = RunId::new();
+    runtime
+        .generate(
+            sender,
+            crate::SeatMessageExecution {
+                run,
+                work: Some((Scope::of_project(project), sender_task)),
+                route: RouteId::from("scripted-route"),
+                max_output_tokens: None,
+            },
+            vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "delegate".into(),
+                }],
+            )],
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        runtime
+            .run_record(Some(project), run)
+            .await
+            .unwrap()
+            .unwrap()
+            .state,
+        RunState::Completed
+    );
+    let page = runtime
+        .transcript_page(Some(project), run, None, 100, 65536)
+        .await
+        .unwrap();
+    assert!(
+        page.blocks.iter().all(|block| block
+            .message
+            .content()
+            .iter()
+            .all(|part| !matches!(part, ContentBlock::Text { text } if text.is_empty()))),
+        "an empty answer breaks the next provider request"
+    );
+    assert_eq!(provider.request_count(), 1);
+}
+
+#[tokio::test]
 async fn a_new_seats_brief_leads_its_first_delegated_provider_request_only() {
     let root = tempfile::tempdir().unwrap();
     let provider = Arc::new(ScriptedProvider::new(vec![

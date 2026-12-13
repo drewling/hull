@@ -19,7 +19,6 @@ fn framed(store: &Store, pending: &PendingMessage) -> Message {
     )
     .with_sender_label(label)
 }
-
 #[test]
 #[expect(
     clippy::too_many_lines,
@@ -377,4 +376,121 @@ fn concurrent_final_replies_settle_a_request_once() {
     assert_eq!(pending.len(), 1);
     assert!(replies.iter().any(|reply| reply.id == pending[0].id));
     assert!(store.open_request(request, owner).unwrap().is_none());
+}
+
+#[test]
+fn waiting_hull_admits_both_final_answers_once_after_reopen() {
+    let dir = TempDir::new().unwrap();
+    let store = open_store(&dir);
+    let project = ProjectId::new();
+    store.create_project(project, "Group", dir.path()).unwrap();
+    let hull = SeatId::HULL_LEAD;
+    let run = NewRun {
+        id: RunId::new(),
+        target: RunTarget::Host,
+        seat: hull,
+        route_id: "route".into(),
+        model: "model".into(),
+    };
+    store.begin_run(&run).unwrap();
+    let [(a, quick), (b, slow), (c, stopped)] = ["Quick", "Slow", "Stopped"].map(|name| {
+        let task = TaskId::new();
+        let owner = SeatId::new();
+        store.create_seat(project, owner, name, "worker").unwrap();
+        let request = PendingMessage {
+            id: MessageId::new(),
+            seat: owner,
+            work: Some((project, task)),
+            from_seat: hull,
+            text: "Answer".into(),
+            display_text: None,
+            created_at: Timestamp::now(),
+            user_message: None,
+        };
+        let work = CreateWorkInput {
+            task,
+            scope: Scope::of_project(project),
+            title: "Answer".into(),
+            outcome: "Answer".into(),
+            done_condition: "Done".into(),
+            owner,
+            input: vec![framed(&store, &request)],
+        };
+        store
+            .insert_pending_message_for_run(&request, Some((&work, None)), (run.id, None))
+            .unwrap();
+        (
+            task,
+            PendingMessage {
+                id: MessageId::new(),
+                seat: hull,
+                work: None,
+                from_seat: owner,
+                text: "Same".into(),
+                display_text: None,
+                created_at: Timestamp::now(),
+                user_message: None,
+            },
+        )
+    });
+    store.group_hull_assignments(run.id, &[a, b, c]).unwrap();
+    store
+        .begin_run(&NewRun {
+            id: RunId::new(),
+            target: RunTarget::Project { project, task: c },
+            seat: stopped.from_seat,
+            route_id: "route".into(),
+            model: "model".into(),
+        })
+        .unwrap();
+    store
+        .finish_run(run.id, RunState::Completed, hull, None)
+        .unwrap();
+    store.insert_final_reply_message(&quick, None, a).unwrap();
+    assert_eq!(
+        store.pending_hull_reply(&framed(&store, &quick)).unwrap(),
+        None
+    );
+    let update = PendingMessage {
+        id: MessageId::new(),
+        ..quick.clone()
+    };
+    store.insert_pending_message(&update, None).unwrap();
+    let plain = framed(&store, &update);
+    assert_eq!(store.pending_hull_reply(&plain).unwrap(), Some(plain));
+    drop(store);
+    let store = open_store(&dir);
+    assert_eq!(
+        store.waiting_hull_reply(project, c).unwrap(),
+        Some(quick.clone())
+    );
+    store.insert_final_reply_message(&slow, None, b).unwrap();
+    let combined = store
+        .pending_hull_reply(&framed(&store, &slow))
+        .unwrap()
+        .unwrap();
+    assert_eq!(combined.display_text(), Some("Quick: Same\n\nSlow: Same"));
+    let next = NewRun {
+        id: RunId::new(),
+        ..run
+    };
+    store
+        .admit_generate(
+            &next,
+            GenerateAdmissionOptions {
+                initial_user_turn: Some(&combined),
+                pending_message: Some(&slow),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(store.pending_messages(None).unwrap(), vec![update]);
+    assert_eq!(
+        store.pending_hull_reply(&framed(&store, &quick)).unwrap(),
+        None
+    );
+    assert_eq!(
+        store.transcripts_for_run(next.id).unwrap()[0].message,
+        combined
+    );
 }

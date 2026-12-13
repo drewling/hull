@@ -35,6 +35,8 @@ struct SendMessageArguments {
     mission_id: Option<MissionId>,
     slice_id: Option<SliceId>,
     text: String,
+    #[serde(default)]
+    wait_for_reply: bool,
     #[serde(rename = "final", default)]
     is_final: bool,
 }
@@ -79,7 +81,8 @@ pub(crate) fn tool_schema() -> ToolSchema {
                 "mission_id": {"type": "string", "description": "An existing mission of the recipient's project this assignment belongs to. Omit for ordinary work."},
                 "slice_id": {"type": "string", "description": "An existing slice of that mission; its mission is implied. Omit for ordinary work."},
                 "text": {"type": "string", "description": "The message."},
-                "final": {"type": "boolean", "description": "True only when this message is your complete final answer to the sender's request, so no automatic answer follows. Leave unset for updates and questions."}
+                "final": {"type": "boolean", "description": "True only when this message is your complete final answer to the sender's request, so no automatic answer follows. Leave unset for updates and questions."},
+                "wait_for_reply": {"type": "boolean", "description": "Set true only on the last successful work request to a project seat when waiting for its final reply is all that remains. Omit it while you have independent work or are sending an update, question, or final answer. You can send work to several seats in this turn, then set it only on the last request."}
             },
             "required": ["text"],
             "additionalProperties": false
@@ -114,6 +117,12 @@ pub(crate) async fn send_message(
     };
     if arguments.text.trim().is_empty() {
         return tool_error("invalid_message", "`text` must not be empty.");
+    }
+    if arguments.wait_for_reply && arguments.is_final {
+        return tool_error(
+            "invalid_message",
+            "wait_for_reply cannot be combined with final.",
+        );
     }
     let project = context.run.project();
     let (target, name_project) = match (
@@ -191,6 +200,7 @@ pub(crate) async fn send_message(
         .await
     {
         Ok(Some((seat, work))) => {
+            let wait_for_reply = arguments.wait_for_reply && work.is_some();
             let recipient = if arguments.seat_id.is_some() {
                 match runtime
                     .sender_label(arguments.project_id.or(project), seat)
@@ -216,6 +226,7 @@ pub(crate) async fn send_message(
                     "seat": seat,
                     "project": work.map(|(project, _)| project),
                     "task": work.map(|(_, task)| task),
+                    "wait_for_reply": wait_for_reply,
                     "message": format!("Message accepted for delivery to {recipient}. {reply}Do not resend while waiting for a reply."),
                 })
                 .to_string(),
@@ -374,6 +385,10 @@ impl Runtime {
         scope: Option<(MissionId, Option<SliceId>)>,
         settles: Settle,
     ) -> Result<Option<(ProjectId, TaskId)>, SendMessageFailure> {
+        // Opening a project drains its saved messages. Do that before saving this one.
+        if let Some(project) = project {
+            self.prepare_seat_project(project).await?;
+        }
         let text = text + &self.worktree_note(from_seat).await?;
         let message = PendingMessage {
             id: MessageId::new(),
@@ -649,11 +664,13 @@ impl Runtime {
     async fn finish_delivery(&self, started: StartedDelivery) {
         let StartedDelivery { handle, answer } = started;
         let finished = handle.wait_for_completion().await;
+        let hull_delivery = answer.is_none();
         if let Some(answer) = answer {
             self.send_final_answer(answer).await;
         }
         match finished {
             Ok(()) => crate::ask_user::route_waiting_away_questions(self).await,
+            Err(RuntimeError::RunNotActive) if hull_delivery => (),
             Err(error) => tracing::warn!(%error, "message delivery did not complete"),
         }
     }
@@ -697,6 +714,17 @@ impl Runtime {
         let answer = match record.state {
             RunState::Completed if !outcome.handed_off && !outcome.asked => outcome.reply,
             RunState::Failed => Some(failure_text(record.error.as_deref())),
+            RunState::Cancelled | RunState::Interrupted if to == self.hull_seat_id() => {
+                match self
+                    .store_call(move |store| store.waiting_hull_reply(project, task))
+                    .await
+                {
+                    Ok(Some(pending)) => self.spawn_delivery(pending),
+                    Ok(None) => (),
+                    Err(error) => tracing::warn!(%error, "waiting reply could not be read"),
+                }
+                return;
+            }
             _ => None,
         };
         let Some(answer) = answer else { return };

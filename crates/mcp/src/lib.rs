@@ -155,6 +155,7 @@ pub struct McpSession {
     instructions: Option<String>,
     /// Set when the server ended this session or the connection dropped; nothing can use it again.
     lost: AtomicBool,
+    last_call_failed: AtomicBool,
 }
 
 #[derive(Default)]
@@ -496,6 +497,7 @@ impl McpSession {
             admitted: tokio_util::task::TaskTracker::new(),
             instructions,
             lost: AtomicBool::new(false),
+            last_call_failed: AtomicBool::new(false),
         })
     }
 
@@ -514,6 +516,13 @@ impl McpSession {
     #[must_use]
     pub fn is_lost(&self) -> bool {
         self.lost.load(Ordering::SeqCst) || self.peer.is_transport_closed()
+    }
+
+    /// Whether the latest non-cancelled dispatch failed at the transport or MCP level.
+    /// Listing tools does not clear a failure.
+    #[must_use]
+    pub fn last_call_failed(&self) -> bool {
+        self.last_call_failed.load(Ordering::Relaxed)
     }
 
     /// List every tool, including all server-provided pages, and refresh the
@@ -653,7 +662,7 @@ impl McpSession {
             biased;
             () = cancellation.cancelled() => return Err(McpError::CallFailed("cancelled after dispatch".into())),
             () = self.cancellation.cancelled() => return Err(McpError::CallFailed("session closed after dispatch".into())),
-            () = tokio::time::sleep_until(deadline) => return Err(McpError::CallFailed("no reply before the call deadline".into())),
+            () = tokio::time::sleep_until(deadline) => Err(McpError::CallFailed("no reply before the call deadline".into())),
             result = self.peer.call_tool_once(request) => result.map_err(|source| {
                 let error = McpError::caused(McpError::CallFailed("MCP tool call failed".into()), source);
                 if matches!(
@@ -663,9 +672,13 @@ impl McpSession {
                     self.lost.store(true, Ordering::SeqCst);
                 }
                 error
-            })?,
+            }),
         };
-        let rmcp::model::CallToolResponse::Complete(response) = response else {
+        self.last_call_failed.store(
+            !matches!(&response, Ok(rmcp::model::CallToolResponse::Complete(reply)) if !reply.is_error.unwrap_or(false)),
+            Ordering::Relaxed,
+        );
+        let rmcp::model::CallToolResponse::Complete(response) = response? else {
             return Err(McpError::CallFailed(
                 "server returned a non-final tool response".into(),
             ));

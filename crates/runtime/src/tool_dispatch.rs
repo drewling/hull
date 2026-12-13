@@ -232,8 +232,23 @@ impl Runtime {
         Ok(tools)
     }
 
-    /// Opens a project a call targets so its own registrations can run the call.
-    async fn open_targeted_project(&self, project: ProjectId) -> Result<(), ToolOutcome> {
+    pub(crate) async fn prepare_seat_project(
+        &self,
+        project: ProjectId,
+    ) -> Result<(), RuntimeError> {
+        // A caller-supplied project tool set must not be expanded or replaced on delivery.
+        if self
+            .inner
+            .tools
+            .keys()
+            .any(|(scope, _)| *scope == Some(project))
+        {
+            return Ok(());
+        }
+        self.open_project_context(project).await
+    }
+
+    async fn open_project_context(&self, project: ProjectId) -> Result<(), RuntimeError> {
         if self.has_project_context(project) {
             return Ok(());
         }
@@ -244,11 +259,8 @@ impl Runtime {
         self.register_host_project_context(&data_dir, project)
             .await
             .map_err(|error| {
-                tracing::warn!(%project, %error, "targeted project could not open");
-                crate::tools::tool_error(
-                    "invalid_project_root",
-                    "The target project could not be opened; no tool was run.",
-                )
+                tracing::warn!(%project, %error, "project context could not open");
+                RuntimeError::InvalidProjectRoot
             })
     }
 
@@ -410,8 +422,14 @@ impl Runtime {
                     ),
                 );
             }
-            if let Err(outcome) = self.open_targeted_project(project).await {
-                return finish_tool_call(call, outcome);
+            if self.open_project_context(project).await.is_err() {
+                return finish_tool_call(
+                    call,
+                    crate::tools::tool_error(
+                        "invalid_project_root",
+                        "The target project could not be opened; no tool was run.",
+                    ),
+                );
             }
         }
         // A targeted call runs the target project's own registration.

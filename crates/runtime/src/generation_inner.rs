@@ -122,6 +122,8 @@ impl Runtime {
             let mut turn_loop = turn_loop::TurnLoop::new(turn_limit);
             let mut final_text = String::new();
             let mut final_reasoning = String::new();
+            let mut reported_task_result = None;
+            let mut yielding_for_reply = false;
             let mut provider_error = None;
             let mut context_window_retry_used = false;
             let mut context_window_retry_pending = false;
@@ -468,7 +470,7 @@ impl Runtime {
                         },
                         model_call::ProviderCallState {
                             final_text: &mut final_text,
-                                final_reasoning: &mut final_reasoning,
+                            final_reasoning: &mut final_reasoning,
                             context_window_retry_used: &mut context_window_retry_used,
                             context_window_retry_pending: &mut context_window_retry_pending,
                             context_window_retry_original: &mut context_window_retry_original,
@@ -601,7 +603,9 @@ impl Runtime {
                             provider_error: &mut provider_error,
                             awaiting_user_answer: &mut awaiting_user_answer,
                             final_text: &mut final_text,
-                                final_reasoning: &mut final_reasoning,
+                            final_reasoning: &mut final_reasoning,
+                            reported_task_result: &mut reported_task_result,
+                            yielding_for_reply: &mut yielding_for_reply,
                             protected_context: &mut protected_context,
                             turn_loop: &mut turn_loop,
                         },
@@ -635,7 +639,7 @@ impl Runtime {
             // A failed run publishes no partial answer, except the notice for a blocked prompt and
             // the closing summary of a run stopped at its turn limit; a blank answer is saved only for a run that completed.
             let prompt_blocked = matches!(provider_error, Some(RuntimeError::PromptBlocked(_)));
-            if (completed && !was_cancelled)
+            if (completed && !was_cancelled && !yielding_for_reply)
                 || (!final_text.is_empty()
                     && (was_cancelled || prompt_blocked || max_turns_stop_requested))
             {
@@ -751,6 +755,10 @@ impl Runtime {
                     state,
                     error,
                     source_work_evidence,
+                    (state == RunState::Completed)
+                        .then_some(reported_task_result)
+                        .flatten()
+                        .filter(|(_, _, result)| final_text.trim() == result.trim()),
                 )
                 .await;
                 if completes_work && let Some(error) = persist_error.take() {
@@ -761,6 +769,7 @@ impl Runtime {
                         &context,
                         RunState::Failed,
                         generation_finalization::failure_detail(Some(&error)),
+                        None,
                         None,
                     )
                     .await;

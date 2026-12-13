@@ -33,6 +33,7 @@ pub(super) async fn persist_terminal_state(
     state: RunState,
     error: Option<String>,
     completing: Option<(TaskId, ArtifactRef)>,
+    reported_task_result: Option<(TaskId, RunId, String)>,
 ) -> Option<RuntimeError> {
     let run = context.run;
     let owner = context.owner;
@@ -40,14 +41,17 @@ pub(super) async fn persist_terminal_state(
     let changes = runtime.inner.changes.clone();
     runtime
         .store_call(move |store| {
-            match &completing {
-                Some((task, evidence)) if state == RunState::Completed => {
+            match (&completing, reported_task_result) {
+                (Some((task, evidence)), _) if state == RunState::Completed => {
                     store.finish_run_completing_work(
                         run,
                         owner,
                         *task,
                         std::slice::from_ref(evidence),
                     )?;
+                }
+                (None, Some(result)) if state == RunState::Completed => {
+                    store.finish_run_with_reported_hull_result(run, owner, &result)?;
                 }
                 _ => store.finish_run(run, state, owner, error.as_deref())?,
             }
