@@ -309,7 +309,8 @@ async fn run_activity_shows_each_call_and_result_in_order_and_enforces_scope() {
     let body = "word ".repeat(100);
     let tail = |offset: u64| {
         json!({"text": body, "offset": offset, "end_offset": 15_390_675, "total_bytes": 15_390_675,
-               "has_more": false, "complete": false})
+               "has_more": false, "complete": false,
+               "location": "https://secret-user:secret-password@example.test/path?token=hunter2#secret-fragment"})
     };
     // (tool, arguments, outcome) in order; 12 calls make 24 transcript messages plus one text.
     let mut steps = vec![
@@ -432,7 +433,12 @@ async fn run_activity_shows_each_call_and_result_in_order_and_enforces_scope() {
     assert_eq!(tail["offset"], 15_325_139);
     assert_eq!(tail["total_bytes"], 15_390_675);
     assert_eq!(tail["complete"], false);
-    assert_eq!(tail["text_chars"], 500);
+    assert_eq!(head["text"], "[500 chars]");
+    assert_eq!(tail["text"], "[500 chars]");
+    assert_eq!(
+        tail["location"], "[83 chars]",
+        "short tool-result strings are summaries too"
+    );
     assert_eq!(messages[3]["tool_results"][0]["tool"], "project.read_file");
     // A failure and its retry are separate, typed null stays null, credentials are redacted.
     assert_eq!(messages[5]["tool_results"][0]["status"], "error");
@@ -440,10 +446,7 @@ async fn run_activity_shows_each_call_and_result_in_order_and_enforces_scope() {
     let failed_arguments = &messages[4]["tool_calls"][0]["arguments"];
     assert!(failed_arguments["new_string"].is_null());
     assert_eq!(failed_arguments["api_token"], "[redacted]");
-    assert_eq!(
-        failed_arguments["redirect"],
-        "https://example.test/path?token="
-    );
+    assert_eq!(failed_arguments["redirect"], "[83 chars]");
     assert_eq!(
         messages[6]["tool_calls"][0]["arguments"]["new_string"],
         "null"

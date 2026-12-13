@@ -8,7 +8,6 @@ use std::collections::HashMap;
 
 const PAGE_MESSAGES: u32 = 20;
 const TEXT_CHARS: usize = 1_200;
-const VALUE_CHARS: usize = 160;
 const MESSAGE_CHARS: usize = 300;
 
 #[derive(Serialize)]
@@ -150,8 +149,8 @@ fn sensitive(name: &str) -> bool {
     .any(|marker| name.contains(marker))
 }
 
-/// Top-level fields with their types kept (JSON null stays null, `"null"` stays text); long text,
-/// nested values and credential-named fields are shortened.
+/// Top-level fields retain non-text JSON types. Text is summarized so tool inputs and outputs
+/// cannot disclose arbitrary command arguments or result bodies.
 fn summarize(value: &Value) -> Value {
     let Value::Object(fields) = value else {
         return scalar(value);
@@ -173,44 +172,12 @@ fn summarize(value: &Value) -> Value {
 
 fn scalar(value: &Value) -> Value {
     match value {
-        Value::String(text) => match clip(&redact_url_values(text), VALUE_CHARS) {
-            (shown, false) => json!(shown),
-            (shown, true) => json!(format!("{shown}... ({} chars)", text.chars().count())),
-        },
+        Value::String(text) if text == "null" => json!(text),
+        Value::String(text) => json!(format!("[{} chars]", text.chars().count())),
         Value::Array(items) => json!(format!("[{} items]", items.len())),
         Value::Object(fields) => json!(format!("{{{} fields}}", fields.len())),
         other => other.clone(),
     }
-}
-
-/// Keeps a URL useful for identifying a host and path while omitting credentials and opaque parts.
-fn redact_url_values(value: &str) -> String {
-    let Ok(mut url) = url::Url::parse(value) else {
-        return value.to_owned();
-    };
-    if url.username().is_empty()
-        && url.password().is_none()
-        && url.query().is_none()
-        && url.fragment().is_none()
-    {
-        return value.to_owned();
-    }
-    let names: Vec<String> = url
-        .query_pairs()
-        .map(|(name, _)| name.into_owned())
-        .collect();
-    if url.set_username("").is_err() || url.set_password(None).is_err() {
-        return String::new();
-    }
-    url.set_fragment(None);
-    if names.is_empty() {
-        url.set_query(None);
-    } else {
-        url.query_pairs_mut()
-            .clear()
-            .extend_pairs(names.iter().map(|name| (name, "")));
-    }
-    url.into()
 }
 
 fn outcome(outcome: &ToolOutcome) -> Value {
@@ -224,21 +191,10 @@ fn outcome(outcome: &ToolOutcome) -> Value {
                 })
                 .collect::<Vec<_>>()
                 .join("\n");
-            // Page and command results are JSON objects: keep their scalar fields (offset, sizes,
-            // completeness, exit status) and drop the body.
+            // Page and command results are JSON objects: keep their typed metadata and summarize
+            // every text field as tool arguments do.
             let summary = match serde_json::from_str::<Value>(&text) {
-                Ok(Value::Object(fields)) => Value::Object(
-                    fields
-                        .iter()
-                        .map(|(key, value)| match value {
-                            Value::String(body) if body.chars().count() > VALUE_CHARS => {
-                                (format!("{key}_chars"), json!(body.chars().count()))
-                            }
-                            _ if sensitive(key) => (key.clone(), json!("[redacted]")),
-                            _ => (key.clone(), scalar(value)),
-                        })
-                        .collect(),
-                ),
+                Ok(value @ Value::Object(_)) => summarize(&value),
                 _ => json!({"chars": text.chars().count(), "lines": text.lines().count()}),
             };
             json!({"status": "success", "summary": summary})
