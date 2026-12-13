@@ -77,14 +77,20 @@ pub(super) async fn prepare_tool_schemas(
     project: Option<ProjectId>,
     previous: Option<&PreparedTools>,
 ) -> Result<PreparedTools, RuntimeError> {
-    let github_skill_install_enabled = match runtime.github_skill_agent_install_enabled().await {
+    // Both read independent local state. Starting a configured server can take a round trip, so
+    // do not make a fresh seat wait for the unrelated skill preference first.
+    let (github_skill_install_enabled, host_mcp) = tokio::join!(
+        runtime.github_skill_agent_install_enabled(),
+        runtime.start_host_mcp(),
+    );
+    let github_skill_install_enabled = match github_skill_install_enabled {
         Ok(enabled) => enabled,
         Err(error) => {
             tracing::warn!(%error, "GitHub skill install setting unavailable; omitting agent tool");
             false
         }
     };
-    if let Err(error) = runtime.start_host_mcp().await {
+    if let Err(error) = host_mcp {
         tracing::warn!(%error, "local MCP servers did not start; their tools are unavailable");
     }
     let mut tools = runtime.scope_tools(project)?;
