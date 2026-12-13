@@ -237,9 +237,11 @@ pub(super) async fn edit(
         let old_for_edit = old_string.to_owned();
         let new_for_edit = new_string.to_owned();
         let page_cancellation = cancellation.clone();
+        let page_for_edit = page_range.clone();
         let prepared = tokio::task::spawn_blocking(move || {
             replace_page_to_file(
                 &target_for_edit,
+                &page_for_edit,
                 offset,
                 &old_for_edit,
                 &new_for_edit,
@@ -250,8 +252,14 @@ pub(super) async fn edit(
         .await;
         let prepared = match prepared {
             Ok(Ok(Some(result))) => result,
-            Ok(Ok(None) | Err(PageEditError::MatchFailed)) => {
+            Ok(Ok(None)) => {
                 return error("edit_match_failed", "old_string does not match at offset");
+            }
+            Ok(Err(PageEditError::MatchFailed(found))) => {
+                return error(
+                    "edit_match_failed",
+                    page_mismatch_message(offset, &page_range, &found),
+                );
             }
             Ok(Err(PageEditError::Changed)) => {
                 invalidate_read(runtime, project, run.owner, run.run, &raw_path);
@@ -361,7 +369,8 @@ pub(super) use crate::tools::tool_error as error;
 enum PageEditError {
     Io,
     Changed,
-    MatchFailed,
+    /// Absolute offsets where `old_string` occurs inside the unchanged bytes the agent read.
+    MatchFailed(Vec<u64>),
     Cancelled,
 }
 
@@ -372,8 +381,57 @@ struct LineEndingCounts {
     cr: u64,
 }
 
+const MAX_REPORTED_MATCHES: usize = 5;
+
+fn page_mismatch_message(offset: u64, page: &Range<u64>, found: &[u64]) -> String {
+    let (start, end) = (page.start, page.end);
+    let head =
+        format!("old_string does not match at byte offset {offset} (bytes read: {start}..{end}).");
+    match found {
+        [] => format!("{head} It does not occur in those bytes; read the page that holds it."),
+        [only] => format!(
+            "{head} It occurs once in those bytes, at offset {only}; retry with that offset."
+        ),
+        many => {
+            let list = many
+                .iter()
+                .map(u64::to_string)
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!(
+                "{head} It occurs at offsets {list} (first {MAX_REPORTED_MATCHES} shown); choose the intended one."
+            )
+        }
+    }
+}
+
+/// Where `old` occurs in the page bytes, read only after the whole-file hash matched the read.
+fn find_in_page(
+    source: &mut File,
+    page: &Range<u64>,
+    old: &str,
+) -> Result<Vec<u64>, PageEditError> {
+    let len = usize::try_from(page.end - page.start).map_err(|_| PageEditError::Io)?;
+    source
+        .seek(SeekFrom::Start(page.start))
+        .map_err(|_| PageEditError::Io)?;
+    let mut bytes = vec![0; len];
+    source
+        .read_exact(&mut bytes)
+        .map_err(|_| PageEditError::Changed)?;
+    let Ok(text) = String::from_utf8(bytes) else {
+        return Ok(Vec::new());
+    };
+    Ok(text
+        .match_indices(old)
+        .take(MAX_REPORTED_MATCHES)
+        .map(|(at, _)| page.start + at as u64)
+        .collect())
+}
+
 fn replace_page_to_file(
     target: &ProjectMutationTarget,
+    page: &Range<u64>,
     offset: u64,
     old: &str,
     new: &str,
@@ -399,12 +457,12 @@ fn replace_page_to_file(
     {
         return Err(PageEditError::Changed);
     }
-    let old_len = u64::try_from(old.len()).map_err(|_| PageEditError::MatchFailed)?;
+    let old_len = u64::try_from(old.len()).map_err(|_| PageEditError::Io)?;
     let replace_end = offset
         .checked_add(old_len)
-        .ok_or(PageEditError::MatchFailed)?;
+        .ok_or(PageEditError::MatchFailed(Vec::new()))?;
     if replace_end > source_len {
-        return Err(PageEditError::MatchFailed);
+        return Err(PageEditError::MatchFailed(Vec::new()));
     }
 
     source
@@ -426,7 +484,12 @@ fn replace_page_to_file(
         .map_err(|_| PageEditError::Changed)?;
     second_hash.update(&observed_old);
     if observed_old != old.as_bytes() {
-        return Err(PageEditError::MatchFailed);
+        let found = find_in_page(&mut source, page, old)?;
+        let after = source.metadata().map_err(|_| PageEditError::Io)?;
+        if before.len() != after.len() || before.modified().ok() != after.modified().ok() {
+            return Err(PageEditError::Changed);
+        }
+        return Err(PageEditError::MatchFailed(found));
     }
 
     let suffix_len = source_len - replace_end;
