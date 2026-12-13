@@ -4,9 +4,16 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 
 ## v0.1.0-alpha.42 (2026-12-13)
 
+### Improved
+
+- Hull can wait for several teammates in one handoff and answer once they’ve all replied. You can keep chatting while they work.
+- Project leads receive a shorter brief, and Hull checks skill settings while connected tools start up.
+- When an MCP server lists tools but a call fails, Hull now reports the failed call separately. The warning clears after a successful call.
+
 ### Fixed
 
-- When you or a seat read a teammate's finished result, Hull no longer delivers the same answer again as a separate automatic reply that costs another model turn. Partial reads, failures and unseen replies still arrive.
+- New project seats can read files and schedule routines on their first assignment, even if you haven’t opened the project.
+- When Hull reads a teammate’s complete result and sends it to you verbatim, it no longer spends another turn repeating that result. Unseen replies still arrive.
 
 ## v0.1.0-alpha.41 (2026-12-13)
 
