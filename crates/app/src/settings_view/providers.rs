@@ -25,6 +25,7 @@ pub(super) use completion::schedule_toasts as schedule_feedback_toasts;
 use completion::{reconnect_completion, sign_in_error_completion};
 use route_management::RouteManagement;
 use rows::render_connection_list;
+use tokio_util::sync::CancellationToken;
 
 use super::{SettingsEvent, SettingsView};
 use crate::{
@@ -97,7 +98,11 @@ struct ProviderActionContext {
 #[derive(Clone, Copy)]
 enum ProfileStatus {
     Checking,
+    /// A saved session exists; the model list request is confirming the provider accepts it.
+    Verifying,
     SignInRequired,
+    /// The provider could not be reached or answered with an error; retry on user action only.
+    AccessUnchecked,
     Observed(OAuthCredentialObservationState),
     Unavailable,
 }
@@ -712,18 +717,70 @@ impl ProviderProfiles {
         result: Result<OAuthProfileCredentialObservation, hull_runtime::ProviderConnectionError>,
         cx: &mut Context<SettingsView>,
     ) {
-        let Some(row) = self
-            .rows
+        let state = match result {
+            Ok(observation) => observation.state,
+            Err(_) => {
+                if let Some(row) = self.row_mut(route_id) {
+                    row.status = ProfileStatus::Unavailable;
+                }
+                cx.notify();
+                return;
+            }
+        };
+        if matches!(state, OAuthCredentialObservationState::SavedSession { .. }) {
+            self.verify_access(route_id, state, cx);
+        } else if let Some(row) = self.row_mut(route_id) {
+            row.status = ProfileStatus::Observed(state);
+        }
+        cx.notify();
+    }
+
+    fn row_mut(&mut self, route_id: &hull_runtime::RouteId) -> Option<&mut ProviderProfileRow> {
+        self.rows
             .iter_mut()
             .find(|row| row.option.route_id.as_str() == route_id.as_str())
-        else {
+    }
+
+    /// Confirms a saved session with the model list request, the cheapest real provider call
+    /// Hull already makes. Runs after sign-in, at launch and on retry, never in a loop.
+    fn verify_access(
+        &mut self,
+        route_id: &hull_runtime::RouteId,
+        saved: OAuthCredentialObservationState,
+        cx: &mut Context<SettingsView>,
+    ) {
+        let (Some(data), Some(base)) = (self.data.clone(), self.credential_base(route_id)) else {
             return;
         };
-        row.status = match result {
-            Ok(observation) => ProfileStatus::Observed(observation.state),
-            Err(_) => ProfileStatus::Unavailable,
+        let data = crate::runtime_data::RuntimeModelData::new(data, None);
+        let Some(row) = self.row_mut(route_id) else {
+            return;
         };
-        cx.notify();
+        row.status = ProfileStatus::Verifying;
+        let route_id = route_id.clone();
+        row.observation_task = Some(cx.spawn(async move |this, cx| {
+            let answer = crate::model_catalog::live(&data, base, &CancellationToken::new()).await;
+            this.update(cx, |view, cx| {
+                if let Some(answer) = answer {
+                    view.provider_profiles
+                        .apply_verification(&route_id, saved, answer.err(), cx);
+                }
+            })
+            .ok();
+        }));
+    }
+
+    fn apply_verification(
+        &mut self,
+        route_id: &hull_runtime::RouteId,
+        saved: OAuthCredentialObservationState,
+        error: Option<crate::model_catalog::ListError>,
+        cx: &mut Context<SettingsView>,
+    ) {
+        if let Some(row) = self.row_mut(route_id) {
+            row.status = verified_status(saved, error.as_ref());
+            cx.notify();
+        }
     }
 
     /// Hands the pasted code to the Claude sign-in waiting on this row and empties the field.
@@ -881,6 +938,18 @@ impl ProviderProfiles {
     }
 }
 
+/// A saved session is connected only once the provider accepted it.
+fn verified_status(
+    saved: OAuthCredentialObservationState,
+    error: Option<&crate::model_catalog::ListError>,
+) -> ProfileStatus {
+    match error {
+        None => ProfileStatus::Observed(saved),
+        Some(error) if error.sign_in_required => ProfileStatus::SignInRequired,
+        Some(_) => ProfileStatus::AccessUnchecked,
+    }
+}
+
 async fn complete_profile_action(
     data: &RuntimeHostData,
     route_id: &hull_runtime::RouteId,
@@ -920,5 +989,37 @@ fn provider_action_context(
         restore_focus,
         parent_focus,
         window_handle: view.window_handle,
+    }
+}
+
+#[cfg(test)]
+mod verification_tests {
+    use super::*;
+    use crate::model_catalog::ListError;
+    use rows::status_presentation;
+
+    const SAVED: OAuthCredentialObservationState = OAuthCredentialObservationState::SavedSession {
+        access_token_expires_at_unix_seconds: 0,
+        access_token_expired: false,
+    };
+
+    fn text(error: Option<ListError>) -> String {
+        status_presentation(verified_status(SAVED, error.as_ref()))
+    }
+
+    #[test]
+    fn a_saved_session_reads_connected_only_after_the_provider_accepts_it() {
+        assert_eq!(status_presentation(ProfileStatus::Verifying), "Checking…");
+        assert_eq!(text(None), "Connected");
+        let refused = ListError {
+            message: "401".to_owned(),
+            sign_in_required: true,
+        };
+        assert_eq!(text(Some(refused)), "Access was refused. Sign in again.");
+        let offline = ListError {
+            message: "offline".to_owned(),
+            sign_in_required: false,
+        };
+        assert_eq!(text(Some(offline)), "Couldn't check access. Retry.");
     }
 }

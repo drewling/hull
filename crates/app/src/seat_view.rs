@@ -20,7 +20,7 @@ mod queued;
 mod send;
 mod team_tiles;
 pub(crate) use send::ResultFollowUp;
-pub(crate) use team_tiles::{SelectSeat, TeamTiles, team_tile_bindings};
+pub(crate) use team_tiles::{SelectSeat, TeamTiles, TilesLeft, team_tile_bindings};
 pub(crate) mod welcome;
 
 use std::{
@@ -278,10 +278,19 @@ impl SeatView {
         tiles: Option<Entity<TeamTiles>>,
         cx: &mut Context<Self>,
     ) {
-        if self.team_tiles != tiles {
-            self.team_tiles = tiles;
-            cx.notify();
+        // Notifies even for the same grid: its leaving state changes the header toggle.
+        let left = self.team_tiles.is_some() && tiles.is_none();
+        if let Some(tiles) = &tiles {
+            let (seat, transcript) = (self.target.seat, self.transcript.clone());
+            tiles.update(cx, |tiles, cx| tiles.share_transcript(seat, transcript, cx));
         }
+        if left {
+            self.transcript.update(cx, |transcript, _| {
+                transcript.set_turn_navigator_hidden(false)
+            });
+        }
+        self.team_tiles = tiles;
+        cx.notify();
     }
 
     pub(crate) fn seat(&self) -> Option<&RuntimeSeatView> {
@@ -1013,20 +1022,6 @@ impl SeatView {
         }));
     }
 
-    /// A seat or editor may have saved the file the viewer shows; the viewer re-reads it.
-    fn refresh_open_file(&self, cx: &mut Context<Self>) {
-        let (Some(window), preview) = (cx.active_window(), self.file_preview.clone()) else {
-            return;
-        };
-        cx.defer(move |cx| {
-            window
-                .update(cx, |_, window, cx| {
-                    preview.update(cx, |preview, cx| preview.refresh_open_file(window, cx));
-                })
-                .ok();
-        });
-    }
-
     fn observe_run_changes(&mut self, cx: &mut Context<Self>) {
         use hull_runtime::RuntimeChange;
         use tokio::sync::broadcast::error::RecvError;
@@ -1042,7 +1037,6 @@ impl SeatView {
                             if project.is_some() && project == view.target.project {
                                 view.file_preview
                                     .update(cx, |preview, cx| preview.refresh_project_folders(cx));
-                                view.refresh_open_file(cx);
                             }
                         });
                         if open.is_err() {
@@ -1057,7 +1051,6 @@ impl SeatView {
                 if this
                     .update(cx, |view, cx| {
                         let target = view.target;
-                        view.refresh_open_file(cx);
                         if change.is_some_and(|change| {
                             change.project != target.project || change.owner != target.seat
                         }) {

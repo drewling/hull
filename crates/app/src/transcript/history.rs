@@ -390,6 +390,7 @@ impl TranscriptView {
             .zip(&replacement[prefix..prefix + new_len])
             .take_while(|(a, b)| a.key() == b.key())
             .count();
+        let old_last = self.rows.len().checked_sub(1);
         self.edit_rows(|rows| {
             rows.splice(range, replacement);
         });
@@ -399,6 +400,16 @@ impl TranscriptView {
         if old_len > paired || new_len > paired {
             self.list
                 .splice(start + paired..start + old_len, new_len - paired);
+        }
+        // The last row also carries the live reply, status and bottom rest, so a row that
+        // gains or loses that place is measured again where it stands.
+        let new_last = self.rows.len().checked_sub(1);
+        if old_last != new_last {
+            for index in old_last.into_iter().chain(new_last) {
+                if index < self.rows.len() {
+                    self.list.remeasure_items(index..index + 1);
+                }
+            }
         }
     }
 

@@ -32,20 +32,20 @@ use gpui::{
     IntoElement, KeyBinding, Keystroke, ParentElement, Pixels, Render, Rgba, SharedString,
     StatefulInteractiveElement, Styled, StyledText, TextRun, Window, div, prelude::*, px,
 };
+use gpui_component::IconName;
 use gpui_component::{
-    ActiveTheme as _, Icon,
+    ActiveTheme as _,
     input::{Copy, Paste},
     tooltip::Tooltip,
 };
-use gpui_kit::{TestSupportExt as _, assets::IconName};
+use gpui_kit::TestSupportExt as _;
 use tokio::sync::mpsc;
 
 use super::SeatView;
 use crate::components::resize_divider;
 use crate::theme::{
-    ActiveHullTheme as _, BODY_SIZE, FILE_DIVIDER_HIT_WIDTH, INLINE_ICON_SIZE, META_SIZE,
-    TERMINAL_CARET_HEIGHT, TERMINAL_DIM_OPACITY, TERMINAL_HEADER_HEIGHT, TERMINAL_LINE_HEIGHT,
-    Theme, spacing,
+    ActiveHullTheme as _, BODY_SIZE, FILE_DIVIDER_HIT_WIDTH, META_SIZE, TERMINAL_CARET_HEIGHT,
+    TERMINAL_DIM_OPACITY, TERMINAL_HEADER_HEIGHT, TERMINAL_LINE_HEIGHT, Theme, spacing,
 };
 
 type Term = alacritty_terminal::Term<Events>;
@@ -349,8 +349,9 @@ impl TerminalTabs {
         self.tabs.iter().position(|tab| tab.session == *session)
     }
 
-    fn active_session(&self) -> &Entity<TerminalSession> {
-        &self.tabs[self.active].session
+    /// `None` in the window between the last tab closing and the panel being dropped.
+    fn active_session(&self) -> Option<&Entity<TerminalSession>> {
+        self.tabs.get(self.active).map(|tab| &tab.session)
     }
 }
 
@@ -442,7 +443,7 @@ impl TerminalPanel {
     }
 
     fn active_grid(&self, cx: &App) -> Option<&Entity<TerminalGrid>> {
-        let active = self.tabs.read(cx).active_session();
+        let active = self.tabs.read(cx).active_session()?;
         self.grids
             .iter()
             .find(|(session, _)| session == active)
@@ -753,7 +754,12 @@ impl SeatView {
             return;
         };
         terminal.tabs.update(cx, |tabs, cx| tabs.close(index, cx));
-        if let Some(terminal) = &self.terminal {
+        // Closing the last tab drops the panel and refocuses the composer through `TerminalExited`.
+        if let Some(terminal) = self
+            .terminal
+            .as_ref()
+            .filter(|t| !t.tabs.read(cx).tabs.is_empty())
+        {
             terminal.focus(window, cx);
         }
     }
@@ -772,6 +778,9 @@ impl SeatView {
         };
         let tabs = terminal.tabs.read(cx);
         let count = tabs.tabs.len() as isize;
+        if count == 0 {
+            return;
+        }
         let next = (tabs.active as isize + step).rem_euclid(count) as usize;
         self.select_terminal_tab(next, window, cx);
     }
@@ -875,7 +884,7 @@ impl SeatView {
     }
 
     fn terminal_header(&mut self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
-        use gpui_component::tab::{Tab, TabBar};
+        use crate::components::{ActionSize, ActionVariant, action_button, quiet_icon_action};
 
         let Some(terminal) = &self.terminal else {
             return div();
@@ -883,28 +892,67 @@ impl SeatView {
         let tabs = terminal.tabs.read(cx);
         let active = tabs.active;
         let closable = tabs.tabs.len() > 1;
-        let folder = tabs.active_session().read(cx).label.clone();
-        terminal.tab_scroll.scroll_to_item(active);
-        let strip = TabBar::new("terminal-tabs")
-            .underline()
+        let folder = tabs
+            .active_session()
+            .map(|session| session.read(cx).label.clone())
+            .unwrap_or_default();
+        let numbers: Vec<_> = tabs.tabs.iter().map(|tab| tab.number).collect();
+        let strip = div()
+            .id("terminal-tabs")
+            .h_full()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .overflow_x_scroll()
             .track_scroll(&terminal.tab_scroll)
-            .selected_index(active)
-            .on_click(cx.listener(|this, index: &usize, window, cx| {
-                this.select_terminal_tab(*index, window, cx);
-            }))
-            .children(tabs.tabs.iter().enumerate().map(|(index, tab)| {
-                Tab::new()
-                    .label(format!("Terminal {}", tab.number))
-                    .when(closable, |item| {
-                        item.suffix(
-                            crate::components::action_button(
+            .children(numbers.into_iter().enumerate().map(|(index, number)| {
+                let selected = index == active;
+                // The underline spans label and close, and sits on the header rule.
+                div()
+                    .id(("terminal-tab", index))
+                    .relative()
+                    .h_full()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .when(selected, |tab| {
+                        tab.child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .right_0()
+                                .bottom_0()
+                                .h(px(2.))
+                                .bg(theme.text),
+                        )
+                    })
+                    .child(
+                        action_button(
+                            ("terminal-tab-select", index),
+                            ActionVariant::Quiet,
+                            ActionSize::Small,
+                        )
+                        .label(format!("Terminal {number}"))
+                        .text_size(px(META_SIZE))
+                        .text_color(if selected {
+                            theme.text
+                        } else {
+                            theme.text_muted
+                        })
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                this.select_terminal_tab(index, window, cx);
+                            },
+                        )),
+                    )
+                    .when(selected && closable, |tab| {
+                        tab.child(
+                            quiet_icon_action(
                                 ("close-terminal-tab", index),
-                                crate::components::ActionVariant::Icon,
-                                crate::components::ActionSize::Small,
+                                IconName::Close,
+                                ("Close tab", format!("Close Terminal {number}")),
+                                cx,
                             )
-                            .accessibility_label(format!("Close Terminal {}", tab.number))
-                            .child(Icon::new(IconName::Close).size(px(INLINE_ICON_SIZE)))
-                            .tooltip("Close tab")
                             .on_click(cx.listener(
                                 move |this, _, window, cx| {
                                     this.close_terminal_tab(index, window, cx);
@@ -913,26 +961,32 @@ impl SeatView {
                         )
                     })
             }));
+        terminal.tab_scroll.scroll_to_item(active);
         div()
+            .relative()
             .h(px(TERMINAL_HEADER_HEIGHT))
             .flex_none()
             .flex()
             .items_center()
             .gap(px(spacing::XS))
-            .pl(px(spacing::XS))
-            .pr(px(spacing::XS))
-            .border_b_1()
-            .border_color(theme.border)
-            .child(div().min_w_0().child(strip))
+            .px(px(spacing::XS))
             .child(
-                crate::components::action_button(
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .h(px(1.))
+                    .bg(theme.border),
+            )
+            .child(strip)
+            .child(
+                quiet_icon_action(
                     "new-terminal-tab",
-                    crate::components::ActionVariant::Icon,
-                    crate::components::ActionSize::Small,
+                    IconName::Plus,
+                    ("New terminal", "New terminal"),
+                    cx,
                 )
-                .accessibility_label("New terminal")
-                .child(Icon::new(IconName::Plus).size(px(INLINE_ICON_SIZE)))
-                .tooltip("New terminal")
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.new_terminal_tab(window, cx);
                 })),
@@ -953,14 +1007,12 @@ impl SeatView {
                     .child(folder),
             )
             .child(
-                crate::components::action_button(
+                quiet_icon_action(
                     "close-terminal",
-                    crate::components::ActionVariant::Icon,
-                    crate::components::ActionSize::Small,
+                    IconName::Close,
+                    ("Close terminal", "Close terminal"),
+                    cx,
                 )
-                .accessibility_label("Close terminal")
-                .child(Icon::new(IconName::Close).size(px(INLINE_ICON_SIZE)))
-                .tooltip("Close terminal")
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.end_terminal(cx);
                     this.editor.read(cx).focus_handle(cx).focus(window, cx);

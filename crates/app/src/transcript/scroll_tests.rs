@@ -788,3 +788,57 @@ fn replacing_loaded_rows_keeps_the_line_being_read_in_place(test_cx: &mut gpui::
         assert_eq!(top.offset_in_item, reading.offset_in_item);
     });
 }
+
+#[gpui::test]
+fn saving_a_row_after_the_live_reply_remeasures_the_row_that_stops_being_last(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use gpui::{ListOffset, px};
+    test_cx.update(crate::theme::init_test_app);
+    let (_root, _executor, view, window) = mount_turn_page(
+        test_cx,
+        (1..=6).map(|turn| (Role::Assistant, format!("Answer {turn}\n\n").repeat(40))),
+    );
+    // The reader is partway through the last saved row while a live reply streams under it.
+    let reading = ListOffset {
+        item_ix: 5,
+        offset_in_item: px(120.),
+    };
+    let height = |window: &mut gpui::VisualTestContext, view: &gpui::Entity<TranscriptView>| {
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            view.read(cx).list.bounds_for_item(5).map(|b| b.size.height)
+        })
+    };
+    window.update(|window, cx| {
+        view.update(cx, |view, _| {
+            view.provisional_text = "Live text\n\n".repeat(60);
+            view.remeasure_provisional_row();
+        });
+        view.read(cx).list.scroll_to(reading);
+        window.draw(cx).clear(cx);
+    });
+    let with_live = height(window, &view).expect("last row is measured");
+    window.update(|window, cx| {
+        view.update(cx, |view, _| {
+            // The reply is saved: a new row follows and the live text is gone.
+            let mut rows = view.rows.to_vec();
+            let mut next = rows[5].clone();
+            if let super::TranscriptRowKind::Block(block) = &mut next.kind {
+                block.sequence += 1;
+            }
+            rows.push(next);
+            view.provisional_text.clear();
+            view.replace_rows(0..6, rows);
+        });
+        window.draw(cx).clear(cx);
+        let top = view.read(cx).list.logical_scroll_top();
+        assert_eq!(top.item_ix, reading.item_ix);
+        assert_eq!(top.offset_in_item, reading.offset_in_item);
+    });
+    let without_live = height(window, &view).expect("row is measured");
+    assert!(
+        without_live < with_live,
+        "the row that stopped being last drops the live reply's height: {with_live:?} -> {without_live:?}"
+    );
+}

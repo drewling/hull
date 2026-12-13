@@ -564,20 +564,16 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
-        let rows: std::collections::HashSet<_> = self
+        let rows = self
             .project_home
             .as_ref()
             .map(crate::project_home::ProjectHomeModel::selectable_rows)
-            .unwrap_or_default()
-            .into_iter()
-            .collect();
-        self.project_home_row_focus
-            .retain(|row, _| rows.contains(row));
-        for row in rows {
-            self.project_home_row_focus
-                .entry(row)
-                .or_insert_with(|| cx.focus_handle().tab_stop(true));
-        }
+            .unwrap_or_default();
+        self.project_home_view
+            .update(cx, |view, cx| view.set_rows(rows, cx));
+        let view = self.project_home_view.read(cx);
+        let (scroll, title_focus) = (view.scroll.clone(), view.title_focus.clone());
+        let row_focus = view.row_focus().clone();
         project_home_view(
             &ProjectHomeViewInput {
                 model: self.project_home.as_ref(),
@@ -589,8 +585,8 @@ impl AppShell {
                     .filter(|failure| failure.is_current(self)),
                 lead_read_busy: self.lead_read_retry_task.is_some()
                     || self.project_home_task.is_some(),
-                scroll: &self.project_home_scroll,
-                row_focus: &self.project_home_row_focus,
+                scroll: &scroll,
+                row_focus: &row_focus,
                 stop_team: self.stop_team_state(),
                 project_id: self
                     .runtime_data
@@ -599,7 +595,7 @@ impl AppShell {
                     .or_else(|| self.project_home.as_ref().map(|home| home.project)),
             },
             &cx.entity().downgrade(),
-            &self.project_home_title_focus,
+            &title_focus,
             window,
             cx,
         )

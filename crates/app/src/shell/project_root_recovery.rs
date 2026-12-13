@@ -31,7 +31,7 @@ impl AppShell {
             let should_restore_focus = same_selection
                 && retry_still_owns_focus
                 && self.destination == AppDestination::ProjectHome;
-            let title_focus = self.project_home_title_focus.clone();
+            let title_focus = self.project_home_view.read(cx).title_focus.clone();
             self.request_project_home_load(cx);
             should_restore_focus.then_some(title_focus)
         } else {

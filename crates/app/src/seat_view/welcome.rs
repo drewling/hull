@@ -526,13 +526,19 @@ impl SeatView {
 
     /// Names the recipient above the shared composer while the team chats are tiled.
     fn render_replying_to(&self, cx: &Context<Self>) -> Option<impl IntoElement> {
-        self.team_tiles.as_ref()?;
+        let progress = self.team_tiles.as_ref()?.read(cx).progress();
         let seat = self.seat()?;
         let theme = cx.hull_theme();
         let (path, tone) = crate::seat_symbol::seat_icon(seat.seat, seat.icon.as_deref());
         Some(
             div()
                 .debug_selector(|| "seat-replying-to".into())
+                // The row grows in and folds away with the grid, so the composer stays put.
+                .when(progress < 1., |row| {
+                    row.h(px(crate::theme::META_SIZE * 1.6 * progress))
+                        .overflow_hidden()
+                        .opacity(progress)
+                })
                 .w_full()
                 .max_w(px(CHAT_COLUMN_MAX_WIDTH))
                 .flex()

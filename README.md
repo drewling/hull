@@ -10,10 +10,10 @@
 </p>
 
 <p align="center">
-  <img src="assets/readme/demo.webp" width="100%" alt="Hull on a shop checkout project: read what Builder did, open the briefing of what is waiting, choose an answer to a question, send it, then jump anywhere with the palette.">
+  <picture><source media="(max-width: 600px)" srcset="assets/readme/builder-narrow.webp"><img src="assets/readme/demo.webp" width="100%" alt="Hull on a shop checkout project: read what Builder did, open the briefing of what is waiting, choose an answer to a question, send it, then jump anywhere with the palette."></picture>
 </p>
 
-<p align="center"><sub>Frames from the signed macOS app at <a href="https://github.com/drewling/hull/commit/ed0c9d7eb"><code>ed0c9d7e</code></a> using a sample project.</sub></p>
+<p align="center"><sub>Product frames composed in FigCraft from the Hull design, using a sample project.</sub></p>
 
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
@@ -36,7 +36,7 @@ Hull is for people who already hand real work to AI agents and want to run sever
 
 Every agent in a project is a seat. Open its chat to follow the conversation and status. After connecting a provider, use the composer to message the seat.
 
-<img src="assets/readme/hero.webp" width="100%" alt="Builder’s conversation in the Shop checkout project: it reads the charge code, edits two files and reports the fix, with the five seats in the sidebar.">
+<picture><source media="(max-width: 600px)" srcset="assets/readme/builder-narrow.webp"><img src="assets/readme/hero.webp" width="100%" alt="Builder’s conversation in the Shop checkout project: it reads the charge code, edits two files and reports the fix, with the five seats in the sidebar."></picture>
 
 ### One inbox for every question
 
@@ -46,7 +46,7 @@ When a seat needs you, the question lands in one inbox with who is asking and wh
 
 Press ⌘N to open Hull chat, or the project's lead chat when a project is open. Describe the task and send it. In a project's lead chat the composer also offers Run now and Schedule. Small jobs need no mission.
 
-<img src="assets/readme/root-delegation.webp" width="100%" alt="Hull delegates a release-notes check to Reviewer, who replies in the same conversation.">
+<img src="assets/readme/root-delegation.webp" width="100%" alt="Hull delegates a release-notes check to Reviewer, who replies in the same conversation with two gaps: the Away fix and the MCP sign-in change are missing.">
 
 ### A model of how you decide
 
@@ -56,7 +56,7 @@ Hull learns from the choices you make and the times you correct it, and keeps a 
 
 Turn on Away so Hull can handle ordinary decisions. When you return, a briefing shows what happened and what still needs you.
 
-<img src="assets/readme/away.webp" width="100%" alt="The While you were away briefing lists questions waiting for a response, each with why it matters and the seat that asked it.">
+<img src="assets/readme/away.webp" width="100%" alt="The While you were away briefing lists the question still waiting for a response, then the updates since you left, each with the seat behind it.">
 
 ### Keyboard first
 

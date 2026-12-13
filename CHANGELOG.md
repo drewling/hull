@@ -2,6 +2,26 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-alpha.39 (2026-12-12)
+
+### New
+
+- Tile view glides: the chat you selected moves into its tile as the other chats fade in, and back out again when you leave, keeping your place in the conversation.
+- The open file preview now refreshes by itself when a seat or another app saves the file. If a refresh fails, the last version stays visible with a Retry button.
+- Settings now checks a provider as soon as you sign in and shows Connected only when it works, or tells you to sign in again or retry.
+
+### Improved
+
+- Widening or narrowing tiles with ⌘-scroll or ⌥⇧← / ⌥⇧→ eases smoothly instead of jumping.
+- The terminal tab strip lines up its labels and buttons and marks the selected tab with an underline on the header rule.
+- Project Home keeps your selected row and keyboard focus while missions update or a section retries.
+- The README and website show fresh product shots, including a narrow layout for phones, with no missing controls in dark mode.
+
+### Fixed
+
+- Closing the last terminal tab with ⌘W no longer quits Hull.
+- The transcript no longer shifts the line you are reading when a reply finishes streaming.
+
 ## v0.1.0-alpha.38 (2026-12-12)
 
 ### Improved

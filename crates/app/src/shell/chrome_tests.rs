@@ -399,6 +399,79 @@ async fn project_mission_and_slice_rows_open_with_keyboard(test_cx: &mut gpui::T
 }
 
 #[gpui::test]
+async fn project_home_selection_survives_mission_changes_and_failed_retry(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_global(KeymapState::default());
+    });
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let (_runtime, data, seat) = seat_fixture(root.path(), &executor);
+    let project = seat.project;
+    let mission = |name: &str| hull_core::ProjectMission {
+        id: hull_core::MissionId::new(),
+        name: name.into(),
+        goal: None,
+        done_condition: None,
+        needs_you_count: 1,
+        slices: Vec::new(),
+    };
+    let (first, second, added) = (mission("First"), mission("Second"), mission("Added"));
+    let tree = |missions: Vec<hull_core::ProjectMission>| {
+        crate::project_home::ProjectHomeSection::Ready(hull_core::ProjectMissionSnapshot {
+            project,
+            missions,
+        })
+    };
+    let (shell, window, _shell_root) = mount_roster_shell(test_cx).await;
+    window.simulate_resize(size(px(1280.), px(800.)));
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            mount_seat_project(shell, data, seat, window, cx);
+            let home = shell.project_home.as_mut().unwrap();
+            home.mission_tree = tree(vec![first.clone(), second.clone()]);
+            shell.set_destination(AppDestination::ProjectHome, cx);
+            shell.main_content_focus.focus(window, cx);
+        });
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_keystrokes("j");
+    // A failed section hides every mission; its retry and a live change bring them back.
+    for section in [
+        crate::project_home::ProjectHomeSection::Failed(
+            crate::runtime_data::ProjectLoadError::Busy,
+        ),
+        tree(vec![added.clone(), first.clone(), second.clone()]),
+    ] {
+        window.update(|window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.project_home.as_mut().unwrap().mission_tree = section;
+                cx.notify();
+            });
+            window.draw(cx).clear(cx);
+        });
+    }
+    window.update(|window, cx| {
+        let focus = shell.read(cx).main_content_focus.clone();
+        focus.focus(window, cx);
+    });
+    window.simulate_keystrokes("j");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Second, 1 waiting on you")
+                    && item.focused() == Some(true)),
+            "the selection stayed on First, so J moves to Second"
+        );
+    });
+}
+
+#[gpui::test]
 async fn sidebar_toggle_exposes_accessible_name_and_shortcut_tooltip(
     cx: &mut gpui::TestAppContext,
 ) {
