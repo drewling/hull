@@ -107,6 +107,12 @@ On signed Dev build 5a02e7ec6, the idle app with an empty store measured 116 MiB
 for the system SF Symbols catalog. Building the GPUI crates with `opt-level = "s"` saved 1.8 MiB RSS in that test.
 We reverted the experiment. #7049 remains open to reduce retained memory and repeat the idle, streaming and preview checks.
 
+On signed Dev build f6b382838, `footprint` and `heap` on an idle app with an empty store showed 16 MB of IOSurface, 15 MB of
+small malloc blocks (13.1 MB over about 70,000 allocations, none dominant) and 4 MB of GPU buffers. Setting the window's
+`CAMetalLayer` `maximumDrawableCount` to 2 (GPUI uses 3) left RSS at 116 MiB, kept IOSurface at 16 MB and raised the footprint
+to 51 MB, so we dropped it. The large shares are window surfaces, system mappings and GPUI internals, so the RSS-over-Runtime row
+likely needs a physical-footprint basis; #7049 stays open for that decision.
+
 Separately, the signed 59dfe062d build settled at 139.5 MiB RSS and 74 MiB physical footprint after opening Settings, Inbox
 and Hull in an empty scratch window. `footprint -s` attributed 32 MiB to IOSurface. A single run cannot establish a leak.
 
