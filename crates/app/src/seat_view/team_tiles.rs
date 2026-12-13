@@ -1032,8 +1032,19 @@ impl Render for TeamTiles {
                     .when(placed.row + placed.span.rows < GRID_ROWS, |cell| {
                         cell.border_b_1()
                     })
-                    .when(has_right_neighbour, |cell| cell.border_r_1())
                     .child(tile)
+                    // Overlaid, so the seam does not narrow the tile it separates.
+                    .when(has_right_neighbour, |cell| {
+                        cell.child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .bottom_0()
+                                .right_0()
+                                .w(gpui::px(1.))
+                                .bg(seam),
+                        )
+                    })
             })
             .collect();
         // The selection ring paints last and spans the whole cell, so the lines at a tile's edges
