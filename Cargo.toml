@@ -29,6 +29,9 @@ split-debuginfo = "unpacked"
 [profile.release]
 strip = "symbols"
 
+[profile.release.package.hull-app]
+opt-level = "s"
+
 [workspace.dependencies]
 alacritty_terminal = { version = "=0.26.0", default-features = false }
 bzip2 = "=0.6.1"
