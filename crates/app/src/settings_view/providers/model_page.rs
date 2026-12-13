@@ -197,6 +197,20 @@ impl ModelPage {
 }
 
 impl ProviderProfiles {
+    /// The route whose credentials `route` uses; model discovery runs against it.
+    pub(super) fn credential_base(&self, route: &RouteId) -> Option<RouteId> {
+        let settings = self.data.as_ref()?.current_route_settings().ok()?;
+        let item = settings
+            .route_summaries
+            .iter()
+            .find(|item| item.id == *route)?;
+        Some(
+            item.credential_route
+                .clone()
+                .unwrap_or_else(|| item.id.clone()),
+        )
+    }
+
     pub(super) fn credentials_changed(&mut self, base: &RouteId, cx: &mut Context<SettingsView>) {
         if self.model_page.as_ref() == Some(base) {
             self.find_models(base, cx);
@@ -218,16 +232,7 @@ impl ProviderProfiles {
         else {
             return;
         };
-        let Some(base) = settings
-            .route_summaries
-            .iter()
-            .find(|item| item.id == route)
-            .map(|item| {
-                item.credential_route
-                    .clone()
-                    .unwrap_or_else(|| item.id.clone())
-            })
-        else {
+        let Some(base) = self.credential_base(&route) else {
             return;
         };
         if self.model_page.as_ref() == Some(&base) {

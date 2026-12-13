@@ -531,7 +531,7 @@ fn profile_action_kind(
     feedback: Option<&ProfileFeedback>,
     dismissed: bool,
 ) -> ProfileActionKind {
-    if busy || matches!(status, ProfileStatus::Checking) {
+    if busy || matches!(status, ProfileStatus::Checking | ProfileStatus::Verifying) {
         ProfileActionKind::Loading
     } else if matches!(
         status,
@@ -541,6 +541,7 @@ fn profile_action_kind(
     } else if matches!(
         status,
         ProfileStatus::Unavailable
+            | ProfileStatus::AccessUnchecked
             | ProfileStatus::Observed(
                 OAuthCredentialObservationState::LookupUnavailable { .. }
                     | OAuthCredentialObservationState::Uninspectable { .. }
@@ -589,17 +590,19 @@ pub(super) fn provider_label(provider: AuthProvider) -> &'static str {
     }
 }
 
-/// A saved session reads as connected. The provider adapters renew access tokens on use,
-/// so their expiry is not something the user acts on.
-fn status_presentation(status: ProfileStatus) -> String {
+/// Connected means the provider accepted the saved session on the model list request. The
+/// adapters renew access tokens on use, so token expiry is not something the user acts on.
+pub(super) fn status_presentation(status: ProfileStatus) -> String {
     match status {
         ProfileStatus::Checking => "Checking saved credentials…",
-        ProfileStatus::SignInRequired => "Sign in again to load models.",
+        ProfileStatus::Verifying => "Checking…",
+        ProfileStatus::AccessUnchecked => "Couldn't check access. Retry.",
+        ProfileStatus::SignInRequired => "Access was refused. Sign in again.",
         ProfileStatus::Observed(OAuthCredentialObservationState::NoSavedSession) => {
             "Not connected."
         }
         ProfileStatus::Observed(OAuthCredentialObservationState::SavedSession { .. }) => {
-            "Connected. Access is checked when a request runs."
+            "Connected"
         }
         ProfileStatus::Observed(OAuthCredentialObservationState::LookupUnavailable {
             reason: CredentialLookupUnavailable::CredentialStateUnavailable,
