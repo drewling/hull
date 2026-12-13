@@ -4,7 +4,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 
 ## v0.1.0-alpha.43 (2026-12-13)
 
-Records idle-memory measurements for the ongoing investigation. This release changes no app behavior.
+Hull’s idle memory use remains above target. This release updates the measurements and leaves app behavior unchanged.
 
 ## v0.1.0-alpha.42 (2026-12-13)
 

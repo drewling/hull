@@ -71,9 +71,10 @@ the window server's share.
 App rows also report the app's private physical footprint when macOS supplies it. It is diagnostic
 context for clean shared mappings; it does not replace the RSS release budget.
 
-On 2026-12-13, an Apple M5 with 24 GB of RAM running macOS 27.2 measured signed Dev build 59dfe062d with
-`scripts/measure-seats --app --idle 5 --app-settle 5 --app-seconds 10 --app-stream 300 --app-ui 20`. Commit 44cb2d9e1
-only changes these documents. The idle medians below exclude child processes and are in MiB.
+On 2026-12-13, we ran `scripts/measure-seats --app --idle 5 --app-settle 5 --app-seconds 10 --app-stream 300 --json`
+on the same host with signed Dev builds 59dfe062d and 44cb2d9e1. Only documentation changed between builds.
+Idle RSS medians exclude child processes. The app's physical footprint was 47 MiB at each seat count.
+All figures below are in MiB.
 
 | Idle seats | Runtime RSS | Windowed app RSS | Extra UI RSS |
 |---|---:|---:|---:|
@@ -84,7 +85,7 @@ only changes these documents. The idle medians below exclude child processes and
 The 64 MiB idle target remains missed by 34.4 MiB at one seat. One 300-delta stream started at 113.2 MiB, peaked at 120.1 MiB
 and settled at 120.2 MiB. In a separate windowed run, 20 seeded workers each streamed 300 deltas from the same loopback fixture
 via concurrent `hull seat … send` calls. Median RSS across 65 samples with all 20 streams active was 129.9 MiB, or 115.1 MiB
-above the 20-seat idle Runtime. The offscreen preview cycle results were 115.6, 128.5 and 128.4 MiB at 20 cycles and 115.8,
+above the 20-seat idle Runtime, within the 128 MiB target. Offscreen preview RSS was 115.6, 128.5 and 128.4 MiB at 20 cycles and 115.8,
 130.2 and 130.2 MiB at 60 cycles for idle, peak and settled RSS respectively.
 
 For attribution (#7049), `vmmap -summary` and `footprint` on signed Dev build 237b50043 measured an idle, windowed app with
@@ -94,8 +95,7 @@ of malloc allocations, 4 MiB of GPU buffers and 6 MiB of static data. These cate
 not establish an exact UI-only allocation or replace the RSS-over-Runtime budget.
 
 Separately, the signed 59dfe062d build settled at 139.5 MiB RSS and 74 MiB physical footprint after opening Settings, Inbox
-and Hull in an empty scratch window. `vmmap` included 32 MiB of IOSurface in that footprint. This is an observation, not evidence
-of a cause or a leak.
+and Hull in an empty scratch window. `footprint -s` attributed 32 MiB to IOSurface. A single run cannot establish a leak.
 
 Long tool-heavy runs (#6921), `measure_seats` release example, one seat, 100 `project.read_file` rounds, tool results of
 128 KiB (13.1 MB of results) and 2 KiB: peak live heap bytes 14.3 MB and 1.2 MB, so the loop holds each result once plus about
