@@ -232,11 +232,23 @@ impl Runtime {
         Ok(tools)
     }
 
-    /// Opens a project's host context before a project seat receives work or a call targets it.
-    pub(crate) async fn open_project_context(
+    pub(crate) async fn prepare_seat_project(
         &self,
         project: ProjectId,
     ) -> Result<(), RuntimeError> {
+        // A caller-supplied project tool set must not be expanded or replaced on delivery.
+        if self
+            .inner
+            .tools
+            .keys()
+            .any(|(scope, _)| *scope == Some(project))
+        {
+            return Ok(());
+        }
+        self.open_project_context(project).await
+    }
+
+    async fn open_project_context(&self, project: ProjectId) -> Result<(), RuntimeError> {
         if self.has_project_context(project) {
             return Ok(());
         }

@@ -17,6 +17,7 @@ fn stable_synthetic_message_id(kind: &str, identity: &str) -> MessageId {
         name.as_bytes(),
     ))
 }
+
 async fn add_operator_instructions(
     runtime: &Runtime,
     input: &mut GenerateInnerInput,

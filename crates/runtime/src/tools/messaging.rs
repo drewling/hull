@@ -387,7 +387,7 @@ impl Runtime {
     ) -> Result<Option<(ProjectId, TaskId)>, SendMessageFailure> {
         // Opening a project drains its saved messages. Do that before saving this one.
         if let Some(project) = project {
-            self.open_project_context(project).await?;
+            self.prepare_seat_project(project).await?;
         }
         let text = text + &self.worktree_note(from_seat).await?;
         let message = PendingMessage {
