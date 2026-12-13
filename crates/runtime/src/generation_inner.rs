@@ -152,6 +152,7 @@ impl Runtime {
                 // is another full copy of it that every concurrent seat would otherwise keep.
                 drop((transcript_history, raw_projected_transcript, projected_transcript, prior_chat_history));
                 let mut todo_nudge = None;
+                let mut plan_watch = crate::todo::PlanWatch::new(self, project);
                 let mut images = Vec::new();
                 // A `/skill` word loads that skill once, as a tool call of its own, before the
                 // model's first call. The user's message stays exactly as typed.
@@ -202,18 +203,25 @@ impl Runtime {
                         provider_error = Some(RuntimeError::ToolRoundLimit);
                         break;
                     }
-                    if call_kind == turn_loop::CallKind::ToolEnabled && !cancellation.is_cancelled() {
-                        // The saved plan is re-read each turn so a plan finished or replaced mid-run
-                        // stops appearing; the first anchor stays so tool rows extend the prefix.
-                        let nudge = self
-                            .unfinished_todo_nudge(project, owner)
-                            .await
-                            .map_err(|error| RuntimeError::SavedPlanRefreshFailed(Box::new(error)))?;
-                        if !cancellation.is_cancelled() {
-                            let anchor = todo_nudge.take().map(|(_, anchor)| anchor).or_else(|| {
-                                conversation.last().map(hull_core::Message::id)
-                            });
-                            todo_nudge = nudge.zip(anchor);
+                    // The reminder is optional context: read the plan once, then again only after a
+                    // save; a failed read drops the reminder rather than ending unrelated work.
+                    if call_kind == turn_loop::CallKind::ToolEnabled
+                        && !cancellation.is_cancelled()
+                        && plan_watch.take_stale()
+                    {
+                        match self.unfinished_todo_nudge(project, owner).await {
+                            Ok(nudge) if !cancellation.is_cancelled() => {
+                                let anchor = todo_nudge.take().map(|(_, anchor)| anchor).or_else(|| {
+                                    conversation.last().map(hull_core::Message::id)
+                                });
+                                todo_nudge = nudge.zip(anchor);
+                            }
+                            Ok(_) => {}
+                            Err(error) => {
+                                tracing::warn!(%error, "saved work plan unreadable; continuing without its reminder");
+                                todo_nudge = None;
+                                plan_watch.mark_stale();
+                            }
                         }
                     }
                     let call_tools = if call_kind == turn_loop::CallKind::Landing {
@@ -621,9 +629,6 @@ impl Runtime {
                 Some(RuntimeError::Provider(ProviderError::Cancelled))
             );
             let cancelled = cancellation.is_cancelled();
-            let predispatch_failure = provider_error
-                .as_ref()
-                .is_some_and(|error| matches!(error, RuntimeError::SavedPlanRefreshFailed(_)));
             let was_cancelled = cancelled || provider_cancelled;
             let mut completed = provider_error.is_none();
             let mut finalization_error = None;
@@ -656,7 +661,6 @@ impl Runtime {
                 && finalization_error.is_none()
                 && !was_cancelled
                 && !max_turns_stop_requested
-                && !predispatch_failure
                 && !awaiting_user_answer
                 && !cancellation.is_cancelled()
                 && let Some(message) = final_assistant_message
@@ -729,8 +733,6 @@ impl Runtime {
             } else {
                 let state = if was_cancelled {
                     RunState::Cancelled
-                } else if predispatch_failure {
-                    RunState::Interrupted
                 } else if completed && finalization_error.is_none() {
                     RunState::Completed
                 } else {

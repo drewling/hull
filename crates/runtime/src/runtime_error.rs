@@ -163,8 +163,6 @@ pub enum RuntimeError {
     Store(RuntimeStoreFailure),
     #[error("provider operation failed: {0}")]
     Provider(#[from] ProviderError),
-    #[error("saved work plan could not be read before provider dispatch")]
-    SavedPlanRefreshFailed(#[source] Box<RuntimeError>),
     #[error("provider route preflight failed: {0}")]
     ProviderRoutePreflight(#[source] ProviderError),
     #[error("runtime is shutting down")]

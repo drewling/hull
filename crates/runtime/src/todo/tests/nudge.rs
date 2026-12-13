@@ -432,6 +432,60 @@ async fn each_tool_round_request_extends_the_previous_one_while_a_plan_is_open()
 }
 
 #[tokio::test]
+async fn an_unreadable_saved_plan_does_not_stop_an_unrelated_reply() {
+    use crate::testing::{ScriptedProvider, text_turn};
+    let root = tempfile::tempdir().unwrap();
+    let route_id = RouteId::from("todo-test-route");
+    let provider_id = ProviderId::from("todo-test-provider");
+    let provider = Arc::new(ScriptedProvider::new(vec![text_turn("hello")]));
+    let runtime = Runtime::new(
+        Store::open(root.path().join("store.sqlite")).unwrap(),
+        root.path().join("artifacts"),
+        vec![Route::new(
+            route_id.clone(),
+            provider_id.clone(),
+            "https://example.invalid",
+            "fixture-model",
+            None,
+        )],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "Todo test provider".into(),
+            adapter: provider.clone(),
+        }],
+    )
+    .unwrap();
+    let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
+    create_todo_work(&runtime, project, seat, task).await;
+    rusqlite::Connection::open(root.path().join("store.sqlite"))
+        .unwrap()
+        .execute("UPDATE seats SET todo_items_json='not json'", [])
+        .unwrap();
+    runtime
+        .generate(
+            seat,
+            crate::SeatMessageExecution {
+                run: RunId::new(),
+                work: Some((Scope::new(project, None, None).unwrap(), task)),
+                route: route_id,
+                max_output_tokens: Some(32),
+            },
+            vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Say hello".into(),
+                }],
+            )],
+            None,
+        )
+        .await
+        .unwrap();
+    provider.requests(|requests| assert_eq!(requests.len(), 1));
+    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn saving_a_todo_plan_announces_a_todo_change() {
     let root = tempfile::tempdir().unwrap();
     let item = TodoItem {

@@ -18,6 +18,43 @@ use crate::{
 
 const TOOL_NAME: &str = "todo";
 
+/// Tells a run whether its seat's saved plan may have changed since the last read.
+pub(super) struct PlanWatch {
+    changes: tokio::sync::broadcast::Receiver<crate::RuntimeChange>,
+    project: Option<hull_core::ProjectId>,
+    stale: bool,
+}
+
+impl PlanWatch {
+    pub(super) fn new(runtime: &Runtime, project: Option<hull_core::ProjectId>) -> Self {
+        Self {
+            changes: runtime.subscribe_changes(),
+            project,
+            stale: true,
+        }
+    }
+
+    pub(super) fn mark_stale(&mut self) {
+        self.stale = true;
+    }
+
+    /// True when a plan save in this scope (or a missed signal) means the plan must be read again.
+    pub(super) fn take_stale(&mut self) -> bool {
+        use tokio::sync::broadcast::error::TryRecvError;
+        loop {
+            match self.changes.try_recv() {
+                Ok(crate::RuntimeChange::Todo { project }) if project == self.project => {
+                    self.stale = true;
+                }
+                Ok(_) => {}
+                Err(TryRecvError::Lagged(_)) => self.stale = true,
+                Err(TryRecvError::Empty | TryRecvError::Closed) => break,
+            }
+        }
+        std::mem::take(&mut self.stale)
+    }
+}
+
 impl Runtime {
     pub(super) async fn unfinished_todo_nudge(
         &self,
