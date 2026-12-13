@@ -341,7 +341,7 @@ impl Render for SeatView {
             };
             self.composer_glide = from.filter(|_| !cx.reduce_motion()).map(|from| {
                 self.glides += 1;
-                (self.glides, from)
+                (self.glides, from, Default::default())
             });
         }
         self.was_welcome = welcome;
@@ -640,16 +640,24 @@ impl SeatView {
         use gpui::AnimationExt as _;
         use gpui_component::ActiveTheme as _;
 
-        let Some((generation, from)) = self.composer_glide else {
+        let Some((generation, from, done)) = self
+            .composer_glide
+            .as_ref()
+            .filter(|(.., done)| !done.get())
+        else {
             return composer.into_any_element();
         };
+        let (generation, from, done) = (*generation, *from, done.clone());
         let motion = cx.theme().motion_tokens();
         let easing = motion.easing_move.clone();
         glide::Glide::new(composer, from)
             .with_animation(
                 gpui::ElementId::Name(format!("composer-glide-{generation}").into()),
                 gpui::Animation::new(motion.duration_slow).with_easing(move |t| easing.sample(t)),
-                |glide, delta| glide.progress(delta),
+                move |glide, delta| {
+                    done.set(delta >= 1.);
+                    glide.progress(delta)
+                },
             )
             .into_any_element()
     }
