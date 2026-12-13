@@ -1007,6 +1007,13 @@ impl Render for TeamTiles {
                     ((entry - delay) / (1. - delay)).clamp(0., 1.)
                 };
                 let (left, top, w, h) = cell(placed);
+                // The selected tile's seams fade in as it leaves the full chat area, which has none.
+                let seam = theme.border.opacity(header);
+                let has_right_neighbour = (placed.row..placed.row + placed.span.rows).any(|row| {
+                    self.layout
+                        .iter()
+                        .any(|other| other.covers(placed.end(), row))
+                });
                 div()
                     .opacity(opacity)
                     .id(gpui::ElementId::Name(
@@ -1018,15 +1025,19 @@ impl Render for TeamTiles {
                     .w(w)
                     .h(gpui::relative(h))
                     .flex()
-                    // The tile above another, or above an empty cell, ends in a line.
+                    .border_color(seam)
+                    // Each seam is painted once, by the tile on its left or above it: a tile above
+                    // another, or above an empty cell, ends in a line, and one with a neighbour
+                    // to its right ends in a line too. The outer edges stay bare.
                     .when(placed.row + placed.span.rows < GRID_ROWS, |cell| {
-                        cell.border_b_1().border_color(theme.border)
+                        cell.border_b_1()
                     })
+                    .when(has_right_neighbour, |cell| cell.border_r_1())
                     .child(tile)
             })
             .collect();
-        // The selection ring paints last and spans the whole cell, so the line under a tile never
-        // cuts into the ring.
+        // The selection ring paints last and spans the whole cell, so the lines at a tile's edges
+        // never cut into the ring.
         let ring: Vec<_> = placed
             .iter()
             .filter(|placed| placed.seat == self.selected)
