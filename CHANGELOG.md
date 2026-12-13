@@ -2,6 +2,31 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-alpha.40 (2026-12-13)
+
+### New
+
+- Hull chat can read exactly what a seat did in one run: its messages, tool calls, failures and retries, page by page, so a report can be checked against what really happened.
+- Exported team files now note which model and effort each seat's route resolved to.
+- The optional seat model list puts models you can already run first and shows each one's default effort and context size.
+
+### Improved
+
+- Adjacent team tiles are separated by faint 1 px lines in light and dark.
+- A seat's finished answer is delivered once, without reading back everything it did, and a plain answer to a direct request takes one model turn.
+- A saved plan that cannot be read no longer stops an unrelated run, and a plain reply no longer rereads the plan every round.
+- Code mode explains how to check whether a tool call succeeded, and says so when a script finishes after calls that failed.
+- Clearer errors when Hull chat lists seats or work with a missing or invalid project, limit or cursor, and when a file edit offset is wrong inside a page you read.
+- Hull chat gets accurate guidance on assigning work, scheduling routines and cleaning up what it creates.
+- Lead replies state what was observed, untested, changed or blocked.
+
+### Fixed
+
+- Returning to a chat no longer replays the composer's glide; it is already at the bottom.
+- A request that happens to begin with "Reply to your message" is no longer ignored.
+- Connected HTTP tool servers whose session ended now reconnect on the next call instead of failing every call until restart.
+- Code mode no longer reports tools that are not available as present, and browser tools that need a process id no longer look optional.
+
 ## v0.1.0-alpha.39 (2026-12-12)
 
 ### New
