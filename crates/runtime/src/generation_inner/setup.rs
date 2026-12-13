@@ -118,8 +118,10 @@ pub(super) async fn prepare_tool_schemas(
             direct.push(tool.schema().clone());
         }
     }
-    let reusable = previous
-        .filter(|previous| previous.code_inputs == (code_only.clone(), instructions.clone()));
+    let reusable = previous.filter(|previous| {
+        let (schemas, guidance) = &previous.code_inputs;
+        *schemas == code_only && *guidance == instructions
+    });
     if let Some(code_mode) = direct.iter_mut().find(|schema| schema.name == "code_mode") {
         *code_mode = match reusable.and_then(|previous| {
             previous
