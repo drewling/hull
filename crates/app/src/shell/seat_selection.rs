@@ -258,7 +258,9 @@ impl AppShell {
         let Some(target) = self.active_seat_view(cx).map(|view| view.read(cx).target()) else {
             return;
         };
-        if self.team_tiles.take().is_none() {
+        if let Some(tiles) = &self.team_tiles {
+            tiles.update(cx, |tiles, cx| tiles.set_leaving(!tiles.is_leaving(), cx));
+        } else {
             let (Some(host), Some(project)) = (self.host_runtime_data(), target.project) else {
                 return;
             };
@@ -272,10 +274,24 @@ impl AppShell {
                 },
             )
             .detach();
+            cx.subscribe_in(
+                &tiles,
+                window,
+                |shell, _, crate::seat_view::TilesLeft, window, cx| {
+                    shell.team_tiles = None;
+                    shell.sync_seat_view(window, cx);
+                    cx.notify();
+                },
+            )
+            .detach();
             self.team_tiles = Some(tiles);
             self.outgoing_seat_view = None;
         }
         self.sync_seat_view(window, cx);
+        // Typing after the toggle reaches the selected seat, not the toolbar button.
+        if let Some(view) = self.active_seat_view(cx).cloned() {
+            view.update(cx, |view, cx| view.focus_composer(window, cx));
+        }
         cx.notify();
     }
 

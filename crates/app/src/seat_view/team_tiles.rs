@@ -147,6 +147,11 @@ pub(crate) struct SelectSeat(pub(crate) SeatId);
 
 impl EventEmitter<SelectSeat> for TeamTiles {}
 
+/// The exit has finished drawing; the shell drops the grid and shows the single chat.
+pub(crate) struct TilesLeft;
+
+impl EventEmitter<TilesLeft> for TeamTiles {}
+
 struct Tile {
     transcript: Entity<TranscriptView>,
     focus: FocusHandle,
@@ -181,12 +186,26 @@ pub(crate) struct TeamTiles {
     layout: Vec<Placed>,
     column_count: usize,
     selected: SeatId,
+    /// The grid is closing: the selected tile grows back to the full chat area and the others
+    /// fade out, then `TilesLeft` is emitted. Toggling again reverses from the current frame.
+    leaving: bool,
+    /// The panel progress as last drawn, 0 (one chat) to 1 (tiled); the replying-to row follows it.
+    progress: f32,
+    /// The selected seat's own chat view, shared with the single presentation so its scroll
+    /// position and history carry across the glide instead of a second transcript.
+    shared: Option<SeatId>,
+    /// Drawn once, so the entrance starts from the full chat area instead of adopting its end.
+    drawn: bool,
     /// Bring the selected tile into view once the grid has been measured.
     reveal_pending: bool,
     /// Move keyboard focus after scrolling has mounted an offscreen tile.
     focus_pending: Option<SeatId>,
     /// The width the user ⌘-scrolled the columns to; `None` fits the columns to the grid.
     manual_width: Option<f32>,
+    /// The width being drawn while it eases to `manual_width`, with the pointer x and the grid
+    /// column under it that stay still meanwhile.
+    shown_width: Option<f32>,
+    pinned: Option<(f32, f32)>,
     /// ⌘-scroll distance not yet worth a whole column.
     wheel: f32,
     /// The tiles the user resized; every other seat has its default span.
@@ -238,9 +257,15 @@ impl TeamTiles {
             layout: Vec::new(),
             column_count: 0,
             selected,
+            leaving: false,
+            progress: 0.,
+            shared: None,
+            drawn: false,
             reveal_pending: true,
             focus_pending: None,
             manual_width: None,
+            shown_width: None,
+            pinned: None,
             wheel: 0.,
             spans: HashMap::new(),
             scroll: ScrollHandle::new(),
@@ -286,9 +311,60 @@ impl TeamTiles {
         cx.notify();
     }
 
+    pub(crate) fn progress(&self) -> f32 {
+        self.progress
+    }
+
+    /// Draws `seat`'s tile with its single-chat transcript. The seat it replaces gets a transcript
+    /// of its own again; the single chat shows the shared one once the grid leaves.
+    pub(crate) fn share_transcript(
+        &mut self,
+        seat: SeatId,
+        transcript: Entity<TranscriptView>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.shared == Some(seat)
+            && self
+                .tiles
+                .get(&seat)
+                .is_some_and(|tile| tile.transcript == transcript)
+        {
+            return;
+        }
+        if self.shared.is_some_and(|previous| previous != seat) {
+            self.tiles.remove(&self.shared.take().unwrap_or(seat));
+        }
+        transcript.update(cx, |transcript, _| transcript.set_turn_navigator_hidden(true));
+        cx.observe(&transcript, |_, _, cx| cx.notify()).detach();
+        let focus = self
+            .tiles
+            .remove(&seat)
+            .map_or_else(|| cx.focus_handle().tab_stop(true), |tile| tile.focus);
+        self.tiles.insert(
+            seat,
+            Tile {
+                transcript,
+                focus,
+                following: None,
+                run_task: None,
+            },
+        );
+        self.shared = Some(seat);
+        cx.notify();
+    }
+
+    pub(crate) fn is_leaving(&self) -> bool {
+        self.leaving
+    }
+
+    pub(crate) fn set_leaving(&mut self, leaving: bool, cx: &mut Context<Self>) {
+        self.leaving = leaving;
+        cx.notify();
+    }
+
     /// Every column's width: the dragged width, else an equal share of the grid.
     fn tile_width(&self) -> f32 {
-        self.manual_width.unwrap_or_else(|| {
+        self.shown_width.or(self.manual_width).unwrap_or_else(|| {
             (f32::from(self.scroll.bounds().size.width) / self.column_count.max(1) as f32)
                 .clamp(MIN_TILE_WIDTH, crate::components::CHAT_COLUMN_MAX_WIDTH)
         })
@@ -297,7 +373,8 @@ impl TeamTiles {
     /// A transcript stays loaded while far from the viewport if its reader scrolled away from the
     /// latest message; one at the latest message reloads there.
     fn keeps(&self, seat: SeatId, wanted: &[Placed], cx: &gpui::App) -> bool {
-        wanted.iter().any(|item| item.seat == seat)
+        self.shared == Some(seat)
+            || wanted.iter().any(|item| item.seat == seat)
             || self
                 .tiles
                 .get(&seat)
@@ -380,7 +457,7 @@ impl TeamTiles {
         self.tiles.retain(|seat, _| kept.contains(seat));
         for placed in wanted {
             let seat = self.seats[placed.index].clone();
-            if self.tiles.contains_key(&seat.seat) {
+            if self.tiles.contains_key(&seat.seat) || self.shared == Some(seat.seat) {
                 continue;
             }
             let target = SeatViewTarget {
@@ -397,7 +474,7 @@ impl TeamTiles {
                     window,
                     cx,
                 );
-                transcript.hide_turn_navigator();
+                transcript.set_turn_navigator_hidden(true);
                 transcript
             });
             cx.observe(&transcript, |_, _, cx| cx.notify()).detach();
@@ -423,7 +500,8 @@ impl TeamTiles {
     }
 
     fn refresh_tile(&mut self, seat: SeatId, cx: &mut Context<Self>) {
-        let Some(tile) = self.tiles.get(&seat) else {
+        // The shared chat is refreshed and fed by its seat view.
+        let Some(tile) = self.tiles.get(&seat).filter(|_| self.shared != Some(seat)) else {
             return;
         };
         tile.transcript.update(cx, |transcript, cx| {
@@ -434,6 +512,9 @@ impl TeamTiles {
 
     /// Streams the seat's running turn into its tile, as the single seat chat does.
     fn follow_run(&mut self, seat: SeatId, cx: &mut Context<Self>) {
+        if self.shared == Some(seat) {
+            return;
+        }
         let target = SeatViewTarget {
             project: Some(self.project),
             seat,
@@ -562,7 +643,8 @@ impl TeamTiles {
         if view <= 0. {
             return;
         }
-        let current = self.tile_width();
+        let drawn = self.tile_width();
+        let current = self.manual_width.unwrap_or(drawn);
         let shown = view / current;
         let nearest = shown.round();
         let shown = if (shown - nearest).abs() < WIDTH_EPSILON {
@@ -581,10 +663,10 @@ impl TeamTiles {
             return;
         }
         // Keep the grid point under the pointer still as the columns change width.
-        let anchored = (anchor - f32::from(self.scroll.offset().x)) / current;
+        let anchored = (anchor - f32::from(self.scroll.offset().x)) / drawn;
+        self.shown_width = Some(drawn);
         self.manual_width = Some(width);
-        self.scroll
-            .set_offset(point(px(anchor - anchored * width).min(px(0.)), px(0.)));
+        self.pinned = Some((anchor, anchored));
         cx.notify();
     }
 
@@ -611,6 +693,7 @@ impl TeamTiles {
     fn render_tile(
         &self,
         seat: &RuntimeSeatView,
+        header: f32,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -671,7 +754,9 @@ impl TeamTiles {
             .on_action(cx.listener(|tiles, _: &NarrowGrid, _, cx| tiles.step_columns(true, 0., cx)))
             .child(
                 div()
-                    .h(px(TILE_HEADER_HEIGHT))
+                    .h(px(TILE_HEADER_HEIGHT * header))
+                    .opacity(header)
+                    .overflow_hidden()
                     .flex_none()
                     .px(px(spacing::MD))
                     .flex()
@@ -813,6 +898,28 @@ impl Render for TeamTiles {
                 }
             });
         }
+        if let (Some(target), Some(shown)) = (self.manual_width, self.shown_width) {
+            // Ease the columns to their new width, a fixed share of the gap per frame, keeping
+            // the grid point under the pointer still.
+            let next = if cx.reduce_motion() || (target - shown).abs() < 0.5 {
+                target
+            } else {
+                shown + (target - shown) * 0.25
+            };
+            self.shown_width = (next != target).then_some(next);
+            if let Some((anchor, column)) = self.pinned {
+                let count = self.column_count as f32;
+                let view = f32::from(self.scroll.bounds().size.width);
+                let min = (view - next * count).min(0.);
+                self.scroll
+                    .set_offset(point(px((anchor - column * next).clamp(min, 0.)), px(0.)));
+            }
+            if self.shown_width.is_some() {
+                window.request_animation_frame();
+            } else {
+                self.pinned = None;
+            }
+        }
         let width = self.tile_width();
         if self.manual_width.is_none() {
             // The grid is measured as it paints, so a resized window fits the columns a frame later.
@@ -825,21 +932,64 @@ impl Render for TeamTiles {
         }
         let theme = cx.hull_theme();
         let rows = GRID_ROWS as f32;
-        // The other tiles fade in behind the selected one, nearest first with a little spread.
-        // The progress settles at 1, so scrolling or streaming never replays it.
+        // The selected tile glides between the full chat area and its cell while the others fade
+        // in behind it, nearest first with a little spread, and out again in reverse when leaving.
+        // The progress settles at 0 or 1, so scrolling or streaming never replays it.
+        let target = !self.leaving && self.drawn;
+        if !self.drawn {
+            self.drawn = true;
+            cx.on_next_frame(window, |_, _, cx| cx.notify());
+        }
         let entry = if cx.reduce_motion() {
-            1.
+            f32::from(u8::from(target))
         } else {
-            crate::interaction_motion::panel_progress("team-tiles-enter", true, window, cx)
+            crate::interaction_motion::panel_progress("team-tiles-enter", target, window, cx)
         };
+        self.progress = entry;
+        if self.leaving && entry <= 0. {
+            cx.defer_in(window, |tiles, _, cx| {
+                if tiles.leaving {
+                    cx.emit(TilesLeft);
+                }
+            });
+        }
         let selected_column = self
             .position(self.selected)
             .map_or(0, |placed| placed.column);
+        let grid_width = Some(self.scroll.bounds().size.width)
+            .filter(|width| *width > px(0.))
+            .unwrap_or(window.viewport_size().width);
+        let grid_left = px(f32::from(-self.scroll.offset().x).max(0.));
+        // A cell's left and width, and its top and height as fractions of the grid. The selected
+        // cell blends from the whole viewport to its tile.
+        let cell = |placed: &Placed| {
+            let (left, w) = (
+                px(placed.column as f32 * width),
+                px(placed.span.columns as f32 * width),
+            );
+            let (top, h) = (placed.row as f32 / rows, placed.span.rows as f32 / rows);
+            if placed.seat == self.selected {
+                (
+                    grid_left + (left - grid_left) * entry,
+                    top * entry,
+                    grid_width + (w - grid_width) * entry,
+                    1. + (h - 1.) * entry,
+                )
+            } else {
+                (left, top, w, h)
+            }
+        };
         let seats = &self.seats;
-        let tiles: Vec<_> = placed
+        // The selected tile paints last, over the others.
+        let ordered = placed
             .iter()
+            .filter(|placed| placed.seat != self.selected)
+            .chain(placed.iter().filter(|placed| placed.seat == self.selected));
+        let tiles: Vec<_> = ordered
             .map(|placed| {
-                let tile = self.render_tile(&seats[placed.index], window, cx);
+                // The selected tile's header folds away as it fills the chat area, which has none.
+                let header = if placed.seat == self.selected { entry } else { 1. };
+                let tile = self.render_tile(&seats[placed.index], header, window, cx);
                 let opacity = if placed.seat == self.selected {
                     1.
                 } else {
@@ -850,16 +1000,17 @@ impl Render for TeamTiles {
                     let delay = 0.45 * near + 0.15 * (spread as f32 / 100.);
                     ((entry - delay) / (1. - delay)).clamp(0., 1.)
                 };
+                let (left, top, w, h) = cell(placed);
                 div()
                     .opacity(opacity)
                     .id(gpui::ElementId::Name(
                         format!("team-cell-{}", placed.seat).into(),
                     ))
                     .absolute()
-                    .left(px(placed.column as f32 * width))
-                    .top(gpui::relative(placed.row as f32 / rows))
-                    .w(px(placed.span.columns as f32 * width))
-                    .h(gpui::relative(placed.span.rows as f32 / rows))
+                    .left(left)
+                    .top(gpui::relative(top))
+                    .w(w)
+                    .h(gpui::relative(h))
                     .flex()
                     // The tile above another, or above an empty cell, ends in a line.
                     .when(placed.row + placed.span.rows < GRID_ROWS, |cell| {
@@ -874,14 +1025,15 @@ impl Render for TeamTiles {
             .iter()
             .filter(|placed| placed.seat == self.selected)
             .map(|placed| {
+                let (left, top, w, h) = cell(placed);
                 div()
                     .absolute()
-                    .left(px(placed.column as f32 * width))
-                    .top(gpui::relative(placed.row as f32 / rows))
-                    .w(px(placed.span.columns as f32 * width))
-                    .h(gpui::relative(placed.span.rows as f32 / rows))
+                    .left(left)
+                    .top(gpui::relative(top))
+                    .w(w)
+                    .h(gpui::relative(h))
                     .border_2()
-                    .border_color(theme.accent)
+                    .border_color(theme.accent.opacity(entry))
             })
             .collect();
         div()

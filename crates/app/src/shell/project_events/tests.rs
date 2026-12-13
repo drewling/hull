@@ -370,7 +370,12 @@ async fn unavailable_project_folder_keeps_one_retry_and_restores_work(
             home.selection = ProjectSelection::new(project, hull_core::CommandId::new());
             selection
         });
-        let title_focus = shell.read(cx).project_home_title_focus.clone();
+        let title_focus = shell
+            .read(cx)
+            .project_home_view
+            .read(cx)
+            .title_focus
+            .clone();
         title_focus.focus(window, cx);
         window.dispatch_event(
             gpui::MouseUpEvent {
@@ -437,7 +442,14 @@ async fn unavailable_project_folder_keeps_one_retry_and_restores_work(
         .await;
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
-        assert!(shell.read(cx).project_home_title_focus.is_focused(window));
+        assert!(
+            shell
+                .read(cx)
+                .project_home_view
+                .read(cx)
+                .title_focus
+                .is_focused(window)
+        );
     });
     assert!(window.debug_bounds(RETRY).is_none());
     window.update(|window, cx| {
@@ -1221,6 +1233,10 @@ async fn tiled_team_keeps_the_selected_recipient_offscreen_and_each_seat_draft(
         })
     };
     let draw = |window: &mut gpui::VisualTestContext| {
+        // Panel motion runs on the test clock.
+        window
+            .executor()
+            .advance_clock(std::time::Duration::from_millis(1000));
         window.run_until_parked();
         window.update(|window, cx| {
             window.draw(cx).clear(cx);
@@ -1338,7 +1354,13 @@ async fn tiled_team_keeps_the_selected_recipient_offscreen_and_each_seat_draft(
     draw(window);
     let toggle = label_center(window, "Show one chat").unwrap();
     window.simulate_click(toggle, Modifiers::default());
-    draw(window);
+    // The grid leaves over the panel motion, then the single chat takes its place.
+    for _ in 0..8 {
+        window
+            .executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+        draw(window);
+    }
     assert!(window.debug_bounds("team-tiles").is_none());
     assert_eq!(
         recipient(window).unwrap().0,
@@ -1639,6 +1661,10 @@ struct FourSeatTiles<'a> {
 
 impl FourSeatTiles<'_> {
     fn draw(&mut self) {
+        // Panel motion runs on the test clock.
+        self.window
+            .executor()
+            .advance_clock(std::time::Duration::from_millis(1000));
         self.window.run_until_parked();
         self.window.update(|window, cx| {
             window.draw(cx).clear(cx);
@@ -1681,8 +1707,10 @@ impl FourSeatTiles<'_> {
             },
             ..Default::default()
         });
-        self.draw();
-        self.draw();
+        // The columns ease to their new width over a few dozen frames.
+        for _ in 0..40 {
+            self.draw();
+        }
     }
 
     fn recipient(&mut self) -> SeatId {

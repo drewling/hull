@@ -409,8 +409,8 @@ impl TranscriptView {
     }
 
     /// Reads without the turn rail and its gutter, keeping the tile's text inset.
-    pub(crate) fn hide_turn_navigator(&mut self) {
-        self.navigator.hidden = true;
+    pub(crate) fn set_turn_navigator_hidden(&mut self, hidden: bool) {
+        self.navigator.hidden = hidden;
     }
 
     pub(super) fn turn_navigator(

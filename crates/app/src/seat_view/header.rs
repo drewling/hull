@@ -224,7 +224,11 @@ impl SeatView {
     }
 
     fn render_team_toggle(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let label = if self.team_tiles.is_some() {
+        let tiled = self
+            .team_tiles
+            .as_ref()
+            .is_some_and(|tiles| !tiles.read(cx).is_leaving());
+        let label = if tiled {
             "Show one chat"
         } else {
             "Show team chats"
@@ -236,7 +240,7 @@ impl SeatView {
             })
             .map_or_else(|| label.to_owned(), |chord| format!("{label} ({chord})"));
         header_glass_button("seat-team-chats")
-            .selected(self.team_tiles.is_some())
+            .selected(tiled)
             .accessibility_id("seat-team-chats")
             .accessibility_label(label)
             .tooltip(tooltip)
