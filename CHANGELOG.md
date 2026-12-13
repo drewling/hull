@@ -4,7 +4,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 
 ## v0.1.0-alpha.45 (2026-12-13)
 
-We documented a detailed idle-window memory breakdown from the tested build. The follow-up remains open to relate it to the Runtime baseline and target. This release updates measurements only.
+Hull used 116 MiB of resident memory with an empty window in our test. That included 25 MiB of app code and 11 MiB of mapped files. This release updates the measurements only.
 
 ## v0.1.0-alpha.44 (2026-12-13)
 
