@@ -68,6 +68,9 @@ not drive the windowed app's UI. `--app-ui N` instead plays N cycles of seat swi
 reports idle, peak and settled app RSS; the app there has no native window, so it is the same Runtime, store and views without
 the window server's share.
 
+App rows also report the app's private physical footprint when macOS supplies it. It is diagnostic
+context for clean shared mappings; it does not replace the RSS release budget.
+
 Measured 2026-12-12 on an Apple M5, 24 GB, macOS 27.2, signed Dev build of db87df67c, one seat, a busy host (load 4 to 20):
 streaming 300 deltas over about 6 s in the windowed app: idle 92 to 114 MB, peak 105 to 121 MB, settled 102 to 122 MB. Seat
 switching and preview open/close, offscreen: 20 cycles idle 116.5, peak 129.3, settled 129.3 MB; 60 cycles idle 116.7, peak

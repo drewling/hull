@@ -25,7 +25,7 @@ work phase is Hull's own cost per turn, not model latency. The app rows launch h
 data directory; they open a real window. Nothing touches Application Support/Hull.
 Build the app first with scripts/ui-capture/dev.sh build.
 """
-import argparse, http.server, json, os, platform, shutil, signal, statistics, subprocess, sys, tempfile, threading, time
+import argparse, http.server, json, os, platform, re, shutil, signal, statistics, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -45,6 +45,16 @@ def sample(pid):
         return None
     minutes, seconds = out[1].split(":")
     return int(out[0]) / 1024, int(minutes) * 60 + float(seconds)
+
+
+def physical_footprint_mb(pid):
+    """Private physical memory. RSS remains the release budget metric."""
+    output = subprocess.run(["footprint", "-s", str(pid)], capture_output=True, text=True).stdout
+    match = re.search(r"^Physical footprint:\s+([\d.]+)([KMG])$", output, re.MULTILINE)
+    if match is None:
+        return None
+    value, unit = match.groups()
+    return round(float(value) * {"K": 1 / 1024, "M": 1, "G": 1024}[unit], 1)
 
 
 def window(samples, start, end):
@@ -162,6 +172,7 @@ def measure_app(app, seats, binary, settle, duration, rounds, scratch):
         # Peak from launch on, which includes loading and drawing the history; rss_mb is the median
         # once settled. Child processes are reported separately and are not in either figure.
         result["open_peak_rss_mb"] = max(s[1] for s in samples)
+        result["physical_footprint_mb"] = physical_footprint_mb(pid)
         result["children_peak_rss_mb"] = round(max(c[1] for c in children), 1)
         result["children_settled_rss_mb"] = round(statistics.median(c[1] for c in children if c[0] >= start), 1)
         return result
@@ -344,6 +355,8 @@ def main():
             if args.app:
                 a = row["app_idle"]
                 line += f" | {round(a['open_peak_rss_mb'], 1):>11} | {a['rss_mb']:>14} | {a['cpu_percent']:>8} | {a['children_peak_rss_mb']}/{a['children_settled_rss_mb']}"
+                if a["physical_footprint_mb"] is not None:
+                    line += f" | {a['physical_footprint_mb']} physical MB"
             print(line)
         for seats, row in rows.items():
             if "periods" in row["runtime"]:
