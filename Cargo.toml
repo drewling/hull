@@ -35,6 +35,7 @@ opt-level = "s"
 strip = "symbols"
 
 [profile.release.package.hull-runtime]
+codegen-units = 1
 opt-level = "s"
 
 [profile.release.package.gpui]
