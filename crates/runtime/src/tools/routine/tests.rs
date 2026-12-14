@@ -55,7 +55,10 @@ fn routine_status_names_scheduled_completed_and_canceled_states() {
         deleted_at: None,
         last_run: None,
     };
-    assert!(format_routine_status(item, None).contains("scheduled"));
+    assert_eq!(
+        format_routine_status(item, None),
+        "No occurrence is scheduled."
+    );
 
     let task = TaskId::new();
     let occurrence = Occurrence {
@@ -87,7 +90,10 @@ fn routine_status_names_scheduled_completed_and_canceled_states() {
     );
     assert!(completed.contains("completed"));
     assert!(completed.contains(&task.to_string()));
-    assert!(completed.contains("project.read_work_outcome"));
+    assert!(
+        !completed.contains("project.read_work_outcome"),
+        "no declared result"
+    );
 
     let canceled = format_routine_status(
         RoutineListItem {

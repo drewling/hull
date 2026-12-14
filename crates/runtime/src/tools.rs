@@ -1480,10 +1480,7 @@ impl RuntimeTool for RoutineCreateOwnTool {
         call: ToolCall,
         cancellation: CancellationToken,
     ) -> ToolFuture<'_> {
-        Box::pin(async move {
-            let runtime = context.runtime.clone();
-            Ok(routine::create_own_routine(&runtime, context, &call, cancellation).await)
-        })
+        Box::pin(async move { Ok(routine::create_own_routine(context, &call, cancellation).await) })
     }
 }
 
