@@ -314,11 +314,7 @@ async fn roster_pages_show_each_seats_model_and_list_choices_only_on_request() {
         assert_eq!(offline.get("model"), Some(&serde_json::Value::Null));
         assert_eq!(offline.get("effort"), Some(&serde_json::Value::Null));
         assert!(first[0].get("seat_models").is_none());
-        assert!(
-            first[1]["seat_models"]
-                .as_array()
-                .is_some_and(|models| !models.is_empty())
-        );
+        assert_eq!(first[1]["seat_models"][0]["status"], "configured");
         let second = tool_texts(&requests[3]);
         assert_eq!(
             model_of(second.last().unwrap(), "Scout"),
