@@ -114,6 +114,50 @@ fn tool_disclosure_accepts_keyboard_and_clicks_inside_each_edge(cx: &mut gpui::T
 }
 
 #[gpui::test]
+fn relayed_message_disclosure_renders_and_toggles(cx: &mut gpui::TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let message = Message::new(
+        MessageId::new(),
+        Role::User,
+        vec![ContentBlock::Text {
+            text:
+                "Message from Reviewer on Hull:\n\nFirst line\nSecond line\nThird line\nFourth line"
+                    .into(),
+        }],
+    )
+    .with_sender_label("Reviewer".into())
+    .with_display_text("First line\nSecond line\nThird line\nFourth line".into());
+    let (_executor, _, window) = mount_tool_history(cx, root.path(), vec![message]);
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(480.)));
+    let disclosure = |window: &mut gpui::VisualTestContext, label: &str| {
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let items = gpui_kit::base::test_support::snapshots(window);
+            let button = items
+                .iter()
+                .find(|item| item.visible() && item.label().is_some_and(|value| value == label))
+                .expect("visible relayed-message disclosure");
+            (button.bounds(), button.focused())
+        })
+    };
+    disclosure(window, "Show full message from Reviewer");
+    assert!((0..12).any(|_| {
+        window.update(|window, cx| window.focus_next(cx));
+        disclosure(window, "Show full message from Reviewer").1 == Some(true)
+    }));
+    window.simulate_keystrokes("enter");
+    window.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+    });
+    let (bounds, focused) = disclosure(window, "Hide full message from Reviewer");
+    assert_eq!(focused, Some(true));
+    window.simulate_click(bounds.center(), gpui::Modifiers::default());
+    disclosure(window, "Show full message from Reviewer");
+}
+
+#[gpui::test]
 fn stale_tool_row_does_not_pause_new_transcript(test_cx: &mut gpui::TestAppContext) {
     use crate::seat_view::SeatViewTarget;
     use gpui::{InputEvent as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent};

@@ -427,6 +427,7 @@ impl TranscriptView {
         let code_scroll_controls = self.code_scroll_controls.clone();
         let list_state = self.list.clone();
         let expanded_message_details = self.expanded_message_details.clone();
+        let expanded_relayed_messages = self.expanded_relayed_messages.clone();
         let expanded_tool_calls = self.expanded_tool_calls.clone();
         let tool_pairs = self.tool_pairs.clone();
         let tool_groups = self.tool_groups.clone();
@@ -511,6 +512,7 @@ impl TranscriptView {
                                 copy_was_focused: &copy_was_focused,
                                 code_scroll_controls: &code_scroll_controls,
                                 expanded_message_details: &expanded_message_details,
+                                expanded_relayed_messages: &expanded_relayed_messages,
                                 expanded_tool_calls: &expanded_tool_calls,
                                 tool_pairs: &tool_pairs,
                                 tool_groups: &tool_groups,
@@ -996,6 +998,7 @@ fn render_plain_message_row(
         return div();
     };
     let sender = sender_display_label(message);
+    let is_relayed = sender.is_some();
     let is_human = message.role() == Role::User && sender.is_none();
     let role = sender.as_deref().unwrap_or(role);
     let display_role = if sender.is_none() && message.role() == Role::Assistant {
@@ -1007,7 +1010,7 @@ fn render_plain_message_row(
     let markdown = message.role() == Role::Assistant || sender.is_some();
     let research_result = research_result_for_message(message);
     let inbox_question = inbox_question_result_for_message(message);
-    let body = research_result
+    let mut body = research_result
         .as_ref()
         .map(ResearchTranscript::copy_text)
         .or_else(|| {
@@ -1016,18 +1019,13 @@ fn render_plain_message_row(
                 .map(|result| result.summary.to_owned())
         })
         .unwrap_or(display_text);
+    if is_relayed && message.display_text().is_none() {
+        body = relay_body(&body);
+    }
     let copy_body = if inbox_question.is_some() {
         message_text(message)
     } else {
         body.clone()
-    };
-    let rendered_message = if let Some(result) = &inbox_question {
-        render_inbox_question_details(result, expanded, cx)
-    } else {
-        research_result.as_ref().map_or_else(
-            || render_message_content(key, &body, markdown, display_role, render_context),
-            |result| render_research_result_details(result, expanded, cx),
-        )
     };
     let message_target = TranscriptCopyTarget::Message(key);
     let suffix = key.suffix();
@@ -1053,6 +1051,31 @@ fn render_plain_message_row(
     .opacity(0.)
     .group_hover("transcript-message", |style| style.opacity(1.))
     .focus(|style| style.opacity(1.));
+    let row = div()
+        .group("transcript-message")
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(crate::theme::spacing::XS))
+        .px(px(crate::theme::spacing::MD))
+        .py(px(crate::theme::spacing::SM));
+    if let Some(sender) = sender.as_deref() {
+        return row.child(render_relayed_message(
+            key,
+            sender,
+            &body,
+            message_copy,
+            render_context,
+        ));
+    }
+    let rendered_message = if let Some(result) = &inbox_question {
+        render_inbox_question_details(result, expanded, cx)
+    } else {
+        research_result.as_ref().map_or_else(
+            || render_message_content(key, &body, markdown, display_role, render_context),
+            |result| render_research_result_details(result, expanded, cx),
+        )
+    };
     // A typed message or an agent reply; relayed seat messages and tool rows are not rewind points.
     let message_id = message.id();
     let rewind = (message.role() == Role::Assistant || is_human).then(|| {
@@ -1081,14 +1104,6 @@ fn render_plain_message_row(
             .ok();
         })
     });
-    let row = div()
-        .group("transcript-message")
-        .w_full()
-        .flex()
-        .flex_col()
-        .gap(px(crate::theme::spacing::XS))
-        .px(px(crate::theme::spacing::MD))
-        .py(px(crate::theme::spacing::SM));
     row.child(
         div()
             .w_full()
@@ -1129,6 +1144,108 @@ fn render_plain_message_row(
             .rounded(px(crate::theme::SURFACE_RADIUS))
             .bg(cx.hull_theme().surface)
     }))
+}
+
+/// Removes only Hull's own leading relay envelope from rows written before display text existed.
+/// The message body remains untouched, including another identical-looking line inside the body.
+pub(super) fn relay_body(body: &str) -> String {
+    body.strip_prefix("Message from ")
+        .and_then(|framed| framed.split_once(":\n\n"))
+        .map_or_else(|| body.to_owned(), |(_, message)| message.to_owned())
+}
+
+fn render_relayed_message(
+    key: TranscriptMessageKey,
+    sender: &str,
+    body: &str,
+    message_copy: Button,
+    render_context: &TranscriptRenderContext<'_>,
+) -> gpui::Div {
+    let cx = render_context.cx;
+    let theme = cx.hull_theme();
+    let expanded = render_context.expanded_relayed_messages.contains(&key);
+    let is_long = body.lines().nth(3).is_some() || body.chars().nth(180).is_some();
+    let body = if is_long && !expanded {
+        div()
+            .w_full()
+            .max_h(px(crate::theme::BODY_LINE_HEIGHT * 3.))
+            .overflow_hidden()
+            .line_clamp(3)
+            .text_ellipsis()
+            .text_size(px(crate::theme::BODY_SIZE))
+            .line_height(px(crate::theme::BODY_LINE_HEIGHT))
+            .text_color(theme.text_muted)
+            .child(body.to_owned())
+    } else {
+        render_message_content(key, body, true, sender, render_context)
+    };
+    let suffix = key.suffix();
+    let toggle_id = format!("transcript-relayed-message-toggle-{suffix}");
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(crate::theme::spacing::XS))
+        .px(px(crate::theme::spacing::SM))
+        .py(px(crate::theme::spacing::SM))
+        .rounded(px(crate::theme::SURFACE_RADIUS))
+        .bg(theme.surface)
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(crate::theme::spacing::SM))
+                .child(
+                    div()
+                        .text_size(px(crate::theme::LABEL_SIZE))
+                        .line_height(px(crate::theme::LABEL_LINE_HEIGHT))
+                        .text_color(theme.transcript_agent)
+                        .child(format!("Message from {sender}")),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(crate::theme::spacing::XS))
+                        .children(is_long.then(|| {
+                            crate::components::action_button(
+                                toggle_id.clone(),
+                                crate::components::ActionVariant::Quiet,
+                                crate::components::ActionSize::Small,
+                            )
+                            .debug_selector(move || toggle_id.clone())
+                            .label(if expanded {
+                                "Hide full message"
+                            } else {
+                                "Show full message"
+                            })
+                            .accessibility_label(if expanded {
+                                format!("Hide full message from {sender}")
+                            } else {
+                                format!("Show full message from {sender}")
+                            })
+                            .toggled(expanded)
+                            .selected(expanded)
+                            .on_click({
+                                let weak = render_context.weak.clone();
+                                move |_, _, cx| {
+                                    // The view or window may already be closed.
+                                    weak.update(cx, |this, cx| {
+                                        if !this.expanded_relayed_messages.remove(&key) {
+                                            this.expanded_relayed_messages.insert(key);
+                                        }
+                                        cx.notify();
+                                    })
+                                    .ok();
+                                }
+                            })
+                        }))
+                        .child(message_copy),
+                ),
+        )
+        .child(body)
 }
 
 fn render_message_row_labels(
