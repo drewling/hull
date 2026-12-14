@@ -114,6 +114,23 @@ decoded image after its close animation, but these RSS figures remain above the 
 The scratch CLI targeted the global Lead project and rejected sends to the seeded workers, so this
 run could not verify the 128 MiB target for 20 active seats.
 
+On 2026-12-14, signed Dev build `3972ac9f7` on the M5 (24 GB, macOS 27.2) used 256-pixel
+glyph and icon pages with the existing image packing limit. At one, five and 20 idle seats,
+median app RSS was 111.5, 111.3 and 111.4 MiB. Subtracting matching Runtime RSS of 14.8,
+14.6 and 15.0 MiB gives 96.7, 96.7 and 96.4 MiB of UI overhead. One idle seat still exceeds
+budget by 32.7 MiB. In separate one-seat samples, `footprint` reported 48 MiB vs 49 MiB
+on `5f672c083`. Both included 16 MiB of IOSurface and 15 MiB of small malloc allocations.
+Dirty IOAccelerator memory was 1,424 vs 1,456 KiB. This comparison cannot isolate the RSS
+effect of the smaller pages.
+
+`scripts/measure-seats --app --idle 5 --app-settle 5 --app-seconds 10 --app-stream 300 --app-ui 20`
+measured 111.6 MiB before streaming, 118.6 peak during streaming and 118.7 settled. Offscreen
+preview cycles measured 113.7 / 126.5 / 126.5 MiB (idle / peak / settled) at 20 cycles and
+113.4 / 136.2 / 115.1 MiB at 60. For 20 active seats, set the scratch CLI project ID to
+Measure, send one loopback stream per worker and sample every 100 ms. All 20 completed.
+The 65 samples while all streams overlapped had median RSS 128.1 MiB, or 113.1 MiB over
+the matching idle Runtime, within the 128 MiB budget.
+
 Long tool-heavy runs (#6921), `measure_seats` release example, one seat, 100 `project.read_file` rounds, tool results of
 128 KiB (13.1 MB of results) and 2 KiB: peak live heap bytes 14.3 MB and 1.2 MB, so the loop holds each result once plus about
 10% overhead and nothing is dropped; the model still sees every result until compaction. A run with four 1 MiB screenshots
