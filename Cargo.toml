@@ -34,6 +34,7 @@ strip = "symbols"
 [profile.release.package.hull-app]
 codegen-units = 1
 opt-level = "z"
+strip = "symbols"
 
 [profile.release.package.hull-runtime]
 codegen-units = 1
