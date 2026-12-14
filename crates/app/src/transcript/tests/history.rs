@@ -1648,6 +1648,74 @@ fn mount_fragment_history(
     (root, executor, view, window)
 }
 
+#[gpui::test]
+fn human_bubbles_hug_short_text_and_wrap_in_a_tile(cx: &mut gpui::TestAppContext) {
+    use gpui::{px, size};
+    cx.update(crate::theme::init_test_app);
+    let run = RunId::new();
+    let (_root, _executor, view, window) = mount_fragment_history(cx, run);
+    let user = |text: &str| {
+        Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text { text: text.into() }],
+        )
+    };
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.run = Some(run);
+            view.accept_content_page(
+                run,
+                None,
+                hull_core::TranscriptPage {
+                    project: None,
+                    run,
+                    high_water_sequence: Some(2),
+                    blocks: [
+                        user("Hi"),
+                        user(&"A longer message with several words. ".repeat(5)),
+                        user("From the team").with_sender_label("Lead".into()),
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, message)| TranscriptMessageBlock {
+                        sequence: index as u64,
+                        message,
+                        committed_at: None,
+                    })
+                    .collect(),
+                    fragment: None,
+                    next_cursor: None,
+                },
+                cx,
+            )
+            .unwrap();
+        })
+    });
+    let selector = |sequence| -> &'static str {
+        let suffix = TranscriptMessageKey::Block { run, sequence }.suffix();
+        Box::leak(format!("human-message-{suffix}").into_boxed_str())
+    };
+    for width in [960., 340.] {
+        window.simulate_resize(size(px(width), px(700.)));
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+        });
+        let short = window.debug_bounds(selector(0)).unwrap();
+        let long = window.debug_bounds(selector(1)).unwrap();
+        assert!(short.size.width < px(80.), "{short:?}");
+        assert_eq!(short.right(), long.right());
+        assert!(
+            long.size.width <= px(560.) && long.left() >= px(0.),
+            "{long:?}"
+        );
+        assert!(long.size.height > short.size.height);
+        assert!(window.debug_bounds(selector(2)).is_none());
+    }
+}
+
 fn mixed_message_fragments(
     run: RunId,
     message: &Message,
