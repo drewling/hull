@@ -393,7 +393,7 @@ fn waiting_hull_admits_both_final_answers_once_after_reopen() {
         model: "model".into(),
     };
     store.begin_run(&run).unwrap();
-    let [(a, quick), (b, slow), (c, stopped)] = ["Quick", "Slow", "Stopped"].map(|name| {
+    let assign = |run_id, name: &str| {
         let task = TaskId::new();
         let owner = SeatId::new();
         store.create_seat(project, owner, name, "worker").unwrap();
@@ -417,7 +417,7 @@ fn waiting_hull_admits_both_final_answers_once_after_reopen() {
             input: vec![framed(&store, &request)],
         };
         store
-            .insert_pending_message_for_run(&request, Some((&work, None)), (run.id, None))
+            .insert_pending_message_for_run(&request, Some((&work, None)), (run_id, None))
             .unwrap();
         (
             task,
@@ -432,9 +432,37 @@ fn waiting_hull_admits_both_final_answers_once_after_reopen() {
                 user_message: None,
             },
         )
-    });
+    };
+    let (a, quick) = assign(run.id, "Quick");
+    let (c, stopped) = assign(run.id, "Stopped");
     store
-        .group_hull_assignments(run.id, &[(a, None), (b, None), (c, None)])
+        .group_hull_assignments(run.id, &[(a, None), (c, None)])
+        .unwrap();
+    store
+        .finish_run(run.id, RunState::Completed, hull, None)
+        .unwrap();
+
+    // An unrelated request between yields must never block this handoff.
+    let other = NewRun {
+        id: RunId::new(),
+        ..run.clone()
+    };
+    store.begin_run(&other).unwrap();
+    let (unrelated, separate) = assign(other.id, "Other");
+    store
+        .finish_run(other.id, RunState::Completed, hull, None)
+        .unwrap();
+
+    let edit = NewRun {
+        id: RunId::new(),
+        ..run.clone()
+    };
+    store.begin_run(&edit).unwrap();
+    store.insert_final_reply_message(&quick, None, a).unwrap();
+    assert!(store.waiting_hull_assignment(a).unwrap());
+    let (b, slow) = assign(edit.id, "Slow");
+    store
+        .group_hull_assignments(edit.id, &[(b, Some(a))])
         .unwrap();
     store
         .begin_run(&NewRun {
@@ -446,9 +474,8 @@ fn waiting_hull_admits_both_final_answers_once_after_reopen() {
         })
         .unwrap();
     store
-        .finish_run(run.id, RunState::Completed, hull, None)
+        .finish_run(edit.id, RunState::Completed, hull, None)
         .unwrap();
-    store.insert_final_reply_message(&quick, None, a).unwrap();
     assert_eq!(
         store.pending_hull_reply(&framed(&store, &quick)).unwrap(),
         None
@@ -487,6 +514,12 @@ fn waiting_hull_admits_both_final_answers_once_after_reopen() {
         )
         .unwrap();
     assert_eq!(store.pending_messages(None).unwrap(), vec![update]);
+    assert!(!store.waiting_hull_assignment(a).unwrap());
+    store
+        .insert_final_reply_message(&separate, None, unrelated)
+        .unwrap();
+    let plain = framed(&store, &separate);
+    assert_eq!(store.pending_hull_reply(&plain).unwrap(), Some(plain));
     assert_eq!(
         store.pending_hull_reply(&framed(&store, &quick)).unwrap(),
         None
