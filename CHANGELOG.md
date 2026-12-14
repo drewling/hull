@@ -16,6 +16,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 
 ### Fixed
 
+- Closing an image preview or switching files releases the decoded image once the last preview finishes displaying it.
 - Queued replies keep the sender’s name and show when that seat has been removed, even if another seat takes the same name.
 - Hull chat opens file links that start with the project’s name, even when the folder has a different name.
 - The sidebar waits for a project’s roster to load before saying it has no seats.

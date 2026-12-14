@@ -281,7 +281,11 @@ async fn closing_the_wide_viewer_keeps_the_file_drawn_until_the_split_has_shut(
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
-    std::fs::write(root.path().join("broken.png"), b"not a png").unwrap();
+    std::fs::write(
+        root.path().join("photo.jpg"),
+        include_bytes!("../tests/seat-chat.jpg"),
+    )
+    .unwrap();
     let executor = tokio::runtime::Runtime::new().unwrap();
     let provider = Arc::new(ScriptedProvider::new(vec![]));
     let (runtime, data, target, seat, _) = scripted_model_fixture(root.path(), &executor, provider);
@@ -299,7 +303,7 @@ async fn closing_the_wide_viewer_keeps_the_file_drawn_until_the_split_has_shut(
     window.simulate_resize(gpui::size(px(1280.), px(800.)));
     window.update(|window, cx| {
         preview(&view, cx).update(cx, |view, cx| {
-            view.request_file(root.path().join("broken.png"), None, window, cx);
+            view.request_file(root.path().join("photo.jpg"), None, window, cx);
         });
     });
     window
@@ -307,7 +311,16 @@ async fn closing_the_wide_viewer_keeps_the_file_drawn_until_the_split_has_shut(
             &view,
             std::time::Duration::from_secs(10),
             "file read",
-            |view, cx| view.file_preview.read(cx).is_open(),
+            |view, cx| {
+                matches!(
+                    view.file_preview
+                        .read(cx)
+                        .file_viewer
+                        .as_ref()
+                        .map(|v| &v.content),
+                    Some(FileContent::Image(_))
+                )
+            },
         )
         .await;
     window.run_until_parked();
@@ -316,9 +329,17 @@ async fn closing_the_wide_viewer_keeps_the_file_drawn_until_the_split_has_shut(
         window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
     });
-    window.update(|window, cx| {
-        preview(&view, cx).update(cx, |view, cx| view.close_file_viewer(window, cx));
+    let image = window.update(|window, cx| {
+        let preview = preview(&view, cx);
+        let FileContent::Image(image) = &preview.read(cx).file_viewer.as_ref().unwrap().content
+        else {
+            unreachable!()
+        };
+        let image = image.read(cx).clone();
+        preview.update(cx, |view, cx| view.close_file_viewer(window, cx));
         window.draw(cx).clear(cx);
+        assert!(image.is_asset_cached(cx));
+        image
     });
     assert!(!window.update(|_, cx| preview(&view, cx).read(cx).is_open()));
     assert!(
@@ -336,6 +357,7 @@ async fn closing_the_wide_viewer_keeps_the_file_drawn_until_the_split_has_shut(
         window.debug_bounds("file-viewer").is_none(),
         "the outgoing file is released once the split has shut"
     );
+    assert!(!window.update(|_, cx| image.is_asset_cached(cx)));
     executor
         .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
         .unwrap();

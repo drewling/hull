@@ -64,7 +64,7 @@ pub(super) enum FileContent {
     Loading,
     Markdown(gpui::SharedString),
     Source(Entity<EditorState>),
-    Image(Arc<Image>),
+    Image(Entity<Arc<Image>>),
     Pdf(PdfPages),
     Unsupported,
     /// Why the file could not be read or resolved; the pointer identifies this failure for Retry.
@@ -580,10 +580,7 @@ impl FilePreview {
             });
             return;
         }
-        let content = file_content(path, bytes, viewer.lines.clone(), window, cx);
-        if let FileContent::Image(old) = std::mem::replace(&mut viewer.content, content) {
-            old.remove_asset(cx);
-        }
+        viewer.content = file_content(path, bytes, viewer.lines.clone(), window, cx);
     }
 
     pub(crate) fn close_file_viewer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1244,7 +1241,7 @@ impl FilePreview {
                     .into_any_element()
             }
             FileContent::Image(image) => {
-                let image = image.clone();
+                let image = image.read(cx).clone();
                 let weak = cx.entity().downgrade();
                 let path = viewer.path.clone();
                 let lines = viewer.lines.clone();
@@ -1278,7 +1275,7 @@ impl FilePreview {
                                                 if this.active
                                                     &&  this.file_viewer.as_ref().is_some_and(|viewer| {
                                                         viewer.path == path
-                                                            && matches!(&viewer.content, FileContent::Image(current) if Arc::ptr_eq(current, &image))
+                                                            && matches!(&viewer.content, FileContent::Image(current) if Arc::ptr_eq(current.read(cx), &image))
                                                     })
                                                 {
                                                     this.open_confirmed_file(
@@ -1472,7 +1469,14 @@ fn file_content(
         _ => None,
     };
     if let Some(format) = image {
-        return FileContent::Image(Arc::new(Image::from_bytes(format, bytes)));
+        // A closing split still draws its image. Release the decoded asset with its last viewer.
+        return FileContent::Image(cx.new(|cx: &mut Context<Arc<Image>>| {
+            let image = Arc::new(Image::from_bytes(format, bytes));
+            image.claim_asset(cx);
+            cx.on_release(|image, cx| image.clone().release_asset(cx))
+                .detach();
+            image
+        }));
     }
     // Any UTF-8 file without NUL bytes is text, whatever its extension.
     let Ok(text) = String::from_utf8(bytes) else {
