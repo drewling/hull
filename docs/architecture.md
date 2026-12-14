@@ -241,6 +241,29 @@ Twenty preview cycles measured 110.8 / 153.0 / 123.3 MiB vs 110.5 / 123.2 / 123.
 on `f63ea4c3a`. All 20 concurrent streams completed. Median app RSS during overlap
 was 124.2 MiB across 66 samples, 109.8 MiB above Runtime and within the active target.
 
+On 2026-12-14, signed Dev `fe7ac3011` started the event arena at 16 KiB. At one
+idle seat, `heap` showed two 256 KiB allocations instead of three and 10.9 MiB
+allocated overall. Resident executable text was 21.4 MiB and IOSurface was
+15.9 MiB. On the same M5, app RSS at one, five and 20 idle seats was 109.2,
+109.2 and 109.0 MiB against 14.1, 14.3 and 14.7 MiB for Runtime. The one-seat
+overhead of 95.1 MiB exceeds the target by 31.1 MiB (#7049). The timed sampler
+does not verify that a frame has drawn. With Inbox navigation confirmed through
+accessibility, three launch medians ranged from 128.3 to 143.0 MiB during
+compilation. Their median was 130.7 MiB, 116.6 MiB over Runtime.
+
+Four launches each in ABBA ABBA order during compilation gave median one-seat
+app RSS of 109.24 MiB for `7eea4be1b` (alpha.55 tree) and 109.29 MiB for
+`fe7ac3011`. The reduction in reserved memory made no measurable difference to RSS.
+
+After the project prompt change, signed Dev `ecbf92c18` measured 109.1, 109.1
+and 109.2 MiB app RSS at one, five and 20 idle seats against 14.2, 14.2 and
+14.4 MiB for Runtime. One seat still exceeded the target by 30.9 MiB.
+One 300-delta stream measured 108.9 / 114.7 / 114.7 MiB idle, peak and settled.
+Twenty preview cycles measured 110.6 / 163.5 / 123.3 MiB against 110.8 / 153.0 /
+123.3 MiB on `f59ce82be`. All 20 concurrent 300-delta streams completed. Across
+66 overlapping samples, median app RSS was 124.2 MiB, 109.8 MiB above Runtime
+and within the 128 MiB active target.
+
 Long tool-heavy runs (#6921), `measure_seats` release example, one seat, 100 `project.read_file` rounds, tool results of
 128 KiB (13.1 MB of results) and 2 KiB: peak live heap bytes 14.3 MB and 1.2 MB, so the loop holds each result once plus about
 10% overhead and nothing is dropped; the model still sees every result until compaction. A run with four 1 MiB screenshots

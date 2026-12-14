@@ -2,6 +2,13 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-alpha.56 (2026-12-14)
+
+### Improved
+
+- When you give a teammate an exact file path, Hull asks them to read it directly and save searches for missing or ambiguous paths.
+- Hull reserves 240 KiB less memory for queued events at startup.
+
 ## v0.1.0-alpha.55 (2026-12-14)
 
 ### Improved
