@@ -526,6 +526,7 @@ async fn environment_layer(
         std::env::consts::OS,
         working_directory.display()
     );
+    text.push_str("\nFor an assigned file in this project, call project.read_file first with the path exactly as given. A filename alone is a path relative to the CWD. Do not prefix the project name or check with list_projects, project.glob or project.list_dir first. Search when the path is ambiguous or the read reports it missing.");
     if folders.is_multiple() {
         text.push_str("\nProject folders (a relative path that starts with a folder name means that folder; write paths that way in messages so links open the right file):");
         for folder in folders.folders() {
