@@ -2,6 +2,16 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-alpha.54 (2026-12-14)
+
+### Improved
+
+- Hull reserves less memory for drawing small windows and handling events. It releases spare drawing buffers after a large view gives way to a smaller one.
+
+### Fixed
+
+- If more Work Plan steps fail to load, Retry now requests the page again without closing the plan. Dismiss hides the notice and leaves your steps visible.
+
 ## v0.1.0-alpha.53 (2026-12-14)
 
 ### Improved
