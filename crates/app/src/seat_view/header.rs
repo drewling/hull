@@ -258,7 +258,6 @@ impl SeatView {
         let target = self.target;
         let open_content = todo.clone();
         let scope = todo.read(cx).toast_scope.clone();
-        let content_scope = scope.clone();
         let weak = cx.weak_entity();
         let trigger_owner = weak.clone();
         let owns_plan = move |view: &Self, opening: bool, cx: &gpui::App| {
@@ -291,9 +290,9 @@ impl SeatView {
             .trigger(button)
             .anchor(Anchor::TopRight)
             .offset(px(WORK_PLAN_VERTICAL_GAP))
+            .overlay_closable(false)
             .open(open)
             .content(move |_, window, cx| {
-                content_scope.attach(cx.entity().downgrade());
                 let popover = cx.entity().downgrade();
                 let todo = open_content.clone();
                 // Dropping the popup or replacing its todo removes the subscription.
@@ -308,7 +307,8 @@ impl SeatView {
                         })
                     },
                 );
-                div()
+                scope
+                    .popover_content(cx)
                     .min_h_0()
                     .flex()
                     .flex_col()

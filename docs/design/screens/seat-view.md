@@ -54,6 +54,7 @@ Approved live Page 03 frames: loading 98784249771, failed read 98784250080, and 
 - Usage remains truthful and right aligned. Keep Copy seat ID in the Seat actions overflow. The list-todo 14px trigger sits immediately before overflow; accessible labels are Show work plan and Hide work plan.
 - The existing saved-plan loader is authoritative. Keep the trigger during pending or failed reads. Only a successful empty read hides it. Closing the popover does not imply an empty plan.
 - Loading shows a 16px Hull spinner and "Loading work plan…". Error says "Couldn't load the work plan." and offers a filled 144×28 Retry at x16/y88; Retry begins one fresh read, never a message or tool replay.
+- In the Saved work plan → Scroll error frame, the toast belongs to the open plan. Dismiss hides only the toast. Retry requests the failed page once and keeps the visible steps. Clicking outside both closes the plan.
 - The plan panel is 272px wide with 12px radius and theme surface/border. The list scrolls within available height at 760×480; it does not move the composer. The panel includes a close control and dismisses on Escape, returning focus to the trigger.
 - Stop remains in the active composer, including project seats. Seat and project status remains on the existing status surfaces; do not add a header status chip.
 
