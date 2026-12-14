@@ -40,23 +40,23 @@ opt-level = "s"
 
 [profile.release.package.gpui]
 codegen-units = 1
-opt-level = "s"
+opt-level = "z"
 
 [profile.release.package.gpui_platform_apple]
-opt-level = "s"
+opt-level = "z"
 
 [profile.release.package.gpui_platform_macos]
-opt-level = "s"
+opt-level = "z"
 
 [profile.release.package.gpui-component]
 codegen-units = 1
-opt-level = "s"
+opt-level = "z"
 
 [profile.release.package.gpui-base]
-opt-level = "s"
+opt-level = "z"
 
 [profile.release.package.gpui-kit]
-opt-level = "s"
+opt-level = "z"
 
 [workspace.dependencies]
 alacritty_terminal = { version = "=0.26.0", default-features = false }
