@@ -49,6 +49,7 @@ impl Handoff {
 pub(crate) enum SendMessageFailure {
     Failed,
     UnknownProject,
+    UnknownSeat,
     SelfTarget,
     /// The mission or slice is not one of the recipient's project, or the slice is not in the mission.
     Scope,
@@ -313,7 +314,11 @@ pub(crate) async fn send_message(
             "unknown_project",
             "`project_id` does not name a project. Get a project ID from list_projects.",
         ),
-        Err(SendMessageFailure::Failed) => tool_error(
+        Err(SendMessageFailure::UnknownSeat) if arguments.seat_id.is_some() => tool_error(
+            "unknown_recipient",
+            "`seat_id` does not name a seat in this project. Get a seat ID from project.list_seats using the same `project_id`.",
+        ),
+        Err(SendMessageFailure::UnknownSeat | SendMessageFailure::Failed) => tool_error(
             "send_failed",
             "Message sending did not complete. Do not automatically resend.",
         ),
@@ -569,7 +574,14 @@ impl Runtime {
                 Ok(inserted.then_some(stored))
             })
             .await
-            .map_err(SendMessageFailure::from)?;
+            .map_err(|error| match error {
+                RuntimeError::Store(failure)
+                    if failure.direct_kind() == RuntimeStoreErrorKind::SeatNotFound =>
+                {
+                    SendMessageFailure::UnknownSeat
+                }
+                other => other.into(),
+            })?;
         let Some(message) = message else {
             return Ok(None);
         };
