@@ -151,6 +151,25 @@ The standard `measure-seats` sampler did not retain enough Runtime samples on th
 though its helper completed every phase, so the idle figures above use ten explicit one-second
 samples after a ten-second settle from the same helper and signed app.
 
+On 2026-12-14, signed Dev build `5f1a18a9f` compiled hull-app as one release codegen unit.
+The binary shrank from 111,205,744 to 104,799,264 bytes compared with `e0180face`.
+In preliminary one-seat builds with the same profile change, vmmap showed 24.1 vs 22.0 MiB resident in the executable’s
+`__TEXT` segment. Both used 16 MiB of IOSurface and 15 MiB of small malloc allocations.
+A single codegen unit limits parallel compilation of the app.
+
+On the same M5, `scripts/measure-seats --app --idle 5 --app-settle 5 --app-seconds 10
+--app-stream 300 --app-ui 20` gave median app RSS of 109.4, 109.1 and 109.2 MiB at one,
+five and 20 idle seats. Matching Runtime medians were 14.7, 14.6 and 14.7 MiB, leaving
+94.7, 94.5 and 94.5 MiB of UI overhead. One idle seat remains 30.7 MiB over budget (#7049).
+The sampler uses elapsed time and cannot confirm that a covered window has drawn the ready shell.
+
+Separately, three launches with a confirmed ready frame and Inbox navigation via accessibility
+gave median one-seat RSS of 139.1 MiB (124.4 MiB over Runtime). This includes navigation and
+accessibility work. A 300-delta stream measured 109.8 MiB idle, 116.0 during streaming and
+116.1 settled. Preview cycles settled at 123.9 MiB after 20 and 125.8 after 60 in separate runs.
+All 20 simultaneous loopback streams completed. Median RSS across 65 overlapping samples
+was 125.2 MiB, or 110.5 MiB above Runtime, within the 128 MiB active target.
+
 Long tool-heavy runs (#6921), `measure_seats` release example, one seat, 100 `project.read_file` rounds, tool results of
 128 KiB (13.1 MB of results) and 2 KiB: peak live heap bytes 14.3 MB and 1.2 MB, so the loop holds each result once plus about
 10% overhead and nothing is dropped; the model still sees every result until compaction. A run with four 1 MiB screenshots

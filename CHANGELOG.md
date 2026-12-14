@@ -2,6 +2,17 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-alpha.51 (2026-12-14)
+
+### Improved
+
+- Hull has clearer guidance for passing your requested progress updates and final replies to teammates.
+- Hull has clearer instructions for combining teammates’ replies with its own findings when you add work mid-conversation.
+
+### Fixed
+
+- If Hull sends a message to a lead using an unknown project ID, it now gets instructions to check the ID instead of a warning that the lead is unavailable.
+
 ## v0.1.0-alpha.50 (2026-12-14)
 
 ### New

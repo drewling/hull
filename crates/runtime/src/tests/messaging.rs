@@ -100,19 +100,21 @@ async fn send_message_identifies_invalid_project_and_seat_ids_before_delivery() 
         effect: Default::default(),
         code_mode: None,
     };
-    let call = hull_core::ToolCall::new(
-        hull_core::ToolCallId::new(),
-        "send_message",
+    for arguments in [
+        serde_json::json!({"project_id": ProjectId::new(), "text":"Investigate"}),
         serde_json::json!({"project_id": ProjectId::new(), "to":"Worker", "text":"Investigate"}),
-    )
-    .unwrap();
+    ] {
+        let call =
+            hull_core::ToolCall::new(hull_core::ToolCallId::new(), "send_message", arguments)
+                .unwrap();
 
-    assert!(matches!(
-        crate::tools::messaging::send_message(&runtime, context.clone(), &call).await,
-        ToolOutcome::Error { ref code, ref message }
-            if code == "unknown_project"
-                && message == "`project_id` does not name a project. Get a project ID from list_projects."
-    ));
+        assert!(matches!(
+            crate::tools::messaging::send_message(&runtime, context.clone(), &call).await,
+            ToolOutcome::Error { ref code, ref message }
+                if code == "unknown_project"
+                    && message == "`project_id` does not name a project. Get a project ID from list_projects."
+        ));
+    }
     let project = ProjectId::new();
     let other = ProjectId::new();
     let foreign = SeatId::new();

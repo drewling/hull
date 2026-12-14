@@ -2294,6 +2294,8 @@ async fn first_send_composer_tops(test_cx: &mut gpui::TestAppContext) -> Compose
     window
         .condition(&view, |view, cx| {
             !view.transcript.read(cx).is_empty_hull_chat()
+                && matches!(view.current_run, Ok(None))
+                && !view.composer_sending
         })
         .await;
     let first_frame = composer_send_top(window);
@@ -2304,7 +2306,7 @@ async fn first_send_composer_tops(test_cx: &mut gpui::TestAppContext) -> Compose
     window.update(|_, cx| view.update(cx, |view, cx| view.clear_chat(cx)));
     window
         .condition(&view, |view, cx| {
-            view.transcript.read(cx).is_empty_hull_chat()
+            view.transcript.read(cx).is_empty_hull_chat() && !view.composer_sending
         })
         .await;
     let cleared_first_frame = composer_send_top(window);
