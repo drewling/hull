@@ -212,6 +212,8 @@ pub(crate) enum TurnEffect {
         wait: bool,
         continue_task: Option<hull_core::TaskId>,
     },
+    CheckedResult(hull_core::TaskId),
+    FinalReplyDelivered(String),
     Completed(String),
     Asked(hull_core::DecisionId),
 }

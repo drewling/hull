@@ -85,7 +85,7 @@ pub(crate) async fn read_host_task_result(
             message: "pass a project_id and task_id from an active project".into(),
         };
     };
-    read_task_result_page(
+    let outcome = read_task_result_page(
         runtime,
         TaskResultReadInput {
             project: arguments.project_id,
@@ -98,7 +98,13 @@ pub(crate) async fn read_host_task_result(
         },
         cancellation,
     )
-    .await
+    .await;
+    if matches!(outcome, ToolOutcome::Success { .. }) {
+        context
+            .effect
+            .get_or_init(|| crate::tools::TurnEffect::CheckedResult(arguments.task_id));
+    }
+    outcome
 }
 
 async fn read_task_result_page(

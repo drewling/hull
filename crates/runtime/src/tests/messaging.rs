@@ -1256,8 +1256,8 @@ async fn answer_lost_between_finishing_and_saving(request_text: &str) {
     }
 }
 
-/// A seat that answers its requester with `final` has answered once: no automatic answer repeats
-/// it, and the answer it sent is not answered back.
+/// A seat that answers its requester with `final` has answered once even if its closing model
+/// response is blank: no automatic answer repeats it, and the answer it sent is not answered back.
 #[tokio::test]
 async fn an_explicit_final_answer_is_delivered_once_and_never_echoed() {
     let root = tempfile::tempdir().unwrap();
@@ -1273,7 +1273,7 @@ async fn an_explicit_final_answer_is_delivered_once_and_never_echoed() {
             "send_message",
             serde_json::json!({"to": "Alpha", "text": "Forty beds", "final": true}),
         ),
-        text_turn("Forty beds"),
+        text_turn(" "),
         text_turn("Thanks"),
     ]));
     let runtime = busy_seat_runtime_with_tools(
@@ -1325,6 +1325,21 @@ async fn an_explicit_final_answer_is_delivered_once_and_never_echoed() {
     })
     .await
     .expect("Alpha should hear the answer");
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while !runtime.working_seats().is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("both runs finish");
+    assert_eq!(
+        runtime
+            .work_snapshot(ids.project, request, 100)
+            .await
+            .unwrap()
+            .state,
+        hull_core::TaskState::Completed
+    );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     // Bravo's call and closing text, then Alpha's one turn; nothing answers Alpha or Bravo again.
     assert_eq!(provider.request_count(), 3);
@@ -1428,10 +1443,12 @@ async fn a_slow_first_load_still_delivers_messages_in_order() {
     });
     assert!(heard[0].contains("do A"), "{:.200}", heard[0]);
     assert!(heard[1].contains("use B instead"), "{:.200}", heard[1]);
-    let pending = runtime
+    // Alpha may already have a queued automatic reply from Bravo.
+    let mut pending = runtime
         .store_call(move |store| store.pending_messages(Some(ids.project)))
         .await
         .unwrap();
+    pending.retain(|message| message.seat == ids.bravo);
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].text, "broken");
     assert!(matches!(

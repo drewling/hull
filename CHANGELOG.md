@@ -2,6 +2,21 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-alpha.49 (2026-12-14)
+
+### Improved
+
+- When you ask about files in a named project, Hull looks up the project first.
+- Seats choosing a model can see which models already have a configured route and which appear only in the provider’s catalog.
+- Web search marks links that came back without an excerpt so agents know when to fetch the page for evidence.
+- Hull uses smaller graphics buffers for text and icons.
+
+### Fixed
+
+- A routine or assignment can finish successfully when a seat has delivered its final answer and the model’s next response is empty.
+- Hull labels progress updates separately from final replies and can contact a project’s designated lead without guessing the seat name.
+- When agents list or test MCP servers, they can see that a call needs sign-in even when the server still lists its tools.
+
 ## v0.1.0-alpha.48 (2026-12-13)
 
 ### New

@@ -5,8 +5,8 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 
 use crate::{
-    HostMcpEdit, HostMcpFieldPresence, HostMcpRecordedStatus, HostMcpSummary, HostMcpTestFailure,
-    HostMcpTestResult, HostMcpTransport, McpFieldChange, Runtime, RuntimeError,
+    HostMcpCallOutcome, HostMcpEdit, HostMcpFieldPresence, HostMcpRecordedStatus, HostMcpSummary,
+    HostMcpTestFailure, HostMcpTestResult, HostMcpTransport, McpFieldChange, Runtime, RuntimeError,
     host_mcp_registry::{HostMcpChanges, apply_host_mcp_changes, read_host_mcp_registry},
     project_mcp_config::validate_host_mcp_import,
 };
@@ -67,7 +67,9 @@ impl Runtime {
                     name.clone(),
                     &server,
                     status,
-                    session.is_some_and(|session| session.last_call_failed()),
+                    session.map_or(HostMcpCallOutcome::Unknown, |session| {
+                        session.last_call_outcome()
+                    }),
                     is_builtin(&name, &saved_registry),
                 )
             })
@@ -369,7 +371,7 @@ fn summarize(
     name: String,
     server: &Value,
     status: HostMcpRecordedStatus,
-    last_call_failed: bool,
+    last_call: HostMcpCallOutcome,
     built_in: bool,
 ) -> Result<HostMcpSummary, RuntimeError> {
     let present = |field| server.get(field).is_some_and(|value| !value.is_null());
@@ -385,7 +387,7 @@ fn summarize(
         enabled: server_enabled(server),
         built_in,
         status,
-        last_call_failed,
+        last_call,
         revision: revision(server)?,
         fields: HostMcpFieldPresence {
             command: present("command"),

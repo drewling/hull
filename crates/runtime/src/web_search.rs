@@ -31,7 +31,7 @@ const DEFAULT_COOLDOWN: Duration = Duration::from_secs(60);
 fn tool_schema() -> Value {
     json!({
         "type": "object",
-        "description": "Search the web and return matching pages with titles, URLs and snippets.",
+        "description": "Search the web and return matching pages with titles, URLs and optional snippets. A null snippet means no excerpt was returned. Use web_fetch on the relevant page when you need supporting text.",
         "properties": {
             "query": {"type": "string", "minLength": 1, "maxLength": 512},
             "max_results": {"type": "integer"}
@@ -227,7 +227,7 @@ struct TavilyResult {
 struct SearchResult {
     title: String,
     url: String,
-    snippet: String,
+    snippet: Option<String>,
     provider: &'static str,
     #[serde(skip)]
     snippet_truncated: bool,
@@ -751,11 +751,13 @@ fn normalized_result(
     {
         return None;
     }
+    let snippet = snippet.trim();
     Some(SearchResult {
         title: title.trim().to_owned(),
         url: url.to_owned(),
-        snippet: snippet[..snippet.floor_char_boundary(snippet.len().min(MAX_SNIPPET_BYTES))]
-            .to_owned(),
+        snippet: (!snippet.is_empty()).then(|| {
+            snippet[..snippet.floor_char_boundary(snippet.len().min(MAX_SNIPPET_BYTES))].to_owned()
+        }),
         provider,
         snippet_truncated: snippet.len() > MAX_SNIPPET_BYTES,
     })

@@ -9,7 +9,7 @@ pub struct HostMcpSummary {
     /// Bundled by Hull and represented in `mcp.json` only by an optional enabled switch.
     pub built_in: bool,
     pub status: HostMcpRecordedStatus,
-    pub last_call_failed: bool,
+    pub last_call: HostMcpCallOutcome,
     pub revision: String,
     pub fields: HostMcpFieldPresence,
 }
@@ -38,6 +38,8 @@ pub enum HostMcpRecordedStatus {
     Skipped,
     NeedsSignIn,
 }
+
+pub use hull_mcp::McpCallOutcome as HostMcpCallOutcome;
 
 /// Outcome of connecting to a host server once to see its tools.
 #[derive(Clone, Debug, Eq, PartialEq)]

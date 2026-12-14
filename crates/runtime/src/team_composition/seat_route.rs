@@ -52,7 +52,7 @@ pub(crate) struct ModelChoice {
     /// Effort levels the provider catalog lists for this model; none means no override is offered.
     pub(crate) efforts: Vec<String>,
     /// A signed-in route already runs this model; otherwise it is only listed by the catalog.
-    pub(crate) ready: bool,
+    pub(crate) configured: bool,
     pub(crate) context_window_tokens: Option<u32>,
 }
 
@@ -114,7 +114,7 @@ impl Runtime {
             if let Some(own) = recorded.iter().find(|model| model.id == route.model) {
                 models.insert(0, (own, true));
             }
-            let own_listed = models.first().is_some_and(|(_, ready)| *ready);
+            let own_listed = models.first().is_some_and(|(_, configured)| *configured);
             let unlisted;
             if !own_listed {
                 unlisted = hull_providers::ProviderModel {
@@ -127,12 +127,12 @@ impl Runtime {
                 };
                 models.insert(0, (&unlisted, true));
             }
-            for (model, ready) in models {
+            for (model, configured) in models {
                 if let Some(existing) = choices
                     .iter_mut()
                     .find(|choice| choice.model == model.id && choice.source_route == source_route)
                 {
-                    existing.ready |= ready;
+                    existing.configured |= configured;
                 } else {
                     choices.push(ModelChoice {
                         model: model.id.clone(),
@@ -142,14 +142,14 @@ impl Runtime {
                         } else {
                             Vec::new()
                         },
-                        ready,
+                        configured,
                         context_window_tokens: model.context_window_tokens,
                     });
                 }
             }
         }
         // Models a signed-in route already runs lead; the sort keeps route order within each group.
-        choices.sort_by_key(|choice| !choice.ready);
+        choices.sort_by_key(|choice| !choice.configured);
         Ok(choices)
     }
 
@@ -377,17 +377,17 @@ mod tests {
         };
         // The signed-in route's own model leads; catalog-only models follow it.
         assert_eq!(options[0].model, hull_providers::DEFAULT_ANTHROPIC_MODEL);
-        assert!(options[0].ready);
+        assert!(options[0].configured);
         assert!(
             options
                 .iter()
-                .any(|choice| choice.model == "no-levels" && !choice.ready)
+                .any(|choice| choice.model == "no-levels" && !choice.configured)
         );
         assert!(
             options
                 .iter()
-                .skip_while(|choice| choice.ready)
-                .all(|choice| !choice.ready)
+                .skip_while(|choice| choice.configured)
+                .all(|choice| !choice.configured)
         );
         assert_eq!(
             efforts(hull_providers::DEFAULT_ANTHROPIC_MODEL).unwrap(),

@@ -51,8 +51,8 @@ mod project_lead;
 mod project_list_dir;
 mod project_mcp_config;
 pub use host_mcp_api::{
-    HostMcpEdit, HostMcpFieldPresence, HostMcpRecordedStatus, HostMcpSummary, HostMcpTestFailure,
-    HostMcpTestResult, HostMcpTransport, McpFieldChange,
+    HostMcpCallOutcome, HostMcpEdit, HostMcpFieldPresence, HostMcpRecordedStatus, HostMcpSummary,
+    HostMcpTestFailure, HostMcpTestResult, HostMcpTransport, McpFieldChange,
 };
 mod project_mutation;
 mod project_root;

@@ -112,6 +112,64 @@ const CALL_ECHO: &str =
     "return JSON.stringify(await tools.mcp__fixture__echo({text: 'via host'}));";
 
 #[tokio::test]
+async fn discovery_preserves_a_rejected_call_until_an_authorized_call_succeeds() {
+    let root = tempfile::tempdir().unwrap();
+    let calls = root.path().join("calls");
+    let (_child, url) = start_http_fixture(
+        &calls,
+        None,
+        &[("MCP_DENY_FIRST_CALL", &root.path().join("denied"))],
+    )
+    .await;
+    fs::write(
+        root.path().join("mcp.json"),
+        serde_json::json!({
+            "mcpServers": {"fixture": {"type": "http", "url": url}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let list = sse_tool_call("mcp_servers", &serde_json::json!({"action":"list"}));
+    let test = sse_tool_call(
+        "mcp_servers",
+        &serde_json::json!({"action":"test","name":"fixture"}),
+    );
+    let call = sse_tool_call("code_mode", &serde_json::json!({"code":CALL_ECHO}));
+    let (endpoint, server) = provider(vec![
+        list.clone(), call.clone(), list.clone(), test, call, list,
+        "data: {\"choices\":[{\"delta\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n".into(),
+    ]);
+    write_route(root.path(), &endpoint);
+    let messages = run_hull_chat(root.path()).await;
+    server.join().unwrap();
+    let observed: Vec<_> = messages
+        .iter()
+        .flat_map(Message::content)
+        .filter_map(|block| {
+            let ContentBlock::ToolResult(result) = block else {
+                return None;
+            };
+            let hull_core::ToolOutcome::Success { content } = result.outcome() else {
+                return None;
+            };
+            let [ContentBlock::Text { text }] = content.as_slice() else {
+                return None;
+            };
+            let value: serde_json::Value = serde_json::from_str(text).ok()?;
+            let row = value.get(0).unwrap_or(&value);
+            let outcome = row.get("last_call")?.as_str()?;
+            assert_eq!(row["status"], "tools_listed");
+            Some(outcome.to_owned())
+        })
+        .collect();
+    assert_eq!(
+        observed,
+        ["unknown", "needs_sign_in", "needs_sign_in", "succeeded"]
+    );
+    assert_eq!(call_log_lines(&calls), 1);
+}
+
+#[tokio::test]
 async fn code_mode_calls_a_host_mcp_server_saved_in_settings() {
     let root = tempfile::tempdir().unwrap();
     fs::write(

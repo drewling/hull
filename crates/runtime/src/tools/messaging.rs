@@ -14,6 +14,7 @@ use serde::Deserialize;
 
 #[derive(Default)]
 pub(crate) struct Handoff {
+    pub(crate) checked_results: Vec<TaskId>,
     assignments: Vec<(TaskId, Option<TaskId>)>,
 }
 
@@ -106,7 +107,7 @@ pub(crate) enum Settle {
     /// An update or question: the sender's final answer still goes back automatically.
     No,
     /// The sender's own final answer to the request it was asked, which stops the automatic one.
-    Final,
+    Final(std::sync::Arc<std::sync::OnceLock<super::TurnEffect>>),
     /// The automatic answer to this request, whose task takes the request's title.
     Request { task: TaskId, title: String },
 }
@@ -116,9 +117,9 @@ pub(crate) fn tool_schema() -> ToolSchema {
         "send_message",
         serde_json::json!({
             "type": "object",
-            "description": "Send a message to another seat. Your final answer to a message goes back to its sender automatically, so a message you send to that sender is a progress update or a question. If you pass the work on, send the result to the original sender when it comes back, with final true. Use to for a teammate or Hull. To contact a project's designated lead, provide project_id alone; it is created if not yet initialized. To contact a specific project seat, add either to (the seat name) or seat_id, but not both. Successful calls create new messages; wait for a reply rather than resending. Do not automatically resend a failed call.",
+            "description": "Send a message to another seat. Your final answer goes back automatically. Do not send the result as a progress update first. Use final=true if delivering it explicitly. If you pass the work on, send the result to the original sender when it comes back, with final true. Use to for a teammate or Hull. To contact a project's designated lead, provide project_id alone; it is created if not yet initialized. To contact a specific project seat, add either to (the seat name) or seat_id, but not both. Successful calls create new messages; wait for a reply rather than resending. Do not automatically resend a failed call.",
             "properties": {
-                "to": {"type": "string", "description": "A teammate, Hull, or `<project name> lead`."},
+                "to": {"type": "string", "description": "With project_id, the exact seat name. Without project_id, a teammate, Hull, or `<project name> lead`."},
                 "project_id": {"type": "string", "description": "Target project ID. Alone, addresses its designated lead; optionally add to or seat_id for a specific seat."},
                 "seat_id": {"type": "string", "description": "Target seat ID within project_id."},
                 "mission_id": {"type": "string", "description": "An existing mission of the recipient's project this assignment belongs to. Omit for ordinary work."},
@@ -257,7 +258,7 @@ pub(crate) async fn send_message(
             mission: arguments.mission_id,
             slice: arguments.slice_id,
             settles: if arguments.is_final {
-                Settle::Final
+                Settle::Final(context.effect.clone())
             } else {
                 Settle::No
             },
@@ -497,33 +498,46 @@ impl Runtime {
         } else {
             None
         };
-        let stored = message.clone();
-        let inserted = self
+        let mut stored = message;
+        let message = self
             .store_change(project, None, move |store| {
                 let own = match origin {
                     Some((task, owner)) => store.open_request(task, owner)?,
                     None => None,
                 };
+                if project.is_none()
+                    && matches!(settles, Settle::No)
+                    && let Some((task, requester, _)) = &own
+                    && *requester == seat
+                {
+                    stored.text.insert_str(
+                        0,
+                        &format!("Update on work {task} (final reply pending):\n\n"),
+                    );
+                }
                 let settles_request = match &settles {
                     Settle::No => None,
                     Settle::Request { task, .. } => Some(*task),
                     // A seat may question another seat, but a final answer to the seat that
                     // asked settles the request.
-                    Settle::Final => own
+                    Settle::Final(_) => own
                         .as_ref()
                         .filter(|(_, requester, _)| *requester == seat)
                         .map(|(task, _, _)| *task),
                 };
                 // A final answer continues the request its recipient was asked, as the
                 // automatic one does.
+                // A routine can deliver to Hull directly without a requesting seat.
+                let direct_to_hull = project.is_none() && own.is_none();
                 let origin = match (&settles, origin) {
-                    (Settle::Final, Some((task, _))) if settles_request.is_some() => {
+                    (Settle::Final(_), Some((task, _))) if settles_request.is_some() => {
                         store.open_request(task, seat)?.map(|request| request.0)
                     }
                     _ => own.map(|request| request.0),
                 };
                 let work = work.as_ref().map(|work| (work, origin));
-                if let (Some((run, expected_name)), Some(request)) = (&sender_run, settles_request)
+                let inserted = if let (Some((run, expected_name)), Some(request)) =
+                    (&sender_run, settles_request)
                 {
                     store.insert_final_reply_message_for_run(
                         &stored,
@@ -543,13 +557,22 @@ impl Runtime {
                     store.insert_final_reply_message(&stored, work, request)
                 } else {
                     store.insert_pending_message(&stored, work).map(|_| true)
+                }?;
+                if inserted
+                    && (settles_request.is_some() || direct_to_hull)
+                    && let Settle::Final(effect) = settles
+                {
+                    effect.get_or_init(|| {
+                        super::TurnEffect::FinalReplyDelivered(stored.text.clone())
+                    });
                 }
+                Ok(inserted.then_some(stored))
             })
             .await
             .map_err(SendMessageFailure::from)?;
-        if !inserted {
+        let Some(message) = message else {
             return Ok(None);
-        }
+        };
         let work = message.work;
         self.spawn_delivery(message);
         Ok(work)

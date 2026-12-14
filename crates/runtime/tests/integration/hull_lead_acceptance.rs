@@ -1428,6 +1428,7 @@ async fn progress_updates_do_not_replace_the_outcome_of_two_requests_to_one_seat
     hull_provider.requests(|requests| {
         assert_eq!(requests.len(), 7, "four deliveries reach Hull, no more");
         let heard = user_texts(&requests[6].messages).join("\n");
+        assert_eq!(heard.matches("final reply pending").count(), 2, "{heard}");
         for once in [
             "Counting started",
             "Weeding started",
