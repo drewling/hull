@@ -287,23 +287,12 @@ impl Store {
                     continue;
                 };
                 let original = &input[position];
-                let suffix = format!("\n\n{text}");
-                let content = original
-                    .content()
-                    .iter()
-                    .cloned()
-                    .map(|block| match block {
-                        hull_core::ContentBlock::Text { text: original_text }
-                            if original_text.starts_with("Message from ")
-                                && original_text.ends_with(&suffix) =>
-                        {
-                            hull_core::ContentBlock::Text {
-                                text: format!("Message from {name} (removed):\n\n{text}"),
-                            }
-                        }
-                        block => block,
-                    })
-                    .collect();
+                let mut content = original.content().to_vec();
+                let Some(hull_core::ContentBlock::Text { text: message_text }) = content.last_mut()
+                else {
+                    continue;
+                };
+                *message_text = format!("Message from {name} (removed):\n\n{text}");
                 let mut message = Message::new(message_id, original.role(), content)
                     .with_sender_label(format!("{name} (removed)"));
                 if let Some(display) = display.or_else(|| original.display_text().map(str::to_owned)) {
