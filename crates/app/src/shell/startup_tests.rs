@@ -419,6 +419,18 @@ async fn invalid_provider_routes_keep_hull_chat_available_and_report_unavailable
                 items.iter().any(|item| {
                     item.label() == Some("Try again")
                         && item.role() == Some(gpui::Role::Button)
+                        && item.disabled() == Some(true)
+                })
+            },
+        )
+        .await;
+        crate::notification_test_support::wait_for_rendered_view(
+            window,
+            std::time::Duration::from_secs(5),
+            |items| {
+                items.iter().any(|item| {
+                    item.label() == Some("Try again")
+                        && item.role() == Some(gpui::Role::Button)
                         && item.disabled() != Some(true)
                 })
             },
