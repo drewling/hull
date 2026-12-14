@@ -203,14 +203,12 @@ impl Arena {
     #[inline(never)]
     fn allocate_next_chunk(&mut self, layout: alloc::Layout) -> *mut u8 {
         self.current_chunk_index += 1;
-        if self.current_chunk_index < self.chunks.len()
-            && let Some(pointer) = self.chunks[self.current_chunk_index].allocate(layout)
+        if let Some(chunk) = self.chunks.get_mut(self.current_chunk_index)
+            && let Some(pointer) = chunk.allocate(layout)
         {
             return pointer.as_ptr();
         }
-        if self.current_chunk_index < self.chunks.len() {
-            self.chunks.truncate(self.current_chunk_index);
-        }
+        self.chunks.truncate(self.current_chunk_index);
         let required = layout
             .size()
             .checked_add(layout.align() - 1)
