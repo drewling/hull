@@ -107,6 +107,24 @@ fn routine_status_names_scheduled_completed_and_canceled_states() {
 }
 
 #[test]
+fn a_relative_one_off_crosses_the_minute_without_rounding() {
+    let now = Timestamp::from_utc("2026-12-13T23:59:49Z".parse().unwrap()).unwrap();
+    let at = Timestamp::from_utc("2026-12-14T00:00:49Z".parse().unwrap()).unwrap();
+    assert_eq!(
+        super::one_off(None, Some(60), now),
+        Some(Recurrence::OneOff { at })
+    );
+    assert_eq!(
+        super::one_off(Some(at), None, now),
+        Some(Recurrence::OneOff { at })
+    );
+    assert!(super::one_off(Some(at), Some(60), now).is_none());
+    for delay in [None, Some(0), Some(-1), Some(i64::MAX)] {
+        assert!(super::one_off(None, delay, now).is_none());
+    }
+}
+
+#[test]
 fn routine_schedule_rejects_an_invalid_time() {
     let arguments = CreateRoutineArguments {
         title: "Review".into(),
@@ -114,6 +132,7 @@ fn routine_schedule_rejects_an_invalid_time() {
         target: SeatId::new().to_string(),
         schedule_kind: "daily".into(),
         at: None,
+        delay_seconds: None,
         time: Some("25:00".into()),
         timezone: Some("America/Chicago".into()),
         weekdays: None,

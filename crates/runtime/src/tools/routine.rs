@@ -17,7 +17,8 @@ struct CreateRoutineArguments {
     instruction: String,
     target: String,
     schedule_kind: String,
-    at: Option<String>,
+    at: Option<Timestamp>,
+    delay_seconds: Option<i64>,
     time: Option<String>,
     timezone: Option<String>,
     weekdays: Option<Vec<i8>>,
@@ -29,7 +30,8 @@ struct CreateRoutineArguments {
 struct CreateOwnRoutineArguments {
     title: String,
     instruction: String,
-    at: Timestamp,
+    at: Option<Timestamp>,
+    delay_seconds: Option<i64>,
 }
 
 const ROUTINE_LIST_PAGE_SIZE: usize = 25;
@@ -331,7 +333,7 @@ pub(crate) async fn create_routine(
     let Some(recurrence) = recurrence(&arguments) else {
         return tool_error(
             "invalid_routine",
-            "Check schedule_kind and its required time and timezone. For a one-off use at with a UTC timestamp.",
+            "Check schedule_kind and its required time and timezone. For a one-off provide either a positive delay_seconds or an RFC 3339 at timestamp.",
         );
     };
     save_routine(
@@ -379,13 +381,19 @@ pub(crate) async fn create_own_routine(
     else {
         return invalid_arguments();
     };
+    let Some(recurrence) = one_off(arguments.at, arguments.delay_seconds, Timestamp::now()) else {
+        return tool_error(
+            "invalid_routine",
+            "Provide either a positive delay_seconds or an RFC 3339 at timestamp.",
+        );
+    };
     save_routine(
         &context,
         call,
         arguments.title,
         arguments.instruction,
         context.run.owner,
-        Recurrence::OneOff { at: arguments.at },
+        recurrence,
     )
     .await
 }
@@ -541,14 +549,27 @@ fn next_run_label(due: &NextDue) -> String {
     }
 }
 
+fn one_off(
+    at: Option<Timestamp>,
+    delay_seconds: Option<i64>,
+    now: Timestamp,
+) -> Option<Recurrence> {
+    let at = match (at, delay_seconds) {
+        (Some(at), None) => at,
+        (None, Some(seconds)) if seconds > 0 => Timestamp::from_utc(
+            now.as_utc()
+                .checked_add(jiff::SignedDuration::from_secs(seconds))
+                .ok()?,
+        )?,
+        _ => return None,
+    };
+    Some(Recurrence::OneOff { at })
+}
+
 fn recurrence(arguments: &CreateRoutineArguments) -> Option<Recurrence> {
     match arguments.schedule_kind.as_str() {
-        "one_off" => {
-            let at = arguments.at.as_ref()?;
-            let value = serde_json::from_value(serde_json::Value::String(at.clone())).ok()?;
-            Some(Recurrence::OneOff { at: value })
-        }
-        "daily" | "weekly" | "monthly" => {
+        "one_off" => one_off(arguments.at, arguments.delay_seconds, Timestamp::now()),
+        "daily" | "weekly" | "monthly" if arguments.delay_seconds.is_none() => {
             let at_local = arguments.time.as_ref()?.parse::<jiff::civil::Time>().ok()?;
             let zone = ValidatedZone::parse(arguments.timezone.as_deref()?).ok()?;
             if arguments.schedule_kind == "daily" {
