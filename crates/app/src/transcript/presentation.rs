@@ -357,7 +357,6 @@ impl TranscriptView {
         });
         let has_reasoning = !self.provisional_reasoning.is_empty();
         let live_thinking = self.live_thinking.state(&());
-        let live_thinking_animated = self.live_thinking.is_transitioning(&());
         let reasoning = (has_reasoning && live_thinking.is_some()).then(|| {
             streaming_markdown(
                 "transcript-thinking-live-markdown",
@@ -408,8 +407,7 @@ impl TranscriptView {
                             render_thinking_row(
                                 ThinkingRow::Live,
                                 reasoning.as_ref().map(TextView::new),
-                                live_thinking == Some(true),
-                                live_thinking_animated,
+                                live_thinking,
                                 weak,
                                 cx,
                             )
@@ -667,8 +665,7 @@ impl TranscriptView {
                                             row.child(render_thinking_row(
                                                 ThinkingRow::Live,
                                                 reasoning.as_ref().map(TextView::new),
-                                                live_thinking == Some(true),
-                                                live_thinking_animated,
+                                                live_thinking,
                                                 render_context.weak,
                                                 render_context.cx,
                                             ))
@@ -958,8 +955,7 @@ fn render_message_row(
                             without_control_and_bidi_keeping_lines(summary),
                         )
                     }),
-                    state == Some(true),
-                    render_context.expanded_thinking.is_transitioning(&key),
+                    state,
                     render_context.weak,
                     render_context.cx,
                 ))
@@ -1127,7 +1123,7 @@ fn render_plain_message_row(
             .debug_selector(move || format!("human-message-{suffix}"))
             .self_end()
             .w_auto()
-            .max_w(px(560.))
+            .max_w(px(crate::theme::HUMAN_MESSAGE_MAX_WIDTH))
             .px(px(crate::theme::spacing::SM))
             .py(px(crate::theme::spacing::XXS))
             .rounded(px(crate::theme::SURFACE_RADIUS))

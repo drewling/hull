@@ -2,6 +2,7 @@ use gpui::{FocusHandle, Rgba, Styled, Window, WindowAppearance, div, prelude::*,
 
 pub(crate) const SIDEBAR_MATERIAL_OPACITY: f32 = 0.92;
 
+pub(crate) const HUMAN_MESSAGE_MAX_WIDTH: f32 = 560.0;
 pub(crate) const WIDE_RETRY_WIDTH: f32 = 144.0;
 
 use crate::view_model::AppSeatStatus;

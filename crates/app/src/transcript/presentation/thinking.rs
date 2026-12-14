@@ -23,11 +23,11 @@ impl ThinkingRow {
 pub(in crate::transcript) fn render_thinking_row(
     which: ThinkingRow,
     summary: Option<gpui_kit::base::text::TextView>,
-    open: bool,
-    animate: bool,
+    state: Option<crate::components::DisclosureState>,
     weak: &gpui::WeakEntity<TranscriptView>,
     cx: &gpui::App,
 ) -> gpui::Div {
+    let open = state.is_some_and(crate::components::DisclosureState::is_open);
     let theme = cx.hull_theme();
     let id = which.id();
     let header = div()
@@ -79,7 +79,7 @@ pub(in crate::transcript) fn render_thinking_row(
         },
     );
     let mut row = div().w_full().flex().flex_col().child(toggle);
-    if let Some(summary) = summary {
+    if let (Some(summary), Some(state)) = (summary, state) {
         // Line the text up under the row's title, past the icon.
         let inset = crate::theme::spacing::MD
             + crate::theme::spacing::XS
@@ -103,9 +103,7 @@ pub(in crate::transcript) fn render_thinking_row(
                     .text_color(theme.text_muted),
             );
         row = row.child(
-            crate::components::DisclosureReveal::new(format!("{id}-reveal"), summary)
-                .open(open)
-                .animate(animate),
+            crate::components::DisclosureReveal::new(format!("{id}-reveal"), summary).state(state),
         );
     }
     row

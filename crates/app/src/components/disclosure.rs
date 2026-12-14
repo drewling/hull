@@ -50,14 +50,28 @@ impl RenderOnce for DisclosureChevron {
     }
 }
 
-/// Content that grows open on first mount unless the row was already open offscreen.
-/// Render it once the section has been opened. `open(false)` springs it shut and, when the spring
-/// settles, it renders nothing, so Thinking, tool details and groups share one close lifecycle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DisclosureState {
+    Opening,
+    Open,
+    Closing,
+}
+
+impl DisclosureState {
+    pub(crate) fn transition(open: bool) -> Self {
+        if open { Self::Opening } else { Self::Closing }
+    }
+
+    pub(crate) fn is_open(self) -> bool {
+        self != Self::Closing
+    }
+}
+
+/// Grow on first mount unless the row was already open offscreen.
 #[derive(IntoElement)]
 pub(crate) struct DisclosureReveal {
     id: ElementId,
-    open: bool,
-    animate: bool,
+    state: DisclosureState,
     content: gpui::AnyElement,
 }
 
@@ -65,19 +79,13 @@ impl DisclosureReveal {
     pub(crate) fn new(id: impl Into<ElementId>, content: impl IntoElement) -> Self {
         Self {
             id: id.into(),
-            open: true,
-            animate: true,
+            state: DisclosureState::Opening,
             content: content.into_any_element(),
         }
     }
 
-    pub(crate) fn open(mut self, open: bool) -> Self {
-        self.open = open;
-        self
-    }
-
-    pub(crate) fn animate(mut self, animate: bool) -> Self {
-        self.animate = animate;
+    pub(crate) fn state(mut self, state: DisclosureState) -> Self {
+        self.state = state;
         self
     }
 }
@@ -85,14 +93,15 @@ impl DisclosureReveal {
 /// Keep the spring mounted at full height when restoring an open row, ready for the next close.
 pub(crate) fn enter_progress(
     id: impl Into<ElementId>,
-    open: bool,
-    animate_entry: bool,
+    state: DisclosureState,
     window: &mut Window,
     cx: &mut App,
 ) -> f32 {
     let id = id.into();
-    let mounted = window.use_keyed_state((id.clone(), "mounted"), cx, |_, _| !animate_entry);
-    let target = if !open {
+    let mounted = window.use_keyed_state((id.clone(), "mounted"), cx, |_, _| {
+        state == DisclosureState::Open
+    });
+    let target = if !state.is_open() {
         0.0
     } else if cx.reduce_motion() || *mounted.read(cx) {
         1.0_f32
@@ -112,12 +121,12 @@ pub(crate) fn enter_progress(
 
 impl RenderOnce for DisclosureReveal {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let progress = enter_progress(self.id.clone(), self.open, self.animate, window, cx);
-        if !self.open && progress == 0.0 {
+        let progress = enter_progress(self.id.clone(), self.state, window, cx);
+        if !self.state.is_open() && progress == 0.0 {
             return gpui::div().into_any_element();
         }
         // Once open the content lays out normally, so it can fill its parent and track later size changes.
-        if self.open && progress >= 1.0 {
+        if self.state.is_open() && progress >= 1.0 {
             return self.content;
         }
         gpui_kit::base::MotionReveal::new(self.id, progress, self.content).into_any_element()
