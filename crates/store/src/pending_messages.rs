@@ -281,7 +281,9 @@ pub(super) fn hull_reply(
             .get::<_, Option<String>>(3)?
             .unwrap_or_else(|| text.clone());
         let title: String = row.get(4)?;
-        content.push(format!("Final reply from {sender} for {title:?}:\n\n{text}"));
+        content.push(format!(
+            "Final reply from {sender} for {title:?}:\n\n{text}"
+        ));
         display.push(format!("{label}: {summary}"));
         if reply != id.to_string() {
             ids.push(reply);
