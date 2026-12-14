@@ -156,7 +156,21 @@ pub(super) async fn edit(
     let Some(read_receipt) =
         read_receipt(runtime, project, run.owner, run.run, tool_round, &raw_path)
     else {
-        return error("read_required", "read the project file before editing it");
+        let message = if read_receipt(
+            runtime,
+            project,
+            run.owner,
+            run.run,
+            tool_round.saturating_add(1),
+            &raw_path,
+        )
+        .is_some()
+        {
+            "the file was read in this response; use that result in your next response"
+        } else {
+            "read the project file before editing it"
+        };
+        return error("read_required", message);
     };
     let whole_file_read = read_receipt.page_range.is_none();
     let resolve_root = root.clone();

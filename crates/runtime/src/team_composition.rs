@@ -394,10 +394,24 @@ async fn resolve_seat_instructions(
                 }
             }
         }
-        _ => return Err(invalid_seat_arguments()),
+        (None, None) => {
+            return Err(tool_error(
+                "invalid_seat_command",
+                "provide exactly one nonempty `instructions` or `instructions_path`",
+            ));
+        }
+        (Some(_), Some(_)) => {
+            return Err(tool_error(
+                "invalid_seat_command",
+                "provide `instructions` or `instructions_path`, not both",
+            ));
+        }
     };
     if instructions.trim().is_empty() || instructions.len() > crate::MAX_PROJECT_FILE_BYTES {
-        return Err(invalid_seat_arguments());
+        return Err(tool_error(
+            "invalid_seat_command",
+            "`instructions` must be nonempty and fit within the project file limit",
+        ));
     }
     Ok(instructions)
 }
