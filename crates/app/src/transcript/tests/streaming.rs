@@ -1,4 +1,4 @@
-use super::super::history::committed_attempt_is_displayed;
+use super::super::history::committed_response_is_displayed;
 use super::*;
 use crate::{runtime_data::StartedRun, seat_view::SeatViewTarget};
 use hull_runtime::{ContextUsageSnapshot, ContextUsageState, ProvisionalOutput};
@@ -534,12 +534,23 @@ fn provisional_output_ignores_buffered_deltas_and_accepts_later_response() {
 }
 
 #[test]
-fn earlier_committed_response_does_not_clear_the_next_live_response() {
+fn earlier_committed_response_does_not_clear_a_later_live_response() {
     let committed = AttemptId::FIRST;
     let next = committed.next().unwrap();
-    assert!(committed_attempt_is_displayed(
+    assert!(committed_response_is_displayed(
         Some(committed),
-        Some(committed)
+        4,
+        Some(committed),
+        4
     ));
-    assert!(!committed_attempt_is_displayed(Some(committed), Some(next)));
+    assert!(!committed_response_is_displayed(
+        Some(committed),
+        4,
+        Some(next),
+        5
+    ));
+    assert!(
+        !committed_response_is_displayed(Some(committed), 4, Some(committed), 5),
+        "an identical next update is still a new response sequence"
+    );
 }

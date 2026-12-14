@@ -88,6 +88,7 @@ pub(crate) struct TranscriptView {
     provisional_drop_requested: bool,
     provisional_drop_armed: bool,
     provisional_drop_attempt: Option<AttemptId>,
+    provisional_drop_sequence: u64,
     history_reload_pending: bool,
     list: ListState,
     toolbar_focus: FocusHandle,
@@ -746,6 +747,7 @@ impl TranscriptView {
             provisional_drop_requested: false,
             provisional_drop_armed: false,
             provisional_drop_attempt: None,
+            provisional_drop_sequence: 0,
             history_reload_pending: false,
             list: ListState::new(0, ListAlignment::Top, px(LIST_OVERDRAW)),
             toolbar_focus: cx.focus_handle(),
@@ -885,6 +887,7 @@ impl TranscriptView {
         self.provisional_drop_requested = false;
         self.provisional_drop_armed = false;
         self.provisional_drop_attempt = None;
+        self.provisional_drop_sequence = 0;
         self.history_reload_pending = false;
         self.list.reset(0);
         self.list.set_follow_mode(FollowMode::Tail);
@@ -970,6 +973,7 @@ impl TranscriptView {
         self.provisional_drop_requested = false;
         self.provisional_drop_armed = false;
         self.provisional_drop_attempt = None;
+        self.provisional_drop_sequence = 0;
         self.history_reload_pending = false;
         self.remove_run(started.run);
         let metadata = SeatTranscriptRun {
@@ -1237,6 +1241,7 @@ impl TranscriptView {
         // The live reply stays on screen until its saved copy replaces it. A later provider
         // response can start while that page is loading, so only clear this attempt.
         self.provisional_drop_attempt = self.provisional_attempt;
+        self.provisional_drop_sequence = self.provisional_sequence;
         self.provisional_drop_requested = true;
         self.refresh_run_content(run, cx);
         cx.notify();
@@ -1277,6 +1282,7 @@ impl TranscriptView {
         self.skill_install_presentation_task = None;
         self.live_shell = Rc::default();
         self.provisional_drop_attempt = self.provisional_attempt;
+        self.provisional_drop_sequence = self.provisional_sequence;
         self.provisional_drop_requested = true;
         self.refresh_run_content(run, cx);
     }
