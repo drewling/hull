@@ -1,7 +1,4 @@
-use super::{
-    ToolFileCardDetails, ToolResult, div, is_failure_or_denied, px, tool_call_status,
-    visible_tool_call_title,
-};
+use super::{ToolFileCardDetails, ToolResult, div, is_failure_or_denied, px, tool_call_status};
 use crate::theme::ActiveHullTheme as _;
 use gpui::prelude::*;
 
@@ -133,6 +130,7 @@ pub(super) fn render_tool_call_row(
     name: &str,
     file_details: Option<&ToolFileCardDetails>,
     result: Option<&ToolResult>,
+    unloaded: bool,
     expanded: bool,
     cx: &gpui::App,
 ) -> gpui::Div {
@@ -153,6 +151,10 @@ pub(super) fn render_tool_call_row(
             .size(px(status_icon_size))
             .text_color(status_color)
             .into_any_element(),
+        None if unloaded => gpui_component::Icon::new(gpui_kit::assets::IconName::Ellipsis)
+            .size(px(crate::theme::ICON_SIZE))
+            .text_color(cx.hull_theme().text_muted)
+            .into_any_element(),
         None => crate::hull_spinner::hull_spinner(crate::theme::ICON_SIZE, true, cx),
     };
     let disclosure_icon = crate::components::DisclosureChevron::new(
@@ -161,7 +163,6 @@ pub(super) fn render_tool_call_row(
         crate::theme::ICON_SIZE,
     )
     .color(cx.hull_theme().text_muted);
-    let title = visible_tool_call_title(name, result);
     div()
         .w_full()
         .flex()
@@ -178,7 +179,7 @@ pub(super) fn render_tool_call_row(
                 .child(status_icon),
         )
         .child(render_tool_card_title(
-            &title,
+            name,
             file_details.and_then(|details| details.preview.as_deref()),
             title_color,
             failed_or_denied,

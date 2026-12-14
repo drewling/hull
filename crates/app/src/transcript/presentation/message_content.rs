@@ -1,5 +1,5 @@
 use super::{
-    Disclosures, Role, ToolCallId, TranscriptCodeScrollControl, TranscriptCopyTarget,
+    Disclosures, Role, RunId, ToolCallId, TranscriptCodeScrollControl, TranscriptCopyTarget,
     TranscriptMessageKey, TranscriptToolPairs, TranscriptView, Window, div, point, px,
 };
 use crate::theme::ActiveHullTheme as _;
@@ -144,6 +144,7 @@ pub(super) struct TranscriptRenderContext<'a> {
     pub(super) expanded_tool_groups: &'a Disclosures<TranscriptMessageKey>,
     pub(super) expanded_thinking: &'a Disclosures<TranscriptMessageKey>,
     pub(super) live_shell: &'a HashMap<ToolCallId, hull_runtime::LiveShellOutput>,
+    pub(super) unloaded_runs: &'a HashSet<RunId>,
     pub(super) rows: &'a [super::TranscriptRow],
     pub(super) row_index: usize,
     pub(super) assistant_name: &'a str,
