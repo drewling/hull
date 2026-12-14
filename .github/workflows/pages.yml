@@ -10,7 +10,6 @@ on:
   workflow_dispatch:
 
 permissions:
-  actions: read
   contents: read
   pages: write
   id-token: write
@@ -53,21 +52,40 @@ jobs:
           path: website
       - name: Wait for the Pages upload to appear in this run
         timeout-minutes: 2
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
         env:
-          GH_TOKEN: ${{ github.token }}
           ARTIFACT_ID: ${{ steps.upload.outputs.artifact_id }}
-        run: |
-          for delay in 2 4 8 16 30; do
-            sleep "$delay"
-            ids=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=$ARTIFACT_NAME" \
-              --jq '.artifacts[] | select(.expired == false) | .id')
-            if [[ -n "$ARTIFACT_ID" && "$ids" == "$ARTIFACT_ID" ]]; then
-              echo "Found $ARTIFACT_NAME ($ARTIFACT_ID)"
-              exit 0
-            fi
-          done
-          echo "::error::Run $GITHUB_RUN_ID did not list $ARTIFACT_NAME ($ARTIFACT_ID) after five checks"
-          exit 1
+        with:
+          script: |
+            const token = process.env.ACTIONS_RUNTIME_TOKEN
+            const payload = JSON.parse(Buffer.from(token.split('.')[1], 'base64url'))
+            const resultsScope = payload.scp?.split(' ').find(scope => scope.startsWith('Actions.Results:'))
+            const [, workflowRunBackendId, workflowJobRunBackendId] = resultsScope?.split(':') ?? []
+            if (!workflowRunBackendId || !workflowJobRunBackendId) throw new Error('Missing Actions Results scope')
+            // deploy-pages uses Results, whose visibility can lag the REST artifact listing.
+            const endpoint = new URL(process.env.ACTIONS_RESULTS_URL).origin +
+              '/twirp/github.actions.results.api.v1.ArtifactService/ListArtifacts'
+            for (const delay of [2, 4, 8, 16, 30]) {
+              await new Promise(resolve => setTimeout(resolve, delay * 1000))
+              const response = await fetch(endpoint, {
+                method: 'POST',
+                headers: {
+                  authorization: `Bearer ${token}`,
+                  'content-type': 'application/json',
+                },
+                body: JSON.stringify({workflow_run_backend_id: workflowRunBackendId,
+                  workflow_job_run_backend_id: workflowJobRunBackendId}),
+              })
+              if (!response.ok) throw new Error(`Could not list Pages artifacts: ${response.status}`)
+              const {artifacts = []} = await response.json()
+              const named = artifacts.filter(artifact => artifact.name === process.env.ARTIFACT_NAME)
+              if (named.length === 1 &&
+                String(named[0].database_id ?? named[0].databaseId) === process.env.ARTIFACT_ID) {
+                console.log(`Found ${process.env.ARTIFACT_NAME} (${process.env.ARTIFACT_ID})`)
+                return
+              }
+            }
+            throw new Error(`Pages artifact ${process.env.ARTIFACT_NAME} was not ready after five checks`)
       - id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
         with:
