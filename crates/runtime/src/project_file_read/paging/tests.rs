@@ -180,11 +180,21 @@ fn cancelled_page_scans_return_no_partial_success() {
 
 #[cfg(unix)]
 #[test]
-fn paged_reads_reject_nonregular_files() {
+fn paged_reads_distinguish_missing_files_from_other_open_failures() {
     let root = tempfile::tempdir().unwrap();
     fs::create_dir(root.path().join("directory")).unwrap();
     assert!(matches!(
         page(root.path(), "directory", &json!({"offset":0})),
-        Err(PageError::Read)
+        Err(PageError::Open(
+            "the path is not a regular file (it may be a directory)"
+        ))
     ));
+    let missing = page(root.path(), "absent", &json!({"offset":0})).unwrap_err();
+    assert!(
+        matches!(missing.outcome(), ToolOutcome::Error { message, .. } if message == "file not found")
+    );
+    let denied = super::super::project_read_cause(std::io::Error::from(
+        std::io::ErrorKind::PermissionDenied,
+    ));
+    assert_eq!(crate::tools::file_read_reason(&denied), "permission denied");
 }

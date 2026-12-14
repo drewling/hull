@@ -930,7 +930,7 @@ impl RuntimeTool for FileReadTool {
     }
 }
 
-fn file_read_reason(error: &crate::RuntimeError) -> &'static str {
+pub(crate) fn file_read_reason(error: &crate::RuntimeError) -> &'static str {
     let mut source = std::error::Error::source(error);
     while let Some(cause) = source {
         if let Some(io) = cause.downcast_ref::<std::io::Error>() {

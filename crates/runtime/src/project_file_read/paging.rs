@@ -68,6 +68,7 @@ impl Request {
 
 #[derive(Debug)]
 pub(super) enum PageError {
+    Open(&'static str),
     InvalidPage,
     PastEnd { offset: u64, total_bytes: u64 },
     InvalidUtf8,
@@ -79,6 +80,7 @@ pub(super) enum PageError {
 impl PageError {
     pub(super) fn outcome(&self) -> ToolOutcome {
         let (code, message): (&str, String) = match self {
+            Self::Open(reason) => ("file_read_failed", (*reason).into()),
             Self::InvalidPage => (
                 "invalid_file_page",
                 "Use a UTF-8 byte boundary offset (continue at next_offset); max_bytes and version are optional.".into(),
@@ -143,7 +145,8 @@ pub(super) fn read(
     if cancellation.is_cancelled() {
         return Err(PageError::Cancelled);
     }
-    let file = open_path(path).map_err(|_| PageError::Read)?;
+    let file =
+        open_path(path).map_err(|error| PageError::Open(crate::tools::file_read_reason(&error)))?;
     read_file(file, request, cancellation)
 }
 
