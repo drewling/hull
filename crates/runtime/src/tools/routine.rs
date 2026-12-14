@@ -1,9 +1,10 @@
 use crate::runtime_error::RuntimeStoreFailure;
 use crate::{ContentBlock, Runtime, RuntimeError, ToolExecutionContext, ToolOutcome};
 use hull_core::{
-    CreateRoutineInput, MissedRunPolicy, NextDue, NominalScheduledOccurrenceKey, PausedRange,
-    PinnedRoutineWork, Recurrence, RoutineDefinition, RoutineId, RoutineLastRunState,
-    RoutineListItem, RoutineListPage, RoutineRevision, Scope, SeatId, Timestamp, ValidatedZone,
+    CreateRoutineInput, MissedRunPolicy, NextDue, NominalScheduledOccurrenceKey,
+    OccurrenceDisposition, PausedRange, PinnedRoutineWork, Recurrence, RoutineDefinition,
+    RoutineId, RoutineLastRunState, RoutineListItem, RoutineListPage, RoutineRevision, Scope,
+    SeatId, Timestamp, ValidatedZone,
 };
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
@@ -36,6 +37,99 @@ const ROUTINE_LIST_PAGE_SIZE: usize = 25;
 #[serde(deny_unknown_fields)]
 struct ListOwnRoutinesArguments {
     offset: Option<usize>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReadRoutineStatusArguments {
+    routine_id: RoutineId,
+}
+
+pub(crate) async fn read_routine_status(
+    runtime: &Runtime,
+    context: ToolExecutionContext,
+    call: &hull_core::ToolCall,
+    cancellation: CancellationToken,
+) -> ToolOutcome {
+    if cancellation.is_cancelled() {
+        return ToolOutcome::Cancelled;
+    }
+    let Ok(arguments) =
+        serde_json::from_value::<ReadRoutineStatusArguments>(call.arguments().clone())
+    else {
+        return ToolOutcome::Error {
+            code: "invalid_routine_status".into(),
+            message: "routine status requires one routine ID".into(),
+        };
+    };
+    let Some(project) = context.run.project() else {
+        return super::no_project();
+    };
+    let routine = match read_routine(runtime, project, arguments.routine_id).await {
+        Ok(Some(routine)) => routine,
+        Ok(None) => {
+            return ToolOutcome::Error {
+                code: "routine_not_found".into(),
+                message: "No routine in this project matches that ID.".into(),
+            };
+        }
+        Err(error) => return super::tool_error("routine_read_failed", error.to_string()),
+    };
+    let occurrence = match runtime
+        .store_call(move |store| store.latest_routine_occurrence(project, arguments.routine_id))
+        .await
+    {
+        Ok(occurrence) => occurrence,
+        Err(error) => return super::tool_error("routine_read_failed", error.to_string()),
+    };
+    ToolOutcome::Success {
+        content: vec![ContentBlock::Text {
+            text: format_routine_status(routine, occurrence),
+        }],
+    }
+}
+
+fn format_routine_status(
+    item: RoutineListItem,
+    occurrence: Option<hull_core::Occurrence>,
+) -> String {
+    if item.deleted_at.is_some() {
+        return format!(
+            "Routine {} is canceled. No further scheduled runs will be admitted.",
+            item.definition.id
+        );
+    }
+    let Some(occurrence) = occurrence else {
+        let next = item
+            .definition
+            .next_due
+            .as_ref()
+            .map_or_else(|| "not scheduled".to_owned(), next_run_label);
+        return format!(
+            "Routine {} is scheduled. Next run: {next}.",
+            item.definition.id
+        );
+    };
+    let state = match occurrence.disposition {
+        OccurrenceDisposition::Pending => "scheduled".to_owned(),
+        OccurrenceDisposition::Running => "started".to_owned(),
+        OccurrenceDisposition::Completed => "completed".to_owned(),
+        OccurrenceDisposition::Cancelled => "canceled".to_owned(),
+        OccurrenceDisposition::Interrupted => "interrupted".to_owned(),
+        OccurrenceDisposition::Failed { reason } => format!("failed ({reason:?})"),
+    };
+    let task = occurrence
+        .task
+        .map_or_else(String::new, |task| format!(" Task ID: {task}."));
+    let detail = if occurrence.disposition == OccurrenceDisposition::Completed {
+        " Use project.read_work_outcome with this task ID to inspect its declared result."
+    } else {
+        ""
+    };
+    format!(
+        "Routine {} occurrence {} is {state}.{task}{detail}",
+        item.definition.id, occurrence.id
+    )
 }
 
 pub(crate) async fn list_own_routines(
