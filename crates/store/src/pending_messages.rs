@@ -852,3 +852,79 @@ impl Store {
             .collect())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::NewRun;
+    use hull_core::{RunTarget, TaskId};
+
+    #[test]
+    fn claiming_a_matching_message_records_it_once_in_the_running_request() {
+        let directory = tempfile::TempDir::new().unwrap();
+        let store = Store::open(directory.path().join("store.sqlite")).unwrap();
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        let task = TaskId::new();
+        store
+            .create_project(project, "Project", std::path::Path::new("/project"))
+            .unwrap();
+        store.create_seat(project, seat, "Seat", "role").unwrap();
+        store
+            .create_task_with_input(crate::CreateTaskWithInput {
+                project,
+                task,
+                title: "Task".into(),
+                owner: seat,
+                input: vec![Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "start".into(),
+                    }],
+                )],
+            })
+            .unwrap();
+        let run = RunId::new();
+        store
+            .begin_run(&NewRun {
+                id: run,
+                target: RunTarget::Project { project, task },
+                seat,
+                route_id: "route".into(),
+                model: "model".into(),
+            })
+            .unwrap();
+        let message = Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text {
+                text: "follow up".into(),
+            }],
+        );
+        let pending = PendingMessage {
+            id: message.id(),
+            seat,
+            work: Some((project, task)),
+            from_seat: seat,
+            text: "follow up".into(),
+            display_text: None,
+            created_at: Timestamp::now(),
+            user_message: Some(message.clone()),
+        };
+        store.insert_pending_message(&pending, None).unwrap();
+
+        store
+            .claim_pending_messages_for_run(
+                run,
+                seat,
+                Some((project, task)),
+                crate::AttemptId::FIRST,
+                &[(pending, message.clone())],
+            )
+            .unwrap();
+
+        assert!(store.pending_messages(Some(project)).unwrap().is_empty());
+        assert_eq!(store.transcripts_for_run(run).unwrap()[0].message, message);
+    }
+}
