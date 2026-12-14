@@ -10,6 +10,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 
 ### Fixed
 
+- The Work Plan button shows its checklist icon again.
 - If more Work Plan steps fail to load, Retry now requests the page again without closing the plan. Dismiss hides the notice and leaves your steps visible.
 
 ## v0.1.0-alpha.53 (2026-12-14)
