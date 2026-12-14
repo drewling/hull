@@ -123,7 +123,7 @@ impl Runtime {
             let mut final_text = String::new();
             let mut final_reasoning = String::new();
             let mut yielding_for_reply = false;
-            let mut final_reply_delivered = false;
+            let mut delivered_answer = None;
             let mut handoff = crate::tools::messaging::Handoff::default();
             let mut provider_error = None;
             let mut context_window_retry_used = false;
@@ -211,6 +211,9 @@ impl Runtime {
                         final_reasoning.clear();
                         turn_loop.record_tool_round();
                         finishing = false;
+                    }
+                    if !incoming.is_empty() {
+                        delivered_answer = None;
                     }
                     for message in incoming {
                         transcript_sequence = transcript_sequence.saturating_add(1);
@@ -483,7 +486,7 @@ impl Runtime {
                     let invoked_skill_turn = invoked_skill_turn
                         .take()
                         .filter(|_| call_kind == turn_loop::CallKind::ToolEnabled);
-                    let turn = if let Some(turn) = invoked_skill_turn {
+                    let mut turn = if let Some(turn) = invoked_skill_turn {
                         turn
                     } else { match model_call::run(
                         self,
@@ -581,6 +584,12 @@ impl Runtime {
                             break;
                         }
                     } };
+                    // A blank close after a final send uses the text that actually reached the recipient.
+                    if let Some(answer) = delivered_answer.take()
+                        && turn.tool_calls.is_empty() && turn.text.trim().is_empty()
+                    {
+                        turn.text = answer;
+                    }
                     if call_kind == turn_loop::CallKind::Landing || turn.tool_calls.is_empty() {
                         match response::run(
                             self,
@@ -644,7 +653,7 @@ impl Runtime {
                             final_text: &mut final_text,
                             final_reasoning: &mut final_reasoning,
                             yielding_for_reply: &mut yielding_for_reply,
-                            final_reply_delivered: &mut final_reply_delivered,
+                            delivered_answer: &mut delivered_answer,
                             handoff: &mut handoff,
                             protected_context: &mut protected_context,
                             turn_loop: &mut turn_loop,
@@ -715,7 +724,7 @@ impl Runtime {
                 {
                     // An explicit completion leaves nothing to complete, so a blank final answer
                     // only fails work the run never finished.
-                    Ok(Some(_)) if final_text.trim().is_empty() && !final_reply_delivered => {
+                    Ok(Some(_)) if final_text.trim().is_empty() => {
                         completed = false;
                         finalization_error.get_or_insert(RuntimeError::EmptyResponse);
                     }

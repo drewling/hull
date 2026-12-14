@@ -106,7 +106,7 @@ pub(crate) enum Settle {
     /// An update or question: the sender's final answer still goes back automatically.
     No,
     /// The sender's own final answer to the request it was asked, which stops the automatic one.
-    Final,
+    Final(std::sync::Arc<std::sync::OnceLock<super::TurnEffect>>),
     /// The automatic answer to this request, whose task takes the request's title.
     Request { task: TaskId, title: String },
 }
@@ -257,7 +257,7 @@ pub(crate) async fn send_message(
             mission: arguments.mission_id,
             slice: arguments.slice_id,
             settles: if arguments.is_final {
-                Settle::Final
+                Settle::Final(context.effect.clone())
             } else {
                 Settle::No
             },
@@ -266,11 +266,7 @@ pub(crate) async fn send_message(
     {
         Ok(Some((seat, work))) => {
             let wait_for_reply = arguments.wait_for_reply && work.is_some();
-            if arguments.is_final {
-                context
-                    .effect
-                    .get_or_init(|| super::TurnEffect::FinalReplyDelivered);
-            } else if let Some((_, task)) = work {
+            if let Some((_, task)) = work {
                 context.effect.get_or_init(|| super::TurnEffect::Assigned {
                     task,
                     wait: wait_for_reply,
@@ -523,15 +519,17 @@ impl Runtime {
                     Settle::Request { task, .. } => Some(*task),
                     // A seat may question another seat, but a final answer to the seat that
                     // asked settles the request.
-                    Settle::Final => own
+                    Settle::Final(_) => own
                         .as_ref()
                         .filter(|(_, requester, _)| *requester == seat)
                         .map(|(task, _, _)| *task),
                 };
                 // A final answer continues the request its recipient was asked, as the
                 // automatic one does.
+                // A routine can deliver to Hull directly without a requesting seat.
+                let direct_to_hull = project.is_none() && own.is_none();
                 let origin = match (&settles, origin) {
-                    (Settle::Final, Some((task, _))) if settles_request.is_some() => {
+                    (Settle::Final(_), Some((task, _))) if settles_request.is_some() => {
                         store.open_request(task, seat)?.map(|request| request.0)
                     }
                     _ => own.map(|request| request.0),
@@ -559,6 +557,14 @@ impl Runtime {
                 } else {
                     store.insert_pending_message(&stored, work).map(|_| true)
                 }?;
+                if inserted
+                    && (settles_request.is_some() || direct_to_hull)
+                    && let Settle::Final(effect) = settles
+                {
+                    effect.get_or_init(|| {
+                        super::TurnEffect::FinalReplyDelivered(stored.text.clone())
+                    });
+                }
                 Ok(inserted.then_some(stored))
             })
             .await

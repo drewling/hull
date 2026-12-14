@@ -1325,6 +1325,13 @@ async fn an_explicit_final_answer_is_delivered_once_and_never_echoed() {
     })
     .await
     .expect("Alpha should hear the answer");
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while !runtime.working_seats().is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("both runs finish");
     assert_eq!(
         runtime
             .work_snapshot(ids.project, request, 100)
