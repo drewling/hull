@@ -77,7 +77,10 @@ async fn project_patch_accepts_paged_read_of_large_file() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
     fs::create_dir_all(&project_root).unwrap();
-    let suffix = "unchanged\n".repeat(120_000);
+    let suffix = format!(
+        "{}Run 3 — prior evidence remains here\n",
+        "unchanged\n".repeat(120_000)
+    );
     fs::write(
         project_root.join("updated.txt"),
         format!("before\n{suffix}"),
@@ -95,6 +98,11 @@ async fn project_patch_accepts_paged_read_of_large_file() {
             "patch",
             "project.apply_patch",
             serde_json::json!({"patch":patch}),
+        ),
+        tool_turn(
+            "verify",
+            "project.read_file",
+            serde_json::json!({"path":"updated.txt", "offset":1_200_006}),
         ),
         text_turn("done"),
     ]));
@@ -137,8 +145,31 @@ async fn project_patch_accepts_paged_read_of_large_file() {
         &project_root.join("updated.txt"),
         &format!("after\n{suffix}"),
     );
-    assert_eq!(provider.request_count(), 3);
-    assert!(provider.requests(|requests| has_tool_result(&requests[2])));
+    provider.requests(|requests| {
+        let result = requests
+            .last()
+            .unwrap()
+            .messages
+            .iter()
+            .rev()
+            .flat_map(Message::content)
+            .find_map(|block| match block {
+                ContentBlock::ToolResult(result) => Some(result.outcome()),
+                _ => None,
+            })
+            .unwrap();
+        let ToolOutcome::Success { content } = result else {
+            panic!("{result:?}")
+        };
+        let [ContentBlock::Text { text }] = content.as_slice() else {
+            panic!("expected a page")
+        };
+        let page: serde_json::Value = serde_json::from_str(text).unwrap();
+        assert_eq!(page["text"], "Run 3 — prior evidence remains here\n");
+        assert_eq!(page["has_more"], false);
+        assert_eq!(page["complete"], false);
+        assert_eq!(page["bytes_outside_page"], 1_200_006);
+    });
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 

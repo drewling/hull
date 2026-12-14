@@ -425,7 +425,7 @@ pub(crate) fn project_file_write_schema() -> hull_core::ToolSchema {
         "project.write_file",
         serde_json::json!({
             "type": "object",
-            "description": "Write a UTF-8 file atomically. Paths are relative to your working folder unless absolute; parent components and symlinks are followed. To delete a file you created, read it whole, then use project.apply_patch with `*** Delete File:`.",
+            "description": "Create or fully replace a UTF-8 file atomically. For a partial update, use project.edit or project.apply_patch to preserve unseen sections. Read back changed records before reporting. Paths are relative to your working folder unless absolute; parent components and symlinks are followed. To delete a file you created, read it whole, then use project.apply_patch with `*** Delete File:`.",
             "properties": {
                 "path": {"type": "string", "description": "File path relative to your working folder unless absolute."},
                 "content": {"type": "string"},
