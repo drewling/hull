@@ -17,6 +17,8 @@ async fn routine_target_accepts_a_project_seat_name_or_id_only() {
     let other_project = ProjectId::new();
     let builder = SeatId::new();
     let outsider = SeatId::new();
+    fs::create_dir(root.path().join("project")).unwrap();
+    fs::create_dir(root.path().join("other")).unwrap();
     runtime
         .create_project(
             project,
