@@ -39,6 +39,7 @@ codegen-units = 1
 opt-level = "s"
 
 [profile.release.package.gpui]
+codegen-units = 1
 opt-level = "s"
 
 [profile.release.package.gpui_platform_apple]
@@ -48,6 +49,7 @@ opt-level = "s"
 opt-level = "s"
 
 [profile.release.package.gpui-component]
+codegen-units = 1
 opt-level = "s"
 
 [profile.release.package.gpui-base]

@@ -12,8 +12,8 @@ Published `gpui_platform_apple` 0.3.0 (standalone GPUI `v0.3.0`) plus the render
   to choose the pipeline.
 - `src/metal_renderer.rs`: cap a window’s Metal layer at two drawables. A third idle
   2560 × 1600 BGRA surface held another 15.9 MiB on the measured Mac (#7049).
-- `src/metal_renderer.rs` starts each instance buffer at 256 KiB. Larger frames use the existing
-  growth path up to 256 MiB.
+- `src/metal_renderer.rs` starts the instance buffer pool at 64 KiB and keeps up to two free
+  buffers after GPU completion. Larger frames use the existing growth path up to 256 MiB.
 - `src/metal_atlas.rs` uses 256 × 256 pages for glyphs and icons. Image pages stay at 1024 × 1024
   so multiple large previews can share a page. Images over 512 pixels and glyphs or icons over 256 pixels get dedicated textures.
 
