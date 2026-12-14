@@ -7,14 +7,14 @@ use std::{path::PathBuf, sync::Arc};
 use tokio::runtime::Handle;
 
 /// A loopback chat provider, written into `root` as the default route, that answers `connections`
-/// requests, each once `release` is signalled. A request that mentions `forbidden` fails the test.
+/// requests. Call each reply to finish it or drop it after cancellation.
+/// A request that mentions `forbidden` fails the test.
 pub(crate) fn gated_provider(
     root: &std::path::Path,
     connections: usize,
     forbidden: Option<&'static str>,
 ) -> (
-    std::sync::mpsc::Sender<()>,
-    std::sync::mpsc::Receiver<()>,
+    std::sync::mpsc::Receiver<impl FnOnce()>,
     std::thread::JoinHandle<()>,
 ) {
     use std::io::{Read, Write};
@@ -25,7 +25,6 @@ pub(crate) fn gated_provider(
         serde_json::to_vec(&routes).unwrap(),
     )
     .unwrap();
-    let (release, wait) = std::sync::mpsc::channel();
     let (requested, request_seen) = std::sync::mpsc::channel();
     let server = std::thread::spawn(move || {
         for _ in 0..connections {
@@ -59,14 +58,14 @@ pub(crate) fn gated_provider(
             if let Some(forbidden) = forbidden {
                 assert!(!String::from_utf8_lossy(&bytes).contains(forbidden));
             }
-            requested.send(()).unwrap();
-            wait.recv_timeout(std::time::Duration::from_secs(5))
-                .unwrap();
-            let body = "data: {\"choices\":[{\"delta\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
-            write!(socket, "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
+            let reply = move || {
+                let body = "data: {\"choices\":[{\"delta\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+                write!(socket, "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
+            };
+            requested.send(reply).unwrap();
         }
     });
-    (release, request_seen, server)
+    (request_seen, server)
 }
 
 /// Only projects under test need existing directories. List-only rows can have offline roots.

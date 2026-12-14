@@ -23,7 +23,7 @@ async fn a_queued_message_can_be_taken_back_before_the_seat_reads_it(
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
-    let (release, request_seen, server) =
+    let (request_seen, server) =
         crate::runtime_data::test_support::gated_provider(root.path(), 1, Some("wrong database"));
     let mut host =
         crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
@@ -49,7 +49,7 @@ async fn a_queued_message_can_be_taken_back_before_the_seat_reads_it(
         .await;
 
     // The provider holds the first request, so the seat cannot read a queued message before this.
-    request_seen
+    let reply = request_seen
         .recv_timeout(std::time::Duration::from_secs(10))
         .expect("the provider receives the first request");
 
@@ -97,7 +97,7 @@ async fn a_queued_message_can_be_taken_back_before_the_seat_reads_it(
         })
         .await;
 
-    release.send(()).unwrap();
+    reply();
     window
         .condition(&view, |view, _| matches!(view.current_run, Ok(None)))
         .await;
@@ -114,7 +114,7 @@ async fn a_teammates_queued_message_names_its_sender_and_cannot_be_taken_back(
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
-    let (release, request_seen, server) =
+    let (request_seen, server) =
         crate::runtime_data::test_support::gated_provider(root.path(), 1, Some("wrong database"));
     let mut host =
         crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
@@ -134,7 +134,7 @@ async fn a_teammates_queued_message_names_its_sender_and_cannot_be_taken_back(
     window
         .condition(&view, |view, _| matches!(view.current_run, Ok(Some(_))))
         .await;
-    request_seen
+    let reply = request_seen
         .recv_timeout(std::time::Duration::from_secs(10))
         .expect("the provider receives the first request");
     window.update(|_, cx| {
@@ -157,7 +157,7 @@ async fn a_teammates_queued_message_names_its_sender_and_cannot_be_taken_back(
         window.debug_bounds("seat-chat.take-back-1").is_none(),
         "a teammate's message is not the user's to take back"
     );
-    release.send(()).unwrap();
+    reply();
     window
         .condition(&view, |view, _| matches!(view.current_run, Ok(None)))
         .await;
@@ -239,6 +239,7 @@ async fn a_message_that_comes_back_after_a_chat_switch_joins_its_own_chats_draft
 async fn control_return_interrupts_the_turn_and_the_queued_message_runs_next(
     test_cx: &mut gpui::TestAppContext,
 ) {
+    use crate::test_wait::RealCondition as _;
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
@@ -247,7 +248,7 @@ async fn control_return_interrupts_the_turn_and_the_queued_message_runs_next(
             root.path().join("keymap.json"),
         ));
     });
-    let (release, request_seen, server) =
+    let (request_seen, server) =
         crate::runtime_data::test_support::gated_provider(root.path(), 2, None);
     let mut host =
         crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
@@ -260,52 +261,68 @@ async fn control_return_interrupts_the_turn_and_the_queued_message_runs_next(
         SeatView::new(data.clone(), target, None, window, cx).unwrap()
     });
     window
-        .condition(&view, |view, _| matches!(view.current_run, Ok(None)))
+        .real_condition(&view, "the idle seat", |view, _| {
+            matches!(view.current_run, Ok(None))
+        })
         .await;
     window.update(|window, cx| view.update(cx, |view, cx| view.focus_composer(window, cx)));
     send_text(window, &view, "first message");
     window
-        .condition(&view, |view, cx| {
+        .real_condition(&view, "the first turn", |view, cx| {
             matches!(view.current_run, Ok(Some(_)))
                 && !view.composer_sending
                 && view.editor.read(cx).value().is_empty()
         })
         .await;
-    request_seen
+    let reply = request_seen
         .recv_timeout(std::time::Duration::from_secs(10))
         .expect("the provider receives the first request");
     let first_run = window.update(|_, cx| view.read(cx).current_run.unwrap().unwrap());
 
     send_text(window, &view, "second message");
     window
-        .condition(&view, |view, cx| {
-            view.queued_messages.len() == 1 && view.editor.read(cx).value().is_empty()
+        .real_condition(&view, "the queued message", |view, cx| {
+            view.queued_messages.len() == 1
+                && !view.composer_sending
+                && view.editor.read(cx).value().is_empty()
         })
         .await;
+    let queued = window.update(|_, cx| view.read(cx).queued_messages[0].run);
     window.simulate_input("unsent draft");
 
     window.simulate_keystrokes("ctrl-enter");
     // The provider still holds the first request, so only the interrupt can move the seat on.
     window
-        .condition(
+        .real_condition(
             &view,
-            move |view, _| matches!(view.current_run, Ok(Some(run)) if run != first_run),
+            "Control-Return to start the queued turn",
+            move |view, _| matches!(view.current_run, Ok(Some(run)) if run == queued),
         )
         .await;
-    release.send(()).unwrap();
-    request_seen
+    drop(reply);
+    let reply = request_seen
         .recv_timeout(std::time::Duration::from_secs(10))
         .expect("the queued message starts a second request");
-    release.send(()).unwrap();
+    reply();
     window
-        .condition(&view, |view, _| {
+        .real_condition(&view, "the completed turn", |view, _| {
             view.queued_messages.is_empty() && matches!(view.current_run, Ok(None))
         })
         .await;
     window.update(|_, cx| {
         assert_eq!(view.read(cx).editor.read(cx).value(), "unsent draft");
     });
-    drop(server);
+    server.join().unwrap();
+    let runs = data.load_seat_transcript_runs(target).await.unwrap();
+    assert_eq!(runs.len(), 2);
+    assert!(
+        runs.iter()
+            .any(|run| run.run == first_run && run.state == Some(hull_core::RunState::Cancelled))
+    );
+    assert!(
+        runs.iter()
+            .any(|run| run.run == queued && run.state == Some(hull_core::RunState::Completed))
+    );
     drop(data);
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
 }

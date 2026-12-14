@@ -43,6 +43,8 @@ Secondary: the `...` menu holds Clear chat and Copy seat id. Clear chat starts f
 | Blocked by hook | One card "Blocked: {what it tried}" (or "Blocked: a tool action"), "Denied" in error colour, reason "A project rule stopped this." Never hook names, scripts, exit codes or JSON. Hidden: lifecycle lines, system prompt, empty "Tool" rows. Invalid output shows once as "Hook: Invalid JSON output"; malformed hook config shows once as a system notice with file path and line. |
 | Long content | Title and meta truncate at the end; tool output scrolls inside its row past 12 lines. At 900 wide the column fills with 16 padding. |
 ## Keys
+In “Queued message with Take back”, Control+Return interrupts the current turn and starts the next queued message. The composer keeps the unsent draft.
+
 Opening a seat focuses the composer; its card has a plain grey outline and no glow, and a blue ring appears only while the editor has keyboard focus. Tab: work-plan trigger, Seat actions, chat, recovery actions, then composer controls in visual order, including Remove when a file is selected and Attach file before the model; the file-picker Retry follows Send when shown. Esc in the composer goes to the chat, J and K move between messages, Esc again returns to the sidebar. Menu opens with Enter or Space. The turn navigator is one Tab stop; arrows select a loaded turn and Enter reveals it, with an accessible label and count. Reduced motion uses immediate movement. In the model menu, Up/Down skip headings and disabled rows, Enter selects, Esc returns focus to the chip, and Tab closes.
 Reference: [Devin agent chat](../references/mobbin/03-devin-agent-chat.webp)
 
