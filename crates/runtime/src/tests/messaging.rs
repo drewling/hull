@@ -1036,7 +1036,26 @@ async fn only_the_users_queued_message_can_be_taken_back() {
         "a cancelled user message is not replayed after restart"
     );
 
+    let mut changes = runtime.subscribe_changes();
     release.notify_one();
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            if let crate::RuntimeChange::Run(change) = changes.recv().await.unwrap()
+                && change.run == request_run
+            {
+                assert_eq!(change.state, None, "queue refresh must precede admission");
+                assert!(
+                    runtime
+                        .queued_seat_messages(change.project, change.owner)
+                        .unwrap()
+                        .is_empty()
+                );
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
     first.wait_for_completion().await.unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     let seen = provider.requests(|requests| {
