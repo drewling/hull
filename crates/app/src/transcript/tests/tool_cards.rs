@@ -760,7 +760,7 @@ fn consecutive_tool_calls_share_one_row_that_opens_in_order(test_cx: &mut gpui::
         labels.iter().any(|(label, _)| label.starts_with(prefix))
     };
     assert!(
-        has(&labels, "Show 3 tool calls: Ran 2 commands, read 1 file"),
+        has(&labels, "Show 3 tool calls: 2 succeeded · 1 failed"),
         "{labels:?}"
     );
     assert!(

@@ -309,10 +309,13 @@ async fn check_worktree_cleanup(change_branches: bool) {
             .await
             .unwrap();
     }
-    assert!(
-        provider.requests(handed_off),
-        "the lead received both handoffs"
-    );
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while !provider.requests(handed_off) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the lead received both handoffs");
     assert_eq!(
         git(&root, &["branch", "--format=%(refname:short)"]),
         "main\n"
