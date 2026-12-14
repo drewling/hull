@@ -12,7 +12,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 
 - Your messages sit on the right in Hull chat, seat chats and tiles. Short messages fit their text and longer ones wrap. Team messages stay on the left.
 - When a follow-up adds another seat to a handoff, Hull can link the new assignment to the outstanding work and collect both answers together.
-- Hull checks what ends a lookup before reporting a final answer. If a file has shrunk since the last read, the file tool gives its current size and a byte offset to retry.
+- File lookups now distinguish missing files from access errors. If a file has shrunk since the last read, the file tool gives its current size and a byte offset to retry.
 
 ### Fixed
 
