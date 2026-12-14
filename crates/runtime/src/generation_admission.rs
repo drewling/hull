@@ -253,6 +253,7 @@ async fn prepare_first_admission(
         input
             .messages
             .iter()
+            .rev()
             .find(|message| message.role() == Role::User)
             .cloned()
     } else {
