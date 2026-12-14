@@ -2,6 +2,13 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-alpha.51 (2026-12-14)
+
+### Improved
+
+- When you ask a teammate to send progress updates or deliver the answer a particular way, Hull passes those instructions along with the assignment.
+- When you add work mid-conversation, Hull keeps track of each teammate’s results alongside its own checks so you get one combined answer.
+
 ## v0.1.0-alpha.50 (2026-12-14)
 
 ### New
