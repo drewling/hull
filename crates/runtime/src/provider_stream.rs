@@ -199,7 +199,6 @@ impl Runtime {
             reasoning: String::new(),
             context_usage: None,
         });
-        let is_published = publication.is_some();
         let mut result = self
             .collect_provider_stream_inner(
                 adapter,
@@ -211,19 +210,13 @@ impl Runtime {
                 snapshot.clone(),
             )
             .await;
-        let (text, reasoning) = is_published
-            .then(|| self.live_response(run))
-            .flatten()
-            .or_else(|| {
-                snapshot
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .clone()
-            })
-            .map_or_else(
-                || (String::new(), String::new()),
-                |value| (value.text, value.reasoning),
-            );
+        let snapshot = snapshot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (text, reasoning) = snapshot.as_ref().map_or_else(
+            || (String::new(), String::new()),
+            |value| (value.text.clone(), value.reasoning.clone()),
+        );
         let turn = match &mut result {
             Ok(turn) => turn,
             Err((_, turn)) => turn.as_mut(),
