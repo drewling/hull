@@ -118,7 +118,7 @@ pub(crate) fn tool_schema() -> ToolSchema {
             "type": "object",
             "description": "Send a message to another seat. Your final answer to a message goes back to its sender automatically, so a message you send to that sender is a progress update or a question. If you pass the work on, send the result to the original sender when it comes back, with final true. Use to for a teammate or Hull. To contact a project's designated lead, provide project_id alone; it is created if not yet initialized. To contact a specific project seat, add either to (the seat name) or seat_id, but not both. Successful calls create new messages; wait for a reply rather than resending. Do not automatically resend a failed call.",
             "properties": {
-                "to": {"type": "string", "description": "A teammate, Hull, or `<project name> lead`."},
+                "to": {"type": "string", "description": "With project_id, the exact seat name. Without project_id, a teammate, Hull, or `<project name> lead`."},
                 "project_id": {"type": "string", "description": "Target project ID. Alone, addresses its designated lead; optionally add to or seat_id for a specific seat."},
                 "seat_id": {"type": "string", "description": "Target seat ID within project_id."},
                 "mission_id": {"type": "string", "description": "An existing mission of the recipient's project this assignment belongs to. Omit for ordinary work."},
