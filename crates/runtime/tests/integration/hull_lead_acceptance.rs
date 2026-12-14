@@ -1886,3 +1886,68 @@ async fn identical_replies_arriving_during_a_draft_continue_one_hull_run() {
     let transcript = store.transcripts_for_run(runs[0].run).unwrap();
     assert!(!format!("{transcript:?}").contains("Unpublished draft"));
 }
+
+#[tokio::test]
+async fn a_follow_up_keeps_the_checked_assignment_through_its_final_draft() {
+    use tokio::sync::Notify;
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let task = Arc::new(std::sync::OnceLock::<hull_core::TaskId>::new());
+    let checked = task.clone();
+    let working = Arc::new(Notify::new());
+    let answer = Arc::new(Notify::new());
+    let drafting = Arc::new(Notify::new());
+    let finish = Arc::new(Notify::new());
+    let hull = Arc::new(ScriptedProvider::new(vec![]).with_responder(move |call, _| match call {
+        0 => tool_turn(
+            "assign",
+            "send_message",
+            serde_json::json!({"to":"Garden lead", "text":"Count beds", "wait_for_reply":true}),
+        ),
+        1 => tool_turn(
+            "check",
+            "project.read_task_result",
+            serde_json::json!({"project_id":project, "task_id":checked.get().unwrap()}),
+        ),
+        2 => text_turn("Still counting"),
+        _ => text_turn("Garden: two beds"),
+    }).with_gate_at_call(2, drafting.clone(), finish.clone()));
+    let lead = Arc::new(
+        ScriptedProvider::new(vec![text_turn("Two beds")]).with_gate_at_call(
+            0,
+            working.clone(),
+            answer.clone(),
+        ),
+    );
+    let garden = garden_with_project(project, root.path(), hull.clone(), lead).await;
+    let runtime = &garden.runtime;
+    let seat = runtime.hull_seat_id();
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tell_hull(runtime, "Ask the lead to count beds").await;
+        working.notified().await;
+        let assignments = runtime
+            .seat_transcript_runs(Some(project), garden.lead)
+            .await
+            .unwrap();
+        task.set(assignments[0].task.unwrap()).unwrap();
+        tokio::join!(tell_hull(runtime, "Include the garden name"), async {
+            drafting.notified().await;
+            answer.notify_one();
+            while runtime.queued_seat_messages(None, seat).unwrap().is_empty() {
+                tokio::task::yield_now().await;
+            }
+            finish.notify_one();
+        });
+    })
+    .await
+    .unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
+    let runs = store.seat_recent_runs(None, seat, None, 10).unwrap();
+    assert_eq!(runs.len(), 2);
+    assert!(store.pending_messages(None).unwrap().is_empty());
+    let transcript = store.transcripts_for_run(runs[0].run).unwrap();
+    let text = format!("{transcript:?}");
+    assert!(text.contains("Two beds") && text.contains("Garden: two beds"));
+    assert!(!text.contains("Still counting"));
+}

@@ -192,7 +192,8 @@ impl Runtime {
                     if cancellation.is_cancelled() {
                         break;
                     }
-                    let checked = std::mem::take(&mut handoff.checked_results);
+                    // A checked handoff may finish during a later call, including the final draft.
+                    let checked = handoff.checked_results.clone();
                     let incoming = match self.store_call(move |store| store.claim_run_replies(run,attempt,&checked)).await {
                         Ok(replies) => replies,
                         Err(error) => {

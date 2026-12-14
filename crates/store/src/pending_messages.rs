@@ -231,6 +231,22 @@ fn sender_label(
     })
 }
 
+// Stopped assignments no longer hold up their siblings, whether Hull is busy or idle.
+fn hull_group_ready(
+    connection: &rusqlite::Connection,
+    tasks: &[TaskId],
+) -> Result<bool, StoreError> {
+    Ok(connection.query_row(
+        "SELECT NOT EXISTS(
+            SELECT 1 FROM tasks t WHERE t.requester_seat=?1 AND t.id IN (SELECT value FROM json_each(?2))
+            AND t.reply_message_id IS NULL AND t.state!='cancelled' AND NOT EXISTS(
+                SELECT 1 FROM runs r WHERE r.rowid=(SELECT rowid FROM runs WHERE task_id=t.id
+                ORDER BY started_at DESC, rowid DESC LIMIT 1) AND r.state IN ('cancelled','interrupted')))",
+        params![SeatId::HULL_LEAD.to_string(), serde_json::to_string(tasks)?],
+        |row| row.get(0),
+    )?)
+}
+
 /// A wait belongs to the accepted assignments in one Hull tool turn. Only final replies
 /// have a task pointing back to their message. Questions and updates bypass the group.
 pub(super) fn hull_reply(
@@ -255,25 +271,22 @@ pub(super) fn hull_reply(
     let Some(tasks) = input.first().and_then(Message::reply_group) else {
         return Ok(Some((original.clone(), vec![])));
     };
+    if !hull_group_ready(connection, tasks)? {
+        return Ok(None);
+    }
     let mut statement = connection.prepare(
-        "SELECT t.reply_message_id,p.from_seat,p.text,p.display_text,t.title
-         FROM tasks t LEFT JOIN pending_messages p ON p.id=t.reply_message_id AND p.seat_id=t.requester_seat
-         WHERE t.requester_seat=?1 AND t.id=?2
-         AND (t.reply_message_id IS NOT NULL OR (t.state!='cancelled' AND NOT EXISTS(
-             SELECT 1 FROM runs r WHERE r.rowid=(SELECT rowid FROM runs WHERE task_id=t.id
-             ORDER BY started_at DESC, rowid DESC LIMIT 1) AND r.state IN ('cancelled','interrupted'))))")?;
+        "SELECT p.id,p.from_seat,p.text,p.display_text,t.title
+         FROM tasks t JOIN pending_messages p ON p.id=t.reply_message_id AND p.seat_id=t.requester_seat
+         WHERE t.requester_seat=?1 AND t.id=?2",
+    )?;
     let mut ids = Vec::new();
     let mut content = Vec::new();
     let mut display = Vec::new();
     for task in tasks {
         let mut rows = statement.query(params![hull, task.to_string()])?;
         let Some(row) = rows.next()? else { continue };
-        let Some(reply) = row.get::<_, Option<String>>(0)? else {
-            return Ok(None);
-        };
-        let Some(from) = row.get::<_, Option<String>>(1)? else {
-            continue;
-        };
+        let reply: String = row.get(0)?;
+        let from: String = row.get(1)?;
         let pending = parse_id(&reply)?;
         let (sender, label) = sender_label(connection, None, parse_id(&from)?, Some(pending))?;
         let text: String = row.get(2)?;
@@ -317,7 +330,7 @@ fn hull_assignment_input(
 }
 
 impl Store {
-    /// Attach replies to this run's assignments and individual results Hull just checked.
+    /// Attach replies to this run's assignments and handoffs Hull has checked.
     /// Earlier grouped handoffs still arrive together. User input stays queued.
     ///
     /// # Errors
@@ -336,15 +349,19 @@ impl Store {
             if record.state != hull_core::RunState::Running || record.attempt != attempt {
                 return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
             }
-            let mut individual = Vec::new();
+            let mut eligible = Vec::new();
             if context.project().is_none() {
                 for task in checked {
+                    if eligible.contains(task) {
+                        continue;
+                    }
                     let input = hull_assignment_input(&transaction, *task)?;
-                    if input
-                        .first()
-                        .is_some_and(|first| first.reply_group().is_none())
-                    {
-                        individual.push(*task);
+                    if let Some(group) = input.first().and_then(Message::reply_group) {
+                        if hull_group_ready(&transaction, group)? {
+                            eligible.extend_from_slice(group);
+                        }
+                    } else {
+                        eligible.push(*task);
                     }
                 }
             }
@@ -352,7 +369,7 @@ impl Store {
                 &transaction,
                 context.project(),
                 Some((run, context.owner)),
-                &individual,
+                &eligible,
             )?;
             let mut replies = Vec::with_capacity(pending.len());
             for row in pending {
@@ -1037,7 +1054,7 @@ mod tests {
     }
 
     #[test]
-    fn checking_a_task_collects_only_its_ungrouped_reply_once() {
+    fn checking_a_task_collects_its_ready_handoff_once_and_leaves_unrelated_replies() {
         let (_directory, store) = open_store();
         let project = ProjectId::new();
         let sender = SeatId::new();
@@ -1096,23 +1113,40 @@ mod tests {
                     Ok(())
                 })
                 .unwrap();
+            reply
+        });
+        for i in [0, 1, 3] {
             assert!(
                 store
-                    .insert_final_reply_message(&reply, None, task)
+                    .insert_final_reply_message(&replies[i], None, tasks[i])
                     .unwrap()
             );
-            reply.id
-        });
+        }
         let claim = || {
             store
-                .claim_run_replies(run, crate::AttemptId::FIRST, &[tasks[0], tasks[2]])
+                .claim_run_replies(run, crate::AttemptId::FIRST, &[tasks[0], tasks[3]])
                 .unwrap()
         };
         let received = claim();
         assert_eq!(received.len(), 1);
-        assert_eq!(received[0].id(), replies[0]);
+        assert_eq!(received[0].id(), replies[0].id);
         assert!(claim().is_empty());
-        assert_eq!(store.pending_messages(None).unwrap().len(), 3);
+        assert!(
+            store
+                .insert_final_reply_message(&replies[2], None, tasks[2])
+                .unwrap()
+        );
+        let received = claim();
+        assert_eq!(
+            received.iter().map(Message::id).collect::<Vec<_>>(),
+            [replies[2].id, replies[3].id]
+        );
+        assert!(claim().is_empty());
+        assert_eq!(store.pending_messages(None).unwrap(), [replies[1].clone()]);
+        store
+            .finish_run(run, hull_core::RunState::Cancelled, seat, None)
+            .unwrap();
+        assert_eq!(store.pending_messages(None).unwrap(), replies);
     }
 
     #[test]

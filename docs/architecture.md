@@ -224,6 +224,23 @@ gave median app RSS of 142.5 MiB, 128.2 MiB above Runtime. One 300-delta stream 
 All 20 concurrent 300-delta streams completed. The 70 samples during overlap had median
 RSS of 125.1 MiB, 110.7 MiB above Runtime and within the 128 MiB active target.
 
+On 2026-12-14, signed Dev `f59ce82be` grew GPUI arenas in 256 KiB chunks for ordinary
+overflow. At one idle seat the 1 MiB allocation in the previous profile was gone and
+there were three 256 KiB allocations. Live heap was 11.2 MiB, resident executable text
+21.4 MiB and the window surface 15.9 MiB. On the same M5 with the same sampler settings,
+one, five and 20 idle seats measured 109.2, 109.0 and 109.1 MiB app RSS vs 14.2, 14.2
+and 14.4 MiB Runtime. The one-seat difference of 95.0 MiB still exceeds the target
+by 31.0 MiB (#7049). Three separate launches with Inbox navigation confirmed through
+accessibility gave a median 142.8 MiB app RSS, 128.6 MiB above Runtime. The first
+navigation attempt never exposed the project to accessibility and was excluded.
+
+Four launches each in ABBA ABBA order gave median one-seat app RSS of 109.1 MiB on
+`44a05aa82` (same tree as alpha.54) and 109.0 MiB on the candidate, within launch variation.
+One 300-delta stream measured 109.3 / 115.1 / 115.1 MiB idle, peak and settled.
+Twenty preview cycles measured 110.8 / 153.0 / 123.3 MiB vs 110.5 / 123.2 / 123.2
+on `f63ea4c3a`. All 20 concurrent streams completed. Median app RSS during overlap
+was 124.2 MiB across 66 samples, 109.8 MiB above Runtime and within the active target.
+
 Long tool-heavy runs (#6921), `measure_seats` release example, one seat, 100 `project.read_file` rounds, tool results of
 128 KiB (13.1 MB of results) and 2 KiB: peak live heap bytes 14.3 MB and 1.2 MB, so the loop holds each result once plus about
 10% overhead and nothing is dropped; the model still sees every result until compaction. A run with four 1 MiB screenshots
