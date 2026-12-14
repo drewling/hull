@@ -257,7 +257,7 @@ impl Store {
                 return Err(StoreError::Team(crate::TeamErrorKind::SeatRunning));
             }
             let mut statement = transaction.prepare(
-                "SELECT p.id,p.from_name,p.text,p.display_text,t.id FROM pending_messages p JOIN tasks t ON t.id=p.task_id
+                "SELECT p.id,p.from_name,p.text,p.display_text,t.id,t.input_json FROM pending_messages p JOIN tasks t ON t.id=p.task_id
                  WHERE p.from_seat=?1 AND p.message_json IS NULL AND p.claimed_run IS NULL",
             )?;
             let rows = statement.query_map([&seat_id], |row| {
@@ -267,6 +267,7 @@ impl Store {
                     row.get::<_, String>(2)?,
                     row.get::<_, Option<String>>(3)?,
                     row.get::<_, String>(4)?,
+                    row.get::<_, Option<String>>(5)?,
                 ))
             })?;
             let mut queued = Vec::new();
@@ -274,24 +275,44 @@ impl Store {
                 queued.push(row?);
             }
             drop(statement);
-            for (message_id, name, text, display, task) in queued {
-                let Some(name) = name else { continue };
+            for (message_id, name, text, display, task, input) in queued {
+                let (Some(name), Some(input)) = (name, input) else {
+                    continue;
+                };
                 let message_id = crate::parse_id(&message_id)?;
                 let name = crate::seat_view::escape_c0_and_del(&name);
-                let mut message = Message::new(
-                    message_id,
-                    hull_core::Role::User,
-                    vec![hull_core::ContentBlock::Text {
-                        text: format!("Message from {name} (removed):\n\n{text}"),
-                    }],
-                )
-                .with_sender_label(format!("{name} (removed)"));
-                if let Some(display) = display {
+                let mut input: Vec<Message> = serde_json::from_str(&input)?;
+                let Some(position) = input.iter().position(|message| message.id() == message_id)
+                else {
+                    continue;
+                };
+                let original = &input[position];
+                let suffix = format!("\n\n{text}");
+                let content = original
+                    .content()
+                    .iter()
+                    .cloned()
+                    .map(|block| match block {
+                        hull_core::ContentBlock::Text { text: original_text }
+                            if original_text.starts_with("Message from ")
+                                && original_text.ends_with(&suffix) =>
+                        {
+                            hull_core::ContentBlock::Text {
+                                text: format!("Message from {name} (removed):\n\n{text}"),
+                            }
+                        }
+                        block => block,
+                    })
+                    .collect();
+                let mut message = Message::new(message_id, original.role(), content)
+                    .with_sender_label(format!("{name} (removed)"));
+                if let Some(display) = display.or_else(|| original.display_text().map(str::to_owned)) {
                     message = message.with_display_text(display);
                 }
+                input[position] = message;
                 transaction.execute(
                     "UPDATE tasks SET input_json=?2 WHERE id=?1",
-                    params![task, crate::work_creation::task_input_json(&[message])?],
+                    params![task, crate::work_creation::task_input_json(&input)?],
                 )?;
             }
             let routines = {
