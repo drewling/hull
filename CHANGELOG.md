@@ -2,6 +2,25 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-alpha.47 (2026-12-13)
+
+### New
+
+- Ask a project lead to schedule a routine for a teammate by name and check whether it ran. The confirmation includes the saved target and next run time.
+- Retire finished slices and missions from active lists while keeping their work history and decisions.
+
+### Improved
+
+- A busy seat can use replies to its assignments before answering. Your own queued messages stay separate and can still be taken back.
+- Mixed tool groups show how many calls succeeded and failed. Failed edits identify the file, and rejected tool inputs point to the field that needs correcting.
+- Hull keeps simple handoffs out of the work plan. The current step shows where the plan left off, even when the seat is idle.
+
+### Fixed
+
+- Live chat follows new transcript pages and keeps successive replies separate as they stream.
+- Inbox continuations retain the selected answer and distinguish a manual response from an Away decision.
+- File tools show when a read covers only part of a file. Hull has clearer instructions to preserve earlier report entries, verify saved changes and distinguish retries from the original results.
+
 ## v0.1.0-alpha.46 (2026-12-13)
 
 ### Improved
