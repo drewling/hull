@@ -135,7 +135,7 @@ pub(super) fn render_tool_call_row(
     let group_state = group
         .and_then(|start| render_context.rows.get(start))
         .and_then(|start| render_context.expanded_tool_groups.state(&start.key()));
-    let open = group_state == Some(true);
+    let open = group_state.is_some_and(crate::components::DisclosureState::is_open);
     if group == Some(render_context.row_index) {
         row = row.child(render_tool_group_row(
             render_context.row_index,
@@ -156,7 +156,7 @@ pub(super) fn render_tool_call_row(
         } else if stays_visible_in_group(call, tool_result(call, key, render_context)) {
             let indent = if open { crate::theme::spacing::LG } else { 0.0 };
             row = row.child(div().w_full().pl(px(indent)).child(card()));
-        } else if group_state.is_some() {
+        } else if let Some(state) = group_state {
             // The reader has opened this group; its rows grow open and shut with the heading.
             let indented = div()
                 .w_full()
@@ -167,7 +167,7 @@ pub(super) fn render_tool_call_row(
                     gpui::ElementId::Name(format!("tool-group-call-{}", call.id()).into()),
                     indented,
                 )
-                .open(open),
+                .state(state),
             );
         }
     }
@@ -265,16 +265,11 @@ fn render_tool_group_row(
         move |_, _, cx| {
             // The view or window may already be closed.
             let _released_view = weak.update(cx, |this, cx| {
-                let close = this.expanded_tool_groups.toggle(start_key);
-                if let Some(generation) = close {
-                    this.remove_closed_disclosure(
-                        move |this| {
-                            this.expanded_tool_groups
-                                .remove_if_closed(&start_key, generation)
-                        },
-                        cx,
-                    );
-                }
+                let generation = this.expanded_tool_groups.toggle(start_key);
+                this.settle_disclosure(
+                    move |this| this.expanded_tool_groups.settle(&start_key, generation),
+                    cx,
+                );
                 let Some(start) = this.rows.iter().position(|row| row.key() == start_key) else {
                     return;
                 };
@@ -577,7 +572,7 @@ fn render_tool_call_card(
     let cx = render_context.cx;
     let call_key = (message_key, call.id());
     let disclosure = render_context.expanded_tool_calls.state(&call_key);
-    let expanded = disclosure == Some(true);
+    let expanded = disclosure.is_some_and(crate::components::DisclosureState::is_open);
     let result = tool_result(call, message_key, render_context);
     let live = render_context.live_shell.get(&call.id());
     let file_details = tool_file_card_details(call, result);
@@ -701,16 +696,11 @@ fn render_tool_call_card(
                     }) else {
                         return;
                     };
-                    let close = this.expanded_tool_calls.toggle(call_key);
-                    if let Some(generation) = close {
-                        this.remove_closed_disclosure(
-                            move |this| {
-                                this.expanded_tool_calls
-                                    .remove_if_closed(&call_key, generation)
-                            },
-                            cx,
-                        );
-                    }
+                    let generation = this.expanded_tool_calls.toggle(call_key);
+                    this.settle_disclosure(
+                        move |this| this.expanded_tool_calls.settle(&call_key, generation),
+                        cx,
+                    );
                     this.list.pause_following_tail();
                     // Only this row changes height; remeasuring every row stalls a long chat.
                     this.list.remeasure_items(index..index + 1);
@@ -718,7 +708,7 @@ fn render_tool_call_card(
                 });
         },
     );
-    if disclosure.is_some() {
+    if let Some(state) = disclosure {
         let shell_text = shell_result_text(call, result).or_else(|| {
             result
                 .is_none()
@@ -755,7 +745,7 @@ fn render_tool_call_card(
                     gpui::ElementId::Name(format!("tool-details-{}", call.id()).into()),
                     result_card,
                 )
-                .open(expanded),
+                .state(state),
             );
         }
     }

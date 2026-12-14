@@ -50,7 +50,6 @@ fn sidebar_props(
         },
         roster_focus,
         seats: SeatList::Ready(seats),
-        no_seats: false,
         screen_loading: false,
         root_issue: None,
         needs_you: None,
@@ -344,6 +343,40 @@ fn draw(window: &mut gpui::VisualTestContext) {
         window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
     });
+}
+
+#[gpui::test]
+async fn only_a_loaded_open_project_can_show_an_empty_roster(cx: &mut gpui::TestAppContext) {
+    let (shell, window, _shell_root, _root, _host) = long_roster_window(cx).await;
+    for (availability, selected, empty) in [
+        (crate::view_model::RosterAvailability::Loading, true, false),
+        (crate::view_model::RosterAvailability::Available, true, true),
+        (
+            crate::view_model::RosterAvailability::Available,
+            false,
+            false,
+        ),
+    ] {
+        window.update(|_, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.snapshot.seats.clear();
+                shell.snapshot.availability = availability;
+                if !selected {
+                    shell.runtime_data = None;
+                }
+                shell.sync_sidebar(cx);
+            });
+        });
+        draw(window);
+        window.update(|window, _| {
+            assert_eq!(
+                gpui_kit::base::test_support::snapshots(window)
+                    .iter()
+                    .any(|item| item.visible() && item.label() == Some("No seats yet")),
+                empty
+            );
+        });
+    }
 }
 
 #[gpui::test]

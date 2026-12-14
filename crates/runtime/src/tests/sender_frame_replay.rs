@@ -281,6 +281,111 @@ async fn pending_message_delivers_its_original_sender_label_after_rename() {
 }
 
 #[tokio::test]
+async fn a_removed_sender_is_named_once_after_reopen() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime =
+        open_sender_runtime(root.path(), Arc::new(ScriptedProvider::new(vec![])), vec![]).await;
+    let project = ProjectId::new();
+    let (project, lead) = create_lead(&runtime, root.path(), project).await;
+    let sender = SeatId::new();
+    runtime
+        .create_seat(project, sender, "Sender".into(), "worker".into())
+        .await
+        .unwrap();
+    let pending = hull_store::PendingMessage {
+        id: MessageId::new(),
+        seat: runtime.hull_seat_id(),
+        work: None,
+        from_seat: sender,
+        text: "finished".into(),
+        display_text: None,
+        created_at: hull_core::Timestamp::now(),
+        user_message: None,
+    };
+    runtime
+        .store_call(move |store| {
+            store.insert_pending_message(&pending, None)?;
+            let task = hull_core::TaskId::new();
+            let run = RunId::new();
+            store.create_work(hull_core::CreateWorkInput {
+                task,
+                scope: hull_core::Scope::of_project(project),
+                owner: lead,
+                title: "Remove sender".into(),
+                outcome: "Remove sender".into(),
+                done_condition: "Removed".into(),
+                input: vec![Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "Remove sender".into(),
+                    }],
+                )],
+            })?;
+            store.begin_run(&hull_store::NewRun {
+                id: run,
+                target: hull_core::RunTarget::Project { project, task },
+                seat: lead,
+                route_id: "lead-route".into(),
+                model: "scripted".into(),
+            })?;
+            store.remove_seat_for_run_owner(project, sender, run, lead)?;
+            store.finish_run(run, hull_core::RunState::Completed, lead, None)
+        })
+        .await
+        .unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![text_turn("handled")])
+            .with_gate(started.clone(), release.clone()),
+    );
+    let reopened = open_sender_runtime(root.path(), provider.clone(), vec![]).await;
+    reopened
+        .create_seat(
+            project,
+            SeatId::new(),
+            "Sender".into(),
+            "replacement".into(),
+        )
+        .await
+        .unwrap();
+    let mut admitted = run_starts(&reopened);
+    reopened
+        .open_projects_with_pending_messages(root.path())
+        .await
+        .unwrap();
+    let event = tokio::time::timeout(std::time::Duration::from_secs(5), admitted.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(event.owner, reopened.hull_seat_id());
+    tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
+        .await
+        .unwrap();
+    assert!(
+        reopened
+            .store_call(|store| store.pending_messages(None))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    provider.requests(|requests| {
+        assert_eq!(requests.len(), 1);
+        assert!(requests[0].messages.iter().any(|message| {
+            message.content().iter().any(
+                |block| matches!(block, ContentBlock::Text { text } if text == "Message from Sender (removed):\n\nfinished"),
+            )
+        }));
+    });
+    release.notify_one();
+    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn previously_pinned_sender_frame_survives_reopen_and_is_not_replayed() {
     let root = tempfile::tempdir().unwrap();
     let started = Arc::new(tokio::sync::Notify::new());

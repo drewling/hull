@@ -745,7 +745,7 @@ fn render_provider_card(
                     gpui::ElementId::Name(format!("provider-models-{}", route.as_str()).into()),
                     page.render(cx),
                 )
-                .open(expanded),
+                .state(crate::components::DisclosureState::transition(expanded)),
             )
         })
         .into_any_element()

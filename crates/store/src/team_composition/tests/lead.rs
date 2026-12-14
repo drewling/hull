@@ -671,6 +671,90 @@ fn a_new_seat_runs_nothing_and_its_brief_leads_its_first_task_only() {
 }
 
 #[test]
+fn removing_a_sender_keeps_a_queued_recipient_brief() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path().join("removed-sender.sqlite3")).unwrap();
+    let project = ProjectId::new();
+    let lead = SeatId::new();
+    create_lead_project(&store, directory.path(), project, lead);
+    let authority = lead_run_authority(&store, project, lead);
+    let sender = SeatId::new();
+    store
+        .create_seat(project, sender, "Sender", "worker")
+        .unwrap();
+    let recipient = SeatId::new();
+    store
+        .create_seat_for_run(
+            hull_core::CreateSeatInput {
+                project,
+                seat: recipient,
+                name: "Recipient".into(),
+                role: "worker".into(),
+                icon: None,
+                role_prompt: None,
+                actor: Actor::Seat(lead),
+                initial_model: None,
+                checkout: None,
+                first_brief: Some("Keep this brief.".into()),
+            },
+            None,
+            (authority.run, lead),
+        )
+        .unwrap();
+    let message = hull_core::MessageId::new();
+    let task = hull_core::TaskId::new();
+    let pending = crate::PendingMessage {
+        id: message,
+        seat: recipient,
+        work: Some((project, task)),
+        from_seat: sender,
+        text: "Review this.".into(),
+        display_text: None,
+        created_at: hull_core::Timestamp::now(),
+        user_message: None,
+    };
+    let input = hull_core::Message::new(
+        message,
+        hull_core::Role::User,
+        vec![hull_core::ContentBlock::Text {
+            text: "Message from Sender (a teammate on this project):\n\nReview this.".into(),
+        }],
+    )
+    .with_sender_label("Sender".into());
+    let work = hull_core::CreateWorkInput {
+        task,
+        scope: hull_core::Scope::of_project(project),
+        owner: recipient,
+        title: "Review".into(),
+        outcome: "Reviewed".into(),
+        done_condition: "Review complete".into(),
+        input: vec![input],
+    };
+    store
+        .insert_pending_message(&pending, Some((&work, None)))
+        .unwrap();
+    store
+        .remove_seat_for_run_owner(project, sender, authority.run, lead)
+        .unwrap();
+    let input = store.task_input(project, task).unwrap().unwrap();
+    let text: Vec<_> = input[0]
+        .content()
+        .iter()
+        .filter_map(|block| match block {
+            hull_core::ContentBlock::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        text,
+        [
+            "Keep this brief.",
+            "Message from Sender (removed):\n\nReview this."
+        ]
+    );
+}
+
+#[test]
 fn unused_team_objects_are_removed_but_referenced_ones_are_refused() {
     let f = archived_target();
     f.store.set_project_archived(f.target, false).unwrap();

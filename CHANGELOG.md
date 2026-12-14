@@ -2,6 +2,26 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-alpha.48 (2026-12-13)
+
+### New
+
+- Ask a seat to run a one-off routine in a few minutes, for itself or a teammate. Hull counts the delay from the time it saves the schedule.
+
+### Improved
+
+- Your messages sit on the right in Hull chat, seat chats and tiles. Short messages fit their text and longer ones wrap. Team messages stay on the left.
+- When a follow-up adds another seat to a handoff, Hull can link the new assignment to the outstanding work and collect both answers together.
+- File lookups now distinguish missing files from access errors. If a file has shrunk since the last read, the file tool gives its current size and a byte offset to retry.
+
+### Fixed
+
+- Closing an image preview or switching files releases the decoded image once the last preview finishes displaying it.
+- Queued replies keep the sender’s name and show when that seat has been removed, even if another seat takes the same name.
+- Hull chat opens file links that start with the project’s name, even when the folder has a different name.
+- The sidebar waits for a project’s roster to load before saying it has no seats.
+- Open tool details and Thinking rows stay expanded when you scroll back or return to a chat.
+
 ## v0.1.0-alpha.47 (2026-12-13)
 
 ### New

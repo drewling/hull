@@ -407,7 +407,7 @@ impl TranscriptView {
                             render_thinking_row(
                                 ThinkingRow::Live,
                                 reasoning.as_ref().map(TextView::new),
-                                live_thinking == Some(true),
+                                live_thinking,
                                 weak,
                                 cx,
                             )
@@ -665,7 +665,7 @@ impl TranscriptView {
                                             row.child(render_thinking_row(
                                                 ThinkingRow::Live,
                                                 reasoning.as_ref().map(TextView::new),
-                                                live_thinking == Some(true),
+                                                live_thinking,
                                                 render_context.weak,
                                                 render_context.cx,
                                             ))
@@ -955,7 +955,7 @@ fn render_message_row(
                             without_control_and_bidi_keeping_lines(summary),
                         )
                     }),
-                    state == Some(true),
+                    state,
                     render_context.weak,
                     render_context.cx,
                 ))
@@ -996,6 +996,7 @@ fn render_plain_message_row(
         return div();
     };
     let sender = sender_display_label(message);
+    let is_human = message.role() == Role::User && sender.is_none();
     let role = sender.as_deref().unwrap_or(role);
     let display_role = if sender.is_none() && message.role() == Role::Assistant {
         render_context.assistant_name
@@ -1054,9 +1055,7 @@ fn render_plain_message_row(
     .focus(|style| style.opacity(1.));
     // A typed message or an agent reply; relayed seat messages and tool rows are not rewind points.
     let message_id = message.id();
-    let rewind = (message.role() == Role::Assistant
-        || (message.role() == Role::User && sender.is_none()))
-    .then(|| {
+    let rewind = (message.role() == Role::Assistant || is_human).then(|| {
         let is_user = message.role() == Role::User;
         let weak = weak.clone();
         crate::components::quiet_icon_action(
@@ -1096,11 +1095,9 @@ fn render_plain_message_row(
             .flex()
             .items_center()
             .gap(px(crate::theme::spacing::XS))
+            .when(is_human, |header| header.flex_row_reverse())
             .child(render_message_row_labels(
-                (
-                    display_role,
-                    message.role() == Role::User && sender.is_none(),
-                ),
+                (display_role, is_human),
                 committed_at,
                 key,
                 expanded,
@@ -1121,7 +1118,17 @@ fn render_plain_message_row(
                 .children(rewind),
             ),
     )
-    .child(rendered_message)
+    .child(rendered_message.when(is_human, |bubble| {
+        bubble
+            .debug_selector(move || format!("human-message-{suffix}"))
+            .self_end()
+            .w_auto()
+            .max_w(px(crate::theme::HUMAN_MESSAGE_MAX_WIDTH))
+            .px(px(crate::theme::spacing::SM))
+            .py(px(crate::theme::spacing::XXS))
+            .rounded(px(crate::theme::SURFACE_RADIUS))
+            .bg(cx.hull_theme().surface)
+    }))
 }
 
 fn render_message_row_labels(
@@ -1138,6 +1145,7 @@ fn render_message_row_labels(
     let weak = render_context.weak;
     div()
         .flex()
+        .when(is_user, |labels| labels.flex_row_reverse())
         .items_center()
         .gap(px(crate::theme::spacing::XS))
         .child(

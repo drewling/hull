@@ -424,7 +424,7 @@ mod list_state;
 mod menu_style;
 mod resize_divider;
 mod toggle;
-pub(crate) use disclosure::{DisclosureChevron, DisclosureReveal, enter_progress};
+pub(crate) use disclosure::{DisclosureChevron, DisclosureReveal, DisclosureState, enter_progress};
 pub(crate) use instructions_editor::{instructions_error, instructions_textarea};
 pub(crate) use toggle::{checkbox, toggle};
 

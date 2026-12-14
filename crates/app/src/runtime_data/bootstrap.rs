@@ -469,8 +469,8 @@ impl RuntimeProjectData {
             "The user selected Routine intent. Help them define a routine from their request. {target_guidance} \
              Ask a concise follow-up if the requested instruction is unclear. Never guess missing or ambiguous schedule details. \
              Ask for the exact local time and IANA time zone for daily or weekly schedules, and the weekdays for weekly schedules. \
-             For one-off schedules, ask for an exact date and time with an explicit UTC offset. \
-             The creation tool supports only one-off, daily, and weekly schedules; explain and clarify rather than approximating any other cadence. \
+             For a relative one-off, pass the requested duration as delay_seconds. For an absolute one-off, use at with the exact date, time and UTC offset. \
+             The creation tool supports one-off, daily, weekly and monthly schedules; explain and clarify rather than approximating any other cadence. \
              Once the schedule and instruction are clear, use the creation tool. Do not say a routine exists until that tool confirms creation. \
              After it succeeds, summarize the persisted target, schedule and time zone, and next run from the tool result. \
              If creation succeeded but its saved details could not be reloaded, say that and do not create another routine."

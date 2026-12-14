@@ -398,31 +398,30 @@ impl AppShell {
             .project_home
             .as_ref()
             .filter(|home| Some(home.project) == selected_project);
-        let seats = match home.map(|home| &home.seats) {
-            None | Some(ProjectHomeSection::Loading) => SeatList::Loading,
-            Some(ProjectHomeSection::Failed(_)) => SeatList::Unavailable,
-            Some(ProjectHomeSection::Ready(_)) => {
+        use crate::view_model::RosterAvailability;
+        let seats = match (home.map(|home| &home.seats), self.snapshot.availability) {
+            (None | Some(ProjectHomeSection::Loading), _) => SeatList::Loading,
+            (Some(ProjectHomeSection::Failed(_)), _) | (_, RosterAvailability::Unavailable) => {
+                SeatList::Unavailable
+            }
+            (_, RosterAvailability::Loading) => SeatList::Loading,
+            (Some(ProjectHomeSection::Ready(_)), RosterAvailability::Available) => {
                 let unconfirmed = home.is_some_and(|home| {
                     home.folder_issue.is_some() || home.recovery_issue.is_some()
                 });
                 SeatList::Ready(
-                    if self.snapshot.availability == crate::view_model::RosterAvailability::Loading
-                    {
-                        Vec::new()
-                    } else {
-                        self.snapshot
-                            .seats
-                            .iter()
-                            .cloned()
-                            .map(|mut seat| {
-                                if unconfirmed {
-                                    seat.attention = hull_core::SeatAttention::Unknown;
-                                    seat.last_activity = hull_core::LastActivity::Unknown;
-                                }
-                                seat
-                            })
-                            .collect()
-                    },
+                    self.snapshot
+                        .seats
+                        .iter()
+                        .cloned()
+                        .map(|mut seat| {
+                            if unconfirmed {
+                                seat.attention = hull_core::SeatAttention::Unknown;
+                                seat.last_activity = hull_core::LastActivity::Unknown;
+                            }
+                            seat
+                        })
+                        .collect(),
                 )
             }
         };
@@ -466,11 +465,7 @@ impl AppShell {
             },
             roster_focus: self.overlay_focus_handle.clone(),
             seats,
-            no_seats: self.snapshot.availability
-                == crate::view_model::RosterAvailability::Available
-                && self.snapshot.seats.is_empty(),
-            screen_loading: self.snapshot.availability
-                == crate::view_model::RosterAvailability::Loading,
+            screen_loading: self.snapshot.availability == RosterAvailability::Loading,
             root_issue: home
                 .filter(|home| {
                     destination != AppDestination::ProjectHome

@@ -14,12 +14,12 @@ use serde::Deserialize;
 
 #[derive(Default)]
 pub(crate) struct Handoff {
-    assignments: Vec<TaskId>,
+    assignments: Vec<(TaskId, Option<TaskId>)>,
 }
 
 impl Handoff {
-    pub(crate) fn sent(&mut self, task: TaskId) {
-        self.assignments.push(task);
+    pub(crate) fn sent(&mut self, task: TaskId, continue_task: Option<TaskId>) {
+        self.assignments.push((task, continue_task));
     }
 
     pub(crate) async fn group(
@@ -27,7 +27,13 @@ impl Handoff {
         runtime: &Runtime,
         context: &hull_core::RunContext,
     ) -> Result<(), RuntimeError> {
-        if context.project().is_none() && self.assignments.len() > 1 {
+        if context.project().is_none()
+            && (self.assignments.len() > 1
+                || self
+                    .assignments
+                    .first()
+                    .is_some_and(|(_, prior)| prior.is_some()))
+        {
             let tasks = std::mem::take(&mut self.assignments);
             let run = context.run;
             runtime
@@ -72,6 +78,8 @@ struct SendMessageArguments {
     text: String,
     #[serde(default)]
     wait_for_reply: bool,
+    #[serde(default)]
+    continue_task_id: Option<TaskId>,
     #[serde(rename = "final", default)]
     is_final: bool,
 }
@@ -117,7 +125,8 @@ pub(crate) fn tool_schema() -> ToolSchema {
                 "slice_id": {"type": "string", "description": "An existing slice of that mission; its mission is implied. Omit for ordinary work."},
                 "text": {"type": "string", "description": "The message."},
                 "final": {"type": "boolean", "description": "True only when this message is your complete final answer to the sender's request, so no automatic answer follows. Leave unset for updates and questions."},
-                "wait_for_reply": {"type": "boolean", "description": "Set true only on the last successful work request to a project seat when waiting for its final reply is all that remains. Omit it while you have independent work or are sending an update, question, or final answer. You can send work to several seats in this turn, then set it only on the last request."}
+                "wait_for_reply": {"type": "boolean", "description": "Set true only on the last successful work request to a project seat when waiting for its final reply is all that remains. Omit it while you have independent work or are sending an update, question, or final answer. You can send work to several seats in this turn, then set it only on the last request."},
+                "continue_task_id": {"type": "string", "description": "In Hull chat, when a follow-up extends the same handoff, pass the earlier assignment task ID on the last new request with wait_for_reply=true. Omit for unrelated work."}
             },
             "required": ["text"],
             "additionalProperties": false
@@ -158,6 +167,27 @@ pub(crate) async fn send_message(
             "invalid_message",
             "wait_for_reply cannot be combined with final.",
         );
+    }
+    if let Some(task) = arguments.continue_task_id {
+        if context.run.project().is_some() || !arguments.wait_for_reply {
+            return tool_error(
+                "invalid_message",
+                "Use continue_task_id only in Hull chat on the last assignment with wait_for_reply=true.",
+            );
+        }
+        match runtime
+            .store_call(move |store| store.waiting_hull_assignment(task))
+            .await
+        {
+            Ok(true) => (),
+            Ok(false) => {
+                return tool_error(
+                    "invalid_message",
+                    "continue_task_id is not an outstanding Hull assignment.",
+                );
+            }
+            Err(_) => return tool_error("send_failed", "The message was not saved."),
+        }
     }
     let project = context.run.project();
     let (target, name_project) = match (
@@ -240,6 +270,7 @@ pub(crate) async fn send_message(
                 context.effect.get_or_init(|| super::TurnEffect::Assigned {
                     task,
                     wait: wait_for_reply,
+                    continue_task: arguments.continue_task_id,
                 });
             }
             let recipient = if arguments.seat_id.is_some() {
@@ -658,7 +689,9 @@ impl Runtime {
         } else if let Some(user) = &message.user_message {
             (user.clone(), None)
         } else {
-            let (sender, label) = self.sender_label(None, from_seat).await?;
+            let (sender, label) = self
+                .store_call(move |store| store.pending_message_sender_label(None, id, from_seat))
+                .await?;
             let mut framed = Message::new(
                 id,
                 Role::User,

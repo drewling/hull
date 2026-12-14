@@ -629,11 +629,15 @@ pub(crate) fn project_create_routine_schema() -> hull_core::ToolSchema {
                 "schedule_kind": {
                     "type": "string",
                     "enum": ["one_off", "daily", "weekly", "monthly"],
-                    "description": "Use one_off for a single RFC 3339 datetime; daily, weekly, and monthly repeat at a local time."
+                    "description": "Use one_off with either delay_seconds or at; daily, weekly, and monthly repeat at a local time."
+                },
+                "delay_seconds": {
+                    "type": "integer",
+                    "description": "For a relative one-off, pass the positive delay in seconds (one minute = 60). Hull uses the current clock. Omit at."
                 },
                 "at": {
                     "type": "string",
-                    "description": "Required for one_off: an RFC 3339 datetime with an explicit UTC offset, for example 2026-10-29T09:00:00-05:00."
+                    "description": "For an absolute one-off, use an RFC 3339 datetime with an explicit UTC offset."
                 },
                 "time": {
                     "type": "string",
@@ -668,12 +672,16 @@ pub(crate) fn project_create_own_routine_schema() -> hull_core::ToolSchema {
             "properties": {
                 "title": {"type": "string"},
                 "instruction": {"type": "string"},
+                "delay_seconds": {
+                    "type": "integer",
+                    "description": "For a relative one-off, pass the positive delay in seconds (one minute = 60). Hull uses the current clock. Omit at."
+                },
                 "at": {
                     "type": "string",
-                    "description": "Required RFC 3339 datetime with an explicit UTC offset, for example 2026-11-02T09:00:00-06:00. The routine will target your seat only."
+                    "description": "For an absolute time, use an RFC 3339 datetime with an explicit UTC offset."
                 }
             },
-            "required": ["title", "instruction", "at"],
+            "required": ["title", "instruction"],
             "additionalProperties": false
         }),
     )

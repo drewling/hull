@@ -1,5 +1,6 @@
 //! Which transcript rows the reader has opened.
 
+use crate::components::DisclosureState;
 use std::{collections::HashMap, hash::Hash};
 
 /// An open row stays recorded until it closes. A closed row keeps its entry only while its content
@@ -13,7 +14,7 @@ pub(super) struct Disclosures<K> {
 
 #[derive(Clone, Copy)]
 struct Disclosure {
-    open: bool,
+    state: DisclosureState,
     generation: u64,
 }
 
@@ -28,38 +29,42 @@ impl<K> Default for Disclosures<K> {
 
 impl<K: Hash + Eq> Disclosures<K> {
     /// `None` until the reader first opens the row.
-    pub(super) fn state(&self, key: &K) -> Option<bool> {
-        self.states.get(key).map(|disclosure| disclosure.open)
+    pub(super) fn state(&self, key: &K) -> Option<DisclosureState> {
+        self.states.get(key).map(|disclosure| disclosure.state)
     }
 
     pub(super) fn is_open(&self, key: &K) -> bool {
-        self.state(key) == Some(true)
+        self.state(key).is_some_and(DisclosureState::is_open)
     }
 
-    /// Toggles a row and returns the generation that must still be closed before it is removed.
-    pub(super) fn toggle(&mut self, key: K) -> Option<u64> {
+    /// Toggles a row and returns the generation that must settle before another toggle can replace it.
+    pub(super) fn toggle(&mut self, key: K) -> u64 {
         self.next_generation = self.next_generation.wrapping_add(1);
-        let disclosure = self.states.entry(key).or_insert(Disclosure {
-            open: false,
-            generation: self.next_generation,
-        });
-        disclosure.open = !disclosure.open;
-        disclosure.generation = self.next_generation;
-        (!disclosure.open).then_some(disclosure.generation)
+        let state = DisclosureState::transition(!self.is_open(&key));
+        self.states.insert(
+            key,
+            Disclosure {
+                state,
+                generation: self.next_generation,
+            },
+        );
+        self.next_generation
     }
 
-    /// Drops a closed row only when `generation` belongs to its current close animation.
-    pub(super) fn remove_if_closed(&mut self, key: &K, generation: u64) -> bool {
-        if self
-            .states
-            .get(key)
-            .is_some_and(|disclosure| !disclosure.open && disclosure.generation == generation)
-        {
-            self.states.remove(key);
-            true
-        } else {
-            false
+    /// Settles the current transition, removing a closed row after its exit animation.
+    pub(super) fn settle(&mut self, key: &K, generation: u64) -> bool {
+        let Some(disclosure) = self.states.get_mut(key) else {
+            return false;
+        };
+        if disclosure.generation != generation {
+            return false;
         }
+        if disclosure.state.is_open() {
+            disclosure.state = DisclosureState::Open;
+        } else {
+            self.states.remove(key);
+        }
+        true
     }
 
     pub(super) fn retain(&mut self, mut keep: impl FnMut(&K) -> bool) {
@@ -78,24 +83,35 @@ impl<K: Hash + Eq> Disclosures<K> {
 
 #[cfg(test)]
 mod tests {
-    use super::Disclosures;
+    use super::{DisclosureState, Disclosures};
 
     #[test]
     fn an_older_close_cannot_remove_a_newer_close() {
         let mut disclosures = Disclosures::default();
-        assert_eq!(disclosures.toggle("row"), None);
-        let first_close = disclosures.toggle("row").unwrap();
-        assert_eq!(disclosures.toggle("row"), None);
-        let second_close = disclosures.toggle("row").unwrap();
+        disclosures.toggle("row");
+        let first_close = disclosures.toggle("row");
+        disclosures.toggle("row");
+        let second_close = disclosures.toggle("row");
 
-        disclosures.remove_if_closed(&"row", first_close);
-        assert_eq!(disclosures.state(&"row"), Some(false));
-        disclosures.remove_if_closed(&"row", second_close);
+        disclosures.settle(&"row", first_close);
+        assert_eq!(disclosures.state(&"row"), Some(DisclosureState::Closing));
+        disclosures.settle(&"row", second_close);
         assert!(disclosures.is_empty());
 
-        assert_eq!(disclosures.toggle("row"), None);
-        let third_close = disclosures.toggle("row").unwrap();
+        disclosures.toggle("row");
+        let third_close = disclosures.toggle("row");
         assert_ne!(first_close, third_close);
-        assert!(disclosures.remove_if_closed(&"row", third_close));
+        assert!(disclosures.settle(&"row", third_close));
+    }
+
+    #[test]
+    fn an_open_disclosure_settles_before_a_virtualized_row_remounts() {
+        let mut disclosures = Disclosures::default();
+        let generation = disclosures.toggle("row");
+
+        assert_eq!(disclosures.state(&"row"), Some(DisclosureState::Opening));
+        assert!(disclosures.settle(&"row", generation));
+        assert!(disclosures.is_open(&"row"));
+        assert_eq!(disclosures.state(&"row"), Some(DisclosureState::Open));
     }
 }
