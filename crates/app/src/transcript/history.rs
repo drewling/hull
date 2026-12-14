@@ -735,7 +735,10 @@ impl TranscriptView {
         self.error_owner = std::sync::Arc::new(());
         self.failed_page = Some((run, cursor));
         // A refresh deferred behind this load won't run after an error, so its saved copy won't come.
-        self.provisional_drop_armed |= std::mem::take(&mut self.provisional_drop_requested);
+        self.provisional_drop_armed = self
+            .provisional_drop_requested
+            .take()
+            .or(self.provisional_drop_armed);
         self.drop_armed_provisional();
     }
 
@@ -837,21 +840,8 @@ impl TranscriptView {
                 this.rebuild_find(cx);
                 if this.error.is_none() {
                     this.settle_working_set(Some(run), cx);
-                    // A durable update arrived while the reader followed the tail. Keep crossing
-                    // saved page boundaries while that remains the reader's chosen position.
-                    let next_page = (this.follow_tail_run == Some(run)
-                        && this.list.is_following_tail())
-                    .then(|| {
-                        this.loaded_runs
-                            .iter()
-                            .find(|loaded| loaded.metadata.run == run)
-                            .and_then(LoadedTranscriptRun::next_page)
-                    })
-                    .flatten();
-                    if let Some(cursor) = next_page {
-                        this.load_run_page(run, Some(cursor), cx);
-                    } else if this.follow_tail_run == Some(run) {
-                        this.follow_tail_run = None;
+                    if this.follow_tail_run == Some(run) {
+                        this.advance_tail(run, cx);
                     }
                 }
                 cx.notify();
@@ -877,6 +867,32 @@ impl TranscriptView {
         }
         self.rebuild_find(cx);
         cx.notify();
+    }
+
+    pub(super) fn advance_tail(&mut self, run: RunId, cx: &mut Context<Self>) {
+        if !self.list.is_following_tail() {
+            self.follow_tail_run = None;
+            return;
+        }
+        self.follow_tail_run = Some(run);
+        if self.history_load_state == TranscriptHistoryLoadState::Loading
+            || self
+                .loaded_runs
+                .iter()
+                .any(|loaded| loaded.page_load_state.is_loading())
+        {
+            return;
+        }
+        if let Some(cursor) = self
+            .loaded_runs
+            .iter()
+            .find(|loaded| loaded.metadata.run == run)
+            .and_then(LoadedTranscriptRun::next_page)
+        {
+            self.load_run_page(run, Some(cursor), cx);
+        } else {
+            self.follow_tail_run = None;
+        }
     }
 
     pub(super) fn refresh_run_content(&mut self, run: RunId, cx: &mut Context<Self>) {
@@ -929,21 +945,10 @@ impl TranscriptView {
     }
 
     fn drop_armed_provisional(&mut self) {
-        if std::mem::take(&mut self.provisional_drop_armed) {
-            let committed_attempt = self.provisional_drop_attempt.take();
-            let committed_sequence = std::mem::take(&mut self.provisional_drop_sequence);
-            if committed_response_is_displayed(
-                committed_attempt,
-                committed_sequence,
-                self.provisional_attempt,
-                self.provisional_sequence,
-            ) {
-                self.provisional_text.clear();
-                self.provisional_reasoning.clear();
-                self.provisional_attempt = None;
-                self.provisional_sequence = 0;
-                self.remeasure_provisional_row();
-            }
+        if self.provisional_drop_armed.take() == Some(self.provisional_sequence) {
+            self.provisional_text.clear();
+            self.provisional_reasoning.clear();
+            self.remeasure_provisional_row();
         }
     }
 
@@ -1164,13 +1169,4 @@ impl TranscriptView {
         }
         transcript_truncation_notice(self.current_cursor().is_some()).map(str::to_owned)
     }
-}
-
-pub(super) fn committed_response_is_displayed(
-    committed: Option<hull_core::AttemptId>,
-    committed_sequence: u64,
-    displayed: Option<hull_core::AttemptId>,
-    displayed_sequence: u64,
-) -> bool {
-    committed == displayed && committed_sequence == displayed_sequence
 }

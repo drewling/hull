@@ -117,6 +117,9 @@ fn finish_scroll(
     } else {
         view.list.scroll_to_end();
         view.list.set_follow_mode(FollowMode::Tail);
+        if let Some(latest) = view.loaded_runs.first() {
+            view.advance_tail(latest.metadata.run, cx);
+        }
     }
     if view.error.is_none() {
         view.settle_working_set(None, cx);

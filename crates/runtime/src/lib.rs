@@ -341,6 +341,8 @@ pub enum ContextUsageState {
 /// a context-only update has empty text.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProvisionalOutput {
+    /// First delta from a new model request, even when the attempt stays the same.
+    pub starts_response: bool,
     pub run: RunId,
     pub attempt: AttemptId,
     pub sequence: u64,

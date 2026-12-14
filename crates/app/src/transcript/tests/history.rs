@@ -2150,6 +2150,7 @@ async fn refresh_keeps_open_tool_card_scroll_position_and_live_reply(
         window.update(|window, cx| {
             view.update(cx, |view, cx| {
                 let chunk = hull_runtime::ProvisionalOutput {
+                    starts_response: false,
                     run,
                     attempt: AttemptId::FIRST,
                     sequence,
@@ -2230,7 +2231,7 @@ async fn refresh_reloads_only_the_last_page_and_keeps_the_reading_position(
             view.current_cursor().is_some() && !view.current_page_state().is_loading()
         })
         .await;
-    window.update(|_, cx| view.update(cx, |view, cx| view.load_next_page(cx)));
+    window.update(|_, cx| view.update(cx, |view, cx| view.refresh_run_content(run, cx)));
     window
         .condition(&view, |view, _| {
             view.current_cursor().is_none() && !view.current_page_state().is_loading()
