@@ -13,7 +13,7 @@ o Question title  3h  | meta line, context, source
   Hull is handling 1  | Or add your own: Your answer…
                       |                        [Answer]
 ```
-Below the compact breakpoint the detail replaces the list with a back control; content is a centred column (720 max) holding question, choices, editor and footer, with the footer directly under the editor unless content is taller than the pane. Filter tabs use a bordered segmented control; waiting questions and answer choices use separate rounded surfaces. The Dictate control sits inside the custom-answer field; Answer stays in the footer. Changing tab always leaves detail and moves focus to the tab. Navigation, choice and Retry shortcuts appear in tooltips on their rows and controls, not in the footer.
+Below the compact breakpoint the detail replaces the list with a back control; content is a centred column (720 max) holding question, choices, editor and footer, with the footer directly under the editor unless content is taller than the pane. Filter tabs use a bordered segmented control; waiting questions and answer choices use separate rounded surfaces. The 28-point [Dictate](../previews/inbox-answer-dictate.png) and [Stop](../previews/inbox-answer-recording.png) controls sit 8 points from both the right and bottom edges of the custom answer field. Answer stays in the footer. Changing tab always leaves detail and moves focus to the tab. Navigation, choice and Retry shortcuts appear in tooltips on their rows and controls, not in the footer.
 
 ## States
 | State | What shows |
