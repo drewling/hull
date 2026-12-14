@@ -192,7 +192,8 @@ impl Runtime {
                     if cancellation.is_cancelled() {
                         break;
                     }
-                    let incoming = match self.store_call(move |store| store.claim_run_replies(run,attempt)).await {
+                    let checked = std::mem::take(&mut handoff.checked_results);
+                    let incoming = match self.store_call(move |store| store.claim_run_replies(run,attempt,&checked)).await {
                         Ok(replies) => replies,
                         Err(error) => {
                             provider_error = Some(error);

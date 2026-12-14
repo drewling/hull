@@ -257,6 +257,9 @@ pub(super) async fn run(
                     handoff.sent(*task, *continue_task);
                     wait_for_reply |= *wait && post_hooks_succeeded;
                 }
+                crate::tools::TurnEffect::CheckedResult(task) => {
+                    handoff.checked_results.push(*task);
+                }
                 crate::tools::TurnEffect::FinalReplyDelivered(answer) => {
                     *delivered_answer = Some(answer.clone());
                 }

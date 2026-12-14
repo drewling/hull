@@ -14,6 +14,7 @@ use serde::Deserialize;
 
 #[derive(Default)]
 pub(crate) struct Handoff {
+    pub(crate) checked_results: Vec<TaskId>,
     assignments: Vec<(TaskId, Option<TaskId>)>,
 }
 

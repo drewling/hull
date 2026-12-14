@@ -299,7 +299,8 @@ pub(super) fn hull_reply(
 }
 
 impl Store {
-    /// Attach replies to this run's assignments in arrival order, leaving user input queued.
+    /// Attach replies to this run's assignments and individual results Hull just checked.
+    /// Earlier grouped handoffs still arrive together. User input stays queued.
     ///
     /// # Errors
     /// Rolls back the whole batch if the attempt changed or a transcript write failed.
@@ -307,6 +308,7 @@ impl Store {
         &self,
         run: RunId,
         attempt: crate::AttemptId,
+        checked: &[TaskId],
     ) -> Result<Vec<Message>, StoreError> {
         self.with_connection(|connection| {
             let transaction =
@@ -316,8 +318,12 @@ impl Store {
             if record.state != hull_core::RunState::Running || record.attempt != attempt {
                 return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
             }
-            let pending =
-                Self::read_pending(&transaction, context.project(), Some((run, context.owner)))?;
+            let pending = Self::read_pending(
+                &transaction,
+                context.project(),
+                Some((run, context.owner)),
+                checked,
+            )?;
             let mut replies = Vec::with_capacity(pending.len());
             for row in pending {
                 if !pending_matches_triage_claim(&transaction, &row)? {
@@ -868,13 +874,14 @@ impl Store {
         &self,
         project: Option<ProjectId>,
     ) -> Result<Vec<PendingMessage>, StoreError> {
-        self.with_connection(|connection| Self::read_pending(connection, project, None))
+        self.with_connection(|connection| Self::read_pending(connection, project, None, &[]))
     }
 
     fn read_pending(
         connection: &rusqlite::Connection,
         project: Option<ProjectId>,
         request: Option<(RunId, SeatId)>,
+        checked: &[TaskId],
     ) -> Result<Vec<PendingMessage>, StoreError> {
         let mut statement = connection.prepare(
                 "SELECT pending_messages.id, pending_messages.seat_id, pending_messages.task_id, pending_messages.from_seat, pending_messages.text, pending_messages.display_text, pending_messages.created_at, pending_messages.message_json
@@ -882,14 +889,18 @@ impl Store {
                  WHERE seats.project_id IS ?1 AND claimed_run IS NULL
                  AND (?2 IS NULL OR (pending_messages.seat_id=?3 AND message_json IS NULL
                     AND pending_messages.id IN (SELECT reply_message_id FROM tasks
-                        WHERE requester_run=?2 AND requester_seat=?3)))
+                        WHERE requester_run=?2 AND requester_seat=?3
+                        UNION ALL SELECT reply_message_id FROM tasks
+                        WHERE ?1 IS NULL AND requester_seat=?3 AND id IN (SELECT value FROM json_each(?4))
+                        AND json_extract(input_json, '$[0].reply_group') IS NULL)))
                  ORDER BY pending_messages.created_at, pending_messages.rowid",
             )?;
         let rows = statement.query_map(
             params![
                 project.map(|id| id.to_string()),
                 request.map(|(run, _)| run.to_string()),
-                request.map(|(_, seat)| seat.to_string())
+                request.map(|(_, seat)| seat.to_string()),
+                serde_json::to_string(checked)?
             ],
             |row| {
                 Ok((
@@ -927,6 +938,86 @@ mod tests {
     use super::*;
     use crate::NewRun;
     use hull_core::{RunTarget, TaskId};
+
+    #[test]
+    fn checking_a_task_collects_only_its_ungrouped_reply_once() {
+        let directory = tempfile::TempDir::new().unwrap();
+        let store = Store::open(directory.path().join("store.sqlite")).unwrap();
+        let project = ProjectId::new();
+        let sender = SeatId::new();
+        store
+            .create_project(project, "Project", std::path::Path::new("/project"))
+            .unwrap();
+        store.create_seat(project, sender, "Seat", "role").unwrap();
+        let seat = SeatId::HULL_LEAD;
+        let run = RunId::new();
+        store
+            .begin_run(&NewRun {
+                id: run,
+                target: RunTarget::Host,
+                seat,
+                route_id: "route".into(),
+                model: "model".into(),
+            })
+            .unwrap();
+        let tasks = [TaskId::new(), TaskId::new(), TaskId::new(), TaskId::new()];
+        let replies = tasks.map(|task| {
+            let mut input = Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "check".into(),
+                }],
+            );
+            if tasks[2..].contains(&task) {
+                input.set_reply_group(&tasks[2..]);
+            }
+            store
+                .create_task_with_input(crate::CreateTaskWithInput {
+                    project,
+                    task,
+                    title: "Task".into(),
+                    owner: sender,
+                    input: vec![input],
+                })
+                .unwrap();
+            let reply = PendingMessage {
+                id: MessageId::new(),
+                seat,
+                work: None,
+                from_seat: sender,
+                text: "result".into(),
+                display_text: None,
+                created_at: Timestamp::now(),
+                user_message: None,
+            };
+            store
+                .with_connection(|connection| {
+                    connection.execute(
+                        "UPDATE tasks SET requester_seat=?1 WHERE id=?2",
+                        params![seat.to_string(), task.to_string()],
+                    )?;
+                    Ok(())
+                })
+                .unwrap();
+            assert!(
+                store
+                    .insert_final_reply_message(&reply, None, task)
+                    .unwrap()
+            );
+            reply.id
+        });
+        let claim = || {
+            store
+                .claim_run_replies(run, crate::AttemptId::FIRST, &[tasks[0], tasks[2]])
+                .unwrap()
+        };
+        let received = claim();
+        assert_eq!(received.len(), 1);
+        assert_eq!(received[0].id(), replies[0]);
+        assert!(claim().is_empty());
+        assert_eq!(store.pending_messages(None).unwrap().len(), 3);
+    }
 
     #[test]
     fn claiming_a_matching_message_records_it_once_in_the_running_request() {
@@ -996,7 +1087,7 @@ mod tests {
         store.insert_pending_message(&pending, None).unwrap();
         let claim = || {
             store
-                .claim_run_replies(run, crate::AttemptId::FIRST)
+                .claim_run_replies(run, crate::AttemptId::FIRST, &[])
                 .unwrap()
         };
         assert!(claim().is_empty());
