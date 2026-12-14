@@ -167,9 +167,22 @@ pub(crate) async fn send_message(
     context: ToolExecutionContext,
     call: &ToolCall,
 ) -> ToolOutcome {
-    let Ok(arguments) = serde_json::from_value::<SendMessageArguments>(call.arguments().clone())
-    else {
-        return tool_error("invalid_message", "Send `to` and `text`, both strings.");
+    let arguments: SendMessageArguments = match serde_path_to_error::deserialize(call.arguments()) {
+        Ok(arguments) => arguments,
+        Err(error) => {
+            // Only return known field names. The decoder error can contain private input.
+            let hint = match error.path().to_string().as_str() {
+                "project_id" => "Use the exact `project_id` from list_projects.",
+                "seat_id" => "Use the exact `seat_id` from project.list_seats.",
+                "continue_task_id" => {
+                    "Use the earlier send_message task ID for `continue_task_id`."
+                }
+                "mission_id" => "Use a valid `mission_id`.",
+                "slice_id" => "Use a valid `slice_id`.",
+                _ => "Supply `text` as a string and check the send_message arguments.",
+            };
+            return tool_error("invalid_message", hint);
+        }
     };
     if arguments.text.trim().is_empty() {
         return tool_error("invalid_message", "`text` must not be empty.");
