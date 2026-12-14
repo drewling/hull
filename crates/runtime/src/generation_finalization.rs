@@ -33,7 +33,7 @@ pub(super) async fn persist_terminal_state(
     state: RunState,
     error: Option<String>,
     completing: Option<(TaskId, ArtifactRef)>,
-    reported_task_result: Option<(TaskId, RunId, String)>,
+    reported_task_results: Option<Vec<(TaskId, RunId, String)>>,
 ) -> Option<RuntimeError> {
     let run = context.run;
     let owner = context.owner;
@@ -41,7 +41,7 @@ pub(super) async fn persist_terminal_state(
     let changes = runtime.inner.changes.clone();
     runtime
         .store_call(move |store| {
-            match (&completing, reported_task_result) {
+            match (&completing, reported_task_results.as_deref()) {
                 (Some((task, evidence)), _) if state == RunState::Completed => {
                     store.finish_run_completing_work(
                         run,
@@ -50,8 +50,8 @@ pub(super) async fn persist_terminal_state(
                         std::slice::from_ref(evidence),
                     )?;
                 }
-                (None, Some(result)) if state == RunState::Completed => {
-                    store.finish_run_with_reported_hull_result(run, owner, &result)?;
+                (None, Some(results)) if state == RunState::Completed => {
+                    store.finish_run_with_reported_hull_results(run, owner, results)?;
                 }
                 _ => store.finish_run(run, state, owner, error.as_deref())?,
             }

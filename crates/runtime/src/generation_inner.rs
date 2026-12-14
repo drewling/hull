@@ -122,7 +122,7 @@ impl Runtime {
             let mut turn_loop = turn_loop::TurnLoop::new(turn_limit);
             let mut final_text = String::new();
             let mut final_reasoning = String::new();
-            let mut reported_task_result = None;
+            let mut reported_task_results = Vec::new();
             let mut yielding_for_reply = false;
             let mut provider_error = None;
             let mut context_window_retry_used = false;
@@ -604,7 +604,7 @@ impl Runtime {
                             awaiting_user_answer: &mut awaiting_user_answer,
                             final_text: &mut final_text,
                             final_reasoning: &mut final_reasoning,
-                            reported_task_result: &mut reported_task_result,
+                            reported_task_results: &mut reported_task_results,
                             yielding_for_reply: &mut yielding_for_reply,
                             protected_context: &mut protected_context,
                             turn_loop: &mut turn_loop,
@@ -756,9 +756,13 @@ impl Runtime {
                     error,
                     source_work_evidence,
                     (state == RunState::Completed)
-                        .then_some(reported_task_result)
-                        .flatten()
-                        .filter(|(_, _, result)| final_text.trim() == result.trim()),
+                        .then(|| {
+                            reported_task_results
+                                .into_iter()
+                                .filter(|(_, _, result)| final_text.contains(result))
+                                .collect::<Vec<_>>()
+                        })
+                        .filter(|results| !results.is_empty()),
                 )
                 .await;
                 if completes_work && let Some(error) = persist_error.take() {

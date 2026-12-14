@@ -25,7 +25,7 @@ pub(super) struct ToolTurnState<'a> {
     pub(super) awaiting_user_answer: &'a mut bool,
     pub(super) final_text: &'a mut String,
     pub(super) final_reasoning: &'a mut String,
-    pub(super) reported_task_result: &'a mut Option<(hull_core::TaskId, hull_core::RunId, String)>,
+    pub(super) reported_task_results: &'a mut Vec<(hull_core::TaskId, hull_core::RunId, String)>,
     pub(super) yielding_for_reply: &'a mut bool,
     pub(super) protected_context: &'a mut Vec<Message>,
     pub(super) turn_loop: &'a mut turn_loop::TurnLoop,
@@ -59,7 +59,7 @@ pub(super) async fn run(
         awaiting_user_answer,
         final_text,
         final_reasoning,
-        reported_task_result,
+        reported_task_results,
         yielding_for_reply,
         protected_context,
         turn_loop,
@@ -188,7 +188,7 @@ pub(super) async fn run(
                 tool_result.outcome(),
             )
         {
-            *reported_task_result = Some(result);
+            reported_task_results.push(result);
         }
         let cancelled = matches!(tool_result.outcome(), ToolOutcome::Cancelled);
         let invalid_project_root = matches!(
