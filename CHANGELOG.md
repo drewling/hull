@@ -2,6 +2,13 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-alpha.52 (2026-12-14)
+
+### Improved
+
+- When several teammates reply together, Hull now sees each answer alongside its assignment. This helps it keep results tied to the right files.
+- When you add a teammate mid-task, Hull has clearer guidance to keep reply instructions with the person you named and start separate file lookups at the path you supplied.
+
 ## v0.1.0-alpha.51 (2026-12-14)
 
 ### Improved

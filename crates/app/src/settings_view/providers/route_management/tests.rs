@@ -199,21 +199,18 @@ async fn model_page_settings(
 async fn toggling_a_provider_model_saves_it_without_deleting_routes(test_cx: &mut TestAppContext) {
     let (settings, mut window, root, server, _runtime) = model_page_settings(
         test_cx,
-        &[r#"{"data":[{"id":"model-haiku-4-5"},{"id":"model-haiku-5-5"},{"id":"model-b"}]}"#],
+        &[r#"{"data":[{"id":"model-haiku-4-5"},{"id":"model-haiku-5-5"},{"id":"model-b"},{"id":"model-c"}]}"#],
         3,
     )
     .await;
     click_label(&mut window, "Manage OpenAI-compatible 1 models");
-    crate::notification_test_support::wait_for_rendered_view(
+    // The live list moves Model B from the second row to the third. Only it has Model C.
+    let snapshots = crate::notification_test_support::wait_for_rendered_view(
         &mut window,
         Duration::from_secs(3),
-        |snapshots| snapshots.iter().any(|row| row.label() == Some("Model B")),
+        |snapshots| snapshots.iter().any(|row| row.label() == Some("Model C")),
     )
     .await;
-    let snapshots = window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        gpui_kit::base::test_support::snapshots(window)
-    });
     let checked = |label: &str| {
         snapshots
             .iter()
@@ -230,6 +227,7 @@ async fn toggling_a_provider_model_saves_it_without_deleting_routes(test_cx: &mu
         Some(true),
         "the older model stays checked"
     );
+    assert_eq!(checked("Model B"), Some(true));
     click_label(&mut window, "Model B");
     wait_for_route_management_state(&mut window, &settings, "model choice saves", |view| {
         view.provider_profiles
@@ -250,6 +248,8 @@ async fn toggling_a_provider_model_saves_it_without_deleting_routes(test_cx: &mu
     .unwrap();
     let routes = saved["routes"].as_array().unwrap();
     assert_eq!(routes.len(), 3);
+    let disabled = routes.iter().find(|route| route["id"] == "b").unwrap();
+    assert_eq!(disabled["enabled"], false);
     let older = routes.iter().find(|route| route["id"] == "older").unwrap();
     assert_eq!(older["enabled"], true);
     assert_eq!(saved["default_route"], "a");

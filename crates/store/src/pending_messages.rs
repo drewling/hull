@@ -256,7 +256,7 @@ pub(super) fn hull_reply(
         return Ok(Some((original.clone(), vec![])));
     };
     let mut statement = connection.prepare(
-        "SELECT t.reply_message_id,p.from_seat,p.text,p.display_text
+        "SELECT t.reply_message_id,p.from_seat,p.text,p.display_text,t.title
          FROM tasks t LEFT JOIN pending_messages p ON p.id=t.reply_message_id AND p.seat_id=t.requester_seat
          WHERE t.requester_seat=?1 AND t.id=?2
          AND (t.reply_message_id IS NOT NULL OR (t.state!='cancelled' AND NOT EXISTS(
@@ -280,7 +280,10 @@ pub(super) fn hull_reply(
         let summary = row
             .get::<_, Option<String>>(3)?
             .unwrap_or_else(|| text.clone());
-        content.push(format!("Final reply from {sender}:\n\n{text}"));
+        let title: String = row.get(4)?;
+        content.push(format!(
+            "Final reply from {sender} for {title:?}:\n\n{text}"
+        ));
         display.push(format!("{label}: {summary}"));
         if reply != id.to_string() {
             ids.push(reply);

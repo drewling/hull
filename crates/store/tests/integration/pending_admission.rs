@@ -410,7 +410,7 @@ fn waiting_hull_admits_both_final_answers_once_after_reopen() {
         let work = CreateWorkInput {
             task,
             scope: Scope::of_project(project),
-            title: "Answer".into(),
+            title: format!("Read {name}.csv"),
             outcome: "Answer".into(),
             done_condition: "Done".into(),
             owner,
@@ -499,7 +499,8 @@ fn waiting_hull_admits_both_final_answers_once_after_reopen() {
         .unwrap()
         .unwrap();
     assert!(matches!(combined.content(), [ContentBlock::Text { text }]
-        if text.contains("Quick on Group") && text.contains("Slow on Group") && text.matches("Same").count() == 2));
+        if text.contains(r#"Quick on Group for "Read Quick.csv""#)
+            && text.contains(r#"Slow on Group for "Read Slow.csv""#) && text.matches("Same").count() == 2));
     assert_eq!(combined.display_text(), Some("Quick: Same\n\nSlow: Same"));
     let next = NewRun {
         id: RunId::new(),
