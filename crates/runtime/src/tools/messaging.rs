@@ -126,7 +126,7 @@ pub(crate) fn tool_schema() -> ToolSchema {
                 "text": {"type": "string", "description": "The message."},
                 "final": {"type": "boolean", "description": "True only when this message is your complete final answer to the sender's request, so no automatic answer follows. Leave unset for updates and questions."},
                 "wait_for_reply": {"type": "boolean", "description": "Set true only on the last successful work request to a project seat when waiting for its final reply is all that remains. Omit it while you have independent work or are sending an update, question, or final answer. You can send work to several seats in this turn, then set it only on the last request."},
-                "continue_task_id": {"type": "string", "description": "When a queued follow-up adds work to an existing handoff, pass the earlier assignment task ID. Use only for the same request, never unrelated work."}
+                "continue_task_id": {"type": "string", "description": "In Hull chat, when a follow-up extends the same handoff, pass the earlier assignment task ID on the last new request with wait_for_reply=true. Omit for unrelated work."}
             },
             "required": ["text"],
             "additionalProperties": false
@@ -169,10 +169,10 @@ pub(crate) async fn send_message(
         );
     }
     if let Some(task) = arguments.continue_task_id {
-        if context.run.project().is_some() {
+        if context.run.project().is_some() || !arguments.wait_for_reply {
             return tool_error(
                 "invalid_message",
-                "continue_task_id is available only in Hull chat.",
+                "Use continue_task_id only in Hull chat on the last assignment with wait_for_reply=true.",
             );
         }
         match runtime
