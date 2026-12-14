@@ -298,6 +298,20 @@ pub(super) fn hull_reply(
     )))
 }
 
+fn hull_assignment_input(
+    connection: &rusqlite::Connection,
+    task: TaskId,
+) -> Result<Vec<Message>, StoreError> {
+    let json: Option<String> = connection
+        .query_row(
+            "SELECT input_json FROM tasks WHERE id=?1 AND requester_seat=?2",
+            params![task.to_string(), SeatId::HULL_LEAD.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(serde_json::from_str(json.as_deref().unwrap_or("[]"))?)
+}
+
 impl Store {
     /// Attach replies to this run's assignments and individual results Hull just checked.
     /// Earlier grouped handoffs still arrive together. User input stays queued.
@@ -318,11 +332,23 @@ impl Store {
             if record.state != hull_core::RunState::Running || record.attempt != attempt {
                 return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
             }
+            let mut individual = Vec::new();
+            if context.project().is_none() {
+                for task in checked {
+                    let input = hull_assignment_input(&transaction, *task)?;
+                    if input
+                        .first()
+                        .is_some_and(|first| first.reply_group().is_none())
+                    {
+                        individual.push(*task);
+                    }
+                }
+            }
             let pending = Self::read_pending(
                 &transaction,
                 context.project(),
                 Some((run, context.owner)),
-                checked,
+                &individual,
             )?;
             let mut replies = Vec::with_capacity(pending.len());
             for row in pending {
@@ -363,12 +389,7 @@ impl Store {
             let mut tasks = Vec::new();
             for (_, continued) in assignments {
                 let Some(continued) = continued else { continue };
-                let json: String = tx.query_row(
-                    "SELECT input_json FROM tasks WHERE id=?1 AND requester_seat=?2",
-                    params![continued.to_string(), SeatId::HULL_LEAD.to_string()],
-                    |row| row.get(0),
-                )?;
-                let input: Vec<Message> = serde_json::from_str(&json)?;
+                let input = hull_assignment_input(&tx, *continued)?;
                 if let Some(group) = input.first().and_then(Message::reply_group) {
                     for task in group {
                         if !tasks.contains(task) {
@@ -389,12 +410,7 @@ impl Store {
                 return Ok(());
             }
             for task in &tasks {
-                let json: String = tx.query_row(
-                    "SELECT input_json FROM tasks WHERE id=?1 AND requester_seat=?2",
-                    params![task.to_string(), SeatId::HULL_LEAD.to_string()],
-                    |row| row.get(0),
-                )?;
-                let mut input: Vec<Message> = serde_json::from_str(&json)?;
+                let mut input = hull_assignment_input(&tx, *task)?;
                 let first = input.first_mut().ok_or(StoreError::Work(
                     crate::WorkErrorKind::InvalidExecutionInput,
                 ))?;
@@ -891,8 +907,7 @@ impl Store {
                     AND pending_messages.id IN (SELECT reply_message_id FROM tasks
                         WHERE requester_run=?2 AND requester_seat=?3
                         UNION ALL SELECT reply_message_id FROM tasks
-                        WHERE ?1 IS NULL AND requester_seat=?3 AND id IN (SELECT value FROM json_each(?4))
-                        AND json_extract(input_json, '$[0].reply_group') IS NULL)))
+                        WHERE requester_seat=?3 AND id IN (SELECT value FROM json_each(?4)))))
                  ORDER BY pending_messages.created_at, pending_messages.rowid",
             )?;
         let rows = statement.query_map(
@@ -939,10 +954,17 @@ mod tests {
     use crate::NewRun;
     use hull_core::{RunTarget, TaskId};
 
+    use tempfile::TempDir;
+
+    fn open_store() -> (TempDir, Store) {
+        let directory = TempDir::new().unwrap();
+        let store = Store::open(directory.path().join("store.sqlite")).unwrap();
+        (directory, store)
+    }
+
     #[test]
     fn checking_a_task_collects_only_its_ungrouped_reply_once() {
-        let directory = tempfile::TempDir::new().unwrap();
-        let store = Store::open(directory.path().join("store.sqlite")).unwrap();
+        let (_directory, store) = open_store();
         let project = ProjectId::new();
         let sender = SeatId::new();
         store
@@ -1021,8 +1043,7 @@ mod tests {
 
     #[test]
     fn claiming_a_matching_message_records_it_once_in_the_running_request() {
-        let directory = tempfile::TempDir::new().unwrap();
-        let store = Store::open(directory.path().join("store.sqlite")).unwrap();
+        let (_directory, store) = open_store();
         let project = ProjectId::new();
         let seat = SeatId::new();
         let task = TaskId::new();

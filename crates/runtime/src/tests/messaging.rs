@@ -1443,10 +1443,12 @@ async fn a_slow_first_load_still_delivers_messages_in_order() {
     });
     assert!(heard[0].contains("do A"), "{:.200}", heard[0]);
     assert!(heard[1].contains("use B instead"), "{:.200}", heard[1]);
-    let pending = runtime
+    // Alpha may already have a queued automatic reply from Bravo.
+    let mut pending = runtime
         .store_call(move |store| store.pending_messages(Some(ids.project)))
         .await
         .unwrap();
+    pending.retain(|message| message.seat == ids.bravo);
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].text, "broken");
     assert!(matches!(
