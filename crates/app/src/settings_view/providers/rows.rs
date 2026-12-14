@@ -743,7 +743,7 @@ fn render_provider_card(
             card.child(
                 crate::components::DisclosureReveal::new(
                     gpui::ElementId::Name(format!("provider-models-{}", route.as_str()).into()),
-                    page.render(cx),
+                    page.render(&profiles.scroll, cx),
                 )
                 .state(crate::components::DisclosureState::transition(expanded)),
             )

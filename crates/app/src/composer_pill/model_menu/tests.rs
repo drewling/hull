@@ -347,6 +347,20 @@ fn open_model_menu(view: &Entity<ModelMenuHarness>, window: &mut VisualTestConte
     })
 }
 
+fn open_model_menu_with_keyboard(view: &Entity<ModelMenuHarness>, window: &mut VisualTestContext) {
+    window.update(|window, cx| {
+        let focus = view.read(cx).composer.read(cx).focus.model.clone();
+        focus.focus(window, cx);
+    });
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+}
+
 #[gpui::test]
 fn no_provider_menu_keeps_one_keyboard_connect_action(cx: &mut TestAppContext) {
     cx.update(crate::theme::init_test_app);
@@ -361,17 +375,7 @@ fn no_provider_menu_keeps_one_keyboard_connect_action(cx: &mut TestAppContext) {
             cx.notify();
         });
     });
-    window.update(|window, cx| {
-        let focus = view.read(cx).composer.read(cx).focus.model.clone();
-        focus.focus(window, cx);
-    });
-    window.simulate_keystrokes("enter");
-    window.run_until_parked();
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-    });
+    open_model_menu_with_keyboard(&view, window);
     window.update(|window, cx| {
         let menu = view
             .read(cx)
@@ -441,15 +445,7 @@ fn fresh_openai_candidate_opens_its_exact_settings_model(cx: &mut TestAppContext
             cx.notify();
         });
     });
-    window.update(|window, cx| {
-        view.read(cx)
-            .composer
-            .read(cx)
-            .focus
-            .model
-            .clone()
-            .focus(window, cx);
-    });
+    open_model_menu_with_keyboard(&view, window);
     window.simulate_keystrokes("enter");
     window.run_until_parked();
     window.update(|_, cx| {
