@@ -78,7 +78,7 @@ pub(super) enum PageError {
 }
 
 impl PageError {
-    pub(super) fn outcome(&self) -> ToolOutcome {
+    pub(super) fn outcome(&self, path: &str) -> ToolOutcome {
         let (code, message): (&str, String) = match self {
             Self::Open(reason) => ("file_read_failed", (*reason).into()),
             Self::InvalidPage => (
@@ -110,7 +110,7 @@ impl PageError {
         };
         ToolOutcome::Error {
             code: code.into(),
-            message,
+            message: format!("Project file {path:?}: {message}"),
         }
     }
 }
