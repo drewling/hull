@@ -259,14 +259,6 @@ fn tool_then_done(name: &str, arguments: serde_json::Value) -> Arc<ScriptedProvi
     ]))
 }
 
-fn has_tool_result(request: &RecordedRequest) -> bool {
-    request
-        .messages
-        .iter()
-        .flat_map(Message::content)
-        .any(|block| matches!(block, ContentBlock::ToolResult(_)))
-}
-
 pub(crate) fn test_runtime(root: &Path) -> Runtime {
     test_runtime_with(
         root,
