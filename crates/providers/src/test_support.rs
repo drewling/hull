@@ -77,6 +77,7 @@ pub fn with_usage(mut turn: Turn, input: u64, output: u64) -> Turn {
 
 /// What a provider was asked to generate.
 pub struct RecordedRequest {
+    pub cache_key: Option<String>,
     pub messages: Vec<Message>,
     pub tools: Vec<ToolSchema>,
     pub effort: Option<ProviderEffort>,
@@ -311,6 +312,7 @@ impl Provider for ScriptedProvider {
         let call_number = requests.len();
         let turn_index = call_number.min(self.turns.len().saturating_sub(1));
         requests.push(RecordedRequest {
+            cache_key: request.cache_key().map(str::to_owned),
             messages: request.messages().to_vec(),
             tools: request.tools().to_vec(),
             effort: request.effort(),
