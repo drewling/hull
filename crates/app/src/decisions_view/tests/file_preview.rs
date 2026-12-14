@@ -1,11 +1,13 @@
 use super::*;
 
-/// Waits on the real file read until the viewer shows the file, not its loading or error state.
+/// Waits on the real file read and opening animation until the rendered file content is beside it.
 #[expect(
     clippy::disallowed_methods,
     reason = "The file read runs on Runtime's worker thread, not the GPUI test clock."
 )]
-fn wait_for_opened_file(window: &mut gpui::VisualTestContext) {
+fn wait_for_opened_file(
+    window: &mut gpui::VisualTestContext,
+) -> (gpui::Bounds<gpui::Pixels>, gpui::Bounds<gpui::Pixels>) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     loop {
         window.run_until_parked();
@@ -13,7 +15,6 @@ fn wait_for_opened_file(window: &mut gpui::VisualTestContext) {
         if window.debug_bounds("file-viewer").is_some()
             && window.debug_bounds("file-viewer-loading").is_none()
         {
-            // Let the panel finish sliding in.
             window
                 .executor()
                 .advance_clock(crate::interaction_motion::smooth().0);
@@ -21,7 +22,17 @@ fn wait_for_opened_file(window: &mut gpui::VisualTestContext) {
                 window.simulate_next_frame(cx);
                 window.draw(cx).clear(cx);
             });
-            return;
+            if let (Some(viewer), Some(content), Some(detail)) = (
+                window.debug_bounds("file-viewer"),
+                window.debug_bounds("file-viewer-content"),
+                window.debug_bounds("inbox-detail-question"),
+            ) {
+                assert!(
+                    content.size.width > gpui::px(0.),
+                    "the file content is rendered"
+                );
+                return (viewer, detail);
+            }
         }
         assert!(
             std::time::Instant::now() < deadline,
@@ -113,11 +124,7 @@ async fn a_question_file_opens_beside_it_and_closing_keeps_the_answer(
                 .bounds()
         });
         window.simulate_click(link.center(), gpui::Modifiers::default());
-        wait_for_opened_file(window);
-        let viewer = window.debug_bounds("file-viewer").expect("viewer shown");
-        let detail = window
-            .debug_bounds("inbox-detail-question")
-            .expect("the question stays beside the file");
+        let (viewer, detail) = wait_for_opened_file(window);
         assert!(detail.right() <= viewer.left(), "{detail:?} {viewer:?}");
         assert!(
             viewer.right() <= gpui::px(1150.),
