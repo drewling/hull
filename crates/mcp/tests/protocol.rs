@@ -409,8 +409,12 @@ async fn discovery_preserves_a_rejected_call_until_an_authorized_call_succeeds()
         return;
     }
     let root = temp_root();
-    let (_child, port) =
-        start_http_fixture(&[("MCP_DENY_FIRST_CALL", root.join("denied").as_os_str())]).await;
+    let calls = root.join("calls");
+    let (_child, port) = start_http_fixture(&[
+        ("MCP_DENY_FIRST_CALL", root.join("denied").as_os_str()),
+        ("MCP_CALL_LOG", calls.as_os_str()),
+    ])
+    .await;
     let project = ProjectId::new();
     let session = McpSession::connect_http(
         session_key(project),
@@ -436,6 +440,7 @@ async fn discovery_preserves_a_rejected_call_until_an_authorized_call_succeeds()
             .is_err()
     );
     let catalog = session.discover_tools().await.unwrap();
+    assert_eq!(log_lines(&calls), 0);
     assert_eq!(
         session.last_call_outcome(),
         hull_mcp::McpCallOutcome::NeedsSignIn
@@ -454,6 +459,7 @@ async fn discovery_preserves_a_rejected_call_until_an_authorized_call_succeeds()
         session.last_call_outcome(),
         hull_mcp::McpCallOutcome::Succeeded
     );
+    assert_eq!(log_lines(&calls), 1);
 }
 
 /// Connects over HTTP with the given headers, discovers tools and makes one call.
