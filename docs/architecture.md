@@ -131,6 +131,15 @@ Measure, send one loopback stream per worker and sample every 100 ms. All 20 com
 The 65 samples while all streams overlapped had median RSS 128.1 MiB, or 113.1 MiB over
 the matching idle Runtime, within the 128 MiB budget.
 
+On 2026-12-14, a fresh one-seat launch of signed Dev build `8ef611a41` measured 112.0 MiB
+RSS after seven seconds. `footprint` reported 48.9 MiB. Its dirty memory was 15.9 MiB of
+window IOSurface, 15.3 MiB of malloc (12.3 MiB allocated and 3.0 MiB fragmentation),
+1.4 MiB of IOAccelerator and 0.9 MiB of graphics-owned memory. Font data was 2 KiB and
+image data under 0.4 MiB. GPUI's 64 MiB inactive image-atlas allowance was not populated
+in this idle launch, so lowering it is not an evidenced reduction. The remaining RSS is
+mostly shared clean mappings, window backing storage and allocator residency. The 64 MiB
+one-seat target remains unmet.
+
 Long tool-heavy runs (#6921), `measure_seats` release example, one seat, 100 `project.read_file` rounds, tool results of
 128 KiB (13.1 MB of results) and 2 KiB: peak live heap bytes 14.3 MB and 1.2 MB, so the loop holds each result once plus about
 10% overhead and nothing is dropped; the model still sees every result until compaction. A run with four 1 MiB screenshots
