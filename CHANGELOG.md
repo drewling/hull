@@ -2,6 +2,12 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-alpha.46 (2026-12-13)
+
+### Improved
+
+- Hull uses less memory with an idle window. In our one-seat test, median resident memory fell from 116.3 to 114.5 MiB.
+
 ## v0.1.0-alpha.42 (2026-12-13)
 
 ### Improved

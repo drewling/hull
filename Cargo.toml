@@ -33,6 +33,24 @@ strip = "symbols"
 opt-level = "s"
 strip = "symbols"
 
+[profile.release.package.gpui]
+opt-level = "s"
+
+[profile.release.package.gpui_platform_apple]
+opt-level = "s"
+
+[profile.release.package.gpui_platform_macos]
+opt-level = "s"
+
+[profile.release.package.gpui-component]
+opt-level = "s"
+
+[profile.release.package.gpui-base]
+opt-level = "s"
+
+[profile.release.package.gpui-kit]
+opt-level = "s"
+
 [workspace.dependencies]
 alacritty_terminal = { version = "=0.26.0", default-features = false }
 bzip2 = "=0.6.1"
