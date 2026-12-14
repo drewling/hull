@@ -94,10 +94,13 @@ impl Drop for Arena {
 }
 
 impl Arena {
+    const INITIAL_CHUNK_LIMIT: NonZeroUsize = NonZeroUsize::new(256 * 1024).unwrap();
+
     pub fn new(chunk_size: usize) -> Self {
         let chunk_size = NonZeroUsize::try_from(chunk_size).unwrap();
         Self {
-            chunks: vec![Chunk::new(chunk_size)],
+            // Keep the full chunk size available for large elements and events.
+            chunks: vec![Chunk::new(chunk_size.min(Self::INITIAL_CHUNK_LIMIT))],
             elements: Vec::new(),
             valid: Rc::new(Cell::new(true)),
             current_chunk_index: 0,
@@ -107,7 +110,8 @@ impl Arena {
     }
 
     pub fn capacity(&self) -> usize {
-        self.chunks.len() * self.chunk_size.get()
+        self.chunk_size.min(Self::INITIAL_CHUNK_LIMIT).get()
+            + (self.chunks.len() - 1) * self.chunk_size.get()
     }
 
     /// Marks the start of a scope (e.g. a window draw) whose allocations must stay
@@ -151,8 +155,10 @@ impl Arena {
         self.valid.set(false);
         self.valid = Rc::new(Cell::new(true));
         self.elements.clear();
-        for chunk_index in 0..=self.current_chunk_index {
-            self.chunks[chunk_index].reset();
+        // Release burst capacity once a smaller frame no longer uses it.
+        self.chunks.truncate(self.current_chunk_index + 1);
+        for chunk in &mut self.chunks {
+            chunk.reset();
         }
         self.current_chunk_index = 0;
     }
@@ -309,6 +315,19 @@ mod tests {
         arena.alloc(|| 4u32);
 
         assert_eq!(arena.capacity(), 24);
+    }
+
+    #[test]
+    fn large_events_still_fit_and_unused_chunks_are_released() {
+        let mut arena = Arena::new(1024 * 1024);
+        let initial = arena.capacity();
+        assert!(initial < 1024 * 1024);
+        let event = arena.alloc(|| [7u8; 256 * 1024 + 1]);
+        assert_eq!(event[256 * 1024], 7);
+        arena.clear();
+        arena.alloc(|| 1u8);
+        arena.clear();
+        assert_eq!(arena.capacity(), initial);
     }
 
     #[test]

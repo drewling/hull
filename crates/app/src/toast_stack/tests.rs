@@ -15,6 +15,7 @@ impl Render for ScopedPopoverHarness {
             .size_full()
             .child(
                 gpui_component::popover::Popover::new("scope-test")
+                    .overlay_closable(false)
                     .trigger(
                         crate::components::action_button(
                             "scope-trigger",
@@ -25,8 +26,8 @@ impl Render for ScopedPopoverHarness {
                         .track_focus(&self.trigger),
                     )
                     .content(move |_, _, cx| {
-                        content_scope.attach(cx.weak_entity());
-                        div()
+                        content_scope
+                            .popover_content(cx)
                             .debug_selector(|| "scope-popover".into())
                             .size(px(60.))
                     }),
@@ -107,13 +108,6 @@ fn scoped_toast_retry_and_escape_remain_in_popover_scope(cx: &mut gpui::TestAppC
     window.simulate_click(retry, Default::default());
     window.update(|window, cx| window.draw(cx).clear(cx));
     assert_eq!(clicks.get(), 1);
-    // A press on the toast closes the popover (base Popover has no outside-press filter),
-    // so reopen it for the Escape half.
-    window.simulate_click(trigger, Default::default());
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.draw(cx).clear(cx);
-    });
     assert!(window.debug_bounds("scope-popover").is_some());
     window.update(|window, cx| {
         let focus = view.read(cx).scope.focus().clone();
@@ -131,18 +125,15 @@ fn scoped_toast_retry_and_escape_remain_in_popover_scope(cx: &mut gpui::TestAppC
         window.draw(cx).clear(cx);
         let other = view.read(cx).other.clone();
         other.focus(window, cx);
-        let popover = view
-            .read(cx)
-            .scope
-            .popover
-            .borrow()
-            .as_ref()
-            .and_then(|weak| weak.upgrade())
-            .unwrap();
-        popover.update(cx, |state, cx| state.dismiss(window, cx));
+    });
+    window.simulate_click(gpui::point(px(550.), px(350.)), Default::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let other = &view.read(cx).other;
         assert!(
             other.is_focused(window),
             "dismissal must not steal newer focus"
         );
     });
+    assert!(window.debug_bounds("scope-popover").is_none());
 }

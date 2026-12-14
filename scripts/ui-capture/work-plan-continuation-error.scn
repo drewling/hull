@@ -14,3 +14,8 @@ click-button Show work plan
 wait-for-visible Couldn’t load more plan steps.
 wait-for-button Retry
 shot continuation-reopened
+click-button Retry
+wait-for-button Hide work plan
+wait-for-visible Couldn’t load more plan steps.
+wait-for-button Retry
+shot continuation-retried

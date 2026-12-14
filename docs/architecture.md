@@ -206,6 +206,24 @@ settings, one, five and 20 idle seats measured 108.5, 108.8 and 109.0 MiB minus 
 All 20 concurrent streams completed with median RSS of 124.75 MiB across 65 overlapping
 samples, 110.4 MiB over Runtime, within the 128 MiB target.
 
+On 2026-12-14, signed Dev `3fd7af7c5` capped the first GPUI arena chunk at 256 KiB
+and released unused chunks after smaller frames. At one idle seat, `heap` reported
+11.9 MiB allocated vs 12.4 MiB on `2be48834b`. The two 1 MiB allocations became
+two 256 KiB allocations and one 1 MiB allocation. Both mapped 21.4 MiB of resident
+executable text and a 15.9 MiB window surface. Four one-seat launches each in ABBA
+ABBA order gave median RSS of 109.1 vs 109.0 MiB. The heap reduction did not produce
+a measurable RSS saving. With the same sampler settings, 20 and 60 preview cycles
+measured 111.1 / 123.5 / 123.5 and 111.2 / 123.4 / 111.7 MiB (idle / peak / settled).
+
+After the Work Plan fix, signed Dev `f63ea4c3a` on the same M5 measured 108.8 and
+109.2 MiB median app RSS at one and 20 idle seats vs 14.3 and 14.4 MiB for Runtime.
+That leaves 94.5 and 94.8 MiB of UI overhead. One seat remains 30.5 MiB above target
+(#7049). Three separate launches with Inbox navigation confirmed through accessibility
+gave median app RSS of 142.5 MiB, 128.2 MiB above Runtime. One 300-delta stream measured
+109.0 / 114.8 / 114.7 MiB and 20 preview cycles measured 110.5 / 123.2 / 123.2 MiB.
+All 20 concurrent 300-delta streams completed. The 70 samples during overlap had median
+RSS of 125.1 MiB, 110.7 MiB above Runtime and within the 128 MiB active target.
+
 Long tool-heavy runs (#6921), `measure_seats` release example, one seat, 100 `project.read_file` rounds, tool results of
 128 KiB (13.1 MB of results) and 2 KiB: peak live heap bytes 14.3 MB and 1.2 MB, so the loop holds each result once plus about
 10% overhead and nothing is dropped; the model still sees every result until compaction. A run with four 1 MiB screenshots

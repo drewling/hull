@@ -1483,21 +1483,30 @@ async fn a_slow_first_load_still_delivers_messages_in_order() {
         .open_projects_with_pending_messages(root.path())
         .await
         .unwrap();
+    // An automatic reply to Alpha can arrive between Bravo's two turns.
+    let bravo = ids.bravo.to_string();
+    let is_bravo = |request: &&hull_providers::testing::RecordedRequest| {
+        request.cache_key.as_deref() == Some(bravo.as_str())
+    };
     tokio::time::timeout(std::time::Duration::from_secs(30), async {
-        while provider.request_count() < 2 {
+        while provider.requests(|requests| requests.iter().filter(is_bravo).count()) < 2 {
             tokio::task::yield_now().await;
         }
     })
     .await
-    .expect("both messages should reach the seat");
-    let heard = provider.requests(|requests| {
-        requests
-            .iter()
-            .map(|request| format!("{:?}", request.messages))
-            .collect::<Vec<_>>()
+    .expect("both messages should reach Bravo");
+    provider.requests(|requests| {
+        let mut turns = requests.iter().filter(is_bravo);
+        for expected in ["do A", "use B instead"] {
+            let input = turns.next().unwrap().messages.last().unwrap();
+            assert!(
+                input.content().iter().any(|block| {
+                    matches!(block, ContentBlock::Text { text } if text.contains(expected))
+                }),
+                "expected Bravo's next input to contain {expected}"
+            );
+        }
     });
-    assert!(heard[0].contains("do A"), "{:.200}", heard[0]);
-    assert!(heard[1].contains("use B instead"), "{:.200}", heard[1]);
     // Alpha may already have a queued automatic reply from Bravo.
     let mut pending = runtime
         .store_call(move |store| store.pending_messages(Some(ids.project)))

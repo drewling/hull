@@ -53,8 +53,11 @@ const TOAST_RADIUS: f32 = 24.;
 type Builder<T> = Rc<dyn Fn(&mut Window, &mut Context<Notice>) -> T>;
 type FullMessageCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 
+type PillBounds = Cell<Option<gpui::Bounds<gpui::Pixels>>>;
+
 #[derive(Clone)]
 pub(crate) struct ToastScope {
+    pill: Rc<RefCell<std::rc::Weak<PillBounds>>>,
     focus: FocusHandle,
     popover: Rc<RefCell<Option<gpui::WeakEntity<gpui_kit::base::PopoverState>>>>,
 }
@@ -64,6 +67,7 @@ impl ToastScope {
         Self {
             focus: cx.focus_handle(),
             popover: Rc::default(),
+            pill: Rc::default(),
         }
     }
 
@@ -71,8 +75,21 @@ impl ToastScope {
         &self.focus
     }
 
-    pub(crate) fn attach(&self, popover: gpui::WeakEntity<gpui_kit::base::PopoverState>) {
-        *self.popover.borrow_mut() = Some(popover);
+    pub(crate) fn popover_content(&self, cx: &Context<gpui_kit::base::PopoverState>) -> gpui::Div {
+        *self.popover.borrow_mut() = Some(cx.weak_entity());
+        let pill = self.pill.clone();
+        div().on_mouse_down_out(cx.listener(
+            move |state, event: &gpui::MouseDownEvent, window, cx| {
+                if !pill
+                    .borrow()
+                    .upgrade()
+                    .and_then(|bounds| bounds.get())
+                    .is_some_and(|bounds| bounds.contains(&event.position))
+                {
+                    state.dismiss(window, cx);
+                }
+            },
+        ))
     }
 }
 
@@ -84,7 +101,7 @@ pub(crate) struct Notice {
     on_full_message: Option<FullMessageCallback>,
     content: Option<Builder<AnyElement>>,
     action: Option<Builder<Button>>,
-    pill_bounds: Rc<Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    pill_bounds: Rc<PillBounds>,
     dismiss_id: Option<&'static str>,
     on_dismiss: Option<Builder<()>>,
     standalone: bool,
@@ -98,6 +115,7 @@ pub(crate) struct Notice {
 
 impl Notice {
     pub(crate) fn scoped(mut self, scope: ToastScope) -> Self {
+        *scope.pill.borrow_mut() = Rc::downgrade(&self.pill_bounds);
         self.scope = Some(scope);
         self
     }
