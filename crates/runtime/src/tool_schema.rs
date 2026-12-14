@@ -7,6 +7,8 @@ const SUPPORTED_TOOL_SCHEMA_KEYS: &[&str] = &[
     "description",
     "items",
     "maxItems",
+    "minimum",
+    "maximum",
     "minLength",
     "maxLength",
     "oneOf",
@@ -48,6 +50,17 @@ pub(super) fn supported_host_tool_schema(schema: &serde_json::Value) -> bool {
             |types| !types.is_empty() && types.iter().all(valid_type),
         );
         if !valid {
+            return false;
+        }
+    }
+    if object.contains_key("minimum") || object.contains_key("maximum") {
+        let (Some(min), Some(max)) = (
+            object.get("minimum").and_then(Value::as_i64),
+            object.get("maximum").and_then(Value::as_i64),
+        ) else {
+            return false;
+        };
+        if object.get("type").and_then(Value::as_str) != Some("integer") || min > max {
             return false;
         }
     }
@@ -146,6 +159,13 @@ fn value_error(value: &Value, schema: &Value) -> Option<String> {
     {
         return Some("choose one of the listed values".into());
     }
+    if let (Some(min), Some(max)) = (
+        schema.get("minimum").and_then(Value::as_i64),
+        schema.get("maximum").and_then(Value::as_i64),
+    ) && !value.as_i64().is_some_and(|n| (min..=max).contains(&n))
+    {
+        return Some(format!("use an integer from {min} to {max}"));
+    }
     let matches_kind = |kind: &str| match kind {
         "string" => value.is_string(),
         "boolean" => value.is_boolean(),
@@ -232,6 +252,47 @@ fn value_error(value: &Value, schema: &Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{supported_host_tool_schema, tool_arguments_error, tool_arguments_match};
+
+    #[test]
+    fn discovery_errors_give_the_range_for_only_the_invalid_field() {
+        use serde_json::json;
+        for tool in crate::tools::targetable_tool_schemas()
+            .into_iter()
+            .filter(|tool| matches!(tool.name.as_str(), "project.grep" | "project.glob"))
+        {
+            let schema = &tool.schema;
+            assert!(supported_host_tool_schema(schema));
+            for limit in [0, 500] {
+                assert_eq!(
+                    tool_arguments_error(schema, &json!({"pattern":".", "head_limit":limit}))
+                        .unwrap(),
+                    "`head_limit`: use an integer from 1 to 250"
+                );
+            }
+            assert!(tool_arguments_match(
+                schema,
+                &json!({"pattern":".", "head_limit":250})
+            ));
+        }
+        let schema = crate::project_list_dir::schema().schema;
+        assert!(supported_host_tool_schema(&schema));
+        assert_eq!(
+            tool_arguments_error(&schema, &json!({"path":".","depth":10,"max_entries":500}))
+                .unwrap(),
+            "`depth`: use an integer from 1 to 5"
+        );
+        assert!(tool_arguments_match(
+            &schema,
+            &json!({"depth":5,"max_entries":500})
+        ));
+        assert_eq!(
+            tool_arguments_error(&schema, &json!({"path":42})).unwrap(),
+            r#"`path`: expected "string""#
+        );
+        assert!(!supported_host_tool_schema(
+            &json!({"type":"integer","minimum":5,"maximum":1})
+        ));
+    }
 
     #[test]
     fn argument_errors_name_a_safe_field_and_never_its_value() {

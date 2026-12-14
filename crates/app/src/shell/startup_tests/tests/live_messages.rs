@@ -314,6 +314,8 @@ async fn hull_chat_updates_after_completion_while_test_window_is_inactive(
                 .is_some()
         })
         .await;
+    // Transcript delivery and the chat's unread update complete separately.
+    window.condition(&chat, |chat, _| chat.has_unread()).await;
     assert!(host.seat_run_state(target).await.unwrap().is_none());
     window.update(|window, cx| {
         assert!(

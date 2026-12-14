@@ -264,6 +264,24 @@ Twenty preview cycles measured 110.6 / 163.5 / 123.3 MiB against 110.8 / 153.0 /
 66 overlapping samples, median app RSS was 124.2 MiB, 109.8 MiB above Runtime
 and within the 128 MiB active target.
 
+On 2026-12-14, signed Dev `09f971b63` optimized hull-app for minimum code size.
+The app shrank from 97,099,872 bytes on `761813f01` (alpha.56 tree) to 94,218,272.
+Resident executable text fell from 21.4 to 20.8 MiB. Both launches used 15.9 MiB
+of IOSurface and 10.9 MiB of live heap. Four launches each in ABBA ABBA order
+gave median one-seat RSS of 109.28 vs 108.46 MiB. An earlier comparison during
+compilation was noisy (105.96 vs 108.27 MiB). Three separate launches of the
+earlier candidate `e537152eb` with confirmed Inbox navigation gave median RSS
+of 140.0 MiB. The timed sampler alone cannot verify a ready frame.
+
+On the same M5 with the same sampler settings, one, five and 20 idle seats
+measured 108.2, 108.6 and 108.3 MiB vs 14.1 MiB for Runtime at each count.
+UI overhead was 94.1, 94.5 and 94.2 MiB. One seat remains 30.1 MiB above
+target (#7049). One 300-delta stream measured 108.0 / 113.8 / 113.8 MiB
+idle, peak and settled. Twenty preview cycles measured 109.7 / 162.2 / 122.2 MiB
+vs 110.6 / 163.5 / 123.3 on `ecbf92c18`. All 20 concurrent 300-delta streams
+completed. Across 66 overlapping samples, median app RSS was 123.1 MiB,
+109.0 MiB over Runtime and within the 128 MiB active target.
+
 Long tool-heavy runs (#6921), `measure_seats` release example, one seat, 100 `project.read_file` rounds, tool results of
 128 KiB (13.1 MB of results) and 2 KiB: peak live heap bytes 14.3 MB and 1.2 MB, so the loop holds each result once plus about
 10% overhead and nothing is dropped; the model still sees every result until compaction. A run with four 1 MiB screenshots

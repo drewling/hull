@@ -2,6 +2,17 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-alpha.57 (2026-12-14)
+
+### Improved
+
+- The Mac app is about 2.9 MB smaller.
+- When a teammate asks for too many search results or directory levels, Hull names the setting and gives the allowed range so they can retry.
+
+### Fixed
+
+- When you revise a report while teammates are working, Hull keeps the requested format and uses their results for new calculations without asking them to read the files again.
+
 ## v0.1.0-alpha.56 (2026-12-14)
 
 ### Improved
