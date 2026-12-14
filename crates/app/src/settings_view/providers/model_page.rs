@@ -5,7 +5,7 @@ use gpui::{
     Context, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
     Task, div, prelude::FluentBuilder, px,
 };
-use gpui_component::h_flex;
+use gpui_component::{ElementExt as _, h_flex};
 use hull_runtime::{HostProviderRouteSettings, ProviderModel, RouteId};
 use tokio_util::sync::CancellationToken;
 
@@ -17,7 +17,47 @@ use gpui_kit::base::CheckboxState;
 const ROW_HEIGHT: f32 = 40.0;
 const LIST_MAX_HEIGHT: f32 = 5.0 * ROW_HEIGHT + 2.0;
 
+struct ModelFocus {
+    model: String,
+    handle: gpui::FocusHandle,
+    list: gpui::ScrollHandle,
+    row_revealed: std::rc::Rc<std::cell::Cell<bool>>,
+    list_revealed: std::rc::Rc<std::cell::Cell<bool>>,
+}
+
+impl SettingsView {
+    pub(crate) fn open_provider_model(
+        &mut self,
+        action: &crate::seat_view::OpenProviderModelSettings,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.select_page(crate::settings_view::SettingsPage::Providers, cx);
+        self.focus_page_entry(window, cx);
+        let route = RouteId::from(action.route.as_str());
+        let profiles = &mut self.provider_profiles;
+        if profiles.model_page.as_ref() != Some(&route) {
+            profiles.open_models(route.clone(), cx);
+        } else {
+            profiles.find_models(&route, cx);
+        }
+        if let Some(page) = profiles.model_drafts.get_mut(&route) {
+            let handle = cx.focus_handle();
+            window.focus(&handle, cx);
+            page.focus = Some(ModelFocus {
+                model: action.model.clone(),
+                handle,
+                list: gpui::ScrollHandle::new(),
+                row_revealed: Default::default(),
+                list_revealed: Default::default(),
+            });
+        }
+        cx.notify();
+    }
+}
+
 pub(super) struct ModelPage {
+    focus: Option<ModelFocus>,
     route: RouteId,
     /// The live list, plus any chosen or default model the provider did not report.
     models: Vec<ProviderModel>,
@@ -44,6 +84,7 @@ fn saved_model(id: &str) -> ProviderModel {
 impl ModelPage {
     fn new(route: RouteId, settings: &HostProviderRouteSettings) -> Self {
         let mut page = Self {
+            focus: None,
             models: Vec::new(),
             selected: HashSet::new(),
             default_model: None,
@@ -106,7 +147,11 @@ impl ModelPage {
         self.models = models;
     }
 
-    pub(super) fn render(&self, cx: &mut Context<SettingsView>) -> gpui::AnyElement {
+    pub(super) fn render(
+        &self,
+        outer: &gpui::ScrollHandle,
+        cx: &mut Context<SettingsView>,
+    ) -> gpui::AnyElement {
         let theme = cx.hull_theme();
         let route = self.route.clone();
         let rows = self.models.iter().map(|model| {
@@ -114,7 +159,15 @@ impl ModelPage {
             let is_default = self.default_model.as_ref() == Some(&model.id);
             let (id, route) = (model.id.clone(), route.clone());
             let weak = cx.weak_entity();
+            let focus = self.focus.as_ref().filter(|target| target.model == id);
             h_flex()
+                .when_some(focus, |row, focus| {
+                    row.on_prepaint(crate::components::reveal_focused(
+                        focus.list.clone(),
+                        focus.handle.clone(),
+                        focus.row_revealed.clone(),
+                    ))
+                })
                 .w_full()
                 .min_h(px(ROW_HEIGHT))
                 .px(px(spacing::MD))
@@ -150,6 +203,7 @@ impl ModelPage {
                         cx,
                     )
                     .flex_shrink_0()
+                    .when_some(focus, |checkbox, focus| checkbox.track_focus(&focus.handle))
                     .accessibility_label(name)
                     .on_change(move |state, _, _, cx| {
                         weak.update(cx, |view, cx| {
@@ -189,6 +243,14 @@ impl ModelPage {
                 .id("provider-model-list")
                 .w_full()
                 .max_h(px(LIST_MAX_HEIGHT))
+                .when_some(self.focus.as_ref(), |list, focus| {
+                    list.track_scroll(&focus.list)
+                        .on_prepaint(crate::components::reveal_focused(
+                            crate::components::RevealScroll::BelowToast(outer.clone()),
+                            focus.handle.clone(),
+                            focus.list_revealed.clone(),
+                        ))
+                })
                 .overflow_y_scroll()
                 .children(rows),
         )

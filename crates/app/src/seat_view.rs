@@ -42,6 +42,13 @@ use crate::{
 
 gpui::actions!(hull_seat, [OpenSkillsSettings, OpenProviderSettings]);
 
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = hull_seat, no_json)]
+pub(crate) struct OpenProviderModelSettings {
+    pub route: String,
+    pub model: String,
+}
+
 const MAX_FAILED_DRAFTS: usize = 8;
 const DRAFT_LOAD_ERROR: &str = "Couldn't load the saved draft. The composer started empty.";
 const DRAFT_SAVE_ERROR: &str =

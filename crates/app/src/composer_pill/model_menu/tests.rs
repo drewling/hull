@@ -20,6 +20,7 @@ struct ModelMenuHarness {
     _subscription: gpui::Subscription,
     selected: Option<ModelChoiceTarget>,
     provider_settings_opened: bool,
+    provider_model_settings: Option<(String, String)>,
     retry_requested: bool,
     effort_changes: usize,
     sends: usize,
@@ -37,6 +38,13 @@ impl Render for ModelMenuHarness {
                     cx.notify();
                 }),
             )
+            .on_action(cx.listener(
+                |this, action: &crate::seat_view::OpenProviderModelSettings, _, cx| {
+                    this.provider_model_settings =
+                        Some((action.route.clone(), action.model.clone()));
+                    cx.notify();
+                },
+            ))
             .child(self.composer.clone())
     }
 }
@@ -82,6 +90,7 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
     ModelMenuHarness {
         selected: None,
         provider_settings_opened: false,
+        provider_model_settings: None,
         retry_requested: false,
         effort_changes: 0,
         sends: 0,
@@ -338,6 +347,20 @@ fn open_model_menu(view: &Entity<ModelMenuHarness>, window: &mut VisualTestConte
     })
 }
 
+fn open_model_menu_with_keyboard(view: &Entity<ModelMenuHarness>, window: &mut VisualTestContext) {
+    window.update(|window, cx| {
+        let focus = view.read(cx).composer.read(cx).focus.model.clone();
+        focus.focus(window, cx);
+    });
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+}
+
 #[gpui::test]
 fn no_provider_menu_keeps_one_keyboard_connect_action(cx: &mut TestAppContext) {
     cx.update(crate::theme::init_test_app);
@@ -352,17 +375,7 @@ fn no_provider_menu_keeps_one_keyboard_connect_action(cx: &mut TestAppContext) {
             cx.notify();
         });
     });
-    window.update(|window, cx| {
-        let focus = view.read(cx).composer.read(cx).focus.model.clone();
-        focus.focus(window, cx);
-    });
-    window.simulate_keystrokes("enter");
-    window.run_until_parked();
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-    });
+    open_model_menu_with_keyboard(&view, window);
     window.update(|window, cx| {
         let menu = view
             .read(cx)
@@ -409,6 +422,36 @@ fn no_provider_menu_keeps_one_keyboard_connect_action(cx: &mut TestAppContext) {
     window.run_until_parked();
     window.update(|_, cx| {
         assert!(view.read(cx).provider_settings_opened);
+        assert!(view.read(cx).selected.is_none());
+    });
+}
+
+#[gpui::test]
+fn fresh_openai_candidate_opens_its_exact_settings_model(cx: &mut TestAppContext) {
+    cx.update(crate::theme::init_test_app);
+    let (view, window) = cx.add_window_view(fixture);
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.props.model_choices = vec![ModelPickerChoice {
+                heading: Some("More models · Availability not checked".to_owned()),
+                label: "GPT-6.3 Astra".to_owned(),
+                target: Some(ModelChoiceTarget::ManageDiscovered {
+                    route: "openai_siwc".to_owned(),
+                    model: "gpt-6.3-astra".to_owned(),
+                }),
+                ..Default::default()
+            }];
+            cx.notify();
+        });
+    });
+    open_model_menu_with_keyboard(&view, window);
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    window.update(|_, cx| {
+        assert_eq!(
+            view.read(cx).provider_model_settings,
+            Some(("openai_siwc".to_owned(), "gpt-6.3-astra".to_owned()))
+        );
         assert!(view.read(cx).selected.is_none());
     });
 }

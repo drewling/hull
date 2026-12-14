@@ -9,14 +9,6 @@ import sys
 
 REPOSITORY = "drewling/hull"
 JOB_NAME = "fmt, clippy, test"
-REQUIRED_STEPS = (
-    "Check out source",
-    "Install Rust (rust-toolchain.toml)",
-    "Check formatting",
-    "Run Clippy",
-    "Quality ratchet",
-    "Run tests",
-)
 ROOT_DOCUMENTS = {"README.md", "AGENTS.md", "CLAUDE.md", "GOAL.md", "DECISIONS.md"}
 SHA_PATTERN = re.compile(r"[0-9a-f]{40}\Z")
 
@@ -56,8 +48,6 @@ def has_full_successful_job(response):
             for step in steps
             if isinstance(step, dict)
         }
-        if all(conclusions.get(name) == "success" for name in REQUIRED_STEPS):
-            return True
         # The split workflow validates all shards in the aggregate; the marker
         # is skipped when the workflow reused a previously green tree.
         if (

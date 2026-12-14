@@ -292,6 +292,16 @@ impl ModelMenu {
                 self.dismiss_to_return_focus(window, cx);
                 window.dispatch_action(Box::new(crate::seat_view::OpenProviderSettings), cx);
             }
+            ModelChoiceTarget::ManageDiscovered { route, model } => {
+                self.dismiss_to_return_focus(window, cx);
+                window.dispatch_action(
+                    Box::new(crate::seat_view::OpenProviderModelSettings {
+                        route: route.clone(),
+                        model: model.clone(),
+                    }),
+                    cx,
+                );
+            }
             ModelChoiceTarget::Refresh => {
                 if let Some(handler) = &self.handler {
                     handler(&target, window, cx);
@@ -306,12 +316,13 @@ impl ModelMenu {
         }
     }
 
-    /// Shows the safe provider-and-ordinal label when another model has the same name.
+    /// Show the safe route label only for duplicate model names.
     fn route_suffix(&self, index: usize) -> Option<String> {
-        self.choices[index]
+        self.choices
+            .get(index)?
             .route_label
             .as_deref()
-            .filter(|_| self.duplicate[index])
+            .filter(|_| self.duplicate.get(index) == Some(&true))
             .map(|route| format!(" · {route}"))
     }
 
@@ -386,7 +397,13 @@ impl ModelMenu {
                 )
             })
             .when(
-                choice.target == Some(ModelChoiceTarget::OpenSettings),
+                matches!(
+                    choice.target,
+                    Some(
+                        ModelChoiceTarget::OpenSettings
+                            | ModelChoiceTarget::ManageDiscovered { .. }
+                    )
+                ),
                 |row| {
                     row.child(
                         Icon::new(IconName::ChevronRight)

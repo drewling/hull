@@ -207,6 +207,17 @@ async fn global_inbox_loads_questions_without_selecting_a_project(
     let editor = window
         .debug_bounds("inbox-answer-editor")
         .expect("answer editor visible");
+    let field = window
+        .debug_bounds("inbox-answer-field")
+        .expect("answer field");
+    let dictate = window
+        .debug_bounds("inbox.voice-record")
+        .expect("Dictate button");
+    assert_eq!(
+        field.right() - dictate.right(),
+        field.bottom() - dictate.bottom()
+    );
+    assert!(dictate.top() >= editor.bottom());
     window.simulate_click(editor.center(), gpui::Modifiers::default());
     window.simulate_input("Keep");
     let answer = window.update(|window, cx| {

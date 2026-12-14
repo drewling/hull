@@ -96,6 +96,12 @@ pub(super) async fn list_codex_models(
     let models = entries
         .iter()
         .filter_map(|model| {
+            if matches!(
+                model.get("visibility").and_then(Value::as_str),
+                Some("hide" | "hidden")
+            ) {
+                return None;
+            }
             let mut model = model.clone();
             let id = model
                 .get("slug")

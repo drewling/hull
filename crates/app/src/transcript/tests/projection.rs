@@ -138,3 +138,30 @@ fn relayed_seat_replies_keep_their_line_breaks() {
         Some("Message from Lead on Hull:\n\n**Removed:**\n- Writer\n\tScout".to_owned())
     );
 }
+
+#[test]
+fn relayed_display_text_omits_the_transport_envelope() {
+    let message = Message::new(
+        MessageId::new(),
+        Role::User,
+        vec![ContentBlock::Text {
+            text: "Message from Lead on Hull:\n\nDone".to_owned(),
+        }],
+    )
+    .with_sender_label("Lead".to_owned())
+    .with_display_text("Done".to_owned());
+
+    assert_eq!(
+        transcript_display_message(&message).map(|(_, text)| text),
+        Some("Done".to_owned())
+    );
+}
+
+#[test]
+fn relay_body_only_removes_the_leading_transport_envelope() {
+    assert_eq!(
+        relay_body("Message from Lead on Hull:\n\nDone\n\nMessage from Lead:\n\nStill here"),
+        "Done\n\nMessage from Lead:\n\nStill here"
+    );
+    assert_eq!(relay_body("Message from Lead"), "Message from Lead");
+}

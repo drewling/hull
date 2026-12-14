@@ -43,7 +43,7 @@ jobs:
         run: python3 scripts/ci_docs_fast_path.py
 
   lint:
-    name: Rust lint and quality ratchet
+    name: Rust lint and repository checks
     needs: classify
     runs-on: [self-hosted, macOS, ARM64, hull-local]
     timeout-minutes: 60
@@ -66,16 +66,8 @@ jobs:
       - name: Run Clippy
         if: needs.classify.outputs.skip_compiled != 'true'
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      - name: Quality ratchet
-        continue-on-error: true
-        env:
-          DOCS_ONLY_FAST_PATH: ${{ needs.classify.outputs.skip_compiled == 'true' }}
-        run: |
-          if [ "$DOCS_ONLY_FAST_PATH" = "true" ]; then
-            scripts/check --fast
-          else
-            scripts/check
-          fi
+      - name: Check repository rules and tooling
+        run: scripts/check
 
   tests:
     name: Rust tests (${{ matrix.shard }}/2)

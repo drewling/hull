@@ -13,6 +13,7 @@ use gpui_component::{
     menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem},
 };
 use gpui_kit::assets::IconName;
+use hull_runtime::{GitFileChange, GitFileStatus};
 
 use super::{FileContent, FilePreview, FilePreviewEvent, FileViewer};
 use crate::theme::{ActiveHullTheme as _, BODY_SIZE, ICON_SIZE_SM, INLINE_ICON_SIZE, spacing};
@@ -45,6 +46,8 @@ pub(super) struct FileTree {
     root: PathBuf,
     expanded: BTreeSet<PathBuf>,
     entries: BTreeMap<PathBuf, Vec<(PathBuf, bool)>>,
+    /// Git state is kept separately so existing directory reads remain the authority for files.
+    statuses: BTreeMap<PathBuf, GitFileStatus>,
     row_focus: BTreeMap<PathBuf, FocusHandle>,
     /// The flattened visible rows: path, is directory, depth. Rebuilt by `reindex`.
     rows: Rc<Vec<TreeRow>>,
@@ -75,6 +78,7 @@ impl FileTree {
         mut entries: Vec<(PathBuf, bool)>,
         cx: &mut Context<FilePreview>,
     ) {
+        self.merge_deleted_entries(&directory, &mut entries);
         // Project folders keep the project's order, registered root first.
         if !directory.as_os_str().is_empty() {
             entries.sort_by_cached_key(|(path, is_directory)| {
@@ -113,6 +117,78 @@ impl FileTree {
         }
         self.entries.insert(directory, entries);
         self.reindex();
+    }
+
+    fn update_statuses(
+        &mut self,
+        root: &std::path::Path,
+        result: Result<Vec<GitFileChange>, String>,
+    ) {
+        match result {
+            Ok(changes) => {
+                self.statuses.retain(|path, _| !path.starts_with(root));
+                self.statuses.extend(
+                    changes
+                        .into_iter()
+                        .map(|change| (root.join(change.path), change.status)),
+                );
+            }
+            Err(error) => tracing::warn!(%error, "could not refresh Git changes"),
+        }
+    }
+
+    pub(super) fn status(&self, path: &std::path::Path) -> Option<GitFileStatus> {
+        self.statuses.get(path).copied()
+    }
+
+    /// Adds deleted paths back to a directory listing. Git names deleted descendants even when
+    /// Finder no longer can, so each missing ancestor becomes a virtual expandable folder.
+    fn merge_deleted_entries(
+        &self,
+        directory: &std::path::Path,
+        entries: &mut Vec<(PathBuf, bool)>,
+    ) {
+        // The synthetic multi-root row already contains every project root. Its absolute
+        // children must not be derived from a deleted path's filesystem root.
+        if directory.as_os_str().is_empty() {
+            return;
+        }
+        for path in self
+            .statuses
+            .iter()
+            .filter_map(|(path, status)| (*status == GitFileStatus::Deleted).then_some(path))
+        {
+            let Ok(relative) = path.strip_prefix(directory) else {
+                continue;
+            };
+            let Some(component) = relative.components().next() else {
+                continue;
+            };
+            let child = directory.join(component.as_os_str());
+            if child != directory && !entries.iter().any(|(entry, _)| entry == &child) {
+                let is_directory = child != path.as_path();
+                entries.push((child, is_directory));
+            }
+        }
+    }
+
+    fn has_deleted_descendants(&self, path: &std::path::Path) -> bool {
+        self.statuses.iter().any(|(deleted, status)| {
+            *status == GitFileStatus::Deleted && deleted.starts_with(path) && deleted != path
+        })
+    }
+
+    pub(super) fn git_root_for(&self, path: &std::path::Path) -> Option<PathBuf> {
+        if !self.root.as_os_str().is_empty() {
+            return Some(self.root.clone());
+        }
+        self.entries.get(&self.root).and_then(|folders| {
+            folders
+                .iter()
+                .map(|(folder, _)| folder)
+                .find(|folder| path.starts_with(folder))
+                .cloned()
+        })
     }
 
     /// Flattens the expanded tree once, so a repaint or key press does not walk it again.
@@ -226,6 +302,7 @@ impl FilePreview {
             root: PathBuf::new(),
             expanded: BTreeSet::new(),
             entries: BTreeMap::new(),
+            statuses: BTreeMap::new(),
             row_focus: BTreeMap::new(),
             rows: Rc::default(),
             scroll: UniformListScrollHandle::new(),
@@ -245,14 +322,11 @@ impl FilePreview {
         };
         let data = self.data.clone();
         self.project_folders_task = Some(cx.spawn(async move |this, cx| {
-            let Ok(folders) = data.seat_folders(project).await else {
+            let Ok(_folders) = data.seat_folders(project).await else {
                 return;
             };
             this.update(cx, |this, cx| {
-                if this.origin == Some(project)
-                    && this.file_tree.is_some()
-                    && this.project_folders.as_ref() != Some(&folders)
-                {
+                if this.origin == Some(project) && this.file_tree.is_some() {
                     this.load_project_tree(cx);
                 }
             })
@@ -268,6 +342,7 @@ impl FilePreview {
         tree.root = PathBuf::new();
         tree.expanded.clear();
         tree.entries.clear();
+        tree.statuses.clear();
         tree.row_focus.clear();
         tree.reads.clear();
         tree.reindex();
@@ -276,27 +351,36 @@ impl FilePreview {
         let task = cx.spawn(async move |this, cx| {
             let result = async {
                 let folders = data.seat_folders(project).await?;
-                let (root, entries) = if folders.is_multiple() {
+                let (root, entries, changes) = if folders.is_multiple() {
                     let folder_rows = folders.folders().map(|folder| (folder.root.clone(), true));
-                    (PathBuf::new(), folder_rows.collect())
+                    let mut changes = Vec::new();
+                    for folder in folders.folders() {
+                        let root = folder.root.clone();
+                        changes.push((root.clone(), data.git_file_changes(root).await));
+                    }
+                    (PathBuf::new(), folder_rows.collect(), changes)
                 } else {
                     let root = folders.root().to_path_buf();
                     let entries = data.list_user_directory(None, root.clone()).await?;
-                    (root, entries)
+                    let changes = vec![(root.clone(), data.git_file_changes(root.clone()).await)];
+                    (root, entries, changes)
                 };
-                Ok::<_, String>((folders, root, entries))
+                Ok::<_, String>((folders, root, entries, changes))
             }
             .await;
             this.update(cx, |this, cx| {
                 if let Some(tree) = &mut this.file_tree {
                     tree.reads.remove(&PathBuf::new());
                     match result {
-                        Ok((folders, root, entries)) => {
+                        Ok((folders, root, entries, changes)) => {
                             tree.expanded.insert(root.clone());
                             if !folders.is_multiple() {
                                 tree.row_focus.insert(root.clone(), cx.focus_handle());
                             }
                             tree.root = root.clone();
+                            for (status_root, result) in changes {
+                                tree.update_statuses(&status_root, result);
+                            }
                             tree.insert_entries(root, entries, cx);
                             if let Some(viewer) = &mut this.file_viewer
                                 && matches!(viewer.content, FileContent::Browse)
@@ -417,15 +501,45 @@ impl FilePreview {
             cx.notify();
             return;
         }
+        self.read_directory(path, window, cx);
+    }
+
+    pub(super) fn refresh_file_directory(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(folder) = self.file_viewer.as_ref().and_then(|v| v.path.parent())
+            && self
+                .file_tree
+                .as_ref()
+                .is_some_and(|tree| tree.entries.contains_key(folder))
+        {
+            self.read_directory(folder.to_owned(), window, cx);
+        }
+    }
+
+    fn read_directory(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tree) = &mut self.file_tree else {
+            return;
+        };
         tree.error = None;
+        let has_deleted = tree.has_deleted_descendants(&path);
         let data = self.data.clone();
         let read_path = path.clone();
         let task = cx.spawn_in(window, async move |this, cx| {
             let result = data.list_user_directory(None, read_path.clone()).await;
+            let changes = if result.is_ok() {
+                Some(data.git_file_changes(read_path.clone()).await)
+            } else {
+                None
+            };
             this.update_in(cx, |this, _, cx| {
                 if let Some(tree) = &mut this.file_tree {
                     tree.reads.remove(&read_path);
+                    if let Some(changes) = changes {
+                        tree.update_statuses(&read_path, changes);
+                    }
                     match result {
+                        Err(_) if has_deleted && !tree.entries.contains_key(&read_path) => {
+                            tree.insert_entries(read_path, Vec::new(), cx)
+                        }
                         Ok(entries) => tree.insert_entries(read_path, entries, cx),
                         // Keep what an earlier read showed; only a first read has nothing to show.
                         Err(_) if tree.entries.contains_key(&read_path) => {}
@@ -522,17 +636,23 @@ impl FilePreview {
                 .into_owned()
         };
         let label = crate::format::without_control_and_bidi(&label);
+        let status = tree.status(&path);
+        let status_marker = status.map(git_status);
         let selected = self.file_viewer.as_ref().is_some_and(|viewer| {
             viewer.path == path && !matches!(viewer.content, FileContent::Browse)
         });
         let clicked = path.clone();
         let expanded = tree.expanded.contains(&path);
         let focus = tree.row_focus.get(&path);
-        let tooltip = if focus.is_some() {
+        let mut tooltip = if focus.is_some() {
             path.to_string_lossy().into_owned()
         } else {
             "Unsupported file name".to_owned()
         };
+        if let Some((_, label)) = status_marker {
+            tooltip.push_str(" — Git status: ");
+            tooltip.push_str(label);
+        }
         // At narrow widths, keep a label slot even for deeply nested files.
         let indent = (depth as f32 * spacing::SM)
             .min((tree_width - ICON_SIZE_SM - INLINE_ICON_SIZE - 4. * spacing::SM).max(0.));
@@ -590,7 +710,18 @@ impl FilePreview {
                             .min_w_0()
                             .truncate()
                             .child(label),
-                    ),
+                    )
+                    .when_some(status_marker, |row, (marker, _)| {
+                        row.child(
+                            div()
+                                .id(format!("project-file-status-{}", path.display()))
+                                .ml_auto()
+                                .flex_shrink_0()
+                                .text_size(px(crate::theme::LABEL_SIZE))
+                                .text_color(theme.text_muted)
+                                .child(marker),
+                        )
+                    }),
             )
             .tooltip(tooltip)
             .when_some(focus, |row, focus| {
@@ -612,6 +743,8 @@ impl FilePreview {
                         }
                         if is_directory {
                             this.toggle_directory(clicked.clone(), window, cx);
+                        } else if tree.status(&clicked) == Some(GitFileStatus::Deleted) {
+                            this.request_git_diff(clicked.clone(), window, cx);
                         } else {
                             this.request_file(clicked.clone(), None, window, cx);
                         }
@@ -787,11 +920,45 @@ impl FilePreview {
     }
 }
 
+fn git_status(status: GitFileStatus) -> (&'static str, &'static str) {
+    match status {
+        GitFileStatus::Modified => ("M", "modified"),
+        GitFileStatus::Added => ("A", "added"),
+        GitFileStatus::Deleted => ("D", "deleted"),
+        GitFileStatus::Untracked => ("?", "untracked"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::seat_view::SeatView;
     use gpui::InputEvent as _;
+
+    #[test]
+    fn multi_root_tree_keeps_deleted_paths_below_their_project_root() {
+        let root = PathBuf::new();
+        let project = PathBuf::from("/project");
+        let deleted = project.join("deleted.txt");
+        let tree = FileTree {
+            identity: Rc::new(()),
+            root: root.clone(),
+            expanded: BTreeSet::new(),
+            entries: BTreeMap::new(),
+            statuses: BTreeMap::from([(deleted, GitFileStatus::Deleted)]),
+            row_focus: BTreeMap::new(),
+            rows: Rc::default(),
+            scroll: UniformListScrollHandle::new(),
+            reads: BTreeMap::new(),
+            error: None,
+            visible: true,
+        };
+        let mut entries = vec![(project, true)];
+
+        tree.merge_deleted_entries(&root, &mut entries);
+
+        assert_eq!(entries.len(), 1);
+    }
 
     #[gpui::test]
     fn collapsed_tree_child_cannot_activate_from_previous_frame(cx: &mut gpui::TestAppContext) {
@@ -828,6 +995,7 @@ mod tests {
                     root: root.clone(),
                     expanded: BTreeSet::from([root.clone(), branch.clone()]),
                     entries: BTreeMap::new(),
+                    statuses: BTreeMap::new(),
                     row_focus: BTreeMap::new(),
                     rows: Rc::default(),
                     scroll: UniformListScrollHandle::new(),

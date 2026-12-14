@@ -4,7 +4,8 @@ use crate::components::{ActionSize, ActionVariant, action_button};
 use crate::components::{empty_state, loading_state};
 use crate::theme::ActiveHullTheme as _;
 use crate::theme::{
-    CONTROL_HEIGHT_SM, CONTROL_RADIUS, ICON_SIZE, LABEL_SIZE, SURFACE_RADIUS, spacing,
+    CONTROL_HEIGHT, CONTROL_HEIGHT_SM, CONTROL_RADIUS, ICON_SIZE, LABEL_SIZE, SURFACE_RADIUS,
+    spacing,
 };
 use gpui::{InteractiveElement, StatefulInteractiveElement};
 use gpui_component::{ElementExt as _, IconName};
@@ -582,9 +583,8 @@ impl DecisionsView {
                     theme.bg
                 },
             )
-            .px(px(spacing::SM))
-            .pt(px(spacing::XS))
-            .pb(px(spacing::XXS))
+            .debug_selector(|| "inbox-answer-field".to_owned())
+            .p(px(spacing::XS))
             .child(
                 div()
                     .id("inbox-answer-editor-events")
@@ -622,7 +622,7 @@ impl DecisionsView {
                 div()
                     .w_full()
                     .mt(px(spacing::XXS))
-                    .h(px(CONTROL_HEIGHT_SM))
+                    .h(px(CONTROL_HEIGHT))
                     .flex()
                     .items_center()
                     .justify_end()

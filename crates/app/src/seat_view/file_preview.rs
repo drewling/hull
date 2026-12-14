@@ -18,6 +18,7 @@ use gpui_kit::{
         text::{TextView, TextViewStyle},
     },
 };
+use hull_runtime::GitFileStatus;
 
 use crate::runtime_data::RuntimeHostData;
 use crate::transcript::links::CitedLines;
@@ -64,6 +65,8 @@ pub(super) enum FileContent {
     Loading,
     Markdown(gpui::SharedString),
     Source(Entity<EditorState>),
+    /// A bounded unified diff, rendered with the same read-only source control as files.
+    GitChanges(Entity<EditorState>, bool),
     Image(Entity<Arc<Image>>),
     Pdf(PdfPages),
     Unsupported,
@@ -327,6 +330,49 @@ impl FilePreview {
         }));
     }
 
+    fn request_git_diff(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(root) = self
+            .file_tree
+            .as_ref()
+            .and_then(|tree| tree.git_root_for(&path))
+        else {
+            return;
+        };
+        self.file_request_task = None;
+        self.clear_open_file_state();
+        self.file_viewer = Some(FileViewer {
+            path: path.clone(),
+            lines: None,
+            content: FileContent::Loading,
+        });
+        self.watch_open_file(&path, window, cx);
+        self.focus_file_preview(window, cx);
+        let data = self.data.clone();
+        self.file_viewer_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let result = data.git_file_diff(root, path.clone()).await;
+            this.update_in(cx, |this, window, cx| {
+                if this.file_viewer.as_ref().is_some_and(|viewer| {
+                    viewer.path == path && matches!(viewer.content, FileContent::Loading)
+                }) {
+                    let content = match result {
+                        Ok(Some(diff)) => git_diff_content(diff.text, diff.truncated, window, cx),
+                        Ok(None) => FileContent::Error("No uncommitted changes were found.".into()),
+                        Err(reason) => FileContent::Error(reason.into()),
+                    };
+                    if let Some(viewer) = &mut this.file_viewer {
+                        viewer.content = content;
+                    }
+                    if std::mem::take(&mut this.refresh_after_initial_load) {
+                        this.refresh_open_file(window, cx);
+                    }
+                    cx.notify();
+                }
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
     fn open_confirmed_file(
         &mut self,
         path: PathBuf,
@@ -469,6 +515,13 @@ impl FilePreview {
     /// reading position, selection, PDF page and focus. A failed read keeps the last version
     /// drawn and marks it stale until a read succeeds.
     pub(crate) fn refresh_open_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.refresh_file_directory(window, cx);
+        if let Some(path) = self.file_viewer.as_ref().and_then(|viewer| {
+            matches!(viewer.content, FileContent::GitChanges(_, _)).then(|| viewer.path.clone())
+        }) {
+            self.request_git_diff(path, window, cx);
+            return;
+        }
         let Some((path, hash)) = self.loaded.clone() else {
             if self
                 .file_viewer
@@ -761,7 +814,7 @@ impl FilePreview {
         if matches!(viewer.content, FileContent::Browse) {
             return "Project files".to_owned();
         }
-        viewer.path.parent().map_or_else(String::new, |parent| {
+        let mut subtitle = viewer.path.parent().map_or_else(String::new, |parent| {
             let folder = match self
                 .project_folders
                 .as_ref()
@@ -777,7 +830,15 @@ impl FilePreview {
                 None => parent.to_string_lossy(),
             };
             crate::format::without_control_and_bidi(&folder)
-        })
+        });
+        if let FileContent::GitChanges(_, truncated) = &viewer.content {
+            subtitle.push_str(if *truncated {
+                " · Changes (truncated)"
+            } else {
+                " · Changes"
+            });
+        }
+        subtitle
     }
 
     pub(super) fn render_file_viewer(
@@ -807,6 +868,11 @@ impl FilePreview {
             |name| crate::format::without_control_and_bidi(&name.to_string_lossy()),
         );
         let subtitle = self.file_viewer_subtitle(viewer);
+        let git_status = self
+            .file_tree
+            .as_ref()
+            .and_then(|tree| tree.status(&viewer.path));
+        let showing_changes = matches!(viewer.content, FileContent::GitChanges(_, _));
         div()
             .id("file-viewer")
             .debug_selector(|| "file-viewer".into())
@@ -891,6 +957,50 @@ impl FilePreview {
                                     .child(subtitle),
                             ),
                     )
+                    .when_some(git_status, |header, status| {
+                        let file_path = viewer.path.clone();
+                        let changes_path = viewer.path.clone();
+                        header
+                            .when(status != GitFileStatus::Deleted, |header| {
+                                header.child(
+                                    crate::components::action_button(
+                                        "show-file-preview",
+                                        crate::components::ActionVariant::Quiet,
+                                        crate::components::ActionSize::Small,
+                                    )
+                                    .label("File")
+                                    .selected(!showing_changes)
+                                    .on_click(cx.listener(
+                                        move |this, _, window, cx| {
+                                            if this.active {
+                                                this.open_confirmed_file(
+                                                    file_path.clone(),
+                                                    None,
+                                                    window,
+                                                    cx,
+                                                );
+                                            }
+                                        },
+                                    )),
+                                )
+                            })
+                            .child(
+                                crate::components::action_button(
+                                    "show-file-changes",
+                                    crate::components::ActionVariant::Quiet,
+                                    crate::components::ActionSize::Small,
+                                )
+                                .label("Changes")
+                                .selected(showing_changes)
+                                .on_click(cx.listener(
+                                    move |this, _, window, cx| {
+                                        if this.active {
+                                            this.request_git_diff(changes_path.clone(), window, cx);
+                                        }
+                                    },
+                                )),
+                            )
+                    })
                     .when(
                         !matches!(viewer.content, FileContent::Browse) && self.origin.is_some(),
                         |header| {
@@ -1040,13 +1150,19 @@ impl FilePreview {
                             .flex_1()
                             .min_w_0()
                             .min_h_0()
-                            .when(!matches!(viewer.content, FileContent::Source(_)), |body| {
-                                body.overflow_y_scroll().p(px(spacing::LG)).when(
-                                    tree_visible
-                                        && matches!(viewer.content, FileContent::Markdown(_)),
-                                    |body| body.px(px(spacing::MD)),
-                                )
-                            })
+                            .when(
+                                !matches!(
+                                    viewer.content,
+                                    FileContent::Source(_) | FileContent::GitChanges(_, _)
+                                ),
+                                |body| {
+                                    body.overflow_y_scroll().p(px(spacing::LG)).when(
+                                        tree_visible
+                                            && matches!(viewer.content, FileContent::Markdown(_)),
+                                        |body| body.px(px(spacing::MD)),
+                                    )
+                                },
+                            )
                             .when(
                                 matches!(
                                     viewer.content,
@@ -1327,7 +1443,7 @@ impl FilePreview {
                     .child(img(image.clone()).size_full())
                     .into_any_element()
             }
-            FileContent::Source(editor) => Editor::new(editor)
+            FileContent::Source(editor) | FileContent::GitChanges(editor, _) => Editor::new(editor)
                 .readonly(true)
                 .appearance(false)
                 .bordered(false)
@@ -1547,6 +1663,24 @@ fn file_content(
         });
     }
     FileContent::Source(editor)
+}
+
+fn git_diff_content(
+    text: String,
+    truncated: bool,
+    window: &mut Window,
+    cx: &mut Context<FilePreview>,
+) -> FileContent {
+    match file_content(
+        std::path::Path::new("changes.diff"),
+        text.into_bytes(),
+        None,
+        window,
+        cx,
+    ) {
+        FileContent::Source(editor) => FileContent::GitChanges(editor, truncated),
+        _ => FileContent::Error("The changes could not be shown as text.".into()),
+    }
 }
 
 /// The byte range of the cited lines, or `None` when the file ends before them.

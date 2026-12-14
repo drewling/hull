@@ -13,6 +13,7 @@ The Providers row states, copy and failure messages are owned by [settings-short
 
 ## Provider routes
 - Saved routes appear beside subscription rows with their credential mode and default status; expand a route to manage its models.
+- Choosing a newly discovered model from More models opens its provider and focuses its checkbox. Only checking the box enables it. Keep the current default and seat selection.
 - Add provider opens a chooser for OpenAI, Anthropic, OpenRouter and OpenAI-compatible. Each opens its own setup.
 - OpenAI-compatible setup takes a Server URL (HTTPS, or HTTP on localhost or 127.0.0.1 with a port; no credentials, query or fragment) and an optional API key. Find models sends the key to that server but saves nothing. Choose a returned model, then Add provider to commit. Cancel discards the entered key.
 - Model list completeness comes from Runtime, never an assumption. Provider setup saves plainly and offers one explicit Retry on failure.

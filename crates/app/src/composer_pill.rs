@@ -34,6 +34,11 @@ pub(crate) type ModelChoiceListener = Rc<dyn Fn(&ModelChoiceTarget, &mut Window,
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum ModelChoiceTarget {
     OpenSettings,
+    /// Enable this newly discovered OpenAI model on its signed-in credential route first.
+    ManageDiscovered {
+        route: String,
+        model: String,
+    },
     /// Reload the saved selection and ask the connected providers for their models again.
     Refresh,
     Configured(SeatModelRoute),
@@ -53,7 +58,10 @@ pub(crate) struct ModelPickerChoice {
 impl ModelPickerChoice {
     /// A row that chooses a model, as opposed to an action such as refresh or manage providers.
     pub(crate) fn is_model(&self) -> bool {
-        matches!(self.target, Some(ModelChoiceTarget::Configured(_)))
+        matches!(
+            self.target,
+            Some(ModelChoiceTarget::Configured(_) | ModelChoiceTarget::ManageDiscovered { .. })
+        )
     }
 }
 

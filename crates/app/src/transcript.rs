@@ -103,6 +103,8 @@ pub(crate) struct TranscriptView {
     copied: crate::copy_feedback::CopyFeedback<TranscriptCopyTarget>,
     code_scroll_controls: Rc<HashMap<TranscriptCopyTarget, TranscriptCodeScrollControl>>,
     expanded_message_details: HashSet<TranscriptMessageKey>,
+    /// Relayed seat messages use a separate disclosure from tool-result details.
+    expanded_relayed_messages: HashSet<TranscriptMessageKey>,
     expanded_tool_calls: Disclosures<(TranscriptMessageKey, ToolCallId)>,
     /// Tool-call groups, by the row that starts the group.
     expanded_tool_groups: Disclosures<TranscriptMessageKey>,
@@ -759,6 +761,7 @@ impl TranscriptView {
             copied: Default::default(),
             code_scroll_controls: Rc::default(),
             expanded_message_details: HashSet::new(),
+            expanded_relayed_messages: HashSet::new(),
             expanded_tool_calls: Disclosures::default(),
             expanded_tool_groups: Disclosures::default(),
             live_shell: Rc::default(),
@@ -861,6 +864,7 @@ impl TranscriptView {
         self.copied.clear();
         self.code_scroll_controls = Rc::default();
         self.expanded_message_details.clear();
+        self.expanded_relayed_messages.clear();
         self.expanded_tool_calls.clear();
         self.expanded_tool_groups.clear();
         self.question_answers.clear();

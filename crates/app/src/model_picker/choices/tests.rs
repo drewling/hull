@@ -109,3 +109,40 @@ fn only_models_enabled_in_settings_are_offered() {
         Some(ModelChoiceTarget::Configured(route)) if route.route_id == "base"
     ));
 }
+
+#[test]
+fn fresh_openai_models_open_their_exact_settings_checkbox() {
+    let base = RouteId::from("openai_siwc");
+    let mut openai = configured_summary(base.clone(), "openai-siwc", None, "gpt-6.2-astra");
+    openai.provider_name = "OpenAI";
+    openai.oauth_provider = Some(hull_runtime::auth::AuthProvider::OpenAi);
+    let mut disabled = openai.clone();
+    disabled.id = RouteId::from("disabled");
+    disabled.credential_route = Some(base.clone());
+    disabled.model = "disabled-model".into();
+    disabled.enabled = false;
+    let settings = HostProviderRouteSettings {
+        route_summaries: vec![openai, disabled],
+        ..HostProviderRouteSettings::default()
+    };
+    let mut discovered = catalog_models([
+        (base.clone(), "gpt-6.2-astra".to_owned()),
+        (base.clone(), "gpt-6.3-astra".to_owned()),
+        (base, "disabled-model".to_owned()),
+    ]);
+    discovered[1].model.display_name = Some("GPT-6.3 Astra".to_owned());
+
+    let shown = choices(&settings, None, &discovered);
+
+    assert_eq!(shown.len(), 2, "skip configured and disabled candidates");
+    assert_eq!(
+        shown[1].heading.as_deref(),
+        Some("More models · Availability not checked")
+    );
+    assert_eq!(shown[1].label, "GPT-6.3 Astra");
+    assert!(matches!(
+        &shown[1].target,
+        Some(ModelChoiceTarget::ManageDiscovered { route, model })
+            if route == "openai_siwc" && model == "gpt-6.3-astra"
+    ));
+}

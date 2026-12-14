@@ -941,3 +941,40 @@ async fn failed_model_list_offers_retry_that_loads_it(test_cx: &mut TestAppConte
     .await;
     server.join().unwrap();
 }
+
+#[gpui::test]
+async fn discovered_model_opens_focused_without_enabling_it(test_cx: &mut TestAppContext) {
+    let (settings, mut window, root, server, _runtime) = model_page_settings(
+        test_cx,
+        &[r#"{"data":[{"id":"model-a"},{"id":"model-b"},{"id":"model-c"},{"id":"model-d"},{"id":"model-e"},{"id":"model-f"},{"id":"model-g"}]}"#],
+        1,
+    ).await;
+    let path = hull_runtime::host_provider_routes_path(root.path());
+    let before = std::fs::read(&path).unwrap();
+    window.update(|window, cx| {
+        settings.update(cx, |view, cx| {
+            view.open_provider_model(
+                &crate::seat_view::OpenProviderModelSettings {
+                    route: "a".into(),
+                    model: "model-g".into(),
+                },
+                window,
+                cx,
+            );
+        })
+    });
+    crate::notification_test_support::wait_for_rendered_view(
+        &mut window,
+        Duration::from_secs(3),
+        |rows| {
+            rows.iter().any(|row| {
+                row.label() == Some("Model G")
+                    && row.focused() == Some(true)
+                    && row.checked() == Some(false)
+            })
+        },
+    )
+    .await;
+    assert_eq!(std::fs::read(path).unwrap(), before);
+    server.join().unwrap();
+}
