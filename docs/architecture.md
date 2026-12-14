@@ -103,8 +103,16 @@ On 2026-12-13, three fresh scratch launches of signed Dev build `389fa403d`, eac
 112.2 MiB before a 300-delta stream, peaked at 119.4 MiB and settled at 119.1 MiB. Its fresh physical footprint was
 49 MiB, with 16 MiB IOSurface, 15 MiB malloc and 1.4 MiB graphics allocations. Heap reported 12.6 MiB allocated,
 with no single retained application allocation that can account for the remaining RSS. This remains above the 64 MiB
-idle target. The 20-seat active target is 128 MiB above Runtime and requires a current signed Dev build for a comparable
-rerun, as do the preview-cycle measurements.
+idle target.
+
+On 2026-12-13, signed Dev build `50d7c2c92` measured 111.7, 111.1 and 111.5 MiB app RSS at
+one, five and 20 idle seats, beside 14.5, 14.3 and 14.7 MiB for the matching Runtime processes.
+That is 97.2, 96.8 and 96.8 MiB idle UI overhead, respectively. A 300-delta stream began at
+111.6 MiB, peaked at 118.3 MiB and settled at 118.5 MiB. Twenty offscreen preview cycles began
+at 113.5 MiB, peaked at 125.3 MiB and settled at 125.2 MiB. The preview cache fix releases the
+decoded image after its close animation, but these RSS figures remain above the one-seat target.
+The scratch CLI targeted the global Lead project and rejected sends to the seeded workers, so this
+run could not verify the 128 MiB target for 20 active seats.
 
 Long tool-heavy runs (#6921), `measure_seats` release example, one seat, 100 `project.read_file` rounds, tool results of
 128 KiB (13.1 MB of results) and 2 KiB: peak live heap bytes 14.3 MB and 1.2 MB, so the loop holds each result once plus about
