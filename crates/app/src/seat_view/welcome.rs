@@ -202,7 +202,8 @@ impl SeatView {
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let theme = cx.hull_theme();
-        let shown = crate::components::enter_progress("hull-welcome-examples", !typing, window, cx);
+        let shown =
+            crate::components::enter_progress("hull-welcome-examples", !typing, true, window, cx);
         div()
             .when(shown <= 0.0, |examples| examples.invisible())
             .opacity(shown)
