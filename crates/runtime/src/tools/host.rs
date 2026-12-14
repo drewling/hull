@@ -309,14 +309,7 @@ async fn execute(
             .await
         }
         "project.list_retained_worktrees" => {
-            crate::team_composition::list_retained_worktrees_of_project(
-                runtime,
-                (context.run.run, context.run.owner),
-                &context.run,
-                call,
-                cancellation,
-            )
-            .await
+            crate::team_composition::list_retained_worktrees(&context, call, cancellation).await
         }
         "project.list_active_work" => {
             crate::team_composition::list_active_work_of_project(

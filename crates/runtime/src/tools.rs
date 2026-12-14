@@ -396,14 +396,10 @@ impl RuntimeTool for ListRetainedWorktreesTool {
         cancellation: CancellationToken,
     ) -> ToolFuture<'_> {
         Box::pin(async move {
-            Ok(crate::team_composition::list_retained_worktrees(
-                &context.runtime,
-                self.project,
-                &context.run,
-                &call,
-                cancellation,
+            Ok(
+                crate::team_composition::list_retained_worktrees(&context, &call, cancellation)
+                    .await,
             )
-            .await)
         })
     }
 }

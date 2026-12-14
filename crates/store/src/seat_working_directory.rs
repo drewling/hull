@@ -19,33 +19,6 @@ pub struct SetSeatWorkingDirectoryForRunInput {
 }
 
 impl Store {
-    /// Lists current seats that own dedicated checkouts in one project.
-    pub fn project_seat_checkouts(
-        &self,
-        project: ProjectId,
-    ) -> Result<Vec<(String, std::path::PathBuf)>, StoreError> {
-        self.with_connection(|connection| {
-            let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
-            super::validate_project_exists(&transaction, project)?;
-            let mut statement = transaction.prepare(
-                "SELECT name, checkout_path FROM seats WHERE project_id=?1 AND checkout_path IS NOT NULL",
-            )?;
-            statement
-                .query_map([project.to_string()], |row| {
-                    let name = row.get(0)?;
-                    let bytes: Vec<u8> = row.get(1)?;
-                    Ok((
-                        name,
-                        std::path::PathBuf::from(
-                            <std::ffi::OsString as std::os::unix::ffi::OsStringExt>::from_vec(bytes),
-                        ),
-                    ))
-                })?
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(StoreError::from)
-        })
-    }
-
     /// Reads the durable working-directory preference for a project seat.
     ///
     /// An absent path selects the registered project root. Store does not resolve the path or
