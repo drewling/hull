@@ -562,6 +562,64 @@ impl Runtime {
         tokio::spawn(async move { runtime.deliver_saved_messages(Some(project)).await });
     }
 
+    /// Claims messages for this running request at a model boundary, keeping their durable
+    /// identity and transcript entry with the run that consumed them.
+    pub(crate) async fn claim_pending_messages_for_run(
+        &self,
+        context: &hull_core::RunContext,
+        attempt: crate::AttemptId,
+    ) -> Result<Vec<Message>, RuntimeError> {
+        let work = context.project().zip(context.task());
+        let owner = context.owner;
+        let project = context.project();
+        let requester_run = context.run;
+        let pending = self
+            .store_call(move |store| match project {
+                Some(project) => store.pending_messages(Some(project)),
+                None => store.pending_messages_for_requester_run(requester_run),
+            })
+            .await?
+            .into_iter()
+            .filter(|message| message.seat == owner && message.work == work)
+            .collect::<Vec<_>>();
+        if pending.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut delivered = Vec::with_capacity(pending.len());
+        for message in &pending {
+            let input = if let Some(user) = &message.user_message {
+                user.clone()
+            } else {
+                let (sender, label) = self
+                    .sender_label(context.project(), message.from_seat)
+                    .await?;
+                let mut framed = Message::new(
+                    message.id,
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: framed_text(&sender, &message.text),
+                    }],
+                )
+                .with_sender_label(label);
+                if let Some(display) = &message.display_text {
+                    framed = framed.with_display_text(display.clone());
+                }
+                framed
+            };
+            delivered.push(input);
+        }
+        let rows = pending
+            .into_iter()
+            .zip(delivered.iter().cloned())
+            .collect::<Vec<_>>();
+        let run = context.run;
+        self.store_call(move |store| {
+            store.claim_pending_messages_for_run(run, owner, work, attempt, &rows)
+        })
+        .await?;
+        Ok(delivered)
+    }
+
     /// Hands saved messages to their seats oldest first, so a seat reads them in the order they
     /// were sent.
     async fn deliver_saved_messages(&self, project: Option<ProjectId>) {

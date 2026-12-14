@@ -61,7 +61,7 @@ impl Runtime {
         let generation_activation::GenerationActivation {
             mut attempt,
             scope,
-            messages,
+            mut messages,
             max_output_tokens,
             effort,
             mut route,
@@ -122,8 +122,8 @@ impl Runtime {
             let mut turn_loop = turn_loop::TurnLoop::new(turn_limit);
             let mut final_text = String::new();
             let mut final_reasoning = String::new();
-            let mut reported_task_results = Vec::new();
             let mut yielding_for_reply = false;
+            let mut handoff = crate::tools::messaging::Handoff::default();
             let mut provider_error = None;
             let mut context_window_retry_used = false;
             let mut context_window_retry_pending = false;
@@ -148,7 +148,10 @@ impl Runtime {
                     &raw_projected_transcript,
                 );
                 // Later tool rows belong after this turn's input, not before it as prior history.
-                let mut current_transcript_ids = raw_projected_transcript.iter().map(hull_core::Message::id).collect();
+                let mut current_transcript_ids: std::collections::HashSet<_> = raw_projected_transcript
+                    .iter()
+                    .map(hull_core::Message::id)
+                    .collect();
                 // `compaction_history` and `conversation` carry the history from here; each of these
                 // is another full copy of it that every concurrent seat would otherwise keep.
                 drop((transcript_history, raw_projected_transcript, projected_transcript, prior_chat_history));
@@ -184,6 +187,19 @@ impl Runtime {
                     };
                 }
                 'generation_turns: loop {
+                    match self.claim_pending_messages_for_run(&context, attempt).await {
+                        Ok(incoming) => {
+                            for message in incoming {
+                                transcript_sequence = transcript_sequence.saturating_add(1);
+                                current_transcript_ids.insert(message.id());
+                                messages.push(message);
+                            }
+                        }
+                        Err(error) => {
+                            provider_error = Some(error);
+                            break 'generation_turns;
+                        }
+                    }
                     let usage_source = ResponseSource {
                         run,
                         attempt,
@@ -575,7 +591,34 @@ impl Runtime {
                             response::ProviderResponseAction::Continue => {
                                 continue 'generation_turns;
                             }
-                            response::ProviderResponseAction::Stop => break,
+                            response::ProviderResponseAction::Stop => {
+                                let incoming = self
+                                    .claim_pending_messages_for_run(&context, attempt)
+                                    .await?;
+                                if incoming.is_empty() || cancellation.is_cancelled() {
+                                    break;
+                                }
+                                let draft = Message::new(
+                                    MessageId::new(),
+                                    Role::Assistant,
+                                    vec![ContentBlock::Text {
+                                        text: std::mem::take(&mut final_text),
+                                    }],
+                                );
+                                for message in incoming {
+                                    transcript_sequence = transcript_sequence.saturating_add(1);
+                                    current_transcript_ids.insert(message.id());
+                                    messages.push(message);
+                                }
+                                let anchor = conversation
+                                    .last()
+                                    .ok_or(RuntimeError::InvalidSeatMessage)?
+                                    .id();
+                                stop_continuation = Some((anchor, vec![draft]));
+                                final_reasoning.clear();
+                                turn_loop.record_tool_round();
+                                continue 'generation_turns;
+                            }
                         }
                     }
                     // Both can add, remove or toggle MCP servers, so the next request must list the new tools.
@@ -604,8 +647,8 @@ impl Runtime {
                             awaiting_user_answer: &mut awaiting_user_answer,
                             final_text: &mut final_text,
                             final_reasoning: &mut final_reasoning,
-                            reported_task_results: &mut reported_task_results,
                             yielding_for_reply: &mut yielding_for_reply,
+                            handoff: &mut handoff,
                             protected_context: &mut protected_context,
                             turn_loop: &mut turn_loop,
                         },
@@ -755,14 +798,7 @@ impl Runtime {
                     state,
                     error,
                     source_work_evidence,
-                    (state == RunState::Completed)
-                        .then(|| {
-                            reported_task_results
-                                .into_iter()
-                                .filter(|(_, _, result)| final_text.contains(result))
-                                .collect::<Vec<_>>()
-                        })
-                        .filter(|results| !results.is_empty()),
+                    None,
                 )
                 .await;
                 if completes_work && let Some(error) = persist_error.take() {

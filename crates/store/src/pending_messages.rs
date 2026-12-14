@@ -281,6 +281,54 @@ pub(super) fn hull_reply(
 }
 
 impl Store {
+    /// Claims saved messages for the active run and records the exact delivered input with them.
+    ///
+    /// # Errors
+    /// Returns an error without consuming anything when the run is no longer active, a message
+    /// no longer matches its durable row, or the messages target another run.
+    pub fn claim_pending_messages_for_run(
+        &self,
+        run: RunId,
+        owner: SeatId,
+        work: Option<(ProjectId, TaskId)>,
+        attempt: crate::AttemptId,
+        messages: &[(PendingMessage, Message)],
+    ) -> Result<(), StoreError> {
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let record = crate::runs::load_run(&transaction, run)?;
+            if record.state != hull_core::RunState::Running
+                || record.context.owner != owner
+                || record.context.project().zip(record.context.task()) != work
+                || record.attempt != attempt
+            {
+                return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
+            }
+            for (pending, message) in messages {
+                if pending.seat != owner
+                    || pending.work != work
+                    || message.id() != pending.id
+                    || !pending_matches_triage_claim(&transaction, pending)?
+                    || transaction.execute(
+                        "DELETE FROM pending_messages WHERE id=?1 AND seat_id=?2",
+                        params![pending.id.to_string(), owner.to_string()],
+                    )? != 1
+                {
+                    return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
+                }
+                crate::transcript::insert_transcript(
+                    &transaction,
+                    &record.context,
+                    attempt,
+                    message,
+                )?;
+            }
+            transaction.commit()?;
+            Ok(())
+        })
+    }
+
     /// Remember the tasks in a single handoff on their saved assignment inputs, outside provider content.
     ///
     /// # Errors
@@ -510,10 +558,11 @@ impl Store {
                 persist_create_work(&transaction, work)?;
                 // A reply is born settled: it answers a request, so nothing is owed back for it.
                 transaction.execute(
-                    "UPDATE tasks SET requester_seat=?2,origin_task=?3,reply_message_id=?4 WHERE id=?1",
+                    "UPDATE tasks SET requester_seat=?2,requester_run=?3,origin_task=?4,reply_message_id=?5 WHERE id=?1",
                     params![
                         work.task.to_string(),
                         message.from_seat.to_string(),
+                        authority.map(|(run, _)| run.to_string()),
                         origin.map(|task| task.to_string()),
                         settles_request.map(|_| message.id.to_string())
                     ],
@@ -770,5 +819,36 @@ impl Store {
             }
             Ok(messages)
         })
+    }
+
+    /// Lists the automatic replies that continue one Hull run, oldest first.
+    ///
+    /// # Errors
+    /// Returns an error if a reply row or its pending message cannot be read.
+    pub fn pending_messages_for_requester_run(
+        &self,
+        run: RunId,
+    ) -> Result<Vec<PendingMessage>, StoreError> {
+        let ids = self.with_connection(|connection| {
+            let mut statement = connection.prepare(
+                "SELECT p.id FROM pending_messages p JOIN tasks t ON t.reply_message_id=p.id
+                 WHERE p.seat_id=?1 AND t.requester_run=?2 ORDER BY p.created_at,p.id",
+            )?;
+            statement
+                .query_map(
+                    params![SeatId::HULL_LEAD.to_string(), run.to_string()],
+                    |row| row.get::<_, String>(0),
+                )?
+                .map(|row| parse_id(&row?))
+                .collect::<Result<Vec<_>, StoreError>>()
+        })?;
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        Ok(self
+            .pending_messages(None)?
+            .into_iter()
+            .filter(|message| ids.contains(&message.id))
+            .collect())
     }
 }
