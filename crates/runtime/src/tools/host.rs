@@ -84,10 +84,10 @@ pub(crate) async fn dispatch(
     cancellation: CancellationToken,
     native_search: Option<NativeSearchContext>,
 ) -> Result<(ToolCall, ToolOutcome), RuntimeError> {
-    if (call.name() == "project.rename_seat" && call.provider_call_id().is_none())
-        || !crate::tool_schema::tool_arguments_match(&schema.schema, call.arguments())
-    {
-        let outcome = invalid_tool_arguments_for(schema, call.arguments());
+    if call.name() == "project.rename_seat" && call.provider_call_id().is_none() {
+        return Ok((call, super::invalid_tool_arguments()));
+    }
+    if let Some(outcome) = invalid_tool_arguments_for(schema, call.arguments()) {
         return Ok((call, outcome));
     }
     let original = call.clone();
