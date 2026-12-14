@@ -123,6 +123,7 @@ impl Runtime {
             let mut final_text = String::new();
             let mut final_reasoning = String::new();
             let mut yielding_for_reply = false;
+            let mut final_reply_delivered = false;
             let mut handoff = crate::tools::messaging::Handoff::default();
             let mut provider_error = None;
             let mut context_window_retry_used = false;
@@ -643,6 +644,7 @@ impl Runtime {
                             final_text: &mut final_text,
                             final_reasoning: &mut final_reasoning,
                             yielding_for_reply: &mut yielding_for_reply,
+                            final_reply_delivered: &mut final_reply_delivered,
                             handoff: &mut handoff,
                             protected_context: &mut protected_context,
                             turn_loop: &mut turn_loop,
@@ -713,7 +715,7 @@ impl Runtime {
                 {
                     // An explicit completion leaves nothing to complete, so a blank final answer
                     // only fails work the run never finished.
-                    Ok(Some(_)) if final_text.trim().is_empty() => {
+                    Ok(Some(_)) if final_text.trim().is_empty() && !final_reply_delivered => {
                         completed = false;
                         finalization_error.get_or_insert(RuntimeError::EmptyResponse);
                     }

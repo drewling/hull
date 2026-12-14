@@ -1256,8 +1256,8 @@ async fn answer_lost_between_finishing_and_saving(request_text: &str) {
     }
 }
 
-/// A seat that answers its requester with `final` has answered once: no automatic answer repeats
-/// it, and the answer it sent is not answered back.
+/// A seat that answers its requester with `final` has answered once even if its closing model
+/// response is blank: no automatic answer repeats it, and the answer it sent is not answered back.
 #[tokio::test]
 async fn an_explicit_final_answer_is_delivered_once_and_never_echoed() {
     let root = tempfile::tempdir().unwrap();
@@ -1273,7 +1273,7 @@ async fn an_explicit_final_answer_is_delivered_once_and_never_echoed() {
             "send_message",
             serde_json::json!({"to": "Alpha", "text": "Forty beds", "final": true}),
         ),
-        text_turn("Forty beds"),
+        text_turn(" "),
         text_turn("Thanks"),
     ]));
     let runtime = busy_seat_runtime_with_tools(
@@ -1325,6 +1325,14 @@ async fn an_explicit_final_answer_is_delivered_once_and_never_echoed() {
     })
     .await
     .expect("Alpha should hear the answer");
+    assert_eq!(
+        runtime
+            .work_snapshot(ids.project, request, 100)
+            .await
+            .unwrap()
+            .state,
+        hull_core::TaskState::Completed
+    );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     // Bravo's call and closing text, then Alpha's one turn; nothing answers Alpha or Bravo again.
     assert_eq!(provider.request_count(), 3);

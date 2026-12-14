@@ -27,6 +27,7 @@ pub(super) struct ToolTurnState<'a> {
     pub(super) final_reasoning: &'a mut String,
     pub(super) handoff: &'a mut crate::tools::messaging::Handoff,
     pub(super) yielding_for_reply: &'a mut bool,
+    pub(super) final_reply_delivered: &'a mut bool,
     pub(super) protected_context: &'a mut Vec<Message>,
     pub(super) turn_loop: &'a mut turn_loop::TurnLoop,
 }
@@ -61,6 +62,7 @@ pub(super) async fn run(
         final_reasoning,
         handoff,
         yielding_for_reply,
+        final_reply_delivered,
         protected_context,
         turn_loop,
     } = state;
@@ -254,6 +256,9 @@ pub(super) async fn run(
                 } => {
                     handoff.sent(*task, *continue_task);
                     wait_for_reply |= *wait && post_hooks_succeeded;
+                }
+                crate::tools::TurnEffect::FinalReplyDelivered => {
+                    *final_reply_delivered = true;
                 }
                 crate::tools::TurnEffect::Completed(answer) => {
                     completed_answer = Some(if answer.trim().is_empty() {
