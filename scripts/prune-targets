@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
-"""Keep Hull-owned Rust build output bounded. Runs at most once a day from scripts/test,
-scripts/check and scripts/ui-capture/dev.sh; pass --now to run immediately, or target paths to
-cap only those (CI).
+"""Keep Hull-owned Rust build output bounded. Runs at most once a day from scripts/test
+and scripts/ui-capture/dev.sh. Pass --now to run immediately or target paths to cap only those (CI).
 
 - Only direct, known Hull targets are considered. Unknown folders and symlinked targets belong to
   their owner and are left alone.

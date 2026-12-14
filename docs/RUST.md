@@ -1,6 +1,6 @@
 # Rust and GPUI rules
 
-Build the simplest thing through existing seams. Workspace deny lints fail CI; `scripts/check` counts are a report, not a gate.
+Build the simplest thing through existing seams. CI runs formatting, workspace Clippy, signed tests and `scripts/check` for dependency boundaries, links and tooling. Review complexity where it affects a change. Avoid file or function size quotas.
 
 ## Shape
 
@@ -24,7 +24,7 @@ Dependencies flow `core <- store/providers/mcp/voice <- runtime <- app/cli`; `vo
 
 - Core owns domain records and pure validation; no IO, UI formatting, audio or provider code. Store owns tables/queries, with project filesystem IO only in `persistence.rs`. Queried/constrained data is a column, not `json_extract`; each table names its GOAL item.
 - Runtime is the app/CLI API: intent methods and DTOs, run IDs assigned there, no store type re-exports. App owns views/entity models, not orchestration, wake dispatch or retry policy. CLI uses Runtime, plus voice for model installation.
-- Tools use one `RuntimeTool` implementation and registration, not a closed enum or per-tool dispatch chain. One fake provider is re-exported as `hull_runtime::testing`; one integration binary per crate. No `*_for_test` methods or test-only production fields. Tests protect user behavior or costly silent failures, not wiring. `#[cfg(test)]` is for `mod` and `use` items.
+- Tools use one `RuntimeTool` implementation and registration, not a closed enum or per-tool dispatch chain. One fake provider is re-exported as `hull_runtime::testing`; one integration binary per crate. No `*_for_test` methods or test-only production fields. Extend an existing behavior test when possible. Add a case only for a distinct user-visible regression or costly silent failure. Skip assertions about internal wiring. `#[cfg(test)]` is for `mod` and `use` items.
 - Transcript records use typed entry kinds, not records the prompt builder must later filter out.
 
 ## Machinery

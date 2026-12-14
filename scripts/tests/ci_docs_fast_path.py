@@ -73,15 +73,14 @@ class DocsFastPathTests(unittest.TestCase):
             "name": ci_docs_fast_path.JOB_NAME,
             "status": "completed",
             "conclusion": "success",
-            "steps": [{"name": name, "conclusion": "success"} for name in ci_docs_fast_path.REQUIRED_STEPS],
+            "steps": [
+                {"name": "Require successful Rust jobs", "conclusion": "success"},
+                {"name": "Full compiled checks passed", "conclusion": "success"},
+            ],
         }
 
     def test_split_ci_authorizes_only_a_successful_full_aggregate(self):
         job = self.green_job()
-        job["steps"] = [
-            {"name": "Require successful Rust jobs", "conclusion": "success"},
-            {"name": "Full compiled checks passed", "conclusion": "success"},
-        ]
         jobs = {"jobs": [job]}
         self.assertTrue(ci_docs_fast_path.has_full_successful_job(jobs))
         job["steps"][1]["conclusion"] = "skipped"
@@ -187,7 +186,7 @@ class DocsFastPathTests(unittest.TestCase):
         ):
             with self.subTest(changes=changes):
                 self.assertIsNone(classify(run | changes))
-        for step_name in ("Run Clippy", "Run tests"):
+        for step_name in ("Require successful Rust jobs", "Full compiled checks passed"):
             incomplete = self.green_job()
             next(step for step in incomplete["steps"] if step["name"] == step_name)["conclusion"] = "skipped"
             with self.subTest(skipped=step_name):

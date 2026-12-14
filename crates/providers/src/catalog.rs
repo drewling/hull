@@ -1,6 +1,6 @@
 //! The one model catalog: limits, capabilities and standard API rates for every model Hull offers.
 //!
-//! Model id literals live here and in tests only (`scripts/check` enforces it). A model without
+//! Model id literals live here and in tests only. A model without
 //! `rates` shows "tokens only" instead of a cost; never put a price here that was not read from
 //! the provider's published page.
 //!
