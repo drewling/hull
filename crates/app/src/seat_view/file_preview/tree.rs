@@ -148,6 +148,11 @@ impl FileTree {
         directory: &std::path::Path,
         entries: &mut Vec<(PathBuf, bool)>,
     ) {
+        // The synthetic multi-root row already contains every project root. Its absolute
+        // children must not be derived from a deleted path's filesystem root.
+        if directory.as_os_str().is_empty() {
+            return;
+        }
         for path in self
             .statuses
             .iter()
@@ -929,6 +934,31 @@ mod tests {
     use super::*;
     use crate::seat_view::SeatView;
     use gpui::InputEvent as _;
+
+    #[test]
+    fn multi_root_tree_keeps_deleted_paths_below_their_project_root() {
+        let root = PathBuf::new();
+        let project = PathBuf::from("/project");
+        let deleted = project.join("deleted.txt");
+        let tree = FileTree {
+            identity: Rc::new(()),
+            root: root.clone(),
+            expanded: BTreeSet::new(),
+            entries: BTreeMap::new(),
+            statuses: BTreeMap::from([(deleted, GitFileStatus::Deleted)]),
+            row_focus: BTreeMap::new(),
+            rows: Rc::default(),
+            scroll: UniformListScrollHandle::new(),
+            reads: BTreeMap::new(),
+            error: None,
+            visible: true,
+        };
+        let mut entries = vec![(project, true)];
+
+        tree.merge_deleted_entries(&root, &mut entries);
+
+        assert_eq!(entries.len(), 1);
+    }
 
     #[gpui::test]
     fn collapsed_tree_child_cannot_activate_from_previous_frame(cx: &mut gpui::TestAppContext) {
