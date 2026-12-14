@@ -116,7 +116,7 @@ pub(crate) fn tool_schema() -> ToolSchema {
         "send_message",
         serde_json::json!({
             "type": "object",
-            "description": "Send a message to another seat. Your final answer to a message goes back to its sender automatically, so a message you send to that sender is a progress update or a question. If you pass the work on, send the result to the original sender when it comes back, with final true. Use to for a teammate or Hull. To contact a project's designated lead, provide project_id alone; it is created if not yet initialized. To contact a specific project seat, add either to (the seat name) or seat_id, but not both. Successful calls create new messages; wait for a reply rather than resending. Do not automatically resend a failed call.",
+            "description": "Send a message to another seat. Your final answer goes back automatically. Do not send the result as a progress update first. Use final=true if delivering it explicitly. If you pass the work on, send the result to the original sender when it comes back, with final true. Use to for a teammate or Hull. To contact a project's designated lead, provide project_id alone; it is created if not yet initialized. To contact a specific project seat, add either to (the seat name) or seat_id, but not both. Successful calls create new messages; wait for a reply rather than resending. Do not automatically resend a failed call.",
             "properties": {
                 "to": {"type": "string", "description": "With project_id, the exact seat name. Without project_id, a teammate, Hull, or `<project name> lead`."},
                 "project_id": {"type": "string", "description": "Target project ID. Alone, addresses its designated lead; optionally add to or seat_id for a specific seat."},
@@ -501,13 +501,23 @@ impl Runtime {
         } else {
             None
         };
-        let stored = message.clone();
-        let inserted = self
+        let mut stored = message;
+        let message = self
             .store_change(project, None, move |store| {
                 let own = match origin {
                     Some((task, owner)) => store.open_request(task, owner)?,
                     None => None,
                 };
+                if project.is_none()
+                    && matches!(settles, Settle::No)
+                    && let Some((task, requester, _)) = &own
+                    && *requester == seat
+                {
+                    stored.text.insert_str(
+                        0,
+                        &format!("Update on work {task} (final reply pending):\n\n"),
+                    );
+                }
                 let settles_request = match &settles {
                     Settle::No => None,
                     Settle::Request { task, .. } => Some(*task),
@@ -527,7 +537,8 @@ impl Runtime {
                     _ => own.map(|request| request.0),
                 };
                 let work = work.as_ref().map(|work| (work, origin));
-                if let (Some((run, expected_name)), Some(request)) = (&sender_run, settles_request)
+                let inserted = if let (Some((run, expected_name)), Some(request)) =
+                    (&sender_run, settles_request)
                 {
                     store.insert_final_reply_message_for_run(
                         &stored,
@@ -547,13 +558,14 @@ impl Runtime {
                     store.insert_final_reply_message(&stored, work, request)
                 } else {
                     store.insert_pending_message(&stored, work).map(|_| true)
-                }
+                }?;
+                Ok(inserted.then_some(stored))
             })
             .await
             .map_err(SendMessageFailure::from)?;
-        if !inserted {
+        let Some(message) = message else {
             return Ok(None);
-        }
+        };
         let work = message.work;
         self.spawn_delivery(message);
         Ok(work)
