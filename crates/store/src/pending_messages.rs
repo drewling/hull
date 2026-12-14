@@ -603,7 +603,7 @@ impl Store {
         self.insert_pending_message_inner(message, work, None, Some(request), None)
     }
 
-    /// Records the sole automatic reply while its sender's run still owns its project.
+    /// Records an explicit final reply while its sender’s run still owns its project.
     /// Returns false when another completed branch already settled that request.
     pub fn insert_final_reply_message_for_run(
         &self,
@@ -689,6 +689,12 @@ impl Store {
                             "DELETE FROM pending_messages WHERE seat_id=?1 AND task_id=?2",
                             params![SeatId::HULL_LEAD.to_string(), request.to_string()],
                         )?;
+                    }
+                    if let Some((run, _)) = authority {
+                        // Keep delivery evidence in the model input and out of the chat preview.
+                        let reply = message.to_mut();
+                        reply.display_text.get_or_insert_with(|| reply.text.clone());
+                        reply.text = format!("Explicit send_message final=true from run_id {run}\n\n{}", reply.text);
                     }
                 }
             }
