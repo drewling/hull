@@ -384,6 +384,12 @@ owned outcome); `run_post_tool_use_hooks` now also skips encoding the result whe
 at 14.73 MB live without a hook (`MEASURE_HOOK=0`) and 15.00 MB with a command consuming each result (`MEASURE_HOOK=1`).
 The latter transcript recorded 100 completed PostToolUse invocations. Use a fresh scratch directory for each run.
 
+On 2026-12-14 the signed Dev candidate used 512 × 512 pages (1 MiB) for small Metal images (#7049).
+Idle UI overhead for 1, 5 and 20 seats measured 92.2, 92.1 and 89.6 MiB, above the 64 MiB budget.
+App RSS before, during and after 300 streamed deltas was 104.4, 109.8 and 109.6 MiB. For 20 preview
+cycles it was 104.0, 153.3 and 113.2 MiB. Concurrent builds and UI changes prevent attributing a
+saving to the atlas. Discard the 60-cycle sample because its 30.5 MiB starting RSS was inconsistent.
+
 ## GOAL item to modules
 
 Numbers are the requirement numbers in GOAL.md.
