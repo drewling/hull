@@ -14,7 +14,7 @@ Published `gpui_platform_apple` 0.3.0 (standalone GPUI `v0.3.0`) plus the render
   2560 × 1600 BGRA surface held another 15.9 MiB on the measured Mac (#7049).
 - `src/metal_renderer.rs` starts each instance buffer at 256 KiB. Larger frames use the existing
   growth path up to 256 MiB.
-- `src/metal_atlas.rs` uses 512 × 512 pages for glyphs and icons. Image pages stay at 1024 × 1024
-  so multiple large previews can share a page. Tiles over 512 pixels still get dedicated textures.
+- `src/metal_atlas.rs` uses 256 × 256 pages for glyphs and icons. Image pages stay at 1024 × 1024
+  so multiple large previews can share a page. Images over 512 pixels and glyphs or icons over 256 pixels get dedicated textures.
 
 Drop the cutout patch when upstream gains an equivalent.

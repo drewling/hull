@@ -13,8 +13,8 @@ use parking_lot::Mutex;
 use std::{borrow::Cow, ptr::NonNull, sync::Arc};
 
 const GLYPH_ATLAS_SIZE: Size<DevicePixels> = Size {
-    width: DevicePixels(512),
-    height: DevicePixels(512),
+    width: DevicePixels(256),
+    height: DevicePixels(256),
 };
 
 const MAX_ATLAS_SIZE: Size<DevicePixels> = Size {
@@ -24,8 +24,13 @@ const MAX_ATLAS_SIZE: Size<DevicePixels> = Size {
 
 const MAX_PACKED_TILES_PER_TEXTURE: u32 = 16_384;
 
-fn is_dedicated_size(size: Size<DevicePixels>) -> bool {
-    size.width > GLYPH_ATLAS_SIZE.width || size.height > GLYPH_ATLAS_SIZE.height
+fn is_dedicated_size(size: Size<DevicePixels>, is_image: bool) -> bool {
+    let limit = if is_image {
+        DevicePixels(512)
+    } else {
+        GLYPH_ATLAS_SIZE.width
+    };
+    size.width > limit || size.height > limit
 }
 
 pub(crate) struct MetalAtlasFrameGuard {
@@ -266,7 +271,7 @@ impl MetalAtlasTextures {
                 && size.height <= MAX_ATLAS_SIZE.height,
             "atlas tile dimensions {size:?} exceed maximum texture size {MAX_ATLAS_SIZE:?}"
         );
-        let dedicated = is_dedicated_size(size);
+        let dedicated = is_dedicated_size(size, is_image);
         if !dedicated {
             let textures = match texture_kind {
                 AtlasTextureKind::Monochrome => &mut self.monochrome_textures,
@@ -743,6 +748,14 @@ mod tests {
             assert_eq!(actual, expected);
         }
         Ok(())
+    }
+
+    #[test]
+    fn medium_images_stay_packed_when_glyph_pages_are_smaller() {
+        let medium = size(DevicePixels(500), DevicePixels(100));
+        assert!(!super::is_dedicated_size(medium, true));
+        assert!(super::is_dedicated_size(medium, false));
+        assert!(!super::is_dedicated_size(super::GLYPH_ATLAS_SIZE, false));
     }
 
     #[test]
