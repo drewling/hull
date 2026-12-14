@@ -187,11 +187,16 @@ impl Runtime {
                     };
                 }
                 'generation_turns: loop {
+                    if cancellation.is_cancelled() {
+                        break 'generation_turns;
+                    }
                     match self.claim_pending_messages_for_run(&context, attempt).await {
                         Ok(incoming) => {
                             for message in incoming {
                                 transcript_sequence = transcript_sequence.saturating_add(1);
                                 current_transcript_ids.insert(message.id());
+                                compaction_history.push(message.clone());
+                                conversation.push(message.clone());
                                 messages.push(message);
                             }
                         }
@@ -592,6 +597,9 @@ impl Runtime {
                                 continue 'generation_turns;
                             }
                             response::ProviderResponseAction::Stop => {
+                                if cancellation.is_cancelled() {
+                                    break;
+                                }
                                 let incoming = self
                                     .claim_pending_messages_for_run(&context, attempt)
                                     .await?;
@@ -605,9 +613,13 @@ impl Runtime {
                                         text: std::mem::take(&mut final_text),
                                     }],
                                 );
+                                compaction_history.push(draft.clone());
+                                conversation.push(draft.clone());
                                 for message in incoming {
                                     transcript_sequence = transcript_sequence.saturating_add(1);
                                     current_transcript_ids.insert(message.id());
+                                    compaction_history.push(message.clone());
+                                    conversation.push(message.clone());
                                     messages.push(message);
                                 }
                                 let anchor = conversation
@@ -798,7 +810,6 @@ impl Runtime {
                     state,
                     error,
                     source_work_evidence,
-                    None,
                 )
                 .await;
                 if completes_work && let Some(error) = persist_error.take() {
@@ -809,7 +820,6 @@ impl Runtime {
                         &context,
                         RunState::Failed,
                         generation_finalization::failure_detail(Some(&error)),
-                        None,
                         None,
                     )
                     .await;

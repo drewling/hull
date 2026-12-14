@@ -255,45 +255,6 @@ impl Store {
         })
     }
 
-    /// Ends a successful run and drops an automatic Hull reply it has already reported.
-    ///
-    /// # Errors
-    ///
-    /// Returns a typed store error and changes nothing if the run is not owned by `owner`.
-    pub fn finish_run_with_reported_hull_results(
-        &self,
-        run: RunId,
-        owner: SeatId,
-        results: &[(TaskId, RunId, String)],
-    ) -> Result<(), StoreError> {
-        self.with_connection(|connection| {
-            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let context = validate_run_terminal_owner(&transaction, run, owner)?;
-            end_run(&transaction, &context, RunState::Completed, None)?;
-            for (task, result_run, result) in results {
-                let read_matches_current_result: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM runs current WHERE current.id=?1 AND current.task_id=?2
-                    AND current.state='completed' AND current.rowid=(SELECT latest.rowid FROM runs latest
-                        WHERE latest.task_id=current.task_id AND latest.seat_id=current.seat_id
-                        ORDER BY latest.started_at DESC, latest.rowid DESC LIMIT 1))",
-                    params![result_run.to_string(), task.to_string()],
-                    |row| row.get(0),
-                )?;
-                if read_matches_current_result && !result.trim().is_empty() {
-                    transaction.execute(
-                    "DELETE FROM pending_messages WHERE id=(
-                        SELECT reply_message_id FROM tasks
-                        WHERE id=?1 AND requester_seat=?2
-                    ) AND seat_id=?2 AND display_text=?3",
-                        params![task.to_string(), SeatId::HULL_LEAD.to_string(), result],
-                    )?;
-                }
-            }
-            transaction.commit()?;
-            Ok(())
-        })
-    }
-
     /// Ends a successful run and, when its source work still awaits completion, completes that
     /// work with the run's final evidence in the same transaction. Work that is no longer
     /// pending, owned, unblocked and uncancelled is left as it is.
