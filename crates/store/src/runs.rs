@@ -203,6 +203,15 @@ pub(crate) fn end_run(
             [context.run.to_string()],
         )?;
     }
+    if matches!(state, RunState::Cancelled | RunState::Interrupted)
+        && let Some(task) = context.task()
+    {
+        // Stopped assignments never send an automatic answer to carry their updates.
+        transaction.execute(
+            "DELETE FROM pending_messages WHERE seat_id=?1 AND task_id=?2",
+            params![SeatId::HULL_LEAD.to_string(), task.to_string()],
+        )?;
+    }
     if state == RunState::Completed && context.task().is_some() {
         crate::seat_view::capture_final_reply(transaction, context.run)?;
     }

@@ -68,10 +68,11 @@ pub struct RunOutcome {
 pub(super) fn insert_pending_in_transaction(
     transaction: &rusqlite::Transaction<'_>,
     message: &PendingMessage,
+    task: Option<TaskId>,
 ) -> Result<(), StoreError> {
     transaction.execute(
         "INSERT INTO pending_messages(id, seat_id, task_id, from_seat, from_name, text, display_text, created_at, message_json) VALUES (?1, ?2, ?3, ?4, (SELECT name FROM seats WHERE id=?4), ?5, ?6, ?7, ?8)",
-        params![message.id.to_string(), message.seat.to_string(), message.work.map(|(_, task)| task.to_string()), message.from_seat.to_string(), message.text, message.display_text, timestamp_text(message.created_at), message.user_message.as_ref().map(serde_json::to_string).transpose()?],
+        params![message.id.to_string(), message.seat.to_string(), task.map(|task| task.to_string()), message.from_seat.to_string(), message.text, message.display_text, timestamp_text(message.created_at), message.user_message.as_ref().map(serde_json::to_string).transpose()?],
     )?;
     Ok(())
 }
@@ -535,18 +536,27 @@ impl Store {
         })
     }
 
-    /// Returns the saved sender identity for a queued message, including a removed sender.
+    /// Read the stored text, including any progress attached when the reply was saved.
     ///
     /// # Errors
     /// Returns an error if the message or sender cannot be read.
-    pub fn pending_message_sender_label(
+    pub fn pending_hull_message(
         &self,
-        recipient_project: Option<ProjectId>,
         message: MessageId,
         from_seat: SeatId,
     ) -> Result<(String, String), StoreError> {
         self.with_connection(|connection| {
-            sender_label(connection, recipient_project, from_seat, Some(message))
+            let (sender, label) = sender_label(connection, None, from_seat, Some(message))?;
+            let text: String = connection.query_row(
+                "SELECT text FROM pending_messages WHERE id=?1 AND from_seat=?2 AND seat_id=?3",
+                params![
+                    message.to_string(),
+                    from_seat.to_string(),
+                    SeatId::HULL_LEAD.to_string()
+                ],
+                |row| row.get(0),
+            )?;
+            Ok((format!("Message from {sender}:\n\n{text}"), label))
         })
     }
 
@@ -560,7 +570,7 @@ impl Store {
         message: &PendingMessage,
         work: Option<(&CreateWorkInput, Option<TaskId>)>,
     ) -> Result<(), StoreError> {
-        self.insert_pending_message_inner(message, work, None, None)
+        self.insert_pending_message_inner(message, work, None, None, None)
             .map(|_| ())
     }
 
@@ -575,7 +585,7 @@ impl Store {
         work: Option<(&CreateWorkInput, Option<TaskId>)>,
         authority: (RunId, Option<&str>),
     ) -> Result<(), StoreError> {
-        self.insert_pending_message_inner(message, work, Some(authority), None)
+        self.insert_pending_message_inner(message, work, Some(authority), None, None)
             .map(|_| ())
     }
 
@@ -587,7 +597,7 @@ impl Store {
         work: Option<(&CreateWorkInput, Option<TaskId>)>,
         request: TaskId,
     ) -> Result<bool, StoreError> {
-        self.insert_pending_message_inner(message, work, None, Some(request))
+        self.insert_pending_message_inner(message, work, None, Some(request), None)
     }
 
     /// Records the sole automatic reply while its sender's run still owns its project.
@@ -599,7 +609,21 @@ impl Store {
         authority: (RunId, Option<&str>),
         request: TaskId,
     ) -> Result<bool, StoreError> {
-        self.insert_pending_message_inner(message, work, Some(authority), Some(request))
+        self.insert_pending_message_inner(message, work, Some(authority), Some(request), None)
+    }
+
+    /// Retains a status update for Hull until the final reply to the same request arrives.
+    ///
+    /// # Errors
+    /// Returns an error if the sender no longer owns its run or request.
+    pub fn insert_deferred_hull_progress_for_run(
+        &self,
+        message: &PendingMessage,
+        authority: (RunId, Option<&str>),
+        request: TaskId,
+    ) -> Result<(), StoreError> {
+        self.insert_pending_message_inner(message, None, Some(authority), None, Some(request))
+            .map(|_| ())
     }
 
     fn insert_pending_message_inner(
@@ -608,6 +632,7 @@ impl Store {
         work: Option<(&CreateWorkInput, Option<TaskId>)>,
         authority: Option<(RunId, Option<&str>)>,
         settles_request: Option<TaskId>,
+        deferred_progress_for: Option<TaskId>,
     ) -> Result<bool, StoreError> {
         self.with_connection(|connection| {
             let transaction =
@@ -632,6 +657,7 @@ impl Store {
                     crate::seat_view::validate_seat_scope(&transaction, None, message.seat)?;
                 }
             }
+            let mut message = std::borrow::Cow::Borrowed(message);
             if let Some(request) = settles_request {
                 let settled = transaction.execute(
                     "UPDATE tasks SET reply_message_id=?2 WHERE id=?1 AND reply_message_id IS NULL",
@@ -640,6 +666,40 @@ impl Store {
                 if settled == 0 {
                     transaction.commit()?;
                     return Ok(false);
+                }
+                if message.seat == SeatId::HULL_LEAD {
+                    let mut statement = transaction.prepare(
+                        "SELECT text FROM pending_messages WHERE seat_id=?1 AND task_id=?2 ORDER BY created_at, rowid",
+                    )?;
+                    let updates = statement
+                        .query_map(params![SeatId::HULL_LEAD.to_string(), request.to_string()], |row| {
+                            row.get::<_, String>(0)
+                        })?
+                        .collect::<Result<Vec<_>, _>>()?;
+                    if !updates.is_empty() {
+                        message.to_mut().text = format!(
+                            "Progress updates before the final result:\n\n{}\n\nFinal result:\n\n{}",
+                            updates.join("\n\n"),
+                            message.text
+                        );
+                        transaction.execute(
+                            "DELETE FROM pending_messages WHERE seat_id=?1 AND task_id=?2",
+                            params![SeatId::HULL_LEAD.to_string(), request.to_string()],
+                        )?;
+                    }
+                }
+            }
+            if let Some(request) = deferred_progress_for {
+                if message.seat != SeatId::HULL_LEAD || message.work.is_some() {
+                    return Err(StoreError::Work(crate::WorkErrorKind::InvalidExecutionInput));
+                }
+                let open: bool = transaction.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1 AND owner=?2 AND requester_seat=?3 AND reply_message_id IS NULL)",
+                    params![request.to_string(), message.from_seat.to_string(), SeatId::HULL_LEAD.to_string()],
+                    |row| row.get(0),
+                )?;
+                if !open {
+                    return Err(StoreError::Work(crate::WorkErrorKind::InvalidExecutionInput));
                 }
             }
             if let Some((work, origin)) = work {
@@ -651,7 +711,7 @@ impl Store {
                     ));
                 }
                 // The task starts from exactly this message, framed with its sender as it is now.
-                let (text, sender) = framed_pending_text(&transaction, message)?;
+                let (text, sender) = framed_pending_text(&transaction, &message)?;
                 let mut framed =
                     Message::new(message.id, Role::User, vec![ContentBlock::Text { text }]);
                 if let Some(display) = &message.display_text {
@@ -675,7 +735,11 @@ impl Store {
                     ],
                 )?;
             }
-            insert_pending_in_transaction(&transaction, message)?;
+            insert_pending_in_transaction(
+                &transaction,
+                &message,
+                deferred_progress_for.or_else(|| message.work.map(|(_, task)| task)),
+            )?;
             transaction.commit()?;
             Ok(true)
         })
@@ -903,6 +967,7 @@ impl Store {
                 "SELECT pending_messages.id, pending_messages.seat_id, pending_messages.task_id, pending_messages.from_seat, pending_messages.text, pending_messages.display_text, pending_messages.created_at, pending_messages.message_json
                  FROM pending_messages JOIN seats ON seats.id = pending_messages.seat_id
                  WHERE seats.project_id IS ?1 AND claimed_run IS NULL
+                 AND NOT (seats.project_id IS NULL AND pending_messages.task_id IS NOT NULL)
                  AND (?2 IS NULL OR (pending_messages.seat_id=?3 AND message_json IS NULL
                     AND pending_messages.id IN (SELECT reply_message_id FROM tasks
                         WHERE requester_run=?2 AND requester_seat=?3
