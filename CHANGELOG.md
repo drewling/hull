@@ -2,6 +2,21 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-beta.2 (2026-12-14)
+
+### New
+
+- Project files marks added, modified, deleted and untracked files. Open Changes to see what differs from the last Git commit, including staged and unstaged edits.
+
+### Improved
+
+- Messages from other seats now show the sender and a short preview. Expand a message to read the full handoff or copy it.
+- When you sign in with ChatGPT, newly discovered OpenAI models appear under More models. Choose one to open its checkbox in Settings without changing your current model.
+
+### Fixed
+
+- The Dictate and Stop buttons in custom Inbox answers now sit the same distance from the bottom and right edges.
+
 ## v0.1.0-beta.1 (2026-12-14)
 
 ### Improved
