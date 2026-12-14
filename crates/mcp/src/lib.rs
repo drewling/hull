@@ -18,7 +18,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU8, Ordering},
     },
     time::Duration,
 };
@@ -155,7 +155,17 @@ pub struct McpSession {
     instructions: Option<String>,
     /// Set when the server ended this session or the connection dropped; nothing can use it again.
     lost: AtomicBool,
-    last_call_failed: AtomicBool,
+    last_call_outcome: AtomicU8,
+}
+
+/// The latest call outcome observed for a session. Discovery does not affect this value.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u8)]
+pub enum McpCallOutcome {
+    Unknown,
+    Succeeded,
+    Failed,
+    NeedsSignIn,
 }
 
 #[derive(Default)]
@@ -497,7 +507,7 @@ impl McpSession {
             admitted: tokio_util::task::TaskTracker::new(),
             instructions,
             lost: AtomicBool::new(false),
-            last_call_failed: AtomicBool::new(false),
+            last_call_outcome: AtomicU8::new(McpCallOutcome::Unknown as u8),
         })
     }
 
@@ -518,11 +528,15 @@ impl McpSession {
         self.lost.load(Ordering::SeqCst) || self.peer.is_transport_closed()
     }
 
-    /// Whether the latest non-cancelled dispatch failed at the transport or MCP level.
-    /// Listing tools does not clear a failure.
+    /// The latest dispatch outcome. Listing tools does not change it.
     #[must_use]
-    pub fn last_call_failed(&self) -> bool {
-        self.last_call_failed.load(Ordering::Relaxed)
+    pub fn last_call_outcome(&self) -> McpCallOutcome {
+        match self.last_call_outcome.load(Ordering::Relaxed) {
+            value if value == McpCallOutcome::Succeeded as u8 => McpCallOutcome::Succeeded,
+            value if value == McpCallOutcome::Failed as u8 => McpCallOutcome::Failed,
+            value if value == McpCallOutcome::NeedsSignIn as u8 => McpCallOutcome::NeedsSignIn,
+            _ => McpCallOutcome::Unknown,
+        }
     }
 
     /// List every tool, including all server-provided pages, and refresh the
@@ -674,10 +688,17 @@ impl McpSession {
                 error
             }),
         };
-        self.last_call_failed.store(
-            !matches!(&response, Ok(rmcp::model::CallToolResponse::Complete(reply)) if !reply.is_error.unwrap_or(false)),
-            Ordering::Relaxed,
-        );
+        let outcome = match &response {
+            Ok(rmcp::model::CallToolResponse::Complete(reply))
+                if !reply.is_error.unwrap_or(false) =>
+            {
+                McpCallOutcome::Succeeded
+            }
+            Err(error) if error.needs_sign_in() => McpCallOutcome::NeedsSignIn,
+            _ => McpCallOutcome::Failed,
+        };
+        self.last_call_outcome
+            .store(outcome as u8, Ordering::Relaxed);
         let rmcp::model::CallToolResponse::Complete(response) = response? else {
             return Err(McpError::CallFailed(
                 "server returned a non-final tool response".into(),

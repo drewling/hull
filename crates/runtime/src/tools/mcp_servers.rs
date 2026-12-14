@@ -2,8 +2,8 @@
 
 use super::{invalid_tool_arguments, schema as tool_schema, tool_error, tool_success};
 use crate::{
-    HostMcpEdit, HostMcpRecordedStatus, HostMcpSummary, HostMcpTestResult, HostMcpTransport,
-    McpFieldChange, Runtime, RuntimeError,
+    HostMcpCallOutcome, HostMcpEdit, HostMcpRecordedStatus, HostMcpSummary, HostMcpTestResult,
+    HostMcpTransport, McpFieldChange, Runtime, RuntimeError,
 };
 use hull_core::{ToolCall, ToolOutcome, ToolSchema};
 use serde::Deserialize;
@@ -48,7 +48,7 @@ pub(crate) fn schema() -> ToolSchema {
         TOOL_NAME,
         serde_json::json!({
             "type": "object",
-            "description": "List and manage the MCP servers Hull shares with every agent (the same list as Settings > MCP). `list` returns each server's name, transport, enabled flag, last recorded status and revision; configured values are never shown. The status is what Hull saw when it last connected, so `not_observed` means no connection was recorded, not that the server is down. `test` connects once, as Settings > MCP Test does, and returns the live result with the tool names. `add` saves a new stdio server (command, args, env, optional cwd) or HTTP server (url, headers) and connects it; its tools then become available to every agent through code_mode. `set_enabled` and `remove` need the revision from the latest `list`. Tool arguments are kept in the transcript: stdio servers already inherit the user's login-shell environment, so do not copy secrets into env; ${VAR} references are not expanded and are rejected. `tools_listed` confirms discovery only. `last_call_failed` flags a transport or MCP error on the latest call this session. False does not prove access or task success. An HTTP server whose status is needs_sign_in must be signed in from Settings > MCP.",
+            "description": "List and manage the MCP servers Hull shares with every agent (the same list as Settings > MCP). `list` returns each server's name, transport, enabled flag, discovery status, last call outcome and revision; configured values are never shown. The discovery status is what Hull saw when it last connected, so `not_observed` means no connection was recorded, not that the server is down. `last_call` is independent: `unknown` means no completed call was observed, while `succeeded`, `failed`, and `needs_sign_in` report the latest call this session. `test` connects once, as Settings > MCP Test does, and returns the live result with the tool names without changing `last_call`. `add` saves a new stdio server (command, args, env, optional cwd) or HTTP server (url, headers) and connects it; its tools then become available to every agent through code_mode. `set_enabled` and `remove` need the revision from the latest `list`. Tool arguments are kept in the transcript: stdio servers already inherit the user's login-shell environment, so do not copy secrets into env; ${VAR} references are not expanded and are rejected. An HTTP server whose discovery status or last call is needs_sign_in must be signed in from Settings > MCP.",
             "properties": {
                 "action": {"type": "string", "enum": ["list", "add", "set_enabled", "remove", "test"]},
                 "name": text("Server name. Required except for list."),
@@ -195,7 +195,12 @@ fn summary_json(server: &HostMcpSummary) -> serde_json::Value {
             HostMcpTransport::Unknown => "unknown",
         },
         "enabled": server.enabled,
-        "last_call_failed": server.last_call_failed,
+        "last_call": match server.last_call {
+            HostMcpCallOutcome::Unknown => "unknown",
+            HostMcpCallOutcome::Succeeded => "succeeded",
+            HostMcpCallOutcome::Failed => "failed",
+            HostMcpCallOutcome::NeedsSignIn => "needs_sign_in",
+        },
         "status": match server.status {
             HostMcpRecordedStatus::NotObserved => "not_observed",
             HostMcpRecordedStatus::ToolsListed => "tools_listed",

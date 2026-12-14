@@ -155,7 +155,10 @@ async fn stdio_discovery_does_not_clear_a_failed_call_but_a_successful_call_does
     assert!(matches!(error, hull_mcp::McpError::Caused { context, .. }
         if matches!(*context, hull_mcp::McpError::DeadlineBeforeDispatch)));
     assert_eq!(log_lines(&call_log), 0);
-    assert!(!session.last_call_failed());
+    assert_eq!(
+        session.last_call_outcome(),
+        hull_mcp::McpCallOutcome::Unknown
+    );
     let (failure, _) = session
         .invoke_with_dispatch_hook(&failed, &CancellationToken::new(), || ())
         .await
@@ -165,7 +168,10 @@ async fn stdio_discovery_does_not_clear_a_failed_call_but_a_successful_call_does
         hull_core::ToolOutcome::Error { .. }
     ));
     session.discover_tools().await.unwrap();
-    assert!(session.last_call_failed());
+    assert_eq!(
+        session.last_call_outcome(),
+        hull_mcp::McpCallOutcome::Failed
+    );
     assert_eq!(log_lines(&call_log), 1);
     let (result, images) = session
         .invoke_with_dispatch_hook(&call, &CancellationToken::new(), || ())
@@ -191,7 +197,10 @@ async fn stdio_discovery_does_not_clear_a_failed_call_but_a_successful_call_does
         }
     );
     assert_eq!(log_lines(&call_log), 2);
-    assert!(!session.last_call_failed());
+    assert_eq!(
+        session.last_call_outcome(),
+        hull_mcp::McpCallOutcome::Succeeded
+    );
 
     session.close().await.unwrap();
     session.close().await.unwrap();

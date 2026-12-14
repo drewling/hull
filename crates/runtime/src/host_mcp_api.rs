@@ -9,7 +9,7 @@ pub struct HostMcpSummary {
     /// Bundled by Hull and represented in `mcp.json` only by an optional enabled switch.
     pub built_in: bool,
     pub status: HostMcpRecordedStatus,
-    pub last_call_failed: bool,
+    pub last_call: HostMcpCallOutcome,
     pub revision: String,
     pub fields: HostMcpFieldPresence,
 }
@@ -36,6 +36,15 @@ pub enum HostMcpRecordedStatus {
     NotObserved,
     ToolsListed,
     Skipped,
+    NeedsSignIn,
+}
+
+/// Outcome of the latest call on this live server session. Tool discovery does not change it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HostMcpCallOutcome {
+    Unknown,
+    Succeeded,
+    Failed,
     NeedsSignIn,
 }
 
