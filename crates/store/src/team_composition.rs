@@ -4,7 +4,9 @@ use super::{
     validate_seat_membership,
 };
 use crate::{ObjectUse, TeamObjectRemoval};
-use hull_core::{CreatePodInput, RenamePodInput, RenameSeatInput, SetSeatPodInput, TeamObject};
+use hull_core::{
+    CreatePodInput, Message, RenamePodInput, RenameSeatInput, SetSeatPodInput, TeamObject,
+};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 impl Store {
@@ -253,6 +255,44 @@ impl Store {
             }
             if running {
                 return Err(StoreError::Team(crate::TeamErrorKind::SeatRunning));
+            }
+            let mut statement = transaction.prepare(
+                "SELECT p.id,p.from_name,p.text,p.display_text,t.id FROM pending_messages p JOIN tasks t ON t.id=p.task_id
+                 WHERE p.from_seat=?1 AND p.message_json IS NULL AND p.claimed_run IS NULL",
+            )?;
+            let rows = statement.query_map([&seat_id], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, String>(4)?,
+                ))
+            })?;
+            let mut queued = Vec::new();
+            for row in rows {
+                queued.push(row?);
+            }
+            drop(statement);
+            for (message_id, name, text, display, task) in queued {
+                let Some(name) = name else { continue };
+                let message_id = crate::parse_id(&message_id)?;
+                let name = crate::seat_view::escape_c0_and_del(&name);
+                let mut message = Message::new(
+                    message_id,
+                    hull_core::Role::User,
+                    vec![hull_core::ContentBlock::Text {
+                        text: format!("Message from {name} (removed):\n\n{text}"),
+                    }],
+                )
+                .with_sender_label(format!("{name} (removed)"));
+                if let Some(display) = display {
+                    message = message.with_display_text(display);
+                }
+                transaction.execute(
+                    "UPDATE tasks SET input_json=?2 WHERE id=?1",
+                    params![task, crate::work_creation::task_input_json(&[message])?],
+                )?;
             }
             let routines = {
                 let mut statement = transaction.prepare(

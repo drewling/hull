@@ -27,7 +27,13 @@ impl Handoff {
         runtime: &Runtime,
         context: &hull_core::RunContext,
     ) -> Result<(), RuntimeError> {
-        if context.project().is_none() && !self.assignments.is_empty() {
+        if context.project().is_none()
+            && (self.assignments.len() > 1
+                || self
+                    .assignments
+                    .first()
+                    .is_some_and(|(_, prior)| prior.is_some()))
+        {
             let tasks = std::mem::take(&mut self.assignments);
             let run = context.run;
             runtime
@@ -169,9 +175,17 @@ pub(crate) async fn send_message(
                 "continue_task_id is available only in Hull chat.",
             );
         }
-        match runtime.store_call(move |store| store.waiting_hull_assignment(task)).await {
+        match runtime
+            .store_call(move |store| store.waiting_hull_assignment(task))
+            .await
+        {
             Ok(true) => (),
-            Ok(false) => return tool_error("invalid_message", "continue_task_id is not an outstanding Hull assignment."),
+            Ok(false) => {
+                return tool_error(
+                    "invalid_message",
+                    "continue_task_id is not an outstanding Hull assignment.",
+                );
+            }
             Err(_) => return tool_error("send_failed", "The message was not saved."),
         }
     }
@@ -662,43 +676,16 @@ impl Runtime {
         let (id, seat, work, from_seat) =
             (message.id, message.seat, message.work, message.from_seat);
         let (initial_message, execution_work) = if let Some((project, task)) = work {
-            let ((scope, input), sender_removed) = self
-                .store_call(move |store| {
-                    Ok((
-                        store.task_input_and_scope(project, task)?,
-                        store.pending_message_sender_removed(id, from_seat)?,
-                    ))
-                })
+            let (scope, input) = self
+                .store_call(move |store| store.task_input_and_scope(project, task))
                 .await?;
             // A queued user follow-up has its own message, separate from the original task input.
             let initial = match (&message.user_message, input.as_deref()) {
-                (Some(user), _) => user.clone(),
-                (None, Some([saved])) if saved.id() == id && saved.role() == Role::User => {
-                    if sender_removed {
-                        let (sender, label) = self
-                            .store_call(move |store| {
-                                store.pending_message_sender_label(Some(project), id, from_seat)
-                            })
-                            .await?;
-                        let mut framed = Message::new(
-                            id,
-                            Role::User,
-                            vec![ContentBlock::Text {
-                                text: framed_text(&sender, &message.text),
-                            }],
-                        )
-                        .with_sender_label(label);
-                        if let Some(display) = &message.display_text {
-                            framed = framed.with_display_text(display.clone());
-                        }
-                        framed
-                    } else {
-                        saved.clone()
-                    }
-                }
+                (Some(user), _) => user,
+                (None, Some([saved])) if saved.id() == id && saved.role() == Role::User => saved,
                 _ => return Err(RuntimeError::InvalidWorkExecutionInput),
             };
-            (initial, Some((scope, task)))
+            (initial.clone(), Some((scope, task)))
         } else if let Some(user) = &message.user_message {
             (user.clone(), None)
         } else {

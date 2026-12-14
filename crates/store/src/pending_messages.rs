@@ -354,7 +354,7 @@ impl Store {
         self.with_connection(|connection| {
             let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             crate::runs::validate_live_message_sender(&tx, run, SeatId::HULL_LEAD)?;
-            let mut tasks: Vec<TaskId> = assignments.iter().map(|(task, _)| *task).collect();
+            let mut tasks = Vec::new();
             for (_, continued) in assignments {
                 let Some(continued) = continued else { continue };
                 let json: String = tx.query_row(
@@ -371,6 +371,11 @@ impl Store {
                     }
                 } else if !tasks.contains(continued) {
                     tasks.push(*continued);
+                }
+            }
+            for (task, _) in assignments {
+                if !tasks.contains(task) {
+                    tasks.push(*task);
                 }
             }
             if tasks.len() < 2 {
@@ -402,10 +407,22 @@ impl Store {
     }
 
     /// Whether a Hull assignment can be extended by a later related handoff.
+    ///
+    /// # Errors
+    /// Returns an error if the assignment state cannot be read.
     pub fn waiting_hull_assignment(&self, task: TaskId) -> Result<bool, StoreError> {
         self.with_connection(|connection| {
             connection.query_row(
-                "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1 AND requester_seat=?2 AND state='pending' AND reply_message_id IS NULL)",
+                "SELECT EXISTS(
+                    SELECT 1 FROM tasks t WHERE t.id=?1 AND t.requester_seat=?2 AND (
+                        EXISTS(SELECT 1 FROM pending_messages WHERE id=t.reply_message_id AND claimed_run IS NULL)
+                        OR (t.state='pending' AND t.reply_message_id IS NULL AND NOT EXISTS(
+                            SELECT 1 FROM runs r WHERE r.rowid=(
+                                SELECT rowid FROM runs WHERE task_id=t.id ORDER BY started_at DESC, rowid DESC LIMIT 1
+                            ) AND r.state IN ('failed','interrupted','cancelled')
+                        ))
+                    )
+                )",
                 params![task.to_string(), SeatId::HULL_LEAD.to_string()],
                 |row| row.get(0),
             ).map_err(StoreError::from)
@@ -497,6 +514,9 @@ impl Store {
     }
 
     /// Returns the saved sender identity for a queued message, including a removed sender.
+    ///
+    /// # Errors
+    /// Returns an error if the message or sender cannot be read.
     pub fn pending_message_sender_label(
         &self,
         recipient_project: Option<ProjectId>,
@@ -505,21 +525,6 @@ impl Store {
     ) -> Result<(String, String), StoreError> {
         self.with_connection(|connection| {
             sender_label(connection, recipient_project, from_seat, Some(message))
-        })
-    }
-
-    /// Whether a queued message's sender was deleted after it was saved.
-    pub fn pending_message_sender_removed(
-        &self,
-        message: MessageId,
-        from_seat: SeatId,
-    ) -> Result<bool, StoreError> {
-        self.with_connection(|connection| {
-            connection.query_row(
-                "SELECT from_name IS NOT NULL AND NOT EXISTS(SELECT 1 FROM seats WHERE id=?2) FROM pending_messages WHERE id=?1",
-                params![message.to_string(), from_seat.to_string()],
-                |row| row.get(0),
-            ).optional().map(|removed| removed.unwrap_or(false)).map_err(StoreError::from)
         })
     }
 
