@@ -7,7 +7,11 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 ### Improved
 
 - When you ask a teammate to send progress updates or deliver the answer a particular way, Hull passes those instructions along with the assignment.
-- When you add work mid-conversation, Hull keeps track of each teammate’s results alongside its own checks so you get one combined answer.
+- When you add work mid-conversation, Hull reviews each requested result before combining replies from teammates.
+
+### Fixed
+
+- If Hull sends a message to a lead using an unknown project ID, it now gets instructions to check the ID instead of a warning that the lead is unavailable.
 
 ## v0.1.0-alpha.50 (2026-12-14)
 

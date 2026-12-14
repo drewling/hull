@@ -128,7 +128,7 @@ pub(crate) fn tool_schema() -> ToolSchema {
                 "seat_id": {"type": "string", "description": "Target seat ID within project_id."},
                 "mission_id": {"type": "string", "description": "An existing mission of the recipient's project this assignment belongs to. Omit for ordinary work."},
                 "slice_id": {"type": "string", "description": "An existing slice of that mission; its mission is implied. Omit for ordinary work."},
-                "text": {"type": "string", "description": "The recipient's self-contained assignment or message. Preserve every explicit procedure, delivery instruction and constraint that applies to this recipient, with relevant links, named skills and expected output. Do not include unrelated work or duplicate another assignment."},
+                "text": {"type": "string", "description": "The recipient's self-contained assignment or message. Preserve every explicit procedure, delivery instruction and constraint that applies to this recipient, with relevant links, named skills and expected output. Exclude separate checks you must perform yourself and work already assigned."},
                 "final": {"type": "boolean", "description": "True only when this message is your complete final answer to the sender's request, so no automatic answer follows. Leave unset for updates and questions."},
                 "wait_for_reply": {"type": "boolean", "description": "For project work, set true on the last assignment only when waiting is all that remains. When replying to Hull, set true for a question needing an immediate answer. Omit for progress, which arrives with the final result."},
                 "continue_task_id": {"type": "string", "description": "In Hull chat, when a follow-up extends the same handoff, pass the earlier assignment task ID on the last new request with wait_for_reply=true. Omit for unrelated work."}
@@ -149,6 +149,13 @@ impl ToolRegistration {
             schema,
         }))
     }
+}
+
+fn unknown_project() -> ToolOutcome {
+    tool_error(
+        "unknown_project",
+        "`project_id` does not name a project. Get a project ID from list_projects.",
+    )
 }
 
 #[expect(
@@ -215,14 +222,16 @@ pub(crate) async fn send_message(
                     };
                     (Some((project, seat)), None)
                 }
-                Err(RuntimeError::Store(RuntimeStoreFailure(
-                    StoreError::Team(hull_store::TeamErrorKind::ProjectLead(
+                Err(RuntimeError::Store(RuntimeStoreFailure(StoreError::Team(
+                    hull_store::TeamErrorKind::ProjectLead(
                         hull_store::ProjectLeadErrorKind::Unavailable,
-                    ))
-                    | StoreError::Project(hull_store::ProjectErrorKind::NotFound),
-                ))) => {
+                    ),
+                )))) => {
                     return tool_error("unknown_recipient", "The project's lead is unavailable.");
                 }
+                Err(RuntimeError::Store(RuntimeStoreFailure(StoreError::Project(
+                    hull_store::ProjectErrorKind::NotFound,
+                )))) => return unknown_project(),
                 Err(_) => return tool_error("send_failed", "The message was not saved."),
             }
         }
@@ -315,10 +324,7 @@ pub(crate) async fn send_message(
             "unknown_recipient",
             format!("No unique recipient matches `{to}`."),
         ),
-        Err(SendMessageFailure::UnknownProject) => tool_error(
-            "unknown_project",
-            "`project_id` does not name a project. Get a project ID from list_projects.",
-        ),
+        Err(SendMessageFailure::UnknownProject) => unknown_project(),
         Err(SendMessageFailure::UnknownSeat) if arguments.seat_id.is_some() => tool_error(
             "unknown_recipient",
             "`seat_id` does not name a seat in this project. Get a seat ID from project.list_seats using the same `project_id`.",
