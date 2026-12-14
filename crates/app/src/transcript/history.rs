@@ -837,6 +837,22 @@ impl TranscriptView {
                 this.rebuild_find(cx);
                 if this.error.is_none() {
                     this.settle_working_set(Some(run), cx);
+                    // A durable update arrived while the reader followed the tail. Keep crossing
+                    // saved page boundaries while that remains the reader's chosen position.
+                    let next_page = (this.follow_tail_run == Some(run)
+                        && this.list.is_following_tail())
+                    .then(|| {
+                        this.loaded_runs
+                            .iter()
+                            .find(|loaded| loaded.metadata.run == run)
+                            .and_then(LoadedTranscriptRun::next_page)
+                    })
+                    .flatten();
+                    if let Some(cursor) = next_page {
+                        this.load_run_page(run, Some(cursor), cx);
+                    } else if this.follow_tail_run == Some(run) {
+                        this.follow_tail_run = None;
+                    }
                 }
                 cx.notify();
             })
@@ -864,6 +880,9 @@ impl TranscriptView {
     }
 
     pub(super) fn refresh_run_content(&mut self, run: RunId, cx: &mut Context<Self>) {
+        if self.list.is_following_tail() {
+            self.follow_tail_run = Some(run);
+        }
         if self.history_load_state == TranscriptHistoryLoadState::Loading
             || self
                 .loaded_runs

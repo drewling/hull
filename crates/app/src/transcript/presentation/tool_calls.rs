@@ -225,21 +225,25 @@ fn render_tool_group_row(
     };
     let id = format!("transcript-tool-group-{}", start_key.suffix());
     let running = calls.iter().rev().find(|(_, result)| result.is_none());
+    let summary = tool_group_summary(&calls);
+    let outcomes = tool_group_outcomes(&calls);
+    let title = if outcomes.is_empty() {
+        summary
+    } else {
+        format!("{summary} · {outcomes}")
+    };
     let row = if let Some((call, _)) = running {
         let title = tool_call_title(call, None, render_context.live_shell.get(&call.id()));
         let row = row::render_tool_call_row(&id, &title, None, None, open, cx);
         (row, title)
-    } else if let Some((_, result)) = calls.iter().rev().find(|(_, result)| {
-        !matches!(
-            result.map(ToolResult::outcome),
-            Some(hull_core::ToolOutcome::Success { .. })
-        )
-    }) {
-        let title = tool_group_summary(&calls);
-        let row = row::render_tool_call_row(&id, &title, None, *result, open, cx);
+    } else if calls
+        .iter()
+        .all(|(_, result)| is_failure_or_denied(*result))
+    {
+        let result = calls.last().and_then(|(_, result)| *result);
+        let row = row::render_tool_call_row(&id, &title, None, result, open, cx);
         (row, title)
     } else {
-        let title = tool_group_summary(&calls);
         let row = row::render_collapsed_success_tool_row(&id, &title, None, open, None, cx);
         (row, title)
     };
@@ -321,6 +325,39 @@ fn tool_group_summary(calls: &[(&hull_core::ToolCall, Option<&ToolResult>)]) -> 
     letters.next().map_or_else(String::new, |first| {
         first.to_uppercase().chain(letters).collect()
     })
+}
+
+/// The completed outcomes in a group. Individual failed calls remain visible, while this lets
+/// the collapsed row describe a mixed batch without presenting all of it as a failure.
+fn tool_group_outcomes(calls: &[(&hull_core::ToolCall, Option<&ToolResult>)]) -> String {
+    let (mut succeeded, mut failed, mut cancelled) = (0, 0, 0);
+    for (_, result) in calls {
+        match result.map(ToolResult::outcome) {
+            Some(hull_core::ToolOutcome::Success { .. }) => succeeded += 1,
+            Some(hull_core::ToolOutcome::Cancelled) => cancelled += 1,
+            Some(hull_core::ToolOutcome::Error { .. } | hull_core::ToolOutcome::Denied { .. }) => {
+                failed += 1
+            }
+            None => {}
+        }
+    }
+    let plural = |count: usize, label: &str| {
+        if count == 1 {
+            format!("1 {label}")
+        } else {
+            format!("{count} {label}")
+        }
+    };
+    [
+        (succeeded, "succeeded"),
+        (failed, "failed"),
+        (cancelled, "cancelled"),
+    ]
+    .into_iter()
+    .filter(|(count, _)| *count > 0)
+    .map(|(count, label)| plural(count, label))
+    .collect::<Vec<_>>()
+    .join(" · ")
 }
 
 /// A quiet, full-width transcript row control: one per tool call or group.
@@ -1211,8 +1248,10 @@ pub(in crate::transcript) fn tool_name_display(name: &str) -> (String, Option<St
 
 #[cfg(test)]
 mod collapsed_success_display_tests {
-    use super::{MAX_HOOK_TOOL_RESULT_CHARS, clean_tool_output, live_shell_text};
-    use hull_core::ToolCall;
+    use super::{
+        MAX_HOOK_TOOL_RESULT_CHARS, clean_tool_output, live_shell_text, tool_group_outcomes,
+    };
+    use hull_core::{ContentBlock, ToolCall, ToolOutcome, ToolResult};
 
     #[test]
     fn expanded_message_masks_credentials_and_preserves_lines() {
@@ -1248,5 +1287,42 @@ mod collapsed_success_display_tests {
 
         assert!(!shown.contains(secret));
         assert!(shown.contains("[credential redacted]"));
+    }
+
+    #[test]
+    fn grouped_outcomes_keep_mixed_results_distinct() {
+        let calls = (0..3)
+            .map(|_| {
+                ToolCall::new(
+                    hull_core::ToolCallId::new(),
+                    "project.edit",
+                    serde_json::json!({}),
+                )
+                .unwrap()
+            })
+            .collect::<Vec<_>>();
+        let success = ToolResult::new(
+            calls[0].id(),
+            ToolOutcome::Success {
+                content: vec![ContentBlock::Text {
+                    text: "done".into(),
+                }],
+            },
+        );
+        let failure = ToolResult::new(
+            calls[1].id(),
+            ToolOutcome::Error {
+                code: "edit_failed".into(),
+                message: "conflict".into(),
+            },
+        );
+        assert_eq!(
+            tool_group_outcomes(&[
+                (&calls[0], Some(&success)),
+                (&calls[1], Some(&failure)),
+                (&calls[2], None)
+            ]),
+            "1 succeeded · 1 failed"
+        );
     }
 }

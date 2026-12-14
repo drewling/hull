@@ -82,6 +82,8 @@ pub(crate) struct TranscriptView {
     initial_history: InitialHistory,
     older_run_load_state: OlderRunLoadState,
     pending_run_refresh: Option<RunId>,
+    /// A durable update arrived while the reader followed the tail, which may need more pages.
+    follow_tail_run: Option<RunId>,
     /// Drop the live reply once the refresh that carries its saved copy lands.
     provisional_drop_requested: bool,
     provisional_drop_armed: bool,
@@ -739,6 +741,7 @@ impl TranscriptView {
             initial_history: InitialHistory::Pending,
             older_run_load_state: OlderRunLoadState::Idle,
             pending_run_refresh: None,
+            follow_tail_run: None,
             provisional_drop_requested: false,
             provisional_drop_armed: false,
             history_reload_pending: false,
@@ -876,6 +879,7 @@ impl TranscriptView {
         self.history_load_state = TranscriptHistoryLoadState::NotLoaded;
         self.older_run_load_state = OlderRunLoadState::Idle;
         self.pending_run_refresh = None;
+        self.follow_tail_run = None;
         self.provisional_drop_requested = false;
         self.provisional_drop_armed = false;
         self.history_reload_pending = false;
