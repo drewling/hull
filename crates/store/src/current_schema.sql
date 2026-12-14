@@ -44,6 +44,7 @@ CREATE TABLE missions(
 );
 -- GOAL 19: a message to a seat survives a crash until it is handed to the seat's turn.
 CREATE TABLE pending_messages(
+    claimed_run TEXT REFERENCES runs(id),
     id TEXT PRIMARY KEY,
     seat_id TEXT NOT NULL REFERENCES seats(id) ON DELETE CASCADE,
     task_id TEXT REFERENCES tasks(id),
@@ -318,6 +319,7 @@ CREATE TABLE wake_intents(
 CREATE UNIQUE INDEX wake_by_decision ON wake_intents(decision_id) WHERE decision_id IS NOT NULL;
 CREATE INDEX decisions_by_inbox ON decisions(project_id,state,urgency,created_at,decision_id);
 CREATE INDEX decisions_by_project_state ON decisions(project_id,state,created_at,decision_id);
+CREATE INDEX tasks_by_requester_run ON tasks(requester_run,reply_message_id) WHERE requester_run IS NOT NULL;
 CREATE INDEX tasks_by_project_owner_state ON tasks(project_id,owner,state,id);
 CREATE INDEX tasks_by_project_id ON tasks(project_id,id);
 CREATE INDEX pods_by_project_created ON pods(project_id,created_at,id);

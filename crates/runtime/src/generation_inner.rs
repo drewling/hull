@@ -61,7 +61,7 @@ impl Runtime {
         let generation_activation::GenerationActivation {
             mut attempt,
             scope,
-            mut messages,
+            messages,
             max_output_tokens,
             effort,
             mut route,
@@ -186,24 +186,35 @@ impl Runtime {
                         Ok(())
                     };
                 }
+                let mut finishing = false;
                 'generation_turns: loop {
                     if cancellation.is_cancelled() {
-                        break 'generation_turns;
+                        break;
                     }
-                    match self.claim_pending_messages_for_run(&context, attempt).await {
-                        Ok(incoming) => {
-                            for message in incoming {
-                                transcript_sequence = transcript_sequence.saturating_add(1);
-                                current_transcript_ids.insert(message.id());
-                                compaction_history.push(message.clone());
-                                conversation.push(message.clone());
-                                messages.push(message);
-                            }
-                        }
+                    let incoming = match self.store_call(move |store| store.claim_run_replies(run,attempt)).await {
+                        Ok(replies) => replies,
                         Err(error) => {
                             provider_error = Some(error);
-                            break 'generation_turns;
+                            break;
                         }
+                    };
+                    if finishing {
+                        if incoming.is_empty() {
+                            break;
+                        }
+                        // Keep the draft in model history only, before the replies that superseded it.
+                        let draft = Message::new(MessageId::new(), Role::Assistant,
+                            vec![ContentBlock::Text {text: std::mem::take(&mut final_text)}]);
+                        current_transcript_ids.insert(draft.id());
+                        compaction_history.push(draft);
+                        final_reasoning.clear();
+                        turn_loop.record_tool_round();
+                        finishing = false;
+                    }
+                    for message in incoming {
+                        transcript_sequence = transcript_sequence.saturating_add(1);
+                        current_transcript_ids.insert(message.id());
+                        compaction_history.push(message);
                     }
                     let usage_source = ResponseSource {
                         run,
@@ -597,38 +608,10 @@ impl Runtime {
                                 continue 'generation_turns;
                             }
                             response::ProviderResponseAction::Stop => {
-                                if cancellation.is_cancelled() {
+                                if call_kind != turn_loop::CallKind::ToolEnabled || !turn_loop.can_reserve_continuation_round() {
                                     break;
                                 }
-                                let incoming = self
-                                    .claim_pending_messages_for_run(&context, attempt)
-                                    .await?;
-                                if incoming.is_empty() || cancellation.is_cancelled() {
-                                    break;
-                                }
-                                let draft = Message::new(
-                                    MessageId::new(),
-                                    Role::Assistant,
-                                    vec![ContentBlock::Text {
-                                        text: std::mem::take(&mut final_text),
-                                    }],
-                                );
-                                compaction_history.push(draft.clone());
-                                conversation.push(draft.clone());
-                                for message in incoming {
-                                    transcript_sequence = transcript_sequence.saturating_add(1);
-                                    current_transcript_ids.insert(message.id());
-                                    compaction_history.push(message.clone());
-                                    conversation.push(message.clone());
-                                    messages.push(message);
-                                }
-                                let anchor = conversation
-                                    .last()
-                                    .ok_or(RuntimeError::InvalidSeatMessage)?
-                                    .id();
-                                stop_continuation = Some((anchor, vec![draft]));
-                                final_reasoning.clear();
-                                turn_loop.record_tool_round();
+                                finishing = true;
                                 continue 'generation_turns;
                             }
                         }

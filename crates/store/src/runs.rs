@@ -186,6 +186,23 @@ pub(crate) fn end_run(
             error
         ],
     )?;
+    // A reply remains recoverable until its reader finishes, including across a crash.
+    if state == RunState::Completed {
+        transaction.execute(
+            "UPDATE tasks SET state='completed', revision=revision+1
+             WHERE state='pending' AND id IN (SELECT task_id FROM pending_messages WHERE claimed_run=?1)",
+            [context.run.to_string()],
+        )?;
+        transaction.execute(
+            "DELETE FROM pending_messages WHERE claimed_run=?1",
+            [context.run.to_string()],
+        )?;
+    } else {
+        transaction.execute(
+            "UPDATE pending_messages SET claimed_run=NULL WHERE claimed_run=?1",
+            [context.run.to_string()],
+        )?;
+    }
     if state == RunState::Completed && context.task().is_some() {
         crate::seat_view::capture_final_reply(transaction, context.run)?;
     }
