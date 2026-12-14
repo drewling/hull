@@ -1,5 +1,5 @@
-//! Turns the saved selection and the models enabled in Settings into menu rows, named from the
-//! discovered catalogs.
+//! Turns the saved selection, enabled Settings models and safe live OpenAI candidates into menu
+//! rows.
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use hull_core::SeatModelRoute;
@@ -62,6 +62,10 @@ pub(super) fn choices(
     let names = route_display_names(settings);
     let mut groups: BTreeMap<(bool, &'static str), Vec<ModelPickerChoice>> = BTreeMap::new();
     let mut seen = HashSet::new();
+    let configured: HashSet<_> = summaries
+        .iter()
+        .map(|route| identity(route, &route.model))
+        .collect();
     seen.extend(
         summaries
             .iter()
@@ -103,6 +107,40 @@ pub(super) fn choices(
         }
         rows.extend(group);
     }
+    // A fresh signed-in OpenAI catalog may contain models which have not yet been enabled in
+    // Settings. They are not selectable until that explicit opt-in creates a normal route.
+    let mut candidates = Vec::new();
+    for found in discovered {
+        let Some(route) = summaries.iter().find(|route| route.id == found.route_id) else {
+            continue;
+        };
+        if route.oauth_provider != Some(hull_runtime::auth::AuthProvider::OpenAi)
+            || !route.has_credential_metadata
+        {
+            continue;
+        }
+        let source = route.credential_route.as_ref().unwrap_or(&route.id);
+        let key = (source.as_str().to_owned(), found.model.id.clone());
+        if configured.contains(&key) || !seen.insert(key) {
+            continue;
+        }
+        candidates.push(ModelPickerChoice {
+            label: crate::model_display::label(
+                &found.model.id,
+                found.model.display_name.as_deref(),
+            ),
+            route_label: Some("Availability not checked".to_owned()),
+            target: Some(ModelChoiceTarget::ManageDiscovered {
+                route: source.as_str().to_owned(),
+                model: found.model.id.clone(),
+            }),
+            ..Default::default()
+        });
+    }
+    if let Some(first) = candidates.first_mut() {
+        first.heading = Some("More models".to_owned());
+    }
+    rows.extend(candidates);
     rows
 }
 

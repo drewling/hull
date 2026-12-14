@@ -189,7 +189,7 @@ impl ModelPicker {
                 }
                 return;
             }
-            ModelChoiceTarget::OpenSettings => return,
+            ModelChoiceTarget::OpenSettings | ModelChoiceTarget::ManageDiscovered { .. } => return,
             _ => {}
         }
         if (self.loading && self.retry_choice.as_ref() != Some(&target)) || self.saving {
@@ -395,7 +395,9 @@ async fn save_model_choice(
 ) -> Result<SeatModelSelection, ()> {
     let result = match target {
         ModelChoiceTarget::Configured(target) => data.request_seat_model_change(seat, target).await,
-        ModelChoiceTarget::OpenSettings | ModelChoiceTarget::Refresh => {
+        ModelChoiceTarget::OpenSettings
+        | ModelChoiceTarget::ManageDiscovered { .. }
+        | ModelChoiceTarget::Refresh => {
             return Err(());
         }
     };

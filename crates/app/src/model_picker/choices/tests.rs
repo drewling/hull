@@ -109,3 +109,68 @@ fn only_models_enabled_in_settings_are_offered() {
         Some(ModelChoiceTarget::Configured(route)) if route.route_id == "base"
     ));
 }
+
+#[test]
+fn fresh_openai_models_open_their_exact_settings_checkbox() {
+    let base = RouteId::from("openai_siwc");
+    let mut openai = configured_summary(base.clone(), "openai-siwc", None, "gpt-6.2-astra");
+    openai.provider_name = "OpenAI";
+    openai.oauth_provider = Some(hull_runtime::auth::AuthProvider::OpenAi);
+    let settings = HostProviderRouteSettings {
+        route_summaries: vec![openai],
+        ..HostProviderRouteSettings::default()
+    };
+    let mut discovered = catalog_models([
+        (base.clone(), "gpt-6.2-astra".to_owned()),
+        (base, "gpt-6.3-astra".to_owned()),
+    ]);
+    discovered[1].model.display_name = Some("GPT-6.3 Astra".to_owned());
+
+    let shown = choices(&settings, None, &discovered);
+
+    assert_eq!(shown.len(), 2);
+    assert_eq!(shown[1].heading.as_deref(), Some("More models"));
+    assert_eq!(shown[1].label, "GPT-6.3 Astra");
+    assert_eq!(
+        shown[1].route_label.as_deref(),
+        Some("Availability not checked")
+    );
+    assert!(matches!(
+        &shown[1].target,
+        Some(ModelChoiceTarget::ManageDiscovered { route, model })
+            if route == "openai_siwc" && model == "gpt-6.3-astra"
+    ));
+}
+
+#[test]
+fn disabled_openai_models_stay_out_of_more_models() {
+    let base = RouteId::from("openai_siwc");
+    let mut openai = configured_summary(base.clone(), "openai-siwc", None, "gpt-6.2-astra");
+    openai.provider_name = "OpenAI";
+    openai.oauth_provider = Some(hull_runtime::auth::AuthProvider::OpenAi);
+    let mut disabled = configured_summary(
+        RouteId::from("gpt-6.3-astra"),
+        "openai-siwc-gpt-6.3-astra",
+        Some(base.clone()),
+        "gpt-6.3-astra",
+    );
+    disabled.enabled = false;
+    disabled.provider_name = "OpenAI";
+    disabled.oauth_provider = Some(hull_runtime::auth::AuthProvider::OpenAi);
+    let settings = HostProviderRouteSettings {
+        route_summaries: vec![openai, disabled],
+        ..HostProviderRouteSettings::default()
+    };
+
+    let shown = choices(
+        &settings,
+        None,
+        &catalog_models([(base, "gpt-6.3-astra".to_owned())]),
+    );
+
+    assert!(
+        shown
+            .iter()
+            .all(|choice| choice.heading.as_deref() != Some("More models"))
+    );
+}
