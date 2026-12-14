@@ -140,6 +140,17 @@ in this idle launch, so lowering it is not an evidenced reduction. The remaining
 mostly shared clean mappings, window backing storage and allocator residency. The 64 MiB
 one-seat target remains unmet.
 
+On 2026-12-14, signed Dev build `45c53f534` measured median app RSS of 111.7, 111.5 and
+111.3 MiB at one, five and 20 idle seats. The matching Runtime medians were 14.7, 14.6 and
+15.0 MiB, leaving about 97, 97 and 96.3 MiB of UI overhead. A 300-delta stream measured
+112.1 / 119.0 / 119.1 MiB (idle / peak / settled). Preview cycles measured 113.8 / 154.3 /
+126.3 MiB at 20 cycles and 113.6 / 127.8 / 127.8 MiB at 60. All 20 concurrent 300-delta
+streams completed. Across 65 samples while they overlapped, median app RSS was 128.7 MiB,
+or 113.7 MiB over the 20-seat Runtime baseline, within the 128 MiB active-work target.
+The standard `measure-seats` sampler did not retain enough Runtime samples on this run even
+though its helper completed every phase, so the idle figures above use ten explicit one-second
+samples after a ten-second settle from the same helper and signed app.
+
 Long tool-heavy runs (#6921), `measure_seats` release example, one seat, 100 `project.read_file` rounds, tool results of
 128 KiB (13.1 MB of results) and 2 KiB: peak live heap bytes 14.3 MB and 1.2 MB, so the loop holds each result once plus about
 10% overhead and nothing is dropped; the model still sees every result until compaction. A run with four 1 MiB screenshots
