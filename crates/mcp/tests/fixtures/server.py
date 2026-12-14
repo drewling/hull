@@ -253,6 +253,14 @@ class Handler(BaseHTTPRequestHandler):
         if init_log and message.get("method") == "initialize":
             with open(init_log, "a", encoding="utf-8") as log:
                 log.write("initialize\n")
+        denied = os.environ.get("MCP_DENY_FIRST_CALL")
+        if denied and message.get("method") == "tools/call" and not os.path.exists(denied):
+            open(denied, "w").close()
+            self.send_response(401)
+            self.send_header("WWW-Authenticate", "Bearer")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         expire = os.environ.get("MCP_EXPIRE_ON_CALL")
         if expire and message.get("method") == "tools/call" and not os.path.exists(expire):
             # The first call finds its session gone; the marker lets a new session succeed.

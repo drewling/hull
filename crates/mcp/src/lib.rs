@@ -694,7 +694,11 @@ impl McpSession {
             {
                 McpCallOutcome::Succeeded
             }
-            Err(error) if error.needs_sign_in() => McpCallOutcome::NeedsSignIn,
+            Err(error)
+                if error.needs_sign_in() || error.cause() == Some(FailureCause::AuthRejected) =>
+            {
+                McpCallOutcome::NeedsSignIn
+            }
             _ => McpCallOutcome::Failed,
         };
         self.last_call_outcome

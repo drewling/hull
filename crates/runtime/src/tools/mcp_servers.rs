@@ -163,14 +163,32 @@ async fn list(runtime: &Runtime, only: Option<&str>) -> ToolOutcome {
 }
 
 async fn test(runtime: &Runtime, name: String) -> ToolOutcome {
-    match runtime.test_host_mcp_server(name).await {
+    let mut result = match runtime.test_host_mcp_server(name.clone()).await {
         Ok(HostMcpTestResult::Connected(tools)) => {
-            tool_success(serde_json::json!({"status": "connected", "tools": tools}).to_string())
+            serde_json::json!({"status": "tools_listed", "tools": tools})
         }
-        Ok(HostMcpTestResult::Failed(failure)) => tool_success(
-            serde_json::json!({"status": "failed", "reason": format!("{failure:?}")}).to_string(),
-        ),
-        Err(error) => failure(&error),
+        Ok(HostMcpTestResult::Failed(reason)) => {
+            serde_json::json!({"status": "failed", "reason": format!("{reason:?}")})
+        }
+        Err(error) => return failure(&error),
+    };
+    let servers = match runtime.host_mcp_servers().await {
+        Ok(servers) => servers,
+        Err(error) => return failure(&error),
+    };
+    let Some(server) = servers.iter().find(|server| server.name == name) else {
+        return failure(&RuntimeError::McpRegistryChanged);
+    };
+    result["last_call"] = call_status(server.last_call).into();
+    tool_success(result.to_string())
+}
+
+fn call_status(outcome: HostMcpCallOutcome) -> &'static str {
+    match outcome {
+        HostMcpCallOutcome::Unknown => "unknown",
+        HostMcpCallOutcome::Succeeded => "succeeded",
+        HostMcpCallOutcome::Failed => "failed",
+        HostMcpCallOutcome::NeedsSignIn => "needs_sign_in",
     }
 }
 
@@ -195,12 +213,7 @@ fn summary_json(server: &HostMcpSummary) -> serde_json::Value {
             HostMcpTransport::Unknown => "unknown",
         },
         "enabled": server.enabled,
-        "last_call": match server.last_call {
-            HostMcpCallOutcome::Unknown => "unknown",
-            HostMcpCallOutcome::Succeeded => "succeeded",
-            HostMcpCallOutcome::Failed => "failed",
-            HostMcpCallOutcome::NeedsSignIn => "needs_sign_in",
-        },
+        "last_call": call_status(server.last_call),
         "status": match server.status {
             HostMcpRecordedStatus::NotObserved => "not_observed",
             HostMcpRecordedStatus::ToolsListed => "tools_listed",

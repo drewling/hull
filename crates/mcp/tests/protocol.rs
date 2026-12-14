@@ -402,6 +402,60 @@ async fn a_401_from_the_server_is_reported_as_needing_sign_in() {
     );
 }
 
+#[tokio::test]
+async fn discovery_preserves_a_rejected_call_until_an_authorized_call_succeeds() {
+    if !python_available() {
+        eprintln!("skipped: python3 not found on PATH");
+        return;
+    }
+    let root = temp_root();
+    let (_child, port) =
+        start_http_fixture(&[("MCP_DENY_FIRST_CALL", root.join("denied").as_os_str())]).await;
+    let project = ProjectId::new();
+    let session = McpSession::connect_http(
+        session_key(project),
+        format!("http://127.0.0.1:{port}/mcp"),
+        hull_mcp::HttpHeaders::default(),
+        None,
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    let cancel = CancellationToken::new();
+    let catalog = session.discover_tools().await.unwrap();
+    let call = make_call(
+        project,
+        catalog.revision,
+        tool_schema(&catalog.tools, "echo"),
+        "hello",
+    );
+    assert!(
+        session
+            .invoke_with_dispatch_hook(&call, &cancel, || ())
+            .await
+            .is_err()
+    );
+    let catalog = session.discover_tools().await.unwrap();
+    assert_eq!(
+        session.last_call_outcome(),
+        hull_mcp::McpCallOutcome::NeedsSignIn
+    );
+    let call = make_call(
+        project,
+        catalog.revision,
+        tool_schema(&catalog.tools, "echo"),
+        "again",
+    );
+    session
+        .invoke_with_dispatch_hook(&call, &cancel, || ())
+        .await
+        .unwrap();
+    assert_eq!(
+        session.last_call_outcome(),
+        hull_mcp::McpCallOutcome::Succeeded
+    );
+}
+
 /// Connects over HTTP with the given headers, discovers tools and makes one call.
 async fn discover_and_call(
     port: u16,

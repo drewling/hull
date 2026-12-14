@@ -39,14 +39,7 @@ pub enum HostMcpRecordedStatus {
     NeedsSignIn,
 }
 
-/// Outcome of the latest call on this live server session. Tool discovery does not change it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum HostMcpCallOutcome {
-    Unknown,
-    Succeeded,
-    Failed,
-    NeedsSignIn,
-}
+pub use hull_mcp::McpCallOutcome as HostMcpCallOutcome;
 
 /// Outcome of connecting to a host server once to see its tools.
 #[derive(Clone, Debug, Eq, PartialEq)]

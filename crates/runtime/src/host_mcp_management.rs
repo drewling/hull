@@ -68,14 +68,7 @@ impl Runtime {
                     &server,
                     status,
                     session.map_or(HostMcpCallOutcome::Unknown, |session| {
-                        match session.last_call_outcome() {
-                            hull_mcp::McpCallOutcome::Unknown => HostMcpCallOutcome::Unknown,
-                            hull_mcp::McpCallOutcome::Succeeded => HostMcpCallOutcome::Succeeded,
-                            hull_mcp::McpCallOutcome::Failed => HostMcpCallOutcome::Failed,
-                            hull_mcp::McpCallOutcome::NeedsSignIn => {
-                                HostMcpCallOutcome::NeedsSignIn
-                            }
-                        }
+                        session.last_call_outcome()
                     }),
                     is_builtin(&name, &saved_registry),
                 )
