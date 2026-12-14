@@ -4,7 +4,7 @@ use super::*;
 fn reopening_after_reset_keeps_the_preserved_data_notice() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("hull.sqlite3");
-    let previous_version = CURRENT_SCHEMA_VERSION - 1;
+    let previous_version = BASELINE_SCHEMA_VERSION - 1;
     let backup_name = format!("hull.sqlite3.v{previous_version}.bak");
     let backup = directory.path().join(&backup_name);
     std::fs::write(&backup, b"preserved database").unwrap();
@@ -154,7 +154,7 @@ fn leave_uncheckpointed_older_database(path: &Path, older: i64) {
 fn reset_moves_the_old_database_and_its_wal_to_a_versioned_backup() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("hull.sqlite3");
-    let older = CURRENT_SCHEMA_VERSION - 1;
+    let older = BASELINE_SCHEMA_VERSION - 1;
     leave_uncheckpointed_older_database(&path, older);
 
     let store = Store::open(&path).unwrap();
@@ -278,4 +278,180 @@ fn orphaned_backup_blocks_a_fresh_store_when_no_sidecars_remain() {
     ));
     assert!(!path.exists());
     assert_eq!(std::fs::read(backup).unwrap(), b"preserved database");
+}
+
+fn schema_shape(connection: &Connection) -> Vec<String> {
+    let mut shape = Vec::new();
+    let mut tables = connection
+        .prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
+        .unwrap();
+    for table in tables
+        .query_map([], |row| row.get::<_, String>(0))
+        .unwrap()
+        .map(Result::unwrap)
+    {
+        let mut columns = connection
+            .prepare(&format!(
+                "SELECT name,type,\"notnull\",dflt_value,pk FROM pragma_table_info('{table}')"
+            ))
+            .unwrap();
+        let mut rows: Vec<String> = columns
+            .query_map([], |row| {
+                Ok(format!(
+                    "{table}.{}:{}:{}:{:?}:{}",
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, i64>(4)?
+                ))
+            })
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        rows.sort();
+        shape.extend(rows);
+    }
+    let mut indexes = connection
+        .prepare("SELECT name,tbl_name FROM sqlite_master WHERE type='index' ORDER BY name")
+        .unwrap();
+    shape.extend(
+        indexes
+            .query_map([], |row| {
+                Ok(format!(
+                    "index {} on {}",
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?
+                ))
+            })
+            .unwrap()
+            .map(Result::unwrap),
+    );
+    shape
+}
+
+#[test]
+fn current_version_is_the_baseline_plus_one_per_migration() {
+    assert_eq!(
+        CURRENT_SCHEMA_VERSION,
+        BASELINE_SCHEMA_VERSION + MIGRATIONS.len() as i64
+    );
+}
+
+#[test]
+fn baseline_plus_migrations_equals_the_fresh_install_schema() {
+    let upgraded = Connection::open_in_memory().unwrap();
+    upgraded
+        .execute_batch(include_str!("../baseline_schema.sql"))
+        .unwrap();
+    for step in MIGRATIONS {
+        upgraded.execute_batch(step).unwrap();
+    }
+    let fresh = Connection::open_in_memory().unwrap();
+    fresh
+        .execute_batch(include_str!("../current_schema.sql"))
+        .unwrap();
+    assert_eq!(schema_shape(&upgraded), schema_shape(&fresh));
+}
+
+#[test]
+fn migration_steps_upgrade_a_baseline_database_and_keep_its_data() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("hull.sqlite3");
+    let mut connection = Connection::open(&path).unwrap();
+    connection
+        .execute_batch(include_str!("../baseline_schema.sql"))
+        .unwrap();
+    let transaction = connection.transaction().unwrap();
+    provision_hull_lead(&transaction).unwrap();
+    transaction.commit().unwrap();
+    connection
+        .pragma_update(None, "user_version", BASELINE_SCHEMA_VERSION)
+        .unwrap();
+
+    let steps = [
+        "ALTER TABLE seats ADD COLUMN nickname TEXT",
+        "UPDATE seats SET nickname='first'",
+    ];
+    migrate(&mut connection, &steps, BASELINE_SCHEMA_VERSION).unwrap();
+    let (role, nickname): (String, String) = connection
+        .query_row("SELECT role,nickname FROM seats", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .unwrap();
+    assert_eq!((role.as_str(), nickname.as_str()), ("lead", "first"));
+    let version: i64 = connection
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, BASELINE_SCHEMA_VERSION + 2);
+
+    // A failing step rolls back alone and leaves the version at the last good step.
+    let bad = ["ALTER TABLE seats ADD COLUMN extra TEXT", "NOT SQL"];
+    connection
+        .pragma_update(None, "user_version", BASELINE_SCHEMA_VERSION)
+        .unwrap();
+    connection
+        .execute_batch("ALTER TABLE seats DROP COLUMN nickname")
+        .unwrap();
+    assert!(migrate(&mut connection, &bad, BASELINE_SCHEMA_VERSION).is_err());
+    let version: i64 = connection
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, BASELINE_SCHEMA_VERSION + 1);
+}
+
+#[test]
+fn a_database_from_a_newer_hull_is_refused_and_left_untouched() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("hull.sqlite3");
+    drop(Store::open(&path).unwrap());
+    let connection = Connection::open(&path).unwrap();
+    let newer = CURRENT_SCHEMA_VERSION + 1;
+    connection.pragma_update(None, "user_version", newer).unwrap();
+    drop(connection);
+
+    let error = Store::open(&path).err().unwrap();
+    assert!(matches!(
+        error,
+        StoreError::Open(crate::StoreOpenError::NewerData { found }) if found == newer
+    ));
+    assert!(database_backups(&path).unwrap().is_empty());
+    let connection = Connection::open(&path).unwrap();
+    let version: i64 = connection
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, newer);
+}
+
+#[test]
+fn opening_a_baseline_database_keeps_its_data() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("hull.sqlite3");
+    let mut connection = Connection::open(&path).unwrap();
+    connection
+        .execute_batch(include_str!("../baseline_schema.sql"))
+        .unwrap();
+    let transaction = connection.transaction().unwrap();
+    provision_hull_lead(&transaction).unwrap();
+    transaction.commit().unwrap();
+    connection
+        .pragma_update(None, "application_id", HULL_APPLICATION_ID)
+        .unwrap();
+    connection
+        .pragma_update(None, "user_version", BASELINE_SCHEMA_VERSION)
+        .unwrap();
+    drop(connection);
+
+    let store = Store::open(&path).unwrap();
+    assert_eq!(store.moved_aside_as(), None);
+    drop(store);
+    let connection = Connection::open(&path).unwrap();
+    let version: i64 = connection
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, CURRENT_SCHEMA_VERSION);
+    let seats: i64 = connection
+        .query_row("SELECT COUNT(*) FROM seats", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(seats, 1);
 }

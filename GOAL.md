@@ -2,7 +2,7 @@
 
 Hull is a fast, light Rust macOS app for teams of AI agents on one shared harness. It is new code, not a fork. `DECISIONS.md` holds binding decisions; `docs/alpha-audit.md` lists unfinished work.
 
-## Alpha bar
+## Beta bar
 
 The inbox, seats and away mode work; the app is fast, light, polished and installable. Build the simplest version. The UI is keyboard-first with a command palette. Reference Claude Code, ChatGPT and t3code for agent surfaces; Zed, gpui-component and Mobbin for chrome and patterns. FigCraft is the visual spec.
 
@@ -36,12 +36,12 @@ A seat includes the Hull lead and project leads.
 24. **File viewer:** file paths an agent mentions (absolute, `~/`, relative and named files with a known extension, with or without a line) open in a read-only side panel with a project file tree, previewing any UTF-8 text file and common images, preserving drafts and path rules.
 25. **Code mode, computer and browser use:** MCP tools are reached through `code_mode`, which chains calls and returns only selected results. Built-in `computer-use` and `browser-use` MCP servers run the Cua Driver bundled in Hull.app under Hull's own macOS permissions, with Cua Perception downloaded in the background.
 
-Before an alpha prerelease, run one short real-model smoke test with the owner's provider.
+Before a beta prerelease, run one short real-model smoke test with the owner's provider.
 
 ## Secrets and safety
 
 Never print or commit keys or tokens. Store keys and tokens in Hull's 0600 credential file under the data directory. Open agent-supplied links only on user action; sanitise destinations, allow only HTTP(S) browser links and refuse executable files in the default app.
 
-## Not in alpha
+## Not in beta
 
 Deep plugins, phone access and a separate swarm engine. Keep clean extension points and allow future remote inbox notifications.

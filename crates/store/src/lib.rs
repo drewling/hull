@@ -111,7 +111,11 @@ pub(crate) use work_validation::{
 
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
-/// Current SQLite schema version used by the Store.
+/// Schema version of the frozen beta baseline, `baseline_schema.sql`. Databases below it are
+/// moved aside; databases at or above it are upgraded by `persistence::MIGRATIONS`.
+const BASELINE_SCHEMA_VERSION: i64 = 113;
+/// Current SQLite schema version: the baseline plus one per migration. The release workflow
+/// reads this literal, and a test checks it against `persistence::MIGRATIONS`.
 pub const CURRENT_SCHEMA_VERSION: i64 = 114;
 /// SQLite `application_id` stamped on every Hull database ("HULL" in ASCII).
 const HULL_APPLICATION_ID: i64 = 0x4855_4C4C;
@@ -207,6 +211,10 @@ pub enum StoreOpenError {
     SqliteTooOld {
         found: String,
     },
+    /// The data was written by a newer Hull. It is left untouched.
+    NewerData {
+        found: i64,
+    },
 }
 
 impl std::fmt::Display for StoreOpenError {
@@ -224,6 +232,10 @@ impl std::fmt::Display for StoreOpenError {
             Self::SqliteTooOld { .. } => f.write_str(
                 "Hull needs a newer local database library. Update Hull, then try again.",
             ),
+            Self::NewerData { found } => write!(
+                f,
+                "This data was saved by a newer version of Hull (database version {found}). Update Hull to open it; nothing was changed."
+            ),
         }
     }
 }
@@ -232,7 +244,7 @@ impl std::error::Error for StoreOpenError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::DataReset { source, .. } => Some(source.as_ref()),
-            Self::CoordinatorAlreadyRunning | Self::SqliteTooOld { .. } => None,
+            Self::CoordinatorAlreadyRunning | Self::SqliteTooOld { .. } | Self::NewerData { .. } => None,
         }
     }
 }

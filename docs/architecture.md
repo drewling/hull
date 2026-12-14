@@ -19,8 +19,9 @@ The graph and the edge rules are in [RUST.md#layering](RUST.md#layering), enforc
   synchronous; `hull-runtime` reaches it through `spawn_blocking`.
 - One process owns a data dir. A second opener fails on the store lock instead of sharing it.
   Test: `second_process_cannot_open_an_active_store` (store/tests/integration/coordinator.rs).
-- The schema is fresh data in alpha. `Store::open` resets only a database it can identify as
-  Hull's and rejects anything else; see RUST.md invariant 9.
+- Schema 113 is the frozen beta baseline. `Store::open` upgrades a Hull database at or above it
+  step by step after copying it, refuses one from a newer Hull, and moves aside one from before
+  the baseline; anything unidentified is moved aside too. See RUST.md invariant 9.
 - Every conversation (Hull chat, project leads, seats, the CLI) runs the one harness in
   `hull-runtime`. A crash loses at most the in-flight turn.
 
@@ -42,7 +43,7 @@ a missing measurement is not a pass, and a miss means investigate, not relabel.
 
 | Metric | Target |
 |---|---|
-| Cold launch to usable shell (alpha) | median under 2 s, no observed startup stall |
+| Cold launch to usable shell | median under 2 s, no observed startup stall |
 | Main-thread work per demanded frame | p95 5 ms, p99 8.3 ms |
 | Scroll at 60 Hz | at most 1% missed frames, no stall over 100 ms |
 | Scroll input to visible update | p95 50 ms, p99 100 ms |

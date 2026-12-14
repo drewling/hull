@@ -1,6 +1,6 @@
 # Contributing to Hull
 
-Thanks for helping. Hull is alpha and macOS only, so expect things to move. [GOAL.md](GOAL.md) says what Hull does, [DECISIONS.md](DECISIONS.md) records the choices behind it and [docs/architecture.md](docs/architecture.md) shows how the crates fit together. Agents working in this repo also follow [AGENTS.md](AGENTS.md).
+Thanks for helping. Hull is beta and macOS only, so expect things to move. [GOAL.md](GOAL.md) says what Hull does, [DECISIONS.md](DECISIONS.md) records the choices behind it and [docs/architecture.md](docs/architecture.md) shows how the crates fit together. Agents working in this repo also follow [AGENTS.md](AGENTS.md).
 
 ## Issues
 
