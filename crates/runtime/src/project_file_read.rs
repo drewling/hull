@@ -100,6 +100,7 @@ impl Runtime {
                     hash: hash.clone(),
                     page_range,
                     identity: identity.clone(),
+                    usable_in_same_round: false,
                 },
             );
         }

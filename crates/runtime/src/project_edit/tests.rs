@@ -33,6 +33,7 @@ fn edit_receipt_survives_intervening_rounds_but_is_scoped_to_run() {
             hash: hash.clone(),
             page_range: None,
             identity: identity(),
+            usable_in_same_round: false,
         },
     );
 
@@ -42,6 +43,7 @@ fn edit_receipt_survives_intervening_rounds_but_is_scoped_to_run() {
             hash: ContentHash::sha256(b"later"),
             page_range: None,
             identity: identity(),
+            usable_in_same_round: false,
         },
     );
     assert!(
@@ -55,12 +57,50 @@ fn edit_receipt_survives_intervening_rounds_but_is_scoped_to_run() {
             hash,
             page_range: None,
             identity: identity(),
+            usable_in_same_round: false,
         })
     );
     // A receipt stays until a success, a changed file or a new read replaces it.
     assert!(
         ledger
             .receipt_for_edit(project, seat, run, 2, "src/lib.rs")
+            .is_some()
+    );
+}
+
+#[test]
+fn installed_receipt_can_feed_a_later_sibling_but_a_read_cannot() {
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let run = RunId::new();
+    let mut ledger = ReadLedger::default();
+    let key = (project, seat, run, 2, "notes.txt".to_owned());
+    ledger.record(
+        key.clone(),
+        ReadReceipt {
+            hash: ContentHash::sha256(b"before"),
+            page_range: None,
+            identity: identity(),
+            usable_in_same_round: false,
+        },
+    );
+    assert!(
+        ledger
+            .receipt_for_edit(project, seat, run, 2, "notes.txt")
+            .is_none()
+    );
+    ledger.record(
+        key,
+        ReadReceipt {
+            hash: ContentHash::sha256(b"after"),
+            page_range: None,
+            identity: identity(),
+            usable_in_same_round: true,
+        },
+    );
+    assert!(
+        ledger
+            .receipt_for_edit(project, seat, run, 2, "notes.txt")
             .is_some()
     );
 }

@@ -1,6 +1,6 @@
 //! Cross-project listing, project adding, messaging and Away-decision tools.
 
-use super::{invalid_tool_arguments, schema, tool_error};
+use super::{invalid_tool_arguments_for, schema, tool_error};
 use crate::{
     NativeSearchContext, PreToolUseSpec, ProjectFolderAdded, ProjectFolderImportError, Runtime,
     RuntimeError, ToolExecutionContext,
@@ -87,7 +87,8 @@ pub(crate) async fn dispatch(
     if (call.name() == "project.rename_seat" && call.provider_call_id().is_none())
         || !crate::tool_schema::tool_arguments_match(&schema.schema, call.arguments())
     {
-        return Ok((call, invalid_tool_arguments()));
+        let outcome = invalid_tool_arguments_for(schema, call.arguments());
+        return Ok((call, outcome));
     }
     let original = call.clone();
     if let Some(paths) = runtime.hook_paths_for_run(context.run.project()) {

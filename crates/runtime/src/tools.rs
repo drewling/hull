@@ -181,6 +181,19 @@ pub(crate) fn invalid_tool_arguments() -> ToolOutcome {
     )
 }
 
+pub(crate) fn invalid_tool_arguments_for(
+    schema: &hull_core::ToolSchema,
+    arguments: &serde_json::Value,
+) -> ToolOutcome {
+    tool_error(
+        "invalid_tool_arguments",
+        format!(
+            "tool arguments are invalid: {}; correct it and try again",
+            crate::tool_schema::tool_arguments_error(&schema.schema, arguments)
+        ),
+    )
+}
+
 pub(crate) fn no_project() -> ToolOutcome {
     tool_error("project_required", "This tool needs a project run.")
 }

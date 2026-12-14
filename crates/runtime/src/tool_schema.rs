@@ -78,6 +78,54 @@ pub(super) fn tool_arguments_match(
     true
 }
 
+/// A safe correction for rejected arguments. It includes schema field names, never values.
+pub(super) fn tool_arguments_error(
+    schema: &serde_json::Value,
+    arguments: &serde_json::Value,
+) -> String {
+    let Some(arguments) = arguments.as_object() else {
+        return "arguments must be an object".into();
+    };
+    let Some(schema) = schema.as_object() else {
+        return "arguments do not match this tool's schema".into();
+    };
+    if let Some(name) = schema
+        .get("required")
+        .and_then(serde_json::Value::as_array)
+        .and_then(|required| {
+            required
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .find(|name| !arguments.contains_key(*name))
+        })
+    {
+        return format!("`{name}` is required");
+    }
+    let properties = schema
+        .get("properties")
+        .and_then(serde_json::Value::as_object);
+    if schema
+        .get("additionalProperties")
+        .and_then(serde_json::Value::as_bool)
+        == Some(false)
+        && let Some(name) = arguments
+            .keys()
+            .find(|name| !properties.is_some_and(|properties| properties.contains_key(*name)))
+    {
+        return format!("`{name}` is not accepted by this tool");
+    }
+    if let Some(properties) = properties
+        && let Some((name, _)) = arguments.iter().find(|(name, value)| {
+            properties
+                .get(*name)
+                .is_some_and(|property| !value_matches_schema(value, property))
+        })
+    {
+        return format!("`{name}` has the wrong type or format");
+    }
+    "arguments conflict; use exactly one supported argument combination".into()
+}
+
 pub(super) fn supported_host_tool_schema(schema: &serde_json::Value) -> bool {
     let Some(object) = schema.as_object() else {
         return false;
@@ -274,7 +322,28 @@ fn string_length_matches(value: &serde_json::Value, schema: &serde_json::Value) 
 
 #[cfg(test)]
 mod tests {
-    use super::{supported_host_tool_schema, tool_arguments_match};
+    use super::{supported_host_tool_schema, tool_arguments_error, tool_arguments_match};
+
+    #[test]
+    fn argument_errors_name_a_safe_field_and_never_its_value() {
+        let schema = serde_json::json!({
+            "type": "object",
+            "properties": {"project_id": {"type": "string"}},
+            "required": ["project_id"],
+            "additionalProperties": false
+        });
+        assert_eq!(
+            tool_arguments_error(&schema, &serde_json::json!({})),
+            "`project_id` is required"
+        );
+        assert_eq!(
+            tool_arguments_error(&schema, &serde_json::json!({"project_id": 1})),
+            "`project_id` has the wrong type or format"
+        );
+        let message = tool_arguments_error(&schema, &serde_json::json!({"unexpected": "secret"}));
+        assert_eq!(message, "`unexpected` is not accepted by this tool");
+        assert!(!message.contains("secret"));
+    }
 
     #[test]
     fn host_tool_schema_accepts_and_enforces_max_items() {

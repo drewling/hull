@@ -25,6 +25,8 @@ pub(super) struct ReadReceipt {
     pub(super) hash: ContentHash,
     pub(super) page_range: Option<Range<u64>>,
     pub(super) identity: ProjectMutationEntryIdentity,
+    /// A successful edit or patch can safely feed a later sibling in the same batch.
+    pub(super) usable_in_same_round: bool,
 }
 
 impl ReadLedger {
@@ -48,11 +50,11 @@ impl ReadLedger {
     ) -> Option<ReadReceipt> {
         self.receipts
             .iter()
-            .filter(|(key, _)| {
+            .filter(|(key, receipt)| {
                 key.0 == project
                     && key.1 == seat
                     && key.2 == run
-                    && key.3 < edit_round
+                    && (key.3 < edit_round || (key.3 == edit_round && receipt.usable_in_same_round))
                     && key.4 == path
             })
             .max_by_key(|(key, _)| key.3)
@@ -75,16 +77,9 @@ pub(super) fn record_read(runtime: &Runtime, key: ReadReceiptKey, receipt: ReadR
         .record(key, receipt);
 }
 
-/// Record the version Hull just installed so the agent's next edit or patch in the same tool
-/// batch still counts as following its read. Filed one round back because `receipt_for_edit`
-/// only trusts earlier rounds.
+/// Record the version Hull just installed so a later sibling in the same batch can use it.
 pub(super) fn record_installed_read(runtime: &Runtime, key: ReadReceiptKey, receipt: ReadReceipt) {
-    let (project, seat, run, round, path) = key;
-    record_read(
-        runtime,
-        (project, seat, run, round.saturating_sub(1), path),
-        receipt,
-    );
+    record_read(runtime, key, receipt);
 }
 
 pub(super) fn read_receipt(
@@ -338,6 +333,7 @@ pub(super) async fn edit(
                         hash: written.new_hash,
                         page_range: None,
                         identity,
+                        usable_in_same_round: true,
                     },
                 );
             }

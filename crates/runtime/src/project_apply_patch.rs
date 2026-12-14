@@ -201,6 +201,7 @@ impl Runtime {
                                     hash,
                                     page_range: None,
                                     identity: change.target.identity.clone(),
+                                    usable_in_same_round: true,
                                 },
                             );
                         }

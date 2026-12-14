@@ -504,7 +504,10 @@ impl Runtime {
                     call.arguments(),
                 ))
         {
-            return finish_tool_call(call, invalid_tool_arguments());
+            return finish_tool_call(
+                call.clone(),
+                crate::tools::invalid_tool_arguments_for(registration.schema(), call.arguments()),
+            );
         }
         if let Some(paths) = self.hook_paths_for_run(context.project()) {
             let hook_result = self
