@@ -130,8 +130,8 @@ fn firecrawl_and_parallel_results_normalize_and_drop_non_web_urls() {
     .unwrap();
     assert_eq!(firecrawl.len(), 1);
     assert_eq!(
-        (firecrawl[0].snippet.as_str(), firecrawl[0].provider),
-        ("one", "firecrawl")
+        (firecrawl[0].snippet.as_deref(), firecrawl[0].provider),
+        (Some("one"), "firecrawl")
     );
     let parallel = parse_results(
         WebSearchProvider::Parallel,
@@ -139,10 +139,30 @@ fn firecrawl_and_parallel_results_normalize_and_drop_non_web_urls() {
     )
     .unwrap();
     assert_eq!(
-        (parallel[0].title.as_str(), parallel[0].snippet.as_str()),
-        ("", "x y")
+        (parallel[0].title.as_str(), parallel[0].snippet.as_deref()),
+        ("", Some("x y"))
     );
     assert!(parse_results(WebSearchProvider::Exa, b"not json").is_none());
+}
+
+#[test]
+fn links_without_excerpts_remain_visible_in_mixed_and_link_only_results() {
+    for excerpt in ["", "supporting text"] {
+        let body = serde_json::json!({"results": [
+            {"url":"https://a.example","content":"  "},
+            {"url":"https://b.example","content":excerpt}
+        ]});
+        let results =
+            parse_results(WebSearchProvider::Tavily, body.to_string().as_bytes()).unwrap();
+        let links = serde_json::to_value(results).unwrap();
+        assert_eq!(links[0]["url"], "https://a.example");
+        assert_eq!(links[0].get("snippet"), Some(&serde_json::Value::Null));
+        assert_eq!(links[1]["url"], "https://b.example");
+        assert_eq!(
+            links[1]["snippet"].as_str(),
+            (!excerpt.is_empty()).then_some(excerpt)
+        );
+    }
 }
 
 fn offline_tool(data_dir: &std::path::Path) -> WebSearchTool {
