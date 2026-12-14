@@ -2,6 +2,13 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-beta.1 (2026-12-14)
+
+### Improved
+
+- Hull’s first beta keeps your projects, seats and conversations when you update from alpha.47 or later. Hull saves older databases separately and starts fresh.
+- If a newer version of Hull saved your data, this beta leaves it untouched and asks you to update.
+
 ## v0.1.0-alpha.61 (2026-12-14)
 
 ### Improved

@@ -435,6 +435,9 @@ fn opening_a_baseline_database_keeps_its_data() {
         .unwrap();
     let transaction = connection.transaction().unwrap();
     provision_hull_lead(&transaction).unwrap();
+    transaction
+        .execute("UPDATE seats SET name = 'Before upgrade'", [])
+        .unwrap();
     transaction.commit().unwrap();
     connection
         .pragma_update(None, "application_id", HULL_APPLICATION_ID)
@@ -444,14 +447,35 @@ fn opening_a_baseline_database_keeps_its_data() {
         .unwrap();
     drop(connection);
 
+    let previous = directory
+        .path()
+        .join(format!("hull.sqlite3.pre-v{BASELINE_SCHEMA_VERSION}.bak"));
+    std::fs::write(&previous, b"previous backup").unwrap();
     let store = Store::open(&path).unwrap();
     assert_eq!(store.moved_aside_as(), None);
     drop(store);
+    assert_eq!(std::fs::read(&previous).unwrap(), b"previous backup");
+    let copy = std::fs::read_dir(directory.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|file| file != &previous && file.extension().is_some_and(|ext| ext == "bak"))
+        .unwrap();
+    let original = Connection::open(copy).unwrap();
+    let version: i64 = original
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, BASELINE_SCHEMA_VERSION);
+    let seat_name = |db: &Connection| {
+        db.query_row("SELECT name FROM seats", [], |row| row.get::<_, String>(0))
+            .unwrap()
+    };
+    assert_eq!(seat_name(&original), "Before upgrade");
     let connection = Connection::open(&path).unwrap();
     let version: i64 = connection
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
     assert_eq!(version, CURRENT_SCHEMA_VERSION);
+    assert_eq!(seat_name(&connection), "Before upgrade");
     let seats: i64 = connection
         .query_row("SELECT COUNT(*) FROM seats", [], |row| row.get(0))
         .unwrap();

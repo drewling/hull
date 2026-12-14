@@ -36,6 +36,17 @@ fn alpha_build_gets_the_highest_newer_alpha() {
     );
 }
 
+#[test]
+fn alpha_can_install_beta_without_a_reset_warning() {
+    let mut beta = release("v0.1.0-beta.1", true);
+    beta.body = Some("> [!NOTE]\n> Hull upgrades your existing data and keeps a copy.".into());
+    let update = select_update("v0.1.0-alpha.61", vec![beta])
+        .unwrap()
+        .unwrap();
+    assert_eq!(update.version, "v0.1.0-beta.1");
+    assert!(!update.resets_data);
+}
+
 fn notes_versions(current: &str, releases: Vec<Release>) -> Vec<String> {
     select_update(current, releases)
         .unwrap()

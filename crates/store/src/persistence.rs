@@ -8,7 +8,10 @@ use rusqlite::{Connection, Transaction, TransactionBehavior};
 use std::{
     ffi::CString,
     fs::{File, OpenOptions},
-    os::unix::{ffi::OsStrExt, fs::MetadataExt},
+    os::unix::{
+        ffi::OsStrExt,
+        fs::{MetadataExt, OpenOptionsExt},
+    },
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -398,19 +401,32 @@ fn migrate(connection: &mut Connection, steps: &[&str], version: i64) -> Result<
     Ok(())
 }
 
-/// Copies the database next to itself as `<name>.pre-v<version>.bak`, replacing an older copy
-/// from a failed attempt. The name does not match `database_backups`, so it is not reported as
-/// moved-aside data.
+/// A retry must leave the previous backup intact, even if the new copy fails.
 fn backup_before_migration(
     connection: &Connection,
     path: &Path,
     version: i64,
 ) -> Result<(), StoreError> {
-    let backup = format!("{}.pre-v{version}.bak", path.as_os_str().to_string_lossy());
-    if Path::new(&backup).try_exists()? {
-        std::fs::remove_file(&backup)?;
+    let path = path.to_str().ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid database path")
+    })?;
+    let mut backup = format!("{path}.pre-v{version}.bak");
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true).mode(0o600);
+    if let Err(error) = options.open(&backup) {
+        if error.kind() != std::io::ErrorKind::AlreadyExists {
+            return Err(error.into());
+        }
+        let now = jiff::Timestamp::now().as_nanosecond();
+        backup = format!("{path}.pre-v{version}.{now}.bak");
+        options.open(&backup)?;
     }
-    connection.execute("VACUUM INTO ?1", [&backup])?;
+    if let Err(error) = connection.execute("VACUUM INTO ?1", [&backup]) {
+        if let Err(cleanup) = std::fs::remove_file(&backup) {
+            tracing::warn!(%cleanup, "could not remove incomplete migration backup");
+        }
+        return Err(error.into());
+    }
     Ok(())
 }
 
