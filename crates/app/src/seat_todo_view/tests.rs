@@ -187,7 +187,7 @@ async fn scrolling_work_plan_loads_next_page_without_a_button(test_cx: &mut gpui
 }
 
 #[gpui::test]
-fn failed_work_plan_page_waits_for_explicit_toast_retry(test_cx: &mut gpui::TestAppContext) {
+async fn failed_work_plan_page_waits_for_explicit_toast_retry(test_cx: &mut gpui::TestAppContext) {
     use crate::toast_stack::ToastWindowExt as _;
     use std::{cell::RefCell, rc::Rc};
     test_cx.executor().allow_parking();
@@ -208,6 +208,8 @@ fn failed_work_plan_page_waits_for_explicit_toast_retry(test_cx: &mut gpui::Test
         gpui_kit::base::Root::new(view, window, cx)
     });
     let view = saved.borrow().as_ref().unwrap().clone();
+    let _blocked_reads =
+        crate::runtime_data::test_support::occupy_host_read_slots(&data.host_data(), window).await;
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.load_task.take();
