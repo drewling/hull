@@ -281,7 +281,7 @@ impl SeatView {
             })
             .child(
                 gpui::svg()
-                    .path("icons/list-todo.svg")
+                    .path("seat/list-todo.svg")
                     .size(px(INLINE_ICON_SIZE))
                     .text_color(cx.hull_theme().text_muted),
             );
