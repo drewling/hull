@@ -170,6 +170,25 @@ accessibility work. A 300-delta stream measured 109.8 MiB idle, 116.0 during str
 All 20 simultaneous loopback streams completed. Median RSS across 65 overlapping samples
 was 125.2 MiB, or 110.5 MiB above Runtime, within the 128 MiB active target.
 
+On 2026-12-14, signed Dev `dc785f956` optimized hull-runtime for size with one codegen
+unit. The signed app measured 97,890,768 bytes vs 104,799,296 for `aa6653dc9`. One-seat
+`vmmap` samples showed 21.7 vs 22.0 MiB resident in the executable’s `__TEXT`. Both had
+16 MiB of IOSurface and 15 MiB of small malloc allocations. Four launches each in ABBA
+ABBA order gave median app RSS of 109.15 vs 109.3 MiB. This difference is within the
+observed variation. A single codegen unit also reduces build parallelism.
+
+On the same M5 with the preceding sampler settings, one seat measured 99.0 MiB app RSS
+(109.3 peak) minus 14.2 MiB Runtime, or 84.8 MiB. A repeat measured 109.3 minus 14.1,
+or 95.2 MiB. Five and 20 idle seats measured 108.8 and 109.0 minus 14.3 each, or 94.5
+and 94.7 MiB. Three separate launches with a confirmed ready frame and Inbox navigation
+gave a median 139.4 MiB app RSS, 125.2 MiB over the first Runtime sample. The 64 MiB
+idle target remains unmet (#7049).
+
+One 300-delta stream measured 109.6 / 115.4 / 115.5 MiB idle, peak and settled. All 20
+concurrent streams completed with median RSS of 124.5 MiB across 65 overlapping samples,
+110.2 MiB over the matching Runtime, within the 128 MiB target. Preview cycles measured
+110.8 / 163.4 / 123.4 MiB at 20 cycles and 110.9 / 125.1 / 125.1 MiB at 60.
+
 Long tool-heavy runs (#6921), `measure_seats` release example, one seat, 100 `project.read_file` rounds, tool results of
 128 KiB (13.1 MB of results) and 2 KiB: peak live heap bytes 14.3 MB and 1.2 MB, so the loop holds each result once plus about
 10% overhead and nothing is dropped; the model still sees every result until compaction. A run with four 1 MiB screenshots
