@@ -13,7 +13,7 @@ use tokio_util::sync::CancellationToken;
 struct CreateRoutineArguments {
     title: String,
     instruction: String,
-    target: SeatId,
+    target: String,
     schedule_kind: String,
     at: Option<String>,
     time: Option<String>,
@@ -244,11 +244,21 @@ pub(crate) async fn create_routine(
     if arguments.title.trim().is_empty() || arguments.instruction.trim().is_empty() {
         return invalid_arguments();
     }
-    let Some(recurrence) = recurrence(&arguments) else {
-        return invalid_arguments();
-    };
     let Some(project) = context.run.project() else {
         return super::no_project();
+    };
+    let target = match resolve_routine_target(runtime, project, &arguments.target).await {
+        Ok(Some(target)) => target,
+        Ok(None) => {
+            return ToolOutcome::Error {
+                code: "routine_target_not_found".into(),
+                message: "No seat in this project matches that routine target. Use project.list_seats to get a target seat name or ID.".into(),
+            };
+        }
+        Err(error) => return super::tool_error("routine_target_lookup_failed", error.to_string()),
+    };
+    let Some(recurrence) = recurrence(&arguments) else {
+        return invalid_arguments();
     };
     let Ok(scope) = Scope::new(project, None, None) else {
         return invalid_arguments();
@@ -258,7 +268,7 @@ pub(crate) async fn create_routine(
         id: routine,
         revision: RoutineRevision::FIRST,
         scope,
-        target: arguments.target,
+        target,
         work: PinnedRoutineWork {
             outcome: arguments.title,
             done_condition: "The routine's requested work is complete and verified.".into(),
@@ -281,6 +291,27 @@ pub(crate) async fn create_routine(
         Ok(()) => confirm_created_routine(runtime, project, routine, None).await,
         Err(error) => super::tool_error("routine_creation_failed", error.to_string()),
     }
+}
+
+pub(crate) async fn resolve_routine_target(
+    runtime: &Runtime,
+    project: hull_core::ProjectId,
+    target: &str,
+) -> Result<Option<SeatId>, RuntimeError> {
+    let target = target.trim().to_owned();
+    if target.is_empty() {
+        return Ok(None);
+    }
+    if let Ok(seat) = serde_json::from_value::<SeatId>(serde_json::Value::String(target.clone())) {
+        let belongs_to_project = runtime
+            .store_call(move |store| store.seat_project(seat))
+            .await?
+            == Some(project);
+        return Ok(belongs_to_project.then_some(seat));
+    }
+    runtime
+        .store_call(move |store| store.unique_project_seat(project, &target))
+        .await
 }
 
 pub(crate) async fn create_own_routine(
@@ -357,9 +388,16 @@ async fn confirm_created_routine(
     {
         return created_without_readback(routine, project);
     }
+    let target = item.definition.target;
+    let target_name = runtime
+        .store_call(move |store| store.seat_label(target))
+        .await
+        .ok()
+        .flatten()
+        .map_or_else(|| "unavailable".to_owned(), |(name, _)| name);
     ToolOutcome::Success {
         content: vec![ContentBlock::Text {
-            text: persisted_confirmation(project, &item.definition),
+            text: persisted_confirmation(project, &item.definition, &target_name),
         }],
     }
 }
@@ -374,7 +412,11 @@ fn created_without_readback(routine: RoutineId, project: hull_core::ProjectId) -
     }
 }
 
-fn persisted_confirmation(project: hull_core::ProjectId, definition: &RoutineDefinition) -> String {
+fn persisted_confirmation(
+    project: hull_core::ProjectId,
+    definition: &RoutineDefinition,
+    target_name: &str,
+) -> String {
     let schedule = recurrence_label(&definition.recurrence);
     let next_due = definition.next_due.as_ref().filter(|_| definition.enabled);
     let next_run = next_due.map_or_else(
@@ -383,7 +425,7 @@ fn persisted_confirmation(project: hull_core::ProjectId, definition: &RoutineDef
     );
 
     format!(
-        "Routine creation succeeded. Saved routine ID: {}. Project: {project}. Persisted target seat ID: {}. Persisted schedule: {schedule}. Persisted next run: {next_run}. Use these saved values in the reply. Do not create another routine to complete this confirmation.",
+        "Routine creation succeeded. Saved routine ID: {}. Project: {project}. Persisted target: {target_name} ({}). Persisted schedule: {schedule}. Persisted next run: {next_run}. Only the target seat can list or cancel this routine with project.list_own_routines or project.cancel_own_routine. Use these saved values in the reply. Do not create another routine to complete this confirmation.",
         definition.id, definition.target
     )
 }

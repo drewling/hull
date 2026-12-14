@@ -137,7 +137,7 @@ pub(super) fn remove_team_object_schema() -> hull_core::ToolSchema {
         "project.remove_team_object",
         serde_json::json!({
             "type": "object",
-            "description": "Remove a pod, mission or slice by ID once nothing refers to it. Nothing cascades: a pod with seats, a mission with slices or work, and a slice with work are refused, and the error says what still refers to it. Move or remove those first. Seats are removed with project.remove_seat.",
+            "description": "Remove an empty pod, slice or mission by ID. Finished slices and missions retire from active lists and keep their history. Clear active dependencies first, removing slices before their mission.",
             "properties": {
                 "project_id": {"type": "string", "description": "Target project; omit to use the current project."},
                 "kind": {"type": "string", "enum": ["pod", "mission", "slice"]},
@@ -615,7 +615,7 @@ pub(crate) fn project_create_routine_schema() -> hull_core::ToolSchema {
             "properties": {
                 "title": {"type": "string"},
                 "instruction": {"type": "string"},
-                "target": {"type": "string"},
+                "target": {"type": "string", "description": "A seat name from project.list_seats or that seat's ID. The target must belong to this project."},
                 "schedule_kind": {
                     "type": "string",
                     "enum": ["one_off", "daily", "weekly", "monthly"],
