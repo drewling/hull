@@ -433,9 +433,8 @@ fn fresh_openai_candidate_opens_its_exact_settings_model(cx: &mut TestAppContext
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
             view.props.model_choices = vec![ModelPickerChoice {
-                heading: Some("More models".to_owned()),
+                heading: Some("More models · Availability not checked".to_owned()),
                 label: "GPT-6.3 Astra".to_owned(),
-                route_label: Some("Availability not checked".to_owned()),
                 target: Some(ModelChoiceTarget::ManageDiscovered {
                     route: "openai_siwc".to_owned(),
                     model: "gpt-6.3-astra".to_owned(),

@@ -316,18 +316,13 @@ impl ModelMenu {
         }
     }
 
-    /// Shows the safe provider-and-ordinal label when another model has the same name.
+    /// Show the safe route label only for duplicate model names.
     fn route_suffix(&self, index: usize) -> Option<String> {
-        self.choices[index]
+        self.choices
+            .get(index)?
             .route_label
             .as_deref()
-            .filter(|_| {
-                self.duplicate[index]
-                    || matches!(
-                        self.choices[index].target,
-                        Some(ModelChoiceTarget::ManageDiscovered { .. })
-                    )
-            })
+            .filter(|_| self.duplicate.get(index) == Some(&true))
             .map(|route| format!(" · {route}"))
     }
 

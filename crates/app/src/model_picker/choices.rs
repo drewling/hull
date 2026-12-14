@@ -129,7 +129,6 @@ pub(super) fn choices(
                 &found.model.id,
                 found.model.display_name.as_deref(),
             ),
-            route_label: Some("Availability not checked".to_owned()),
             target: Some(ModelChoiceTarget::ManageDiscovered {
                 route: source.as_str().to_owned(),
                 model: found.model.id.clone(),
@@ -138,7 +137,7 @@ pub(super) fn choices(
         });
     }
     if let Some(first) = candidates.first_mut() {
-        first.heading = Some("More models".to_owned());
+        first.heading = Some("More models · Availability not checked".to_owned());
     }
     rows.extend(candidates);
     rows
