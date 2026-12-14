@@ -329,6 +329,11 @@ async fn failed_patch_and_edit_keep_the_read_and_a_whole_file_page_authorizes_ed
             serde_json::json!({"path":"notes.txt","offset":0,"max_bytes":65536}),
         ),
         tool_turn(
+            "create-conflict",
+            "project.write_file",
+            serde_json::json!({"path":"notes.txt","content":"replace","expected_hash":null}),
+        ),
+        tool_turn(
             "edit",
             "project.edit",
             serde_json::json!({"path":"notes.txt","old_string":"two","new_string":"2"}),
@@ -341,6 +346,7 @@ async fn failed_patch_and_edit_keep_the_read_and_a_whole_file_page_authorizes_ed
         vec![
             ToolRegistration::project_file_read(project, project_root.clone()),
             ToolRegistration::project_edit(project, project_root.clone()),
+            ToolRegistration::project_file_write(project, project_root.clone()),
             ToolRegistration::project_apply_patch(project, project_root.clone()),
         ],
     );
@@ -372,6 +378,10 @@ async fn failed_patch_and_edit_keep_the_read_and_a_whole_file_page_authorizes_ed
             _ => None,
         })
         .collect();
+    assert!(
+        codes.iter().any(|code| code == "write_conflict"),
+        "{codes:?}"
+    );
     assert!(
         !codes.iter().any(|code| code == "read_required"),
         "{codes:?}"

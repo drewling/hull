@@ -49,11 +49,11 @@ fn edit_receipt_survives_intervening_rounds_but_is_scoped_to_run() {
     assert!(
         ledger
             .receipt_for_edit(project, seat, other_run, 2, "src/lib.rs")
-            .is_none()
+            .is_err()
     );
     assert_eq!(
         ledger.receipt_for_edit(project, seat, run, 4, "src/lib.rs"),
-        Some(ReadReceipt {
+        Ok(ReadReceipt {
             hash,
             page_range: None,
             identity: identity(),
@@ -64,7 +64,7 @@ fn edit_receipt_survives_intervening_rounds_but_is_scoped_to_run() {
     assert!(
         ledger
             .receipt_for_edit(project, seat, run, 2, "src/lib.rs")
-            .is_some()
+            .is_ok()
     );
 }
 
@@ -87,7 +87,7 @@ fn installed_receipt_can_feed_a_later_sibling_but_a_read_cannot() {
     assert!(
         ledger
             .receipt_for_edit(project, seat, run, 2, "notes.txt")
-            .is_none()
+            .is_err()
     );
     ledger.record(
         key,
@@ -101,7 +101,7 @@ fn installed_receipt_can_feed_a_later_sibling_but_a_read_cannot() {
     assert!(
         ledger
             .receipt_for_edit(project, seat, run, 2, "notes.txt")
-            .is_some()
+            .is_ok()
     );
 }
 

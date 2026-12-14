@@ -127,10 +127,11 @@ impl Runtime {
                 Operation::Add { .. } => continue,
                 Operation::Update { path, .. } | Operation::Delete { path } => path,
             };
-            let Some(receipt) = crate::project_edit::read_receipt(
+            let receipt = match crate::project_edit::read_receipt(
                 self, project, run.owner, run.run, tool_round, path,
-            ) else {
-                return patch_error("read_required", &format!("read {path} before patching it"));
+            ) {
+                Ok(receipt) => receipt,
+                Err(reason) => return patch_error("read_required", &format!("{path}: {reason}")),
             };
             if matches!(operation, Operation::Delete { .. }) && receipt.page_range.is_some() {
                 return patch_error(
@@ -154,9 +155,6 @@ impl Runtime {
         }
 
         let mutation_lock = self.inner.project_mutation_lock.clone();
-        for change in &planned {
-            crate::project_edit::invalidate_read(self, project, run.owner, run.run, &change.path);
-        }
         let planned_count = planned.len();
         let runtime = self.clone();
         let (owner, run_id) = (run.owner, run.run);
@@ -185,6 +183,7 @@ impl Runtime {
                         &partial_patch_message("patch was cancelled", &applied),
                     )));
                 }
+                crate::project_edit::invalidate_read(&runtime, project, owner, run_id, &change.path);
                 match atomic_replace_project_file(
                     &change.target,
                     change.before_hash.as_ref(),
@@ -194,7 +193,7 @@ impl Runtime {
                         runtime.record_file_saved(&change.target.identity, owner, new_hash.clone());
                         if let Some(hash) = new_hash.filter(|_| whole_file_reads.contains(&change.path)) {
                             // The agent saw the whole file and wrote this content, so it may patch again.
-                            crate::project_edit::record_installed_read(
+                            crate::project_edit::record_read(
                                 &runtime,
                                 (project, owner, run_id, tool_round, change.path.clone()),
                                 crate::project_edit::ReadReceipt {

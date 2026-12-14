@@ -38,8 +38,6 @@ impl ReadLedger {
         }
     }
 
-    /// The latest earlier-round read of the path. A failed edit or patch leaves it in place;
-    /// success, a changed file or a new read replaces it.
     fn receipt_for_edit(
         &self,
         project: ProjectId,
@@ -47,18 +45,25 @@ impl ReadLedger {
         run: RunId,
         edit_round: u64,
         path: &str,
-    ) -> Option<ReadReceipt> {
-        self.receipts
+    ) -> Result<ReadReceipt, &'static str> {
+        let (key, receipt) = self
+            .receipts
             .iter()
-            .filter(|(key, receipt)| {
+            .filter(|(key, _)| {
                 key.0 == project
                     && key.1 == seat
                     && key.2 == run
-                    && (key.3 < edit_round || (key.3 == edit_round && receipt.usable_in_same_round))
+                    && key.3 <= edit_round
                     && key.4 == path
             })
             .max_by_key(|(key, _)| key.3)
-            .map(|(_, receipt)| receipt.clone())
+            .ok_or("read the project file before editing it")?;
+        if key.3 == edit_round && !receipt.usable_in_same_round {
+            return Err(
+                "the file was read in this response. Use that result in your next response without rereading",
+            );
+        }
+        Ok(receipt.clone())
     }
 
     fn remove_path_receipts(&mut self, project: ProjectId, seat: SeatId, run: RunId, path: &str) {
@@ -77,11 +82,6 @@ pub(super) fn record_read(runtime: &Runtime, key: ReadReceiptKey, receipt: ReadR
         .record(key, receipt);
 }
 
-/// Record the version Hull just installed so a later sibling in the same batch can use it.
-pub(super) fn record_installed_read(runtime: &Runtime, key: ReadReceiptKey, receipt: ReadReceipt) {
-    record_read(runtime, key, receipt);
-}
-
 pub(super) fn read_receipt(
     runtime: &Runtime,
     project: ProjectId,
@@ -89,7 +89,7 @@ pub(super) fn read_receipt(
     run: RunId,
     edit_round: u64,
     path: &str,
-) -> Option<ReadReceipt> {
+) -> Result<ReadReceipt, &'static str> {
     runtime
         .inner
         .project_file_reads
@@ -153,25 +153,11 @@ pub(super) async fn edit(
         return error("invalid_edit", "old_string must be non-empty");
     }
 
-    let Some(read_receipt) =
-        read_receipt(runtime, project, run.owner, run.run, tool_round, &raw_path)
-    else {
-        let message = if read_receipt(
-            runtime,
-            project,
-            run.owner,
-            run.run,
-            tool_round.saturating_add(1),
-            &raw_path,
-        )
-        .is_some()
-        {
-            "the file was read in this response; use that result in your next response"
-        } else {
-            "read the project file before editing it"
+    let read_receipt =
+        match read_receipt(runtime, project, run.owner, run.run, tool_round, &raw_path) {
+            Ok(receipt) => receipt,
+            Err(message) => return error("read_required", message),
         };
-        return error("read_required", message);
-    };
     let whole_file_read = read_receipt.page_range.is_none();
     let resolve_root = root.clone();
     let resolve_path = raw_path.clone();
@@ -325,7 +311,6 @@ pub(super) async fn edit(
         (updated, count, current_hash)
     };
 
-    invalidate_read(runtime, project, run.owner, run.run, &raw_path);
     let identity = target.identity.clone();
     match runtime
         .write_project_file(
@@ -338,9 +323,10 @@ pub(super) async fn edit(
         .await
     {
         Ok(Some(written)) => {
+            invalidate_read(runtime, project, run.owner, run.run, &raw_path);
             if whole_file_read {
                 // The agent saw the whole file and wrote this content, so it may edit again.
-                record_installed_read(
+                record_read(
                     runtime,
                     (project, run.owner, run.run, tool_round, raw_path.clone()),
                     ReadReceipt {

@@ -136,6 +136,7 @@ async fn validate_update(
         tool_round,
         expected_source.path.as_str(),
     )
+    .ok()
     .filter(|receipt| receipt.page_range.is_none())
     .map(|receipt| receipt.hash) else {
         return Err(project_edit::error(
