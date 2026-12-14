@@ -97,6 +97,15 @@ For attribution (#7049), `vmmap -summary` and `footprint` on signed Dev build 96
 window IOSurface, 15 MiB of malloc allocations, 4 MiB of GPU buffers and 6 MiB of static data. The footprint helps
 explain the gap. The RSS target still applies and reducing retained memory remains open.
 
+On 2026-12-13, three fresh scratch launches of signed Dev build `389fa403d`, each settled for ten seconds, measured
+100.1, 111.8 and 112.1 MiB RSS on an Apple M5, 24 GB, macOS 27.2 host with a load average from 8 to 17. The median
+111.8 MiB app RSS minus the matching 14.6 MiB one-seat Runtime RSS is 97.2 MiB of idle UI overhead. The same app was
+112.2 MiB before a 300-delta stream, peaked at 119.4 MiB and settled at 119.1 MiB. Its fresh physical footprint was
+49 MiB, with 16 MiB IOSurface, 15 MiB malloc and 1.4 MiB graphics allocations. Heap reported 12.6 MiB allocated,
+with no single retained application allocation that can account for the remaining RSS. This remains above the 64 MiB
+idle target. The 20-seat active target is 128 MiB above Runtime and requires a current signed Dev build for a comparable
+rerun, as do the preview-cycle measurements.
+
 Long tool-heavy runs (#6921), `measure_seats` release example, one seat, 100 `project.read_file` rounds, tool results of
 128 KiB (13.1 MB of results) and 2 KiB: peak live heap bytes 14.3 MB and 1.2 MB, so the loop holds each result once plus about
 10% overhead and nothing is dropped; the model still sees every result until compaction. A run with four 1 MiB screenshots
