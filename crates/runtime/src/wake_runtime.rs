@@ -441,7 +441,9 @@ impl Runtime {
             wake_admission: Some((wake_id, input.wake.continuation_context.clone())),
             route_registry: Some(route_registry),
             use_seat_model_selection: true,
-            persist_user_turn: false,
+            // Preserve the verified answer with its continuation run so later scoped history
+            // can distinguish it from a model assertion.
+            persist_user_turn: true,
             pending_message: None,
             admission_receipt: None,
             submission_receipt: None,

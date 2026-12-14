@@ -415,6 +415,14 @@ async fn assert_dispatched_continuation(h: &Harness) {
         .await
         .unwrap();
     assert!(transcript.blocks.iter().any(|block| {
+        block.message.role() == Role::User
+            && block.message.content().iter().any(|content| {
+                matches!(content, ContentBlock::Text { text }
+                    if text.contains("The user answered your earlier question for this task")
+                        && text.contains("Use the reversible option and continue"))
+            })
+    }));
+    assert!(transcript.blocks.iter().any(|block| {
         block.message.role() == Role::Assistant
             && block.message.content().iter().any(|content| {
                 matches!(content, ContentBlock::Text { text } if text == CONTINUATION_OUTPUT)
