@@ -312,13 +312,13 @@ async fn project_chat_question_is_answered_and_continued_once_while_away() {
             .iter()
             .find_map(|block| match block {
                 ContentBlock::Text { text } => text.strip_prefix(
-                    "The user answered your earlier question for this task. Use this structured response to continue the same work:\n",
+                    "Hull in Away mode answered your earlier question for this task. Use this structured response to continue the same work:\n",
                 ),
                 _ => None,
             })
             .expect("continuation carries a separate structured answer message");
         let answer_context: serde_json::Value = serde_json::from_str(answer_json).unwrap();
-        assert_eq!(answer_context["source"], "manual");
+        assert_eq!(answer_context["source"], "away");
         assert_eq!(answer_context["question"].as_str(), Some("Which direction?"));
         assert_eq!(answer_context["selected_option"].as_str(), Some("North"));
         assert_eq!(answer_context["response"], expected_response);
