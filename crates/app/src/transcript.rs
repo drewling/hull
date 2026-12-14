@@ -87,6 +87,7 @@ pub(crate) struct TranscriptView {
     /// Drop the live reply once the refresh that carries its saved copy lands.
     provisional_drop_requested: bool,
     provisional_drop_armed: bool,
+    provisional_drop_attempt: Option<AttemptId>,
     history_reload_pending: bool,
     list: ListState,
     toolbar_focus: FocusHandle,
@@ -744,6 +745,7 @@ impl TranscriptView {
             follow_tail_run: None,
             provisional_drop_requested: false,
             provisional_drop_armed: false,
+            provisional_drop_attempt: None,
             history_reload_pending: false,
             list: ListState::new(0, ListAlignment::Top, px(LIST_OVERDRAW)),
             toolbar_focus: cx.focus_handle(),
@@ -882,6 +884,7 @@ impl TranscriptView {
         self.follow_tail_run = None;
         self.provisional_drop_requested = false;
         self.provisional_drop_armed = false;
+        self.provisional_drop_attempt = None;
         self.history_reload_pending = false;
         self.list.reset(0);
         self.list.set_follow_mode(FollowMode::Tail);
@@ -966,6 +969,7 @@ impl TranscriptView {
         self.pending_run_refresh = None;
         self.provisional_drop_requested = false;
         self.provisional_drop_armed = false;
+        self.provisional_drop_attempt = None;
         self.history_reload_pending = false;
         self.remove_run(started.run);
         let metadata = SeatTranscriptRun {
@@ -1230,7 +1234,9 @@ impl TranscriptView {
         if self.target != target || self.run != Some(run) {
             return;
         }
-        // The live reply stays on screen until its saved copy replaces it.
+        // The live reply stays on screen until its saved copy replaces it. A later provider
+        // response can start while that page is loading, so only clear this attempt.
+        self.provisional_drop_attempt = self.provisional_attempt;
         self.provisional_drop_requested = true;
         self.refresh_run_content(run, cx);
         cx.notify();
@@ -1270,6 +1276,7 @@ impl TranscriptView {
         self.skill_install_presenter = None;
         self.skill_install_presentation_task = None;
         self.live_shell = Rc::default();
+        self.provisional_drop_attempt = self.provisional_attempt;
         self.provisional_drop_requested = true;
         self.refresh_run_content(run, cx);
     }

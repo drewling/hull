@@ -930,11 +930,14 @@ impl TranscriptView {
 
     fn drop_armed_provisional(&mut self) {
         if std::mem::take(&mut self.provisional_drop_armed) {
-            self.provisional_text.clear();
-            self.provisional_reasoning.clear();
-            self.provisional_attempt = None;
-            self.provisional_sequence = 0;
-            self.remeasure_provisional_row();
+            let committed_attempt = self.provisional_drop_attempt.take();
+            if committed_attempt_is_displayed(committed_attempt, self.provisional_attempt) {
+                self.provisional_text.clear();
+                self.provisional_reasoning.clear();
+                self.provisional_attempt = None;
+                self.provisional_sequence = 0;
+                self.remeasure_provisional_row();
+            }
         }
     }
 
@@ -1155,4 +1158,11 @@ impl TranscriptView {
         }
         transcript_truncation_notice(self.current_cursor().is_some()).map(str::to_owned)
     }
+}
+
+pub(super) fn committed_attempt_is_displayed(
+    committed: Option<hull_core::AttemptId>,
+    displayed: Option<hull_core::AttemptId>,
+) -> bool {
+    committed == displayed
 }
