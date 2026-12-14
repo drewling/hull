@@ -416,7 +416,7 @@ fn assert_catalog_and_results(
         let seat_owned = [
             "project.cancel_own_routine", "project.cancel_work", "project.complete_work",
             "project.create_own_routine", "project.create_routine", "project.list_own_routines",
-            "project.read_work_outcome", "project.set_working_directory",
+            "project.read_routine_status", "project.read_work_outcome", "project.set_working_directory",
             "project.update_lead_seat_instructions",
         ].into_iter().collect::<std::collections::BTreeSet<_>>();
         assert_eq!(
