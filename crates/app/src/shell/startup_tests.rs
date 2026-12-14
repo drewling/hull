@@ -1,4 +1,5 @@
 use super::AppShell;
+use crate::seat_view::tests::{provider_recovery_id, settle_toasts};
 
 mod tests;
 use gpui::{AppContext as _, Modifiers};
@@ -404,6 +405,7 @@ async fn invalid_provider_routes_keep_hull_chat_available_and_report_unavailable
     window.update(|window, cx| chat.update(cx, |chat, cx| chat.focus_composer(window, cx)));
     window.simulate_input("Keep this provider-check draft");
     for _ in 0..2 {
+        settle_toasts(window);
         let retry = wait_for_provider_notice_rendered(window, &view)
             .await
             .into_iter()
@@ -411,17 +413,14 @@ async fn invalid_provider_routes_keep_hull_chat_available_and_report_unavailable
                 item.label() == Some("Try again") && item.role() == Some(gpui::Role::Button)
             })
             .expect("provider recheck button");
+        let previous = window.update(|_, cx| provider_recovery_id(chat.read(cx)));
         window.simulate_click(retry.bounds().center(), gpui::Modifiers::default());
-        crate::notification_test_support::wait_for_rendered_view(
+        // A fast retry can finish before GPUI draws the busy button.
+        crate::notification_test_support::wait_for_view(
             window,
+            &chat,
             std::time::Duration::from_secs(5),
-            |items| {
-                items.iter().any(|item| {
-                    item.label() == Some("Try again")
-                        && item.role() == Some(gpui::Role::Button)
-                        && item.disabled() == Some(true)
-                })
-            },
+            |chat, _| !std::rc::Rc::ptr_eq(&previous, &provider_recovery_id(chat)),
         )
         .await;
         crate::notification_test_support::wait_for_rendered_view(
@@ -465,6 +464,7 @@ async fn invalid_provider_routes_keep_hull_chat_available_and_report_unavailable
     window.update(|window, cx| {
         view.update(cx, |shell, cx| shell.open_hull_conversation(window, cx));
     });
+    settle_toasts(window);
     let retry = wait_for_provider_notice_rendered(window, &view)
         .await
         .into_iter()
