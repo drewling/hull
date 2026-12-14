@@ -79,7 +79,7 @@ async fn send_message_reports_failure_without_resending() {
 }
 
 #[tokio::test]
-async fn send_message_names_an_unknown_project_id() {
+async fn send_message_identifies_invalid_project_and_seat_ids_before_delivery() {
     let root = tempfile::tempdir().unwrap();
     let runtime = test_runtime_with_tools(
         root.path(),
@@ -108,11 +108,64 @@ async fn send_message_names_an_unknown_project_id() {
     .unwrap();
 
     assert!(matches!(
-        crate::tools::messaging::send_message(&runtime, context, &call).await,
+        crate::tools::messaging::send_message(&runtime, context.clone(), &call).await,
         ToolOutcome::Error { ref code, ref message }
             if code == "unknown_project"
                 && message == "`project_id` does not name a project. Get a project ID from list_projects."
     ));
+    let project = ProjectId::new();
+    let other = ProjectId::new();
+    let foreign = SeatId::new();
+    let folder = tempfile::tempdir().unwrap();
+    runtime
+        .create_project(project, "Garden".into(), root.path().into())
+        .await
+        .unwrap();
+    runtime
+        .create_project(other, "Private".into(), folder.path().into())
+        .await
+        .unwrap();
+    runtime
+        .create_seat(other, foreign, "Private".into(), "worker".into())
+        .await
+        .unwrap();
+    let run = context.run.clone();
+    runtime
+        .store_call(move |store| {
+            store.begin_run(&hull_store::NewRun {
+                id: run.run,
+                target: run.target,
+                seat: run.owner,
+                route_id: "scripted-route".into(),
+                model: "scripted".into(),
+            })
+        })
+        .await
+        .unwrap();
+    for seat in [SeatId::new(), foreign] {
+        let call = hull_core::ToolCall::new(
+            hull_core::ToolCallId::new(),
+            "send_message",
+            serde_json::json!({"project_id": project, "seat_id": seat, "text":"Investigate"}),
+        )
+        .unwrap();
+        assert!(matches!(
+            crate::tools::messaging::send_message(&runtime, context.clone(), &call).await,
+            ToolOutcome::Error { ref code, ref message }
+                if code == "unknown_recipient" && message.contains("seat_id")
+                    && message.contains("project.list_seats") && !message.contains("Private")
+        ));
+    }
+    runtime
+        .store_call(move |store| {
+            for id in [project, other] {
+                assert!(store.project_active_work(id)?.items.is_empty());
+                assert!(store.pending_messages(Some(id))?.is_empty());
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
 }
 
 #[tokio::test]

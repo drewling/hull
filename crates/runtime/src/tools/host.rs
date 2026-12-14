@@ -49,6 +49,7 @@ pub(crate) fn tool_schemas() -> Vec<ToolSchema> {
         super::chat_history::schema(),
         super::away_decision::schema(),
         super::project::host_seat_listing_schema(),
+        super::project::host_retained_worktrees_schema(),
         super::project::create_seat_schema(),
         super::project::create_mission_schema(),
         super::project::create_slice_schema(),
@@ -306,6 +307,9 @@ async fn execute(
                 cancellation,
             )
             .await
+        }
+        "project.list_retained_worktrees" => {
+            crate::team_composition::list_retained_worktrees(&context, call, cancellation).await
         }
         "project.list_active_work" => {
             crate::team_composition::list_active_work_of_project(

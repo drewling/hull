@@ -137,10 +137,11 @@ fn page_past_eof_reports_the_requested_offset_and_current_size() {
         Ok(_) => panic!("read beyond EOF must fail"),
         Err(error) => error,
     };
-    let ToolOutcome::Error { code, message } = error.outcome() else {
+    let ToolOutcome::Error { code, message } = error.outcome("text.txt") else {
         panic!("expected error")
     };
     assert_eq!(code, "invalid_file_page");
+    assert!(message.contains("text.txt"));
     assert!(message.contains("Offset 13500"));
     assert!(message.contains("5-byte file"));
     assert!(message.contains("offset 5"));
@@ -191,7 +192,7 @@ fn paged_reads_distinguish_missing_files_from_other_open_failures() {
     ));
     let missing = page(root.path(), "absent", &json!({"offset":0})).unwrap_err();
     assert!(
-        matches!(missing.outcome(), ToolOutcome::Error { message, .. } if message == "file not found")
+        matches!(missing.outcome("absent"), ToolOutcome::Error { message, .. } if message.contains("absent") && message.contains("file not found"))
     );
     let denied = super::super::project_read_cause(std::io::Error::from(
         std::io::ErrorKind::PermissionDenied,

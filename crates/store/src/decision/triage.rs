@@ -93,7 +93,7 @@ impl AwayTriageClaim {
                 snapshot.ambiguous_triage_messages.push(message);
             }
         }
-        crate::pending_messages::insert_pending_in_transaction(transaction, &self.message)?;
+        crate::pending_messages::insert_pending_in_transaction(transaction, &self.message, None)?;
         let claimed = AwayTriage::Claimed {
             message: self.message.id,
             message_fingerprint,

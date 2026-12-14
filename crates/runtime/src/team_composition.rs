@@ -25,6 +25,52 @@ pub(super) use reads::{
 pub(super) use task_result::{read_host_task_result, read_project_task_result};
 pub(super) use work_outcome::read_project_work_outcome;
 
+pub(super) async fn list_retained_worktrees(
+    context: &crate::ToolExecutionContext,
+    call: &ToolCall,
+    cancellation: CancellationToken,
+) -> ToolOutcome {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Arguments {
+        project_id: Option<ProjectId>,
+    }
+    let Ok(args) = serde_json::from_value::<Arguments>(call.arguments().clone()) else {
+        return crate::tools::invalid_tool_arguments();
+    };
+    let Some(project) = args.project_id.or(context.run.project()) else {
+        return tool_error("invalid_arguments", "Pass a project_id from list_projects.");
+    };
+    let runtime = &context.runtime;
+    let caller = (context.run.run, context.attempt, context.run.owner);
+    let active = match runtime
+        .store_call(move |store| store.project_seat_checkouts(project, caller))
+        .await
+    {
+        Ok(active) => active,
+        Err(_) => return tool_error("project_unavailable", "The target project is unavailable."),
+    };
+    let Some(data_dir) = runtime.inner.data_dir.as_deref() else {
+        return tool_error(
+            "worktree_unavailable",
+            "Hull has no data folder to inspect its worktrees.",
+        );
+    };
+    let (git, root) = match seat_git(runtime, project, &context.run).await {
+        Ok(git) => git,
+        Err(outcome) => return outcome,
+    };
+    let owned = data_dir.join("worktrees").join(project.to_string());
+    match git
+        .list_worktrees(&root, &owned, &active, &cancellation)
+        .await
+    {
+        _ if cancellation.is_cancelled() => ToolOutcome::Cancelled,
+        Ok(worktrees) => success(serde_json::json!({"worktrees": worktrees}).to_string()),
+        Err(error) => tool_error("worktree_unavailable", error),
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CreateMissionArguments {

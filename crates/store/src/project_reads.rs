@@ -5,6 +5,28 @@ use rusqlite::params;
 mod tests;
 
 impl Store {
+    /// Lists the dedicated checkouts of live seats in the selected project.
+    ///
+    /// # Errors
+    /// Returns an error for a stale caller, unavailable project or unreadable checkout.
+    pub fn project_seat_checkouts(
+        &self,
+        project: ProjectId,
+        caller: (RunId, AttemptId, SeatId),
+    ) -> Result<Vec<(String, std::path::PathBuf)>, StoreError> {
+        use std::os::unix::ffi::OsStringExt;
+        self.with_connection(|connection| {
+            let transaction = connection.unchecked_transaction()?;
+            validate_project_target(&transaction, project, caller)?;
+            let mut statement = transaction.prepare(
+                "SELECT name, checkout_path FROM seats WHERE project_id=?1 AND checkout_path IS NOT NULL",
+            )?;
+            statement.query_map([project.to_string()], |row| {
+                Ok((row.get(0)?, std::ffi::OsString::from_vec(row.get(1)?).into()))
+            })?.collect::<Result<Vec<_>, _>>().map_err(StoreError::from)
+        })
+    }
+
     /// Validates the live caller and explicitly selected active project in one snapshot.
     ///
     /// # Errors

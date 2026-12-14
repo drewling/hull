@@ -12,7 +12,7 @@ use tempfile::TempDir;
 use tokio::sync::Notify;
 
 /// Composer messages reach the toast layer one turn after the render that finds them.
-pub(super) fn settle_toasts(window: &mut gpui::VisualTestContext) {
+pub(crate) fn settle_toasts(window: &mut gpui::VisualTestContext) {
     window.update(|window, cx| window.draw(cx).clear(cx));
     window.run_until_parked();
     // Let the toast finish entering so its bounds are where a click lands.
@@ -21,6 +21,10 @@ pub(super) fn settle_toasts(window: &mut gpui::VisualTestContext) {
         .advance_clock(std::time::Duration::from_secs(1));
     window.run_until_parked();
     window.update(|window, cx| window.draw(cx).clear(cx));
+}
+
+pub(crate) fn provider_recovery_id(view: &SeatView) -> std::rc::Rc<()> {
+    view.provider_recovery_id.clone()
 }
 
 pub(crate) fn diagnostic(view: &SeatView, cx: &gpui::App) -> String {

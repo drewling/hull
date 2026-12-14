@@ -49,6 +49,7 @@ impl Handoff {
 pub(crate) enum SendMessageFailure {
     Failed,
     UnknownProject,
+    UnknownSeat,
     SelfTarget,
     /// The mission or slice is not one of the recipient's project, or the slice is not in the mission.
     Scope,
@@ -104,8 +105,11 @@ pub(crate) struct SendSeatMessageInput<'a> {
 
 /// Whether a message answers the request its sender was asked. Only one answer settles a request.
 pub(crate) enum Settle {
-    /// An update or question: the sender's final answer still goes back automatically.
+    /// A question or other message that needs immediate delivery. The sender's final answer still
+    /// goes back automatically.
     No,
+    /// A non-final status update. A reply to Hull waits for the final result it belongs to.
+    Progress,
     /// The sender's own final answer to the request it was asked, which stops the automatic one.
     Final(std::sync::Arc<std::sync::OnceLock<super::TurnEffect>>),
     /// The automatic answer to this request, whose task takes the request's title.
@@ -126,7 +130,7 @@ pub(crate) fn tool_schema() -> ToolSchema {
                 "slice_id": {"type": "string", "description": "An existing slice of that mission; its mission is implied. Omit for ordinary work."},
                 "text": {"type": "string", "description": "The message."},
                 "final": {"type": "boolean", "description": "True only when this message is your complete final answer to the sender's request, so no automatic answer follows. Leave unset for updates and questions."},
-                "wait_for_reply": {"type": "boolean", "description": "Set true only on the last successful work request to a project seat when waiting for its final reply is all that remains. Omit it while you have independent work or are sending an update, question, or final answer. You can send work to several seats in this turn, then set it only on the last request."},
+                "wait_for_reply": {"type": "boolean", "description": "For project work, set true on the last assignment only when waiting is all that remains. When replying to Hull, set true for a question needing an immediate answer. Omit for progress, which arrives with the final result."},
                 "continue_task_id": {"type": "string", "description": "In Hull chat, when a follow-up extends the same handoff, pass the earlier assignment task ID on the last new request with wait_for_reply=true. Omit for unrelated work."}
             },
             "required": ["text"],
@@ -259,8 +263,10 @@ pub(crate) async fn send_message(
             slice: arguments.slice_id,
             settles: if arguments.is_final {
                 Settle::Final(context.effect.clone())
-            } else {
+            } else if arguments.wait_for_reply {
                 Settle::No
+            } else {
+                Settle::Progress
             },
         })
         .await
@@ -313,7 +319,11 @@ pub(crate) async fn send_message(
             "unknown_project",
             "`project_id` does not name a project. Get a project ID from list_projects.",
         ),
-        Err(SendMessageFailure::Failed) => tool_error(
+        Err(SendMessageFailure::UnknownSeat) if arguments.seat_id.is_some() => tool_error(
+            "unknown_recipient",
+            "`seat_id` does not name a seat in this project. Get a seat ID from project.list_seats using the same `project_id`.",
+        ),
+        Err(SendMessageFailure::UnknownSeat | SendMessageFailure::Failed) => tool_error(
             "send_failed",
             "Message sending did not complete. Do not automatically resend.",
         ),
@@ -498,7 +508,7 @@ impl Runtime {
         } else {
             None
         };
-        let mut stored = message;
+        let stored = message;
         let message = self
             .store_change(project, None, move |store| {
                 let own = match origin {
@@ -506,17 +516,20 @@ impl Runtime {
                     None => None,
                 };
                 if project.is_none()
-                    && matches!(settles, Settle::No)
-                    && let Some((task, requester, _)) = &own
+                    && matches!(settles, Settle::Progress)
+                    && let Some((run, expected_name)) = &sender_run
+                    && let Some((request, requester, _)) = &own
                     && *requester == seat
                 {
-                    stored.text.insert_str(
-                        0,
-                        &format!("Update on work {task} (final reply pending):\n\n"),
-                    );
+                    store.insert_deferred_hull_progress_for_run(
+                        &stored,
+                        (*run, expected_name.as_deref()),
+                        *request,
+                    )?;
+                    return Ok(None);
                 }
                 let settles_request = match &settles {
-                    Settle::No => None,
+                    Settle::No | Settle::Progress => None,
                     Settle::Request { task, .. } => Some(*task),
                     // A seat may question another seat, but a final answer to the seat that
                     // asked settles the request.
@@ -569,7 +582,14 @@ impl Runtime {
                 Ok(inserted.then_some(stored))
             })
             .await
-            .map_err(SendMessageFailure::from)?;
+            .map_err(|error| match error {
+                RuntimeError::Store(failure)
+                    if failure.direct_kind() == RuntimeStoreErrorKind::SeatNotFound =>
+                {
+                    SendMessageFailure::UnknownSeat
+                }
+                other => other.into(),
+            })?;
         let Some(message) = message else {
             return Ok(None);
         };
@@ -712,17 +732,11 @@ impl Runtime {
         } else if let Some(user) = &message.user_message {
             (user.clone(), None)
         } else {
-            let (sender, label) = self
-                .store_call(move |store| store.pending_message_sender_label(None, id, from_seat))
+            let (text, label) = self
+                .store_call(move |store| store.pending_hull_message(id, from_seat))
                 .await?;
-            let mut framed = Message::new(
-                id,
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: framed_text(&sender, &message.text),
-                }],
-            )
-            .with_sender_label(label);
+            let mut framed = Message::new(id, Role::User, vec![ContentBlock::Text { text }])
+                .with_sender_label(label);
             if let Some(display) = &message.display_text {
                 framed = framed.with_display_text(display.clone());
             }

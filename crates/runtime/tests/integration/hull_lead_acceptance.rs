@@ -1411,8 +1411,6 @@ async fn progress_updates_do_not_replace_the_outcome_of_two_requests_to_one_seat
         text_turn("Asked the lead twice"),
         text_turn("Noted"),
         text_turn("Noted"),
-        text_turn("Noted"),
-        text_turn("Noted"),
     ]));
     let lead_provider = Arc::new(ScriptedProvider::new(vec![
         tell("update-1", "hull", "Counting started"),
@@ -1423,12 +1421,18 @@ async fn progress_updates_do_not_replace_the_outcome_of_two_requests_to_one_seat
     let garden = garden_with_providers(root.path(), hull_provider.clone(), lead_provider).await;
     let mut admitted = hull_runtime::testing::run_starts(&garden.runtime);
     tell_hull(&garden.runtime, "Count the beds and pull the weeds").await;
-    wait_for_runs(&mut admitted, garden.runtime.hull_seat_id(), 5).await;
+    wait_for_runs(&mut admitted, garden.runtime.hull_seat_id(), 3).await;
     garden.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     hull_provider.requests(|requests| {
-        assert_eq!(requests.len(), 7, "four deliveries reach Hull, no more");
-        let heard = user_texts(&requests[6].messages).join("\n");
-        assert_eq!(heard.matches("final reply pending").count(), 2, "{heard}");
+        assert_eq!(requests.len(), 5, "one delivery per outcome");
+        let heard = user_texts(&requests[4].messages).join("\n");
+        assert_eq!(
+            heard
+                .matches("Progress updates before the final result")
+                .count(),
+            2,
+            "{heard}"
+        );
         for once in [
             "Counting started",
             "Weeding started",

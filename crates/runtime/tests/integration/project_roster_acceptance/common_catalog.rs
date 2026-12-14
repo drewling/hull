@@ -431,15 +431,18 @@ fn assert_catalog_and_results(
         assert!(!called.is_empty(), "scripted tool calls must be present");
         assert!(called.is_subset(&names(0)), "scripted tools must be advertised");
         let schema = |index: usize, name: &str| requests[index].tools.iter().find(|tool| tool.name == name).unwrap().schema.clone();
+        let project_reads = ["project.list_seats", "project.list_active_work", "project.list_retained_worktrees"];
         for name in names(0) {
-            if !["project.read_task_result", "project.list_seats", "project.list_active_work"].contains(&name) {
+            if name != "project.read_task_result" && !project_reads.contains(&name) {
                 assert_eq!(schema(0, name), schema(16, name), "{name}");
                 assert_eq!(schema(0, name), schema(32, name), "{name}");
             }
         }
-        for name in ["project.list_seats", "project.list_active_work"] {
+        for name in project_reads {
             assert!(schema(0, name)["required"].as_array().unwrap().contains(&serde_json::json!("project_id")), "{name}");
-            assert!(schema(16, name)["required"].as_array().unwrap().is_empty(), "{name}");
+            let local = schema(16, name);
+            assert_eq!(local, schema(32, name), "{name}");
+            assert!(local.get("required").is_none_or(|fields| fields == &serde_json::json!([])), "{name}");
         }
         let host_result = schema(0, "project.read_task_result");
         let project_result = schema(16, "project.read_task_result");

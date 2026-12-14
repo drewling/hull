@@ -61,13 +61,13 @@ impl Runtime {
         let result = if paged {
             let request = match paging::Request::parse(call.arguments()) {
                 Ok(request) => request,
-                Err(error) => return Ok(error.outcome()),
+                Err(error) => return Ok(error.outcome(&path)),
             };
             let page_path = resolved_path.clone();
             tokio::task::spawn_blocking(move || {
                 match paging::read(&page_path, &request, &cancellation) {
                     Ok(page) => DefaultProjectRead::Page(page),
-                    Err(error) => DefaultProjectRead::Failed(error.outcome()),
+                    Err(error) => DefaultProjectRead::Failed(error),
                 }
             })
             .await
@@ -90,7 +90,7 @@ impl Runtime {
                 let range = (!page.complete).then_some(page.offset..page.end_offset);
                 (page.outcome, page.version, range)
             }
-            DefaultProjectRead::Failed(outcome) => return Ok(outcome),
+            DefaultProjectRead::Failed(error) => return Ok(error.outcome(&path)),
         };
         if let Some(identity) = identity.as_ref() {
             crate::project_edit::record_read(
@@ -113,7 +113,7 @@ impl Runtime {
 enum DefaultProjectRead {
     Full(String),
     Page(paging::PageRead),
-    Failed(ToolOutcome),
+    Failed(paging::PageError),
 }
 
 /// Files over the size cap return their first bounded page and support versioned continuation.
@@ -145,7 +145,7 @@ fn read_project_text_or_first_page(
 fn read_first_page(file: std::fs::File, cancellation: &CancellationToken) -> DefaultProjectRead {
     match paging::read_file(file, &paging::Request::first_page(), cancellation) {
         Ok(page) => DefaultProjectRead::Page(page),
-        Err(error) => DefaultProjectRead::Failed(error.outcome()),
+        Err(error) => DefaultProjectRead::Failed(error),
     }
 }
 

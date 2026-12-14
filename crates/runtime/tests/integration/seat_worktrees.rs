@@ -4,7 +4,8 @@ use std::{
 };
 
 use hull_core::{
-    ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId, Timestamp,
+    Actor, ContentBlock, CreateSeatInput, Message, MessageId, ProjectId, Role, RunId, Scope,
+    SeatId, TaskId, Timestamp,
 };
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
@@ -148,6 +149,43 @@ async fn lead_request(runtime: &Runtime, project: ProjectId, lead: SeatId, text:
 /// Gives a worker its first assignment, which carries its held brief, and runs it to completion.
 async fn run_worker(runtime: &Runtime, project: ProjectId, seat: SeatId) {
     lead_request(runtime, project, seat, "Edit notes.txt").await;
+}
+
+async fn open_retained_listing_runtime(
+    data: &Path,
+    project: ProjectId,
+    route: RouteId,
+    provider: Arc<ScriptedProvider>,
+) -> Runtime {
+    let runtime = Runtime::open_with_tools(
+        data,
+        vec![Route::new(
+            route,
+            ProviderId::from("worktrees"),
+            "https://example.invalid",
+            "scripted",
+            None,
+        )],
+        vec![ProviderRegistration {
+            id: ProviderId::from("worktrees"),
+            name: "scripted".into(),
+            adapter: provider,
+        }],
+        vec![ToolRegistration::project_list_retained_worktrees(project)],
+        Some(
+            hull_runtime::capture_login_shell_environment(
+                Path::new("/bin/sh"),
+                vec![("HOME".into(), data.as_os_str().to_owned())],
+                tokio_util::sync::CancellationToken::new(),
+            )
+            .await
+            .unwrap(),
+        ),
+    )
+    .await
+    .unwrap();
+    runtime.pin_project_roots().await.unwrap();
+    runtime
 }
 
 #[tokio::test]
@@ -344,5 +382,121 @@ async fn check_worktree_cleanup(change_branches: bool) {
         std::fs::read_to_string(root.join("notes.txt")).unwrap(),
         "user draft\n"
     );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn retained_worktrees_survive_restart_and_listing_only_reads_them() {
+    let data = tempfile::tempdir().unwrap();
+    let checkout = tempfile::tempdir().unwrap();
+    let data_path = data.path().canonicalize().unwrap();
+    let root = checkout.path().canonicalize().unwrap().join("repo");
+    std::fs::create_dir(&root).unwrap();
+    git(&root, &["init", "-q", "-b", "main"]);
+    git(&root, &["config", "user.email", "test@example.invalid"]);
+    git(&root, &["config", "user.name", "Test"]);
+    std::fs::write(root.join("notes.txt"), "base\n").unwrap();
+    git(&root, &["add", "notes.txt"]);
+    git(&root, &["commit", "-qm", "base"]);
+
+    let project = ProjectId::new();
+    let owned = data_path.join("worktrees").join(project.to_string());
+    std::fs::create_dir_all(&owned).unwrap();
+    let active = owned.join("active");
+    let dirty = owned.join("dirty");
+    let unique = owned.join("unique");
+    let stale = owned.join("stale");
+    let unrelated = checkout.path().canonicalize().unwrap().join("unrelated");
+    for path in [&active, &dirty, &unique, &stale, &unrelated] {
+        git(
+            &root,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "--detach",
+                path.to_str().unwrap(),
+                "HEAD",
+            ],
+        );
+    }
+    std::fs::write(dirty.join("notes.txt"), "dirty\n").unwrap();
+    std::fs::write(dirty.join("untracked.txt"), "kept\n").unwrap();
+    std::fs::write(unique.join("notes.txt"), "unique\n").unwrap();
+    git(&unique, &["commit", "-aqm", "unique"]);
+    std::fs::remove_dir_all(&stale).unwrap();
+
+    let seat = SeatId::new();
+    let store = Store::open(data.path().join("hull.sqlite")).unwrap();
+    store.create_project(project, "Team", &root).unwrap();
+    store
+        .create_seat_configured(CreateSeatInput {
+            project,
+            seat,
+            name: "Active".into(),
+            role: "worker".into(),
+            icon: None,
+            role_prompt: None,
+            actor: Actor::User,
+            initial_model: None,
+            checkout: Some(active.clone()),
+            first_brief: None,
+        })
+        .unwrap();
+    drop(store);
+
+    let before = git(&root, &["worktree", "list", "--porcelain"]);
+    assert!(before.contains("prunable"));
+    let dirty_before = git(&dirty, &["status", "--porcelain"]);
+    let unique_before = git(&unique, &["rev-parse", "HEAD"]);
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn("retained", "project.list_retained_worktrees", json!({})),
+        text_turn("Listed"),
+    ]));
+    let route = RouteId::from("team");
+    let runtime =
+        open_retained_listing_runtime(&data_path, project, route.clone(), provider.clone()).await;
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    let runtime = open_retained_listing_runtime(&data_path, project, route, provider.clone()).await;
+    lead_request(&runtime, project, seat, "List retained worktrees").await;
+    provider.requests(|requests| {
+        let result = requests
+            .last()
+            .unwrap()
+            .messages
+            .iter()
+            .flat_map(Message::content)
+            .find_map(|block| match block {
+                ContentBlock::ToolResult(result) => match result.outcome() {
+                    hull_core::ToolOutcome::Success { content } => {
+                        content.iter().find_map(|block| {
+                            if let ContentBlock::Text { text } = block {
+                                Some(text.as_str())
+                            } else {
+                                None
+                            }
+                        })
+                    }
+                    _ => None,
+                },
+                _ => None,
+            })
+            .expect("retained worktree result");
+        for path in [&active, &dirty, &unique] {
+            assert!(
+                result.contains(&path.display().to_string()),
+                "missing {}",
+                path.display()
+            );
+        }
+        assert!(!result.contains(&unrelated.display().to_string()));
+        assert!(!result.contains(&stale.display().to_string()));
+        assert!(result.contains("active seat Active"));
+        assert!(result.contains("uncommitted or untracked files"));
+        assert!(result.contains("commits the project's current commit lacks"));
+    });
+    assert_eq!(git(&root, &["worktree", "list", "--porcelain"]), before);
+    assert_eq!(git(&dirty, &["status", "--porcelain"]), dirty_before);
+    assert_eq!(git(&unique, &["rev-parse", "HEAD"]), unique_before);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

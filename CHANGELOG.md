@@ -2,6 +2,22 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-alpha.50 (2026-12-14)
+
+### New
+
+- Ask Hull which Git worktrees a project kept after removing seats. Hull shows their paths, which seats still use a checkout and what Git can tell about uncommitted files or unique commits.
+
+### Improved
+
+- Hull receives a team’s grouped replies together and checks them against your original request and follow-ups. File lookup errors now name the file even when reading a range of bytes.
+- When a seat ID doesn’t belong to the selected project, Hull can look up the correct seat before sending the assignment.
+
+### Fixed
+
+- A seat’s progress updates to Hull now arrive with its final reply, avoiding a separate confirmation for each update. Questions can still reach Hull immediately.
+- Web search keeps OpenAI links that have no accompanying text without presenting the citation itself as a summary.
+
 ## v0.1.0-alpha.49 (2026-12-14)
 
 ### Improved

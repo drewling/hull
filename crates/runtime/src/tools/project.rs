@@ -65,6 +65,25 @@ pub(super) fn host_active_work_schema() -> hull_core::ToolSchema {
     )
 }
 
+pub(super) fn retained_worktrees_schema() -> hull_core::ToolSchema {
+    schema(
+        "project.list_retained_worktrees",
+        serde_json::json!({
+            "type": "object",
+            "description": "List Hull-owned Git worktrees retained for this project after seat removal. Each result gives its path, whether it belongs to an active seat, and the known reason it is protected. This only reads Git and does not change files, refs, or worktrees.",
+            "properties": {"project_id": {"type": "string", "description": "Target project ID; omit to use the current project."}},
+            "additionalProperties": false
+        }),
+    )
+}
+
+pub(super) fn host_retained_worktrees_schema() -> hull_core::ToolSchema {
+    hull_chat_read(
+        &retained_worktrees_schema(),
+        "List Hull-owned Git worktrees retained for this project after seat removal. Each result gives its path, whether it belongs to an active seat, and the known reason it is protected. This only reads Git and does not change files, refs, or worktrees.",
+    )
+}
+
 pub(super) fn active_work_schema() -> hull_core::ToolSchema {
     schema(
         "project.list_active_work",
@@ -362,6 +381,15 @@ impl ToolRegistration {
         Self::new(std::sync::Arc::new(super::ListSeatsTool {
             project,
             schema,
+        }))
+    }
+
+    /// Registers read-only discovery of Hull-owned retained worktrees.
+    #[must_use]
+    pub fn project_list_retained_worktrees(project: ProjectId) -> Self {
+        Self::new(std::sync::Arc::new(super::ListRetainedWorktreesTool {
+            project,
+            schema: retained_worktrees_schema(),
         }))
     }
 
