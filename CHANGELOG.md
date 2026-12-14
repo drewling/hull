@@ -2,6 +2,16 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-alpha.53 (2026-12-14)
+
+### Improved
+
+- When teammates reply together, Hull now has clearer guidance to use their answers directly and look up only missing or conflicting results.
+
+### Fixed
+
+- If a message contains a malformed project, seat or task ID, Hull now tells the sender which ID to correct. A message for a project lead no longer prompts for an unnecessary recipient.
+
 ## v0.1.0-alpha.52 (2026-12-14)
 
 ### Improved

@@ -189,6 +189,23 @@ concurrent streams completed with median RSS of 124.5 MiB across 65 overlapping 
 110.2 MiB over the matching Runtime, within the 128 MiB target. Preview cycles measured
 110.8 / 163.4 / 123.4 MiB at 20 cycles and 110.9 / 125.1 / 125.1 MiB at 60.
 
+On 2026-12-14, signed Dev `a9b053679` started Metal buffers at 64 KiB, retained at most
+two idle buffers and used one release codegen unit each for GPUI and gpui-component.
+Four launches each in ABBA ABBA order on the same M5 gave median one-seat RSS of
+109.05 MiB on the alpha.52 source and 108.75 MiB on the candidate. This small difference
+is within launch variation. Sampled resident executable `__TEXT` went from 21.7 to
+21.3 MiB, IOAccelerator from 1,424 to 1,232 KiB and IOSurface stayed at 15.9 MiB.
+
+Separate preview runs on that build measured 110.9 / 155.2 / 122.8 MiB idle, peak and
+settled at 20 cycles and 110.9 / 122.0 / 112.8 MiB at 60. After the reply change, signed
+Dev `2be48834b` measured 110.5 / 122.9 / 122.8 MiB at 20 cycles. With the same sampler
+settings, one, five and 20 idle seats measured 108.5, 108.8 and 109.0 MiB minus 14.1,
+14.1 and 14.4 MiB Runtime. One-seat overhead was 94.4 MiB, 30.4 MiB above target
+(#7049). Three launches with confirmed Inbox navigation gave a median 138.8 MiB RSS,
+124.7 MiB over Runtime. One 300-delta stream measured 109.1 / 114.8 / 114.6 MiB.
+All 20 concurrent streams completed with median RSS of 124.75 MiB across 65 overlapping
+samples, 110.4 MiB over Runtime, within the 128 MiB target.
+
 Long tool-heavy runs (#6921), `measure_seats` release example, one seat, 100 `project.read_file` rounds, tool results of
 128 KiB (13.1 MB of results) and 2 KiB: peak live heap bytes 14.3 MB and 1.2 MB, so the loop holds each result once plus about
 10% overhead and nothing is dropped; the model still sees every result until compaction. A run with four 1 MiB screenshots
