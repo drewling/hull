@@ -264,9 +264,9 @@ pub(crate) async fn send_message(
         })
         .await
     {
-        Ok(Some((seat, work, final_reply_delivered))) => {
+        Ok(Some((seat, work))) => {
             let wait_for_reply = arguments.wait_for_reply && work.is_some();
-            if arguments.is_final && final_reply_delivered {
+            if arguments.is_final {
                 context
                     .effect
                     .get_or_init(|| super::TurnEffect::FinalReplyDelivered);
@@ -375,7 +375,7 @@ impl Runtime {
     pub(crate) async fn send_seat_message(
         &self,
         input: SendSeatMessageInput<'_>,
-    ) -> Result<Option<(SeatId, Option<(ProjectId, TaskId)>, bool)>, SendMessageFailure> {
+    ) -> Result<Option<(SeatId, Option<(ProjectId, TaskId)>)>, SendMessageFailure> {
         let SendSeatMessageInput {
             project,
             from_seat,
@@ -434,7 +434,7 @@ impl Runtime {
             None
         };
         let sender_run = run.map(|run| (run, expected_name));
-        let (work, final_reply_delivered) = self
+        let work = self
             .queue_seat_message(
                 (project, seat),
                 from_seat,
@@ -445,7 +445,7 @@ impl Runtime {
                 settles,
             )
             .await?;
-        Ok(Some((seat, work, final_reply_delivered)))
+        Ok(Some((seat, work)))
     }
 
     /// Saves a message for a seat, in a project or Hull chat, and starts its delivery. A
@@ -464,7 +464,7 @@ impl Runtime {
         origin: Option<(TaskId, SeatId)>,
         scope: Option<(MissionId, Option<SliceId>)>,
         settles: Settle,
-    ) -> Result<(Option<(ProjectId, TaskId)>, bool), SendMessageFailure> {
+    ) -> Result<Option<(ProjectId, TaskId)>, SendMessageFailure> {
         // Opening a project drains its saved messages. Do that before saving this one.
         if let Some(project) = project {
             self.prepare_seat_project(project).await?;
@@ -529,14 +529,12 @@ impl Runtime {
                 let work = work.as_ref().map(|work| (work, origin));
                 if let (Some((run, expected_name)), Some(request)) = (&sender_run, settles_request)
                 {
-                    store
-                        .insert_final_reply_message_for_run(
-                            &stored,
-                            work,
-                            (*run, expected_name.as_deref()),
-                            request,
-                        )
-                        .map(|inserted| (inserted, inserted))
+                    store.insert_final_reply_message_for_run(
+                        &stored,
+                        work,
+                        (*run, expected_name.as_deref()),
+                        request,
+                    )
                 } else if let Some((run, expected_name)) = &sender_run {
                     store
                         .insert_pending_message_for_run(
@@ -544,26 +542,21 @@ impl Runtime {
                             work,
                             (*run, expected_name.as_deref()),
                         )
-                        .map(|_| (true, false))
+                        .map(|_| true)
                 } else if let Some(request) = settles_request {
-                    store
-                        .insert_final_reply_message(&stored, work, request)
-                        .map(|inserted| (inserted, inserted))
+                    store.insert_final_reply_message(&stored, work, request)
                 } else {
-                    store
-                        .insert_pending_message(&stored, work)
-                        .map(|_| (true, false))
+                    store.insert_pending_message(&stored, work).map(|_| true)
                 }
             })
             .await
             .map_err(SendMessageFailure::from)?;
-        let (inserted, final_reply_delivered) = inserted;
         if !inserted {
-            return Ok((None, false));
+            return Ok(None);
         }
         let work = message.work;
         self.spawn_delivery(message);
-        Ok((work, final_reply_delivered))
+        Ok(work)
     }
 
     /// Opens every project with undelivered messages or an answer owed to a requester, which
