@@ -13,7 +13,7 @@ use hull_core::SeatView;
 use super::menu::{ProjectMenu, project_actions_button, project_actions_menu};
 use super::rail::SeatIcons;
 use super::{Active, SeatList, Sidebar, SidebarEvent, SidebarProps};
-use crate::components::{empty_state_note, error_state_with_button};
+use crate::components::error_state_with_button;
 use crate::hull_row::HullRow;
 use crate::sidebar::{
     PROJECT_LIST_ROW_HEIGHT, SEAT_ROW_HEIGHT, SIDEBAR_ROW_PAD_X, SIDEBAR_STATUS_GAP,
@@ -216,20 +216,6 @@ impl Sidebar {
             );
         } else if loading && !self.projects.is_empty() {
             rows.push(status_line("Loading more…", cx).into_any_element());
-        }
-        if props.no_seats && !self.projects.is_empty() {
-            rows.push(
-                div()
-                    .px(px(spacing::MD))
-                    .child(
-                        empty_state_note("No seats yet", cx)
-                            .id("sidebar-no-seats")
-                            .role(gpui::Role::Label)
-                            .aria_label("No seats yet")
-                            .test_support(),
-                    )
-                    .into_any_element(),
-            );
         }
         rows
     }
@@ -524,6 +510,9 @@ fn project_tree(
     match &props.seats {
         SeatList::Loading => tree.push(tree_status("Loading seats…", cx).into_any_element()),
         SeatList::Unavailable => tree.push(tree_status("Seats unavailable", cx).into_any_element()),
+        SeatList::Ready(seats) if seats.is_empty() => {
+            tree.push(tree_status("No seats yet", cx).into_any_element());
+        }
         SeatList::Ready(seats) => {
             for (index, seat) in seats.iter().enumerate() {
                 if let Some(pod) = starts_pod(seats, index) {

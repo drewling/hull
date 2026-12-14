@@ -126,7 +126,6 @@ pub(crate) struct SidebarProps {
     pub wide_focus: WideFocus,
     pub roster_focus: FocusHandle,
     pub seats: SeatList,
-    pub no_seats: bool,
     pub screen_loading: bool,
     pub root_issue: Option<(&'static str, &'static str)>,
     /// The open project's folder is gone, so its menu offers Locate Folder…
