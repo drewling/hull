@@ -341,7 +341,7 @@ fn assert_continuation_messages(h: &Harness) {
         .position(|message| {
             message.content().iter().any(|block| {
                 matches!(block, ContentBlock::Text { text }
-                    if text.contains("The user answered your earlier question for this task"))
+                    if text.contains("Hull in Away mode answered your earlier question for this task"))
             })
         })
         .expect("the continuation includes the structured decision answer");
@@ -421,7 +421,16 @@ async fn assert_dispatched_continuation(h: &Harness) {
             .runs
             .iter()
             .find(|entry| entry.run_id == continuation_run)
-            .and_then(|entry| entry.retry_of),
+            .and_then(|entry| {
+                assert!(entry.retry_of.is_none());
+                assert!(
+                    entry
+                        .decision
+                        .as_deref()
+                        .is_some_and(|text| text.starts_with("Away answer · "))
+                );
+                entry.resumed_from
+            }),
         Some(h.decision_source_run),
         "the continuation names the run that asked the answered decision"
     );
@@ -434,7 +443,7 @@ async fn assert_dispatched_continuation(h: &Harness) {
         block.message.role() == Role::User
             && block.message.content().iter().any(|content| {
                 matches!(content, ContentBlock::Text { text }
-                    if text.contains("The user answered your earlier question for this task")
+                    if text.contains("Hull in Away mode answered your earlier question for this task")
                         && text.contains("Use the reversible option and continue"))
             })
     }));

@@ -318,6 +318,7 @@ async fn project_chat_question_is_answered_and_continued_once_while_away() {
             })
             .expect("continuation carries a separate structured answer message");
         let answer_context: serde_json::Value = serde_json::from_str(answer_json).unwrap();
+        assert_eq!(answer_context["source"], "manual");
         assert_eq!(answer_context["question"].as_str(), Some("Which direction?"));
         assert_eq!(answer_context["selected_option"].as_str(), Some("North"));
         assert_eq!(answer_context["response"], expected_response);

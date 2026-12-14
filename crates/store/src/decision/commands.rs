@@ -270,6 +270,10 @@ impl Store {
                     }
                 };
                 let context = serde_json::to_string(&serde_json::json!({
+                    "source": match answer.origin {
+                        hull_core::AnswerOrigin::Manual => "manual",
+                        hull_core::AnswerOrigin::Automatic { .. } => "away",
+                    },
                     "question": &snapshot.request.question,
                     "selected_option": &option.label,
                     "response": &answer.payload,

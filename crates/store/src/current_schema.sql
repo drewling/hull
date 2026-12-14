@@ -306,7 +306,7 @@ CREATE TABLE wake_intents(
     target_seat TEXT NOT NULL,
     decision_id TEXT REFERENCES decisions(decision_id),
     source_run_id TEXT REFERENCES runs(id),
-    delivered_run_id TEXT REFERENCES runs(id),
+    delivered_run_id TEXT UNIQUE REFERENCES runs(id),
     state TEXT NOT NULL CHECK(state IN ('pending','delivered')),
     attempts INTEGER NOT NULL DEFAULT 0,
     next_attempt_at TEXT,
