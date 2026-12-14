@@ -208,12 +208,20 @@ pub struct ToolFailure;
 #[error("bounded process registration is invalid")]
 pub struct ToolRegistrationError;
 
+/// Only direct tools can end or yield a turn. Their display text is independent of this result.
+pub(crate) enum TurnEffect {
+    Assigned { task: hull_core::TaskId, wait: bool },
+    Completed(String),
+    Asked(hull_core::DecisionId),
+}
+
 /// The durable identities and scope for one authorized tool invocation.
 #[derive(Clone)]
 pub struct ToolExecutionContext {
     pub(crate) runtime: crate::Runtime,
     pub(crate) project_root: Option<PathBuf>,
     pub(crate) tool_round: u64,
+    pub(crate) effect: Arc<std::sync::OnceLock<TurnEffect>>,
     pub(crate) code_mode: Option<Arc<code_mode::CodeModeContext>>,
     pub run: RunContext,
     pub attempt: AttemptId,

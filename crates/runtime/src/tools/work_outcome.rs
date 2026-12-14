@@ -137,7 +137,9 @@ pub(crate) async fn complete_work(
         return invalid_arguments();
     }
 
-    record_work_outcome(
+    let effect = context.effect.clone();
+    let answer = arguments.result.clone();
+    let outcome = record_work_outcome(
         runtime,
         context,
         WorkOutcomeDeclaration::Completion {
@@ -145,7 +147,11 @@ pub(crate) async fn complete_work(
             evidence: arguments.evidence,
         },
     )
-    .await
+    .await;
+    if matches!(outcome, ToolOutcome::Success { .. }) {
+        effect.get_or_init(|| super::TurnEffect::Completed(answer));
+    }
+    outcome
 }
 
 pub(crate) async fn cancel_work(

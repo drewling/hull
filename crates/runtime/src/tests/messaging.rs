@@ -43,6 +43,7 @@ async fn send_message_reports_failure_without_resending() {
         assistant_message: hull_core::MessageId::new(),
         project_root: None,
         tool_round: 0,
+        effect: Default::default(),
         code_mode: None,
     };
     let call = hull_core::ToolCall::new(

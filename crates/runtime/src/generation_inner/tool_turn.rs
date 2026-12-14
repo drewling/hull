@@ -25,7 +25,7 @@ pub(super) struct ToolTurnState<'a> {
     pub(super) awaiting_user_answer: &'a mut bool,
     pub(super) final_text: &'a mut String,
     pub(super) final_reasoning: &'a mut String,
-    pub(super) reported_task_results: &'a mut Vec<(hull_core::TaskId, hull_core::RunId, String)>,
+    pub(super) handoff: &'a mut crate::tools::messaging::Handoff,
     pub(super) yielding_for_reply: &'a mut bool,
     pub(super) protected_context: &'a mut Vec<Message>,
     pub(super) turn_loop: &'a mut turn_loop::TurnLoop,
@@ -59,7 +59,7 @@ pub(super) async fn run(
         awaiting_user_answer,
         final_text,
         final_reasoning,
-        reported_task_results,
+        handoff,
         yielding_for_reply,
         protected_context,
         turn_loop,
@@ -70,7 +70,6 @@ pub(super) async fn run(
     // The answer a successful `project.complete_work` leaves as the run's final reply.
     let mut completed_answer: Option<String> = None;
     let mut wait_for_reply = false;
-    let mut assignments = Vec::new();
     let mut all_tools_succeeded = true;
     let mut assistant_content = Vec::with_capacity(turn.tool_calls.len() + 1);
     if !turn.text.is_empty() {
@@ -91,6 +90,7 @@ pub(super) async fn run(
     let tool_round = turn_loop.current_tool_round();
     for call in turn.tool_calls {
         let call_id = call.id();
+        let effect = std::sync::Arc::<std::sync::OnceLock<crate::tools::TurnEffect>>::default();
         let (code_mode, mut feedback_receiver) = if call.name() == "code_mode" {
             let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
             (
@@ -159,6 +159,7 @@ pub(super) async fn run(
                         runtime: runtime.clone(),
                         project_root: None,
                         tool_round,
+                        effect: effect.clone(),
                         code_mode,
                         run: context.clone(),
                         attempt,
@@ -179,17 +180,6 @@ pub(super) async fn run(
         };
         let succeeded = matches!(tool_result.outcome(), ToolOutcome::Success { .. });
         all_tools_succeeded &= succeeded;
-        let completed_work_tool_succeeded =
-            effective_call.name() == "project.complete_work" && succeeded;
-        if context.owner == hull_core::SeatId::HULL_LEAD
-            && effective_call.name() == "project.read_task_result"
-            && let Some(result) = crate::team_composition::completed_task_result(
-                &effective_call,
-                tool_result.outcome(),
-            )
-        {
-            reported_task_results.push(result);
-        }
         let cancelled = matches!(tool_result.outcome(), ToolOutcome::Cancelled);
         let invalid_project_root = matches!(
             tool_result.outcome(),
@@ -231,17 +221,6 @@ pub(super) async fn run(
             ));
             break;
         }
-        if completed_work_tool_succeeded {
-            // The delivered result is the final reply; no further generation restates it.
-            let result = effective_call.arguments()["result"]
-                .as_str()
-                .unwrap_or_default();
-            completed_answer = Some(if result.trim().is_empty() {
-                narration.clone()
-            } else {
-                result.to_owned()
-            });
-        }
         // Hooks borrow the outcome from the shared message instead of copying a large result.
         let [ContentBlock::ToolResult(result)] = result_message.content() else {
             return Err(RuntimeError::HookFailed(
@@ -260,36 +239,47 @@ pub(super) async fn run(
         protected_context.extend(feedback.iter().cloned());
         conversation.extend(feedback);
         all_tools_succeeded &= post_hooks_succeeded;
-        if effective_call.name() == "send_message"
-            && succeeded
-            && post_hooks_succeeded
-            && let Some((task, wait)) = accepted_assignment(result.outcome())
-        {
-            assignments.push(task);
-            wait_for_reply |= wait;
-        }
         if cancellation.is_cancelled() {
             *provider_error = Some(RuntimeError::Provider(
                 hull_providers::ProviderError::Cancelled,
             ));
             break;
         }
-        if effective_call.name() == "project.ask_user" && succeeded {
-            let decision = hull_core::DecisionId::from_uuid(effective_call.id().as_uuid());
-            let source = hull_core::DecisionSource::ToolCall {
-                run,
-                attempt,
-                assistant_message: assistant_message_id,
-                call: effective_call.id(),
-            };
-            if post_hooks_succeeded {
-                crate::ask_user::route_away_question(runtime, context.project(), source, decision)
-                    .await;
+        if succeeded && let Some(effect) = effect.get() {
+            match effect {
+                crate::tools::TurnEffect::Assigned { task, wait } => {
+                    handoff.sent(*task);
+                    wait_for_reply |= *wait && post_hooks_succeeded;
+                }
+                crate::tools::TurnEffect::Completed(answer) => {
+                    completed_answer = Some(if answer.trim().is_empty() {
+                        narration.clone()
+                    } else {
+                        answer.clone()
+                    });
+                }
+                crate::tools::TurnEffect::Asked(decision) => {
+                    if post_hooks_succeeded {
+                        let source = hull_core::DecisionSource::ToolCall {
+                            run,
+                            attempt,
+                            assistant_message: assistant_message_id,
+                            call: effective_call.id(),
+                        };
+                        crate::ask_user::route_away_question(
+                            runtime,
+                            context.project(),
+                            source,
+                            *decision,
+                        )
+                        .await;
+                    }
+                    *awaiting_user_answer = true;
+                    final_text.clear();
+                    final_reasoning.clear();
+                    final_text.push_str("Waiting for your answer before continuing this work.");
+                }
             }
-            *awaiting_user_answer = true;
-            final_text.clear();
-            final_reasoning.clear();
-            final_text.push_str("Waiting for your answer before continuing this work.");
         }
     }
     if let (Some(answer), None) = (completed_answer.as_ref(), provider_error.as_ref()) {
@@ -300,32 +290,11 @@ pub(super) async fn run(
         || completed_answer.is_some()
         || (wait_for_reply && all_tools_succeeded);
     *yielding_for_reply = wait_for_reply && all_tools_succeeded && completed_answer.is_none();
-    if *yielding_for_reply
-        && context.project().is_none()
-        && assignments.len() > 1
-        && !*awaiting_user_answer
-        && provider_error.is_none()
-    {
-        runtime
-            .store_call(move |store| store.group_hull_assignments(run, &assignments))
-            .await?;
+    if *yielding_for_reply && !*awaiting_user_answer && provider_error.is_none() {
+        handoff.group(runtime, context).await?;
     }
     if !should_stop_generation {
         turn_loop.record_tool_round();
     }
     Ok(should_stop_generation)
-}
-
-fn accepted_assignment(outcome: &ToolOutcome) -> Option<(hull_core::TaskId, bool)> {
-    let ToolOutcome::Success { content } = outcome else {
-        return None;
-    };
-    let [ContentBlock::Text { text }] = content.as_slice() else {
-        return None;
-    };
-    let value: serde_json::Value = serde_json::from_str(text).ok()?;
-    Some((
-        serde_json::from_value(value.get("task")?.clone()).ok()?,
-        value.get("wait_for_reply")?.as_bool()?,
-    ))
 }

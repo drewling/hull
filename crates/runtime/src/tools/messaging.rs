@@ -12,6 +12,32 @@ use hull_core::{
 use hull_store::{PendingMessage, StoreError};
 use serde::Deserialize;
 
+#[derive(Default)]
+pub(crate) struct Handoff {
+    assignments: Vec<TaskId>,
+}
+
+impl Handoff {
+    pub(crate) fn sent(&mut self, task: TaskId) {
+        self.assignments.push(task);
+    }
+
+    pub(crate) async fn group(
+        &mut self,
+        runtime: &Runtime,
+        context: &hull_core::RunContext,
+    ) -> Result<(), RuntimeError> {
+        if context.project().is_none() && self.assignments.len() > 1 {
+            let tasks = std::mem::take(&mut self.assignments);
+            let run = context.run;
+            runtime
+                .store_call(move |store| store.group_hull_assignments(run, &tasks))
+                .await?;
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum SendMessageFailure {
     Failed,
@@ -201,6 +227,12 @@ pub(crate) async fn send_message(
     {
         Ok(Some((seat, work))) => {
             let wait_for_reply = arguments.wait_for_reply && work.is_some();
+            if let Some((_, task)) = work {
+                context.effect.get_or_init(|| super::TurnEffect::Assigned {
+                    task,
+                    wait: wait_for_reply,
+                });
+            }
             let recipient = if arguments.seat_id.is_some() {
                 match runtime
                     .sender_label(arguments.project_id.or(project), seat)

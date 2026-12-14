@@ -229,6 +229,9 @@ impl RuntimeTool for AskUserTool {
                         "outcome": "recorded"
                     }))
                     .map_err(|_| ToolFailure)?;
+                    context
+                        .effect
+                        .get_or_init(|| crate::tools::TurnEffect::Asked(decision_id));
                     Ok(crate::tools::tool_success(text))
                 }
                 Err(RuntimeError::Store(RuntimeStoreFailure(error))) => Ok(store_error(&error)),
