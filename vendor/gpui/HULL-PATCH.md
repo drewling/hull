@@ -12,7 +12,8 @@ Pairs with the patch in `../gpui_platform_apple`. The `Cargo.lock`,
   cannot cover it.
 - `src/window.rs`: `Window::paint_glass_cutout(bounds, radius)` (macOS only) inserts the `Clear` quad.
 
-- `src/arena.rs` starts element and event arenas at up to 256 KiB. Overflow chunks still
-  accept 1 MiB allocations. A smaller frame releases chunks it no longer needs (#7049).
+- `src/arena.rs` starts element and event arenas at up to 256 KiB. Normal overflow chunks use
+  the same bound. An allocation larger than that still gets the configured chunk size, and a
+  smaller frame releases chunks it no longer needs (#7049).
 
 Drop these patches when upstream gains equivalents.
