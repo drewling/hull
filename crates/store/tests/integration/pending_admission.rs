@@ -498,6 +498,8 @@ fn waiting_hull_admits_both_final_answers_once_after_reopen() {
         .pending_hull_reply(&framed(&store, &slow))
         .unwrap()
         .unwrap();
+    assert!(matches!(combined.content(), [ContentBlock::Text { text }]
+        if text.contains("Quick on Group") && text.contains("Slow on Group") && text.matches("Same").count() == 2));
     assert_eq!(combined.display_text(), Some("Quick: Same\n\nSlow: Same"));
     let next = NewRun {
         id: RunId::new(),

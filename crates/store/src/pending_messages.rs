@@ -279,9 +279,7 @@ pub(super) fn hull_reply(
         let summary = row
             .get::<_, Option<String>>(3)?
             .unwrap_or_else(|| text.clone());
-        content.push(ContentBlock::Text {
-            text: format!("Message from {sender}:\n\n{text}"),
-        });
+        content.push(format!("Final reply from {sender}:\n\n{text}"));
         display.push(format!("{label}: {summary}"));
         if reply != id.to_string() {
             ids.push(reply);
@@ -290,8 +288,10 @@ pub(super) fn hull_reply(
     if ids.is_empty() {
         return Ok(Some((original.clone(), ids)));
     }
+    // Some providers send each text block as a separate user turn.
+    let text = content.join("\n\n");
     Ok(Some((
-        Message::new(id, Role::User, content)
+        Message::new(id, Role::User, vec![ContentBlock::Text { text }])
             .with_sender_label("Team".into())
             .with_display_text(display.join("\n\n")),
         ids,
