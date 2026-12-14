@@ -165,6 +165,9 @@ impl Git<'_> {
             if path.parent() != Some(owned.as_path()) {
                 continue;
             }
+            if fields.clone().any(|line| line.starts_with("prunable ")) {
+                continue;
+            }
             let active_seat = active
                 .iter()
                 .find_map(|(name, checkout)| checkout.starts_with(path).then_some(name));

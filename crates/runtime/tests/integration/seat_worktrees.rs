@@ -405,8 +405,9 @@ async fn retained_worktrees_survive_restart_and_listing_only_reads_them() {
     let active = owned.join("active");
     let dirty = owned.join("dirty");
     let unique = owned.join("unique");
+    let stale = owned.join("stale");
     let unrelated = checkout.path().canonicalize().unwrap().join("unrelated");
-    for path in [&active, &dirty, &unique, &unrelated] {
+    for path in [&active, &dirty, &unique, &stale, &unrelated] {
         git(
             &root,
             &[
@@ -423,6 +424,7 @@ async fn retained_worktrees_survive_restart_and_listing_only_reads_them() {
     std::fs::write(dirty.join("untracked.txt"), "kept\n").unwrap();
     std::fs::write(unique.join("notes.txt"), "unique\n").unwrap();
     git(&unique, &["commit", "-aqm", "unique"]);
+    std::fs::remove_dir_all(&stale).unwrap();
 
     let seat = SeatId::new();
     let store = Store::open(data.path().join("hull.sqlite")).unwrap();
@@ -444,6 +446,7 @@ async fn retained_worktrees_survive_restart_and_listing_only_reads_them() {
     drop(store);
 
     let before = git(&root, &["worktree", "list", "--porcelain"]);
+    assert!(before.contains("prunable"));
     let dirty_before = git(&dirty, &["status", "--porcelain"]);
     let unique_before = git(&unique, &["rev-parse", "HEAD"]);
     let provider = Arc::new(ScriptedProvider::new(vec![
@@ -487,6 +490,7 @@ async fn retained_worktrees_survive_restart_and_listing_only_reads_them() {
             );
         }
         assert!(!result.contains(&unrelated.display().to_string()));
+        assert!(!result.contains(&stale.display().to_string()));
         assert!(result.contains("active seat Active"));
         assert!(result.contains("uncommitted or untracked files"));
         assert!(result.contains("commits the project's current commit lacks"));
