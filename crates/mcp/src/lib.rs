@@ -674,8 +674,8 @@ impl McpSession {
             CallToolRequestParams::new(call.call.name().to_owned()).with_arguments(arguments);
         let response = tokio::select! {
             biased;
-            () = cancellation.cancelled() => return Err(McpError::CallFailed("cancelled after dispatch".into())),
-            () = self.cancellation.cancelled() => return Err(McpError::CallFailed("session closed after dispatch".into())),
+            () = cancellation.cancelled() => Err(McpError::CallFailed("cancelled after dispatch".into())),
+            () = self.cancellation.cancelled() => Err(McpError::CallFailed("session closed after dispatch".into())),
             () = tokio::time::sleep_until(deadline) => Err(McpError::CallFailed("no reply before the call deadline".into())),
             result = self.peer.call_tool_once(request) => result.map_err(|source| {
                 let error = McpError::caused(McpError::CallFailed("MCP tool call failed".into()), source);
