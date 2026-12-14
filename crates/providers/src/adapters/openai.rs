@@ -602,7 +602,21 @@ fn openai_citations(value: &Value, max_results: usize) -> Vec<ProviderSearchResu
                         return None;
                     };
                     let excerpt: String = text.chars().skip(start).take(length).collect();
-                    (!excerpt.trim().is_empty()).then_some(excerpt)
+                    // A citation range can cover just the rendered link, without any prose.
+                    let body = excerpt.trim().trim_end_matches(['.', ',']);
+                    let body = body
+                        .strip_prefix('(')
+                        .and_then(|s| s.strip_suffix(')'))
+                        .unwrap_or(body)
+                        .trim();
+                    let link_only = body
+                        .strip_prefix('[')
+                        .and_then(|link| link.strip_suffix(')'))
+                        .and_then(|link| link.split_once("]("))
+                        .is_some_and(|(_, target)| {
+                            !target.contains(char::is_whitespace) && safe_web_url(target)
+                        });
+                    (!body.is_empty() && !link_only && body != url).then_some(excerpt)
                 });
             if !title.trim().is_empty() && seen_urls.insert(url.to_owned()) {
                 citations.push(ProviderSearchResult {
@@ -672,6 +686,29 @@ mod native_search_tests {
         assert_eq!(results[0].snippet, "AI-generated summary: One summary");
         assert_eq!(results[1].title, "https://example.com/2");
         assert_eq!(results[1].snippet, "");
+    }
+
+    #[test]
+    fn native_search_does_not_label_a_link_as_a_summary() {
+        for (text, expected) in [
+            (
+                "([example.com](https://example.com/?utm_source=openai))",
+                "",
+            ),
+            ("https://example.com/", ""),
+            (
+                "Useful detail ([source](https://example.com/))",
+                "AI-generated summary: Useful detail ([source](https://example.com/))",
+            ),
+        ] {
+            let response = json!({"output": [{"type": "message", "content": [{
+                "text": text,
+                "annotations": [{"type": "url_citation", "url": "https://example.com/", "title": "Example", "start_index": 0, "end_index": text.len()}]
+            }]}]});
+            let results = parse_openai_native_results(&response, 1).unwrap();
+            assert_eq!(results[0].url, "https://example.com/");
+            assert_eq!(results[0].snippet, expected);
+        }
     }
 
     #[test]
