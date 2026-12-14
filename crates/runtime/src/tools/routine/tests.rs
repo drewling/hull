@@ -1,4 +1,4 @@
-use super::{format_own_routines, format_routine_status};
+use super::{CreateRoutineArguments, format_own_routines, format_routine_status, recurrence};
 use hull_core::{
     CommandId, MissedRunPolicy, Occurrence, OccurrenceDisposition, OccurrenceId, OccurrenceKey,
     OccurrenceTiming, PinnedRoutineWork, ProjectId, Recurrence, RoutineDefinition, RoutineId,
@@ -98,6 +98,22 @@ fn routine_status_names_scheduled_completed_and_canceled_states() {
         None,
     );
     assert!(canceled.contains("canceled"));
+}
+
+#[test]
+fn routine_schedule_rejects_an_invalid_time() {
+    let arguments = CreateRoutineArguments {
+        title: "Review".into(),
+        instruction: "Review the result".into(),
+        target: SeatId::new().to_string(),
+        schedule_kind: "daily".into(),
+        at: None,
+        time: Some("25:00".into()),
+        timezone: Some("America/Chicago".into()),
+        weekdays: None,
+        day_of_month: None,
+    };
+    assert!(recurrence(&arguments).is_none());
 }
 
 fn routine_definition(project: ProjectId, target: SeatId) -> RoutineDefinition {
