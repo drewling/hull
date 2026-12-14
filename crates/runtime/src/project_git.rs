@@ -309,16 +309,16 @@ mod tests {
         fs::remove_file(project.join("deleted.txt")).unwrap();
         fs::write(project.join("new.txt"), "new\n").unwrap();
 
-        let changes = changes(&project, Path::new(".")).await.unwrap();
-        assert!(changes.contains(&GitFileChange {
+        let entries = changes(&project, Path::new(".")).await.unwrap();
+        assert!(entries.contains(&GitFileChange {
             path: "modified.txt".into(),
             status: GitFileStatus::Modified
         }));
-        assert!(changes.contains(&GitFileChange {
+        assert!(entries.contains(&GitFileChange {
             path: "deleted.txt".into(),
             status: GitFileStatus::Deleted
         }));
-        assert!(changes.contains(&GitFileChange {
+        assert!(entries.contains(&GitFileChange {
             path: "new.txt".into(),
             status: GitFileStatus::Untracked
         }));
