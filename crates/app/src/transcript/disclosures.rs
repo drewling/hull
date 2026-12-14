@@ -15,6 +15,7 @@ pub(super) struct Disclosures<K> {
 struct Disclosure {
     open: bool,
     generation: u64,
+    transitioning: bool,
 }
 
 impl<K> Default for Disclosures<K> {
@@ -32,34 +33,43 @@ impl<K: Hash + Eq> Disclosures<K> {
         self.states.get(key).map(|disclosure| disclosure.open)
     }
 
+    pub(super) fn is_transitioning(&self, key: &K) -> bool {
+        self.states
+            .get(key)
+            .is_some_and(|disclosure| disclosure.transitioning)
+    }
+
     pub(super) fn is_open(&self, key: &K) -> bool {
         self.state(key) == Some(true)
     }
 
-    /// Toggles a row and returns the generation that must still be closed before it is removed.
-    pub(super) fn toggle(&mut self, key: K) -> Option<u64> {
+    /// Toggles a row and returns the generation that must settle before another toggle can replace it.
+    pub(super) fn toggle(&mut self, key: K) -> u64 {
         self.next_generation = self.next_generation.wrapping_add(1);
         let disclosure = self.states.entry(key).or_insert(Disclosure {
             open: false,
             generation: self.next_generation,
+            transitioning: false,
         });
         disclosure.open = !disclosure.open;
         disclosure.generation = self.next_generation;
-        (!disclosure.open).then_some(disclosure.generation)
+        disclosure.transitioning = true;
+        disclosure.generation
     }
 
-    /// Drops a closed row only when `generation` belongs to its current close animation.
-    pub(super) fn remove_if_closed(&mut self, key: &K, generation: u64) -> bool {
-        if self
-            .states
-            .get(key)
-            .is_some_and(|disclosure| !disclosure.open && disclosure.generation == generation)
-        {
-            self.states.remove(key);
-            true
-        } else {
-            false
+    /// Settles the current transition, removing a closed row after its exit animation.
+    pub(super) fn settle(&mut self, key: &K, generation: u64) -> bool {
+        let Some(disclosure) = self.states.get_mut(key) else {
+            return false;
+        };
+        if disclosure.generation != generation {
+            return false;
         }
+        disclosure.transitioning = false;
+        if !disclosure.open {
+            self.states.remove(key);
+        }
+        true
     }
 
     pub(super) fn retain(&mut self, mut keep: impl FnMut(&K) -> bool) {
@@ -83,19 +93,30 @@ mod tests {
     #[test]
     fn an_older_close_cannot_remove_a_newer_close() {
         let mut disclosures = Disclosures::default();
-        assert_eq!(disclosures.toggle("row"), None);
-        let first_close = disclosures.toggle("row").unwrap();
-        assert_eq!(disclosures.toggle("row"), None);
-        let second_close = disclosures.toggle("row").unwrap();
+        disclosures.toggle("row");
+        let first_close = disclosures.toggle("row");
+        disclosures.toggle("row");
+        let second_close = disclosures.toggle("row");
 
-        disclosures.remove_if_closed(&"row", first_close);
+        disclosures.settle(&"row", first_close);
         assert_eq!(disclosures.state(&"row"), Some(false));
-        disclosures.remove_if_closed(&"row", second_close);
+        disclosures.settle(&"row", second_close);
         assert!(disclosures.is_empty());
 
-        assert_eq!(disclosures.toggle("row"), None);
-        let third_close = disclosures.toggle("row").unwrap();
+        disclosures.toggle("row");
+        let third_close = disclosures.toggle("row");
         assert_ne!(first_close, third_close);
-        assert!(disclosures.remove_if_closed(&"row", third_close));
+        assert!(disclosures.settle(&"row", third_close));
+    }
+
+    #[test]
+    fn an_open_disclosure_settles_before_a_virtualized_row_remounts() {
+        let mut disclosures = Disclosures::default();
+        let generation = disclosures.toggle("row");
+
+        assert!(disclosures.is_transitioning(&"row"));
+        assert!(disclosures.settle(&"row", generation));
+        assert!(disclosures.is_open(&"row"));
+        assert!(!disclosures.is_transitioning(&"row"));
     }
 }

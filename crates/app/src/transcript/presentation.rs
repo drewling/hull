@@ -357,6 +357,7 @@ impl TranscriptView {
         });
         let has_reasoning = !self.provisional_reasoning.is_empty();
         let live_thinking = self.live_thinking.state(&());
+        let live_thinking_animated = self.live_thinking.is_transitioning(&());
         let reasoning = (has_reasoning && live_thinking.is_some()).then(|| {
             streaming_markdown(
                 "transcript-thinking-live-markdown",
@@ -408,6 +409,7 @@ impl TranscriptView {
                                 ThinkingRow::Live,
                                 reasoning.as_ref().map(TextView::new),
                                 live_thinking == Some(true),
+                                live_thinking_animated,
                                 weak,
                                 cx,
                             )
@@ -666,6 +668,7 @@ impl TranscriptView {
                                                 ThinkingRow::Live,
                                                 reasoning.as_ref().map(TextView::new),
                                                 live_thinking == Some(true),
+                                                live_thinking_animated,
                                                 render_context.weak,
                                                 render_context.cx,
                                             ))
@@ -956,6 +959,7 @@ fn render_message_row(
                         )
                     }),
                     state == Some(true),
+                    render_context.expanded_thinking.is_transitioning(&key),
                     render_context.weak,
                     render_context.cx,
                 ))

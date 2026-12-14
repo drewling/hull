@@ -135,6 +135,13 @@ pub(super) fn render_tool_call_row(
     let group_state = group
         .and_then(|start| render_context.rows.get(start))
         .and_then(|start| render_context.expanded_tool_groups.state(&start.key()));
+    let group_animating = group
+        .and_then(|start| render_context.rows.get(start))
+        .is_some_and(|start| {
+            render_context
+                .expanded_tool_groups
+                .is_transitioning(&start.key())
+        });
     let open = group_state == Some(true);
     if group == Some(render_context.row_index) {
         row = row.child(render_tool_group_row(
@@ -167,7 +174,8 @@ pub(super) fn render_tool_call_row(
                     gpui::ElementId::Name(format!("tool-group-call-{}", call.id()).into()),
                     indented,
                 )
-                .open(open),
+                .open(open)
+                .animate(group_animating),
             );
         }
     }
@@ -265,16 +273,11 @@ fn render_tool_group_row(
         move |_, _, cx| {
             // The view or window may already be closed.
             let _released_view = weak.update(cx, |this, cx| {
-                let close = this.expanded_tool_groups.toggle(start_key);
-                if let Some(generation) = close {
-                    this.remove_closed_disclosure(
-                        move |this| {
-                            this.expanded_tool_groups
-                                .remove_if_closed(&start_key, generation)
-                        },
-                        cx,
-                    );
-                }
+                let generation = this.expanded_tool_groups.toggle(start_key);
+                this.settle_disclosure(
+                    move |this| this.expanded_tool_groups.settle(&start_key, generation),
+                    cx,
+                );
                 let Some(start) = this.rows.iter().position(|row| row.key() == start_key) else {
                     return;
                 };
@@ -578,6 +581,9 @@ fn render_tool_call_card(
     let call_key = (message_key, call.id());
     let disclosure = render_context.expanded_tool_calls.state(&call_key);
     let expanded = disclosure == Some(true);
+    let animate = render_context
+        .expanded_tool_calls
+        .is_transitioning(&call_key);
     let result = tool_result(call, message_key, render_context);
     let live = render_context.live_shell.get(&call.id());
     let file_details = tool_file_card_details(call, result);
@@ -701,16 +707,11 @@ fn render_tool_call_card(
                     }) else {
                         return;
                     };
-                    let close = this.expanded_tool_calls.toggle(call_key);
-                    if let Some(generation) = close {
-                        this.remove_closed_disclosure(
-                            move |this| {
-                                this.expanded_tool_calls
-                                    .remove_if_closed(&call_key, generation)
-                            },
-                            cx,
-                        );
-                    }
+                    let generation = this.expanded_tool_calls.toggle(call_key);
+                    this.settle_disclosure(
+                        move |this| this.expanded_tool_calls.settle(&call_key, generation),
+                        cx,
+                    );
                     this.list.pause_following_tail();
                     // Only this row changes height; remeasuring every row stalls a long chat.
                     this.list.remeasure_items(index..index + 1);
@@ -755,7 +756,8 @@ fn render_tool_call_card(
                     gpui::ElementId::Name(format!("tool-details-{}", call.id()).into()),
                     result_card,
                 )
-                .open(expanded),
+                .open(expanded)
+                .animate(animate),
             );
         }
     }

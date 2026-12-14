@@ -57,6 +57,7 @@ impl RenderOnce for DisclosureChevron {
 pub(crate) struct DisclosureReveal {
     id: ElementId,
     open: bool,
+    animate: bool,
     content: gpui::AnyElement,
 }
 
@@ -65,6 +66,7 @@ impl DisclosureReveal {
         Self {
             id: id.into(),
             open: true,
+            animate: true,
             content: content.into_any_element(),
         }
     }
@@ -73,13 +75,29 @@ impl DisclosureReveal {
         self.open = open;
         self
     }
+
+    pub(crate) fn animate(mut self, animate: bool) -> Self {
+        self.animate = animate;
+        self
+    }
 }
 
-/// Progress from 0 to 1 while `open`, and back to 0 when not. A value first rendered open starts at
-/// 0 so it eases in instead of appearing; it settles at exactly 0 or 1.
+/// Progress only during a reader-triggered open or close. Remounted open disclosures draw settled.
 pub(crate) fn enter_progress(
     id: impl Into<ElementId>,
     open: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> f32 {
+    disclosure_progress(id, open, true, window, cx)
+}
+
+/// Keeps a remounted disclosure at its settled target while retaining the spring state for its
+/// next reader-triggered close.
+fn disclosure_progress(
+    id: impl Into<ElementId>,
+    open: bool,
+    animate: bool,
     window: &mut Window,
     cx: &mut App,
 ) -> f32 {
@@ -87,7 +105,10 @@ pub(crate) fn enter_progress(
     let mounted = window.use_keyed_state((id.clone(), "mounted"), cx, |_, _| false);
     let target = if !open {
         0.0
-    } else if cx.reduce_motion() || *mounted.read(cx) {
+    } else if cx.reduce_motion() || *mounted.read(cx) || !animate {
+        if !*mounted.read(cx) {
+            mounted.update(cx, |mounted, _| *mounted = true);
+        }
         1.0_f32
     } else {
         mounted.update(cx, |mounted, _| *mounted = true);
@@ -105,7 +126,7 @@ pub(crate) fn enter_progress(
 
 impl RenderOnce for DisclosureReveal {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let progress = enter_progress(self.id.clone(), self.open, window, cx);
+        let progress = disclosure_progress(self.id.clone(), self.open, self.animate, window, cx);
         if !self.open && progress == 0.0 {
             return gpui::div().into_any_element();
         }

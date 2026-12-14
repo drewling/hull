@@ -131,9 +131,9 @@ pub(crate) struct TranscriptView {
 }
 
 impl TranscriptView {
-    /// Removes a closed disclosure after its reveal has settled. Its generation makes an earlier
-    /// timer harmless when a reader reopens and recloses the same row.
-    fn remove_closed_disclosure(
+    /// Settles a disclosure after its reveal has settled. Its generation makes an earlier timer
+    /// harmless when a reader reopens and recloses the same row.
+    fn settle_disclosure(
         &mut self,
         remove: impl FnOnce(&mut Self) -> bool + 'static,
         cx: &mut Context<Self>,
@@ -142,8 +142,7 @@ impl TranscriptView {
             cx.background_executor().timer(DISCLOSURE_CLOSE).await;
             this.update(cx, |this, cx| {
                 if remove(this) {
-                    // The closing reveal already remeasured to zero height; this only removes
-                    // its retained state so it will mount fresh next time.
+                    // A close removes retained state. An open keeps it so virtualized rows remount settled.
                     cx.notify();
                 }
             })
