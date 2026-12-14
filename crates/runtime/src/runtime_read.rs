@@ -26,8 +26,9 @@ impl ProjectFileSuggestions {
 impl Runtime {
     /// Resolves a link for user confirmation without opening or inspecting the target file.
     /// Relative paths use the originating project's stored root, or the project folder their
-    /// first component names; without a project they name the first existing file in any
-    /// project folder or seat checkout. Absolute paths are unchanged.
+    /// first component names; without a project they may start with a project's displayed name,
+    /// then name the first existing file in that project's folders or any other project folder or
+    /// seat checkout. Absolute paths are unchanged.
     ///
     /// # Errors
     /// Returns the project error, or `UserFileRead` when a path without a project exists nowhere.
@@ -46,11 +47,43 @@ impl Runtime {
         } else {
             // A link without a project, such as one in Hull chat: the first project folder or
             // seat checkout that holds the file.
-            let candidates = self.store_call(|store| store.all_project_folders()).await?;
+            let candidates = self
+                .store_call(|store| store.all_named_project_folders())
+                .await?;
             self.blocking_call(move || {
+                let named = path
+                    .components()
+                    .next()
+                    .and_then(|component| match component {
+                        std::path::Component::Normal(name) => name.to_str(),
+                        _ => None,
+                    });
+                if let Some(name) = named {
+                    if let Ok(relative) = path.strip_prefix(name)
+                        && !relative.as_os_str().is_empty()
+                    {
+                        let named: Vec<_> = candidates
+                            .iter()
+                            .filter(|(_, project_name, _)| project_name == name)
+                            .collect();
+                        if let Some((project, _, _)) = named.first() {
+                            return if named.iter().all(|(id, _, _)| id == project) {
+                                named
+                                    .iter()
+                                    .map(|(_, _, folders)| {
+                                        folders.resolve(folders.root(), relative)
+                                    })
+                                    .find(|candidate| candidate.exists())
+                                    .ok_or_else(unavailable_file)
+                            } else {
+                                Err(unavailable_file())
+                            };
+                        }
+                    }
+                }
                 candidates
                     .iter()
-                    .map(|folders| folders.resolve(folders.root(), &path))
+                    .map(|(_, _, folders)| folders.resolve(folders.root(), &path))
                     .find(|candidate| candidate.exists())
                     .ok_or_else(|| {
                         RuntimeError::UserFileRead(std::io::Error::new(
@@ -545,4 +578,11 @@ impl Runtime {
         self.store_call(move |store| store.project_mission_snapshot(project))
             .await
     }
+}
+
+fn unavailable_file() -> RuntimeError {
+    RuntimeError::UserFileRead(std::io::Error::new(
+        std::io::ErrorKind::NotFound,
+        "no project folder contains this file",
+    ))
 }

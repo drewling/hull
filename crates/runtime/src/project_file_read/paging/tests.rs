@@ -127,6 +127,30 @@ fn pages_reject_invalid_utf8_offsets_and_malformed_file_content() {
 }
 
 #[test]
+fn page_past_eof_reports_the_requested_offset_and_current_size() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("text.txt");
+    fs::write(&path, "short").unwrap();
+
+    let request = Request::parse(&json!({"offset": 13_500})).unwrap();
+    let error = match read(&path, &request, &CancellationToken::new()) {
+        Ok(_) => panic!("read beyond EOF must fail"),
+        Err(error) => error,
+    };
+    let ToolOutcome::Error { code, message } = error.outcome() else {
+        panic!("expected error")
+    };
+    assert_eq!(code, "invalid_file_page");
+    assert!(message.contains("Offset 13500"));
+    assert!(message.contains("5-byte file"));
+    assert!(message.contains("offset 5"));
+
+    let eof = page(root.path(), "text.txt", &json!({"offset": 5})).unwrap();
+    assert_eq!(eof["text"], "");
+    assert_eq!(eof["total_bytes"], 5);
+}
+
+#[test]
 fn cancelled_page_scans_return_no_partial_success() {
     struct CancellingReader {
         cancellation: CancellationToken,

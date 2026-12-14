@@ -69,6 +69,7 @@ impl Request {
 #[derive(Debug)]
 pub(super) enum PageError {
     InvalidPage,
+    PastEnd { offset: u64, total_bytes: u64 },
     InvalidUtf8,
     Changed,
     Cancelled,
@@ -77,28 +78,37 @@ pub(super) enum PageError {
 
 impl PageError {
     pub(super) fn outcome(&self) -> ToolOutcome {
-        let (code, message) = match self {
+        let (code, message): (&str, String) = match self {
             Self::InvalidPage => (
                 "invalid_file_page",
-                "Use a UTF-8 byte boundary offset (continue at next_offset); max_bytes and version are optional.",
+                "Use a UTF-8 byte boundary offset (continue at next_offset); max_bytes and version are optional.".into(),
             ),
-            Self::InvalidUtf8 => ("file_not_utf8", "The file is not valid UTF-8 text."),
+            Self::PastEnd {
+                offset,
+                total_bytes,
+            } => (
+                "invalid_file_page",
+                format!(
+                    "Offset {offset} is past the end of this {total_bytes}-byte file. Retry at offset {total_bytes}, or an earlier UTF-8 byte boundary."
+                ),
+            ),
+            Self::InvalidUtf8 => ("file_not_utf8", "The file is not valid UTF-8 text.".into()),
             Self::Changed => (
                 "file_version_changed",
-                "Observed file content changed. Restart the read at offset 0 without a version.",
+                "Observed file content changed. Restart the read at offset 0 without a version.".into(),
             ),
             Self::Cancelled => (
                 "file_read_cancelled",
-                "File read was cancelled; no page or edit authority was returned.",
+                "File read was cancelled; no page or edit authority was returned.".into(),
             ),
             Self::Read => (
                 "file_read_failed",
-                "A regular project file could not be read safely.",
+                "A regular project file could not be read safely.".into(),
             ),
         };
         ToolOutcome::Error {
             code: code.into(),
-            message: message.into(),
+            message,
         }
     }
 }
@@ -147,7 +157,10 @@ pub(super) fn read_file(
     }
     let before = file.metadata().map_err(|_| PageError::Read)?;
     if request.offset > before.len() {
-        return Err(PageError::InvalidPage);
+        return Err(PageError::PastEnd {
+            offset: request.offset,
+            total_bytes: before.len(),
+        });
     }
     let (bytes, version) = scan(&mut file, before.len(), request, cancellation)?;
     let after = file.metadata().map_err(|_| PageError::Read)?;
