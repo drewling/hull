@@ -313,7 +313,7 @@ fn missions_match(
     input: &ImportProjectDefinition,
 ) -> Result<bool, StoreError> {
     let actual_missions = transaction
-        .prepare("SELECT id,name FROM missions WHERE project_id=?1")?
+        .prepare("SELECT id,name FROM missions WHERE project_id=?1 AND retired=0")?
         .query_map([input.project.to_string()], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })?
@@ -335,7 +335,9 @@ fn missions_match(
             return Ok(false);
         }
         let actual_slices = transaction
-            .prepare("SELECT id,name FROM slices WHERE project_id=?1 AND mission_id=?2")?
+            .prepare(
+                "SELECT id,name FROM slices WHERE project_id=?1 AND retired=0 AND mission_id=?2",
+            )?
             .query_map(params![input.project.to_string(), id.to_string()], |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
             })?

@@ -82,9 +82,11 @@ pub(crate) struct TranscriptView {
     initial_history: InitialHistory,
     older_run_load_state: OlderRunLoadState,
     pending_run_refresh: Option<RunId>,
+    /// A durable update arrived while the reader followed the tail, which may need more pages.
+    follow_tail_run: Option<RunId>,
     /// Drop the live reply once the refresh that carries its saved copy lands.
-    provisional_drop_requested: bool,
-    provisional_drop_armed: bool,
+    provisional_drop_requested: Option<u64>,
+    provisional_drop_armed: Option<u64>,
     history_reload_pending: bool,
     list: ListState,
     toolbar_focus: FocusHandle,
@@ -739,8 +741,9 @@ impl TranscriptView {
             initial_history: InitialHistory::Pending,
             older_run_load_state: OlderRunLoadState::Idle,
             pending_run_refresh: None,
-            provisional_drop_requested: false,
-            provisional_drop_armed: false,
+            follow_tail_run: None,
+            provisional_drop_requested: None,
+            provisional_drop_armed: None,
             history_reload_pending: false,
             list: ListState::new(0, ListAlignment::Top, px(LIST_OVERDRAW)),
             toolbar_focus: cx.focus_handle(),
@@ -876,8 +879,9 @@ impl TranscriptView {
         self.history_load_state = TranscriptHistoryLoadState::NotLoaded;
         self.older_run_load_state = OlderRunLoadState::Idle;
         self.pending_run_refresh = None;
-        self.provisional_drop_requested = false;
-        self.provisional_drop_armed = false;
+        self.follow_tail_run = None;
+        self.provisional_drop_requested = None;
+        self.provisional_drop_armed = None;
         self.history_reload_pending = false;
         self.list.reset(0);
         self.list.set_follow_mode(FollowMode::Tail);
@@ -960,8 +964,9 @@ impl TranscriptView {
         self.set_context_usage(hull_runtime::ContextUsageState::Unknown, cx);
         self.older_run_load_state = OlderRunLoadState::Idle;
         self.pending_run_refresh = None;
-        self.provisional_drop_requested = false;
-        self.provisional_drop_armed = false;
+        self.follow_tail_run = None;
+        self.provisional_drop_requested = None;
+        self.provisional_drop_armed = None;
         self.history_reload_pending = false;
         self.remove_run(started.run);
         let metadata = SeatTranscriptRun {
@@ -1152,6 +1157,7 @@ impl TranscriptView {
             &mut self.provisional_attempt,
             &mut self.provisional_sequence,
             ProvisionalOutputEvent {
+                starts_response: event.starts_response,
                 run_matches: event_run_matches,
                 active_attempt,
                 attempt: event.attempt,
@@ -1161,7 +1167,7 @@ impl TranscriptView {
         ) {
             return;
         }
-        if previous_attempt != Some(event.attempt) {
+        if event.starts_response || previous_attempt != Some(event.attempt) {
             self.provisional_reasoning.clear();
         }
         self.provisional_reasoning
@@ -1226,8 +1232,9 @@ impl TranscriptView {
         if self.target != target || self.run != Some(run) {
             return;
         }
-        // The live reply stays on screen until its saved copy replaces it.
-        self.provisional_drop_requested = true;
+        // The live reply stays on screen until its saved copy replaces it. A later provider
+        // response can start while that page is loading, so only clear this sequence.
+        self.provisional_drop_requested = Some(self.provisional_sequence);
         self.refresh_run_content(run, cx);
         cx.notify();
     }
@@ -1266,7 +1273,7 @@ impl TranscriptView {
         self.skill_install_presenter = None;
         self.skill_install_presentation_task = None;
         self.live_shell = Rc::default();
-        self.provisional_drop_requested = true;
+        self.provisional_drop_requested = Some(self.provisional_sequence);
         self.refresh_run_content(run, cx);
     }
 
@@ -1357,6 +1364,7 @@ fn selection_matches(
 
 #[derive(Clone, Copy)]
 struct ProvisionalOutputEvent<'a> {
+    starts_response: bool,
     run_matches: bool,
     active_attempt: Option<AttemptId>,
     attempt: AttemptId,
@@ -1378,7 +1386,7 @@ fn append_provisional_output(
     {
         return false;
     }
-    if *displayed_attempt != Some(event.attempt) {
+    if event.starts_response || *displayed_attempt != Some(event.attempt) {
         text.clear();
     }
     *displayed_attempt = Some(event.attempt);

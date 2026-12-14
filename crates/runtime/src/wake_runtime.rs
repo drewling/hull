@@ -9,13 +9,18 @@ use hull_core::TaskState;
 use hull_core::{ContentBlock, Message, MessageId, Role};
 use tokio_util::task::task_tracker::TaskTrackerToken;
 
-fn answer_context_message(context: &str) -> Message {
+fn answer_context_message(context: &str, away: bool) -> Message {
+    let source = if away {
+        "Hull in Away mode answered"
+    } else {
+        "The user answered"
+    };
     Message::new(
         MessageId::new(),
         Role::User,
         vec![ContentBlock::Text {
             text: format!(
-                "The user answered your earlier question for this task. Use this structured response to continue the same work:\n{context}"
+                "{source} your earlier question for this task. Use this structured response to continue the same work:\n{context}"
             ),
         }],
     )
@@ -40,14 +45,19 @@ fn cancellation_context_messages(context: &str) -> [Message; 2] {
 }
 
 fn apply_continuation_context(messages: &mut Vec<Message>, context: &str) {
-    if serde_json::from_str::<serde_json::Value>(context).is_ok_and(|value| {
-        value.get("kind").and_then(serde_json::Value::as_str) == Some("cancelled")
-    }) {
+    let data = serde_json::from_str::<serde_json::Value>(context).ok();
+    if data
+        .as_ref()
+        .is_some_and(|value| value["kind"] == "cancelled")
+    {
         let [framing, data] = cancellation_context_messages(context);
         messages.insert(0, framing);
         messages.push(data);
     } else {
-        messages.push(answer_context_message(context));
+        messages.push(answer_context_message(
+            context,
+            data.is_some_and(|value| value["source"] == "away"),
+        ));
     }
 }
 
@@ -441,7 +451,9 @@ impl Runtime {
             wake_admission: Some((wake_id, input.wake.continuation_context.clone())),
             route_registry: Some(route_registry),
             use_seat_model_selection: true,
-            persist_user_turn: false,
+            // Preserve the verified answer with its continuation run so later scoped history
+            // can distinguish it from a model assertion.
+            persist_user_turn: input.wake.continuation_context.is_some(),
             pending_message: None,
             admission_receipt: None,
             submission_receipt: None,

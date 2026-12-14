@@ -40,12 +40,13 @@ pub(super) fn validate_scope_parents(
     scope: &Scope,
 ) -> Result<(), StoreError> {
     validate_project_exists(transaction, scope.project())?;
-    validate_scope_mission_and_slice(transaction, scope)
+    validate_scope_mission_and_slice(transaction, scope, false)
 }
 
 pub(super) fn validate_scope_mission_and_slice(
     transaction: &Transaction<'_>,
     scope: &Scope,
+    include_retired: bool,
 ) -> Result<(), StoreError> {
     let Some(mission) = scope.mission() else {
         return Ok(());
@@ -53,12 +54,13 @@ pub(super) fn validate_scope_mission_and_slice(
     let slice_matches: bool = transaction
         .query_row(
             "SELECT ?3 IS NULL OR EXISTS(
-                 SELECT 1 FROM slices WHERE id=?3 AND project_id=?1 AND mission_id=?2
-             ) FROM missions WHERE project_id=?1 AND id=?2",
+                 SELECT 1 FROM slices WHERE id=?3 AND project_id=?1 AND mission_id=?2 AND (?4 OR retired=0)
+             ) FROM missions WHERE project_id=?1 AND id=?2 AND (?4 OR retired=0)",
             params![
                 scope.project().to_string(),
                 mission.to_string(),
                 scope.slice().map(|id| id.to_string()),
+                include_retired,
             ],
             |row| row.get(0),
         )

@@ -684,9 +684,7 @@ fn unused_team_objects_are_removed_but_referenced_ones_are_refused() {
             actor: Actor::Seat(f.worker),
         })
         .unwrap();
-    let refused = f
-        .store
-        .remove_unused_team_object(f.target, pod, f.run, f.owner);
+    let refused = f.store.remove_team_object(f.target, pod, f.run, f.owner);
     assert!(matches!(
         refused,
         Err(StoreError::Team(crate::TeamErrorKind::ObjectInUse(usage))) if usage.seats == 1
@@ -699,17 +697,17 @@ fn unused_team_objects_are_removed_but_referenced_ones_are_refused() {
         .unwrap();
     let mission = hull_core::TeamObject::Mission(f.mission);
     assert!(matches!(
-        f.store.remove_unused_team_object(f.target, mission, f.run, f.owner),
+        f.store.remove_team_object(f.target, mission, f.run, f.owner),
         Err(StoreError::Team(crate::TeamErrorKind::ObjectInUse(usage))) if usage.slices == 1
     ));
     // Another project's run owner cannot reach them by ID, and nothing was removed.
     assert!(matches!(
         f.store
-            .remove_unused_team_object(f.owner_project, mission, f.run, f.owner),
+            .remove_team_object(f.owner_project, mission, f.run, f.owner),
         Err(StoreError::Work(crate::WorkErrorKind::MissionNotFound))
     ));
     f.store
-        .remove_unused_team_object(
+        .remove_team_object(
             f.target,
             hull_core::TeamObject::Slice(slice_id),
             f.run,
@@ -717,11 +715,11 @@ fn unused_team_objects_are_removed_but_referenced_ones_are_refused() {
         )
         .unwrap();
     f.store
-        .remove_unused_team_object(f.target, mission, f.run, f.owner)
+        .remove_team_object(f.target, mission, f.run, f.owner)
         .unwrap();
     assert!(matches!(
         f.store
-            .remove_unused_team_object(f.target, mission, f.run, f.owner),
+            .remove_team_object(f.target, mission, f.run, f.owner),
         Err(StoreError::Work(crate::WorkErrorKind::MissionNotFound))
     ));
     f.store
@@ -733,6 +731,76 @@ fn unused_team_objects_are_removed_but_referenced_ones_are_refused() {
         })
         .unwrap();
     f.store
-        .remove_unused_team_object(f.target, pod, f.run, f.owner)
+        .remove_team_object(f.target, pod, f.run, f.owner)
         .unwrap();
+}
+
+#[test]
+fn finished_scope_retires_without_losing_work_on_reopen() {
+    use hull_core::{ArtifactRef, ContentHash, ProjectRelativePath, TeamObject};
+    let f = archived_target();
+    f.store.set_project_archived(f.target, false).unwrap();
+    let part = lead_slice_input(f.target, f.mission, "Part");
+    let slice = part.slice;
+    f.store
+        .create_slice_for_run_owner(part, f.run, f.owner)
+        .unwrap();
+    let task = hull_core::TaskId::new();
+    let work = hull_core::CreateWorkInput {
+        task,
+        scope: Scope::new(f.target, Some(f.mission), Some(slice)).unwrap(),
+        title: "Proof".into(),
+        outcome: "Verified".into(),
+        done_condition: "Saved".into(),
+        owner: f.worker,
+        input: vec![hull_core::Message::new(
+            hull_core::MessageId::new(),
+            hull_core::Role::User,
+            vec![hull_core::ContentBlock::Text {
+                text: "Check proof".into(),
+            }],
+        )],
+    };
+    f.store.create_work(work.clone()).unwrap();
+    let remove = |object| f.store.remove_team_object(f.target, object, f.run, f.owner);
+    assert!(matches!(remove(TeamObject::Slice(slice)),
+        Err(StoreError::Team(crate::TeamErrorKind::ObjectInUse(usage))) if usage.tasks == 1));
+    f.store
+        .complete_work_with_evidence(
+            task,
+            f.worker,
+            vec![ArtifactRef {
+                path: ProjectRelativePath::new("proof.txt").unwrap(),
+                content_hash: ContentHash::sha256(b"done"),
+                media_type: None,
+            }],
+        )
+        .unwrap();
+    let before = f.store.work_snapshot(f.target, task, 10).unwrap();
+    for object in [TeamObject::Slice(slice), TeamObject::Mission(f.mission)] {
+        assert_eq!(remove(object).unwrap(), crate::TeamObjectRemoval::Retired);
+    }
+    drop(f.store);
+    let store = Store::open(f._directory.path().join("archived.sqlite3")).unwrap();
+    assert!(
+        store
+            .project_mission_snapshot(f.target)
+            .unwrap()
+            .missions
+            .is_empty()
+    );
+    assert_eq!(store.work_snapshot(f.target, task, 10).unwrap(), before);
+    assert!(
+        store
+            .delegation_scope(f.target, None, Some(slice))
+            .unwrap()
+            .is_none()
+    );
+    assert!(matches!(
+        store.create_work(hull_core::CreateWorkInput {
+            task: hull_core::TaskId::new(),
+            ..work
+        }),
+        Err(StoreError::Work(crate::WorkErrorKind::MissionNotFound))
+    ));
 }

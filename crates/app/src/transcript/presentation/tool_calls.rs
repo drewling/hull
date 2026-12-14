@@ -225,21 +225,28 @@ fn render_tool_group_row(
     };
     let id = format!("transcript-tool-group-{}", start_key.suffix());
     let running = calls.iter().rev().find(|(_, result)| result.is_none());
+    let title = tool_group_outcomes(&calls);
     let row = if let Some((call, _)) = running {
-        let title = tool_call_title(call, None, render_context.live_shell.get(&call.id()));
-        let row = row::render_tool_call_row(&id, &title, None, None, open, cx);
+        let unloaded = render_context.unloaded_runs.contains(&start_key.run());
+        let title = if unloaded {
+            if title.is_empty() {
+                "Results on next page".into()
+            } else {
+                format!("{title} · More results on next page")
+            }
+        } else {
+            tool_call_title(call, None, render_context.live_shell.get(&call.id()))
+        };
+        let row = row::render_tool_call_row(&id, &title, None, None, unloaded, open, cx);
         (row, title)
-    } else if let Some((_, result)) = calls.iter().rev().find(|(_, result)| {
-        !matches!(
-            result.map(ToolResult::outcome),
-            Some(hull_core::ToolOutcome::Success { .. })
-        )
-    }) {
-        let title = tool_group_summary(&calls);
-        let row = row::render_tool_call_row(&id, &title, None, *result, open, cx);
+    } else if calls
+        .iter()
+        .all(|(_, result)| is_failure_or_denied(*result))
+    {
+        let result = calls.last().and_then(|(_, result)| *result);
+        let row = row::render_tool_call_row(&id, &title, None, result, false, open, cx);
         (row, title)
     } else {
-        let title = tool_group_summary(&calls);
         let row = row::render_collapsed_success_tool_row(&id, &title, None, open, None, cx);
         (row, title)
     };
@@ -321,6 +328,35 @@ fn tool_group_summary(calls: &[(&hull_core::ToolCall, Option<&ToolResult>)]) -> 
     letters.next().map_or_else(String::new, |first| {
         first.to_uppercase().chain(letters).collect()
     })
+}
+
+/// The completed outcomes in a group. Individual failed calls remain visible, while this lets
+/// the collapsed row describe a mixed batch without presenting all of it as a failure.
+fn tool_group_outcomes(calls: &[(&hull_core::ToolCall, Option<&ToolResult>)]) -> String {
+    let (mut succeeded, mut failed, mut cancelled) = (0, 0, 0);
+    for (_, result) in calls {
+        match result.map(ToolResult::outcome) {
+            Some(hull_core::ToolOutcome::Success { .. }) => succeeded += 1,
+            Some(hull_core::ToolOutcome::Cancelled) => cancelled += 1,
+            Some(hull_core::ToolOutcome::Error { .. } | hull_core::ToolOutcome::Denied { .. }) => {
+                failed += 1
+            }
+            None => {}
+        }
+    }
+    if succeeded == calls.len() {
+        return tool_group_summary(calls);
+    }
+    [
+        (succeeded, "succeeded"),
+        (failed, "failed"),
+        (cancelled, "cancelled"),
+    ]
+    .into_iter()
+    .filter(|(count, _)| *count > 0)
+    .map(|(count, label)| format!("{count} {label}"))
+    .collect::<Vec<_>>()
+    .join(" · ")
 }
 
 /// A quiet, full-width transcript row control: one per tool call or group.
@@ -545,7 +581,12 @@ fn render_tool_call_card(
     let result = tool_result(call, message_key, render_context);
     let live = render_context.live_shell.get(&call.id());
     let file_details = tool_file_card_details(call, result);
-    let status = tool_call_status(result, cx).0;
+    let unloaded = result.is_none() && render_context.unloaded_runs.contains(&message_key.run());
+    let status = if unloaded {
+        "Result on next page"
+    } else {
+        tool_call_status(result, cx).0
+    };
     let id = format!(
         "transcript-tool-call-{}-{}",
         message_key.suffix(),
@@ -611,6 +652,7 @@ fn render_tool_call_card(
             })
             .into_any_element()
         });
+    let accessible_title = visible_tool_call_title(&name, result);
     let row = if collapsed_success || message_success || expanded_count {
         row::render_collapsed_success_tool_row(
             &format!("{:?}", call_key),
@@ -623,15 +665,17 @@ fn render_tool_call_card(
     } else {
         row::render_tool_call_row(
             &format!("{:?}", call_key),
-            &name,
-            file_details.as_ref(),
+            &accessible_title,
+            file_details
+                .as_ref()
+                .filter(|_| !expanded || !failed_or_denied),
             result,
+            unloaded,
             expanded,
             cx,
         )
     };
     let action = if expanded { "Hide" } else { "Show" };
-    let accessible_title = visible_tool_call_title(&name, result);
     let accessibility_label = if failed_or_denied {
         format!("{action} details for {accessible_title}")
     } else {
@@ -682,7 +726,11 @@ fn render_tool_call_card(
                 .flatten()
         });
         let prose = message_success || (failed_or_denied && shell_text.is_none());
-        let mut details = shell_text.unwrap_or_else(|| tool_result_details_text(result));
+        let mut details = if unloaded {
+            "Load the next page to see this result.".to_owned()
+        } else {
+            shell_text.unwrap_or_else(|| tool_result_details_text(result))
+        };
         if message_success
             && let Some(text) = call
                 .arguments()
@@ -1123,6 +1171,7 @@ pub(in crate::transcript) fn tool_file_card_details(
     let (action, is_write) = match decoded_name.as_str() {
         "project.read_file" => ("Read", false),
         "project.write_file" => ("Write", true),
+        "project.edit" => ("Edit", true),
         _ => return None,
     };
     let raw_path = call.arguments().get("path")?.as_str()?;
@@ -1149,7 +1198,11 @@ pub(in crate::transcript) fn tool_file_card_details(
     } else if is_denied {
         format!("Blocked: {action} {path}")
     } else if is_write && is_success {
-        format!("Wrote {path}")
+        if action == "Edit" {
+            format!("Edited {path}")
+        } else {
+            format!("Wrote {path}")
+        }
     } else {
         format!("{action} {path}")
     };
@@ -1211,8 +1264,10 @@ pub(in crate::transcript) fn tool_name_display(name: &str) -> (String, Option<St
 
 #[cfg(test)]
 mod collapsed_success_display_tests {
-    use super::{MAX_HOOK_TOOL_RESULT_CHARS, clean_tool_output, live_shell_text};
-    use hull_core::ToolCall;
+    use super::{
+        MAX_HOOK_TOOL_RESULT_CHARS, clean_tool_output, live_shell_text, tool_group_outcomes,
+    };
+    use hull_core::{ContentBlock, ToolCall, ToolOutcome, ToolResult};
 
     #[test]
     fn expanded_message_masks_credentials_and_preserves_lines() {
@@ -1248,5 +1303,50 @@ mod collapsed_success_display_tests {
 
         assert!(!shown.contains(secret));
         assert!(shown.contains("[credential redacted]"));
+    }
+
+    #[test]
+    fn grouped_outcomes_keep_mixed_results_distinct() {
+        let calls = (0..3)
+            .map(|_| {
+                ToolCall::new(
+                    hull_core::ToolCallId::new(),
+                    "project.edit",
+                    serde_json::json!({"path":"notes.md"}),
+                )
+                .unwrap()
+            })
+            .collect::<Vec<_>>();
+        let success = ToolResult::new(
+            calls[0].id(),
+            ToolOutcome::Success {
+                content: vec![ContentBlock::Text {
+                    text: "done".into(),
+                }],
+            },
+        );
+        let failure = ToolResult::new(
+            calls[1].id(),
+            ToolOutcome::Error {
+                code: "edit_failed".into(),
+                message: "conflict".into(),
+            },
+        );
+        assert_eq!(
+            super::tool_call_title(&calls[1], Some(&failure), None),
+            "Edit notes.md"
+        );
+        assert_eq!(
+            tool_group_outcomes(&[(&calls[1], Some(&failure))]),
+            "1 failed"
+        );
+        assert_eq!(
+            tool_group_outcomes(&[
+                (&calls[0], Some(&success)),
+                (&calls[1], Some(&failure)),
+                (&calls[2], None)
+            ]),
+            "1 succeeded · 1 failed"
+        );
     }
 }

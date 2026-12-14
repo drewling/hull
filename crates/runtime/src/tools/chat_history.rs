@@ -82,7 +82,7 @@ pub(super) fn schema() -> hull_core::ToolSchema {
         "search_chat_history",
         json!({
             "type": "object",
-            "description": "Search past user and assistant chat text, including history cleared from context. Tool calls and tool results are excluded. A project run searches that project's seats; the Hull lead searches all seats. Case-insensitive plain-text match, newest first, at most 50 matches per page. Each call scans up to 64 history records. Pass next_cursor as cursor to continue, even after an empty page. Long text is trimmed around the match. Pass seat_id without query for that seat's 20 most recent runs instead: each with its task, run, model, who asked, how its tool calls ended, and retry_of when it continued an earlier run of the same task (a run with no retry_of is a separate submission). Pass run_id alone (from those listings) to read that run in order, 20 messages per page: visible text, each tool call's name and argument summary (typed values kept, long text trimmed, credential-named fields redacted) and each result's status, error and scalar fields such as offset, size, truncation or exit code. Result bodies are not returned. Pass next_cursor as cursor until it is null; the run must belong to the caller's scope.",
+            "description": "Search past user and assistant chat text, including history cleared from context. Tool calls and tool results are excluded. A project run searches that project's seats; the Hull lead searches all seats. Case-insensitive plain-text match, newest first, at most 50 matches per page. Each call scans up to 64 history records. Pass next_cursor as cursor to continue, even after an empty page. Long text is trimmed around the match. Pass seat_id without query for that seat's 20 most recent runs instead: each with its task, run, model, who asked, how its tool calls ended, and retry_of after a failure or interruption, or resumed_from and decision for an Inbox continuation. Pass run_id alone (from those listings) to read that run in order, 20 messages per page: visible text, each tool call's name and argument summary (typed values kept, long text trimmed, credential-named fields redacted) and each result's status, error and scalar fields such as offset, size, truncation or exit code. Result bodies are not returned. Pass next_cursor as cursor until it is null; the run must belong to the caller's scope.",
             "properties": {
                 "query": {"type": "string", "minLength": 1},
                 "seat_id": {"type": "string"},
@@ -108,6 +108,8 @@ pub struct SeatRun {
     pub sender: Option<SeatSender>,
     /// The earlier run of this task on this seat that this run continued.
     pub retry_of: Option<RunId>,
+    pub resumed_from: Option<RunId>,
+    pub decision: Option<String>,
     pub tool_calls: usize,
     pub tool_failures: usize,
     /// The first failed calls, by tool and error code.
@@ -257,6 +259,8 @@ fn recent_runs(
                 .requester
                 .map(|(seat_id, name)| SeatSender { seat_id, name }),
             retry_of: row.retry_of,
+            resumed_from: row.resumed_from,
+            decision: row.decision,
             tool_calls: tools.calls,
             tool_failures: tools.failures,
             failed_tools: tools

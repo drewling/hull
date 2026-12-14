@@ -122,6 +122,7 @@ async fn streamed_response_stays_visible_until_durable_completion(
             let sequence = view.provisional_sequence;
             let attempt = view.provisional_attempt.unwrap();
             let queued = ProvisionalOutput {
+                starts_response: false,
                 run,
                 attempt,
                 sequence,
@@ -138,13 +139,14 @@ async fn streamed_response_stays_visible_until_durable_completion(
             assert_eq!(view.provisional_attempt, Some(newer_attempt));
             view.provisional_attempt = Some(attempt);
             let next = ProvisionalOutput {
+                starts_response: true,
                 sequence: sequence + 1,
-                text: " next response".into(),
+                text: "next response".into(),
                 reasoning: "check\u{202e} one\nnext".into(),
                 ..queued
             };
             view.apply_provisional_event(target, run, true, Some(attempt), &next, cx);
-            assert_eq!(view.provisional_text, "streamed answer next response");
+            assert_eq!(view.provisional_text, "next response");
             assert_eq!(view.provisional_reasoning, "check one\nnext");
             view.recover_after_stream_lag(target, run, cx);
         })
@@ -225,6 +227,7 @@ fn project_seat_stream_falls_back_when_name_has_no_visible_text(
                 true,
                 None,
                 &ProvisionalOutput {
+                    starts_response: false,
                     run,
                     attempt: AttemptId::FIRST,
                     sequence: 1,
@@ -264,6 +267,7 @@ fn context_usage_event(
     context_usage: ContextUsageState,
 ) -> ProvisionalOutput {
     ProvisionalOutput {
+        starts_response: false,
         run,
         attempt,
         sequence,
@@ -395,6 +399,7 @@ async fn per_run_stream_close_keeps_completion_listener_for_transcript_finalizat
     window.update(|_, cx| view.update(cx, |view, cx| view.attach_started_run(started, cx)));
     provisional_sender
         .send(ProvisionalOutput {
+            starts_response: false,
             run,
             attempt: AttemptId::FIRST,
             sequence: 1,
@@ -435,6 +440,7 @@ fn provisional_output_resets_text_and_sequence_on_attempt_change() {
         &mut displayed_attempt,
         &mut last_sequence,
         ProvisionalOutputEvent {
+            starts_response: false,
             run_matches: true,
             active_attempt: Some(current),
             attempt: current,
@@ -450,6 +456,7 @@ fn provisional_output_resets_text_and_sequence_on_attempt_change() {
         &mut displayed_attempt,
         &mut last_sequence,
         ProvisionalOutputEvent {
+            starts_response: false,
             run_matches: true,
             active_attempt: None,
             attempt: earlier,
@@ -463,6 +470,7 @@ fn provisional_output_resets_text_and_sequence_on_attempt_change() {
         &mut displayed_attempt,
         &mut last_sequence,
         ProvisionalOutputEvent {
+            starts_response: false,
             run_matches: false,
             active_attempt: None,
             attempt: current,
@@ -484,6 +492,7 @@ fn provisional_output_resets_text_and_sequence_on_attempt_change() {
         &mut activity_attempt,
         &mut activity_sequence,
         ProvisionalOutputEvent {
+            starts_response: false,
             run_matches: true,
             active_attempt: Some(current),
             attempt: current,
@@ -507,6 +516,7 @@ fn provisional_output_ignores_buffered_deltas_and_accepts_later_response() {
         &mut displayed_attempt,
         &mut last_sequence,
         ProvisionalOutputEvent {
+            starts_response: true,
             run_matches: true,
             active_attempt: Some(attempt),
             attempt,
@@ -521,13 +531,14 @@ fn provisional_output_ignores_buffered_deltas_and_accepts_later_response() {
         &mut displayed_attempt,
         &mut last_sequence,
         ProvisionalOutputEvent {
+            starts_response: true,
             run_matches: true,
             active_attempt: Some(attempt),
             attempt,
             sequence: 4,
-            delta: " then second call",
+            delta: "second call",
         },
     ));
-    assert_eq!(text, "first call then second call");
+    assert_eq!(text, "second call");
     assert_eq!(last_sequence, 4);
 }

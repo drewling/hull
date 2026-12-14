@@ -85,6 +85,7 @@ pub(crate) fn host_tool_registrations_with_user_root(
         ToolRegistration::project_create_routine(project),
         ToolRegistration::project_list_missions(project),
         ToolRegistration::project_list_own_routines(project),
+        ToolRegistration::project_read_routine_status(project),
         ToolRegistration::project_read_work_outcome(project),
         ToolRegistration::project_rename_pod(project),
         ToolRegistration::project_set_seat_pod(project),
@@ -114,7 +115,7 @@ pub(crate) fn targetable_tool_schemas() -> [ToolSchema; 11] {
 
 /// Project tools that run only in a project seat's own run. Hull chat is offered them too, so
 /// Hull chat and every seat share one catalog, and there they report that a project is required.
-pub(crate) fn project_run_tool_schemas() -> [ToolSchema; 9] {
+pub(crate) fn project_run_tool_schemas() -> [ToolSchema; 10] {
     [
         project::project_cancel_own_routine_schema(),
         work_outcome::project_cancel_work_schema(),
@@ -122,6 +123,7 @@ pub(crate) fn project_run_tool_schemas() -> [ToolSchema; 9] {
         project::project_create_own_routine_schema(),
         project::project_create_routine_schema(),
         project::project_list_own_routines_schema(),
+        project::project_read_routine_status_schema(),
         project::work_outcome::project_read_work_outcome_schema(),
         project::project_set_working_directory_schema(),
         project::project_update_lead_seat_instructions_schema(),
@@ -181,6 +183,14 @@ pub(crate) fn invalid_tool_arguments() -> ToolOutcome {
     )
 }
 
+pub(crate) fn invalid_tool_arguments_for(
+    schema: &hull_core::ToolSchema,
+    arguments: &serde_json::Value,
+) -> Option<ToolOutcome> {
+    crate::tool_schema::tool_arguments_error(&schema.schema, arguments)
+        .map(|reason| tool_error("invalid_tool_arguments", reason))
+}
+
 pub(crate) fn no_project() -> ToolOutcome {
     tool_error("project_required", "This tool needs a project run.")
 }
@@ -195,12 +205,20 @@ pub struct ToolFailure;
 #[error("bounded process registration is invalid")]
 pub struct ToolRegistrationError;
 
+/// Only direct tools can end or yield a turn. Their display text is independent of this result.
+pub(crate) enum TurnEffect {
+    Assigned { task: hull_core::TaskId, wait: bool },
+    Completed(String),
+    Asked(hull_core::DecisionId),
+}
+
 /// The durable identities and scope for one authorized tool invocation.
 #[derive(Clone)]
 pub struct ToolExecutionContext {
     pub(crate) runtime: crate::Runtime,
     pub(crate) project_root: Option<PathBuf>,
     pub(crate) tool_round: u64,
+    pub(crate) effect: Arc<std::sync::OnceLock<TurnEffect>>,
     pub(crate) code_mode: Option<Arc<code_mode::CodeModeContext>>,
     pub run: RunContext,
     pub attempt: AttemptId,
@@ -1381,6 +1399,37 @@ struct RoutineCreateTool {
     schema: ToolSchema,
 }
 
+struct RoutineStatusTool {
+    project: ProjectId,
+    schema: ToolSchema,
+}
+
+impl RuntimeTool for RoutineStatusTool {
+    fn schema(&self) -> &ToolSchema {
+        &self.schema
+    }
+
+    fn project_scope(&self) -> Option<ProjectId> {
+        Some(self.project)
+    }
+
+    fn validate(&self, context: &RunContext, _: &ToolCall) -> bool {
+        context.project() == Some(self.project)
+    }
+
+    fn invoke(
+        &self,
+        context: ToolExecutionContext,
+        call: ToolCall,
+        cancellation: CancellationToken,
+    ) -> ToolFuture<'_> {
+        Box::pin(async move {
+            let runtime = context.runtime.clone();
+            Ok(routine::read_routine_status(&runtime, context, &call, cancellation).await)
+        })
+    }
+}
+
 impl RuntimeTool for RoutineCreateTool {
     fn schema(&self) -> &ToolSchema {
         &self.schema
@@ -1431,10 +1480,7 @@ impl RuntimeTool for RoutineCreateOwnTool {
         call: ToolCall,
         cancellation: CancellationToken,
     ) -> ToolFuture<'_> {
-        Box::pin(async move {
-            let runtime = context.runtime.clone();
-            Ok(routine::create_own_routine(&runtime, context, &call, cancellation).await)
-        })
+        Box::pin(async move { Ok(routine::create_own_routine(context, &call, cancellation).await) })
     }
 }
 

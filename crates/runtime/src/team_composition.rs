@@ -22,9 +22,7 @@ pub(super) use reads::{
     list_active_work_of_project, list_project_active_work, list_project_seats,
     list_seats_of_project, seat_model_and_effort,
 };
-pub(super) use task_result::{
-    completed_task_result, read_host_task_result, read_project_task_result,
-};
+pub(super) use task_result::{read_host_task_result, read_project_task_result};
 pub(super) use work_outcome::read_project_work_outcome;
 
 #[derive(Deserialize)]
@@ -396,10 +394,24 @@ async fn resolve_seat_instructions(
                 }
             }
         }
-        _ => return Err(invalid_seat_arguments()),
+        (None, None) => {
+            return Err(tool_error(
+                "invalid_seat_command",
+                "provide exactly one nonempty `instructions` or `instructions_path`",
+            ));
+        }
+        (Some(_), Some(_)) => {
+            return Err(tool_error(
+                "invalid_seat_command",
+                "provide `instructions` or `instructions_path`, not both",
+            ));
+        }
     };
     if instructions.trim().is_empty() || instructions.len() > crate::MAX_PROJECT_FILE_BYTES {
-        return Err(invalid_seat_arguments());
+        return Err(tool_error(
+            "invalid_seat_command",
+            "`instructions` must be nonempty and fit within the project file limit",
+        ));
     }
     Ok(instructions)
 }
@@ -681,28 +693,40 @@ pub(super) async fn remove_team_object(
     let (run, owner) = (context.run, context.owner);
     match runtime
         .store_change_with_team_definition(project, Some(project), None, move |store| {
-            store.remove_unused_team_object(project, object, run, owner)
+            store.remove_team_object(project, object, run, owner)
         })
         .await
     {
-        Ok(()) => success(format!("Removed {} {}.", arguments.kind, arguments.id)),
+        Ok(hull_store::TeamObjectRemoval::Deleted) => {
+            success(format!("Removed {} {}.", arguments.kind, arguments.id))
+        }
+        Ok(hull_store::TeamObjectRemoval::Retired) => success(format!(
+            "Retired {} {}. Work and decision history is preserved.",
+            arguments.kind, arguments.id
+        )),
         Err(RuntimeError::Store(RuntimeStoreFailure(crate::StoreError::Team(
             hull_store::TeamErrorKind::ObjectInUse(usage),
         )))) => {
             let referenced: Vec<String> = [
                 (usage.seats, "seat"),
                 (usage.slices, "slice"),
-                (usage.tasks, "task"),
-                (usage.decisions, "decision"),
+                (usage.tasks, "active task"),
+                (usage.routines, "routine"),
+                (usage.decisions, "open decision"),
             ]
             .into_iter()
             .filter(|(count, _)| *count > 0)
             .map(|(count, noun)| format!("{count} {noun}(s)"))
             .collect();
+            let action = if usage.seats > 0 {
+                "Move the seats to another pod or Ungrouped first."
+            } else {
+                "Finish active work, resolve open decisions, have the target cancel linked routines and remove slices before their mission."
+            };
             tool_error(
                 "team_object_in_use",
                 format!(
-                    "the {} is still referenced by {}; nothing was removed. Move or remove those first.",
+                    "the {} is still referenced by {}; nothing was removed. {action}",
                     arguments.kind,
                     referenced.join(", ")
                 ),

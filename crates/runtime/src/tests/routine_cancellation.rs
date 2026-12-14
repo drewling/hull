@@ -6,6 +6,72 @@ use hull_core::{
 };
 
 #[tokio::test]
+async fn routine_target_accepts_a_project_seat_name_or_id_only() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        Arc::new(ScriptedProvider::new(Vec::new())),
+        Vec::new(),
+    );
+    let project = ProjectId::new();
+    let other_project = ProjectId::new();
+    let builder = SeatId::new();
+    let outsider = SeatId::new();
+    fs::create_dir(root.path().join("project")).unwrap();
+    fs::create_dir(root.path().join("other")).unwrap();
+    runtime
+        .create_project(
+            project,
+            "routine fixture".into(),
+            root.path().join("project"),
+        )
+        .await
+        .unwrap();
+    runtime
+        .create_project(
+            other_project,
+            "other fixture".into(),
+            root.path().join("other"),
+        )
+        .await
+        .unwrap();
+    runtime
+        .create_seat(project, builder, "Builder".into(), "worker".into())
+        .await
+        .unwrap();
+    runtime
+        .create_seat(other_project, outsider, "Outsider".into(), "worker".into())
+        .await
+        .unwrap();
+
+    assert_eq!(
+        crate::tools::routine::resolve_routine_target(&runtime, project, " builder ")
+            .await
+            .unwrap(),
+        Some(builder)
+    );
+    assert_eq!(
+        crate::tools::routine::resolve_routine_target(&runtime, project, &builder.to_string())
+            .await
+            .unwrap(),
+        Some(builder)
+    );
+    assert_eq!(
+        crate::tools::routine::resolve_routine_target(&runtime, project, "missing")
+            .await
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        crate::tools::routine::resolve_routine_target(&runtime, project, &outsider.to_string())
+            .await
+            .unwrap(),
+        None
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn seat_can_cancel_only_its_routine_without_dispatching_or_leaking_foreign_data() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();

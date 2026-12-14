@@ -28,6 +28,7 @@ struct Harness {
     task: TaskId,
     decision: DecisionId,
     option: DecisionOptionId,
+    decision_source_run: RunId,
     wake: WakeId,
     work_input: Message,
 }
@@ -112,7 +113,7 @@ fn create_block(
     project: ProjectId,
     seat: SeatId,
     task: TaskId,
-) -> (DecisionId, DecisionOptionId) {
+) -> (DecisionId, DecisionOptionId, RunId) {
     let run = RunId::new();
     store
         .begin_run(&hull_store::NewRun {
@@ -172,7 +173,7 @@ fn create_block(
     store
         .finish_run(run, RunState::Completed, seat, None)
         .unwrap();
-    (decision, option)
+    (decision, option, run)
 }
 
 struct DecisionFixture {
@@ -262,7 +263,7 @@ async fn harness_with_provider(provider: Arc<ScriptedProvider>) -> Harness {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
     let store = Store::open(root.path().join("hull.sqlite")).unwrap();
-    let (decision, option) = create_block(&store, project, seat, task);
+    let (decision, option, decision_source_run) = create_block(&store, project, seat, task);
     drop(store);
     let runtime = build_runtime(root.path(), &route, &provider).await;
     runtime.pin_project_roots().await.unwrap();
@@ -277,6 +278,7 @@ async fn harness_with_provider(provider: Arc<ScriptedProvider>) -> Harness {
         task,
         decision,
         option,
+        decision_source_run,
         wake: WakeId::new(),
         work_input,
     }
@@ -339,7 +341,7 @@ fn assert_continuation_messages(h: &Harness) {
         .position(|message| {
             message.content().iter().any(|block| {
                 matches!(block, ContentBlock::Text { text }
-                    if text.contains("The user answered your earlier question for this task"))
+                    if text.contains("Hull in Away mode answered your earlier question for this task"))
             })
         })
         .expect("the continuation includes the structured decision answer");
@@ -409,11 +411,42 @@ async fn assert_dispatched_continuation(h: &Harness) {
         .await
         .unwrap()
         .expect("the continuation run remains the seat's latest run");
+    let recent = h
+        .runtime
+        .recent_seat_activity(Some(h.project), h.seat, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        recent
+            .runs
+            .iter()
+            .find(|entry| entry.run_id == continuation_run)
+            .and_then(|entry| {
+                assert!(entry.retry_of.is_none());
+                assert!(
+                    entry
+                        .decision
+                        .as_deref()
+                        .is_some_and(|text| text.starts_with("Away answer · "))
+                );
+                entry.resumed_from
+            }),
+        Some(h.decision_source_run),
+        "the continuation names the run that asked the answered decision"
+    );
     let transcript = h
         .runtime
         .transcript_page(Some(h.project), continuation_run, None, 100, 65_536)
         .await
         .unwrap();
+    assert!(transcript.blocks.iter().any(|block| {
+        block.message.role() == Role::User
+            && block.message.content().iter().any(|content| {
+                matches!(content, ContentBlock::Text { text }
+                    if text.contains("Hull in Away mode answered your earlier question for this task")
+                        && text.contains("Use the reversible option and continue"))
+            })
+    }));
     assert!(transcript.blocks.iter().any(|block| {
         block.message.role() == Role::Assistant
             && block.message.content().iter().any(|content| {

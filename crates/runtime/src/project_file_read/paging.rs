@@ -112,6 +112,7 @@ struct Page {
     total_bytes: u64,
     next_offset: Option<u64>,
     has_more: bool,
+    bytes_outside_page: u64,
     complete: bool,
     consistency: &'static str,
 }
@@ -174,6 +175,7 @@ pub(super) fn read_file(
         total_bytes: before.len(),
         next_offset: has_more.then_some(end_offset),
         has_more,
+        bytes_outside_page: request.offset + (before.len() - end_offset),
         complete: request.offset == 0 && !has_more,
         consistency: "observed_content_not_atomic_snapshot",
     };

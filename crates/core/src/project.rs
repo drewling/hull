@@ -194,7 +194,7 @@ pub struct CreatePodInput {
     pub actor: Actor,
 }
 
-/// A team object an agent may remove by ID once nothing refers to it.
+/// A team object an agent may remove or retire by ID.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TeamObject {
     Pod(PodId),

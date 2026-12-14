@@ -25,6 +25,8 @@ pub(super) struct ReadReceipt {
     pub(super) hash: ContentHash,
     pub(super) page_range: Option<Range<u64>>,
     pub(super) identity: ProjectMutationEntryIdentity,
+    /// A successful edit or patch can safely feed a later sibling in the same batch.
+    pub(super) usable_in_same_round: bool,
 }
 
 impl ReadLedger {
@@ -36,8 +38,6 @@ impl ReadLedger {
         }
     }
 
-    /// The latest earlier-round read of the path. A failed edit or patch leaves it in place;
-    /// success, a changed file or a new read replaces it.
     fn receipt_for_edit(
         &self,
         project: ProjectId,
@@ -45,18 +45,25 @@ impl ReadLedger {
         run: RunId,
         edit_round: u64,
         path: &str,
-    ) -> Option<ReadReceipt> {
-        self.receipts
+    ) -> Result<ReadReceipt, &'static str> {
+        let (key, receipt) = self
+            .receipts
             .iter()
             .filter(|(key, _)| {
                 key.0 == project
                     && key.1 == seat
                     && key.2 == run
-                    && key.3 < edit_round
+                    && key.3 <= edit_round
                     && key.4 == path
             })
             .max_by_key(|(key, _)| key.3)
-            .map(|(_, receipt)| receipt.clone())
+            .ok_or("read the project file before editing it")?;
+        if key.3 == edit_round && !receipt.usable_in_same_round {
+            return Err(
+                "the file was read in this response. Use that result in your next response without rereading",
+            );
+        }
+        Ok(receipt.clone())
     }
 
     fn remove_path_receipts(&mut self, project: ProjectId, seat: SeatId, run: RunId, path: &str) {
@@ -75,18 +82,6 @@ pub(super) fn record_read(runtime: &Runtime, key: ReadReceiptKey, receipt: ReadR
         .record(key, receipt);
 }
 
-/// Record the version Hull just installed so the agent's next edit or patch in the same tool
-/// batch still counts as following its read. Filed one round back because `receipt_for_edit`
-/// only trusts earlier rounds.
-pub(super) fn record_installed_read(runtime: &Runtime, key: ReadReceiptKey, receipt: ReadReceipt) {
-    let (project, seat, run, round, path) = key;
-    record_read(
-        runtime,
-        (project, seat, run, round.saturating_sub(1), path),
-        receipt,
-    );
-}
-
 pub(super) fn read_receipt(
     runtime: &Runtime,
     project: ProjectId,
@@ -94,7 +89,7 @@ pub(super) fn read_receipt(
     run: RunId,
     edit_round: u64,
     path: &str,
-) -> Option<ReadReceipt> {
+) -> Result<ReadReceipt, &'static str> {
     runtime
         .inner
         .project_file_reads
@@ -158,11 +153,11 @@ pub(super) async fn edit(
         return error("invalid_edit", "old_string must be non-empty");
     }
 
-    let Some(read_receipt) =
-        read_receipt(runtime, project, run.owner, run.run, tool_round, &raw_path)
-    else {
-        return error("read_required", "read the project file before editing it");
-    };
+    let read_receipt =
+        match read_receipt(runtime, project, run.owner, run.run, tool_round, &raw_path) {
+            Ok(receipt) => receipt,
+            Err(message) => return error("read_required", message),
+        };
     let whole_file_read = read_receipt.page_range.is_none();
     let resolve_root = root.clone();
     let resolve_path = raw_path.clone();
@@ -316,7 +311,6 @@ pub(super) async fn edit(
         (updated, count, current_hash)
     };
 
-    invalidate_read(runtime, project, run.owner, run.run, &raw_path);
     let identity = target.identity.clone();
     match runtime
         .write_project_file(
@@ -329,15 +323,17 @@ pub(super) async fn edit(
         .await
     {
         Ok(Some(written)) => {
+            invalidate_read(runtime, project, run.owner, run.run, &raw_path);
             if whole_file_read {
                 // The agent saw the whole file and wrote this content, so it may edit again.
-                record_installed_read(
+                record_read(
                     runtime,
                     (project, run.owner, run.run, tool_round, raw_path.clone()),
                     ReadReceipt {
                         hash: written.new_hash,
                         page_range: None,
                         identity,
+                        usable_in_same_round: true,
                     },
                 );
             }

@@ -423,7 +423,7 @@ fn todo_item_row(item: &TodoItem, needs_restart: bool, cx: &gpui::App) -> impl I
     } else {
         match item.status {
             TodoStatus::Pending => "Next",
-            TodoStatus::InProgress => "Working",
+            TodoStatus::InProgress => "Current step",
             TodoStatus::Completed => "Done",
             TodoStatus::Cancelled => "Cancelled",
         }

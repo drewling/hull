@@ -433,6 +433,12 @@ impl TranscriptView {
         let expanded_tool_groups = self.expanded_tool_groups.clone();
         let expanded_thinking = self.expanded_thinking.clone();
         let live_shell = self.live_shell.clone();
+        let unloaded_runs = self
+            .loaded_runs
+            .iter()
+            .filter(|loaded| loaded.next_page().is_some())
+            .map(|loaded| loaded.metadata.run)
+            .collect::<HashSet<_>>();
         // A running tool row already shows a spinner; the status line repeats it only to say
         // what the tool is doing.
         let activity_visible = activity_visible
@@ -511,6 +517,7 @@ impl TranscriptView {
                                 expanded_tool_groups: &expanded_tool_groups,
                                 expanded_thinking: &expanded_thinking,
                                 live_shell: &live_shell,
+                                unloaded_runs: &unloaded_runs,
                                 rows: &rows,
                                 row_index: index,
                                 assistant_name: &assistant_name,

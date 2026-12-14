@@ -281,6 +281,49 @@ pub(super) fn hull_reply(
 }
 
 impl Store {
+    /// Attach replies to this run's assignments in arrival order, leaving user input queued.
+    ///
+    /// # Errors
+    /// Rolls back the whole batch if the attempt changed or a transcript write failed.
+    pub fn claim_run_replies(
+        &self,
+        run: RunId,
+        attempt: crate::AttemptId,
+    ) -> Result<Vec<Message>, StoreError> {
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let record = crate::runs::load_run(&transaction, run)?;
+            let context = record.context;
+            if record.state != hull_core::RunState::Running || record.attempt != attempt {
+                return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
+            }
+            let pending =
+                Self::read_pending(&transaction, context.project(), Some((run, context.owner)))?;
+            let mut replies = Vec::with_capacity(pending.len());
+            for row in pending {
+                if !pending_matches_triage_claim(&transaction, &row)? {
+                    continue;
+                }
+                let (text, sender) = framed_pending_text(&transaction, &row)?;
+                let mut message =
+                    Message::new(row.id, Role::User, vec![ContentBlock::Text { text }])
+                        .with_sender_label(sender);
+                if let Some(display) = row.display_text {
+                    message = message.with_display_text(display);
+                }
+                transaction.execute(
+                    "UPDATE pending_messages SET claimed_run=?1 WHERE id=?2",
+                    params![run.to_string(), row.id.to_string()],
+                )?;
+                crate::transcript::insert_transcript(&transaction, &context, attempt, &message)?;
+                replies.push(message);
+            }
+            transaction.commit()?;
+            Ok(replies)
+        })
+    }
+
     /// Remember the tasks in a single handoff on their saved assignment inputs, outside provider content.
     ///
     /// # Errors
@@ -510,10 +553,11 @@ impl Store {
                 persist_create_work(&transaction, work)?;
                 // A reply is born settled: it answers a request, so nothing is owed back for it.
                 transaction.execute(
-                    "UPDATE tasks SET requester_seat=?2,origin_task=?3,reply_message_id=?4 WHERE id=?1",
+                    "UPDATE tasks SET requester_seat=?2,requester_run=?3,origin_task=?4,reply_message_id=?5 WHERE id=?1",
                     params![
                         work.task.to_string(),
                         message.from_seat.to_string(),
+                        authority.map(|(run, _)| run.to_string()),
                         origin.map(|task| task.to_string()),
                         settles_request.map(|_| message.id.to_string())
                     ],
@@ -734,14 +778,30 @@ impl Store {
         &self,
         project: Option<ProjectId>,
     ) -> Result<Vec<PendingMessage>, StoreError> {
-        self.with_connection(|connection| {
-            let mut statement = connection.prepare(
+        self.with_connection(|connection| Self::read_pending(connection, project, None))
+    }
+
+    fn read_pending(
+        connection: &rusqlite::Connection,
+        project: Option<ProjectId>,
+        request: Option<(RunId, SeatId)>,
+    ) -> Result<Vec<PendingMessage>, StoreError> {
+        let mut statement = connection.prepare(
                 "SELECT pending_messages.id, pending_messages.seat_id, pending_messages.task_id, pending_messages.from_seat, pending_messages.text, pending_messages.display_text, pending_messages.created_at, pending_messages.message_json
                  FROM pending_messages JOIN seats ON seats.id = pending_messages.seat_id
-                 WHERE seats.project_id IS ?1
-                 ORDER BY pending_messages.created_at, pending_messages.id",
+                 WHERE seats.project_id IS ?1 AND claimed_run IS NULL
+                 AND (?2 IS NULL OR (pending_messages.seat_id=?3 AND message_json IS NULL
+                    AND pending_messages.id IN (SELECT reply_message_id FROM tasks
+                        WHERE requester_run=?2 AND requester_seat=?3)))
+                 ORDER BY pending_messages.created_at, pending_messages.rowid",
             )?;
-            let rows = statement.query_map([project.map(|project| project.to_string())], |row| {
+        let rows = statement.query_map(
+            params![
+                project.map(|id| id.to_string()),
+                request.map(|(run, _)| run.to_string()),
+                request.map(|(_, seat)| seat.to_string())
+            ],
+            |row| {
                 Ok((
                     row.get::<_, String>(0)?,
                     row.get::<_, String>(1)?,
@@ -752,23 +812,118 @@ impl Store {
                     row.get::<_, String>(6)?,
                     row.get::<_, Option<String>>(7)?,
                 ))
-            })?;
-            let mut messages = Vec::new();
-            for row in rows {
-                let (id, seat, task, from_seat, text, display_text, created_at, message) = row?;
-                messages.push(PendingMessage {
-                    id: parse_id(&id)?,
-                    seat: parse_id(&seat)?,
-                    work: project
-                        .zip(task.as_deref().map(parse_id).transpose()?),
-                    from_seat: parse_id(&from_seat)?,
-                    text,
-                    display_text,
-                    created_at: parse_timestamp(&created_at)?,
-                    user_message: message.as_deref().map(serde_json::from_str).transpose()?,
-                });
-            }
-            Ok(messages)
-        })
+            },
+        )?;
+        let mut messages = Vec::new();
+        for row in rows {
+            let (id, seat, task, from_seat, text, display_text, created_at, message) = row?;
+            messages.push(PendingMessage {
+                id: parse_id(&id)?,
+                seat: parse_id(&seat)?,
+                work: project.zip(task.as_deref().map(parse_id).transpose()?),
+                from_seat: parse_id(&from_seat)?,
+                text,
+                display_text,
+                created_at: parse_timestamp(&created_at)?,
+                user_message: message.as_deref().map(serde_json::from_str).transpose()?,
+            });
+        }
+        Ok(messages)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::NewRun;
+    use hull_core::{RunTarget, TaskId};
+
+    #[test]
+    fn claiming_a_matching_message_records_it_once_in_the_running_request() {
+        let directory = tempfile::TempDir::new().unwrap();
+        let store = Store::open(directory.path().join("store.sqlite")).unwrap();
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        let task = TaskId::new();
+        store
+            .create_project(project, "Project", std::path::Path::new("/project"))
+            .unwrap();
+        store.create_seat(project, seat, "Seat", "role").unwrap();
+        store
+            .create_task_with_input(crate::CreateTaskWithInput {
+                project,
+                task,
+                title: "Task".into(),
+                owner: seat,
+                input: vec![Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "start".into(),
+                    }],
+                )],
+            })
+            .unwrap();
+        let run = RunId::new();
+        store
+            .begin_run(&NewRun {
+                id: run,
+                target: RunTarget::Project { project, task },
+                seat,
+                route_id: "route".into(),
+                model: "model".into(),
+            })
+            .unwrap();
+        let sender = SeatId::new();
+        store
+            .create_seat(project, sender, "Sender", "role")
+            .unwrap();
+        let pending = PendingMessage {
+            id: MessageId::new(),
+            seat,
+            work: Some((project, TaskId::new())),
+            from_seat: sender,
+            text: "follow up".into(),
+            display_text: None,
+            created_at: Timestamp::now(),
+            user_message: None,
+        };
+        store
+            .create_task_with_input(crate::CreateTaskWithInput {
+                project,
+                task: pending.work.unwrap().1,
+                title: "Reply".into(),
+                owner: seat,
+                input: vec![Message::new(
+                    pending.id,
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: pending.text.clone(),
+                    }],
+                )],
+            })
+            .unwrap();
+        store.insert_pending_message(&pending, None).unwrap();
+        let claim = || {
+            store
+                .claim_run_replies(run, crate::AttemptId::FIRST)
+                .unwrap()
+        };
+        assert!(claim().is_empty());
+        store.with_connection(|connection| {
+            connection.execute("UPDATE tasks SET requester_run=?1, requester_seat=?2, reply_message_id=?3 WHERE id=?4",params![run.to_string(),seat.to_string(),pending.id.to_string(),task.to_string()])?;
+            Ok(())
+        }).unwrap();
+        assert_eq!(claim()[0].id(), pending.id);
+        assert!(claim().is_empty());
+        assert!(store.pending_messages(Some(project)).unwrap().is_empty());
+        assert_eq!(
+            store.transcripts_for_run(run).unwrap()[0].message.id(),
+            pending.id
+        );
+        store
+            .finish_run(run, hull_core::RunState::Cancelled, seat, None)
+            .unwrap();
+        assert_eq!(store.pending_messages(Some(project)).unwrap(), [pending]);
     }
 }

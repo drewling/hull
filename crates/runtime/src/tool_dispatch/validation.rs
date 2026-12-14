@@ -51,6 +51,11 @@ mod validation_tests {
                 json!({}),
             ),
             (
+                ToolRegistration::project_read_routine_status(project),
+                "project.read_routine_status",
+                json!({"routine_id":hull_core::RoutineId::new()}),
+            ),
+            (
                 ToolRegistration::project_read_work_outcome(project),
                 "project.read_work_outcome",
                 task.clone(),

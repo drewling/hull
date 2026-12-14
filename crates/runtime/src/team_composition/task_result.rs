@@ -36,35 +36,6 @@ struct TaskResultReadInput {
     cursor: Option<TaskResultCursor>,
 }
 
-pub(crate) fn completed_task_result(
-    call: &ToolCall,
-    outcome: &ToolOutcome,
-) -> Option<(TaskId, RunId, String)> {
-    if call
-        .arguments()
-        .get("cursor")
-        .is_some_and(|cursor| !cursor.is_null())
-    {
-        return None;
-    }
-    let ToolOutcome::Success { content } = outcome else {
-        return None;
-    };
-    let [hull_core::ContentBlock::Text { text }] = content.as_slice() else {
-        return None;
-    };
-    let response: serde_json::Value = serde_json::from_str(text).ok()?;
-    if response.get("run_state")?.as_str()? != "completed" || response.get("next_cursor").is_some()
-    {
-        return None;
-    }
-    Some((
-        serde_json::from_value(response.get("task")?.clone()).ok()?,
-        serde_json::from_value(response.get("run")?.clone()).ok()?,
-        response.get("result")?.as_str()?.to_owned(),
-    ))
-}
-
 pub(crate) async fn read_project_task_result(
     runtime: &Runtime,
     project: ProjectId,
@@ -276,40 +247,7 @@ fn unavailable() -> ToolOutcome {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hull_core::{RunContext, RunRecord, RunTarget, ToolCall, ToolCallId};
-
-    #[test]
-    fn completed_task_result_requires_a_first_completed_page() {
-        let (task, run) = (TaskId::new(), RunId::new());
-        let call = ToolCall::new(
-            ToolCallId::new(),
-            "project.read_task_result",
-            serde_json::json!({}),
-        )
-        .unwrap();
-        let outcome = ToolOutcome::Success {
-            content: vec![hull_core::ContentBlock::Text {
-                text: serde_json::json!({
-                    "task": task,
-                    "run": run,
-                    "run_state": "completed",
-                    "result": "done"
-                })
-                .to_string(),
-            }],
-        };
-        assert_eq!(
-            completed_task_result(&call, &outcome),
-            Some((task, run, "done".into()))
-        );
-        let continuation = ToolCall::new(
-            ToolCallId::new(),
-            "project.read_task_result",
-            serde_json::json!({"cursor":"opaque"}),
-        )
-        .unwrap();
-        assert_eq!(completed_task_result(&continuation, &outcome), None);
-    }
+    use hull_core::{RunContext, RunRecord, RunTarget};
 
     #[test]
     fn a_failed_run_returns_its_reason_and_says_the_task_is_recoverable() {

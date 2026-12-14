@@ -274,6 +274,7 @@ async fn worker_answer_continues_once_through_project_lead_to_hull() {
         let answer: serde_json::Value = serde_json::from_str(answer).unwrap();
         assert_eq!(answer["question"], "Plant tomatoes?");
         assert_eq!(answer["selected_option"], "Yes");
+        assert_eq!(answer["source"], "manual");
         let response: DecisionResponsePayload = serde_json::from_value(answer["response"].clone()).unwrap();
         assert_eq!(response, DecisionResponsePayload::Choose { value: DecisionValue::Text("Yes".into()) });
     });

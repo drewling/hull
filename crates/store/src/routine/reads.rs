@@ -4,8 +4,35 @@ use super::{
     latest_terminal_run, load_routine_optional, params, parse_timestamp, routine_project_optional,
     validate_project_exists,
 };
+use hull_core::Occurrence;
+use rusqlite::OptionalExtension;
 
 impl Store {
+    /// Reads the latest occurrence of one project-scoped routine.
+    ///
+    /// # Errors
+    /// Returns an error if the routine or its occurrence record cannot be read.
+    pub fn latest_routine_occurrence(
+        &self,
+        project: ProjectId,
+        routine: RoutineId,
+    ) -> Result<Option<Occurrence>, StoreError> {
+        self.with_connection(|connection| {
+            let occurrence_json = connection
+                .query_row(
+                    "SELECT occurrence_json FROM routine_occurrences
+                     WHERE project_id=?1 AND routine_id=?2
+                     ORDER BY created_at DESC, occurrence_id DESC LIMIT 1",
+                    params![project.to_string(), routine.to_string()],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()?;
+            occurrence_json
+                .map(|json| serde_json::from_str(&json).map_err(StoreError::from))
+                .transpose()
+        })
+    }
+
     /// Reads one project-scoped routine. Deleted definitions remain available for audit.
     ///
     /// # Errors

@@ -122,8 +122,8 @@ impl Runtime {
             let mut turn_loop = turn_loop::TurnLoop::new(turn_limit);
             let mut final_text = String::new();
             let mut final_reasoning = String::new();
-            let mut reported_task_result = None;
             let mut yielding_for_reply = false;
+            let mut handoff = crate::tools::messaging::Handoff::default();
             let mut provider_error = None;
             let mut context_window_retry_used = false;
             let mut context_window_retry_pending = false;
@@ -148,7 +148,10 @@ impl Runtime {
                     &raw_projected_transcript,
                 );
                 // Later tool rows belong after this turn's input, not before it as prior history.
-                let mut current_transcript_ids = raw_projected_transcript.iter().map(hull_core::Message::id).collect();
+                let mut current_transcript_ids: std::collections::HashSet<_> = raw_projected_transcript
+                    .iter()
+                    .map(hull_core::Message::id)
+                    .collect();
                 // `compaction_history` and `conversation` carry the history from here; each of these
                 // is another full copy of it that every concurrent seat would otherwise keep.
                 drop((transcript_history, raw_projected_transcript, projected_transcript, prior_chat_history));
@@ -183,7 +186,36 @@ impl Runtime {
                         Ok(())
                     };
                 }
+                let mut finishing = false;
                 'generation_turns: loop {
+                    if cancellation.is_cancelled() {
+                        break;
+                    }
+                    let incoming = match self.store_call(move |store| store.claim_run_replies(run,attempt)).await {
+                        Ok(replies) => replies,
+                        Err(error) => {
+                            provider_error = Some(error);
+                            break;
+                        }
+                    };
+                    if finishing {
+                        if incoming.is_empty() {
+                            break;
+                        }
+                        // Keep the draft in model history only, before the replies that superseded it.
+                        let draft = Message::new(MessageId::new(), Role::Assistant,
+                            vec![ContentBlock::Text {text: std::mem::take(&mut final_text)}]);
+                        current_transcript_ids.insert(draft.id());
+                        compaction_history.push(draft);
+                        final_reasoning.clear();
+                        turn_loop.record_tool_round();
+                        finishing = false;
+                    }
+                    for message in incoming {
+                        transcript_sequence = transcript_sequence.saturating_add(1);
+                        current_transcript_ids.insert(message.id());
+                        compaction_history.push(message);
+                    }
                     let usage_source = ResponseSource {
                         run,
                         attempt,
@@ -575,7 +607,13 @@ impl Runtime {
                             response::ProviderResponseAction::Continue => {
                                 continue 'generation_turns;
                             }
-                            response::ProviderResponseAction::Stop => break,
+                            response::ProviderResponseAction::Stop => {
+                                if call_kind != turn_loop::CallKind::ToolEnabled || !turn_loop.can_reserve_continuation_round() {
+                                    break;
+                                }
+                                finishing = true;
+                                continue 'generation_turns;
+                            }
                         }
                     }
                     // Both can add, remove or toggle MCP servers, so the next request must list the new tools.
@@ -604,8 +642,8 @@ impl Runtime {
                             awaiting_user_answer: &mut awaiting_user_answer,
                             final_text: &mut final_text,
                             final_reasoning: &mut final_reasoning,
-                            reported_task_result: &mut reported_task_result,
                             yielding_for_reply: &mut yielding_for_reply,
+                            handoff: &mut handoff,
                             protected_context: &mut protected_context,
                             turn_loop: &mut turn_loop,
                         },
@@ -755,10 +793,6 @@ impl Runtime {
                     state,
                     error,
                     source_work_evidence,
-                    (state == RunState::Completed)
-                        .then_some(reported_task_result)
-                        .flatten()
-                        .filter(|(_, _, result)| final_text.trim() == result.trim()),
                 )
                 .await;
                 if completes_work && let Some(error) = persist_error.take() {
@@ -769,7 +803,6 @@ impl Runtime {
                         &context,
                         RunState::Failed,
                         generation_finalization::failure_detail(Some(&error)),
-                        None,
                         None,
                     )
                     .await;

@@ -1793,3 +1793,60 @@ async fn assert_scope_isolation(
     assert!(host_in_project.is_none());
     assert!(runtime.latest_run_for_seat(None, lead).await.is_err());
 }
+
+#[tokio::test]
+async fn identical_replies_arriving_during_a_draft_continue_one_hull_run() {
+    use tokio::sync::Notify;
+    let root = tempfile::tempdir().unwrap();
+    let drafting = Arc::new(Notify::new());
+    let finish = Arc::new(Notify::new());
+    let answer = Arc::new(Notify::new());
+    let hull = Arc::new(
+        ScriptedProvider::new(vec![
+            tell("first", "Garden lead", "Count red beds"),
+            tell("second", "Garden lead", "Count blue beds"),
+            text_turn("Unpublished draft"),
+            text_turn("Two beds of each colour"),
+        ])
+        .with_gate_at_call(2, drafting.clone(), finish.clone()),
+    );
+    let lead = Arc::new(
+        ScriptedProvider::new(vec![text_turn("Two beds"), text_turn("Two beds")])
+            .with_gate_at_call(0, Arc::new(Notify::new()), answer.clone()),
+    );
+    let garden = garden_with_providers(root.path(), hull.clone(), lead).await;
+    let runtime = &garden.runtime;
+    let seat = runtime.hull_seat_id();
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tokio::join!(tell_hull(runtime, "Count by colour"), async {
+            drafting.notified().await;
+            answer.notify_one();
+            while runtime.queued_seat_messages(None, seat).unwrap().len() < 2 {
+                tokio::task::yield_now().await;
+            }
+            finish.notify_one();
+        });
+    })
+    .await
+    .unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    hull.requests(|requests| {
+        assert_eq!(requests.len(), 4);
+        let messages = &requests[3].messages;
+        let tail = &messages[messages.len() - 3..];
+        assert_eq!(tail[0].role(), Role::Assistant);
+        assert!(
+            matches!(&tail[0].content()[0], ContentBlock::Text{text} if text=="Unpublished draft")
+        );
+        let replies = user_texts(tail);
+        assert_eq!(replies.len(), 2);
+        assert!(replies[0].contains("Count red beds") && replies[1].contains("Count blue beds"));
+        assert!(replies.iter().all(|text| text.contains("Two beds")));
+    });
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
+    let runs = store.seat_recent_runs(None, seat, None, 10).unwrap();
+    assert_eq!(runs.len(), 1);
+    assert!(store.pending_messages(None).unwrap().is_empty());
+    let transcript = store.transcripts_for_run(runs[0].run).unwrap();
+    assert!(!format!("{transcript:?}").contains("Unpublished draft"));
+}

@@ -243,7 +243,6 @@ impl Runtime {
             }
         };
         let bytes = file_contents.into_bytes();
-        crate::project_edit::invalidate_read(self, project, run.owner, run.run, &raw_path);
         match self
             .write_project_file(
                 path,
@@ -254,11 +253,14 @@ impl Runtime {
             )
             .await
         {
-            Ok(Some(result)) => ToolOutcome::Success {
-                content: vec![hull_core::ContentBlock::Text {
-                    text: format!("installed {} {}", result.path, result.new_hash),
-                }],
-            },
+            Ok(Some(result)) => {
+                crate::project_edit::invalidate_read(self, project, run.owner, run.run, &raw_path);
+                ToolOutcome::Success {
+                    content: vec![hull_core::ContentBlock::Text {
+                        text: format!("installed {} {}", result.path, result.new_hash),
+                    }],
+                }
+            }
             Ok(None) => ToolOutcome::Error {
                 code: "write_conflict".into(),
                 message: "project file changed before the write could be installed".into(),

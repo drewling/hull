@@ -1,9 +1,11 @@
+use super::{tool_error, tool_success};
 use crate::runtime_error::RuntimeStoreFailure;
-use crate::{ContentBlock, Runtime, RuntimeError, ToolExecutionContext, ToolOutcome};
+use crate::{Runtime, RuntimeError, ToolExecutionContext, ToolOutcome};
 use hull_core::{
-    CreateRoutineInput, MissedRunPolicy, NextDue, NominalScheduledOccurrenceKey, PausedRange,
-    PinnedRoutineWork, Recurrence, RoutineDefinition, RoutineId, RoutineLastRunState,
-    RoutineListItem, RoutineListPage, RoutineRevision, Scope, SeatId, Timestamp, ValidatedZone,
+    CreateRoutineInput, MissedRunPolicy, NextDue, NominalScheduledOccurrenceKey,
+    OccurrenceDisposition, PausedRange, PinnedRoutineWork, Recurrence, RoutineDefinition,
+    RoutineId, RoutineLastRunState, RoutineListItem, RoutineListPage, RoutineRevision, Scope,
+    SeatId, Timestamp, ValidatedZone,
 };
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
@@ -13,7 +15,7 @@ use tokio_util::sync::CancellationToken;
 struct CreateRoutineArguments {
     title: String,
     instruction: String,
-    target: SeatId,
+    target: String,
     schedule_kind: String,
     at: Option<String>,
     time: Option<String>,
@@ -27,7 +29,7 @@ struct CreateRoutineArguments {
 struct CreateOwnRoutineArguments {
     title: String,
     instruction: String,
-    at: String,
+    at: Timestamp,
 }
 
 const ROUTINE_LIST_PAGE_SIZE: usize = 25;
@@ -36,6 +38,96 @@ const ROUTINE_LIST_PAGE_SIZE: usize = 25;
 #[serde(deny_unknown_fields)]
 struct ListOwnRoutinesArguments {
     offset: Option<usize>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RoutineIdArguments {
+    routine_id: RoutineId,
+}
+
+pub(crate) async fn read_routine_status(
+    runtime: &Runtime,
+    context: ToolExecutionContext,
+    call: &hull_core::ToolCall,
+    cancellation: CancellationToken,
+) -> ToolOutcome {
+    if cancellation.is_cancelled() {
+        return ToolOutcome::Cancelled;
+    }
+    let Ok(arguments) = serde_json::from_value::<RoutineIdArguments>(call.arguments().clone())
+    else {
+        return tool_error(
+            "invalid_routine_status",
+            "routine status requires one routine ID",
+        );
+    };
+    let Some(project) = context.run.project() else {
+        return super::no_project();
+    };
+    let id = arguments.routine_id;
+    match runtime
+        .store_call(move |store| {
+            Ok((
+                store.routine(project, id)?,
+                store.latest_routine_occurrence(project, id)?,
+            ))
+        })
+        .await
+    {
+        Ok((Some(item), occurrence)) => tool_success(format_routine_status(item, occurrence)),
+        Ok((None, _)) => tool_error(
+            "routine_not_found",
+            "No routine in this project matches that ID.",
+        ),
+        Err(error) => tool_error("routine_read_failed", error.to_string()),
+    }
+}
+
+fn format_routine_status(
+    item: RoutineListItem,
+    occurrence: Option<hull_core::Occurrence>,
+) -> String {
+    if item.deleted_at.is_some() {
+        return format!(
+            "Routine {} is canceled. No further scheduled runs will be admitted.",
+            item.definition.id
+        );
+    }
+    let Some(occurrence) = occurrence else {
+        let next = item
+            .definition
+            .next_due
+            .as_ref()
+            .filter(|_| item.definition.enabled);
+        return next.map_or_else(
+            || "No occurrence is scheduled.".to_owned(),
+            |due| format!("Scheduled for {}.", next_run_label(due)),
+        );
+    };
+    let state = match occurrence.disposition {
+        OccurrenceDisposition::Pending => "scheduled".to_owned(),
+        OccurrenceDisposition::Running => "started".to_owned(),
+        OccurrenceDisposition::Completed => "completed".to_owned(),
+        OccurrenceDisposition::Cancelled => "canceled".to_owned(),
+        OccurrenceDisposition::Interrupted => "interrupted".to_owned(),
+        OccurrenceDisposition::Failed { reason } => format!("failed ({reason:?})"),
+    };
+    let task = occurrence
+        .task
+        .map_or_else(String::new, |task| format!(" Task ID: {task}."));
+    let detail = if item
+        .last_run
+        .is_some_and(|run| run.occurrence == occurrence.id && run.has_declared_result)
+    {
+        " Use project.read_work_outcome with this task ID to inspect its declared result."
+    } else {
+        ""
+    };
+    format!(
+        "Routine {} occurrence {} is {state}.{task}{detail}",
+        item.definition.id, occurrence.id
+    )
 }
 
 pub(crate) async fn list_own_routines(
@@ -50,10 +142,10 @@ pub(crate) async fn list_own_routines(
     let Ok(arguments) =
         serde_json::from_value::<ListOwnRoutinesArguments>(call.arguments().clone())
     else {
-        return ToolOutcome::Error {
-            code: "invalid_routine_list".into(),
-            message: "routine listing accepts only a nonnegative page offset".into(),
-        };
+        return tool_error(
+            "invalid_routine_list",
+            "routine listing accepts only a nonnegative page offset",
+        );
     };
     let Some(project) = context.run.project() else {
         return super::no_project();
@@ -64,15 +156,11 @@ pub(crate) async fn list_own_routines(
         .store_call(move |store| store.list_routines(project, offset, ROUTINE_LIST_PAGE_SIZE))
         .await;
     match page {
-        Ok(page) => ToolOutcome::Success {
-            content: vec![ContentBlock::Text {
-                text: format_own_routines(page, context.run.owner),
-            }],
-        },
-        Err(_) => ToolOutcome::Error {
-            code: "routine_list_failed".into(),
-            message: "Could not load routines for this seat.".into(),
-        },
+        Ok(page) => tool_success(format_own_routines(page, context.run.owner)),
+        Err(_) => tool_error(
+            "routine_list_failed",
+            "Could not load routines for this seat.",
+        ),
     }
 }
 
@@ -131,12 +219,6 @@ fn format_routine_item(item: RoutineListItem) -> String {
     )
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct CancelOwnRoutineArguments {
-    routine_id: RoutineId,
-}
-
 pub(crate) async fn cancel_own_routine(
     runtime: &Runtime,
     context: ToolExecutionContext,
@@ -146,13 +228,12 @@ pub(crate) async fn cancel_own_routine(
     if cancellation.is_cancelled() {
         return ToolOutcome::Cancelled;
     }
-    let Ok(arguments) =
-        serde_json::from_value::<CancelOwnRoutineArguments>(call.arguments().clone())
+    let Ok(arguments) = serde_json::from_value::<RoutineIdArguments>(call.arguments().clone())
     else {
-        return ToolOutcome::Error {
-            code: "invalid_routine_cancellation".into(),
-            message: "routine cancellation requires one routine ID".into(),
-        };
+        return tool_error(
+            "invalid_routine_cancellation",
+            "routine cancellation requires one routine ID",
+        );
     };
     let Some(project) = context.run.project() else {
         return super::no_project();
@@ -162,10 +243,7 @@ pub(crate) async fn cancel_own_routine(
         Ok(Some(item)) if item.definition.target == seat => item,
         Ok(_) => return own_routine_not_found(),
         Err(_) => {
-            return ToolOutcome::Error {
-                code: "routine_read_failed".into(),
-                message: "Could not load the routine.".into(),
-            };
+            return tool_error("routine_read_failed", "Could not load the routine.");
         }
     };
     if item.deleted_at.is_some() {
@@ -182,16 +260,16 @@ pub(crate) async fn cancel_own_routine(
     };
     match runtime.delete_own_routine(input).await {
         Ok(()) => cancelled_routine(arguments.routine_id, false),
-        Err(crate::RuntimeError::Store(RuntimeStoreFailure(hull_store::StoreError::Routine(hull_store::RoutineErrorKind::NotFound)))) => {
-            own_routine_not_found()
-        }
-        Err(crate::RuntimeError::Store(RuntimeStoreFailure(hull_store::StoreError::Command(hull_store::CommandErrorKind::RevisionConflict)))) => {
-            ToolOutcome::Error {
-                code: "routine_changed".into(),
-                message: "routine changed before cancellation; no change was applied; list your routines and retry".into(),
-            }
-        }
-        Err(error) => super::tool_error("routine_cancellation_failed", error.to_string()),
+        Err(crate::RuntimeError::Store(RuntimeStoreFailure(hull_store::StoreError::Routine(
+            hull_store::RoutineErrorKind::NotFound,
+        )))) => own_routine_not_found(),
+        Err(crate::RuntimeError::Store(RuntimeStoreFailure(hull_store::StoreError::Command(
+            hull_store::CommandErrorKind::RevisionConflict,
+        )))) => tool_error(
+            "routine_changed",
+            "routine changed before cancellation; no change was applied; list your routines and retry",
+        ),
+        Err(error) => tool_error("routine_cancellation_failed", error.to_string()),
     }
 }
 
@@ -207,10 +285,10 @@ async fn read_routine(
 }
 
 fn own_routine_not_found() -> ToolOutcome {
-    ToolOutcome::Error {
-        code: "routine_not_found_or_not_owned".into(),
-        message: "no routine targeted to your seat matches that ID; no change was made".into(),
-    }
+    tool_error(
+        "routine_not_found_or_not_owned",
+        "no routine targeted to your seat matches that ID; no change was made",
+    )
 }
 
 fn cancelled_routine(routine: RoutineId, already_cancelled: bool) -> ToolOutcome {
@@ -219,13 +297,9 @@ fn cancelled_routine(routine: RoutineId, already_cancelled: bool) -> ToolOutcome
     } else {
         "is canceled"
     };
-    ToolOutcome::Success {
-        content: vec![ContentBlock::Text {
-            text: format!(
-                "Routine {routine} {status}. No further scheduled runs will be admitted. Work already admitted or running is not interrupted."
-            ),
-        }],
-    }
+    tool_success(format!(
+        "Routine {routine} {status}. No further scheduled runs will be admitted. Work already admitted or running is not interrupted."
+    ))
 }
 
 pub(crate) async fn create_routine(
@@ -241,28 +315,109 @@ pub(crate) async fn create_routine(
     else {
         return invalid_arguments();
     };
-    if arguments.title.trim().is_empty() || arguments.instruction.trim().is_empty() {
-        return invalid_arguments();
-    }
-    let Some(recurrence) = recurrence(&arguments) else {
-        return invalid_arguments();
-    };
     let Some(project) = context.run.project() else {
         return super::no_project();
     };
-    let Ok(scope) = Scope::new(project, None, None) else {
+    let target = match resolve_routine_target(runtime, project, &arguments.target).await {
+        Ok(Some(target)) => target,
+        Ok(None) => {
+            return tool_error(
+                "routine_target_not_found",
+                "No seat in this project matches that routine target. Use project.list_seats to get a target seat name or ID.",
+            );
+        }
+        Err(error) => return tool_error("routine_target_lookup_failed", error.to_string()),
+    };
+    let Some(recurrence) = recurrence(&arguments) else {
+        return tool_error(
+            "invalid_routine",
+            "Check schedule_kind and its required time and timezone. For a one-off use at with a UTC timestamp.",
+        );
+    };
+    save_routine(
+        &context,
+        call,
+        arguments.title,
+        arguments.instruction,
+        target,
+        recurrence,
+    )
+    .await
+}
+
+pub(crate) async fn resolve_routine_target(
+    runtime: &Runtime,
+    project: hull_core::ProjectId,
+    target: &str,
+) -> Result<Option<SeatId>, RuntimeError> {
+    let target = target.trim().to_owned();
+    if target.is_empty() {
+        return Ok(None);
+    }
+    if let Ok(seat) = serde_json::from_value::<SeatId>(serde_json::Value::String(target.clone())) {
+        let belongs_to_project = runtime
+            .store_call(move |store| store.seat_project(seat))
+            .await?
+            == Some(project);
+        return Ok(belongs_to_project.then_some(seat));
+    }
+    runtime
+        .store_call(move |store| store.unique_project_seat(project, &target))
+        .await
+}
+
+pub(crate) async fn create_own_routine(
+    context: ToolExecutionContext,
+    call: &hull_core::ToolCall,
+    cancellation: CancellationToken,
+) -> ToolOutcome {
+    if cancellation.is_cancelled() {
+        return ToolOutcome::Cancelled;
+    }
+    let Ok(arguments) =
+        serde_json::from_value::<CreateOwnRoutineArguments>(call.arguments().clone())
+    else {
         return invalid_arguments();
+    };
+    save_routine(
+        &context,
+        call,
+        arguments.title,
+        arguments.instruction,
+        context.run.owner,
+        Recurrence::OneOff { at: arguments.at },
+    )
+    .await
+}
+
+async fn save_routine(
+    context: &ToolExecutionContext,
+    call: &hull_core::ToolCall,
+    title: String,
+    instruction: String,
+    target: SeatId,
+    recurrence: Recurrence,
+) -> ToolOutcome {
+    if title.trim().is_empty() || instruction.trim().is_empty() {
+        return tool_error(
+            "invalid_routine",
+            "Provide a nonempty title and instruction.",
+        );
+    }
+    let runtime = &context.runtime;
+    let Some(project) = context.run.project() else {
+        return super::no_project();
     };
     let routine = RoutineId::from_uuid(call.id().as_uuid());
     let definition = RoutineDefinition {
         id: routine,
         revision: RoutineRevision::FIRST,
-        scope,
-        target: arguments.target,
+        scope: Scope::of_project(project),
+        target,
         work: PinnedRoutineWork {
-            outcome: arguments.title,
+            outcome: title,
             done_condition: "The routine's requested work is complete and verified.".into(),
-            instruction: arguments.instruction,
+            instruction,
         },
         recurrence,
         enabled: true,
@@ -278,66 +433,8 @@ pub(crate) async fn create_routine(
         .create_routine_for_run_owner(input, context.run.run, context.run.owner)
         .await
     {
-        Ok(()) => confirm_created_routine(runtime, project, routine, None).await,
-        Err(error) => super::tool_error("routine_creation_failed", error.to_string()),
-    }
-}
-
-pub(crate) async fn create_own_routine(
-    runtime: &Runtime,
-    context: ToolExecutionContext,
-    call: &hull_core::ToolCall,
-    cancellation: CancellationToken,
-) -> ToolOutcome {
-    if cancellation.is_cancelled() {
-        return ToolOutcome::Cancelled;
-    }
-    let Ok(arguments) =
-        serde_json::from_value::<CreateOwnRoutineArguments>(call.arguments().clone())
-    else {
-        return invalid_arguments();
-    };
-    if arguments.title.trim().is_empty() || arguments.instruction.trim().is_empty() {
-        return invalid_arguments();
-    }
-    let Ok(at) = serde_json::from_value::<Timestamp>(serde_json::Value::String(arguments.at))
-    else {
-        return invalid_arguments();
-    };
-    let Some(project) = context.run.project() else {
-        return super::no_project();
-    };
-    let seat = context.run.owner;
-    let Ok(scope) = Scope::new(project, None, None) else {
-        return invalid_arguments();
-    };
-    let routine = RoutineId::from_uuid(call.id().as_uuid());
-    let definition = RoutineDefinition {
-        id: routine,
-        revision: RoutineRevision::FIRST,
-        scope,
-        target: seat,
-        work: PinnedRoutineWork {
-            outcome: arguments.title,
-            done_condition: "The routine's requested work is complete and verified.".into(),
-            instruction: arguments.instruction,
-        },
-        recurrence: Recurrence::OneOff { at },
-        enabled: true,
-        missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
-        paused_ranges: Vec::<PausedRange>::new(),
-        next_due: None,
-    };
-    let input = CreateRoutineInput {
-        scheduled_at: Timestamp::now(),
-        definition,
-    };
-    match runtime
-        .create_routine_for_run_owner(input, context.run.run, context.run.owner)
-        .await
-    {
-        Ok(()) => confirm_created_routine(runtime, project, routine, Some(seat)).await,
-        Err(error) => super::tool_error("routine_creation_failed", error.to_string()),
+        Ok(()) => confirm_created_routine(runtime, project, routine, target).await,
+        Err(error) => tool_error("routine_creation_failed", error.to_string()),
     }
 }
 
@@ -345,7 +442,7 @@ async fn confirm_created_routine(
     runtime: &Runtime,
     project: hull_core::ProjectId,
     routine: RoutineId,
-    expected_target: Option<SeatId>,
+    expected_target: SeatId,
 ) -> ToolOutcome {
     let Ok(Some(item)) = read_routine(runtime, project, routine).await else {
         return created_without_readback(routine, project);
@@ -353,39 +450,31 @@ async fn confirm_created_routine(
     if item.deleted_at.is_some()
         || item.definition.id != routine
         || item.definition.scope.project() != project
-        || expected_target.is_some_and(|seat| item.definition.target != seat)
+        || item.definition.target != expected_target
     {
         return created_without_readback(routine, project);
     }
-    ToolOutcome::Success {
-        content: vec![ContentBlock::Text {
-            text: persisted_confirmation(project, &item.definition),
-        }],
-    }
+    let Ok(Some((name, _))) = runtime
+        .store_call(move |store| store.seat_label(expected_target))
+        .await
+    else {
+        return created_without_readback(routine, project);
+    };
+    let definition = item.definition;
+    let schedule = recurrence_label(&definition.recurrence);
+    let Some(due) = definition.next_due.as_ref().filter(|_| definition.enabled) else {
+        return created_without_readback(routine, project);
+    };
+    let next = next_run_label(due);
+    tool_success(format!(
+        "Saved routine {routine} in project {project} for {name} ({expected_target}). Schedule: {schedule}. Next run: {next}. Only the target can list or cancel it. Use project.read_routine_status to verify execution if requested. Do not recreate."
+    ))
 }
 
 fn created_without_readback(routine: RoutineId, project: hull_core::ProjectId) -> ToolOutcome {
-    ToolOutcome::Success {
-        content: vec![ContentBlock::Text {
-            text: format!(
-                "Routine creation succeeded (routine ID {routine}, project {project}), but its saved details could not be reloaded. Do not create another routine. Tell the user the routine was created and ask them to verify its target, schedule, and next run in Routines."
-            ),
-        }],
-    }
-}
-
-fn persisted_confirmation(project: hull_core::ProjectId, definition: &RoutineDefinition) -> String {
-    let schedule = recurrence_label(&definition.recurrence);
-    let next_due = definition.next_due.as_ref().filter(|_| definition.enabled);
-    let next_run = next_due.map_or_else(
-        || "unavailable; do not retry creation, and ask the user to check Routines".to_owned(),
-        next_run_label,
-    );
-
-    format!(
-        "Routine creation succeeded. Saved routine ID: {}. Project: {project}. Persisted target seat ID: {}. Persisted schedule: {schedule}. Persisted next run: {next_run}. Use these saved values in the reply. Do not create another routine to complete this confirmation.",
-        definition.id, definition.target
-    )
+    tool_success(format!(
+        "Routine creation succeeded (routine ID {routine}, project {project}), but its saved details could not be reloaded. Do not create another routine. Tell the user the routine was created and ask them to verify its target, schedule, and next run in Routines."
+    ))
 }
 
 fn recurrence_label(recurrence: &Recurrence) -> String {
@@ -499,10 +588,10 @@ fn recurrence(arguments: &CreateRoutineArguments) -> Option<Recurrence> {
 }
 
 fn invalid_arguments() -> ToolOutcome {
-    ToolOutcome::Error {
-        code: "invalid_routine".into(),
-        message: "routine needs a title, instruction, project seat, and valid schedule".into(),
-    }
+    tool_error(
+        "invalid_routine",
+        "routine needs a title, instruction, project seat, and valid schedule",
+    )
 }
 
 #[cfg(test)]

@@ -6,10 +6,7 @@ use super::{
     tool_outcome_class,
 };
 use crate::ToolRegistration;
-use crate::{
-    tool_schema,
-    tools::{RuntimeTool, ToolBackend, invalid_tool_arguments},
-};
+use crate::tools::{RuntimeTool, ToolBackend, invalid_tool_arguments};
 use hull_core::{ProjectFolders, ProjectId, ToolCall, ToolOutcome};
 use hull_mcp::{McpError, McpSession};
 use hull_providers::ProviderError;
@@ -497,14 +494,14 @@ impl Runtime {
             }
         };
         let is_mcp = matches!(&registration.backend, ToolBackend::Mcp { .. });
-        if call.provider_call_id().is_none()
-            || (!is_mcp
-                && !tool_schema::tool_arguments_match(
-                    &registration.schema().schema,
-                    call.arguments(),
-                ))
-        {
+        if call.provider_call_id().is_none() {
             return finish_tool_call(call, invalid_tool_arguments());
+        }
+        if !is_mcp
+            && let Some(error) =
+                crate::tools::invalid_tool_arguments_for(registration.schema(), call.arguments())
+        {
+            return finish_tool_call(call, error);
         }
         if let Some(paths) = self.hook_paths_for_run(context.project()) {
             let hook_result = self

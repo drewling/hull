@@ -36,11 +36,16 @@ impl Store {
             let context = super::runs::begin_run_in_transaction(&transaction, run)?;
             if let Some((wake, context)) = wake {
                 let delivered = transaction.execute(
-                    "UPDATE wake_intents SET state='delivered', attempts=attempts+1
+                    "UPDATE wake_intents SET state='delivered', delivered_run_id=?2, attempts=attempts+1
                      WHERE id=?1 AND state='pending' AND stop_reason IS NULL
-                       AND (next_attempt_at IS NULL OR next_attempt_at<=?2)
-                       AND continuation_context IS ?3",
-                    params![wake.to_string(), hull_core::Timestamp::now().to_string(), context],
+                       AND (next_attempt_at IS NULL OR next_attempt_at<=?3)
+                       AND continuation_context IS ?4",
+                    params![
+                        wake.to_string(),
+                        run.id.to_string(),
+                        hull_core::Timestamp::now().to_string(),
+                        context
+                    ],
                 )?;
                 if delivered != 1 {
                     return Err(StoreError::Run(crate::RunErrorKind::WakeNotEligible));

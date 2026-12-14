@@ -40,6 +40,8 @@ pub struct RecentRun {
     pub requester: Option<(SeatId, Option<String>)>,
     /// The previous run of the same task on this seat, which this run continued.
     pub retry_of: Option<RunId>,
+    pub resumed_from: Option<RunId>,
+    pub decision: Option<String>,
 }
 
 /// Compact outcome metadata from a run's tool transcript. It excludes tool arguments, result
@@ -157,10 +159,13 @@ impl Store {
             let mut statement = connection.prepare(
                 "SELECT r.rowid,r.id,r.task_id,r.state,r.route_id,r.model,r.started_at,r.ended_at,
                         t.requester_seat,(SELECT name FROM seats WHERE id=t.requester_seat),
-                        (SELECT prior.id FROM runs prior WHERE prior.task_id=r.task_id
-                          AND prior.seat_id=r.seat_id AND prior.rowid<r.rowid AND NOT prior.rewound
-                          ORDER BY prior.rowid DESC LIMIT 1)
+                        (SELECT CASE WHEN prior.state IN ('failed','interrupted') THEN prior.id END
+                           FROM runs prior WHERE prior.task_id=r.task_id AND prior.seat_id=r.seat_id
+                            AND prior.rowid<r.rowid AND NOT prior.rewound AND wake.decision_id IS NULL
+                           ORDER BY prior.rowid DESC LIMIT 1),
+                        wake.source_run_id, wake.continuation_context
                    FROM runs r LEFT JOIN tasks t ON t.id=r.task_id
+                   LEFT JOIN wake_intents wake ON wake.delivered_run_id=r.id AND wake.decision_id IS NOT NULL
                   WHERE r.seat_id=?1 AND NOT r.rewound AND (?2 IS NULL OR r.project_id=?2)
                     AND (?3 IS NULL OR r.rowid<?3)
                   ORDER BY r.rowid DESC LIMIT ?4",
@@ -190,6 +195,16 @@ impl Store {
                         .map(|seat| row.get(9).map(|name| (seat, name)))
                         .transpose()?,
                     retry_of: id(10)?.as_deref().map(parse_id).transpose()?,
+                    resumed_from: id(11)?.as_deref().map(parse_id).transpose()?,
+                    decision: id(12)?.map(|context| {
+                        let data:serde_json::Value=serde_json::from_str(&context)?;
+                        Ok::<_,StoreError>(if data["kind"]=="cancelled" {
+                            "Cancelled without an answer".to_owned()
+                        } else {
+                            let source=if data["source"]=="away" {"Away"} else {"Manual"};
+                            format!("{source} answer · {}",data["selected_option"].as_str().unwrap_or_default())
+                        })
+                    }).transpose()?,
                 });
             }
             Ok(runs)

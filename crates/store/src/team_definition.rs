@@ -330,12 +330,12 @@ fn upsert_missions(
     let project = definition.project.to_string();
     let mut write_mission = transaction.prepare(
         "INSERT INTO missions(id,project_id,name,goal,done_condition) VALUES(?1,?2,?3,?4,?5)
-         ON CONFLICT(id) DO UPDATE SET name=excluded.name,goal=excluded.goal,done_condition=excluded.done_condition
+         ON CONFLICT(id) DO UPDATE SET retired=0,name=excluded.name,goal=excluded.goal,done_condition=excluded.done_condition
          WHERE missions.project_id=excluded.project_id",
     )?;
     let mut write_slice = transaction.prepare(
         "INSERT INTO slices(id,project_id,mission_id,name) VALUES(?1,?2,?3,?4)
-         ON CONFLICT(id) DO UPDATE SET name=excluded.name WHERE slices.project_id=excluded.project_id AND slices.mission_id=excluded.mission_id",
+         ON CONFLICT(id) DO UPDATE SET retired=0,name=excluded.name WHERE slices.project_id=excluded.project_id AND slices.mission_id=excluded.mission_id",
     )?;
     for mission in &definition.missions {
         let mission_id = mission.id.to_string();
@@ -469,7 +469,7 @@ fn load_missions(
     project: ProjectId,
 ) -> Result<Vec<ProjectTeamMission>, StoreError> {
     let mut statement = connection.prepare(
-        "SELECT id,name,goal,done_condition FROM missions WHERE project_id=?1 ORDER BY rowid",
+        "SELECT id,name,goal,done_condition FROM missions WHERE project_id=?1 AND retired=0 ORDER BY rowid",
     )?;
     let rows = statement.query_map([project.to_string()], |row| {
         Ok((
@@ -480,7 +480,7 @@ fn load_missions(
         ))
     })?;
     let mut slice_statement = connection.prepare(
-        "SELECT id,name FROM slices WHERE project_id=?1 AND mission_id=?2 ORDER BY rowid",
+        "SELECT id,name FROM slices WHERE project_id=?1 AND retired=0 AND mission_id=?2 ORDER BY rowid",
     )?;
     let mut missions = Vec::new();
     for row in rows {

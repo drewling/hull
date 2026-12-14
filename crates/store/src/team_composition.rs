@@ -3,7 +3,7 @@ use super::{
     Actor, ProjectId, RunId, SeatId, Store, StoreError, Timestamp, timestamp_text,
     validate_seat_membership,
 };
-use crate::ObjectUse;
+use crate::{ObjectUse, TeamObjectRemoval};
 use hull_core::{CreatePodInput, RenamePodInput, RenameSeatInput, SetSeatPodInput, TeamObject};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
@@ -308,21 +308,17 @@ impl Store {
         })
     }
 
-    /// Removes a pod, mission or slice of `project` that nothing refers to, for a live run owner.
-    ///
-    /// Nothing cascades: a pod with seats, a mission with slices or work, and a slice with work
-    /// are refused with what still refers to them.
+    /// Deletes unused objects and retires finished scopes, keeping their work and decision links.
     ///
     /// # Errors
-    /// Returns an error if the run owner is invalid, the object is not in the project, it is
-    /// still referenced, or persistence fails.
-    pub fn remove_unused_team_object(
+    /// Rejects invalid ownership, missing objects, active dependencies and persistence errors.
+    pub fn remove_team_object(
         &self,
         project: ProjectId,
         object: TeamObject,
         run: RunId,
         owner: SeatId,
-    ) -> Result<(), StoreError> {
+    ) -> Result<TeamObjectRemoval, StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -331,48 +327,39 @@ impl Store {
             let count = |sql: &str, id: &str| -> Result<u32, StoreError> {
                 Ok(transaction.query_row(sql, params![project_id, id], |row| row.get(0))?)
             };
-            let (id, table, kind, usage) = match object {
-                TeamObject::Pod(pod) => {
-                    let id = pod.to_string();
-                    let usage = ObjectUse {
-                        seats: count("SELECT COUNT(*) FROM seats WHERE project_id=?1 AND pod_id=?2", &id)?,
-                        ..ObjectUse::default()
-                    };
-                    (id, "pods", None, usage)
-                }
-                TeamObject::Mission(mission) => {
-                    let id = mission.to_string();
-                    let usage = ObjectUse {
-                        slices: count("SELECT COUNT(*) FROM slices WHERE project_id=?1 AND mission_id=?2", &id)?,
-                        tasks: count("SELECT COUNT(*) FROM tasks WHERE project_id=?1 AND mission_id=?2", &id)?,
-                        decisions: count("SELECT COUNT(*) FROM decisions WHERE project_id=?1 AND mission_id=?2", &id)?,
-                        ..ObjectUse::default()
-                    };
-                    (id, "missions", Some("mission"), usage)
-                }
-                TeamObject::Slice(slice) => {
-                    let id = slice.to_string();
-                    let usage = ObjectUse {
-                        tasks: count("SELECT COUNT(*) FROM tasks WHERE project_id=?1 AND slice_id=?2", &id)?,
-                        decisions: count("SELECT COUNT(*) FROM decisions WHERE project_id=?1 AND slice_id=?2", &id)?,
-                        ..ObjectUse::default()
-                    };
-                    (id, "slices", Some("slice"), usage)
-                }
+            let (id, table, kind, missing) = match object {
+                TeamObject::Pod(id) => (id.to_string(), "pods", None, StoreError::Team(crate::TeamErrorKind::Pod(crate::PodErrorKind::NotFound))),
+                TeamObject::Mission(id) => (id.to_string(), "missions", Some("mission"), StoreError::Work(crate::WorkErrorKind::MissionNotFound)),
+                TeamObject::Slice(id) => (id.to_string(), "slices", Some("slice"), StoreError::Work(crate::WorkErrorKind::SliceNotFound)),
             };
-            let in_project: bool = transaction.query_row(
-                &format!("SELECT EXISTS(SELECT 1 FROM {table} WHERE project_id=?1 AND id=?2)"),
-                params![project_id, id],
-                |row| row.get(0),
-            )?;
-            if !in_project {
-                return Err(match object {
-                    TeamObject::Pod(_) => {
-                        StoreError::Team(crate::TeamErrorKind::Pod(crate::PodErrorKind::NotFound))
+            let active = if kind.is_some() { " AND retired=0" } else { "" };
+            if count(&format!("SELECT COUNT(*) FROM {table} WHERE project_id=?1 AND id=?2{active}"), &id)? == 0 {
+                return Err(missing);
+            }
+            let mut usage = ObjectUse::default();
+            let mut history = false;
+            if let Some(kind) = kind {
+                if kind == "mission" {
+                    usage.slices = count("SELECT COUNT(*) FROM slices WHERE project_id=?1 AND mission_id=?2 AND retired=0", &id)?;
+                    history = count("SELECT COUNT(*) FROM slices WHERE project_id=?1 AND mission_id=?2 AND retired=1", &id)? > 0;
+                }
+                let scope = format!("project_id=?1 AND {kind}_id=?2");
+                usage.tasks = count(&format!("SELECT COUNT(*) FROM tasks WHERE {scope} AND (state='pending' OR EXISTS(SELECT 1 FROM runs WHERE task_id=tasks.id AND state='running'))"), &id)?;
+                usage.decisions = count(&format!("SELECT COUNT(*) FROM decisions WHERE {scope} AND state='open'"), &id)?;
+                history |= count(&format!("SELECT EXISTS(SELECT 1 FROM tasks WHERE {scope} UNION ALL SELECT 1 FROM decisions WHERE {scope})"), &id)? > 0;
+                let mut routines = transaction.prepare("SELECT definition_json FROM routines WHERE project_id=?1 AND deleted_at IS NULL")?;
+                for row in routines.query_map([&project_id], |row| row.get::<_, String>(0))? {
+                    let routine: hull_core::RoutineDefinition = serde_json::from_str(&row?)?;
+                    if match object {
+                        TeamObject::Mission(id) => routine.scope.mission() == Some(id),
+                        TeamObject::Slice(id) => routine.scope.slice() == Some(id),
+                        TeamObject::Pod(_) => false,
+                    } {
+                        usage.routines += 1;
                     }
-                    TeamObject::Mission(_) => StoreError::Work(crate::WorkErrorKind::MissionNotFound),
-                    TeamObject::Slice(_) => StoreError::Work(crate::WorkErrorKind::SliceNotFound),
-                });
+                }
+            } else {
+                usage.seats = count("SELECT COUNT(*) FROM seats WHERE project_id=?1 AND pod_id=?2", &id)?;
             }
             if usage != ObjectUse::default() {
                 return Err(StoreError::Team(crate::TeamErrorKind::ObjectInUse(usage)));
@@ -383,9 +370,15 @@ impl Store {
                     params![project_id, kind, id],
                 )?;
             }
-            transaction.execute(&format!("DELETE FROM {table} WHERE id=?1"), [&id])?;
+            let removal = if history {
+                transaction.execute(&format!("UPDATE {table} SET retired=1 WHERE id=?1"), [&id])?;
+                TeamObjectRemoval::Retired
+            } else {
+                transaction.execute(&format!("DELETE FROM {table} WHERE id=?1"), [&id])?;
+                TeamObjectRemoval::Deleted
+            };
             transaction.commit()?;
-            Ok(())
+            Ok(removal)
         })
     }
 

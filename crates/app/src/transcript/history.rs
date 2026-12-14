@@ -735,7 +735,10 @@ impl TranscriptView {
         self.error_owner = std::sync::Arc::new(());
         self.failed_page = Some((run, cursor));
         // A refresh deferred behind this load won't run after an error, so its saved copy won't come.
-        self.provisional_drop_armed |= std::mem::take(&mut self.provisional_drop_requested);
+        self.provisional_drop_armed = self
+            .provisional_drop_requested
+            .take()
+            .or(self.provisional_drop_armed);
         self.drop_armed_provisional();
     }
 
@@ -837,6 +840,9 @@ impl TranscriptView {
                 this.rebuild_find(cx);
                 if this.error.is_none() {
                     this.settle_working_set(Some(run), cx);
+                    if this.follow_tail_run == Some(run) {
+                        this.advance_tail(run, cx);
+                    }
                 }
                 cx.notify();
             })
@@ -863,7 +869,36 @@ impl TranscriptView {
         cx.notify();
     }
 
+    pub(super) fn advance_tail(&mut self, run: RunId, cx: &mut Context<Self>) {
+        if !self.list.is_following_tail() {
+            self.follow_tail_run = None;
+            return;
+        }
+        self.follow_tail_run = Some(run);
+        if self.history_load_state == TranscriptHistoryLoadState::Loading
+            || self
+                .loaded_runs
+                .iter()
+                .any(|loaded| loaded.page_load_state.is_loading())
+        {
+            return;
+        }
+        if let Some(cursor) = self
+            .loaded_runs
+            .iter()
+            .find(|loaded| loaded.metadata.run == run)
+            .and_then(LoadedTranscriptRun::next_page)
+        {
+            self.load_run_page(run, Some(cursor), cx);
+        } else {
+            self.follow_tail_run = None;
+        }
+    }
+
     pub(super) fn refresh_run_content(&mut self, run: RunId, cx: &mut Context<Self>) {
+        if self.list.is_following_tail() {
+            self.follow_tail_run = Some(run);
+        }
         if self.history_load_state == TranscriptHistoryLoadState::Loading
             || self
                 .loaded_runs
@@ -910,11 +945,9 @@ impl TranscriptView {
     }
 
     fn drop_armed_provisional(&mut self) {
-        if std::mem::take(&mut self.provisional_drop_armed) {
+        if self.provisional_drop_armed.take() == Some(self.provisional_sequence) {
             self.provisional_text.clear();
             self.provisional_reasoning.clear();
-            self.provisional_attempt = None;
-            self.provisional_sequence = 0;
             self.remeasure_provisional_row();
         }
     }
