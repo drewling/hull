@@ -98,13 +98,18 @@ impl Drop for Arena {
 }
 
 impl Arena {
-    const INITIAL_CHUNK_LIMIT: NonZeroUsize = NonZeroUsize::new(256 * 1024).unwrap();
+    const NORMAL_CHUNK_LIMIT: NonZeroUsize = NonZeroUsize::new(256 * 1024).unwrap();
 
     pub fn new(chunk_size: usize) -> Self {
+        Self::with_initial_capacity(chunk_size, Self::NORMAL_CHUNK_LIMIT.get())
+    }
+
+    pub(crate) fn with_initial_capacity(chunk_size: usize, initial: usize) -> Self {
         let chunk_size = NonZeroUsize::try_from(chunk_size).unwrap();
+        let initial = NonZeroUsize::try_from(initial).unwrap();
         Self {
             // Keep the full chunk size available for large elements and events.
-            chunks: vec![Chunk::new(chunk_size.min(Self::INITIAL_CHUNK_LIMIT))],
+            chunks: vec![Chunk::new(chunk_size.min(initial))],
             elements: Vec::new(),
             valid: Rc::new(Cell::new(true)),
             current_chunk_index: 0,
@@ -213,7 +218,7 @@ impl Arena {
             .size()
             .checked_add(layout.align() - 1)
             .expect("arena allocation size overflow");
-        let normal = self.chunk_size.min(Self::INITIAL_CHUNK_LIMIT);
+        let normal = self.chunk_size.min(Self::NORMAL_CHUNK_LIMIT);
         let chunk_size = if required > normal.get() {
             self.chunk_size
         } else {
@@ -350,6 +355,17 @@ mod tests {
         arena.alloc(|| 1u8);
         arena.clear();
         assert_eq!(arena.capacity(), initial);
+    }
+
+    #[test]
+    fn small_event_buffer_releases_overflow_after_a_quiet_frame() {
+        let mut arena = Arena::with_initial_capacity(1024 * 1024, 16 * 1024);
+        let event = arena.alloc(|| [7u8; 32 * 1024]);
+        assert_eq!(event[32767], 7);
+        arena.clear();
+        arena.alloc(|| 1u8);
+        arena.clear();
+        assert_eq!(arena.capacity(), 16 * 1024);
     }
 
     #[test]
