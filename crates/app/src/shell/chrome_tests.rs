@@ -1379,21 +1379,26 @@ async fn switching_seats_keeps_a_queued_message_that_can_be_taken_back(
                 .is_some()
         })
         .await;
-    // A message sent while the first is still being handed over would be ignored.
-    let deadline = std::time::Instant::now() + SHELL_WAIT;
-    while window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        gpui_kit::base::test_support::snapshots(window)
-            .iter()
-            .any(|item| item.value() == Some("first message"))
-    }) {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "timed out waiting for the first message to be handed over"
-        );
-        window.run_until_parked();
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
+    // Runtime can report a run or queue entry before the view clears the submitted draft.
+    let wait_for_composer = |window: &mut gpui::VisualTestContext, expected: &str| {
+        let deadline = std::time::Instant::now() + SHELL_WAIT;
+        while !window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| {
+                    item.label() == Some("Message Builder") && item.value() == Some(expected)
+                })
+        }) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for Builder's composer to contain {expected:?}"
+            );
+            window.run_until_parked();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
+    wait_for_composer(window, "");
     // The provider holds the first request, so the seat cannot read a queued message before this.
     let reply = request_seen
         .recv_timeout(std::time::Duration::from_secs(10))
@@ -1405,6 +1410,7 @@ async fn switching_seats_keeps_a_queued_message_that_can_be_taken_back(
         })
         .await;
 
+    wait_for_composer(window, "");
     select(second, window);
     window
         .real_condition_for(&shell, SHELL_WAIT, "the other seat is shown", |shell, _| {
@@ -1431,20 +1437,7 @@ async fn switching_seats_keeps_a_queued_message_that_can_be_taken_back(
         })
         .await;
     // Runtime hands the message back before the view puts it in the composer.
-    let deadline = std::time::Instant::now() + SHELL_WAIT;
-    while !window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        gpui_kit::base::test_support::snapshots(window)
-            .iter()
-            .any(|item| item.value() == Some("use the wrong database\n\nalso run the tests"))
-    }) {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "timed out waiting for the taken back message in the composer"
-        );
-        window.run_until_parked();
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
+    wait_for_composer(window, "use the wrong database\n\nalso run the tests");
     reply();
     server.join().unwrap();
 }
