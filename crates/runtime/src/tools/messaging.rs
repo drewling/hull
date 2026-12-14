@@ -1,5 +1,5 @@
 use super::{ToolRegistration, schema, tool_error};
-use crate::runtime_error::RuntimeStoreFailure;
+use crate::runtime_error::{RuntimeStoreErrorKind, RuntimeStoreFailure};
 use crate::{
     ContentBlock, DeliverSeatMessageInput, Runtime, RuntimeError, SeatMessageExecution,
     ToolExecutionContext,
@@ -41,14 +41,23 @@ impl Handoff {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum SendMessageFailure {
     Failed,
+    UnknownProject,
     SelfTarget,
     /// The mission or slice is not one of the recipient's project, or the slice is not in the mission.
     Scope,
 }
 
 impl From<RuntimeError> for SendMessageFailure {
-    fn from(_: RuntimeError) -> Self {
-        Self::Failed
+    fn from(error: RuntimeError) -> Self {
+        if matches!(
+            error,
+            RuntimeError::Store(ref failure)
+                if failure.direct_kind() == RuntimeStoreErrorKind::ProjectNotFound
+        ) {
+            Self::UnknownProject
+        } else {
+            Self::Failed
+        }
     }
 }
 
@@ -267,6 +276,10 @@ pub(crate) async fn send_message(
         Ok(None) => tool_error(
             "unknown_recipient",
             format!("No unique recipient matches `{to}`."),
+        ),
+        Err(SendMessageFailure::UnknownProject) => tool_error(
+            "unknown_project",
+            "`project_id` does not name a project. Get a project ID from list_projects.",
         ),
         Err(SendMessageFailure::Failed) => tool_error(
             "send_failed",

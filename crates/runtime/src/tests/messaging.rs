@@ -70,6 +70,43 @@ async fn send_message_reports_failure_without_resending() {
 }
 
 #[tokio::test]
+async fn send_message_names_an_unknown_project_id() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        Arc::new(ScriptedProvider::new(Vec::new())),
+        Vec::new(),
+    );
+    let context = crate::ToolExecutionContext {
+        runtime: runtime.clone(),
+        run: hull_core::RunContext {
+            run: RunId::new(),
+            owner: runtime.hull_seat_id(),
+            target: hull_core::RunTarget::Host,
+        },
+        attempt: hull_core::AttemptId::from_number(1).unwrap(),
+        assistant_message: hull_core::MessageId::new(),
+        project_root: None,
+        tool_round: 0,
+        effect: Default::default(),
+        code_mode: None,
+    };
+    let call = hull_core::ToolCall::new(
+        hull_core::ToolCallId::new(),
+        "send_message",
+        serde_json::json!({"project_id": ProjectId::new(), "to":"Worker", "text":"Investigate"}),
+    )
+    .unwrap();
+
+    assert!(matches!(
+        crate::tools::messaging::send_message(&runtime, context, &call).await,
+        ToolOutcome::Error { ref code, ref message }
+            if code == "unknown_project"
+                && message == "`project_id` does not name a project. Get a project ID from list_projects."
+    ));
+}
+
+#[tokio::test]
 async fn successful_wait_for_reply_ends_the_delegator_turn_without_another_model_call() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
