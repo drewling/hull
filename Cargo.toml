@@ -30,6 +30,7 @@ split-debuginfo = "unpacked"
 strip = "symbols"
 
 [profile.release.package.hull-app]
+codegen-units = 1
 opt-level = "s"
 strip = "symbols"
 
