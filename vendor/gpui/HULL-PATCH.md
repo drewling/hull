@@ -1,8 +1,8 @@
 # Hull patch to gpui 0.3.0
 
-Published `gpui` 0.3.0 (Zed's standalone GPUI, tag `v0.3.0`, `531fd5df2f7fb9c6f8406f885c5254dfa5755ba9`) plus one change, a glass cutout: a quad that clears the scene
+Published `gpui` 0.3.0 (Zed's standalone GPUI, tag `v0.3.0`, `531fd5df2f7fb9c6f8406f885c5254dfa5755ba9`) plus a glass cutout: a quad that clears the scene
 inside a rounded rectangle so a native NSView (control glass) beneath the window shows through.
-Pairs with the patch in `../gpui_platform_apple`. Everything else is unmodified, and the `Cargo.lock`,
+Pairs with the patch in `../gpui_platform_apple`. The `Cargo.lock`,
 `.cargo-ok` and `.cargo_vcs_info.json` files are dropped.
 
 - `src/scene.rs`: `BorderStyle::Clear = 2` (not a border; marks the cutout quad).
@@ -12,4 +12,7 @@ Pairs with the patch in `../gpui_platform_apple`. Everything else is unmodified,
   cannot cover it.
 - `src/window.rs`: `Window::paint_glass_cutout(bounds, radius)` (macOS only) inserts the `Clear` quad.
 
-Drop this patch when upstream gains an equivalent.
+- `src/arena.rs` starts element and event arenas at up to 256 KiB. Overflow chunks still
+  accept 1 MiB allocations. A smaller frame releases chunks it no longer needs (#7049).
+
+Drop these patches when upstream gains equivalents.
