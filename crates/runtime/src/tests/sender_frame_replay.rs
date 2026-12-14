@@ -281,6 +281,98 @@ async fn pending_message_delivers_its_original_sender_label_after_rename() {
 }
 
 #[tokio::test]
+async fn a_removed_sender_is_named_once_after_reopen() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime =
+        open_sender_runtime(root.path(), Arc::new(ScriptedProvider::new(vec![])), vec![]).await;
+    let project = ProjectId::new();
+    let (project, _) = create_lead(&runtime, root.path(), project).await;
+    let sender = SeatId::new();
+    runtime
+        .create_seat(project, sender, "Sender".into(), "worker".into())
+        .await
+        .unwrap();
+    let pending = hull_store::PendingMessage {
+        id: MessageId::new(),
+        seat: runtime.hull_seat_id(),
+        work: None,
+        from_seat: sender,
+        text: "finished".into(),
+        display_text: None,
+        created_at: hull_core::Timestamp::now(),
+        user_message: None,
+    };
+    let row = pending.clone();
+    runtime
+        .store_call(move |store| store.insert_pending_message(&row, None))
+        .await
+        .unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+    let connection = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
+    connection
+        .execute("DELETE FROM seats WHERE id=?1", [sender.to_string()])
+        .unwrap();
+    drop(connection);
+
+    let provider = Arc::new(ScriptedProvider::new(vec![text_turn("handled")]));
+    let reopened = open_sender_runtime(root.path(), provider.clone(), vec![]).await;
+    reopened
+        .create_seat(
+            project,
+            SeatId::new(),
+            "Sender".into(),
+            "replacement".into(),
+        )
+        .await
+        .unwrap();
+    let mut admitted = run_starts(&reopened);
+    reopened
+        .open_projects_with_pending_messages(root.path())
+        .await
+        .unwrap();
+    let event = tokio::time::timeout(std::time::Duration::from_secs(5), admitted.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(event.owner, reopened.hull_seat_id());
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            if reopened
+                .store_call(|store| store.pending_messages(None))
+                .await
+                .unwrap()
+                .is_empty()
+            {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            if provider.requests(|requests| !requests.is_empty()) {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    provider.requests(|requests| {
+        assert_eq!(requests.len(), 1);
+        assert!(requests[0].messages.iter().any(|message| {
+            message.content().iter().any(
+                |block| matches!(block, ContentBlock::Text { text } if text == "Message from Sender (removed):\n\nfinished"),
+            )
+        }));
+    });
+    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn previously_pinned_sender_frame_survives_reopen_and_is_not_replayed() {
     let root = tempfile::tempdir().unwrap();
     let started = Arc::new(tokio::sync::Notify::new());

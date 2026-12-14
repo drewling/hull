@@ -433,7 +433,9 @@ fn waiting_hull_admits_both_final_answers_once_after_reopen() {
             },
         )
     });
-    store.group_hull_assignments(run.id, &[a, b, c]).unwrap();
+    store
+        .group_hull_assignments(run.id, &[(a, None), (b, None), (c, None)])
+        .unwrap();
     store
         .begin_run(&NewRun {
             id: RunId::new(),

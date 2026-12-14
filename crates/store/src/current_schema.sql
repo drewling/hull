@@ -49,6 +49,8 @@ CREATE TABLE pending_messages(
     seat_id TEXT NOT NULL REFERENCES seats(id) ON DELETE CASCADE,
     task_id TEXT REFERENCES tasks(id),
     from_seat TEXT NOT NULL,
+    -- The sender may be deleted before this queued reply reaches its recipient.
+    from_name TEXT,
     text TEXT NOT NULL,
     display_text TEXT,
     created_at TEXT NOT NULL,

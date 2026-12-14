@@ -247,8 +247,8 @@ pub(super) async fn run(
         }
         if succeeded && let Some(effect) = effect.get() {
             match effect {
-                crate::tools::TurnEffect::Assigned { task, wait } => {
-                    handoff.sent(*task);
+                crate::tools::TurnEffect::Assigned { task, wait, continue_task } => {
+                    handoff.sent(*task, *continue_task);
                     wait_for_reply |= *wait && post_hooks_succeeded;
                 }
                 crate::tools::TurnEffect::Completed(answer) => {

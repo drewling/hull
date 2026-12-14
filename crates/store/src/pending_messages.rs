@@ -70,7 +70,7 @@ pub(super) fn insert_pending_in_transaction(
     message: &PendingMessage,
 ) -> Result<(), StoreError> {
     transaction.execute(
-        "INSERT INTO pending_messages(id, seat_id, task_id, from_seat, text, display_text, created_at, message_json) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        "INSERT INTO pending_messages(id, seat_id, task_id, from_seat, from_name, text, display_text, created_at, message_json) VALUES (?1, ?2, ?3, ?4, (SELECT name FROM seats WHERE id=?4), ?5, ?6, ?7, ?8)",
         params![message.id.to_string(), message.seat.to_string(), message.work.map(|(_, task)| task.to_string()), message.from_seat.to_string(), message.text, message.display_text, timestamp_text(message.created_at), message.user_message.as_ref().map(serde_json::to_string).transpose()?],
     )?;
     Ok(())
@@ -136,6 +136,7 @@ pub(super) fn framed_pending_text(
         transaction,
         pending.work.map(|(project, _)| project),
         pending.from_seat,
+        Some(pending.id),
     )?;
     Ok((format!("Message from {sender}:\n\n{}", pending.text), label))
 }
@@ -172,6 +173,7 @@ fn sender_label(
     connection: &rusqlite::Connection,
     recipient_project: Option<ProjectId>,
     from_seat: SeatId,
+    pending: Option<MessageId>,
 ) -> Result<(String, String), StoreError> {
     let is_hull_lead: bool = connection.query_row(
         "SELECT EXISTS(SELECT 1 FROM seats WHERE id=?1 AND project_id IS NULL AND role='lead')",
@@ -209,7 +211,22 @@ fn sender_label(
         }
         Some((name, _, Some(project))) => (format!("{name} on {project}"), name),
         Some((name, _, _)) => (name.clone(), name),
-        None => (from_seat.to_string(), from_seat.to_string()),
+        None => match pending {
+            Some(pending) => connection
+                .query_row(
+                    "SELECT from_name FROM pending_messages WHERE id=?1",
+                    [pending.to_string()],
+                    |row| row.get::<_, Option<String>>(0),
+                )
+                .optional()?
+                .flatten()
+                .map(|name| {
+                    let name = crate::seat_view::escape_c0_and_del(&name);
+                    (format!("{name} (removed)"), format!("{name} (removed)"))
+                })
+                .unwrap_or_else(|| (from_seat.to_string(), from_seat.to_string())),
+            None => (from_seat.to_string(), from_seat.to_string()),
+        },
     })
 }
 
@@ -256,7 +273,8 @@ pub(super) fn hull_reply(
         let Some(from) = row.get::<_, Option<String>>(1)? else {
             continue;
         };
-        let (sender, label) = sender_label(connection, None, parse_id(&from)?)?;
+        let pending = parse_id(&reply)?;
+        let (sender, label) = sender_label(connection, None, parse_id(&from)?, Some(pending))?;
         let text: String = row.get(2)?;
         let summary = row
             .get::<_, Option<String>>(3)?
@@ -328,11 +346,38 @@ impl Store {
     ///
     /// # Errors
     /// Fails if the run no longer owns Hull or the assignments cannot be saved.
-    pub fn group_hull_assignments(&self, run: RunId, tasks: &[TaskId]) -> Result<(), StoreError> {
+    pub fn group_hull_assignments(
+        &self,
+        run: RunId,
+        assignments: &[(TaskId, Option<TaskId>)],
+    ) -> Result<(), StoreError> {
         self.with_connection(|connection| {
             let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             crate::runs::validate_live_message_sender(&tx, run, SeatId::HULL_LEAD)?;
-            for task in tasks {
+            let mut tasks: Vec<TaskId> = assignments.iter().map(|(task, _)| *task).collect();
+            for (_, continued) in assignments {
+                let Some(continued) = continued else { continue };
+                let json: String = tx.query_row(
+                    "SELECT input_json FROM tasks WHERE id=?1 AND requester_seat=?2",
+                    params![continued.to_string(), SeatId::HULL_LEAD.to_string()],
+                    |row| row.get(0),
+                )?;
+                let input: Vec<Message> = serde_json::from_str(&json)?;
+                if let Some(group) = input.first().and_then(Message::reply_group) {
+                    for task in group {
+                        if !tasks.contains(task) {
+                            tasks.push(*task);
+                        }
+                    }
+                } else if !tasks.contains(continued) {
+                    tasks.push(*continued);
+                }
+            }
+            if tasks.len() < 2 {
+                tx.commit()?;
+                return Ok(());
+            }
+            for task in &tasks {
                 let json: String = tx.query_row(
                     "SELECT input_json FROM tasks WHERE id=?1 AND requester_seat=?2",
                     params![task.to_string(), SeatId::HULL_LEAD.to_string()],
@@ -342,7 +387,7 @@ impl Store {
                 let first = input.first_mut().ok_or(StoreError::Work(
                     crate::WorkErrorKind::InvalidExecutionInput,
                 ))?;
-                first.set_reply_group(tasks);
+                first.set_reply_group(&tasks);
                 tx.execute(
                     "UPDATE tasks SET input_json=?2 WHERE id=?1",
                     params![
@@ -353,6 +398,17 @@ impl Store {
             }
             tx.commit()?;
             Ok(())
+        })
+    }
+
+    /// Whether a Hull assignment can be extended by a later related handoff.
+    pub fn waiting_hull_assignment(&self, task: TaskId) -> Result<bool, StoreError> {
+        self.with_connection(|connection| {
+            connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1 AND requester_seat=?2 AND state='pending' AND reply_message_id IS NULL)",
+                params![task.to_string(), SeatId::HULL_LEAD.to_string()],
+                |row| row.get(0),
+            ).map_err(StoreError::from)
         })
     }
 
@@ -435,7 +491,36 @@ impl Store {
         recipient_project: Option<ProjectId>,
         from_seat: SeatId,
     ) -> Result<(String, String), StoreError> {
-        self.with_connection(|connection| sender_label(connection, recipient_project, from_seat))
+        self.with_connection(|connection| {
+            sender_label(connection, recipient_project, from_seat, None)
+        })
+    }
+
+    /// Returns the saved sender identity for a queued message, including a removed sender.
+    pub fn pending_message_sender_label(
+        &self,
+        recipient_project: Option<ProjectId>,
+        message: MessageId,
+        from_seat: SeatId,
+    ) -> Result<(String, String), StoreError> {
+        self.with_connection(|connection| {
+            sender_label(connection, recipient_project, from_seat, Some(message))
+        })
+    }
+
+    /// Whether a queued message's sender was deleted after it was saved.
+    pub fn pending_message_sender_removed(
+        &self,
+        message: MessageId,
+        from_seat: SeatId,
+    ) -> Result<bool, StoreError> {
+        self.with_connection(|connection| {
+            connection.query_row(
+                "SELECT from_name IS NOT NULL AND NOT EXISTS(SELECT 1 FROM seats WHERE id=?2) FROM pending_messages WHERE id=?1",
+                params![message.to_string(), from_seat.to_string()],
+                |row| row.get(0),
+            ).optional().map(|removed| removed.unwrap_or(false)).map_err(StoreError::from)
+        })
     }
 
     /// Records a message and, for a project seat, the task that will receive it in one transaction,
@@ -925,5 +1010,50 @@ mod tests {
             .finish_run(run, hull_core::RunState::Cancelled, seat, None)
             .unwrap();
         assert_eq!(store.pending_messages(Some(project)).unwrap(), [pending]);
+    }
+
+    #[test]
+    fn a_queued_reply_keeps_its_removed_sender_name() {
+        let directory = tempfile::TempDir::new().unwrap();
+        let store = Store::open(directory.path().join("store.sqlite")).unwrap();
+        let project = ProjectId::new();
+        let recipient = SeatId::new();
+        let sender = SeatId::new();
+        let message = PendingMessage {
+            id: MessageId::new(),
+            seat: recipient,
+            work: None,
+            from_seat: sender,
+            text: "finished".into(),
+            display_text: None,
+            created_at: Timestamp::now(),
+            user_message: None,
+        };
+        store
+            .create_project(project, "Project", std::path::Path::new("/project"))
+            .unwrap();
+        store
+            .create_seat(project, recipient, "Recipient", "role")
+            .unwrap();
+        store
+            .create_seat(project, sender, "Worker", "role")
+            .unwrap();
+        store.insert_pending_message(&message, None).unwrap();
+        store
+            .with_connection(|connection| {
+                connection.execute("DELETE FROM seats WHERE id=?1", [sender.to_string()])?;
+                Ok(())
+            })
+            .unwrap();
+        store
+            .create_seat(project, SeatId::new(), "Worker", "replacement")
+            .unwrap();
+
+        assert_eq!(
+            store
+                .pending_message_sender_label(None, message.id, sender)
+                .unwrap(),
+            ("Worker (removed)".into(), "Worker (removed)".into())
+        );
     }
 }
