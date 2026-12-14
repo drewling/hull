@@ -282,6 +282,25 @@ vs 110.6 / 163.5 / 123.3 on `ecbf92c18`. All 20 concurrent 300-delta streams
 completed. Across 66 overlapping samples, median app RSS was 123.1 MiB,
 109.0 MiB over Runtime and within the 128 MiB active target.
 
+On 2026-12-14, signed Dev `6ba2ffca2` optimized GPUI and its UI dependencies
+for minimum code size. The app shrank from 94,218,272 bytes on `f5af1120f`
+(alpha.57) to 91,527,360. Resident executable text fell from 20.8 to 18.9 MiB.
+Both launches used 15.9 MiB of IOSurface and 10.9 MiB of live heap. Four
+launches each in ABBA ABBA order during compilation gave median one-seat
+app RSS of 108.51 vs 106.71 MiB. Twenty offscreen preview cycles measured
+108.2 / 121.0 / 120.6 MiB idle, peak and settled vs 108.1 / 150.0 / 109.1
+at 60 cycles.
+
+After the status-check prompt fix, signed Dev `1fe16a666` on the same M5
+with the same sampler settings measured 106.6, 106.4 and 106.4 MiB at one,
+five and 20 idle seats against 14.1, 14.1 and 14.2 MiB for Runtime. UI overhead
+was 92.5, 92.3 and 92.2 MiB. One seat remains 28.5 MiB above target (#7049).
+Timed samples do not confirm a ready frame. One 300-delta stream measured
+106.6 / 112.2 / 112.3 MiB and 20 preview cycles measured 107.8 / 120.2 /
+120.2 MiB. All 20 simultaneous 300-delta streams completed. Median app RSS
+during overlap was 121.5 MiB across 65 samples, 107.3 MiB over Runtime
+and within the 128 MiB active target.
+
 Long tool-heavy runs (#6921), `measure_seats` release example, one seat, 100 `project.read_file` rounds, tool results of
 128 KiB (13.1 MB of results) and 2 KiB: peak live heap bytes 14.3 MB and 1.2 MB, so the loop holds each result once plus about
 10% overhead and nothing is dropped; the model still sees every result until compaction. A run with four 1 MiB screenshots

@@ -222,7 +222,7 @@ fn task_result_guidance(state: RunState, has_result: bool) -> Option<&'static st
     match (state, has_result) {
         (RunState::Completed, true) => None,
         (RunState::Running, _) => Some(
-            "The worker run is still active and its outcome reaches you automatically when it ends. End your turn instead of polling.",
+            "This worker is still running. Results arrive automatically. End your turn now without checking this task or any other task in the same handoff.",
         ),
         (RunState::Completed, false) => Some(
             "The worker run completed without a final text reply. Ask the seat for the result, or reassign the work.",

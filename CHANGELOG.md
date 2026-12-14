@@ -2,6 +2,16 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-alpha.58 (2026-12-14)
+
+### Improved
+
+- The Mac app is about 2.7 MB smaller and used about 2 MiB less memory at idle in our tests.
+
+### Fixed
+
+- When you revise a report while teammates are working, Hull waits for their replies together instead of checking each teammate’s progress.
+
 ## v0.1.0-alpha.57 (2026-12-14)
 
 ### Improved
