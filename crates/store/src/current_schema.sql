@@ -34,6 +34,7 @@ CREATE TABLE decisions(
 );
 CREATE UNIQUE INDEX decisions_by_source_call ON decisions(source_run_id,source_call_id) WHERE source_call_id IS NOT NULL;
 CREATE TABLE missions(
+    retired INTEGER NOT NULL DEFAULT 0 CHECK(retired IN (0,1)),
     id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES projects(id),
     name TEXT NOT NULL,
@@ -185,6 +186,7 @@ CREATE TABLE seats(
 );
 CREATE UNIQUE INDEX one_hull_lead ON seats(role) WHERE project_id IS NULL AND role='lead';
 CREATE TABLE slices(
+    retired INTEGER NOT NULL DEFAULT 0 CHECK(retired IN (0,1)),
     id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES projects(id),
     mission_id TEXT NOT NULL,
@@ -301,6 +303,7 @@ CREATE TABLE wake_intents(
     target_seat TEXT NOT NULL,
     decision_id TEXT REFERENCES decisions(decision_id),
     source_run_id TEXT REFERENCES runs(id),
+    delivered_run_id TEXT REFERENCES runs(id),
     state TEXT NOT NULL CHECK(state IN ('pending','delivered')),
     attempts INTEGER NOT NULL DEFAULT 0,
     next_attempt_at TEXT,

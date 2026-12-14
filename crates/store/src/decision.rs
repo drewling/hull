@@ -436,7 +436,7 @@ fn load_decision_record(
     };
     // The caller already verified the authorized project set in this transaction.
     if let DecisionScope::Project(scope) = record.snapshot.request.scope {
-        crate::work_validation::validate_scope_mission_and_slice(transaction, &scope)?;
+        crate::work_validation::validate_scope_mission_and_slice(transaction, &scope, true)?;
     }
     Ok(record)
 }

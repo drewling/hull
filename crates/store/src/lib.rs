@@ -112,7 +112,7 @@ pub(crate) use work_validation::{
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 112;
+pub const CURRENT_SCHEMA_VERSION: i64 = 113;
 /// SQLite `application_id` stamped on every Hull database ("HULL" in ASCII).
 const HULL_APPLICATION_ID: i64 = 0x4855_4C4C;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -314,11 +314,19 @@ pub enum TeamErrorKind {
     ObjectInUse(ObjectUse),
 }
 
+/// Whether historical references required keeping the object.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TeamObjectRemoval {
+    Deleted,
+    Retired,
+}
+
 /// What still refers to a team object that cannot be removed.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ObjectUse {
     pub seats: u32,
     pub slices: u32,
+    pub routines: u32,
     pub tasks: u32,
     pub decisions: u32,
 }

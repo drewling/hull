@@ -49,7 +49,7 @@ fn load_missions(
     project: ProjectId,
 ) -> Result<Vec<ProjectMission>, StoreError> {
     let mut statement = transaction.prepare(
-        "SELECT id,name,goal,done_condition FROM missions WHERE project_id=?1 ORDER BY rowid",
+        "SELECT id,name,goal,done_condition FROM missions WHERE project_id=?1 AND retired=0 ORDER BY rowid",
     )?;
     let rows = statement.query_map([project.to_string()], |row| {
         Ok((
@@ -73,8 +73,9 @@ fn load_missions(
     }
     drop(statement);
 
-    let mut slices_statement = transaction
-        .prepare("SELECT id,mission_id,name FROM slices WHERE project_id=?1 ORDER BY rowid")?;
+    let mut slices_statement = transaction.prepare(
+        "SELECT id,mission_id,name FROM slices WHERE project_id=?1 AND retired=0 ORDER BY rowid",
+    )?;
     let slices = slices_statement.query_map([project.to_string()], |row| {
         Ok((
             row.get::<_, String>(0)?,

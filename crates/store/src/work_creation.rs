@@ -169,7 +169,7 @@ impl Store {
             let mission = match slice {
                 Some(slice) => connection
                     .query_row(
-                        "SELECT mission_id FROM slices WHERE project_id=?1 AND id=?2",
+                        "SELECT mission_id FROM slices WHERE project_id=?1 AND retired=0 AND id=?2",
                         params![project.to_string(), slice.to_string()],
                         |row| row.get::<_, String>(0),
                     )
@@ -180,7 +180,7 @@ impl Store {
                 None => mission.filter(|named| {
                     connection
                         .query_row(
-                            "SELECT EXISTS(SELECT 1 FROM missions WHERE project_id=?1 AND id=?2)",
+                            "SELECT EXISTS(SELECT 1 FROM missions WHERE project_id=?1 AND retired=0 AND id=?2)",
                             params![project.to_string(), named.to_string()],
                             |row| row.get(0),
                         )
@@ -241,7 +241,11 @@ impl Store {
             } else {
                 validate_project_exists(&transaction, input.parent.project())?;
             }
-            crate::work_validation::validate_scope_mission_and_slice(&transaction, &input.parent)?;
+            crate::work_validation::validate_scope_mission_and_slice(
+                &transaction,
+                &input.parent,
+                false,
+            )?;
             transaction.execute(
                 "INSERT INTO slices(id,project_id,mission_id,name) VALUES(?1,?2,?3,?4)",
                 params![
