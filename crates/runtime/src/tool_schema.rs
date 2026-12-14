@@ -112,7 +112,8 @@ pub(super) fn tool_arguments_error(
             .keys()
             .find(|name| !properties.is_some_and(|properties| properties.contains_key(*name)))
     {
-        return format!("`{name}` is not accepted by this tool");
+        let _ = name;
+        return "an unsupported field is present".into();
     }
     if let Some(properties) = properties
         && let Some((name, _)) = arguments.iter().find(|(name, value)| {
@@ -340,8 +341,12 @@ mod tests {
             tool_arguments_error(&schema, &serde_json::json!({"project_id": 1})),
             "`project_id` has the wrong type or format"
         );
-        let message = tool_arguments_error(&schema, &serde_json::json!({"unexpected": "secret"}));
-        assert_eq!(message, "`unexpected` is not accepted by this tool");
+        let message = tool_arguments_error(
+            &schema,
+            &serde_json::json!({"project_id": "project", "unexpected": "secret"}),
+        );
+        assert_eq!(message, "an unsupported field is present");
+        assert!(!message.contains("unexpected"));
         assert!(!message.contains("secret"));
     }
 
