@@ -132,7 +132,7 @@ impl Git<'_> {
         }
     }
 
-    async fn run(
+    pub(crate) async fn run(
         &self,
         directory: &Path,
         arguments: &[impl AsRef<std::ffi::OsStr>],

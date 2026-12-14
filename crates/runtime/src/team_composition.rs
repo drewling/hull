@@ -1,14 +1,15 @@
 use crate::runtime_error::RuntimeStoreFailure;
-use crate::seat_checkout::{CheckoutKind, Git};
+use crate::seat_checkout::{CheckoutKind, Git, current_branch};
 use crate::tools::{tool_error, tool_success as success};
 use crate::{
     Actor, CreateMissionInput, CreatePodInput, CreateSliceInput, PodId, ProjectId, RenamePodInput,
     RenameSeatInput, RunId, Runtime, RuntimeError, SeatId, SetSeatPodInput, ToolCall, ToolOutcome,
 };
-use hull_core::RunContext;
 use hull_core::TeamObject;
+use hull_core::{ContentBlock, RunContext};
 use hull_core::{MissionId, ProjectRelativePath, Scope, SliceId};
 use serde::Deserialize;
+use std::{collections::HashMap, path::PathBuf};
 use tokio_util::sync::CancellationToken;
 
 const PROJECT_SEAT_LOOKUP_LIMIT: usize = 500;
@@ -24,6 +25,191 @@ pub(super) use reads::{
 };
 pub(super) use task_result::{read_host_task_result, read_project_task_result};
 pub(super) use work_outcome::read_project_work_outcome;
+
+/// Lists only worktrees below Hull's own project directory. Git supplies the authoritative
+/// inventory and the Store only labels an entry when its checkout is still owned by a live seat.
+pub(super) async fn list_retained_worktrees(
+    runtime: &Runtime,
+    project: ProjectId,
+    context: &RunContext,
+    call: &ToolCall,
+    cancellation: CancellationToken,
+) -> ToolOutcome {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Arguments {
+        #[serde(rename = "project_id")]
+        _project_id: Option<ProjectId>,
+    }
+    if cancellation.is_cancelled() {
+        return ToolOutcome::Cancelled;
+    }
+    if serde_json::from_value::<Arguments>(call.arguments().clone()).is_err() {
+        return crate::tools::invalid_tool_arguments();
+    }
+    retained_worktrees(runtime, project, context, None, cancellation).await
+}
+
+pub(super) async fn list_retained_worktrees_of_project(
+    runtime: &Runtime,
+    caller: (RunId, SeatId),
+    context: &RunContext,
+    call: &ToolCall,
+    cancellation: CancellationToken,
+) -> ToolOutcome {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Arguments {
+        project_id: ProjectId,
+    }
+    let Ok(arguments) = serde_json::from_value::<Arguments>(call.arguments().clone()) else {
+        return crate::tools::tool_error(
+            "invalid_arguments",
+            "project_id is required: call list_projects and pass one of its ids.",
+        );
+    };
+    retained_worktrees(
+        runtime,
+        arguments.project_id,
+        context,
+        Some(caller),
+        cancellation,
+    )
+    .await
+}
+
+async fn retained_worktrees(
+    runtime: &Runtime,
+    project: ProjectId,
+    context: &RunContext,
+    caller: Option<(RunId, SeatId)>,
+    cancellation: CancellationToken,
+) -> ToolOutcome {
+    if cancellation.is_cancelled() {
+        return ToolOutcome::Cancelled;
+    }
+    let active = match runtime
+        .store_call(move |store| {
+            if let Some((run, owner)) = caller {
+                store.active_project_seat_page_for_run_owner((run, owner), project, None, 1)?;
+            }
+            store.project_seat_checkouts(project)
+        })
+        .await
+    {
+        Ok(active) => active.into_iter().collect::<HashMap<_, _>>(),
+        Err(_) => {
+            return crate::tools::tool_error(
+                "project_unavailable",
+                "The target project is unavailable.",
+            );
+        }
+    };
+    let Some(data_dir) = runtime.inner.data_dir.as_deref() else {
+        return crate::tools::tool_error(
+            "worktree_unavailable",
+            "Hull has no data folder to inspect its worktrees.",
+        );
+    };
+    let owned = data_dir.join("worktrees").join(project.to_string());
+    let Ok(owned) = tokio::fs::canonicalize(owned).await else {
+        return success("No retained Hull worktrees were found for this project.".into());
+    };
+    let (git, root) = match seat_git(runtime, project, context).await {
+        Ok(git) => git,
+        Err(outcome) => return outcome,
+    };
+    let listed = match git
+        .run(
+            &root,
+            &[
+                "--no-optional-locks",
+                "worktree",
+                "list",
+                "--porcelain",
+                "-z",
+            ],
+            &cancellation,
+        )
+        .await
+    {
+        Ok(listed) => listed,
+        Err(error) => {
+            return crate::tools::tool_error(
+                "worktree_unavailable",
+                format!("Git could not list worktrees: {error}"),
+            );
+        }
+    };
+    let mut worktrees = Vec::new();
+    for path in listed
+        .split('\0')
+        .filter_map(|entry| entry.strip_prefix("worktree "))
+        .map(PathBuf::from)
+    {
+        let listed_path = path.clone();
+        let path = match tokio::fs::canonicalize(path).await {
+            Ok(path) => path,
+            Err(error) if listed_path.starts_with(&owned) => {
+                return crate::tools::tool_error(
+                    "worktree_unavailable",
+                    format!(
+                        "Hull could not inspect its worktree at {}: {error}",
+                        listed_path.display()
+                    ),
+                );
+            }
+            Err(_) => continue,
+        };
+        if !path.starts_with(&owned) {
+            continue;
+        }
+        let active_seat = active
+            .iter()
+            .find_map(|(checkout, name)| checkout.starts_with(&path).then_some(name));
+        let reason = if let Some(name) = active_seat {
+            format!("active seat {name}")
+        } else if let Some(branch) = current_branch(&path).await {
+            format!("branch {branch} is checked out")
+        } else if let Ok(status) = git
+            .run(
+                &path,
+                &["--no-optional-locks", "status", "--porcelain"],
+                &cancellation,
+            )
+            .await
+        {
+            if !status.is_empty() {
+                "uncommitted or untracked files".to_owned()
+            } else if let Ok(head) = git.run(&path, &["rev-parse", "HEAD"], &cancellation).await
+                && git
+                    .run(
+                        &root,
+                        &["merge-base", "--is-ancestor", &head, "HEAD"],
+                        &cancellation,
+                    )
+                    .await
+                    .is_err()
+            {
+                "commits the project's current commit lacks".to_owned()
+            } else {
+                "retained after seat removal; Git did not report its protection reason".to_owned()
+            }
+        } else {
+            return crate::tools::tool_error(
+                "worktree_unavailable",
+                format!("Git could not inspect its worktree at {}", path.display()),
+            );
+        };
+        worktrees
+            .push(serde_json::json!({"path": path, "active_seat": active_seat, "reason": reason}));
+    }
+    ToolOutcome::Success {
+        content: vec![ContentBlock::Text {
+            text: serde_json::json!({"worktrees": worktrees}).to_string(),
+        }],
+    }
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

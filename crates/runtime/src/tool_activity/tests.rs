@@ -117,6 +117,10 @@ fn descriptions_are_fixed_and_unknown_names_are_redacted() {
         Some("Checking active work")
     );
     assert_eq!(
+        super::description("project.list_retained_worktrees"),
+        Some("Checking retained worktrees")
+    );
+    assert_eq!(
         super::description("project.read_file"),
         Some("Reading a file")
     );
