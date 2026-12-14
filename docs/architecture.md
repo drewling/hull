@@ -301,6 +301,36 @@ Timed samples do not confirm a ready frame. One 300-delta stream measured
 during overlap was 121.5 MiB across 65 samples, 107.3 MiB over Runtime
 and within the 128 MiB active target.
 
+On 2026-12-14, signed Dev `f6aca0883` used ThinLTO and size optimization across
+crates. The signed app shrank from 91,527,360 bytes on `ecee4a06f` (alpha.58)
+to 87,553,904. Four one-seat launches each in ABBA ABBA order on the M5
+gave median app RSS of 106.73 vs 106.05 MiB. Each launch settled for five
+seconds before five samples a second apart. The Runtime benchmark compiled
+during part of the comparison. In separate launches, resident executable text
+fell from 18.9 to 18.3 MiB. Both had 10.9 MiB of live heap, 15.9 MiB for the
+2560 × 1600 Metal drawable and a 48 MiB physical footprint.
+
+With `scripts/measure-seats --check --app --idle 5 --app-settle 5 --app-seconds 10 --app-stream 300 --app-ui 20`,
+one, five and 20 idle seats measured 105.9, 105.9 and 106.0 MiB app RSS
+against 13.6, 13.7 and 14.0 MiB for Runtime. UI overhead was 92.3, 92.2
+and 92.0 MiB. One seat remains 28.3 MiB over budget (#7049). One stream
+measured 105.9 / 111.1 / 111.1 MiB idle, peak and settled. All 20 concurrent
+300-delta streams finished. Median app RSS across 70 overlapping samples
+was 120.6 MiB, 106.6 MiB over Runtime and within the 128 MiB active target.
+
+Timed launches cannot establish readiness. After compilation, two launches
+each in ABBA order with Inbox navigation confirmed via accessibility gave
+median app RSS of 137.9 vs 137.3 MiB (123.7 MiB over Runtime on the candidate).
+Earlier unpaired launches varied from 127.3 to 138.1 MiB during baseline
+compilation and 137.1 to 137.2 MiB on the candidate.
+
+Offscreen seat switching and previews measured 107.3 / 159.7 / 119.7 MiB
+at 20 cycles and 107.2 / 161.5 / 121.5 at 60. Alpha.58 during compilation
+measured 90.3 / 118.3 / 112.9 and 108.1 / 118.3 / 109.6 respectively.
+The sampler includes the final PNG and can miss brief peaks. A repeat at
+20 cycles reached 119.5 MiB before the last two seconds and 159.5 only
+in the final sample. These runs do not establish a preview memory saving.
+
 Long tool-heavy runs (#6921), `measure_seats` release example, one seat, 100 `project.read_file` rounds, tool results of
 128 KiB (13.1 MB of results) and 2 KiB: peak live heap bytes 14.3 MB and 1.2 MB, so the loop holds each result once plus about
 10% overhead and nothing is dropped; the model still sees every result until compaction. A run with four 1 MiB screenshots

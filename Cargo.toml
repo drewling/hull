@@ -27,6 +27,8 @@ debug = "line-tables-only"
 split-debuginfo = "unpacked"
 
 [profile.release]
+lto = "thin"
+opt-level = "s"
 strip = "symbols"
 
 [profile.release.package.hull-app]
@@ -36,7 +38,6 @@ strip = "symbols"
 
 [profile.release.package.hull-runtime]
 codegen-units = 1
-opt-level = "s"
 
 [profile.release.package.gpui]
 codegen-units = 1

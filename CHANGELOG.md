@@ -2,6 +2,12 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-alpha.59 (2026-12-14)
+
+### Improved
+
+- The Mac app is about 4 MB smaller and the command-line tool is about 12 MB smaller. The app used about 0.7 MiB less memory at idle in paired tests.
+
 ## v0.1.0-alpha.58 (2026-12-14)
 
 ### Improved
