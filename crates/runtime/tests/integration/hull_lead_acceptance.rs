@@ -642,7 +642,7 @@ async fn delegated_lead_question_resumes_after_inbox_answer_and_reports_to_hull(
         assert!(context.contains("Plant tomatoes"));
         assert!(context.contains("Yes"));
         let schema = requests[1].tools.iter().find(|tool| tool.name == "project.complete_work").unwrap().schema.to_string();
-        assert!(schema.contains("before calling this tool"));
+        assert!(schema.contains("send_message final=true first"));
         assert!(schema.contains("no further tools"));
         assert!(requests[2].messages.iter().flat_map(Message::content).any(|block| {
             if let ContentBlock::ToolResult(result) = block
