@@ -37,6 +37,7 @@ opt-level = "z"
 strip = "symbols"
 
 [profile.release.package.hull-runtime]
+opt-level = "z"
 codegen-units = 1
 
 [profile.release.package.gpui]
