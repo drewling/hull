@@ -3,15 +3,11 @@ use hull_core::ProjectId;
 use std::time::Duration;
 
 #[gpui::test]
-async fn welcome_example_enter_fills_draft_after_real_tab(cx: &mut gpui::TestAppContext) {
-    welcome_example_keyboard_activation(cx, "enter").await;
-}
-
 #[expect(
     clippy::too_many_lines,
     reason = "The mounted journey verifies focus traversal, activation, draft and no send together."
 )]
-async fn welcome_example_keyboard_activation(cx: &mut gpui::TestAppContext, key: &str) {
+async fn welcome_example_enter_fills_draft_after_real_tab(cx: &mut gpui::TestAppContext) {
     cx.executor().allow_parking();
     let root = tempfile::tempdir().unwrap();
     let folder = root.path().join("project");
@@ -21,6 +17,8 @@ async fn welcome_example_keyboard_activation(cx: &mut gpui::TestAppContext, key:
     assert!(!root.path().join("provider-auth.json").exists());
     let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
     let launch = initialized_scratch_launch(cx, root.path(), &shell_path);
+    // Traverse the settled cards, as in the welcome view test.
+    cx.update(|cx| cx.set_reduce_motion(true));
     let (shell, window) = mount_shell_with_toasts(cx, launch);
     window
         .condition(&shell, |shell, _| {
@@ -136,7 +134,7 @@ async fn welcome_example_keyboard_activation(cx: &mut gpui::TestAppContext, key:
         reached,
         "real Tab traversal must reach the example from the composer"
     );
-    window.simulate_keystrokes(key);
+    window.simulate_keystrokes("enter");
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         assert!(chat.read(cx).composer_contains_focus(window, cx));
