@@ -1,6 +1,7 @@
 use super::{
-    BUSY_TIMEOUT, COORDINATOR_LOCK_RETRY_INTERVAL, BASELINE_SCHEMA_VERSION, COORDINATOR_LOCK_WAIT, CURRENT_SCHEMA_VERSION,
-    HULL_APPLICATION_ID, SQLITE_MIN_VERSION, SeatId, Store, StoreError, StoreInner, parse_id,
+    BASELINE_SCHEMA_VERSION, BUSY_TIMEOUT, COORDINATOR_LOCK_RETRY_INTERVAL, COORDINATOR_LOCK_WAIT,
+    CURRENT_SCHEMA_VERSION, HULL_APPLICATION_ID, SQLITE_MIN_VERSION, SeatId, Store, StoreError,
+    StoreInner, parse_id,
 };
 use fs4::{FileExt, TryLockError};
 use rusqlite::{Connection, Transaction, TransactionBehavior};
@@ -363,8 +364,7 @@ fn restore_database(
 
 /// Upgrade steps in order. Step `n` moves the schema from `BASELINE_SCHEMA_VERSION + n` to the
 /// next version. Every schema change appends a step here and updates `current_schema.sql`.
-pub(crate) const MIGRATIONS: &[&str] =
-    &["ALTER TABLE pending_messages ADD COLUMN from_name TEXT"];
+pub(crate) const MIGRATIONS: &[&str] = &["ALTER TABLE pending_messages ADD COLUMN from_name TEXT"];
 
 fn initialize_schema(connection: &mut Connection, path: &Path) -> Result<(), StoreError> {
     let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;

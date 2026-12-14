@@ -244,7 +244,9 @@ impl std::error::Error for StoreOpenError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::DataReset { source, .. } => Some(source.as_ref()),
-            Self::CoordinatorAlreadyRunning | Self::SqliteTooOld { .. } | Self::NewerData { .. } => None,
+            Self::CoordinatorAlreadyRunning
+            | Self::SqliteTooOld { .. }
+            | Self::NewerData { .. } => None,
         }
     }
 }

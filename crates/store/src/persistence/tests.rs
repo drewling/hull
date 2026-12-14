@@ -407,7 +407,9 @@ fn a_database_from_a_newer_hull_is_refused_and_left_untouched() {
     drop(Store::open(&path).unwrap());
     let connection = Connection::open(&path).unwrap();
     let newer = CURRENT_SCHEMA_VERSION + 1;
-    connection.pragma_update(None, "user_version", newer).unwrap();
+    connection
+        .pragma_update(None, "user_version", newer)
+        .unwrap();
     drop(connection);
 
     let error = Store::open(&path).err().unwrap();
