@@ -912,6 +912,31 @@ fn scoped_message_provider(
 ) -> Arc<ScriptedProvider> {
     Arc::new(ScriptedProvider::new(vec![
         tool_turn(
+            "bad-lead",
+            "send_message",
+            serde_json::json!({"project_id":"private", "text":"Skip"}),
+        ),
+        tool_turn(
+            "bad-project",
+            "send_message",
+            serde_json::json!({"project_id":"private", "to":"Planter", "text":"Skip"}),
+        ),
+        tool_turn(
+            "bad-seat",
+            "send_message",
+            serde_json::json!({"project_id":project, "seat_id":"private", "text":"Skip"}),
+        ),
+        tool_turn(
+            "bad-task",
+            "send_message",
+            serde_json::json!({"project_id":project, "continue_task_id":"private", "wait_for_reply":true, "text":"Skip"}),
+        ),
+        tool_turn(
+            "unknown",
+            "send_message",
+            serde_json::json!({"project_id":ProjectId::new(), "text":"Skip"}),
+        ),
+        tool_turn(
             "scoped",
             "send_message",
             serde_json::json!({"project_id": project, "to": "planter", "text": "Water"}),
@@ -985,11 +1010,16 @@ async fn project_scoped_message_names_do_not_cross_projects_or_guess() {
             .to_string();
         assert!(schema.contains("either to (the seat name) or seat_id"));
         for (index, expected) in [
-            (1, "Message accepted for delivery"),
-            (2, "unknown_recipient"),
-            (3, "unknown_recipient"),
-            (4, "unknown_recipient"),
-            (5, "invalid_message"),
+            (1, "`project_id` from list_projects"),
+            (2, "`project_id` from list_projects"),
+            (3, "`seat_id` from project.list_seats"),
+            (4, "`continue_task_id`"),
+            (5, "unknown_project"),
+            (6, "Message accepted for delivery"),
+            (7, "unknown_recipient"),
+            (8, "unknown_recipient"),
+            (9, "unknown_recipient"),
+            (10, "invalid_message"),
         ] {
             let result = requests[index]
                 .messages
@@ -1001,6 +1031,7 @@ async fn project_scoped_message_names_do_not_cross_projects_or_guess() {
                 })
                 .next_back()
                 .unwrap();
+            assert!(!result.contains("private"));
             assert!(result.contains(expected), "{result}");
         }
     });

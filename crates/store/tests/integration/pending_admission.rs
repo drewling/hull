@@ -493,14 +493,28 @@ fn waiting_hull_admits_both_final_answers_once_after_reopen() {
         store.waiting_hull_reply(project, c).unwrap(),
         Some(quick.clone())
     );
-    store.insert_final_reply_message(&slow, None, b).unwrap();
+    let sender = RunId::new();
+    store
+        .begin_run(&NewRun {
+            id: sender,
+            target: RunTarget::Project { project, task: b },
+            seat: slow.from_seat,
+            route_id: "route".into(),
+            model: "model".into(),
+        })
+        .unwrap();
+    store
+        .insert_final_reply_message_for_run(&slow, None, (sender, None), b)
+        .unwrap();
     let combined = store
         .pending_hull_reply(&framed(&store, &slow))
         .unwrap()
         .unwrap();
     assert!(matches!(combined.content(), [ContentBlock::Text { text }]
         if text.contains(r#"Quick on Group for "Read Quick.csv""#)
-            && text.contains(r#"Slow on Group for "Read Slow.csv""#) && text.matches("Same").count() == 2));
+            && text.contains(r#"Slow on Group for "Read Slow.csv""#)
+            && text.contains(&format!("final=true from run_id {sender}"))
+            && text.matches("Same").count() == 2));
     assert_eq!(combined.display_text(), Some("Quick: Same\n\nSlow: Same"));
     let next = NewRun {
         id: RunId::new(),

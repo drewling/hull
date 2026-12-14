@@ -65,7 +65,7 @@ pub struct InstanceBufferPool {
 impl Default for InstanceBufferPool {
     fn default() -> Self {
         Self {
-            buffer_size: 256 * 1024,
+            buffer_size: 64 * 1024,
             buffers: Vec::new(),
         }
     }
@@ -111,7 +111,8 @@ impl InstanceBufferPool {
     }
 
     fn release(&mut self, buffer: InstanceBuffer) {
-        if buffer.size == self.buffer_size {
+        // Keep a drawable pair warm without retaining every buffer from a burst.
+        if buffer.size == self.buffer_size && self.buffers.len() < 2 {
             self.buffers.push(buffer)
         }
     }
