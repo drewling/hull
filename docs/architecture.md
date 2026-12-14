@@ -331,6 +331,27 @@ The sampler includes the final PNG and can miss brief peaks. A repeat at
 20 cycles reached 119.5 MiB before the last two seconds and 159.5 only
 in the final sample. These runs do not establish a preview memory saving.
 
+On 2026-12-14, signed Dev `c35eea745` optimized hull-runtime for minimum code
+size on the same M5. The signed app fell from 87,553,904 to 85,813,056 bytes.
+Four one-seat launches per build in ABBA ABBA order with the alpha.59 timings
+gave 105.90 vs 105.67 MiB median app RSS. This is a small difference within
+launch variation. Resident executable text measured 18.3 vs 18.0 MiB, live
+heap 10.9 vs 11.0 MiB and the Metal drawable 15.9 MiB on both.
+
+With the same measure-seats command as alpha.59, one, five and 20 idle seats
+measured 105.2, 105.5 and 105.6 MiB app RSS against 13.6, 13.8 and 13.7 MiB
+for Runtime. Overhead was 91.6, 91.7 and 91.9 MiB. The one-seat result
+exceeds the 64 MiB target by 27.6 MiB (#7049). Timed launches do not confirm
+readiness. With Inbox navigation confirmed via accessibility, ABBA launches
+gave 137.7 vs 137.1 MiB median app RSS, or 123.5 MiB over Runtime on the
+candidate. Other measurement and live chat windows were open during sampling.
+
+One 300-delta stream measured 105.9 / 110.2 / 110.2 MiB idle, peak and settled.
+All 20 simultaneous streams finished. Across 70 overlapping samples the median
+app RSS was 120.45 MiB, about 106.8 MiB over Runtime and within the 128 MiB
+target. Offscreen seat switching and previews measured 106.8 / 155.5 / 118.8
+MiB at 20 cycles and 106.9 / 118.6 / 110.9 at 60. Sampling includes the final PNG and can miss brief peaks.
+
 Long tool-heavy runs (#6921), `measure_seats` release example, one seat, 100 `project.read_file` rounds, tool results of
 128 KiB (13.1 MB of results) and 2 KiB: peak live heap bytes 14.3 MB and 1.2 MB, so the loop holds each result once plus about
 10% overhead and nothing is dropped; the model still sees every result until compaction. A run with four 1 MiB screenshots

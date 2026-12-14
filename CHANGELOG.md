@@ -2,6 +2,17 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-alpha.60 (2026-12-14)
+
+### Improved
+
+- Hull reuses a project lookup when assigning work, even if you add instructions along the way.
+- The Mac app is about 1.7 MB smaller and the command-line tool is about 1.6 MB smaller.
+
+### Fixed
+
+- After Hull receives several teammates’ replies together, a reply no longer lingers above the composer as Queued.
+
 ## v0.1.0-alpha.59 (2026-12-14)
 
 ### Improved

@@ -25,7 +25,7 @@ Open [product.figcraft](product.figcraft) or [website.figcraft](website.figcraft
 | Transcript > Message time on hover | [Light mode](previews/message-hover-timestamp-light.png) · [Dark mode](previews/message-hover-timestamp-dark.png) |
 | Seat chat > Queued message with Take back | [Light mode](previews/seat-queued-take-back-light.png) · [Dark mode](previews/seat-queued-take-back-dark.png) |
 | Seat chat > Message taken back, draft kept | [Light mode](previews/seat-take-back-draft-light.png) · [Dark mode](previews/seat-take-back-draft-dark.png) |
-| Seat chat > Queued message already picked up | [Light mode](previews/seat-queued-picked-up-light.png) · [Dark mode](previews/seat-queued-picked-up-dark.png) |
+| Seat chat > Queued message already picked up (remove each claimed row, including replies consumed together in Hull chat. Keep other waiting rows in order) | [Light mode](previews/seat-queued-picked-up-light.png) · [Dark mode](previews/seat-queued-picked-up-dark.png) |
 | Seat chat > Terminal panel | [Light mode](previews/seat-terminal-panel-light.png) · [Dark mode](previews/seat-terminal-panel-dark.png) |
 | Seat chat > Tiled team chats | [Light mode](previews/seat-tiled-light.png) · [Dark mode](previews/seat-tiled-dark.png) · [Scrolled, lead offscreen](previews/seat-tiled-scrolled-lead-offscreen-light.png) · [Toggle in single view, tooltip with ⇧⌘T](previews/seat-tile-toggle-single-view-light.png) |
 | Command palette > Open Terminal in seat folder | [Light mode](previews/palette-open-terminal-light.png) · [Dark mode](previews/palette-open-terminal-dark.png) |

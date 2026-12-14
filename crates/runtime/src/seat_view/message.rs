@@ -644,6 +644,17 @@ impl Runtime {
             let Some(queued) = queued else {
                 return;
             };
+            // A reply consumed with an earlier one leaves the queue without starting a run.
+            drop(
+                self.inner
+                    .changes
+                    .send(crate::RuntimeChange::Run(crate::RunChange {
+                        project: key.0,
+                        owner: key.1,
+                        run: queued.input.execution.run,
+                        state: None,
+                    })),
+            );
             self.run_queued_seat_message(queued, _submission).await;
         }
     }

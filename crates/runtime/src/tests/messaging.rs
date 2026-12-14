@@ -1050,6 +1050,81 @@ async fn only_the_users_queued_message_can_be_taken_back() {
     assert!(!seen.concat().contains("staging database"));
 }
 
+#[tokio::test]
+async fn a_reply_already_consumed_with_its_group_clears_the_hull_queue_without_another_turn() {
+    let root = tempfile::tempdir().unwrap();
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![text_turn("combined")])
+            .with_gate(started.clone(), release.clone()),
+    );
+    let runtime = test_runtime_with(root.path(), provider.clone());
+    let hull = runtime.hull_seat_id();
+    let input = |message| crate::DeliverSeatMessageInput {
+        seat: hull,
+        message,
+        execution: crate::SeatMessageExecution {
+            run: RunId::new(),
+            work: None,
+            route: RouteId::from("scripted-route"),
+            max_output_tokens: None,
+        },
+    };
+    let first = runtime
+        .send_to_seat(
+            input(saved_input(
+                MessageId::new(),
+                ("Team", "Team", "both results"),
+            )),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    started.notified().await;
+
+    // The grouped turn has already consumed this reply's saved row.
+    let reply = hull_store::PendingMessage {
+        id: MessageId::new(),
+        seat: hull,
+        work: None,
+        from_seat: SeatId::new(),
+        text: "second result".into(),
+        display_text: None,
+        created_at: Timestamp::now(),
+        user_message: None,
+    };
+    let queued = input(saved_input(reply.id, ("Bravo", "Bravo", &reply.text)));
+    let run = queued.execution.run;
+    let receipt = runtime
+        .send_to_seat(queued, Some(reply), None)
+        .await
+        .unwrap();
+    assert_eq!(runtime.queued_seat_messages(None, hull).unwrap().len(), 1);
+    let mut changes = runtime.subscribe_changes();
+    release.notify_one();
+    first.wait_for_completion().await.unwrap();
+    assert!(matches!(
+        receipt.admitted.await.unwrap(),
+        Err(RuntimeError::RunNotActive)
+    ));
+    let mut refreshed = false;
+    while let Ok(change) = changes.try_recv() {
+        if let crate::RuntimeChange::Run(change) = change
+            && change.run == run
+            && change.owner == hull
+            && change.project.is_none()
+        {
+            refreshed = true;
+        }
+    }
+    assert!(refreshed);
+    assert!(runtime.queued_seat_messages(None, hull).unwrap().is_empty());
+    assert_eq!(provider.requests(|requests| requests.len()), 1);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
 /// The user's waiting messages and their files are saved when they queue, and a relaunch reads
 /// them to the seat in the order they were sent.
 #[tokio::test]
