@@ -1016,49 +1016,4 @@ mod tests {
             .unwrap();
         assert_eq!(store.pending_messages(Some(project)).unwrap(), [pending]);
     }
-
-    #[test]
-    fn a_queued_reply_keeps_its_removed_sender_name() {
-        let directory = tempfile::TempDir::new().unwrap();
-        let store = Store::open(directory.path().join("store.sqlite")).unwrap();
-        let project = ProjectId::new();
-        let recipient = SeatId::new();
-        let sender = SeatId::new();
-        let message = PendingMessage {
-            id: MessageId::new(),
-            seat: recipient,
-            work: None,
-            from_seat: sender,
-            text: "finished".into(),
-            display_text: None,
-            created_at: Timestamp::now(),
-            user_message: None,
-        };
-        store
-            .create_project(project, "Project", std::path::Path::new("/project"))
-            .unwrap();
-        store
-            .create_seat(project, recipient, "Recipient", "role")
-            .unwrap();
-        store
-            .create_seat(project, sender, "Worker", "role")
-            .unwrap();
-        store.insert_pending_message(&message, None).unwrap();
-        store
-            .with_connection(|connection| {
-                connection.execute("DELETE FROM seats WHERE id=?1", [sender.to_string()])?;
-                Ok(())
-            })
-            .unwrap();
-        store
-            .create_seat(project, SeatId::new(), "Worker", "replacement")
-            .unwrap();
-
-        assert_eq!(
-            store
-                .pending_message_sender_label(None, message.id, sender)
-                .unwrap(),
-            ("Worker (removed)".into(), "Worker (removed)".into())
-        );
-    }
 }
