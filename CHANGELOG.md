@@ -6,7 +6,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 
 ### Improved
 
-- When you ask about files in a named project, Hull looks up the project first. It also checks where a chain of file references ends, even when teammates reply along the way.
+- When you ask about files in a named project, Hull looks up the project first.
 - Seats choosing a model can see which models already have a configured route and which appear only in the provider’s catalog.
 - Web search marks links that came back without an excerpt so agents know when to fetch the page for evidence.
 - Hull uses smaller graphics buffers for text and icons.
