@@ -157,9 +157,14 @@ impl Store {
             let mut statement = connection.prepare(
                 "SELECT r.rowid,r.id,r.task_id,r.state,r.route_id,r.model,r.started_at,r.ended_at,
                         t.requester_seat,(SELECT name FROM seats WHERE id=t.requester_seat),
-                        (SELECT prior.id FROM runs prior WHERE prior.task_id=r.task_id
-                          AND prior.seat_id=r.seat_id AND prior.rowid<r.rowid AND NOT prior.rewound
-                          ORDER BY prior.rowid DESC LIMIT 1)
+                        COALESCE(
+                          (SELECT wake.source_run_id FROM wake_intents wake
+                            WHERE wake.delivered_run_id=r.id),
+                          (SELECT prior.id FROM runs prior WHERE prior.task_id=r.task_id
+                            AND prior.seat_id=r.seat_id AND prior.rowid<r.rowid AND NOT prior.rewound
+                            AND prior.state IN ('failed','interrupted')
+                            ORDER BY prior.rowid DESC LIMIT 1)
+                        )
                    FROM runs r LEFT JOIN tasks t ON t.id=r.task_id
                   WHERE r.seat_id=?1 AND NOT r.rewound AND (?2 IS NULL OR r.project_id=?2)
                     AND (?3 IS NULL OR r.rowid<?3)
