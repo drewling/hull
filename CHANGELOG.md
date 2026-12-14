@@ -6,8 +6,8 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 
 ### Improved
 
-- When you ask a teammate to send progress updates or deliver the answer a particular way, Hull passes those instructions along with the assignment.
-- When you add work mid-conversation, Hull reviews each requested result before combining replies from teammates.
+- Hull now asks teammates to follow your instructions for progress updates and final replies when delegating work.
+- Hull has clearer instructions for combining teammates’ replies with its own findings when you add work mid-conversation.
 
 ### Fixed
 
