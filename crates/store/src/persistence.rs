@@ -1,6 +1,7 @@
 use super::{
-    BUSY_TIMEOUT, COORDINATOR_LOCK_RETRY_INTERVAL, COORDINATOR_LOCK_WAIT, CURRENT_SCHEMA_VERSION,
-    HULL_APPLICATION_ID, SQLITE_MIN_VERSION, SeatId, Store, StoreError, StoreInner, parse_id,
+    BASELINE_SCHEMA_VERSION, BUSY_TIMEOUT, COORDINATOR_LOCK_RETRY_INTERVAL, COORDINATOR_LOCK_WAIT,
+    CURRENT_SCHEMA_VERSION, HULL_APPLICATION_ID, SQLITE_MIN_VERSION, SeatId, Store, StoreError,
+    StoreInner, parse_id,
 };
 use fs4::{FileExt, TryLockError};
 use rusqlite::{Connection, Transaction, TransactionBehavior};
@@ -153,7 +154,7 @@ impl Store {
             connection.execute_batch(
                 "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;",
             )?;
-            initialize_schema(&mut connection)?;
+            initialize_schema(&mut connection, path)?;
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let (id, count): (Option<String>, i64) = transaction.query_row(
@@ -235,8 +236,14 @@ fn open_hull_database(path: &Path) -> Result<(Connection, Option<String>), Store
         [],
         |row| row.get(0),
     )?;
+    let is_hull = application_id == HULL_APPLICATION_ID;
+    if is_hull && schema_version > CURRENT_SCHEMA_VERSION {
+        return Err(StoreError::Open(crate::StoreOpenError::NewerData {
+            found: schema_version,
+        }));
+    }
     if is_empty
-        || (application_id == HULL_APPLICATION_ID && schema_version == CURRENT_SCHEMA_VERSION)
+        || (is_hull && (BASELINE_SCHEMA_VERSION..=CURRENT_SCHEMA_VERSION).contains(&schema_version))
     {
         let backups = database_backups(path)?;
         let preserved = (!backups.is_empty()).then(|| backups.join(", "));
@@ -355,10 +362,18 @@ fn restore_database(
     Ok(())
 }
 
-fn initialize_schema(connection: &mut Connection) -> Result<(), StoreError> {
+/// Upgrade steps in order. Step `n` moves the schema from `BASELINE_SCHEMA_VERSION + n` to the
+/// next version. Every schema change appends a step here and updates `current_schema.sql`.
+pub(crate) const MIGRATIONS: &[&str] = &["ALTER TABLE pending_messages ADD COLUMN from_name TEXT"];
+
+fn initialize_schema(connection: &mut Connection, path: &Path) -> Result<(), StoreError> {
     let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
     if version == CURRENT_SCHEMA_VERSION {
         return Ok(());
+    }
+    if version >= BASELINE_SCHEMA_VERSION {
+        backup_before_migration(connection, path, version)?;
+        return migrate(connection, MIGRATIONS, version);
     }
 
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
@@ -367,6 +382,35 @@ fn initialize_schema(connection: &mut Connection) -> Result<(), StoreError> {
     transaction.pragma_update(None, "application_id", HULL_APPLICATION_ID)?;
     transaction.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)?;
     transaction.commit()?;
+    Ok(())
+}
+
+/// Applies each step after `version` in its own transaction and bumps `user_version` with it.
+fn migrate(connection: &mut Connection, steps: &[&str], version: i64) -> Result<(), StoreError> {
+    let first = usize::try_from(version - BASELINE_SCHEMA_VERSION).unwrap_or(steps.len());
+    for (index, sql) in steps.iter().enumerate().skip(first) {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        transaction.execute_batch(sql)?;
+        let next = BASELINE_SCHEMA_VERSION + index as i64 + 1;
+        transaction.pragma_update(None, "user_version", next)?;
+        transaction.commit()?;
+    }
+    Ok(())
+}
+
+/// Copies the database next to itself as `<name>.pre-v<version>.bak`, replacing an older copy
+/// from a failed attempt. The name does not match `database_backups`, so it is not reported as
+/// moved-aside data.
+fn backup_before_migration(
+    connection: &Connection,
+    path: &Path,
+    version: i64,
+) -> Result<(), StoreError> {
+    let backup = format!("{}.pre-v{version}.bak", path.as_os_str().to_string_lossy());
+    if Path::new(&backup).try_exists()? {
+        std::fs::remove_file(&backup)?;
+    }
+    connection.execute("VACUUM INTO ?1", [&backup])?;
     Ok(())
 }
 

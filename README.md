@@ -28,7 +28,7 @@
 Hull is for people who already hand real work to AI agents and want to run several of them as a team instead of juggling terminals. It is written in Rust with [GPUI](https://www.gpui.rs), the framework behind Zed, for a fast native Mac app.
 
 > [!NOTE]
-> Hull is alpha and macOS only. It builds and runs, but important workflows remain in progress. See [Where it is today](#where-it-is-today).
+> Hull is beta and macOS only. It builds and runs, but some workflows are still in progress. See [Where it is today](#where-it-is-today).
 
 ## What you get
 
@@ -92,7 +92,7 @@ Seats can also run shell commands, which reach whatever those commands reach. Pr
 
 ## Where it is today
 
-Hull is an alpha macOS app. It is built mostly by a team of AI agents run by its author. [GOAL.md](GOAL.md) describes the app. The [Hull roadmap](https://github.com/orgs/drewling/projects/3/views/1) shows what’s in progress and what’s next.
+Hull is a beta macOS app. It is built mostly by a team of AI agents run by its author. [GOAL.md](GOAL.md) describes the app. The [Hull roadmap](https://github.com/orgs/drewling/projects/3/views/1) shows what’s in progress and what’s next.
 
 ## Quick start
 
