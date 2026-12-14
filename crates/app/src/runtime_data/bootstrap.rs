@@ -32,8 +32,8 @@ use hull_runtime::ProjectRuntimeContexts;
 #[cfg(test)]
 use hull_runtime::ReadAdmission;
 use hull_runtime::{
-    HostProviderRouteSettings, ProvisionalOutput, Runtime, RuntimeError,
-    open_project_free_host_runtime,
+    GitFileChange, GitFileDiff, HostProviderRouteSettings, ProvisionalOutput, Runtime,
+    RuntimeError, open_project_free_host_runtime,
 };
 pub(crate) use hull_runtime::{ProjectRecoveryIssue, ProjectRootRecoveryOutcome};
 use hull_runtime::{ReadExecutionError, ReadGuard, ReadTracker};
@@ -267,15 +267,39 @@ impl RuntimeHostData {
         path: PathBuf,
     ) -> Result<Vec<(PathBuf, bool)>, String> {
         let path = self.resolve_user_file_path(project, path).await?;
-        let Some(label) = path.to_str() else {
-            return Err("Invalid file path".to_owned());
-        };
-        if crate::format::without_control_and_bidi(label) != label {
-            return Err("Invalid file path".to_owned());
-        }
+        validate_viewer_path(&path)?;
         let runtime = self.runtime.clone();
         self.executor
             .spawn(async move { runtime.list_user_directory(None, path).await })
+            .await
+            .map_err(|error| error.to_string())?
+            .map_err(|error| error.to_string())
+    }
+
+    pub(crate) async fn git_file_changes(
+        &self,
+        root: PathBuf,
+    ) -> Result<Vec<GitFileChange>, String> {
+        let root = self.resolve_user_file_path(None, root).await?;
+        validate_viewer_path(&root)?;
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move { runtime.git_file_changes(root).await })
+            .await
+            .map_err(|error| error.to_string())?
+            .map_err(|error| error.to_string())
+    }
+
+    pub(crate) async fn git_file_diff(
+        &self,
+        root: PathBuf,
+        path: PathBuf,
+    ) -> Result<Option<GitFileDiff>, String> {
+        let root = self.resolve_user_file_path(None, root).await?;
+        validate_viewer_path(&path)?;
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move { runtime.git_file_diff(root, path).await })
             .await
             .map_err(|error| error.to_string())?
             .map_err(|error| error.to_string())
@@ -919,6 +943,17 @@ where
             };
             String::from(message)
         })
+}
+
+fn validate_viewer_path(path: &std::path::Path) -> Result<(), String> {
+    if path
+        .to_str()
+        .is_some_and(|label| crate::format::without_control_and_bidi(label) == label)
+    {
+        Ok(())
+    } else {
+        Err("Invalid file path".to_owned())
+    }
 }
 
 fn routine_target_guidance(requested_seat: Option<(SeatId, String)>) -> String {

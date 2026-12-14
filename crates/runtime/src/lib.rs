@@ -39,6 +39,7 @@ mod project_definition_runtime;
 mod project_edit;
 mod project_file_read;
 mod project_file_write;
+mod project_git;
 mod project_home;
 mod project_output_pages;
 mod provider_dispatch;
@@ -77,6 +78,7 @@ use message_helpers::{
 };
 mod read_admission;
 mod runtime_read;
+pub use project_git::{GitFileChange, GitFileDiff, GitFileStatus};
 pub use read_admission::{
     MAX_ACTIVE_READS, ReadAdmission, ReadExecutionError, ReadGuard, ReadTracker,
 };

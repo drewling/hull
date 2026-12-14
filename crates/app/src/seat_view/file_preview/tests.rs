@@ -531,6 +531,142 @@ fn cited_lines_open_scrolled_to_the_line_and_marked(cx: &mut gpui::TestAppContex
         .unwrap();
 }
 
+#[gpui::test]
+async fn changed_and_deleted_project_files_open_current_git_changes(cx: &mut gpui::TestAppContext) {
+    use std::process::Command;
+
+    fn git(root: &std::path::Path, arguments: &[&str]) {
+        let output = Command::new("git")
+            .current_dir(root)
+            .args(arguments)
+            .output()
+            .expect("run Git");
+        assert!(
+            output.status.success(),
+            "git {arguments:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().canonicalize().unwrap();
+    let changed = root.join("changed.txt");
+    let deleted = root.join("deleted.txt");
+    std::fs::write(&changed, "before\n").unwrap();
+    std::fs::write(&deleted, "gone\n").unwrap();
+    git(&root, &["init", "--quiet"]);
+    git(&root, &["add", "."]);
+    git(
+        &root,
+        &[
+            "-c",
+            "user.name=Hull tests",
+            "-c",
+            "user.email=hull-tests@example.invalid",
+            "commit",
+            "--quiet",
+            "-m",
+            "baseline",
+        ],
+    );
+    std::fs::write(&changed, "after\n").unwrap();
+    std::fs::remove_file(&deleted).unwrap();
+
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![]));
+    let (runtime, data, target, seat, _) = scripted_model_fixture(&root, &executor, provider);
+    let (harness, window) = cx.add_window_view(|window, cx| SeatViewFocusHarness {
+        view: SeatView::new(
+            data.host_data(),
+            target,
+            Some((data.clone(), seat)),
+            window,
+            cx,
+        )
+        .unwrap(),
+    });
+    window.simulate_resize(gpui::size(px(900.), px(600.)));
+    let view = window.update(|_, cx| preview(&harness.read(cx).view, cx));
+    window.update(|window, cx| {
+        view.update(cx, |preview, cx| {
+            preview.set_active(true);
+            preview.open_project_files(window, cx);
+        });
+    });
+    window
+        .condition(&view, |view, _| {
+            view.file_tree.as_ref().is_some_and(|tree| {
+                tree.status(&changed) == Some(hull_runtime::GitFileStatus::Modified)
+                    && tree.status(&deleted) == Some(hull_runtime::GitFileStatus::Deleted)
+            })
+        })
+        .await;
+
+    window.update(|window, cx| {
+        view.update(cx, |preview, cx| {
+            preview.request_file(changed.clone(), None, window, cx);
+        });
+    });
+    window
+        .condition(&view, |view, cx| {
+            matches!(
+                view.file_viewer.as_ref().map(|viewer| &viewer.content),
+                Some(FileContent::Source(editor)) if editor.read(cx).value() == "after\n"
+            )
+        })
+        .await;
+
+    window.update(|window, cx| {
+        view.update(cx, |preview, cx| {
+            preview.request_git_diff(changed.clone(), window, cx);
+        });
+    });
+    window
+        .condition(&view, |view, cx| {
+            matches!(
+                view.file_viewer.as_ref().map(|viewer| &viewer.content),
+                Some(FileContent::GitChanges(editor, _))
+                    if editor.read(cx).value().contains("-before\n")
+                        && editor.read(cx).value().contains("+after\n")
+            )
+        })
+        .await;
+
+    std::fs::write(&changed, "latest\n").unwrap();
+    window.update(|window, cx| {
+        view.update(cx, |preview, cx| {
+            preview.refresh_open_file(window, cx);
+        });
+    });
+    window
+        .condition(&view, |view, cx| {
+            matches!(
+                view.file_viewer.as_ref().map(|viewer| &viewer.content),
+                Some(FileContent::GitChanges(editor, _)) if editor.read(cx).value().contains("+latest\n")
+            )
+        })
+        .await;
+
+    window.update(|window, cx| {
+        view.update(cx, |preview, cx| {
+            preview.request_git_diff(deleted.clone(), window, cx);
+        });
+    });
+    window
+        .condition(&view, |view, cx| {
+            matches!(
+                view.file_viewer.as_ref().map(|viewer| &viewer.content),
+                Some(FileContent::GitChanges(editor, _)) if editor.read(cx).value().contains("-gone\n")
+            )
+        })
+        .await;
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}
+
 /// A valid PDF with `count` blank pages, 300 pt tall; page `n` is `100 * (n + 1)` pt wide.
 fn blank_pdf(count: usize) -> Vec<u8> {
     let kids = (0..count)
