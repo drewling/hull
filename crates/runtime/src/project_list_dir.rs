@@ -22,8 +22,8 @@ pub(crate) fn schema() -> ToolSchema {
         "properties": {
             "project_id": {"type": "string"},
             "path": {"type": "string", "description": "Directory path relative to your working folder unless absolute."},
-            "depth": {"type": "integer"},
-            "max_entries": {"type": "integer", "description": "Maximum entries to return, from 1 to 500. The response reports omitted entries. Scans also stop at a disclosed entry/time budget."}
+            "depth": {"type": "integer", "minimum": 1, "maximum": MAX_DEPTH, "description": "Directory levels to list, from 1 to 5 (default 2)."},
+            "max_entries": {"type": "integer", "minimum": 1, "maximum": DEFAULT_ENTRIES, "description": "Maximum entries to return, from 1 to 500. The response reports omitted entries. Scans also stop at a disclosed entry/time budget."}
         },
         "additionalProperties": false
     });
@@ -121,19 +121,6 @@ async fn list_dir(root: PathBuf, call: &ToolCall, cancellation: CancellationToke
         return ToolOutcome::Cancelled;
     }
     let args = call.arguments();
-    let valid_path = args.get("path").is_none_or(|path| path.as_str().is_some());
-    let valid_limits = [("depth", 5), ("max_entries", 500)]
-        .into_iter()
-        .all(|(name, max)| {
-            args.get(name)
-                .is_none_or(|value| value.as_u64().is_some_and(|n| (1..=max).contains(&n)))
-        });
-    if !valid_path || !valid_limits {
-        return crate::tools::tool_error(
-            "invalid_tool_arguments",
-            "The directory path or limits are invalid.",
-        );
-    }
     let path = args
         .get("path")
         .and_then(serde_json::Value::as_str)

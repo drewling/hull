@@ -1266,13 +1266,7 @@ impl RuntimeTool for SearchTool {
             && args.get("path").is_none_or(|path| path.as_str().is_some())
             && safe_pattern("pattern")
             && (self.schema.name != "project.grep"
-                || (args.get("glob").is_none_or(|_| safe_pattern("glob"))
-                    && args
-                        .get("context")
-                        .is_none_or(|value| value.as_u64().is_some_and(|n| n <= 10))))
-            && args
-                .get("head_limit")
-                .is_none_or(|value| value.as_u64().is_some_and(|n| (1..=250).contains(&n)))
+                || args.get("glob").is_none_or(|_| safe_pattern("glob")))
     }
 
     fn invoke(

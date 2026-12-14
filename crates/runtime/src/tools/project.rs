@@ -526,9 +526,9 @@ pub(crate) fn project_grep_schema() -> hull_core::ToolSchema {
                 "path": {"type": "string", "description": "Directory or file to search, relative to your working folder unless absolute."},
                 "glob": {"type": "string"},
                 "case_insensitive": {"type": "boolean"},
-                "context": {"type": "integer"},
+                "context": {"type": "integer", "minimum": 0, "maximum": 10, "description": "Context lines per match, from 0 to 10."},
                 "output_mode": {"type": "string", "enum": ["files_with_matches", "content", "count"]},
-                "head_limit": {"type": "integer", "description": "Maximum results to return. Increase this value when the response reports omitted results."}
+                "head_limit": {"type": "integer", "minimum": 1, "maximum": 250, "description": "Return 1 to 250 results (default 250)."}
             },
             "required": ["pattern"],
             "additionalProperties": false
@@ -546,7 +546,7 @@ pub(crate) fn project_glob_schema() -> hull_core::ToolSchema {
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
                 "pattern": {"type": "string"},
                 "path": {"type": "string", "description": "Directory or file to search, relative to your working folder unless absolute."},
-                "head_limit": {"type": "integer", "description": "Maximum results to return. Increase this value when the response reports omitted results."}
+                "head_limit": {"type": "integer", "minimum": 1, "maximum": 250, "description": "Return 1 to 250 results (default 250)."}
             },
             "required": ["pattern"],
             "additionalProperties": false
