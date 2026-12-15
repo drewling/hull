@@ -39,14 +39,13 @@
   <main id="main">
     <section class="hero wrap intro">
       <img class="app-icon" src="img/icon.webp" alt="" width="72" height="72">
-      <p class="badge glass">Beta · macOS on Apple silicon</p>
       <h1>Run a team of AI agents <br class="wide"><em>on your Mac.</em></h1>
       <p class="lede">Talk to one lead. Watch every seat work. <br class="wide">Answer the team’s questions in one inbox.</p>
       <div class="ctas">
         <a class="btn btn-primary" href="https://github.com/drewling/hull/releases">Download for Mac</a>
         <a class="btn btn-secondary" href="https://github.com/drewling/hull">View on GitHub</a>
       </div>
-      <p class="meta">Free and open source · <span class="nowrap">Apache-2.0</span> · Native Rust, built on GPUI</p>
+      <p class="meta">Beta for macOS on Apple silicon</p>
     </section>
 
     <figure class="hero-shot">
@@ -65,50 +64,47 @@
     </figure>
 
     <section class="features wrap" aria-label="Features">
-      <article class="feature reveal">
+      <article class="feature">
         <div class="copy">
-          <p class="eyebrow">01 · Watch</p>
-          <h2>Seats you can watch</h2>
-          <p>Every agent in a project is a seat. Open one to follow its work as it happens, and message it mid-run. Your note reaches its next turn.</p>
+          <h2>Follow each agent’s work</h2>
+          <p>Each agent has a seat. Open it to see what the agent is doing, or send a note for its next turn.</p>
         </div>
         <img class="art" src="img/feature-watch.webp" width="1440" height="1344" decoding="async" alt="The Release review project lists four seats: Lead, Builder and Reviewer are running and Designer is idle. Reviewer’s chat is open beside it, showing its steps and a queued note, “Check the Away section too,” that reaches its next turn.">
       </article>
-      <article class="feature flip reveal">
+      <article class="feature flip">
         <div class="copy">
-          <p class="eyebrow">02 · Start</p>
           <h2>Start work in a sentence</h2>
-          <p>Press <kbd>⌘N</kbd>, describe the task and send. The lead hands it to the right seat and reports back in the same conversation.</p>
+          <p>Press <kbd>⌘N</kbd> and describe the task. Your lead assigns it to a seat and reports back in the same conversation.</p>
         </div>
         <img class="art" src="img/feature-start.webp" width="1440" height="1344" decoding="async" alt="You ask Hull to check the release notes for the alpha build. Hull sends it to the Reviewer seat, which picks it up and reads the changelog, then replies in your conversation: two gaps, the Away fix and the MCP sign-in change, are missing from the notes.">
       </article>
-      <article class="feature reveal">
+      <article class="feature">
         <div class="copy">
-          <p class="eyebrow">03 · Away</p>
           <h2>Step away. Get a briefing.</h2>
-          <p>Turn on Away and Hull answers ordinary questions for you, with its reasons logged. When you’re back, a briefing shows what happened and what still waits.</p>
+          <p>Turn on Away and Hull handles routine questions. When you return, see what it decided, why, and what still needs you.</p>
         </div>
         <img class="art" src="img/feature-away.webp" width="1440" height="1344" decoding="async" alt="With I’m away turned on, a briefing titled While you were away shows two questions answered for you, each with the seat and reason, and two still waiting for you from Reviewer and Designer, each with an Open button.">
       </article>
     </section>
 
     <section class="details" aria-labelledby="details-title">
-      <div class="band reveal">
+      <div class="band">
       <h2 id="details-title">Everything else a team needs</h2>
       <ul>
-        <li><span class="idx" aria-hidden="true">01</span><h3>Keyboard first</h3><p><kbd>⌘K</kbd> finds seats, actions, commands and skills. <kbd>J</kbd> and <kbd>K</kbd> move through the inbox.</p></li>
-        <li><span class="idx" aria-hidden="true">02</span><h3>Your models, per seat</h3><p>Pick a provider and model for each seat. Hull falls back on rate limits and shows cost per seat.</p></li>
-        <li><span class="idx" aria-hidden="true">03</span><h3>Learns how you decide</h3><p>A short profile of your priorities and taste, rewritten from your answers. Read it and correct any line.</p></li>
-        <li><span class="idx" aria-hidden="true">04</span><h3>Routines</h3><p>Recurring and one-off tasks run in the right project and seat, and report to your inbox.</p></li>
-        <li><span class="idx" aria-hidden="true">05</span><h3>MCP, skills and hooks</h3><p>Bring the servers, skills and hooks you already use. One server serves every seat.</p></li>
-        <li><span class="idx" aria-hidden="true">06</span><h3><code>hull -p</code></h3><p>The CLI shares the app’s harness and data. Script a seat from the terminal or CI.</p></li>
+        <li><h3>Keyboard first</h3><p><kbd>⌘K</kbd> finds seats, actions, commands and skills. <kbd>J</kbd> and <kbd>K</kbd> move through the inbox.</p></li>
+        <li><h3>Your models, per seat</h3><p>Pick a provider and model for each seat. Hull falls back on rate limits and shows cost per seat.</p></li>
+        <li><h3>Learns how you decide</h3><p>A short profile of your priorities and taste, rewritten from your answers. Read it and correct any line.</p></li>
+        <li><h3>Routines</h3><p>Recurring and one-off tasks run in the right project and seat, and report to your inbox.</p></li>
+        <li><h3>MCP, skills and hooks</h3><p>Bring the servers, skills and hooks you already use. One server serves every seat.</p></li>
+        <li><h3><code>hull -p</code></h3><p>The CLI shares the app’s harness and data. Script a seat from the terminal or CI.</p></li>
       </ul>
       </div>
     </section>
 
-    <section class="closing wrap reveal">
+    <section class="closing wrap">
       <img class="app-icon" src="img/icon.webp" alt="" width="56" height="56">
       <h2>Fast, light and <em>native.</em></h2>
-      <p class="lede">Hull is beta. It runs on macOS with Apple silicon, and the code is on GitHub.</p>
+      <p class="lede">Free and open source under Apache 2.0. Built in Rust with GPUI.</p>
       <div class="ctas">
         <a class="btn btn-primary" href="https://github.com/drewling/hull/releases">Download for Mac</a>
         <a class="btn btn-secondary" href="https://github.com/drewling/hull">View on GitHub</a>
@@ -128,17 +124,13 @@
     </nav>
   </footer>
   <script>
-    // ponytail: ~20 lines, no library. Reveals on enter; scroll-linked tilt on the hero shot.
+    // Frost the sticky bar and tilt the demo as it enters view.
     const root = document.documentElement;
     root.classList.add("js");
     const bar = document.querySelector(".bar");
     const glass = () => bar.classList.toggle("scrolled", scrollY > 8);
     addEventListener("scroll", glass, { passive: true }); glass();
     if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      const io = new IntersectionObserver((es) => es.forEach((e) => {
-        if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); }
-      }), { rootMargin: "0px 0px -12% 0px" });
-      document.querySelectorAll(".reveal").forEach((el) => io.observe(el));
       const shot = document.querySelector(".hero-shot");
       const cards = shot.querySelectorAll(".card");
       let ticking = false;
@@ -152,7 +144,7 @@
       addEventListener("scroll", () => { if (!ticking) { ticking = true; requestAnimationFrame(tilt); } }, { passive: true });
       tilt();
     } else {
-      document.querySelectorAll(".reveal, .card").forEach((el) => el.classList.add("in"));
+      document.querySelectorAll(".card").forEach((el) => el.classList.add("in"));
     }
   </script>
   <script>
