@@ -368,50 +368,49 @@ fn openrouter_route_rejects_untrusted_endpoint_and_oauth_auth() {
 }
 
 #[test]
-fn rejects_oversized_route_config_without_echoing_its_contents() {
-    let directory = tempfile::tempdir().unwrap();
-    let mut contents = vec![b'x'; crate::MAX_PROJECT_FILE_BYTES + 1];
-    contents.extend_from_slice(b"private-config-marker");
-    fs::write(host_provider_routes_path(directory.path()), contents).unwrap();
-
-    let Err(error) = load_host_provider_routes(directory.path()) else {
-        panic!("oversized route config should be rejected");
-    };
-    assert_eq!(error.to_string(), "Provider settings could not be read.");
-    assert!(!error.to_string().contains("private-config-marker"));
-}
-
-#[test]
-fn rejects_credentials_embedded_in_provider_endpoint() {
-    let directory = tempfile::tempdir().unwrap();
-    fs::write(
-        host_provider_routes_path(directory.path()),
-        r#"{"default_route":"main","routes":[{"id":"main","provider_id":"p","provider":"openai","endpoint":"https://user:secret@example.test/v1","model":"m"}]}"#,
-    )
-    .unwrap();
-
-    let Err(error) = load_host_provider_routes(directory.path()) else {
-        panic!("endpoint credentials must not be accepted");
-    };
-    assert_eq!(error.to_string(), "Provider settings are invalid.");
-}
-
-#[test]
-fn malformed_route_json_retains_parse_cause_without_echoing_config() {
+fn unsafe_or_unreadable_route_config_is_rejected_without_exposing_its_contents() {
     use std::error::Error as _;
 
-    let directory = tempfile::tempdir().unwrap();
-    fs::write(host_provider_routes_path(directory.path()), b"not json").unwrap();
+    let mut oversized = vec![b'x'; crate::MAX_PROJECT_FILE_BYTES + 1];
+    oversized.extend_from_slice(b"private-config-marker");
+    for (name, contents, expected_message, has_json_cause) in [
+        (
+            "oversized settings",
+            oversized,
+            "Provider settings could not be read.",
+            false,
+        ),
+        (
+            "credentials in endpoint",
+            br#"{"default_route":"main","routes":[{"id":"main","provider_id":"p","provider":"openai","endpoint":"https://user:secret@example.test/v1","model":"m"}]}"#.to_vec(),
+            "Provider settings are invalid.",
+            false,
+        ),
+        (
+            "malformed JSON",
+            b"not json".to_vec(),
+            "Provider settings are invalid.",
+            true,
+        ),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        fs::write(host_provider_routes_path(directory.path()), contents).unwrap();
 
-    let Err(error) = load_host_provider_routes(directory.path()) else {
-        panic!("malformed route config should be rejected");
-    };
-    assert_eq!(error.to_string(), "Provider settings are invalid.");
-    assert!(
-        error
-            .source()
-            .is_some_and(|source| source.downcast_ref::<serde_json::Error>().is_some())
-    );
+        let error = load_host_provider_routes(directory.path())
+            .expect_err(&format!("{name} must be rejected"));
+        assert_eq!(error.to_string(), expected_message, "{name}");
+        assert!(
+            !error.to_string().contains("private-config-marker"),
+            "{name} must not expose settings contents"
+        );
+        assert_eq!(
+            error
+                .source()
+                .is_some_and(|source| source.downcast_ref::<serde_json::Error>().is_some()),
+            has_json_cause,
+            "{name} parse cause"
+        );
+    }
 }
 
 #[test]
