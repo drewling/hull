@@ -44,6 +44,7 @@ const SHADERS_METALLIB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shader
 const SHADERS_SOURCE_FILE: &str = include_str!(concat!(env!("OUT_DIR"), "/stitched_shaders.metal"));
 /// Metal requires the offset a buffer is bound at to be 256-byte aligned.
 const INSTANCE_BUFFER_ALIGNMENT: usize = 256;
+const MIN_INSTANCE_BUFFER_SIZE: usize = 64 * 1024;
 const MAX_INSTANCE_BUFFER_SIZE: usize = 256 * 1024 * 1024;
 
 pub type Context = Arc<Mutex<InstanceBufferPool>>;
@@ -59,13 +60,15 @@ pub fn new_renderer(
 
 pub struct InstanceBufferPool {
     buffer_size: usize,
+    previous_usage: usize,
     buffers: Vec<InstanceBuffer>,
 }
 
 impl Default for InstanceBufferPool {
     fn default() -> Self {
         Self {
-            buffer_size: 64 * 1024,
+            buffer_size: MIN_INSTANCE_BUFFER_SIZE,
+            previous_usage: 0,
             buffers: Vec::new(),
         }
     }
@@ -82,6 +85,7 @@ unsafe impl Send for InstanceBuffer {}
 impl InstanceBufferPool {
     pub(crate) fn reset(&mut self, buffer_size: usize) {
         self.buffer_size = buffer_size;
+        self.previous_usage = buffer_size;
         self.buffers.clear();
     }
 
@@ -110,9 +114,17 @@ impl InstanceBufferPool {
         })
     }
 
-    fn release(&mut self, buffer: InstanceBuffer) {
-        // Keep a drawable pair warm without retaining every buffer from a burst.
-        if buffer.size == self.buffer_size && self.buffers.len() < 2 {
+    fn release(&mut self, (buffer, used): (InstanceBuffer, usize)) {
+        if buffer.size != self.buffer_size {
+            return;
+        }
+
+        // Wait for two small frames so alternating large and small windows keep their buffers.
+        let recent = used.max(self.previous_usage).max(MIN_INSTANCE_BUFFER_SIZE);
+        self.previous_usage = used;
+        if recent <= self.buffer_size / 4 {
+            self.reset(recent.next_power_of_two());
+        } else if self.buffers.len() < 2 {
             self.buffers.push(buffer)
         }
     }
@@ -1593,7 +1605,8 @@ impl InstanceBufferWriter {
 
     fn grow(&mut self, required: usize) -> Result<()> {
         let mut pool = self.pool.lock();
-        let buffer_size = (pool.buffer_size * 2)
+        let buffer_size = (self.current.size * 2)
+            .max(pool.buffer_size)
             .max(required.next_power_of_two())
             .min(MAX_INSTANCE_BUFFER_SIZE);
         anyhow::ensure!(
@@ -1617,7 +1630,7 @@ impl InstanceBufferWriter {
         Ok(())
     }
 
-    fn finish(self) -> InstanceBuffer {
+    fn finish(self) -> (InstanceBuffer, usize) {
         let Self {
             unified_memory,
             filled,
@@ -1646,8 +1659,9 @@ impl InstanceBufferWriter {
 
         // Metal retains encoded resources until the command buffer completes.
         // Only the final, largest buffer is worth keeping in the pool.
-        drop(filled);
-        current
+        // A spill makes the last offset alone understate this frame's needs.
+        let used = if filled.is_empty() { offset } else { current.size };
+        (current, used)
     }
 }
 
@@ -1838,6 +1852,30 @@ mod tests {
 
         assert_eq!(renderer.take_gpu_stats()?.frame_times.len(), 3);
         assert!(renderer.take_gpu_stats()?.frame_times.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn large_frame_buffers_retire_after_two_small_frames() -> Result<()> {
+        let device = MetalRenderer::create_device()?;
+        let pool = Arc::new(Mutex::new(InstanceBufferPool::default()));
+        let frame = |bytes| -> Result<_> {
+            let mut writer = InstanceBufferWriter::new(&device, &pool, device.hasUnifiedMemory())?;
+            writer.write(&vec![0u8; bytes])?;
+            Ok(writer.finish())
+        };
+        let large = 4 * 1024 * 1024;
+        let pending = frame(large)?;
+        for bytes in [1024, large, 1024] {
+            let completed = frame(bytes)?;
+            pool.lock().release(completed);
+            assert_eq!(pool.lock().buffer_size, large);
+        }
+        let small = frame(1024)?;
+        pool.lock().release(small);
+        pool.lock().release(pending);
+        assert!(pool.lock().buffers.is_empty());
+        assert_eq!(frame(1024)?.0.size, MIN_INSTANCE_BUFFER_SIZE);
         Ok(())
     }
 
