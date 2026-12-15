@@ -326,3 +326,96 @@ async fn control_return_interrupts_the_turn_and_the_queued_message_runs_next(
     drop(data);
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
 }
+
+#[gpui::test]
+async fn switching_before_the_queue_receipt_does_not_restore_sent_text(
+    cx: &mut gpui::TestAppContext,
+) {
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let root = TempDir::new().unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let release = Arc::new(Notify::new());
+    let provider = ScriptedProvider::new(vec![text_turn("Done")])
+        .with_gate(Arc::new(Notify::new()), release.clone());
+    let (runtime, data, other, seat, _) =
+        catalog::scripted_model_fixture(root.path(), &executor, Arc::new(provider));
+    let host = data.host_data();
+    let target = SeatViewTarget {
+        project: None,
+        seat: host.hull_seat_id(),
+    };
+    let (view, window) = super::add_rooted_seat(cx, |window, cx| {
+        SeatView::new(host.clone(), target, None, window, cx).unwrap()
+    });
+    let _busy = executor
+        .block_on(host.send_seat_message(target, None, "first".into(), RunId::new(), vec![]))
+        .unwrap();
+    for return_early in [true, false] {
+        let run = RunId::new();
+        window.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.editor
+                    .update(cx, |editor, cx| editor.set_value("queued", window, cx));
+            })
+        });
+        window.run_until_parked();
+        window.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                view.record_pending_sent_draft(target, run, "queued".into(), vec![], cx);
+                view.composer_sending = true;
+            })
+        });
+        // Hold the receipt until after navigation, while Runtime already owns the row.
+        let receipt = executor
+            .block_on(host.send_seat_message(target, None, "queued".into(), run, vec![]))
+            .unwrap();
+        assert!(matches!(
+            receipt,
+            crate::runtime_data::SeatMessageResult::Queued(_)
+        ));
+        window.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.set_target(
+                    host.clone(),
+                    other,
+                    Some((data.clone(), seat.clone())),
+                    window,
+                    cx,
+                )
+                .unwrap();
+            })
+        });
+        let mut receipt = Some(receipt);
+        if !return_early {
+            drop(receipt.take());
+        }
+        window.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.set_target(host.clone(), target, None, window, cx)
+                    .unwrap();
+                assert!(view.editor.read(cx).value().is_empty());
+                view.focus_composer(window, cx);
+            })
+        });
+        window.simulate_input("new draft");
+        if let Some(receipt) = receipt {
+            window.update(|window, cx| {
+                view.update(cx, |view, cx| {
+                    view.apply_send_result(Ok(receipt), run, window, cx);
+                })
+            });
+        }
+        let taken = executor.block_on(host.take_back_seat_message(run)).unwrap();
+        window.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.finish_take_back(run, Ok(taken), window, cx);
+                assert_eq!(view.editor.read(cx).value(), "queued\n\nnew draft");
+            })
+        });
+    }
+    release.notify_one();
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}

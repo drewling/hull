@@ -341,7 +341,7 @@ impl SeatView {
         }
     }
 
-    pub(super) fn clear_submitted_attachment(&mut self, pending: &PendingSentDraft) {
+    pub(super) fn clear_submitted_attachment(&self, pending: &PendingSentDraft) {
         self.data.composer_attachments().remove(
             pending.target.project,
             pending.target.seat,
@@ -349,12 +349,48 @@ impl SeatView {
         );
     }
 
-    pub(super) fn clear_submitted_draft(&self, pending: &PendingSentDraft, cx: &mut Context<Self>) {
-        if self.target != pending.target
-            || self.latest_submitted_run != Some(pending.run)
-            || self.dictation_active(cx)
-            || self.editor.read(cx).content() != pending.content
+    // Runtime can already hold the message when switching chats drops the receipt task.
+    pub(super) fn save_queued_submission_on_switch(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.composer_sending {
+            return;
+        }
+        let Some(pending) = self.pending_sent_drafts.last() else {
+            return;
+        };
+        let queued = match self.data.queued_seat_messages(self.target) {
+            Ok(queued) => queued,
+            Err(error) => {
+                tracing::warn!(%error, "could not check queued send before switching chats");
+                return;
+            }
+        };
+        if !queued.iter().any(|message| message.run == pending.run) {
+            return;
+        }
+        self.clear_submitted_attachment(pending);
+        if self.matches_submission(pending, cx)
+            && self.schedule_selected == pending.schedule
+            && self.editor.update(cx, |editor, cx| {
+                gpui::EntityInputHandler::marked_text_range(editor, window, cx).is_none()
+            })
         {
+            self.queue_draft("", cx);
+        }
+    }
+
+    fn matches_submission(&self, pending: &PendingSentDraft, cx: &Context<Self>) -> bool {
+        self.target == pending.target
+            && self.latest_submitted_run == Some(pending.run)
+            && !self.dictation_active(cx)
+            && self.editor.read(cx).content() == pending.content
+    }
+
+    pub(super) fn clear_submitted_draft(&self, pending: &PendingSentDraft, cx: &mut Context<Self>) {
+        if !self.matches_submission(pending, cx) {
             return;
         }
 
