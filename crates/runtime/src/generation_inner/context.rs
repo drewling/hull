@@ -33,6 +33,22 @@ pub(super) fn prepare_route_context(
     let projected_transcript =
         context_compaction::covered_summary_projection(&raw_projected_transcript).into_owned();
     conversation.extend(projected_transcript.iter().cloned());
+    // An unfinished reader releases its claim. Keep the earlier actions in place and
+    // distinguish this delivery from a new assignment with identical words.
+    if messages.iter().any(|message| {
+        message.sender_label().is_some()
+            && prior_chat_history
+                .iter()
+                .any(|prior| prior.id() == message.id())
+    }) {
+        conversation.push(Message::new(
+            hull_core::MessageId::new(),
+            Role::User,
+            vec![hull_core::ContentBlock::Text {
+                text: "Recovered a teammate message from an unfinished turn. Check the previous result and tool history. Do only unfinished work. Verify uncertain side effects before retrying.".into(),
+            }],
+        ));
+    }
 
     RouteContext {
         conversation,

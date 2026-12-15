@@ -120,7 +120,7 @@ fn revision(path: &Path, bytes: Option<&[u8]>) -> ContentHash {
         .unwrap_or_default();
     let mut content = Vec::with_capacity(source.len() + 1 + bytes.map_or(0, <[u8]>::len));
     content.extend_from_slice(source.as_bytes());
-    content.push(0);
+    content.push(u8::from(bytes.is_some()));
     content.extend_from_slice(bytes.unwrap_or_default());
     ContentHash::sha256(&content)
 }
@@ -132,6 +132,13 @@ mod tests {
     #[test]
     fn revision_changes_when_the_active_source_changes() {
         let root = tempfile::tempdir().unwrap();
+        let missing = read(root.path().to_path_buf()).unwrap();
+        std::fs::write(&missing.path, "").unwrap();
+        assert_ne!(
+            missing.revision,
+            read(root.path().to_path_buf()).unwrap().revision
+        );
+        std::fs::remove_file(&missing.path).unwrap();
         std::fs::write(root.path().join("CLAUDE.md"), "same instructions").unwrap();
         let claude = read(root.path().to_path_buf()).unwrap();
 
