@@ -78,7 +78,9 @@ periods in both columns is the thing to investigate before calling it a leak. Ad
 `--app --app-rounds 200` opens a scratch store, never Application Support, in the signed Dev
 `hull-app` (build it with `scripts/ui-capture/dev.sh build`) with each seat holding a finished run
 of that many tool replies, and reports the app's peak from launch, its settled median and its child
-processes apart. Compare the app's settled figure minus the Runtime's idle figure at the same seat
+processes apart. Keep the measurement window visible. Both idle and stream measurements
+wait for the first usable shell frame before settling. A startup error or a 90-second wait
+without a usable frame fails the measurement. Compare the app's settled figure minus the Runtime's idle figure at the same seat
 count with the "Extra UI RSS over Runtime" row, in like units (`ps` reports KiB). `--app-stream N` streams one reply of N deltas through the app's default seat from a loopback
 chat-completions server (loopback `http://127.0.0.1:<port>` is accepted for `chat_completions` routes),
 sent with the `hull` CLI over `hull.sock`, and reports idle, peak and settled app RSS. The script does
