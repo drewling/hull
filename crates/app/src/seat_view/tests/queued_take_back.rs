@@ -65,11 +65,10 @@ async fn a_queued_message_can_be_taken_back_before_the_seat_reads_it(
         .await;
     window.update(|window, cx| window.draw(cx).clear(cx));
     let run = window.update(|_, cx| view.read(cx).queued_messages[0].run);
-    let toggle = format!("seat-chat.queue-toggle-{run}");
     let preview = window.debug_bounds("seat-chat.queue-body-0").unwrap();
     assert!(preview.size.height <= gpui::px(crate::theme::BODY_LINE_HEIGHT * 3.));
     for show in [true, false] {
-        let button = window.debug_bounds(&toggle).unwrap();
+        let button = window.debug_bounds("seat-chat.queue-toggle-0").unwrap();
         window.simulate_click(button.center(), Modifiers::default());
         window.update(|window, cx| window.draw(cx).clear(cx));
         let height = window

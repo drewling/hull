@@ -315,7 +315,7 @@ impl SeatView {
                                     .flex_wrap()
                                     .children(long.then(|| {
                                         crate::components::message_disclosure(
-                                            format!("seat-chat.queue-toggle-{run}"),
+                                            format!("seat-chat.queue-toggle-{index}"),
                                             expanded,
                                             "in queue",
                                         )

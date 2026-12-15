@@ -553,7 +553,6 @@ pub(crate) fn needs_message_preview(body: &str) -> bool {
 
 pub(crate) fn message_disclosure(id: String, expanded: bool, subject: &str) -> Button {
     use gpui_component::Selectable as _;
-    use gpui_kit::TestSupportExt as _;
     let label = if expanded {
         "Hide full message"
     } else {
