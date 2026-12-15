@@ -599,7 +599,7 @@ fn error_message(error: &SpeechError) -> String {
         SpeechError::Recognizer(error)
             if matches!(error.downcast_ref::<hull_voice::VoiceError>(), Some(hull_voice::VoiceError::ModelInvalid)) =>
         {
-            "Hull couldn’t load the local voice model. Your text is unchanged. Check Settings > Voice, then try again."
+            "Hull couldn’t load the local voice model. Your text is unchanged. Check Settings > Input, then try again."
                 .to_owned()
         }
         SpeechError::Recognizer(_) | SpeechError::Unsupported => {

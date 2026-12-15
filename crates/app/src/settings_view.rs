@@ -677,8 +677,8 @@ impl SettingsView {
             )
         });
         settings_section(
-            "Voice",
-            "Choose how dictation starts and manage the voice model.",
+            "Input",
+            "Choose how to send messages and start dictation.",
             None,
             content,
             cx,
