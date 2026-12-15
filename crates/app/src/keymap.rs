@@ -611,7 +611,16 @@ pub(crate) fn parse_chord(chord: &str) -> Result<Keystroke, gpui::InvalidKeystro
 }
 
 pub(crate) fn format_chord(chord: &str) -> Option<String> {
-    parse_chord(chord).ok().map(|stroke| Kbd::format(&stroke))
+    parse_chord(chord).ok().map(|stroke| {
+        let formatted = Kbd::format(&stroke);
+        if chord.ends_with('\\') {
+            formatted.strip_suffix('|').map_or(formatted.clone(), |prefix| {
+                format!("{prefix}\\")
+            })
+        } else {
+            formatted
+        }
+    })
 }
 
 /// A chord spelled out for screen readers, which would otherwise read the modifier symbols

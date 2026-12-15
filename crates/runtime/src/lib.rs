@@ -41,6 +41,8 @@ mod project_file_read;
 mod project_file_write;
 mod project_git;
 mod project_home;
+mod project_instructions;
+pub use project_instructions::ProjectInstructions;
 mod project_output_pages;
 mod provider_dispatch;
 pub use project_file_read::open_project_file;
@@ -58,6 +60,7 @@ pub use host_mcp_api::{
 mod project_mutation;
 mod project_root;
 mod project_search;
+mod project_secrets;
 mod project_shell;
 pub mod prompt_context;
 mod provider_connection;

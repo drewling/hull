@@ -158,6 +158,7 @@ fn four_modifiers_show_as_the_hyper_symbol_and_other_chords_are_unchanged() {
         Some("✦K")
     );
     assert_eq!(format_chord("secondary-shift-k").as_deref(), Some("⇧⌘K"));
+    assert_eq!(format_chord("secondary-\\").as_deref(), Some("⌘\\"));
     assert_eq!(format_chord("ctrl-alt-shift-h").as_deref(), Some("⌃⌥⇧H"));
 }
 

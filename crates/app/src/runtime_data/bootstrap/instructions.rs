@@ -2,7 +2,7 @@
 
 use super::RuntimeHostData;
 use hull_core::{ContentHash, ProjectId, SeatId};
-use hull_runtime::{HullInstructions, RuntimeError};
+use hull_runtime::{HullInstructions, ProjectInstructions, RuntimeError};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum InstructionsError {
@@ -44,6 +44,30 @@ impl RuntimeHostData {
         self.instructions_operation(async move {
             runtime
                 .save_hull_instructions(text, expected_revision)
+                .await
+        })
+        .await
+    }
+
+    pub(crate) async fn project_instructions(
+        &self,
+        project: ProjectId,
+    ) -> Result<ProjectInstructions, InstructionsError> {
+        let runtime = self.runtime.clone();
+        self.instructions_operation(async move { runtime.project_instructions(project).await })
+            .await
+    }
+
+    pub(crate) async fn save_project_instructions(
+        &self,
+        project: ProjectId,
+        text: String,
+        expected_revision: ContentHash,
+    ) -> Result<ProjectInstructions, InstructionsError> {
+        let runtime = self.runtime.clone();
+        self.instructions_operation(async move {
+            runtime
+                .save_project_instructions(project, text, expected_revision)
                 .await
         })
         .await

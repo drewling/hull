@@ -447,7 +447,10 @@ fn layer(
     }
 }
 
-async fn project_root(runtime: &Runtime, project: &ProjectRecord) -> Result<PathBuf, RuntimeError> {
+pub(crate) async fn project_root(
+    runtime: &Runtime,
+    project: &ProjectRecord,
+) -> Result<PathBuf, RuntimeError> {
     let root = project.root.clone();
     runtime
         .blocking_call(move || {
