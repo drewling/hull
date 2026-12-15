@@ -10,7 +10,7 @@ use std::{
 use gpui::App;
 use hull_core::ProjectId;
 use objc2::{
-    AnyThread as _, DefinedClass as _, MainThreadOnly, define_class, msg_send,
+    DefinedClass as _, MainThreadOnly, define_class, msg_send,
     rc::Retained,
     runtime::{AnyObject, NSObject, NSObjectProtocol},
     sel,
@@ -19,7 +19,7 @@ use objc2_app_kit::{
     NSControlStateValueOn, NSImage, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem,
     NSVariableStatusItemLength,
 };
-use objc2_foundation::{MainThreadMarker, NSData, NSString, ns_string};
+use objc2_foundation::{MainThreadMarker, NSString, ns_string};
 use tokio::sync::broadcast::error::TryRecvError;
 
 use crate::{
@@ -87,9 +87,6 @@ pub(crate) fn start(cx: &mut App) {
         unsafe { msg_send![super(this), init] }
     };
     let item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
-    // Keep the two template images without loading the system symbol catalog.
-    let idle = menu_icon(include_bytes!("../assets/status/menu-idle.svg"));
-    let working = menu_icon(include_bytes!("../assets/status/menu-working.svg"));
     cx.spawn(async move |cx| {
         let mut shown = None;
         let mut names = BTreeMap::new();
@@ -139,12 +136,7 @@ pub(crate) fn start(cx: &mut App) {
                         }
                     }
                 }
-                let icon = if snapshot.working.is_empty() {
-                    &idle
-                } else {
-                    &working
-                };
-                render(mtm, &item, &target, &snapshot, &names, icon.as_deref());
+                render(mtm, &item, &target, &snapshot, &names);
                 shown = Some(snapshot);
             }
             cx.background_executor().timer(POLL).await;
@@ -220,27 +212,24 @@ fn choose(choice: Choice, cx: &mut App) {
     }
 }
 
-fn menu_icon(bytes: &[u8]) -> Option<Retained<NSImage>> {
-    let Some(image) = NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(bytes)) else {
-        tracing::error!("could not load the Hull menu bar icon");
-        return None;
-    };
-    image.setTemplate(true);
-    image.setAccessibilityDescription(Some(ns_string!("Hull")));
-    Some(image)
-}
-
 fn render(
     mtm: MainThreadMarker,
     item: &NSStatusItem,
     target: &Target,
     snapshot: &Snapshot,
     names: &BTreeMap<ProjectId, String>,
-    icon: Option<&NSImage>,
 ) {
     let total: usize = snapshot.working.values().sum();
     if let Some(button) = item.button(mtm) {
-        button.setImage(icon);
+        let symbol = if total > 0 { "diamond.fill" } else { "diamond" };
+        let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(
+            &NSString::from_str(symbol),
+            Some(ns_string!("Hull")),
+        );
+        if let Some(image) = &image {
+            image.setTemplate(true);
+        }
+        button.setImage(image.as_deref());
         button.setTitle(&*if total > 0 {
             NSString::from_str(&format!(" {total}"))
         } else {
@@ -367,23 +356,6 @@ mod tests {
         assert_eq!(
             names.get(&active).map(String::as_str),
             Some("Active project")
-        );
-    }
-}
-
-#[test]
-fn menu_diamonds_decode_as_accessible_templates() {
-    for bytes in [
-        include_bytes!("../assets/status/menu-idle.svg").as_slice(),
-        include_bytes!("../assets/status/menu-working.svg").as_slice(),
-    ] {
-        let image = menu_icon(bytes).expect("AppKit must decode the menu bar image");
-        assert!(image.isTemplate());
-        assert_eq!(image.size().width, 17.);
-        assert_eq!(image.size().height, 17.);
-        assert_eq!(
-            image.accessibilityDescription().as_deref(),
-            Some(ns_string!("Hull"))
         );
     }
 }
