@@ -19,6 +19,7 @@ fn start_task(
             tempfile::tempfile().unwrap(),
             "test command",
             false,
+            Vec::new(),
         )
         .expect("register background task");
     let permit = tasks
@@ -50,6 +51,7 @@ async fn background_task_admission_waits_for_capacity_and_keeps_completed_reads(
             tempfile::tempfile().unwrap(),
             "test command",
             false,
+            Vec::new(),
         )
         .expect("register task beyond active capacity");
     assert_eq!(
@@ -115,6 +117,7 @@ async fn cancelled_queued_task_keeps_its_completion_record() {
             tempfile::tempfile().unwrap(),
             "test command",
             false,
+            Vec::new(),
         )
         .expect("register task beyond active capacity");
     let mut waiting = Box::pin(tasks.acquire_active_slot(&queued.cancellation));
@@ -244,6 +247,52 @@ fn stdout_stays_contiguous_across_reads_and_stderr_is_labelled_on_switches() {
     let value: serde_json::Value = serde_json::from_str(json).unwrap();
     assert_eq!(value["url"], "https://example.com/a?b=1&c=2");
     assert_eq!(rest, "warn\n[stdout] \nlater");
+}
+
+#[test]
+fn secret_output_is_redacted_across_streaming_chunks() {
+    let tasks = ShellTasks::default();
+    let project = Some(ProjectId::new());
+    let owner = owner();
+    let run = RunId::new();
+    let handle = tasks
+        .start(
+            project,
+            owner,
+            (run, hull_core::ToolCallId::new()),
+            tempfile::tempfile().unwrap(),
+            "printf token-value",
+            false,
+            vec!["token".into(), "token-value".into()],
+        )
+        .unwrap();
+    tasks.mark_running(&handle.id, None).unwrap();
+    handle.output.append("stdout", b"token-");
+    handle.output.append("stdout", b"value");
+    tasks
+        .finish(
+            &handle.id,
+            ShellTaskCompletion {
+                status: "completed",
+                exit_code: Some(0),
+                detail: None,
+                cleanup_complete: Some(true),
+            },
+        )
+        .unwrap();
+    let output = tasks
+        .read(&handle.id, project, owner, run, 0, MAX_READ_BYTES)
+        .unwrap()
+        .output;
+    assert_eq!(output, "[redacted]");
+    assert!(!output.contains("token-value"));
+    assert_eq!(
+        tasks
+            .read(&handle.id, project, owner, run, 0, MAX_READ_BYTES)
+            .unwrap()
+            .command,
+        "printf [redacted]"
+    );
 }
 
 #[tokio::test]
@@ -446,6 +495,7 @@ fn live_output_shows_the_latest_output_of_the_running_call() {
             tempfile::tempfile().unwrap(),
             "test command",
             false,
+            Vec::new(),
         )
         .expect("register task");
     tasks.mark_running(&handle.id, None).expect("start task");
