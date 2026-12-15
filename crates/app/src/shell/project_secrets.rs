@@ -5,9 +5,9 @@ use crate::components::{
 use crate::dialogs::WindowDialogExt as _;
 use crate::runtime_data::RuntimeHostData;
 use crate::theme::{ActiveHullTheme as _, META_SIZE, spacing};
-use gpui::{App, Context, Entity, Render, Task, Window, div, prelude::*, px};
+use gpui::{App, Context, Entity, Focusable, Render, Task, Window, div, prelude::*, px};
 use gpui_component::{
-    Disableable as _, WindowExt as _,
+    Disableable as _,
     input::{Input, InputContentType, InputState},
 };
 use hull_core::ProjectId;
