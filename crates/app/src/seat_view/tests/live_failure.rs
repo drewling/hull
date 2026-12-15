@@ -36,6 +36,10 @@ fn failure_notices_preserve_recovery_guidance_and_safe_provider_details() {
     use super::super::presentation::turn_failure_message;
     use hull_runtime::{ProviderError, RuntimeError};
 
+    assert_eq!(
+        turn_failure_message(&Ok(Err(RuntimeError::AttachmentUnavailable))).as_deref(),
+        Some("File unavailable. Attach it again.")
+    );
     let notice = turn_failure_message(&Ok(Err(RuntimeError::ProjectRootChanged)));
     assert_eq!(
         notice.as_deref(),
