@@ -18,29 +18,29 @@ mod state;
 mod surface;
 mod waveform;
 
-#[cfg(all(feature = "speech", not(target_family = "wasm")))]
+#[cfg(all(feature = "speech-capture", not(target_family = "wasm")))]
 mod microphone;
-#[cfg(all(feature = "speech", not(target_family = "wasm")))]
+#[cfg(all(feature = "speech-system", not(target_family = "wasm")))]
 mod system;
 
 use std::rc::Rc;
 
 pub use button::SpeechButton;
 pub use indicator::SpeechIndicator;
-#[cfg(all(feature = "speech", not(target_family = "wasm")))]
+#[cfg(all(feature = "speech-capture", not(target_family = "wasm")))]
 pub use microphone::Microphone;
 pub use recognizer::{
     AudioFormat, AudioInput, AudioSink, RecognitionSession, SpeechError, SpeechRecognizer,
     SpeechSink,
 };
 pub use state::{SpeechEvent, SpeechState, SpeechStatus};
-#[cfg(all(feature = "speech", not(target_family = "wasm")))]
+#[cfg(all(feature = "speech-system", not(target_family = "wasm")))]
 pub use system::{SpeechLocale, SystemRecognizer};
 pub use waveform::SpeechWaveform;
 
 /// The input a [`SpeechState`] captures from unless told otherwise.
 fn default_input() -> Option<Rc<dyn AudioInput>> {
-    #[cfg(all(feature = "speech", not(target_family = "wasm")))]
+    #[cfg(all(feature = "speech-capture", not(target_family = "wasm")))]
     return Some(Rc::new(Microphone::default()));
     #[allow(unreachable_code)]
     None
@@ -48,7 +48,10 @@ fn default_input() -> Option<Rc<dyn AudioInput>> {
 
 /// The recognizer a [`SpeechState`] falls back to, if this platform has one.
 fn system_recognizer() -> Option<Rc<dyn SpeechRecognizer>> {
-    #[cfg(all(feature = "speech", any(target_os = "macos", target_os = "windows")))]
+    #[cfg(all(
+        feature = "speech-system",
+        any(target_os = "macos", target_os = "windows")
+    ))]
     return Some(Rc::new(SystemRecognizer::new()));
     #[allow(unreachable_code)]
     None

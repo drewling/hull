@@ -12,7 +12,7 @@ use gpui_component::{ElementExt as _, IconName};
 
 const INBOX_QUESTION_SIZE: f32 = 19.0;
 const INBOX_QUESTION_LINE_HEIGHT: f32 = 24.0;
-const INBOX_HEADING_LINE_HEIGHT: f32 = 15.0;
+
 const INBOX_DETAIL_WIDTH: f32 = 647.0;
 const INBOX_DETAIL_RADIUS: f32 = 10.0;
 const INBOX_CHOICE_HEIGHT: f32 = 48.0;
@@ -262,11 +262,9 @@ impl DecisionsView {
                 .get(&project)
                 .map_or("Unknown project", String::as_str)
         });
-        let blocking = if request.blocked.items.is_empty() {
-            "Doesn't block other work".to_owned()
-        } else {
-            format!("Blocks {} tasks", request.blocked.items.len())
-        };
+        let id = request.id;
+        let aside = self.state.set_aside.contains(&id);
+        let optional = crate::decisions::InboxState::can_set_aside(request);
         let project_id = request.scope.project();
         let requester_id = request.origin.requester;
         let answered = request.state == hull_core::DecisionState::Answered;
@@ -335,29 +333,78 @@ impl DecisionsView {
                     .role(gpui::Role::Label)
                     .aria_label(request.question.clone())
                     .w_full()
-                    .text_size(px(if self.inline {
-                        TITLE_SIZE
-                    } else {
-                        INBOX_QUESTION_SIZE
-                    }))
-                    .when(!self.inline, |question| {
-                        question.line_height(px(INBOX_QUESTION_LINE_HEIGHT))
+                    .map(|question| {
+                        if request.question.contains('\n')
+                            || request.question.chars().nth(120).is_some()
+                        {
+                            question
+                                .text_size(px(crate::theme::BODY_SIZE))
+                                .line_height(px(21.))
+                        } else {
+                            question
+                                .text_size(px(if self.inline {
+                                    TITLE_SIZE
+                                } else {
+                                    INBOX_QUESTION_SIZE
+                                }))
+                                .when(!self.inline, |q| {
+                                    q.line_height(px(INBOX_QUESTION_LINE_HEIGHT))
+                                })
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                        }
                     })
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child(join_question_punctuation(request.question.clone())),
             )
-            .child(
-                div()
-                    .w_full()
-                    .text_size(px(LABEL_SIZE))
-                    .line_height(px(crate::theme::META_LINE_HEIGHT))
-                    .text_color(theme.text_muted)
-                    .child(if self.inline {
-                        format!("{requester} · {project} · {blocking}")
-                    } else {
-                        blocking
-                    }),
-            );
+            .when(
+                self.inline || !request.blocked.items.is_empty(),
+                |content| {
+                    let mut parts = Vec::new();
+                    if self.inline {
+                        parts.push(format!("{requester} · {project}"));
+                    }
+                    if !request.blocked.items.is_empty() {
+                        parts.push(format!("Blocks {} tasks", request.blocked.items.len()));
+                    }
+                    content.child(
+                        div()
+                            .text_size(px(LABEL_SIZE))
+                            .text_color(theme.text_muted)
+                            .child(parts.join(" · ")),
+                    )
+                },
+            )
+            .when(optional && !self.inline, |content| {
+                content.child(
+                    action_button("set-aside", ActionVariant::Quiet, ActionSize::Small)
+                        .label(if aside { "Restore" } else { "Set aside" })
+                        .disabled(
+                            self.state.answer_in_flight || self.state.selected_has_pending_answer(),
+                        )
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            if !view.state.selected().is_some_and(|row| {
+                                row.request.id == id
+                                    && crate::decisions::InboxState::can_set_aside(&row.request)
+                            }) {
+                                return;
+                            }
+                            let prefs =
+                                cx.global_mut::<crate::voice_preferences::VoicePreferences>();
+                            let mut ids = prefs.set_aside.clone();
+                            if aside {
+                                ids.remove(&id);
+                            } else {
+                                ids.insert(id);
+                            }
+                            if let Err(error) = prefs.save_set_aside(ids) {
+                                view.state.answer_status = Some(error);
+                                cx.notify();
+                                return;
+                            }
+                            view.state.set_aside = prefs.set_aside.clone();
+                            view.sync_aside_selection(window, cx);
+                        })),
+                )
+            });
         if self.retained_load_failure().is_some() && self.state.answerable_selected() {
             content = content.child(
                 div()
@@ -526,18 +573,6 @@ impl DecisionsView {
         let theme = cx.hull_theme();
         let request = &snapshot.request;
         content = self.render_answer_choices(content, request, window, cx);
-        if !answer_choices(request, &self.state.draft).is_empty() {
-            content = content.child(
-                div()
-                    .w_full()
-                    .mt(px(spacing::XS))
-                    .line_height(px(INBOX_HEADING_LINE_HEIGHT))
-                    .text_size(px(META_SIZE))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(theme.text)
-                    .child("Or add your own"),
-            );
-        }
         let note = self.selected_answer_choice().and_then(|(option, payload)| {
             if self.state.draft.trim().is_empty() || self.state.answer_in_flight {
                 return None;
@@ -641,34 +676,23 @@ impl DecisionsView {
         if choices.is_empty() {
             return content;
         }
-        let theme = cx.hull_theme();
         let pending = self.state.selected_has_pending_answer();
         let rows = self.render_answer_choice_rows(choices, request.id, window, cx);
-        content
-            .child(
-                div()
-                    .w_full()
-                    .text_size(px(META_SIZE))
-                    .line_height(px(INBOX_HEADING_LINE_HEIGHT))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(theme.text)
-                    .child("Choose an answer"),
-            )
-            .child(
-                div()
-                    .id("inbox-answer-choices")
-                    .w_full()
-                    .role(gpui::Role::RadioGroup)
-                    .aria_label("Choose an answer")
-                    .track_focus(&self.choice_focus_handle)
-                    .when(!pending && self.state.can_answer(), |group| {
-                        group.focusable().tab_stop(true)
-                    })
-                    .flex()
-                    .flex_col()
-                    .gap(px(spacing::XS))
-                    .children(rows),
-            )
+        content.child(
+            div()
+                .id("inbox-answer-choices")
+                .w_full()
+                .role(gpui::Role::RadioGroup)
+                .aria_label("Choose an answer")
+                .track_focus(&self.choice_focus_handle)
+                .when(!pending && self.state.can_answer(), |group| {
+                    group.focusable().tab_stop(true)
+                })
+                .flex()
+                .flex_col()
+                .gap(px(spacing::XS))
+                .children(rows),
+        )
     }
 
     fn render_answer_choice_rows(

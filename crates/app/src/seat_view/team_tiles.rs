@@ -363,7 +363,8 @@ impl TeamTiles {
             tile.run_task = None;
             tile.following = None;
         } else {
-            cx.observe(&transcript, |_, _, cx| cx.notify()).detach();
+            // Transcript entities redraw themselves. Propagating every streamed token to the grid
+            // redraws each visible, history-heavy neighbour and makes the active tile lag.
             self.tiles.insert(
                 seat,
                 Tile {

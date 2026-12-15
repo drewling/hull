@@ -4,6 +4,7 @@ use super::{
     move_narrow_focus_for_tab, px, roster_handles_vertical_navigation,
     set_keyboard_navigation_active, sidebar_is_visible, step_roster_index, step_wide_focus_target,
 };
+use crate::palette::PaletteResultId;
 use crate::sidebar::Sidebar;
 
 impl AppShell {
@@ -183,6 +184,15 @@ impl AppShell {
         }
         if cx
             .try_global::<KeymapState>()
+            .is_some_and(|state| keymap::matches_state(event, ActionId::OpenHull, state))
+            && !event.is_held
+        {
+            self.open_hull_conversation(window, cx);
+            window.prevent_default();
+            return true;
+        }
+        if cx
+            .try_global::<KeymapState>()
             .is_some_and(|state| keymap::matches_state(event, ActionId::SwitchProject, state))
             && !event.is_held
             && !self.palette_is_open(cx)
@@ -244,6 +254,55 @@ impl AppShell {
             return true;
         }
         self.handle_contextual_shortcuts(event, window, cx)
+    }
+
+    pub(super) fn open_indexed_destination(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let modifiers = event.keystroke.modifiers;
+        if !modifiers.platform || modifiers.control || modifiers.shift || event.is_held {
+            return false;
+        }
+        let Some(index) = event
+            .keystroke
+            .key
+            .parse::<usize>()
+            .ok()
+            .and_then(|number| number.checked_sub(1))
+            .filter(|index| *index < 9)
+        else {
+            return false;
+        };
+        if cx.try_global::<KeymapState>().is_some_and(|state| {
+            keymap::ACTION_BINDINGS
+                .iter()
+                .any(|binding| keymap::matches_state(event, binding.id, state))
+        }) {
+            return false;
+        }
+        let result = if modifiers.alt {
+            self.snapshot
+                .seats
+                .get(index)
+                .map(|seat| PaletteResultId::Seat(seat.seat))
+        } else {
+            self.sidebar
+                .read(cx)
+                .projects()
+                .iter()
+                .filter(|project| project.archived_at.is_none())
+                .nth(index)
+                .map(|project| PaletteResultId::Project(project.id))
+        };
+        let Some(result) = result else {
+            return false;
+        };
+        self.execute_palette_result(result, "", true, window, cx);
+        window.prevent_default();
+        true
     }
 
     fn handle_contextual_shortcuts(

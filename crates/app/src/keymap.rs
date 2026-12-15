@@ -18,6 +18,7 @@ gpui::actions!(
         OpenVoiceSettings,
         FindInChat,
         OpenCommandPalette,
+        OpenHull,
         ToggleSidebar,
         SwitchProject,
         NewWork,
@@ -32,6 +33,7 @@ gpui::actions!(
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(crate) enum ActionId {
     OpenCommandPalette,
+    OpenHull,
     ToggleSidebar,
     OpenSettings,
     OpenProjectFolder,
@@ -62,6 +64,7 @@ impl ActionId {
     pub(crate) const fn key(self) -> &'static str {
         match self {
             Self::OpenCommandPalette => "open_command_palette",
+            Self::OpenHull => "open_hull",
             Self::ToggleSidebar => "toggle_sidebar",
             Self::OpenSettings => "open_settings",
             Self::OpenProjectFolder => "open_project_folder",
@@ -108,6 +111,13 @@ pub(crate) const ACTION_BINDINGS: &[ActionBinding] = &[
         label: "Command palette",
         section: "General",
         chord: "secondary-k",
+        context: "Anywhere",
+    },
+    ActionBinding {
+        id: ActionId::OpenHull,
+        label: "Open Hull chat",
+        section: "Navigation",
+        chord: "secondary-shift-h",
         context: "Anywhere",
     },
     ActionBinding {
@@ -611,7 +621,16 @@ pub(crate) fn parse_chord(chord: &str) -> Result<Keystroke, gpui::InvalidKeystro
 }
 
 pub(crate) fn format_chord(chord: &str) -> Option<String> {
-    parse_chord(chord).ok().map(|stroke| Kbd::format(&stroke))
+    parse_chord(chord).ok().map(|stroke| {
+        let formatted = Kbd::format(&stroke);
+        if chord.ends_with('\\') {
+            formatted
+                .strip_suffix('|')
+                .map_or(formatted.clone(), |prefix| format!("{prefix}\\"))
+        } else {
+            formatted
+        }
+    })
 }
 
 /// A chord spelled out for screen readers, which would otherwise read the modifier symbols

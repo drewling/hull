@@ -54,6 +54,8 @@ pub(crate) enum InboxCountState {
 
 pub(crate) struct InboxState {
     pub filter: InboxTab,
+    pub set_aside: std::collections::HashSet<DecisionId>,
+    pub show_aside: bool,
     pub rows: Vec<DecisionSnapshot>,
     pub selected: Option<DecisionId>,
     direct_detail_id: Option<DecisionId>,
@@ -81,6 +83,8 @@ impl Default for InboxState {
     fn default() -> Self {
         Self {
             filter: InboxTab::NeedsYou,
+            set_aside: Default::default(),
+            show_aside: false,
             rows: vec![],
             selected: None,
             direct_detail_id: None,
@@ -330,6 +334,16 @@ impl InboxState {
         }
         true
     }
+    pub fn can_set_aside(request: &hull_core::DecisionRequest) -> bool {
+        request.state == DecisionState::Open
+            && request.blocked.items.is_empty()
+            && request.urgency == hull_core::DecisionUrgency::Normal
+    }
+
+    pub fn is_aside(&self, row: &DecisionSnapshot) -> bool {
+        Self::can_set_aside(&row.request) && self.set_aside.contains(&row.request.id)
+    }
+
     pub fn visible_rows(&self) -> impl Iterator<Item = &DecisionSnapshot> {
         self.ordered_visible_ids()
             .into_iter()
@@ -339,6 +353,7 @@ impl InboxState {
         let mut groups = self
             .rows
             .iter()
+            .filter(|row| self.show_aside || !self.is_aside(row))
             .fold(
                 HashMap::<Option<ProjectId>, (String, Vec<DecisionId>)>::new(),
                 |mut groups, row| {

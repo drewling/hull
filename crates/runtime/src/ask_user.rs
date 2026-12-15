@@ -74,11 +74,11 @@ pub(super) fn tool_registration() -> Result<ToolRegistration, RuntimeError> {
                 "type": "string",
                 "minLength": 1,
                 "maxLength": MAX_QUESTION_BYTES,
-                "description": "The question to record in the project's Inbox."
+                "description": "Lead with one short question in plain language. Put essential consequences or a recommendation in a separate paragraph. Skip the work log and implementation details."
             },
             "options": {
                 "type": "array",
-                "description": "Provide at least two distinct choices for the Inbox question.",
+                "description": "Give at least two short, distinct actions. Name the outcome and any material tradeoff. Omit option numbers.",
                 "maxItems": MAX_OPTIONS,
                 "items": {
                     "type": "string",

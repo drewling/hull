@@ -15,6 +15,7 @@ type CompletedWorkRow = (
     Option<i64>,
     Option<String>,
     Option<String>,
+    String,
 );
 
 impl Store {
@@ -29,6 +30,7 @@ impl Store {
         project: ProjectId,
         limit: usize,
         offset: usize,
+        cleared: &hull_core::ClearedResults,
     ) -> Result<Vec<ProjectCompletedWorkItem>, StoreError> {
         if limit == 0 || limit > PROJECT_COMPLETED_WORK_PAGE_SIZE + 1 {
             return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
@@ -41,7 +43,7 @@ impl Store {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
             validate_project_exists(&transaction, project)?;
-            let items = load_completed_work_page(&transaction, project, limit, offset)?;
+            let items = load_completed_work_page(&transaction, project, limit, offset, cleared)?;
             transaction.commit()?;
             Ok(items)
         })
@@ -53,29 +55,52 @@ fn load_completed_work_page(
     project: ProjectId,
     limit: i64,
     offset: i64,
+    cleared: &hull_core::ClearedResults,
 ) -> Result<Vec<ProjectCompletedWorkItem>, StoreError> {
     let rows = {
         let mut statement = transaction.prepare(
             "SELECT rowid,id,revision,octet_length(title),accepted_at,outcome_revision,
                     CASE WHEN outcome_revision IS NOT NULL THEN octet_length(outcome_result) END,
-                    outcome_source_task_id,outcome_actor_json
+                    outcome_source_task_id,outcome_actor_json,MAX(outcome_declared_at) OVER ()
              FROM tasks WHERE project_id=?1 AND state='completed' AND outcome_revision IS NOT NULL
+               -- A reply task starts with the message that settled its original request.
+               -- Only suppress an exact echo. Keep the request as the acceptance target.
+               AND (accepted_at IS NOT NULL OR reply_message_id IS NULL
+                    OR reply_message_id IS NOT json_extract(input_json,'$[0].id')
+                    OR NOT EXISTS (
+                        SELECT 1 FROM tasks AS request
+                        WHERE request.project_id=?1 AND request.id<>tasks.id
+                          AND request.reply_message_id=tasks.reply_message_id
+                          AND request.state='completed' AND request.outcome_result=tasks.outcome_result
+                    ))
+               AND (?4 IS NULL OR outcome_declared_at > ?4)
+               AND id NOT IN (SELECT value FROM json_each(?5))
              ORDER BY accepted_at IS NOT NULL,outcome_declared_at DESC,id DESC LIMIT ?2 OFFSET ?3",
         )?;
         statement
-            .query_map(params![project.to_string(), limit, offset], |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                    row.get(5)?,
-                    row.get(6)?,
-                    row.get(7)?,
-                    row.get(8)?,
-                ))
-            })?
+            .query_map(
+                params![
+                    project.to_string(),
+                    limit,
+                    offset,
+                    cleared.through.map(|t| t.to_string()),
+                    serde_json::json!(&cleared.tasks).to_string()
+                ],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                        row.get(6)?,
+                        row.get(7)?,
+                        row.get(8)?,
+                        row.get(9)?,
+                    ))
+                },
+            )?
             .collect::<Result<Vec<CompletedWorkRow>, _>>()?
     };
     rows.into_iter()
@@ -97,6 +122,7 @@ fn parse_completed_work_row(
         result_bytes,
         source_task,
         actor,
+        latest_delivery,
     ) = row;
     let task = parse_id::<TaskId>(&task)?;
     let task_revision = u64::try_from(task_revision)
@@ -154,6 +180,7 @@ fn parse_completed_work_row(
         Some(Actor::User | Actor::System) | None => None,
     };
     Ok(ProjectCompletedWorkItem {
+        latest_delivery: parse_timestamp(&latest_delivery)?,
         task,
         task_revision,
         title,

@@ -40,6 +40,8 @@ pub(crate) struct VoicePreferences {
     pub dismissed_away_briefing: Option<String>,
     /// The page zoom of the main window, 1 for normal size.
     pub ui_zoom: f32,
+    pub set_aside: std::collections::HashSet<hull_core::DecisionId>,
+    pub cleared_results: HashMap<hull_core::ProjectId, hull_core::ClearedResults>,
     path: PathBuf,
 }
 
@@ -76,6 +78,14 @@ impl VoicePreferences {
                 .get("dismissed_away_briefing")
                 .and_then(|value| value.as_str())
                 .map(str::to_owned),
+            cleared_results: preferences
+                .get("cleared_results")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default(),
+            set_aside: preferences
+                .get("set_aside")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default(),
             ui_zoom: preferences
                 .get("ui_zoom")
                 .and_then(serde_json::Value::as_f64)
@@ -91,6 +101,40 @@ impl VoicePreferences {
             preferences.insert("dismissed_away_briefing".to_owned(), interval.into());
             Ok(())
         })
+    }
+
+    pub(crate) fn save_set_aside(
+        &mut self,
+        ids: std::collections::HashSet<hull_core::DecisionId>,
+    ) -> Result<(), String> {
+        update_preferences(&self.path, |prefs| {
+            prefs.insert("set_aside".into(), serde_json::json!(&ids));
+            Ok(())
+        })?;
+        self.set_aside = ids;
+        Ok(())
+    }
+
+    pub(crate) fn save_cleared_results(
+        &mut self,
+        project: hull_core::ProjectId,
+        filter: hull_core::ClearedResults,
+    ) -> Result<(), String> {
+        update_preferences(&self.path, |preferences| {
+            let map = preferences
+                .entry("cleared_results")
+                .or_insert_with(|| serde_json::json!({}))
+                .as_object_mut()
+                .ok_or("Couldn’t read cleared results.")?;
+            if filter == Default::default() {
+                map.remove(&project.to_string());
+            } else {
+                map.insert(project.to_string(), serde_json::json!(&filter));
+            }
+            Ok(())
+        })?;
+        self.cleared_results.insert(project, filter);
+        Ok(())
     }
 
     pub(crate) fn set_ui_zoom(&mut self, zoom: f32) -> Result<(), String> {

@@ -5,7 +5,7 @@ use crate::keymap::{self, ActionId, KeymapState};
 use crate::palette::Availability;
 use crate::palette::{
     CommandPalette, PaletteCommandId, PaletteEvent, PaletteResult, PaletteResultId,
-    app_palette_results, apply_keymap_shortcuts, prompt_command_arguments,
+    app_palette_results, apply_keymap_shortcuts, project_palette_results, prompt_command_arguments,
 };
 use crate::toast_stack::ToastWindowExt as _;
 use crate::view_model::AppSeatStatus;
@@ -44,6 +44,7 @@ impl AppShell {
             .and_then(|index| self.snapshot.seats.get(index))
             .map(|seat| seat.seat);
         let mut items = app_palette_results(&self.snapshot, selected_id);
+        items.extend(project_palette_results(self.sidebar.read(cx).projects()));
         if let Some(keymap) = cx.try_global::<KeymapState>() {
             apply_keymap_shortcuts(&mut items, keymap);
         }
@@ -131,6 +132,12 @@ impl AppShell {
         let toggle_sidebar = matches(ActionId::ToggleSidebar);
         if toggle_palette {
             self.close_palette(window, cx);
+        } else if matches(ActionId::OpenHull) {
+            if !event.is_held {
+                self.close_palette(window, cx);
+                self.open_hull_conversation(window, cx);
+                window.prevent_default();
+            }
         } else if switch_project {
             if !event.is_held {
                 self.close_palette(window, cx);
@@ -143,7 +150,7 @@ impl AppShell {
                 self.toggle_sidebar_overlay(window, cx);
             }
         } else {
-            return false;
+            return self.open_indexed_destination(event, window, cx);
         }
         cx.notify();
         true
@@ -187,7 +194,7 @@ impl AppShell {
         }
     }
 
-    fn execute_palette_result(
+    pub(super) fn execute_palette_result(
         &mut self,
         id: PaletteResultId,
         query: &str,
@@ -203,6 +210,21 @@ impl AppShell {
             PaletteResultId::PromptCommandRetry
             | PaletteResultId::PromptCommandEmpty
             | PaletteResultId::PromptCommandDiagnostics => {}
+            PaletteResultId::Project(project) => {
+                let name = self
+                    .sidebar
+                    .read(cx)
+                    .projects()
+                    .iter()
+                    .find(|candidate| candidate.id == project && candidate.archived_at.is_none())
+                    .map(|candidate| candidate.name.clone());
+                if let Some(name) = name {
+                    self.close_palette(window, cx);
+                    self.ui.roster.sidebar_overlay = false;
+                    self.switch_project(project, name, false, cx);
+                    self.focus_handle.focus(window, cx);
+                }
+            }
             PaletteResultId::Seat(seat_id) => {
                 self.started_seat_to_select = None;
                 self.selected_index = self
@@ -442,6 +464,7 @@ impl AppShell {
         else {
             return;
         };
+        self.ui.roster.sidebar_overlay = false;
         self.rail_index = index;
         self.set_destination(AppDestination::Seats, cx);
         self.sync_seat_view(window, cx);

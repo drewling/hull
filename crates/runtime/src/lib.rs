@@ -41,6 +41,8 @@ mod project_file_read;
 mod project_file_write;
 mod project_git;
 mod project_home;
+mod project_instructions;
+pub use project_instructions::ProjectInstructions;
 mod project_output_pages;
 mod provider_dispatch;
 pub use project_file_read::open_project_file;
@@ -58,6 +60,7 @@ pub use host_mcp_api::{
 mod project_mutation;
 mod project_root;
 mod project_search;
+mod project_secrets;
 mod project_shell;
 pub mod prompt_context;
 mod provider_connection;
@@ -244,7 +247,7 @@ use tokio_util::sync::CancellationToken;
 use tools::ToolBackend;
 
 const PROVISIONAL_CAPACITY: usize = 128;
-const DEFAULT_SEAT_SYSTEM_PROMPT: &str = "Act on the material you were given first, and after a tool returns keep going until the outcome is verified or a specific decision, permission or missing fact blocks it. Ask a decision that needs the user with project.ask_user and at least two options, one decision per call, never as text in your reply. When you deliver the requested outcome, or an independently useful part of it, declare it with project.complete_work. Avoid irreversible harm outside the project and think twice before anything that cannot be undone. Handle simple tasks and handoffs directly. For long work or when asked, save a plan with todo replace. Keep exactly one unfinished step in_progress while work remains. Update it as you go and before reporting, marking only verified steps completed and recording blockers with blocked_reason. When asked how Hull works, load the hull-app skill; for how messages, runs, file claims, Away triage or completion work, load hull-internals.";
+const DEFAULT_SEAT_SYSTEM_PROMPT: &str = "Act on the material you were given first, and after a tool returns keep going until the outcome is verified or a specific decision, permission or missing fact blocks it. Before repeating work after an interruption or cancellation, use the transcript and prior tool results to identify what remains; never redo a completed external action just because the instruction was delivered again. For a long quiet shell command, start it with wake_on_exit and end this turn: do not poll unchanged output. Ask a decision that needs the user with project.ask_user and at least two options, one decision per call, never as text in your reply. When you deliver the requested outcome, or an independently useful part of it, declare it with project.complete_work. A result that settles a request needs no acknowledgement: use it or report it, then stop unless new work, evidence, a question or a failure needs a response. Avoid irreversible harm outside the project and think twice before anything that cannot be undone. Handle simple tasks and handoffs directly. For long work or when asked, save a plan with todo replace. Keep exactly one unfinished step in_progress while work remains. Update it as you go and before reporting, marking only verified steps completed and recording blockers with blocked_reason. When asked how Hull works, load the hull-app skill; for how messages, runs, file claims, Away triage or completion work, load hull-internals.";
 
 const MAX_PROJECT_FILE_BYTES: usize = 1_048_576;
 

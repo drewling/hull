@@ -509,6 +509,9 @@ impl DecisionsView {
         view._window_bounds = Some(cx.observe_window_bounds(window, |view, window, cx| {
             view.sync_detail_visibility(window, cx)
         }));
+        if let Some(prefs) = cx.try_global::<crate::voice_preferences::VoicePreferences>() {
+            view.state.set_aside = prefs.set_aside.clone();
+        }
         view.state.filter = initial_filter;
         view
     }
@@ -735,6 +738,22 @@ impl DecisionsView {
                 }
             });
         }
+    }
+
+    fn sync_aside_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.state.show_aside
+            && self
+                .state
+                .selected()
+                .is_some_and(|row| self.state.is_aside(row))
+        {
+            self.close_detail(window, cx);
+            self.state.select(None);
+            self.sync_answer_editor(window, cx);
+            self.choice_selection = None;
+            self.focus_handle.focus(window, cx);
+        }
+        cx.notify();
     }
 
     fn close_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) {

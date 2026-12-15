@@ -375,7 +375,11 @@ async fn completed_result_links_open_safely_and_evidence_retries_reject_stale_ou
             .expect("guarded Accept remains available");
         assert!(evidence.bounds().size.height > px(crate::theme::BODY_LINE_HEIGHT));
         assert!(evidence.bounds().top() > accept.bounds().bottom());
-        assert!((evidence.bounds().right() - accept.bounds().right()).abs() <= px(1.));
+        let clear = labels
+            .iter()
+            .find(|item| item.label() == Some("Clear Review"))
+            .expect("Clear result");
+        assert!((evidence.bounds().right() - clear.bounds().right()).abs() <= px(1.));
         assert!(labels.iter().all(|item| {
             item.label()
                 .is_none_or(|label| !label.contains(artifact.path.as_str()))

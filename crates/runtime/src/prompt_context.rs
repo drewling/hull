@@ -347,6 +347,20 @@ pub(crate) async fn load_prompt_instructions(
     }
 
     if let Some((folder, working_directory)) = working_directory {
+        // A project may include folders outside its registered root. Their local instructions
+        // layer on top of the registered root's shared instructions, rather than replacing them.
+        if let Some(project_root) = project_root
+            && folder != project_root
+        {
+            append_project_instruction_layers(
+                project_root,
+                project_root,
+                &mut byte_budget,
+                &mut layers,
+                &mut diagnostics,
+            )
+            .await?;
+        }
         append_project_instruction_layers(
             folder,
             working_directory,
@@ -447,7 +461,10 @@ fn layer(
     }
 }
 
-async fn project_root(runtime: &Runtime, project: &ProjectRecord) -> Result<PathBuf, RuntimeError> {
+pub(crate) async fn project_root(
+    runtime: &Runtime,
+    project: &ProjectRecord,
+) -> Result<PathBuf, RuntimeError> {
     let root = project.root.clone();
     runtime
         .blocking_call(move || {

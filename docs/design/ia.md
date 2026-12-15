@@ -11,6 +11,8 @@ Sidebar, top to bottom: **Hull** conversation, **Inbox** (global count), then **
 - Agents manage the team, so the tree only displays it. The one manual team control is a seat's provider and model. Stopping work, for one seat or the whole team (Stop team), is a run control rather than team management, and is always allowed while something runs.
 - Unknown values (cost, count, status) show as unknown or loading, never as zero.
 
+- Open Hull chat with ⌘⇧H. Use ⌘1–9 for active projects in sidebar order and ⌥⌘1–9 for seats in the selected project. ⌘K finds projects and current seats by name and shows their shortcuts. Archived projects have no numbers.
+
 ## Shared patterns
 
 Build with `crates/app/src/components/` and `theme.rs` tokens. Use the gpui-component widget when one exists.
@@ -25,6 +27,7 @@ Build with `crates/app/src/components/` and `theme.rs` tokens. Use the gpui-comp
 - **Transcript scroll:** the list spans the whole pane, so wheel and trackpad scrolling work over the side margins as well as the text; content stays in a centred 720-point column and the navigator, composer and copy controls keep that alignment. The list ends in a short fade above the composer so text does not appear to vanish behind a blank strip, and the last line always rests clear of the composer (frame `Transcript · mid-scroll, full-pane scroll, bottom edge`).
 - **Transcript history:** Follow latest crosses saved pages to the real tail and keeps tool calls with their arriving results. Reading earlier history holds the reader’s anchor and shows unavailable history as unloaded, never as a running tool. The page control sits in the status row away from the chat overflow control.
 - **Instructions editors** follow the [Settings > Instructions frame](previews/settings-instructions-light.png). Tab and Shift-Tab move focus. A failed read keeps editing disabled and offers Retry in the seat dialog or Reload in Settings. A failed save keeps the draft. Clear removes only the seat override. Settings checks for external changes before saving.
+- **Project instructions** (project menu, under Rename) reuse the seat instructions dialog. The caption line shows the project name and source file: the root AGENTS.md, or CLAUDE.md when that is the active source. With neither, the dialog is empty and Save reads Create AGENTS.md. If the file changed on disk, the dialog warns, keeps the draft, and the primary button reads Overwrite beside Reload file. Cancel leaves the file untouched. Seat and nested instructions stay separate.
 - **Buttons:** one high-contrast primary per screen, bordered secondary, ghost icons with tooltips, danger style for destructive.
 - **Radius:** `CONTROL_RADIUS` for controls, `SURFACE_RADIUS` for cards and dialogs, `COMPOSER_RADIUS` (12) for the composer only, square full-width interactive rows, full round pills. No one-off radii or raw colours.
 - **Portable import notice:** the shared toast with the result; a failed import adds "Choose another folder".

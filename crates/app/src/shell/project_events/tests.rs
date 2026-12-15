@@ -309,16 +309,28 @@ async fn unavailable_project_folder_keeps_one_retry_and_restores_work(
     test_cx.executor().allow_parking();
     let root = tempfile::tempdir().unwrap();
     let executor = event_executor();
-    use crate::runtime_data::test_support::{
-        ask_routed_question, routed_question_provider, scripted_host_runtime,
-    };
+    use crate::runtime_data::test_support::{routed_question_provider, scripted_host_runtime};
     let runtime = executor.block_on(scripted_host_runtime(
         root.path(),
         routed_question_provider(),
     ));
     let project = open_test_project(&executor, &runtime, root.path(), "Folder recovery");
-    let fixture = runtime_data(runtime.clone(), &executor, project, "Folder recovery");
-    let _ = ask_routed_question(&fixture);
+    let seat = hull_core::SeatId::new();
+    executor.block_on(async {
+        runtime
+            .create_seat(project, seat, "Requester".into(), "worker".into())
+            .await
+            .unwrap();
+        runtime
+            .create_task(
+                project,
+                hull_core::TaskId::new(),
+                "Choose a route".into(),
+                seat,
+            )
+            .await
+            .unwrap();
+    });
     let folder = root.path().join(project.as_uuid().to_string());
     let moved = root.path().join("moved-project");
     std::fs::rename(&folder, &moved).unwrap();
@@ -863,7 +875,7 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
         if index == 2 {
             assert_eq!(
                 executor
-                    .block_on(data.completed_work_page(0))
+                    .block_on(data.completed_work_page(0, Default::default()))
                     .unwrap()
                     .items
                     .len(),
@@ -871,7 +883,9 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
             );
         }
     }
-    let first_page = executor.block_on(data.completed_work_page(0)).unwrap();
+    let first_page = executor
+        .block_on(data.completed_work_page(0, Default::default()))
+        .unwrap();
     assert_eq!(first_page.items.len(), 5);
     assert_eq!(first_page.next_offset, Some(5));
     let exactly_five = hull_runtime::ProjectCompletedWorkPage {
@@ -956,7 +970,9 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
                     && snapshot.focused() == Some(true))
         );
     });
-    let later_page = executor.block_on(data.completed_work_page(5)).unwrap();
+    let later_page = executor
+        .block_on(data.completed_work_page(5, Default::default()))
+        .unwrap();
     let externally_accepted = later_page
         .items
         .iter()
@@ -1014,6 +1030,27 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
     window.condition(&refreshed, |results, _| {
         matches!(&results.items, CompletedResultsPage::Ready(items) if items.items.len() == 5 && items.next_offset == Some(5))
     }).await;
+    use crate::voice_preferences::VoicePreferences;
+    window.update(|window, cx| {
+        cx.set_global(VoicePreferences::load(Some(root.path())));
+        window.draw(cx).clear(cx);
+    });
+    for (button, expected) in [("Clear all", 0), ("Undo", 5)] {
+        let bounds = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .find(|s| s.label() == Some(button))
+                .unwrap()
+                .bounds()
+        });
+        window.simulate_click(bounds.center(), gpui::Modifiers::default());
+        window.real_condition(&refreshed, "clear and restore across pages", |results,_|{
+            results.task.is_none() && matches!(&results.items, CompletedResultsPage::Ready(items) if items.items.len()==expected)
+        }).await;
+        let prefs = VoicePreferences::load(Some(root.path()));
+        assert_eq!(prefs.cleared_results.contains_key(&project), expected == 0);
+    }
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))
         .expect("Runtime drains after the acceptance action test");

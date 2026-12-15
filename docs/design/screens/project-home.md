@@ -39,3 +39,11 @@ Active work rows share a bordered container; each completed result has its own b
 
 ## Keys
 Cmd-. stops the team while a seat is running (also the palette command "Stop team"). J and K move through questions, the Inbox link and missions in page order. Clicking a row selects and opens it just like pressing Enter on the focused row. Keep selection by row identity through refreshes and retries within the same project. Cmd-N opens the lead chat. Esc back to the sidebar. Completed-result Accept buttons are tabbable and activate with Enter or Space. In the scoped view Back is the first Tab stop.
+
+### Reading and clearing results
+
+Lead with one sentence about the outcome. Keep coordination in the seat chat. If the same reply completes both the request and its return message with the same result, show the request once. Keep distinct reports and accepted results. Use the same chevron as long teammate messages for a long title or report. Expand in place to read the original and open links. Keep evidence available. Clear (×) hides one result. Clear all hides deliveries through the displayed snapshot, across pages in this project. Offer Undo and keep Restore cleared available after reopening. These actions only change the view. They never accept work, notify a seat or erase history.
+
+### Project secrets
+
+Open Secrets from the project menu. Show the project and integration above a name field and a masked API key field. Reuse the search key control from Settings. Save stores the key in the local Keychain for this project and Exa web search alone. When a key exists, show its name, leave the value blank and offer Replace and Remove. Show a Keychain read or write failure without displaying the key.

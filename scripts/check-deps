@@ -9,7 +9,7 @@ cargo metadata --locked --format-version 1 --no-deps | jq -r '
   def allowed: {
     "hull-core": [], "hull-store": ["hull-core"], "hull-providers": ["hull-core"],
     "hull-mcp": ["hull-core"], "hull-voice": ["hull-core"],
-    "hull-runtime": ["hull-core", "hull-store", "hull-providers", "hull-mcp", "hull-voice"],
+    "hull-runtime": ["hull-keychain", "hull-core", "hull-store", "hull-providers", "hull-mcp", "hull-voice"],
     "hull-cli": ["hull-core", "hull-runtime", "hull-voice"],
     "hull-app": ["hull-cli", "hull-core", "hull-runtime", "hull-voice"]
   };

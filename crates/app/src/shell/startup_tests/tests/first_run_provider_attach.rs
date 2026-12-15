@@ -172,10 +172,12 @@ async fn seat_connect_opens_providers_and_returns_to_the_unsent_draft(
 }
 
 #[gpui::test]
-async fn disconnected_no_project_hull_chat_attaches_and_continues_locally(
+async fn disconnected_no_project_hull_chat_attaches_and_continues_for_local_routes(
     test_cx: &mut gpui::TestAppContext,
 ) {
-    first_run_local_chat(test_cx, true).await;
+    for keyed in [true, false] {
+        first_run_local_chat(&mut test_cx.new_app(), keyed).await;
+    }
 }
 
 #[gpui::test]
@@ -312,11 +314,6 @@ async fn first_reply_settles_after_a_held_host_descriptor_is_released(
     // receiver), in which case there is nothing left to release.
     let _release_result = release.send(());
     wait_for_reply(window, &transcript, &server, FIRST_REPLY).await;
-}
-
-#[gpui::test]
-async fn keyless_ollama_first_run_sends_and_continues(test_cx: &mut gpui::TestAppContext) {
-    first_run_local_chat(test_cx, false).await;
 }
 
 async fn first_run_local_chat(test_cx: &mut gpui::TestAppContext, keyed: bool) {

@@ -2792,7 +2792,6 @@ name = "gpui-component"
 version = "0.13.0"
 dependencies = [
  "anyhow",
- "block2 0.6.2",
  "core-text",
  "cpal",
  "enum-iterator",
@@ -2813,9 +2812,7 @@ dependencies = [
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-av-foundation",
- "objc2-avf-audio",
  "objc2-foundation 0.3.2",
- "objc2-speech",
  "once_cell",
  "paste",
  "raw-window-handle",
@@ -2861,8 +2858,6 @@ dependencies = [
  "uuid",
  "web-time",
  "windows 0.62.2",
- "windows-collections 0.3.2",
- "windows-future 0.3.2",
 ]
 
 [[package]]
@@ -3824,6 +3819,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "hull-keychain"
+version = "0.1.0"
+dependencies = [
+ "objc2-core-foundation",
+ "objc2-security",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "hull-mcp"
 version = "0.1.0"
 dependencies = [
@@ -3880,6 +3884,7 @@ dependencies = [
  "grep-searcher",
  "httpdate",
  "hull-core",
+ "hull-keychain",
  "hull-mcp",
  "hull-providers",
  "hull-runtime",
@@ -5534,16 +5539,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "objc2-avf-audio"
-version = "0.3.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "13a380031deed8e99db00065c45937da434ca987c034e13b87e4441f9e4090be"
-dependencies = [
- "objc2 0.6.5",
- "objc2-foundation 0.3.2",
-]
-
-[[package]]
 name = "objc2-cloud-kit"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5763,18 +5758,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "709fe137109bd1e8b5a99390f77a7d8b2961dafc1a1c5db8f2e60329ad6d895a"
 dependencies = [
  "objc2-core-foundation",
-]
-
-[[package]]
-name = "objc2-speech"
-version = "0.3.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f9eb609f9d2a25e0f8b76954f3acaa58348ce2a91285fe867643b2224ac4d263"
-dependencies = [
- "block2 0.6.2",
- "objc2 0.6.5",
- "objc2-avf-audio",
- "objc2-foundation 0.3.2",
 ]
 
 [[package]]

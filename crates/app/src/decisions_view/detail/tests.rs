@@ -29,7 +29,7 @@ fn tab_wrap_reveals_the_inbox_requester_after_the_answer_field(test_cx: &mut gpu
             snapshot
                 .request
                 .response_options
-                .extend([option.clone(), option]);
+                .extend(std::iter::repeat_n(option, 5));
             let decision = snapshot.request.id;
             let project = snapshot.request.scope.project().unwrap();
             let requester = snapshot.request.origin.requester;

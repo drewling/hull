@@ -68,7 +68,10 @@ impl Store {
                 "SELECT t.rowid,t.id,octet_length(t.title),t.owner,t.state,
                    EXISTS(SELECT 1 FROM runs r WHERE r.project_id=t.project_id AND r.task_id=t.id AND r.state='running') AS recorded_running
                  FROM tasks t WHERE t.project_id=?1 AND t.id>COALESCE(?2,'')
-                   AND ((t.owner IS NOT NULL AND t.state='pending') OR recorded_running)
+                   AND (EXISTS(SELECT 1 FROM pending_messages p WHERE p.task_id=t.id AND p.claimed_run IS NULL)
+                        OR (t.owner IS NOT NULL AND t.state='pending'
+                            AND NOT EXISTS(SELECT 1 FROM runs r WHERE r.task_id=t.id))
+                        OR recorded_running)
                  ORDER BY t.id LIMIT ?3",
             )?;
             let rows = statement.query_map(params![project.to_string(), after.map(|id| id.to_string()),

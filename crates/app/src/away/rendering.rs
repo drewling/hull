@@ -2,8 +2,7 @@ use super::*;
 use crate::components::{ActionSize, ActionVariant, action_button};
 use crate::{
     components::{
-        CHAT_COLUMN_MAX_WIDTH, empty_state, empty_state_note, focus_reveal_region, loading_state,
-        page_title,
+        CHAT_COLUMN_MAX_WIDTH, empty_state, focus_reveal_region, loading_state, page_title,
     },
     theme::{ActiveHullTheme as _, BODY_SIZE, META_LINE_HEIGHT, META_SIZE, spacing},
     toast_stack::ToastWindowExt as _,
@@ -361,6 +360,7 @@ fn briefing_item(
         let label = if count == 1 { "item" } else { "items" };
         format!("{count} evidence {label}")
     });
+    let can_open = item.decision.is_some() || project.is_some();
     let mut heading = div()
         .w_full()
         .flex()
@@ -387,6 +387,7 @@ fn briefing_item(
                             .text_size(px(crate::theme::TITLE_SIZE))
                             .line_height(px(crate::theme::RELAXED_LINE_HEIGHT))
                             .font_weight(FontWeight::SEMIBOLD)
+                            .when(can_open, |text| text.line_clamp(2))
                             .child(summary),
                     )
                 }),
@@ -403,7 +404,7 @@ fn briefing_item(
         .w_full()
         .p(px(spacing::SM))
         .child(heading)
-        .child(briefing_facts(item, cx))
+        .child(briefing_facts(item, can_open, cx))
         .child(
             div()
                 .min_w_0()
@@ -428,7 +429,7 @@ fn briefing_item(
                 .when(item.seat.is_none() && item.project.is_none(), |line| {
                     line.child(div().font_weight(FontWeight::SEMIBOLD).child("H"))
                 })
-                .child(div().min_w_0().flex_1().child(references))
+                .child(div().min_w_0().flex_1().truncate().child(references))
                 .when_some(evidence_count, |line, count| {
                     line.child(
                         div()
@@ -521,10 +522,13 @@ pub(super) fn project_named(
     projects.iter().find(|candidate| candidate.id == project)
 }
 
-fn briefing_facts(item: &BriefingItem, cx: &gpui::App) -> impl IntoElement + use<> {
+fn briefing_facts(item: &BriefingItem, can_open: bool, cx: &gpui::App) -> impl IntoElement + use<> {
     let theme = cx.hull_theme();
     let mut facts = div().w_full().flex().flex_col().gap(px(spacing::XXXS));
-    if let Some(reason) = &item.reason {
+    if let Some(reason) = &item.reason
+        && Some(reason) != item.summary.as_ref()
+        && Some(reason) != item.detail.as_ref()
+    {
         facts = facts.child(
             div()
                 .w_full()
@@ -539,10 +543,17 @@ fn briefing_facts(item: &BriefingItem, cx: &gpui::App) -> impl IntoElement + use
                         .text_color(theme.text_faint)
                         .child("Why"),
                 )
-                .child(div().min_w_0().child(reason.clone())),
+                .child(
+                    div()
+                        .min_w_0()
+                        .when(can_open, |text| text.line_clamp(2))
+                        .child(reason.clone()),
+                ),
         );
     }
-    if let Some(detail) = &item.detail {
+    if let Some(detail) = &item.detail
+        && Some(detail) != item.summary.as_ref()
+    {
         facts = facts.child(
             div()
                 .w_full()
@@ -550,13 +561,6 @@ fn briefing_facts(item: &BriefingItem, cx: &gpui::App) -> impl IntoElement + use
                 .text_size(px(META_SIZE))
                 .text_color(theme.text_muted)
                 .child(detail.clone()),
-        );
-    }
-    if item.summary.is_none() && item.detail.is_none() && item.reason.is_none() {
-        facts = facts.child(
-            empty_state_note("No details recorded.", cx)
-                .w_full()
-                .min_w_0(),
         );
     }
     facts

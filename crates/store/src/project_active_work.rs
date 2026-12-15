@@ -68,7 +68,10 @@ impl Store {
                                  OR COALESCE(octet_length(t.cancellation_source_run_id),0) > 64
                              ))) AS oversized
                         FROM tasks t WHERE t.project_id=?1
-                          AND ((t.owner IS NOT NULL AND t.state='pending') OR EXISTS(SELECT 1 FROM runs r WHERE r.project_id=t.project_id AND r.task_id=t.id AND r.state='running'))
+                          AND (EXISTS(SELECT 1 FROM pending_messages p WHERE p.task_id=t.id AND p.claimed_run IS NULL)
+                               OR (t.owner IS NOT NULL AND t.state='pending'
+                                   AND NOT EXISTS(SELECT 1 FROM runs r WHERE r.task_id=t.id))
+                               OR EXISTS(SELECT 1 FROM runs r WHERE r.project_id=t.project_id AND r.task_id=t.id AND r.state='running'))
                     ) SELECT row_id,CASE WHEN octet_length(id) <= 64 THEN id END,title_bytes,running,oversized FROM candidates
                     WHERE ?2 IS NULL OR running<?2 OR (running=?2 AND id>?3)
                     ORDER BY running DESC,id ASC LIMIT ?4"
@@ -98,7 +101,7 @@ impl Store {
         })
     }
 
-    /// Reads all project tasks with a pending obligation or a persisted running run.
+    /// Reads all project tasks with a pending delivery, an unstarted assignment or a running turn.
     ///
     /// Scope, cancellation, and pending-obligation facts are
     /// read in one SQLite transaction. A task without a persisted `WorkSnapshot` has unavailable
@@ -121,7 +124,9 @@ impl Store {
                      FROM tasks t
                      WHERE t.project_id=?1
                        AND (
-                         (t.owner IS NOT NULL AND t.state='pending')
+                         EXISTS(SELECT 1 FROM pending_messages p WHERE p.task_id=t.id AND p.claimed_run IS NULL)
+                         OR (t.owner IS NOT NULL AND t.state='pending'
+                             AND NOT EXISTS(SELECT 1 FROM runs r WHERE r.task_id=t.id))
                          OR EXISTS(SELECT 1 FROM runs r WHERE r.project_id=t.project_id AND r.task_id=t.id AND r.state='running')
                        )
                      ORDER BY
@@ -188,25 +193,31 @@ fn load_pending_obligations(
     transaction: &rusqlite::Transaction<'_>,
     task: TaskId,
 ) -> Result<PendingWorkObligations, StoreError> {
-    let count: i64 = transaction.query_row(
-        "SELECT COUNT(*) FROM tasks WHERE id=?1 AND owner IS NOT NULL AND state='pending'",
-        [task.to_string()],
-        |row| row.get(0),
-    )?;
+    // A new assignment may have a scheduled wake instead of a message. Once started,
+    // only undelivered messages count, and a reply belongs to its recipient.
     let mut statement = transaction.prepare(
-        "SELECT owner FROM tasks WHERE id=?1 AND owner IS NOT NULL AND state='pending' ORDER BY owner",
+        "SELECT seat_id, COUNT(*) FROM pending_messages
+         WHERE task_id=?1 AND claimed_run IS NULL GROUP BY seat_id
+         UNION ALL
+         SELECT owner, 1 FROM tasks WHERE id=?1 AND owner IS NOT NULL AND state='pending'
+           AND NOT EXISTS(SELECT 1 FROM runs WHERE task_id=?1)
+           AND NOT EXISTS(SELECT 1 FROM pending_messages WHERE task_id=?1)
+         ORDER BY 1",
     )?;
-    let owner_rows = statement.query_map([task.to_string()], |row| row.get::<_, String>(0))?;
-    let owner_seat_ids = owner_rows
-        .map(|row| parse_id::<SeatId>(&row?))
-        .collect::<Result<Vec<SeatId>, StoreError>>()?;
-    Ok(PendingWorkObligations {
-        count: usize::try_from(count).map_err(|source| {
+    let mut rows = statement.query([task.to_string()])?;
+    let mut count = 0;
+    let mut owner_seat_ids = Vec::new();
+    while let Some(row) = rows.next()? {
+        owner_seat_ids.push(parse_id::<SeatId>(&row.get::<_, String>(0)?)?);
+        count += usize::try_from(row.get::<_, i64>(1)?).map_err(|source| {
             StoreError::caused(
                 StoreError::Persistence(crate::PersistenceError::MalformedRecord),
                 source,
             )
-        })?,
+        })?;
+    }
+    Ok(PendingWorkObligations {
+        count,
         owner_seat_ids,
     })
 }

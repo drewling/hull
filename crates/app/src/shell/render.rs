@@ -142,6 +142,11 @@ impl Render for AppShell {
             }),
         )
         .on_action(
+            cx.listener(|this, _: &crate::keymap::OpenHull, window, cx| {
+                this.open_hull_conversation(window, cx);
+            }),
+        )
+        .on_action(
             cx.listener(|this, _: &crate::keymap::ToggleSidebar, window, cx| {
                 this.toggle_roster_sidebar(window, cx);
             }),
@@ -264,10 +269,17 @@ impl Render for AppShell {
                 if this.handle_palette_shortcut(event, window, cx) {
                     cx.stop_propagation();
                 }
-            } else if palette_shortcut || new_work_shortcut {
+            } else if palette_shortcut
+                || new_work_shortcut
+                || cx
+                    .try_global::<KeymapState>()
+                    .is_some_and(|state| keymap::matches_state(event, ActionId::OpenHull, state))
+            {
                 this.handle_key_down(event, window, cx);
                 cx.stop_propagation();
-            } else if team_chats_shortcut && this.handle_named_shortcut(event, window, cx) {
+            } else if this.open_indexed_destination(event, window, cx)
+                || (team_chats_shortcut && this.handle_named_shortcut(event, window, cx))
+            {
                 cx.stop_propagation();
             }
         }))

@@ -134,6 +134,38 @@ async fn global_hull_instructions_precede_project_fallback_with_conflict_notice(
     );
 }
 
+#[tokio::test]
+async fn registered_root_instructions_apply_to_added_project_folders() {
+    let project = tempfile::tempdir().unwrap();
+    let additional = tempfile::tempdir().unwrap();
+    tokio::fs::write(project.path().join("AGENTS.md"), "shared project rule")
+        .await
+        .unwrap();
+    tokio::fs::write(additional.path().join("AGENTS.md"), "added folder rule")
+        .await
+        .unwrap();
+    let project_root = tokio::fs::canonicalize(project.path()).await.unwrap();
+    let additional_root = tokio::fs::canonicalize(additional.path()).await.unwrap();
+
+    let loaded = load_prompt_instructions(
+        Some(&project_root),
+        Some((&additional_root, &additional_root)),
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(
+        loaded
+            .layers
+            .iter()
+            .map(|layer| layer.content.as_str())
+            .collect::<Vec<_>>(),
+        ["shared project rule", "added folder rule"]
+    );
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn pinned_seat_instruction_cannot_escape_project_root_through_symlink() {

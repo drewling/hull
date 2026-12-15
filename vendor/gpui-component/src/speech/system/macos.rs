@@ -6,7 +6,6 @@ use anyhow::anyhow;
 use block2::RcBlock;
 use gpui::{App, SharedString, Task};
 use objc2::{AnyThread as _, rc::Retained, runtime::NSObjectProtocol as _, sel};
-use objc2_av_foundation::{AVAuthorizationStatus, AVCaptureDevice, AVMediaTypeAudio};
 use objc2_avf_audio::{AVAudioCommonFormat, AVAudioFormat, AVAudioPCMBuffer};
 use objc2_foundation::{NSArray, NSBundle, NSError, NSLocale, NSString};
 use objc2_speech::{
@@ -154,20 +153,6 @@ pub(super) fn supported_locales() -> Vec<SpeechLocale> {
             SpeechLocale::new(identifier.to_string().replace('_', "-"), name.to_string())
         })
         .collect()
-}
-
-/// Whether the user or a policy denied this application the microphone.
-///
-/// Capturing without access yields silence rather than an error on macOS, so
-/// the [`Microphone`](crate::speech::Microphone) checks this first.
-pub(in crate::speech) fn is_microphone_denied() -> bool {
-    // SAFETY: reading an immutable framework constant.
-    let Some(audio) = (unsafe { AVMediaTypeAudio }) else {
-        return false;
-    };
-    // SAFETY: `audio` is one of the two media types the method accepts.
-    let status = unsafe { AVCaptureDevice::authorizationStatusForMediaType(audio) };
-    status == AVAuthorizationStatus::Denied || status == AVAuthorizationStatus::Restricted
 }
 
 fn has_usage_description() -> bool {

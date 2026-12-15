@@ -429,6 +429,26 @@ async fn accept_completed_task(
         None
     );
     runtime.accept_task(task, Actor::User).await.unwrap();
+    let page = runtime
+        .project_completed_work_page(project, 0)
+        .await
+        .unwrap();
+    for cleared in [
+        hull_core::ClearedResults {
+            tasks: vec![task],
+            through: None,
+        },
+        hull_core::ClearedResults {
+            tasks: vec![],
+            through: Some(page.items[0].latest_delivery),
+        },
+    ] {
+        let visible = runtime
+            .visible_completed_work_page(project, 0, cleared)
+            .await
+            .unwrap();
+        assert!(visible.items.iter().all(|item| item.task != task));
+    }
     let accepted = runtime.work_snapshot(project, task, 16).await.unwrap();
     let accepted_at = accepted.accepted_at.unwrap();
     let home_results = runtime

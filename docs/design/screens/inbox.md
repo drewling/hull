@@ -9,8 +9,8 @@ Inbox   3 unanswered
 GROUP  count          | Question (wraps, never cut)
 o Question title  3h  | meta line, context, source
   project · Waiting…  | Context and answer choices
-  ...  (rows 68 min)  | Choose an answer: radio rows
-  Hull is handling 1  | Or add your own: Your answer…
+  ...  (rows 68 min)  | Radio rows
+  Hull is handling 1  | Your answer…
                       |                        [Answer]
 ```
 Below the compact breakpoint the detail replaces the list with a back control; content is a centred column (720 max) holding question, choices, editor and footer, with the footer directly under the editor unless content is taller than the pane. Filter tabs use a bordered segmented control; waiting questions and answer choices use separate rounded surfaces. The 28-point [Dictate](../previews/inbox-answer-dictate.png) and [Stop](../previews/inbox-answer-recording.png) controls sit 8 points from both the right and bottom edges of the custom answer field. Answer stays in the footer. Changing tab always leaves detail and moves focus to the tab. Navigation, choice and Retry shortcuts appear in tooltips on their rows and controls, not in the footer.
@@ -34,3 +34,9 @@ Below the compact breakpoint the detail replaces the list with a back control; c
 ## Keys
 J and K move, Enter opens or accepts, Cmd-Return answers, X rejects, R retries a failed answer, Esc goes detail to list with row focus, Left and Right switch tabs. Choices are one radio group: Up and Down move, Enter, Space or click selects, digits 1 and 2 select only when focus is not in the editor. Esc in the editor returns to the choices and keeps the draft.
 Reference: [ClickUp agent asks](../references/mobbin/05-clickup-agent-asks.webp)
+
+### Question copy
+
+Ask the decision in one short sentence first. Use a second paragraph for consequences that change the choice. Name choices by their outcome, without numbers or repeated introductions. Keep short questions in the heading style. Render long or multi-paragraph questions at body size in both Inbox and inline answers. Keep every consequence and reference readable before the person answers.
+
+The choice rows and custom field stand on their own. For an open non-urgent question without blockers, offer Set aside in the impact line. Keep the draft and make the question available under Show set aside in the list. Restore returns it to the active list. Never answer, cancel or wake a seat when changing visibility. Counts still describe all unanswered questions.

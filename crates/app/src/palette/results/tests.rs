@@ -8,11 +8,11 @@ fn empty_palette_surfaces_running_seats_and_selected_seat_actions() {
 
     let items = app_palette_results(&snapshot, None);
     let visible = visible_results(&items, "", std::slice::from_ref(&selected_id));
-    assert!(
-        visible
-            .iter()
-            .any(|item| { item.id == PaletteResultId::Seat(selected_id) && item.group == "Seats" })
-    );
+    assert!(visible.iter().any(|item| {
+        item.id == PaletteResultId::Seat(selected_id)
+            && item.group == "Seats"
+            && item.shortcut.as_deref() == Some("secondary-alt-1")
+    }));
 
     let selected = app_palette_results(&snapshot, Some(selected_id));
     let open = selected

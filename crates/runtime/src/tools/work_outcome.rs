@@ -349,7 +349,7 @@ pub(crate) fn project_complete_work_schema() -> hull_core::ToolSchema {
             "type": "object",
             "description": "Declare the delivered result of this task and close its final active assignment. Call it with the deliverable as the result when the requested outcome, or an independently useful part of it, is delivered; never for progress, a plan, or an explanation of why work stopped. The result returns to the sender automatically unless you already replied with final=true. If explicit delivery was requested or you passed the work on, send the result with send_message final=true first. The result becomes your final answer, so do not restate it, and no further tools can run. This is not user acceptance. Do not use when another assignment is pending or blocked.",
             "properties": {
-                "result": {"type": "string", "description": "A nonblank account of what this work produced or established."},
+                "result": {"type": "string", "description": "Start with one short sentence saying what changed for the user. Include necessary evidence and limitations below it. Keep internal handoffs and progress logs in chat."},
                 "evidence": {
                     "type": "array",
                     "description": "Optional internal Hull artifact references explicitly provided to you. Ordinary project files are not artifact references. Do not invent paths or hashes; omit this field or use an empty list when no internal artifact reference was supplied.",

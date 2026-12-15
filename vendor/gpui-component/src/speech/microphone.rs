@@ -8,6 +8,9 @@ use cpal::{
 use gpui::{App, Subscription};
 use smol::channel::{Sender, unbounded};
 
+#[cfg(target_os = "macos")]
+use objc2_av_foundation::{AVAuthorizationStatus, AVCaptureDevice, AVMediaTypeAudio};
+
 use super::{AudioFormat, AudioInput, AudioSink, SpeechError};
 
 /// The default audio input device, captured through the platform's audio API
@@ -32,7 +35,7 @@ impl AudioInput for Microphone {
         cx: &mut App,
     ) -> Result<Subscription, SpeechError> {
         #[cfg(target_os = "macos")]
-        if super::system::macos::is_microphone_denied() {
+        if microphone_denied() {
             return Err(SpeechError::PermissionDenied);
         }
 
@@ -92,6 +95,18 @@ impl AudioInput for Microphone {
             drop(task);
         }))
     }
+}
+
+/// Capturing without access yields silence rather than an error on macOS.
+#[cfg(target_os = "macos")]
+fn microphone_denied() -> bool {
+    // SAFETY: reading an immutable framework constant.
+    let Some(audio) = (unsafe { AVMediaTypeAudio }) else {
+        return false;
+    };
+    // SAFETY: `audio` is one of the two media types the method accepts.
+    let status = unsafe { AVCaptureDevice::authorizationStatusForMediaType(audio) };
+    status == AVAuthorizationStatus::Denied || status == AVAuthorizationStatus::Restricted
 }
 
 enum Capture {

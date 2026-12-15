@@ -1349,12 +1349,19 @@ fn tell_final(id: &str, to: &str, text: &str) -> hull_runtime::testing::Turn {
 
 #[tokio::test]
 async fn a_result_the_lead_passed_on_reaches_hull_once() {
+    use tokio::sync::Notify;
+
     let root = tempfile::tempdir().unwrap();
-    let hull_provider = Arc::new(ScriptedProvider::new(vec![
-        tell("delegate", "Garden lead", "Wait for a verified bed count"),
-        text_turn("Asked the Garden lead"),
-        text_turn("The Garden lead verified 2 beds"),
-    ]));
+    let reply_started = Arc::new(Notify::new());
+    let release_reply = Arc::new(Notify::new());
+    let hull_provider = Arc::new(
+        ScriptedProvider::new(vec![
+            tell("delegate", "Garden lead", "Wait for a verified bed count"),
+            text_turn("Asked the Garden lead"),
+            text_turn("The Garden lead verified 2 beds"),
+        ])
+        .with_gate_at_call(2, reply_started.clone(), release_reply.clone()),
+    );
     let lead_provider = Arc::new(ScriptedProvider::new(vec![
         tell("delegate", "Counter", "Count the beds"),
         text_turn("I've asked the Counter"),
@@ -1374,9 +1381,17 @@ async fn a_result_the_lead_passed_on_reaches_hull_once() {
         counter_provider.clone(),
     )
     .await;
-    let mut admitted = hull_runtime::testing::run_starts(&garden.runtime);
-    tell_hull(&garden.runtime, "How many beds? Wait until it is verified.").await;
-    wait_for_runs(&mut admitted, garden.runtime.hull_seat_id(), 2).await;
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tokio::join!(
+            tell_hull(&garden.runtime, "How many beds? Wait until it is verified."),
+            async {
+                reply_started.notified().await;
+                release_reply.notify_one();
+            }
+        );
+    })
+    .await
+    .expect("the lead's result must reach Hull");
     garden.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     assert_eq!(lead_provider.request_count(), 4);
     assert_eq!(counter_provider.request_count(), 3);

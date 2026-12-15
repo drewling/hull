@@ -46,7 +46,7 @@ tokio-util.workspace = true
 [features]
 # Local dictation (sherpa-onnx Parakeet plus the microphone). On for the shipped app; the CLI never builds it.
 default = ["voice"]
-voice = ["dep:hull-voice", "gpui-component/speech"]
+voice = ["dep:hull-voice", "gpui-component/speech-capture"]
 # Plays an offscreen scenario in-process against a hidden window and writes PNGs read back from
 # the renderer. Used by scripts/ui-capture/dev.sh; never shipped.
 offscreen-capture = ["gpui/test-support", "gpui-component/test-support", "hull-runtime/test-support", "dep:gpui-platform", "gpui-platform/test-support"]

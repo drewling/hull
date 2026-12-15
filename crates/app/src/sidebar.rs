@@ -51,6 +51,8 @@ pub(crate) enum SidebarEvent {
     },
     AddProject,
     RenameProject(ProjectId),
+    OpenProjectInstructions(ProjectId),
+    OpenProjectSecrets(ProjectId),
     /// Asks for an existing folder to add to the project.
     AddProjectFolder(ProjectId),
     /// Removes an added folder from the project; its files stay on disk.
