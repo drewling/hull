@@ -26,12 +26,8 @@ fn replace_web_search_secret(
     if value.expose().trim().is_empty() {
         return Err(RuntimeError::InvalidProjectWebSearchKey);
     }
-    hull_keychain::write_credentials(
-        &service(project, provider),
-        name,
-        value.expose().as_bytes(),
-    )
-    .map_err(|_| RuntimeError::ProjectWebSearchKeyUnavailable)
+    hull_keychain::write_credentials(&service(project, provider), name, value.expose().as_bytes())
+        .map_err(|_| RuntimeError::ProjectWebSearchKeyUnavailable)
 }
 
 fn remove_web_search_secret(
