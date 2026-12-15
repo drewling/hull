@@ -34,3 +34,7 @@ Below the compact breakpoint the detail replaces the list with a back control; c
 ## Keys
 J and K move, Enter opens or accepts, Cmd-Return answers, X rejects, R retries a failed answer, Esc goes detail to list with row focus, Left and Right switch tabs. Choices are one radio group: Up and Down move, Enter, Space or click selects, digits 1 and 2 select only when focus is not in the editor. Esc in the editor returns to the choices and keeps the draft.
 Reference: [ClickUp agent asks](../references/mobbin/05-clickup-agent-asks.webp)
+
+### Question copy
+
+Ask the decision in one short sentence first. Use a second paragraph for consequences that change the choice. Name choices by their outcome, without numbers or repeated introductions. Keep short questions in the heading style. Render long or multi-paragraph questions at body size in both Inbox and inline answers. Keep every consequence and reference readable before the person answers.
