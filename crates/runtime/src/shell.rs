@@ -146,7 +146,7 @@ impl ShellTasks {
         mut redactions: Vec<String>,
     ) -> Result<ShellTaskHandle, ()> {
         let mut tasks = self.tasks.lock().map_err(|_| ())?;
-        redactions.sort_by(|left, right| right.len().cmp(&left.len()));
+        redactions.sort_by_key(|value| std::cmp::Reverse(value.len()));
         let id = hull_core::CommandId::new().to_string();
         let task = Arc::new(ShellTask {
             project,
