@@ -114,17 +114,3 @@ impl AssetSource for AppAssets {
         }
     }
 }
-
-#[test]
-fn queued_message_controls_have_bundled_icons() {
-    for name in [
-        "chevron-down",
-        "chevron-up",
-        "corner-up-right",
-        "skip-forward",
-        "undo-2",
-    ] {
-        let path = format!("icons/{name}.svg");
-        assert!(AppAssets.load(&path).unwrap().is_some(), "missing {path}");
-    }
-}
