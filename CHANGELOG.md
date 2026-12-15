@@ -2,6 +2,26 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-beta.8 (2026-12-15)
+
+### New
+
+- Edit shared instructions from the project menu. Seats pick them up on their next turn.
+- Save an Exa search key in your Mac’s Keychain for a single project. Teammates can use it without seeing its value.
+- Clear one delivered result or the whole list without accepting the work. Undo a clear or restore earlier results later.
+
+### Improved
+
+- Scan short previews of delivered work and expand a result for its full report and links.
+- Set aside optional Inbox questions and bring them back when you’re ready. Long questions use smaller text and leave more room for answers.
+- Teammates have clearer guidance on when to wait for a command to finish, how to handle tool errors and when a reply ends an exchange.
+
+### Fixed
+
+- Underway stops counting old assignments as queued after their messages have been picked up.
+- Updating one tiled chat does less work in neighbouring panes.
+- Press ⌘\ to toggle the sidebar.
+
 ## v0.1.0-beta.7 (2026-12-15)
 
 ### New
