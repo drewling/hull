@@ -228,6 +228,7 @@ pub(crate) struct SeatView {
     queued_messages: Vec<crate::runtime_data::QueuedMessage>,
     /// Receipts for the queued messages this view sent.
     queued_sends: Vec<queued::QueuedSend>,
+    expanded_queue_message: Option<RunId>,
     taking_back: std::collections::HashSet<RunId>,
     failed_sent_drafts: Vec<(PendingSentDraft, String)>,
     stop_requested_for: Option<(SeatViewTarget, RunId)>,
@@ -744,6 +745,7 @@ impl SeatView {
             pending_sent_drafts: Vec::new(),
             queued_messages,
             queued_sends: Vec::new(),
+            expanded_queue_message: None,
             taking_back: std::collections::HashSet::new(),
             failed_sent_drafts: Vec::new(),
             stop_requested_for: None,

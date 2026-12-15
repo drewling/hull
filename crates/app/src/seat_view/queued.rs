@@ -1,3 +1,4 @@
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, Task, Window, div, px,
@@ -268,6 +269,8 @@ impl SeatView {
             .enumerate()
             .map(|(index, queued)| {
                 let run = queued.run;
+                let expanded = self.expanded_queue_message == Some(run);
+                let long = crate::components::needs_message_preview(&queued.text);
                 let id = format!("seat-chat.take-back-{index}");
                 let label = |text: String, color| {
                     div()
@@ -289,6 +292,7 @@ impl SeatView {
                             .flex()
                             .items_center()
                             .justify_between()
+                            .flex_wrap()
                             .child(
                                 div()
                                     .flex()
@@ -308,6 +312,21 @@ impl SeatView {
                                     .flex()
                                     .items_center()
                                     .gap(px(theme::spacing::SM))
+                                    .flex_wrap()
+                                    .children(long.then(|| {
+                                        crate::components::message_disclosure(
+                                            format!("seat-chat.queue-toggle-{run}"),
+                                            expanded,
+                                            "in queue",
+                                        )
+                                        .on_click(
+                                            cx.listener(move |this, _, _, cx| {
+                                                this.expanded_queue_message =
+                                                    (!expanded).then_some(run);
+                                                cx.notify();
+                                            }),
+                                        )
+                                    }))
                                     .children(
                                         interrupt_hint
                                             .clone()
@@ -334,6 +353,19 @@ impl SeatView {
                     )
                     .child(
                         div()
+                            .id(format!("seat-chat.queue-body-{run}"))
+                            .debug_selector(move || format!("seat-chat.queue-body-{index}"))
+                            .w_full()
+                            .when(long && !expanded, |body| {
+                                body.max_h(px(theme::BODY_LINE_HEIGHT * 3.))
+                                    .overflow_hidden()
+                                    .line_clamp(3)
+                                    .text_ellipsis()
+                            })
+                            .when(expanded, |body| {
+                                body.max_h(px(theme::BODY_LINE_HEIGHT * 9.))
+                                    .overflow_y_scroll()
+                            })
                             .text_size(px(theme::BODY_SIZE))
                             .line_height(px(theme::BODY_LINE_HEIGHT))
                             .text_color(theme.text_muted)

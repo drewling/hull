@@ -1163,7 +1163,7 @@ fn render_relayed_message(
     let cx = render_context.cx;
     let theme = cx.hull_theme();
     let expanded = render_context.expanded_relayed_messages.contains(&key);
-    let is_long = body.lines().nth(3).is_some() || body.chars().nth(180).is_some();
+    let is_long = crate::components::needs_message_preview(body);
     let body = if is_long && !expanded {
         div()
             .w_full()
@@ -1209,24 +1209,11 @@ fn render_relayed_message(
                         .items_center()
                         .gap(px(crate::theme::spacing::XS))
                         .children(is_long.then(|| {
-                            crate::components::action_button(
-                                toggle_id.clone(),
-                                crate::components::ActionVariant::Quiet,
-                                crate::components::ActionSize::Small,
+                            crate::components::message_disclosure(
+                                toggle_id,
+                                expanded,
+                                &format!("from {sender}"),
                             )
-                            .debug_selector(move || toggle_id.clone())
-                            .label(if expanded {
-                                "Hide full message"
-                            } else {
-                                "Show full message"
-                            })
-                            .accessibility_label(if expanded {
-                                format!("Hide full message from {sender}")
-                            } else {
-                                format!("Show full message from {sender}")
-                            })
-                            .toggled(expanded)
-                            .selected(expanded)
                             .on_click({
                                 let weak = render_context.weak.clone();
                                 move |_, _, cx| {

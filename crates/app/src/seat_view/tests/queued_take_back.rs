@@ -53,7 +53,9 @@ async fn a_queued_message_can_be_taken_back_before_the_seat_reads_it(
         .recv_timeout(std::time::Duration::from_secs(10))
         .expect("the provider receives the first request");
 
-    send_text(window, &view, "use the wrong database");
+    let correction = "use the wrong database ".repeat(26);
+    let correction = correction.trim();
+    send_text(window, &view, correction);
     window
         .condition(&view, |view, cx| {
             view.queued_messages.len() == 1
@@ -61,6 +63,22 @@ async fn a_queued_message_can_be_taken_back_before_the_seat_reads_it(
                 && view.editor.read(cx).value().is_empty()
         })
         .await;
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let run = window.update(|_, cx| view.read(cx).queued_messages[0].run);
+    let toggle = format!("seat-chat.queue-toggle-{run}");
+    let preview = window.debug_bounds("seat-chat.queue-body-0").unwrap();
+    assert!(preview.size.height <= gpui::px(crate::theme::BODY_LINE_HEIGHT * 3.));
+    for show in [true, false] {
+        let button = window.debug_bounds(&toggle).unwrap();
+        window.simulate_click(button.center(), Modifiers::default());
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        let height = window
+            .debug_bounds("seat-chat.queue-body-0")
+            .unwrap()
+            .size
+            .height;
+        assert_eq!(height > preview.size.height, show);
+    }
     window.simulate_input("also run the tests");
     window.update(|window, cx| window.draw(cx).clear(cx));
     let take_back = window
@@ -69,7 +87,6 @@ async fn a_queued_message_can_be_taken_back_before_the_seat_reads_it(
         .center();
 
     // The seat reading the message first is reported, and the message stays queued.
-    let run = window.update(|_, cx| view.read(cx).queued_messages[0].run);
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.finish_take_back(run, Ok(None), window, cx);
@@ -93,7 +110,7 @@ async fn a_queued_message_can_be_taken_back_before_the_seat_reads_it(
         .condition(&view, |view, cx| {
             // The queue empties when the runtime lets go of the message, before the view gets the text back.
             view.queued_messages.is_empty()
-                && view.editor.read(cx).value() == "use the wrong database\n\nalso run the tests"
+                && view.editor.read(cx).value() == format!("{correction}\n\nalso run the tests")
         })
         .await;
 
@@ -101,7 +118,7 @@ async fn a_queued_message_can_be_taken_back_before_the_seat_reads_it(
         let view = view.read(cx);
         let (draft, error) = load_seat_composer_draft(&view.draft_preferences_path, &data, target);
         assert_eq!(error, None);
-        assert_eq!(draft.text, "use the wrong database\n\nalso run the tests");
+        assert_eq!(draft.text, format!("{correction}\n\nalso run the tests"));
     });
 
     reply();
