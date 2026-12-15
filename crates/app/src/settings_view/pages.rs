@@ -53,7 +53,7 @@ impl SettingsPage {
             Self::Instructions => "Instructions",
             Self::Skills => "Skills",
             Self::Shortcuts => "Shortcuts",
-            Self::Voice => "Voice",
+            Self::Voice => "Input",
             Self::Mcp => "MCP",
             Self::Hooks => "Hooks",
             Self::Tools => "Tools",

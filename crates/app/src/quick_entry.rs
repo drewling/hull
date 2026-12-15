@@ -254,9 +254,9 @@ impl QuickEntry {
                     entry.sync_composer(cx);
                 }
                 InputEvent::PressEnter {
-                    secondary: false,
+                    secondary,
                     shift: false,
-                } => entry.send(cx),
+                } => entry.send(*secondary, cx),
                 _ => {}
             }),
             cx.subscribe(&destinations, |entry, _, _: &SelectEvent<_>, cx| {
@@ -422,7 +422,7 @@ impl QuickEntry {
         cx: &mut Context<Self>,
     ) {
         match event {
-            ComposerEvent::Send => self.send(cx),
+            ComposerEvent::Send => self.send(false, cx),
             ComposerEvent::AttachFile if !self.inputs_pending() && self.sending.is_none() => {
                 let paths = cx.prompt_for_paths(attachment_prompt_options());
                 let window_handle = window.window_handle();
@@ -459,7 +459,11 @@ impl QuickEntry {
         }
     }
 
-    fn send(&mut self, cx: &mut Context<Self>) {
+    fn send(&mut self, alternate: bool, cx: &mut Context<Self>) {
+        let steer_busy = cx
+            .try_global::<crate::voice_preferences::VoicePreferences>()
+            .is_none_or(|preferences| preferences.steer_busy_messages)
+            ^ alternate;
         let request = self.editor.read(cx).value().trim().to_owned();
         let Some(destination) = self.destination(cx) else {
             return;
@@ -494,6 +498,9 @@ impl QuickEntry {
                     }
                 },
             };
+            if steer_busy {
+                data.steer_if_queued(&result).await;
+            }
             entry
                 .update(cx, |entry, cx| {
                     entry.sending = None;

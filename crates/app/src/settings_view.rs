@@ -576,6 +576,65 @@ fn render_voice_preference(cx: &mut Context<SettingsView>) -> impl IntoElement {
         .rounded(px(crate::theme::CONTROL_RADIUS))
 }
 
+fn render_busy_message_preference(cx: &mut Context<SettingsView>) -> impl IntoElement {
+    let theme = cx.hull_theme();
+    let enabled = cx
+        .try_global::<crate::voice_preferences::VoicePreferences>()
+        .is_none_or(|preferences| preferences.steer_busy_messages);
+    let weak = cx.entity().downgrade();
+    crate::components::outlined_surface(div().id("steer-busy-messages-setting"), theme)
+        .w_full()
+        .p(px(spacing::MD + spacing::XXS))
+        .min_h(px(102.))
+        .flex()
+        .items_start()
+        .gap(px(spacing::MD))
+        .child(
+            div()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .gap(px(spacing::XXS))
+                .line_height(px(crate::theme::BODY_LINE_HEIGHT))
+                .child(
+                    div()
+                        .text_size(px(BODY_SIZE))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .child("Steer messages to busy seats"),
+                )
+                .child(
+                    div()
+                        .mt(px(spacing::XXS))
+                        .text_size(px(BODY_SIZE))
+                        .text_color(theme.text_muted)
+                        .child("Send at the next model call. Turn off to queue a separate turn."),
+                )
+                .child(
+                    div()
+                        .text_size(px(BODY_SIZE))
+                        .text_color(theme.text_muted)
+                        .child("⌘↩ sends once with the other choice."),
+                ),
+        )
+        .child(
+            crate::components::toggle("steer-busy-messages-switch", enabled, false, cx)
+                .accessibility_label("Steer messages to busy seats")
+                .on_change(move |checked, _, _, cx| {
+                    weak.update(cx, |view, cx| {
+                        let result = cx
+                            .global_mut::<crate::voice_preferences::VoicePreferences>()
+                            .set_steer_busy_messages(checked);
+                        view.notice = result.err().map(|error| {
+                            (None, format!("Could not save busy-seat delivery: {error}"))
+                        });
+                        cx.notify();
+                    })
+                    .ok();
+                }),
+        )
+        .rounded(px(crate::theme::CONTROL_RADIUS))
+}
+
 impl SettingsView {
     fn render_voice_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.hull_theme();
@@ -584,6 +643,7 @@ impl SettingsView {
             .flex()
             .flex_col()
             .gap(px(spacing::XL + spacing::SM + spacing::XXXS))
+            .child(render_busy_message_preference(cx))
             .child(render_voice_preference(cx));
         #[cfg(feature = "voice")]
         let content = content.when_some(self.voice_install.clone(), |content, card| {
@@ -617,8 +677,8 @@ impl SettingsView {
             )
         });
         settings_section(
-            "Voice",
-            "Choose how dictation starts and manage the voice model.",
+            "Input",
+            "Choose how to send messages and start dictation.",
             None,
             content,
             cx,

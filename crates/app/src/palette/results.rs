@@ -642,9 +642,18 @@ fn settings_palette_actions() -> Vec<PaletteResult> {
         ),
         page(
             PaletteCommandId::OpenSettingsPage(crate::settings_view::SettingsPage::Voice),
-            "Settings: Voice",
-            "Dictation and voice model",
-            &["settings", "voice", "dictation", "microphone", "speech"],
+            "Settings: Input",
+            "Busy seat messages, dictation and voice model",
+            &[
+                "settings",
+                "input",
+                "steer",
+                "queue",
+                "voice",
+                "dictation",
+                "microphone",
+                "speech",
+            ],
         ),
         page(
             PaletteCommandId::OpenSettingsPage(crate::settings_view::SettingsPage::Skills),

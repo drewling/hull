@@ -666,6 +666,10 @@ impl SeatView {
             } => {
                 view.send_message(cx);
             }
+            InputEvent::PressEnter {
+                secondary: true,
+                shift: false,
+            } => view.send_message_with_busy_delivery_override(cx),
             _ => {}
         });
         let composer_focus = editor.read(cx).focus_handle(cx);

@@ -197,6 +197,15 @@ impl super::RuntimeHostData {
         }
     }
 
+    pub(crate) async fn steer_if_queued(&self, result: &Result<SeatMessageResult, String>) {
+        if let Ok(SeatMessageResult::Queued(queued)) = result
+            && let Err(error) = self.steer_queued_seat_message(queued.run).await
+        {
+            // The message is already saved. Reporting a failed send would invite a duplicate.
+            tracing::warn!(%error, "Message queued but steering failed");
+        }
+    }
+
     /// The messages waiting for the busy seat, in the order it will read them.
     pub(crate) fn queued_seat_messages(
         &self,

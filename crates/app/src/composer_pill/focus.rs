@@ -136,7 +136,7 @@ impl Composer {
         }
         match self.voice_state(cx) {
             VoiceControlState::Hidden => {}
-            // Also reachable with no model: the button then opens Settings > Voice.
+            // Also reachable with no model: the button then opens Settings > Input.
             VoiceControlState::Ready
             | VoiceControlState::Starting
             | VoiceControlState::Recording

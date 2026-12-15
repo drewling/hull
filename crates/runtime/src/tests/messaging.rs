@@ -1034,9 +1034,12 @@ async fn only_the_users_queued_message_can_be_taken_back() {
     release.notify_one();
     first.wait_for_completion().await.unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    // Alpha may have received its answer before shutdown. Count only Bravo's reads.
+    let bravo = ids.bravo.to_string();
     let seen = provider.requests(|requests| {
         requests
             .iter()
+            .filter(|request| request.cache_key.as_deref() == Some(bravo.as_str()))
             .map(|request| format!("{:?}", request.messages))
             .collect::<Vec<_>>()
     });
@@ -1674,30 +1677,36 @@ async fn a_slow_first_load_still_delivers_messages_in_order() {
         .open_projects_with_pending_messages(root.path())
         .await
         .unwrap();
-    // An automatic reply to Alpha can arrive between Bravo's two turns.
+    // Both messages may reach the first model call if the correction is ready in time.
     let bravo = ids.bravo.to_string();
-    let is_bravo = |request: &&hull_providers::testing::RecordedRequest| {
-        request.cache_key.as_deref() == Some(bravo.as_str())
-    };
     tokio::time::timeout(std::time::Duration::from_secs(30), async {
-        while provider.requests(|requests| requests.iter().filter(is_bravo).count()) < 2 {
+        while !provider.requests(|requests| {
+            let mut saw_first = false;
+            for request in requests
+                .iter()
+                .filter(|r| r.cache_key.as_deref() == Some(&bravo))
+            {
+                for block in request
+                    .messages
+                    .iter()
+                    .flat_map(|message| message.content())
+                {
+                    if let ContentBlock::Text { text } = block {
+                        saw_first |= text.contains("do A");
+                        if text.contains("use B instead") {
+                            assert!(saw_first, "the correction overtook its assignment");
+                            return true;
+                        }
+                    }
+                }
+            }
+            false
+        }) {
             tokio::task::yield_now().await;
         }
     })
     .await
     .expect("both messages should reach Bravo");
-    provider.requests(|requests| {
-        let mut turns = requests.iter().filter(is_bravo);
-        for expected in ["do A", "use B instead"] {
-            let input = turns.next().unwrap().messages.last().unwrap();
-            assert!(
-                input.content().iter().any(|block| {
-                    matches!(block, ContentBlock::Text { text } if text.contains(expected))
-                }),
-                "expected Bravo's next input to contain {expected}"
-            );
-        }
-    });
     // Alpha may already have a queued automatic reply from Bravo.
     let mut pending = runtime
         .store_call(move |store| store.pending_messages(Some(ids.project)))
@@ -1836,4 +1845,168 @@ async fn an_assignment_carries_its_slice_and_rejects_foreign_scope() {
     .await
     .expect("the delivered run's usage belongs to the slice's mission");
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn busy_project_seat_receives_ordered_scope_updates_in_its_next_call() {
+    for fail_reader in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let (started, release) = (
+            Arc::new(tokio::sync::Notify::new()),
+            Arc::new(tokio::sync::Notify::new()),
+        );
+        let provider = Arc::new(
+            ScriptedProvider::new(vec![
+                text_turn("draft"),
+                if fail_reader {
+                    vec![Err(hull_providers::ProviderError::InvalidRequest)]
+                } else {
+                    text_turn("revised")
+                },
+                text_turn("recovered"),
+                text_turn("done"),
+            ])
+            .with_gate_at_call(0, started.clone(), release.clone()),
+        );
+        let ids = BusySeat {
+            project: ProjectId::new(),
+            alpha: SeatId::new(),
+            bravo: SeatId::new(),
+            task: TaskId::new(),
+        };
+        let runtime = busy_seat_runtime(root.path(), provider.clone(), ids).await;
+        let running = runtime
+            .send_to_seat_with_cancellation(
+                user_input(
+                    ids,
+                    vec![ContentBlock::Text {
+                        text: "prepare the release".into(),
+                    }],
+                ),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        started.notified().await;
+        for text in ["include migration notes", "keep the changelog concise"] {
+            runtime
+                .queue_seat_message(
+                    (Some(ids.project), ids.bravo),
+                    ids.alpha,
+                    (text.into(), None),
+                    None,
+                    None,
+                    None,
+                    Settle::No,
+                )
+                .await
+                .unwrap();
+        }
+        until_queued(&runtime, Some(ids.project), ids.bravo, 2).await;
+        release.notify_one();
+        assert_eq!(running.wait_for_completion().await.is_err(), fail_reader);
+        if fail_reader {
+            // An unsuccessful reader releases its claims without needing an app restart.
+            tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                while provider.request_count() < 3 {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+        }
+        provider.requests(|requests| {
+            if fail_reader {
+                assignment_text_blocks(&requests[2], "include migration notes");
+            }
+            let updates = assignment_text_blocks(&requests[1], "include migration notes");
+            assert!(updates.iter().any(|text| text.contains("Alpha")));
+            let messages = format!("{:?}", requests[1].messages);
+            let first = messages.find("include migration notes").unwrap();
+            let second = messages.find("keep the changelog concise").unwrap();
+            assert!(first < second, "{messages}");
+        });
+        if !fail_reader {
+            let pending = runtime
+                .store_call(move |store| store.pending_messages(Some(ids.project)))
+                .await
+                .unwrap();
+            assert!(pending.iter().all(|message| message.seat != ids.bravo));
+        }
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn an_urgent_instruction_runs_before_waiting_work_without_dropping_it() {
+    let root = tempfile::tempdir().unwrap();
+    let started = Arc::new(tokio::sync::Notify::new());
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![
+            text_turn("obsolete"),
+            text_turn("halted"),
+            text_turn("next"),
+            text_turn("received"),
+        ])
+        .with_gate_at_call(0, started.clone(), Default::default()),
+    );
+    let ids = BusySeat {
+        project: ProjectId::new(),
+        alpha: SeatId::new(),
+        bravo: SeatId::new(),
+        task: TaskId::new(),
+    };
+    let runtime = busy_seat_runtime(root.path(), provider.clone(), ids).await;
+    let input = |text: &str| user_input(ids, vec![ContentBlock::Text { text: text.into() }]);
+    let running = runtime
+        .send_to_seat_with_cancellation(input("keep editing"), CancellationToken::new())
+        .await
+        .unwrap();
+    started.notified().await;
+    let later = input("review next week");
+    let later_id = later.message.id();
+    let waiting = runtime
+        .send_to_seat_with_cancellation(later, CancellationToken::new())
+        .await
+        .unwrap();
+    runtime
+        .queue_seat_message(
+            (Some(ids.project), ids.bravo),
+            ids.alpha,
+            ("halt the edit".into(), None),
+            None,
+            None,
+            None,
+            Settle::Interrupt,
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        running.wait_for_completion().await,
+        Err(RuntimeError::Provider(
+            hull_providers::ProviderError::Cancelled
+        ))
+    ));
+    waiting.wait_for_completion().await.unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    provider.requests(|requests| {
+        let urgent = assignment_text_blocks(&requests[1], "halt the edit");
+        assert!(urgent.iter().any(|text| text.contains("Alpha")));
+        assert!(
+            !requests[1]
+                .messages
+                .iter()
+                .any(|message| message.id() == later_id)
+        );
+        assert_eq!(
+            requests[2..]
+                .iter()
+                .filter(|request| request
+                    .messages
+                    .iter()
+                    .any(|message| message.id() == later_id))
+                .count(),
+            1
+        );
+    });
 }

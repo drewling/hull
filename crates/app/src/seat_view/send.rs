@@ -76,6 +76,19 @@ impl SeatView {
     }
 
     pub(super) fn send_message(&mut self, cx: &mut Context<Self>) {
+        self.send_message_with_busy_delivery(false, cx);
+    }
+
+    /// Command-Return flips the persisted busy-seat delivery preference for this send only.
+    pub(super) fn send_message_with_busy_delivery_override(&mut self, cx: &mut Context<Self>) {
+        self.send_message_with_busy_delivery(true, cx);
+    }
+
+    fn send_message_with_busy_delivery(
+        &mut self,
+        alternate_busy_delivery: bool,
+        cx: &mut Context<Self>,
+    ) {
         let submitted_draft = self.editor.read(cx).value().to_string();
         let attachments = self
             .data
@@ -106,6 +119,10 @@ impl SeatView {
         let project_seat = self.project_seat.clone();
         let target = self.target;
         let schedule = self.project_lead == Some(true) && self.schedule_selected;
+        let steer_busy = cx
+            .try_global::<crate::voice_preferences::VoicePreferences>()
+            .is_none_or(|preferences| preferences.steer_busy_messages)
+            ^ alternate_busy_delivery;
         // Commands keep their own meaning; the follow-up waits for the next plain message.
         let follow_up = self
             .follow_up
@@ -143,6 +160,9 @@ impl SeatView {
                         .await
                 }
             };
+            if steer_busy && !schedule && sent_follow_up.is_none() {
+                data.steer_if_queued(&result).await;
+            }
             if result.is_ok() {
                 attachment_drafts.remove(target.project, target.seat, &attachments);
             }

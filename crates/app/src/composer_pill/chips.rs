@@ -242,6 +242,8 @@ impl Composer {
         };
         let tooltip = if status.stop_active {
             "Stop (Esc)".to_owned()
+        } else if config.id_prefix == "seat-chat" && !presentation.send_disabled {
+            "Send message · ⌘↩ sends once with the other busy-seat delivery".to_owned()
         } else {
             status
                 .send_disabled_reason

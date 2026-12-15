@@ -106,7 +106,7 @@ fn the_microphone_without_a_model_follows_attach_file_in_tab_order_and_opens_voi
     window.update(|_, cx| {
         assert!(
             harness.read(cx).opened_voice_settings,
-            "the microphone opens Settings > Voice after the file control"
+            "the microphone opens Settings > Input after the file control"
         );
     });
 }

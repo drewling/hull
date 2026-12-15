@@ -34,6 +34,8 @@ pub(crate) struct VoicePreferences {
     /// Lets other local apps use the running team through `hull mcp`. Off until the user opts in;
     /// `hull mcp` reads the same key from this file.
     pub hull_mcp_server: bool,
+    /// Deliver a message to a busy seat at its next model boundary by default.
+    pub steer_busy_messages: bool,
     /// The Away interval whose briefing the user cleared; the next interval shows its own.
     pub dismissed_away_briefing: Option<String>,
     /// The page zoom of the main window, 1 for normal size.
@@ -69,6 +71,7 @@ impl VoicePreferences {
             keep_awake_error: None,
             quick_entry_shortcut: flag("quick_entry_shortcut", true),
             hull_mcp_server: flag("hull_mcp_server", false),
+            steer_busy_messages: flag("steer_busy_messages", true),
             dismissed_away_briefing: preferences
                 .get("dismissed_away_briefing")
                 .and_then(|value| value.as_str())
@@ -114,6 +117,15 @@ impl VoicePreferences {
             Ok(())
         })?;
         self.hull_mcp_server = enabled;
+        Ok(())
+    }
+
+    pub(crate) fn set_steer_busy_messages(&mut self, enabled: bool) -> Result<(), String> {
+        update_preferences(&self.path, |preferences| {
+            preferences.insert("steer_busy_messages".to_owned(), enabled.into());
+            Ok(())
+        })?;
+        self.steer_busy_messages = enabled;
         Ok(())
     }
 
@@ -563,13 +575,16 @@ mod tests {
         fs::write(&old_temporary, b"do not replace").unwrap();
         let mut preferences = VoicePreferences::load(Some(root.path()));
         preferences.set_hold_to_talk(false).unwrap();
+        preferences.set_steer_busy_messages(false).unwrap();
         preferences.set_hold_to_talk(true).unwrap();
         preferences.set_hold_to_talk(false).unwrap();
         let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         assert_eq!(saved["unrelated"], "preserve");
         assert_eq!(saved["hold_to_talk"], false);
+        assert_eq!(saved["steer_busy_messages"], false);
         assert_eq!(fs::read(old_temporary).unwrap(), b"do not replace");
         assert!(!VoicePreferences::load(Some(root.path())).hold_to_talk);
+        assert!(!VoicePreferences::load(Some(root.path())).steer_busy_messages);
     }
 
     #[test]
