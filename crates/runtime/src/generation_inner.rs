@@ -867,11 +867,13 @@ impl Runtime {
                 }
             }
             *terminal = terminal_state;
-            if matches!(terminal_state, Some(RunState::Cancelled | RunState::Failed))
-                && !claimed_updates.is_empty()
+            if matches!(
+                terminal_state,
+                Some(RunState::Cancelled | RunState::Failed | RunState::Interrupted)
+            ) && !claimed_updates.is_empty()
             {
                 // Terminal cleanup releases claims. Stop-seat deletes them, so only requeue
-                // updates that survived and were removed from this run's live queue.
+                // surviving messages as their own tasks. Never restart the interrupted run.
                 let pending = self
                     .store_call(move |store| store.pending_messages(project))
                     .await?;
