@@ -9,6 +9,12 @@ An optional `.hull/project.json` version 1 can provide a stable project `id`, `n
 
 Source paths and content hashes are stored for later verification. The manifest and each referenced file are limited to 1 MiB. Without a manifest the folder is an ordinary project.
 
+## Project secrets
+
+Open the project menu and choose **Secrets**. Save a name such as `SERVICE_API_KEY` and its value. Select the name to replace or remove it.
+
+Hull saves the value in the Mac Keychain. New shell commands from any seat in that project receive it as an environment variable. Ask the seat to use the name. You can keep the value out of chat and project files. Web search keys belong in **Settings > Tools**.
+
 ## Data
 
 The default data directory is `~/Library/Application Support/Hull`. The CLI uses `HULL_DATA_DIR`; the app uses `--data-dir PATH`. Set both when sharing a nondefault directory.

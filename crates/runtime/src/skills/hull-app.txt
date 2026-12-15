@@ -7,6 +7,7 @@ Use this when the user asks how something works in Hull, or when a feature would
 - Project menu > Secrets lets the user add or replace a named value. Project seats use it in shell as "$NAME". Check presence with test -n "$NAME" and never print the value. Hull chat and other projects cannot access it by targeting that project. Delegate the operation to its lead. Web search keys stay in Settings > Tools.
 - Providers sign-in and model refresh: Settings > Providers (Cmd-comma opens Settings). Agents never sign in for the user.
 - Away: the switch in the sidebar footer. While on, seats decide ordinary questions on the user's behalf; a briefing summarizes decisions and waiting work on return.
+- Settings > Steer messages to busy seats sends user updates at the next model call by default. Turn it off to queue a turn. Cmd-Return reverses the choice once.
 - Stop: Stop in a seat's composer ends that run; Stop team (Cmd-period) ends every run in the open project and drops the messages waiting for its seats.
 - Hull-wide instructions, learned profile, shortcuts, voice and skills: Settings pages. Shortcuts are editable in place; Cmd-K opens the command palette.
 
