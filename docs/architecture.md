@@ -390,6 +390,24 @@ App RSS before, during and after 300 streamed deltas was 104.4, 109.8 and 109.6 
 cycles it was 104.0, 153.3 and 113.2 MiB. Concurrent builds and UI changes prevent attributing a
 saving to the atlas. Discard the 60-cycle sample because its 30.5 MiB starting RSS was inconsistent.
 
+On 2026-12-14, signed Dev `fb93cb040` deferred editing rules and grammar queries (#7049).
+Four one-seat launches each in ABBA ABBA order with the alpha.59 timings gave
+104.91 MiB median app RSS on beta.3 and 104.39 on the candidate. In the first pair,
+resident executable text was 15.8 vs 15.3 MiB, IOSurface was 31.8 MiB on both and
+live heap was 12.5 vs 12.5 MiB. Timed launches can still show “Starting Hull”.
+With Inbox navigation confirmed separately, two launches each in ABBA order gave
+125.4 vs 122.9 MiB (110.5 MiB over Runtime on the candidate). Builds and other
+measurement windows overlapped those checks, so the difference is inconclusive.
+
+With the alpha.59 measure-seats command on the same M5, one, five and 20 idle
+seats measured 104.5, 104.4 and 104.5 MiB app RSS vs 12.4, 12.4 and 12.6 MiB
+for Runtime. One seat added 92.1 MiB, still 28.1 MiB over budget. One 300-delta
+stream measured 103.7 / 109.2 / 108.9 MiB idle, peak and settled. All 20 concurrent
+streams finished. Median app RSS over 66 samples with all streams active was
+120.34 MiB, 107.7 MiB over Runtime and within the 128 MiB target. Offscreen
+seat switching and previews measured 103.0 / 113.5 / 113.5 MiB over 20 cycles
+and 103.2 / 116.2 / 116.2 over 60. Sampling can miss brief peaks during PNG capture.
+
 ## GOAL item to modules
 
 Numbers are the requirement numbers in GOAL.md.

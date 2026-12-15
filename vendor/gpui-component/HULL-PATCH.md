@@ -57,3 +57,8 @@ Under Reduce Motion, `root.rs` crossfades dialogs over `duration_fast` with no t
 ## Hyper key symbol
 
 `Kbd::format` shows Shift, Control, Option and Command together as `✦` on macOS, so every shortcut hint Hull draws (`Kbd` tags, palette, tooltips) agrees. Other combinations are unchanged. Drop it when upstream offers an equivalent.
+
+## Language resources
+
+The highlighter registry lists built-in names immediately and loads each grammar and its queries on first use.
+Input defaults are also cached on first use so opening Hull does not compile Python indentation rules (#7049).

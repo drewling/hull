@@ -2,6 +2,12 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-beta.4 (2026-12-14)
+
+### Improved
+
+- Hull waits until you use a language in chat or a file preview to load its syntax highlighting and editing rules.
+
 ## v0.1.0-beta.3 (2026-12-14)
 
 ### Improved
