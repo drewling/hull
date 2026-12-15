@@ -325,8 +325,11 @@ impl TeamTiles {
         self.progress
     }
 
-    /// Draws `seat`'s tile with its single-chat transcript. The seat it replaces gets a transcript
-    /// of its own again; the single chat shows the shared one once the grid leaves.
+    pub(crate) fn transcript(&self, seat: SeatId) -> Option<Entity<TranscriptView>> {
+        self.tiles.get(&seat).map(|tile| tile.transcript.clone())
+    }
+
+    /// Only the source of live updates changes when the recipient changes.
     pub(crate) fn share_transcript(
         &mut self,
         seat: SeatId,
@@ -341,27 +344,36 @@ impl TeamTiles {
         {
             return;
         }
-        if self.shared.is_some_and(|previous| previous != seat) {
-            self.tiles.remove(&self.shared.take().unwrap_or(seat));
+        if let Some(previous) = self
+            .shared
+            .replace(seat)
+            .filter(|previous| *previous != seat)
+        {
+            self.follow_run(previous, cx);
         }
-        transcript.update(cx, |transcript, _| {
-            transcript.set_turn_navigator_hidden(true)
+        transcript.update(cx, |transcript, cx| {
+            transcript.set_turn_navigator_hidden(true);
+            transcript.set_active(true, cx);
         });
-        cx.observe(&transcript, |_, _, cx| cx.notify()).detach();
-        let focus = self
+        if let Some(tile) = self
             .tiles
-            .remove(&seat)
-            .map_or_else(|| cx.focus_handle().tab_stop(true), |tile| tile.focus);
-        self.tiles.insert(
-            seat,
-            Tile {
-                transcript,
-                focus,
-                following: None,
-                run_task: None,
-            },
-        );
-        self.shared = Some(seat);
+            .get_mut(&seat)
+            .filter(|tile| tile.transcript == transcript)
+        {
+            tile.run_task = None;
+            tile.following = None;
+        } else {
+            cx.observe(&transcript, |_, _, cx| cx.notify()).detach();
+            self.tiles.insert(
+                seat,
+                Tile {
+                    transcript,
+                    focus: cx.focus_handle().tab_stop(true),
+                    following: None,
+                    run_task: None,
+                },
+            );
+        }
         cx.notify();
     }
 
@@ -809,11 +821,7 @@ impl TeamTiles {
                     .min_h_0()
                     .flex()
                     .flex_col()
-                    .children(tile.map(|tile| {
-                        tile.transcript
-                            .clone()
-                            .cached(gpui::StyleRefinement::default().size_full())
-                    })),
+                    .children(tile.map(|tile| tile.transcript.clone())),
             )
             .when(keyboard_focused && !selected, |tile| {
                 tile.child(crate::theme::focus_outline(0., 2., theme.focus))

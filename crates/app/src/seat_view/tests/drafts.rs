@@ -42,6 +42,7 @@ fn palette_command_preserves_draft_without_sending(test_cx: &mut gpui::TestAppCo
             target,
             Some((data.clone(), seat.clone())),
             preferences.clone(),
+            None,
             window,
             cx,
         )
@@ -293,6 +294,7 @@ async fn seat_composer_draft_survives_relaunch_when_transcript_history_fails(
             target,
             Some((data.clone(), seat.clone())),
             preferences_path.clone(),
+            None,
             window,
             cx,
         )
@@ -359,6 +361,7 @@ async fn seat_composer_draft_survives_relaunch_when_transcript_history_fails(
             target,
             Some((data.clone(), reopened_seat.clone())),
             preferences_path.clone(),
+            None,
             window,
             cx,
         )
@@ -412,6 +415,7 @@ fn seat_composer_retries_draft_persistence_without_sending(test_cx: &mut gpui::T
                 target,
                 Some((data.clone(), seat)),
                 preferences_path.clone(),
+                None,
                 window,
                 cx,
             )
@@ -547,6 +551,7 @@ fn seat_composer_drafts_do_not_cross_data_directories(test_cx: &mut gpui::TestAp
             target,
             Some((first_data.clone(), seat.clone())),
             preferences_path.clone(),
+            None,
             window,
             cx,
         )
@@ -582,6 +587,7 @@ fn seat_composer_drafts_do_not_cross_data_directories(test_cx: &mut gpui::TestAp
             target,
             Some((second_data.clone(), seat.clone())),
             preferences_path.clone(),
+            None,
             window,
             cx,
         )
@@ -646,6 +652,7 @@ async fn attachment_only_schedule_stays_selected_on_remount_but_not_new_host(
             target,
             Some((data.clone(), seat.clone())),
             path.clone(),
+            None,
             window,
             cx,
         )
@@ -687,6 +694,7 @@ async fn attachment_only_schedule_stays_selected_on_remount_but_not_new_host(
             target,
             Some((data.clone(), seat.clone())),
             path.clone(),
+            None,
             window,
             cx,
         )
@@ -719,6 +727,7 @@ async fn attachment_only_schedule_stays_selected_on_remount_but_not_new_host(
             target,
             Some((fresh.clone(), seat.clone())),
             path.clone(),
+            None,
             window,
             cx,
         )
@@ -743,6 +752,7 @@ async fn attachment_only_schedule_stays_selected_on_remount_but_not_new_host(
             target,
             Some((data.clone(), seat.clone())),
             path.clone(),
+            None,
             window,
             cx,
         )
@@ -812,6 +822,7 @@ async fn attachment_only_schedule_stays_selected_on_remount_but_not_new_host(
             target,
             Some((data.clone(), seat.clone())),
             path.clone(),
+            None,
             window,
             cx,
         )
@@ -863,6 +874,7 @@ async fn scheduled_draft_keeps_intent_across_remount_and_clears_with_text(
             target,
             Some((data.clone(), seat.clone())),
             path.clone(),
+            None,
             window,
             cx,
         )
@@ -909,6 +921,7 @@ async fn scheduled_draft_keeps_intent_across_remount_and_clears_with_text(
                 target,
                 Some((data.clone(), seat.clone())),
                 path.clone(),
+                None,
                 window,
                 cx,
             )
@@ -1034,6 +1047,7 @@ async fn hull_draft_survives_remount_without_a_project(test_cx: &mut gpui::TestA
             target,
             None,
             path.clone(),
+            None,
             window,
             cx,
         )
@@ -1058,6 +1072,7 @@ async fn hull_draft_survives_remount_without_a_project(test_cx: &mut gpui::TestA
             target,
             None,
             path.clone(),
+            None,
             window,
             cx,
         )

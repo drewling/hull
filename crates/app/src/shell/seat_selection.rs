@@ -154,7 +154,18 @@ impl AppShell {
                 let refresh_project_home = std::rc::Rc::new(cx.listener(|shell, _, _, cx| {
                     shell.request_project_home_load(cx);
                 }));
-                let view = match SeatViewEntity::new(host, target, Some((data, seat)), window, cx) {
+                let transcript = self
+                    .team_tiles
+                    .as_ref()
+                    .and_then(|tiles| tiles.read(cx).transcript(target.seat));
+                let view = match SeatViewEntity::new_with_transcript(
+                    host,
+                    target,
+                    Some((data, seat)),
+                    transcript,
+                    window,
+                    cx,
+                ) {
                     Ok(view) => view,
                     Err(error) => {
                         self.new_work_notice = Some(error.to_owned());

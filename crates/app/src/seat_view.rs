@@ -410,6 +410,17 @@ impl SeatView {
         window: &mut Window,
         cx: &mut gpui::App,
     ) -> Result<Entity<Self>, &'static str> {
+        Self::new_with_transcript(data, target, project_seat, None, window, cx)
+    }
+
+    pub(crate) fn new_with_transcript(
+        data: RuntimeHostData,
+        target: SeatViewTarget,
+        project_seat: Option<(RuntimeProjectData, RuntimeSeatView)>,
+        transcript: Option<Entity<crate::transcript::TranscriptView>>,
+        window: &mut Window,
+        cx: &mut gpui::App,
+    ) -> Result<Entity<Self>, &'static str> {
         Self::validate_target(target, project_seat.as_ref(), data.hull_seat_id())?;
         let preferences_path = crate::voice_preferences::preferences_path(data.data_dir());
         Ok(cx.new(|cx| {
@@ -418,6 +429,7 @@ impl SeatView {
                 target,
                 project_seat,
                 preferences_path,
+                transcript,
                 window,
                 cx,
             )
@@ -434,6 +446,7 @@ impl SeatView {
         target: SeatViewTarget,
         project_seat: Option<(RuntimeProjectData, RuntimeSeatView)>,
         draft_preferences_path: PathBuf,
+        transcript: Option<Entity<crate::transcript::TranscriptView>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -502,15 +515,17 @@ impl SeatView {
             .as_ref()
             .map_or(Err(ViewError::Unknown), |(_, seat)| seat.current_run);
         let overflow_focus = cx.focus_handle().tab_stop(true);
-        let transcript = cx.new(|cx| {
-            crate::transcript::TranscriptView::new(
-                data.clone(),
-                target,
-                seat_name.clone(),
-                project_seat.as_ref().map(|(_, seat)| seat),
-                window,
-                cx,
-            )
+        let transcript = transcript.unwrap_or_else(|| {
+            cx.new(|cx| {
+                crate::transcript::TranscriptView::new(
+                    data.clone(),
+                    target,
+                    seat_name.clone(),
+                    project_seat.as_ref().map(|(_, seat)| seat),
+                    window,
+                    cx,
+                )
+            })
         });
         cx.observe(&transcript, |_, _, cx| cx.notify()).detach();
         let transcript_subscription = cx.subscribe_in(
@@ -715,6 +730,7 @@ impl SeatView {
             welcome_example_focus: std::array::from_fn(|_| {
                 (cx.focus_handle(), std::rc::Rc::default())
             }),
+            context_usage: transcript.read(cx).context_usage(),
             transcript,
             team_tiles: None,
             file_preview,
@@ -722,7 +738,6 @@ impl SeatView {
             terminal: None,
             terminal_task: None,
             _transcript_subscription: transcript_subscription,
-            context_usage: hull_runtime::ContextUsageState::Unknown,
             todo_view,
             todo_subscription,
             todo_open: false,

@@ -1279,6 +1279,10 @@ impl TranscriptView {
         self.refresh_run_content(run, cx);
     }
 
+    pub(crate) fn context_usage(&self) -> hull_runtime::ContextUsageState {
+        self.context_usage
+    }
+
     fn set_context_usage(
         &mut self,
         usage: hull_runtime::ContextUsageState,

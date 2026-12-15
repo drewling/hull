@@ -673,7 +673,7 @@ impl HullChatResponseFixture {
         let (harness, window) = test_cx.add_window_view(move |window, cx| {
             let view = cx.new(|cx| {
                 SeatView::new_with_draft_preferences_path(
-                    data, target, None, draft_path, window, cx,
+                    data, target, None, draft_path, None, window, cx,
                 )
             });
             let harness = cx.new(|_| SeatViewFocusHarness { view });
@@ -2421,7 +2421,9 @@ async fn returning_to_a_chat_shows_the_composer_docked_not_gliding(
     let draft_path = fixture.root.path().join("composer-draft.json");
     let (page, window) = test_cx.add_window_view(move |window, cx| {
         let view = cx.new(|cx| {
-            SeatView::new_with_draft_preferences_path(data, target, None, draft_path, window, cx)
+            SeatView::new_with_draft_preferences_path(
+                data, target, None, draft_path, None, window, cx,
+            )
         });
         HideableSeat {
             view,
