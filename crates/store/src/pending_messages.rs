@@ -399,7 +399,7 @@ impl Store {
 
     /// Attach messages waiting for this running seat.
     ///
-    /// Project seats receive ordinary teammate and Hull updates in order. Hull receives only
+    /// Project seats receive teammate updates in order. Hull assignments keep independent outcomes. Hull receives only
     /// checked replies, keeping grouped handoffs intact. User input stays queued.
     ///
     /// # Errors
@@ -433,6 +433,8 @@ impl Store {
                         eligible.push(*task);
                     }
                 }
+            } else {
+                eligible.extend_from_slice(checked);
             }
             let pending = Self::read_pending(
                 &transaction,
@@ -1099,14 +1101,12 @@ impl Store {
                  FROM pending_messages JOIN seats ON seats.id = pending_messages.seat_id
                  WHERE seats.project_id IS ?1 AND claimed_run IS NULL
                  AND NOT (seats.project_id IS NULL AND pending_messages.task_id IS NOT NULL)
-                 AND (?2 IS NULL OR (
-                    ?1 IS NOT NULL AND pending_messages.seat_id=?3 AND pending_messages.from_seat!=pending_messages.seat_id
-                       AND message_json IS NULL
-                 ) OR (pending_messages.seat_id=?3 AND message_json IS NULL
-                    AND pending_messages.id IN (SELECT reply_message_id FROM tasks
+                 AND (?2 IS NULL OR (pending_messages.seat_id=?3 AND message_json IS NULL AND (
+                    (?1 IS NOT NULL AND pending_messages.task_id IN (SELECT value FROM json_each(?4)))
+                    OR pending_messages.id IN (SELECT reply_message_id FROM tasks
                         WHERE requester_run=?2 AND requester_seat=?3
                         UNION ALL SELECT reply_message_id FROM tasks
-                        WHERE requester_seat=?3 AND id IN (SELECT value FROM json_each(?4)))))
+                        WHERE requester_seat=?3 AND id IN (SELECT value FROM json_each(?4))))))
                  ORDER BY pending_messages.created_at, pending_messages.rowid",
             )?;
         let rows = statement.query_map(

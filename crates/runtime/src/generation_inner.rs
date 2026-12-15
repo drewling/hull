@@ -124,6 +124,7 @@ impl Runtime {
             let mut final_reasoning = String::new();
             let mut yielding_for_reply = false;
             let mut delivered_answer = None;
+            let mut claimed_updates = Vec::new();
             let mut handoff = crate::tools::messaging::Handoff::default();
             let mut provider_error = None;
             let mut context_window_retry_used = false;
@@ -199,7 +200,11 @@ impl Runtime {
                         break;
                     }
                     // A checked handoff may finish during a later call, including the final draft.
-                    let checked = handoff.checked_results.clone();
+                    let checked = if project.is_some() {
+                        self.queued_teammate_tasks((project, owner))?
+                    } else {
+                        handoff.checked_results.clone()
+                    };
                     let incoming = match self.store_call(move |store| store.claim_run_replies(run,attempt,&checked)).await {
                         Ok(replies) => replies,
                         Err(error) => {
@@ -208,6 +213,7 @@ impl Runtime {
                         }
                     };
                     let automatic: &[Message] = if project.is_some() {
+                        claimed_updates.extend(incoming.iter().map(Message::id));
                         incoming.as_slice()
                     } else {
                         &[]
@@ -813,7 +819,7 @@ impl Runtime {
                 } else {
                     RunState::Failed
                 };
-                if state == RunState::Completed && project.is_some() {
+                if state == RunState::Completed && !claimed_updates.is_empty() {
                     match self
                         .store_call(move |store| store.claimed_project_tasks(run, owner))
                         .await
@@ -861,6 +867,20 @@ impl Runtime {
                 }
             }
             *terminal = terminal_state;
+            if matches!(terminal_state, Some(RunState::Cancelled | RunState::Failed))
+                && !claimed_updates.is_empty()
+            {
+                // Terminal cleanup releases claims. Stop-seat deletes them, so only requeue
+                // updates that survived and were removed from this run's live queue.
+                let pending = self
+                    .store_call(move |store| store.pending_messages(project))
+                    .await?;
+                for message in pending {
+                    if claimed_updates.contains(&message.id) {
+                        self.spawn_delivery(message);
+                    }
+                }
+            }
             if terminal_state == Some(RunState::Completed)
                 && let Some(project) = project
             {

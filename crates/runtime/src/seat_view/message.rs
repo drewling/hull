@@ -43,6 +43,19 @@ pub struct QueuedSeatMessageInfo {
 }
 
 /// A message the user typed, not one a teammate or Hull handed to the seat.
+// Direct assignments from Hull each owe their own result. A project teammate can
+// steer once delivery has validated and queued the saved task input.
+fn teammate_task(queued: &crate::QueuedSeatMessage) -> Option<TaskId> {
+    let pending = queued.pending_message.as_ref()?;
+    if pending.user_message.is_some()
+        || pending.from_seat == pending.seat
+        || pending.from_seat == SeatId::HULL_LEAD
+    {
+        return None;
+    }
+    pending.work.map(|(_, task)| task)
+}
+
 fn from_user(queued: &crate::QueuedSeatMessage) -> bool {
     queued
         .pending_message
@@ -207,6 +220,23 @@ impl Runtime {
         }
     }
 
+    pub(crate) fn queued_teammate_tasks(
+        &self,
+        key: crate::SeatKey,
+    ) -> Result<Vec<TaskId>, RuntimeError> {
+        let queues = self
+            .inner
+            .queued_seat_messages
+            .lock()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+        Ok(queues
+            .get(&key)
+            .into_iter()
+            .flat_map(|queue| &queue.messages)
+            .filter_map(|queued| teammate_task(queued))
+            .collect())
+    }
+
     /// The messages waiting for a busy seat's turn, in the order the seat will read them.
     ///
     /// # Errors
@@ -237,10 +267,7 @@ impl Runtime {
                 message: queued.input.message.clone(),
                 from_user: from_user(queued),
                 steering: queued.steer.is_some()
-                    || (recipient_is_running
-                        && queued.pending_message.as_ref().is_some_and(|pending| {
-                            pending.user_message.is_none() && pending.from_seat != pending.seat
-                        })),
+                    || (recipient_is_running && teammate_task(queued).is_some()),
             })
             .collect())
     }

@@ -29,8 +29,12 @@ The graph and the edge rules are in [RUST.md#layering](RUST.md#layering), enforc
 
 A project seat reads teammate updates before its next model request, after the current
 generation or tool batch. A final draft goes through the same check before the turn ends.
-Steer uses that boundary for user corrections. Queue saves a separate turn. A message
-that misses the boundary remains available for the next turn.
+Send and Return steer user corrections by default. Settings > Input can switch them
+to Queue, which saves a separate turn. Command-Return reverses the choice once.
+A message that misses the boundary remains available for the next turn. Hull's
+independent assignments keep separate turns so each gets its own outcome.
+If a reader fails, its saved teammate updates return to delivery. Stop Seat
+removes pending work before cancelling the reader.
 
 Only an explicit interrupt stops the current turn. For an urgent `send_message` to a
 project seat, save the instruction and put it ahead of waiting work before cancelling
