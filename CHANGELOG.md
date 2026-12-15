@@ -2,6 +2,20 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-beta.7 (2026-12-15)
+
+### New
+
+- Teammates can explicitly interrupt a seat for a time-critical change. Hull saves the urgent message first, stops the current turn and handles the urgent message next. Your queued messages keep their order.
+
+### Improved
+
+- Send and Return now **steer** by default. A busy seat reads your message at its next model call, after the current response or group of tools finishes. To queue a separate turn by default, turn off **Steer messages to busy seats** in **Settings → Input**. Press **⌘Return** to switch just for one message.
+
+### Fixed
+
+- Project teammates’ updates could sit in the queue while a seat kept working on outdated instructions. They now reach the next model call even when you’ve chosen Queue for your own messages.
+
 ## v0.1.0-beta.6 (2026-12-14)
 
 ### New
