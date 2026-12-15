@@ -101,7 +101,7 @@ impl Store {
         })
     }
 
-    /// Reads all project tasks with an actual pending delivery or a persisted running run.
+    /// Reads all project tasks with a pending delivery, an unstarted assignment or a running turn.
     ///
     /// Scope, cancellation, and pending-obligation facts are
     /// read in one SQLite transaction. A task without a persisted `WorkSnapshot` has unavailable
@@ -193,26 +193,26 @@ fn load_pending_obligations(
     transaction: &rusqlite::Transaction<'_>,
     task: TaskId,
 ) -> Result<PendingWorkObligations, StoreError> {
-    let count: i64 = transaction.query_row(
-        "SELECT COUNT(*) FROM pending_messages WHERE task_id=?1 AND claimed_run IS NULL",
-        [task.to_string()],
-        |row| row.get(0),
-    )?;
+    // A new assignment may have a scheduled wake instead of a message. Once started,
+    // only undelivered messages count, and a reply belongs to its recipient.
     let mut statement = transaction.prepare(
-        "SELECT DISTINCT t.owner FROM tasks t JOIN pending_messages p ON p.task_id=t.id
-         WHERE t.id=?1 AND t.owner IS NOT NULL AND p.claimed_run IS NULL ORDER BY t.owner",
+        "SELECT seat_id, COUNT(*) FROM pending_messages
+         WHERE task_id=?1 AND claimed_run IS NULL GROUP BY seat_id
+         UNION ALL
+         SELECT owner, 1 FROM tasks WHERE id=?1 AND owner IS NOT NULL AND state='pending'
+           AND NOT EXISTS(SELECT 1 FROM runs WHERE task_id=?1)
+           AND NOT EXISTS(SELECT 1 FROM pending_messages WHERE task_id=?1)
+         ORDER BY 1",
     )?;
-    let owner_rows = statement.query_map([task.to_string()], |row| row.get::<_, String>(0))?;
-    let owner_seat_ids = owner_rows
-        .map(|row| parse_id::<SeatId>(&row?))
-        .collect::<Result<Vec<SeatId>, StoreError>>()?;
+    let mut rows = statement.query([task.to_string()])?;
+    let mut count = 0;
+    let mut owner_seat_ids = Vec::new();
+    while let Some(row) = rows.next()? {
+        owner_seat_ids.push(parse_id::<SeatId>(&row.get::<_, String>(0)?)?);
+        count += row.get::<_, usize>(1)?;
+    }
     Ok(PendingWorkObligations {
-        count: usize::try_from(count).map_err(|source| {
-            StoreError::caused(
-                StoreError::Persistence(crate::PersistenceError::MalformedRecord),
-                source,
-            )
-        })?,
+        count,
         owner_seat_ids,
     })
 }
