@@ -1051,17 +1051,16 @@ async fn only_the_users_queued_message_can_be_taken_back() {
 }
 
 #[tokio::test]
-async fn a_steered_user_correction_reaches_the_next_model_call_once() {
+async fn a_steered_user_correction_replaces_a_held_final_response() {
     let root = tempfile::tempdir().unwrap();
     let (started, release) = (
         Arc::new(tokio::sync::Notify::new()),
         Arc::new(tokio::sync::Notify::new()),
     );
-    let provider =
-        Arc::new(
-            ScriptedProvider::new(vec![text_turn("draft"), text_turn("corrected")])
-                .with_gate_at_call(0, started.clone(), release.clone()),
-        );
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![text_turn("draft"), text_turn("corrected")])
+            .with_gate(started.clone(), release.clone()),
+    );
     let ids = BusySeat {
         project: ProjectId::new(),
         alpha: SeatId::new(),
@@ -1120,6 +1119,77 @@ async fn a_steered_user_correction_reaches_the_next_model_call_once() {
             .queued_seat_messages(Some(ids.project), ids.bravo)
             .unwrap()
             .is_empty()
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_steered_correction_stays_queued_when_the_active_run_is_cancelled() {
+    let root = tempfile::tempdir().unwrap();
+    let (started, release) = (
+        Arc::new(tokio::sync::Notify::new()),
+        Arc::new(tokio::sync::Notify::new()),
+    );
+    let dropped = Arc::new(tokio::sync::Notify::new());
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![
+            text_turn("interrupted"),
+            text_turn("correction handled"),
+        ])
+        .with_gate_at_call(0, started.clone(), release)
+        .with_gate_drop_observation(dropped.clone()),
+    );
+    let ids = BusySeat {
+        project: ProjectId::new(),
+        alpha: SeatId::new(),
+        bravo: SeatId::new(),
+        task: TaskId::new(),
+    };
+    let runtime = busy_seat_runtime(root.path(), provider.clone(), ids).await;
+    let first_input = user_input(
+        ids,
+        vec![ContentBlock::Text {
+            text: "prepare the release".into(),
+        }],
+    );
+    let first_run = first_input.execution.run;
+    let first = runtime
+        .send_to_seat_with_cancellation(first_input, CancellationToken::new())
+        .await
+        .unwrap();
+    started.notified().await;
+    let correction = user_input(
+        ids,
+        vec![ContentBlock::Text {
+            text: "keep the changelog concise".into(),
+        }],
+    );
+    let correction_run = correction.execution.run;
+    let correction = runtime
+        .send_to_seat_with_cancellation(correction, CancellationToken::new())
+        .await
+        .unwrap();
+    until_queued(&runtime, ids, 1).await;
+    assert!(
+        runtime
+            .steer_queued_seat_message(correction_run)
+            .await
+            .unwrap()
+    );
+    assert!(runtime.cancel_seat_message(first_run).await.unwrap());
+    dropped.notified().await;
+    assert!(matches!(
+        first.wait_for_completion().await,
+        Err(RuntimeError::Provider(
+            hull_providers::ProviderError::Cancelled
+        ))
+    ));
+    correction.wait_for_completion().await.unwrap();
+    assert_eq!(provider.request_count(), 2);
+    assert!(
+        provider
+            .requests(|requests| format!("{:?}", requests[1].messages))
+            .contains("keep the changelog concise")
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
