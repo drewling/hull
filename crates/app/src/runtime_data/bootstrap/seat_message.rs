@@ -209,6 +209,7 @@ impl super::RuntimeHostData {
             .into_iter()
             .map(|queued| QueuedMessage {
                 run: queued.run,
+                steering: queued.steering,
                 text: user_text(&queued.message),
                 sender: (!queued.from_user).then(|| {
                     queued
@@ -219,6 +220,15 @@ impl super::RuntimeHostData {
                 }),
             })
             .collect())
+    }
+
+    pub(crate) async fn steer_queued_seat_message(&self, run: RunId) -> Result<bool, String> {
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move { runtime.steer_queued_seat_message(run).await })
+            .await
+            .map_err(|_| "Hull stopped before the correction could be confirmed.".to_owned())?
+            .map_err(|error| error.to_string())
     }
 
     /// Takes back a message still waiting for its busy seat and returns what the user wrote; None
@@ -402,7 +412,7 @@ async fn receive_seat_message(
     ));
     // A closed `queued` channel means the seat took the message at once.
     tokio::select! {
-        started = &mut admission => started.map(SeatMessageResult::Started),
+        started = &mut admission => started.map(|run| run.map_or(SeatMessageResult::Steered, SeatMessageResult::Started)),
         Ok(()) = &mut queued => Ok(SeatMessageResult::Queued(QueuedSeatMessage { run, admission })),
     }
 }
@@ -419,7 +429,7 @@ async fn await_admission(
     mut started: oneshot::Receiver<StartedSeatMessage>,
     mut completion: oneshot::Receiver<SeatMessageCompletion>,
     tool_activity: Option<hull_runtime::ToolActivitySubscription>,
-) -> Result<StartedRun, String> {
+) -> Result<Option<StartedRun>, String> {
     const UNCONFIRMED: &str =
         "Couldn't confirm the message. Check the transcript before sending again.";
     // Stop drops a message still waiting for the seat's turn; it never reached the seat.
@@ -435,11 +445,12 @@ async fn await_admission(
     tokio::select! {
         receipt = &mut started => match receipt {
             Ok(Ok((event, provisional))) if event.project == project && event.task == task && event.owner == owner && event.run == run => {
-                Ok(StartedRun {
+                Ok(Some(StartedRun {
                     project, task, owner, run, attempt: event.attempt, tool_activity, provisional, completion,
-                })
+                }))
             }
             Ok(Ok(_)) => Err("Hull stopped before the run could be observed.".to_owned()),
+            Ok(Err(hull_runtime::RuntimeError::RunSteered)) => Ok(None),
             Ok(Err(error)) => Err(unconfirmed(&error)),
             Err(_) => Err("Hull stopped before the run could be observed.".to_owned()),
         },
@@ -447,12 +458,13 @@ async fn await_admission(
             let result = result.map_err(|_| "Hull stopped before the message could be confirmed.".to_owned())?;
             let (event, provisional) = match started.try_recv() {
                 Ok(Ok((event, provisional))) if event.project == project && event.task == task && event.owner == owner && event.run == run => (event, provisional),
+                Ok(Err(hull_runtime::RuntimeError::RunSteered)) => return Ok(None),
                 Ok(Err(error)) => return Err(unconfirmed(&error)),
                 _ => return Err(UNCONFIRMED.to_owned()),
             };
             let (sender, completion) = oneshot::channel();
             drop(sender.send(result));
-            Ok(StartedRun {
+            Ok(Some(StartedRun {
                 project,
                 task,
                 owner,
@@ -461,7 +473,7 @@ async fn await_admission(
                 tool_activity,
                 provisional,
                 completion,
-            })
+            }))
         }
     }
 }

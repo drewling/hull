@@ -107,13 +107,15 @@ pub(crate) struct StartedRun {
 /// taken back until then.
 pub(crate) struct QueuedSeatMessage {
     pub run: RunId,
-    /// Resolves when the seat reads the message, or says why it never will.
-    pub admission:
-        std::pin::Pin<Box<dyn std::future::Future<Output = Result<StartedRun, String>> + Send>>,
+    /// None when the correction joined the current turn instead of starting its own.
+    pub admission: std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<Option<StartedRun>, String>> + Send>,
+    >,
 }
 
 /// A message waiting for its busy seat, as the seat will read it.
 pub(crate) struct QueuedMessage {
+    pub steering: bool,
     pub run: RunId,
     pub text: String,
     /// Who sent it when it is not the user's own message, which only the user's can be taken back.
@@ -132,6 +134,7 @@ pub(crate) struct TakenBackMessage {
 pub(crate) enum SeatMessageResult {
     Started(StartedRun),
     Queued(QueuedSeatMessage),
+    Steered,
     Compacted,
     Cleared,
 }

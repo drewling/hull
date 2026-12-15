@@ -879,6 +879,7 @@ impl SeatView {
             self.pending_sent_drafts.clear();
             self.queued_sends.clear();
             self.taking_back.clear();
+            self.expanded_queue_message = None;
             self.failed_sent_drafts.clear();
             self.dismiss_provider_recovery_toast(cx);
             self.clear_effort_retry(window, cx);

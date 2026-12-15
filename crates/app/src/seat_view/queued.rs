@@ -68,7 +68,7 @@ impl SeatView {
     fn queued_message_settled(
         &mut self,
         run: RunId,
-        result: Result<StartedRun, String>,
+        result: Result<Option<StartedRun>, String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -80,7 +80,12 @@ impl SeatView {
             return;
         };
         match result {
-            Ok(started) => {
+            Ok(None) => {
+                self.queued_sends.remove(index);
+                self.pending_sent_drafts
+                    .retain(|pending| pending.run != run);
+            }
+            Ok(Some(started)) => {
                 self.queued_sends.remove(index);
                 self.attach_started_run(started, cx);
             }
@@ -100,6 +105,25 @@ impl SeatView {
             }
         }
         self.refresh_queued_messages(cx);
+    }
+
+    fn steer_message(&mut self, run: RunId, cx: &mut Context<Self>) {
+        let data = self.data.clone();
+        let target = self.target;
+        cx.spawn(async move |this, cx| {
+            let result = data.steer_queued_seat_message(run).await;
+            // The view may have closed while the seat was accepting the correction.
+            this.update(cx, |this, cx| {
+                if this.target == target {
+                    match result {
+                        Ok(true) => {}
+                        Ok(false) => this.composer_error = Some("This message can no longer join the current turn. Check the queue and transcript.".into()),
+                        Err(error) => this.composer_error = Some(error.into()),
+                    }
+                    this.refresh_queued_messages(cx);
+                }
+            }).ok();
+        }).detach();
     }
 
     pub(super) fn take_back_message(&mut self, run: RunId, cx: &mut Context<Self>) {
@@ -305,7 +329,15 @@ impl SeatView {
                                         )
                                         .font_weight(gpui::FontWeight::SEMIBOLD),
                                     )
-                                    .child(label("Queued".into(), theme.text_muted)),
+                                    .child(label(
+                                        if queued.steering {
+                                            "Next model call"
+                                        } else {
+                                            "Queued"
+                                        }
+                                        .into(),
+                                        theme.text_muted,
+                                    )),
                             )
                             .child(
                                 div()
@@ -327,6 +359,27 @@ impl SeatView {
                                             }),
                                         )
                                     }))
+                                    .children((queued.sender.is_none() && !queued.steering).then(
+                                        || {
+                                            crate::components::action_button(
+                                                format!("seat-chat.steer-{run}"),
+                                                crate::components::ActionVariant::Quiet,
+                                                crate::components::ActionSize::Small,
+                                            )
+                                            .label("Steer")
+                                            .tooltip("Send to the current turn")
+                                            .accessibility_label("Send to the current turn")
+                                            .debug_selector(move || {
+                                                format!("seat-chat.steer-{index}")
+                                            })
+                                            .disabled(self.taking_back.contains(&run))
+                                            .on_click(
+                                                cx.listener(move |this, _, _, cx| {
+                                                    this.steer_message(run, cx)
+                                                }),
+                                            )
+                                        },
+                                    ))
                                     .children(
                                         interrupt_hint
                                             .clone()
