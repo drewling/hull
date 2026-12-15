@@ -23,7 +23,7 @@ const MAX_SKILL_LIST_ENTRIES: usize = 50;
 const BUILTIN_SKILLS: &[(&str, &str, &str)] = &[
     (
         "hull-app",
-        "How Hull's app features work (seat model, Inbox, Away, routines, settings, getting a seat's answer back) and when to use an app control or another seat. Load when the user asks how Hull works.",
+        "Using Hull features, project secrets, settings, seats, Inbox, Away and routines. Which actions to delegate or leave to the user.",
         include_str!("skills/hull-app.txt"),
     ),
     (

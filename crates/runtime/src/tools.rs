@@ -1872,7 +1872,7 @@ pub(crate) fn project_shell_schema() -> hull_core::ToolSchema {
         "shell",
         serde_json::json!({
             "type": "object",
-            "description": "Run a command in the user's login shell on their Mac. Use it for builds, tests, git and installed command-line tools. Your own project's secrets are environment variables. Use compgen -e to list variable names only. Reference variables directly and never print values or ask for them in chat.",
+            "description": "Run /bin/sh with the login environment. Only your own project's shell gets its secrets. Use compgen -e for names and reference $NAME directly. Never print values or ask for them in chat.",
             "properties": {
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project. Hull chat runs in the user's home folder when omitted."},
                 "action": {
