@@ -65,7 +65,7 @@ async fn native_refusal_stops_search_before_fallback() {
     );
     let native = crate::NativeSearchContext::new(Arc::new(RefusingProvider), route).unwrap();
     assert!(matches!(
-        tool.search_routes(None, "query", 8, &CancellationToken::new(), Some(&native))
+        tool.search_routes("query", 8, &CancellationToken::new(), Some(&native))
             .await,
         Err(SearchFailure::Refused)
     ));
@@ -215,7 +215,7 @@ async fn native_search_serves_a_model_absent_from_the_bundled_catalog() {
     );
     let native = crate::NativeSearchContext::new(provider, unlisted_model_route()).unwrap();
     let output = offline_tool(scratch.path())
-        .search_routes(None, "query", 8, &CancellationToken::new(), Some(&native))
+        .search_routes("query", 8, &CancellationToken::new(), Some(&native))
         .await
         .ok()
         .unwrap();
@@ -234,7 +234,7 @@ async fn failed_native_search_advances_to_the_next_route_and_reports_skips() {
     );
     let native = crate::NativeSearchContext::new(provider, unlisted_model_route()).unwrap();
     let output = offline_tool(scratch.path())
-        .search_routes(None, "query", 8, &CancellationToken::new(), Some(&native))
+        .search_routes("query", 8, &CancellationToken::new(), Some(&native))
         .await
         .ok()
         .unwrap();
@@ -257,7 +257,7 @@ async fn rejected_native_request_is_named_for_the_seat() {
     );
     let native = crate::NativeSearchContext::new(provider, unlisted_model_route()).unwrap();
     let output = offline_tool(scratch.path())
-        .search_routes(None, "query", 8, &CancellationToken::new(), Some(&native))
+        .search_routes("query", 8, &CancellationToken::new(), Some(&native))
         .await
         .ok()
         .unwrap();
@@ -272,4 +272,27 @@ async fn rejected_native_request_is_named_for_the_seat() {
             .unwrap()
             .starts_with("scripted-native rejected the search request.")
     );
+}
+
+#[tokio::test]
+async fn a_named_project_key_never_falls_back_to_global_search() {
+    use hull_core::{ProjectId, ToolCall, ToolCallId, ToolOutcome};
+    let scratch = tempfile::tempdir().unwrap();
+    let tool = offline_tool(scratch.path());
+    for (project, expected) in [
+        (None, "project_required"),
+        (Some(ProjectId::new()), "project_key_missing"),
+    ] {
+        let call = ToolCall::new(
+            ToolCallId::new(),
+            "web_search",
+            serde_json::json!({"query":"hello","project_key":"research"}),
+        )
+        .unwrap();
+        let result = tool
+            .invoke_search(project, call, CancellationToken::new(), None)
+            .await
+            .unwrap();
+        assert!(matches!(result, ToolOutcome::Error {code, ..} if code == expected));
+    }
 }

@@ -75,11 +75,11 @@ mod project_home_metadata;
 mod project_home_rendering;
 mod project_home_view;
 mod project_instructions;
-mod project_secrets;
 mod project_management;
 mod project_rename;
 mod project_root_recovery;
 mod project_scope_slices;
+mod project_secrets;
 mod run_changes;
 use crate::routines_view::RoutinesView;
 use crate::runtime_data::{

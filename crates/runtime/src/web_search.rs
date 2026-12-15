@@ -34,7 +34,8 @@ fn tool_schema() -> Value {
         "description": "Search the web and return matching pages with titles, URLs and optional snippets. A null snippet means no excerpt was returned. Use web_fetch on the relevant page when you need supporting text.",
         "properties": {
             "query": {"type": "string", "minLength": 1, "maxLength": 512},
-            "max_results": {"type": "integer"}
+            "max_results": {"type": "integer"},
+            "project_key": {"type":"string","description":"For Exa search with a named key in this project's Secrets, pass its name only. Never ask for or supply a key value."}
         },
         "required": ["query"],
         "additionalProperties": false
@@ -153,6 +154,7 @@ struct WebSearchTool {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SearchArguments {
+    project_key: Option<String>,
     query: String,
     max_results: Option<usize>,
 }
@@ -334,7 +336,6 @@ fn unavailable_message(attempts: &[SearchAttempt]) -> String {
 impl WebSearchTool {
     async fn search_routes(
         &self,
-        project: Option<ProjectId>,
         query: &str,
         max_results: usize,
         cancellation: &CancellationToken,
@@ -350,28 +351,11 @@ impl WebSearchTool {
         let mut keyed = Vec::new();
         let mut unkeyed = Vec::new();
         for provider in WebSearchProvider::ALL {
-            let key = match project {
-                Some(project) => {
-                    match crate::project_secrets::web_search_secret(project, provider) {
-                        Ok(Some(key)) => Ok(Some(key)),
-                        Ok(None) => saved_key(&self.data_dir, provider)
-                            .map(|key| key.map(hull_providers::adapters::Secret::new))
-                            .map_err(|_| SearchFailure::Unavailable),
-                        Err(_) => Err(SearchFailure::Unavailable),
-                    }
-                }
-                None => saved_key(&self.data_dir, provider)
-                    .map(|key| key.map(hull_providers::adapters::Secret::new))
-                    .map_err(|_| SearchFailure::Unavailable),
-            };
-            match key {
+            match saved_key(&self.data_dir, provider) {
                 Ok(Some(key)) => keyed.push((provider, Some(key))),
                 Ok(None) => unkeyed.push(provider),
-                Err(_) => {
-                    tracing::warn!(
-                        provider = provider.label(),
-                        "could not read web search credential"
-                    );
+                Err(error) => {
+                    tracing::warn!(%error, provider = provider.label(), "could not read web search credential");
                     state.attempts.push(SearchAttempt {
                         provider: provider.label(),
                         reason: "credential_unavailable",
@@ -396,13 +380,7 @@ impl WebSearchTool {
                 continue;
             }
             let reason = match self
-                .search_provider(
-                    provider,
-                    key.as_ref().map(hull_providers::adapters::Secret::expose),
-                    query,
-                    max_results,
-                    cancellation,
-                )
+                .search_provider(provider, key.as_deref(), query, max_results, cancellation)
                 .await
             {
                 Ok(found) if found.is_empty() => "empty_results",
@@ -636,13 +614,58 @@ impl WebSearchTool {
                     "Web search could not initialize its HTTP client. Check the host TLS and network configuration, then restart Hull.",
                 ));
             }
-            let operation = self.search_routes(
-                project,
-                query,
-                max_results,
-                &cancellation,
-                native_search.as_ref(),
-            );
+            let name = arguments.project_key.as_deref().map(str::trim);
+            let scoped = if let Some(project) = project {
+                let key = tokio::task::spawn_blocking(move || {
+                    crate::project_secrets::web_search_secret(project, WebSearchProvider::Exa)
+                })
+                .await;
+                match key {
+                    Ok(Ok(Some((saved, key)))) if name.is_none_or(|name| saved == name) => {
+                        Some(key)
+                    }
+                    Ok(Ok(None)) if name.is_none() => None,
+                    Ok(Ok(_)) => {
+                        return Ok(tool_error(
+                            "project_key_missing",
+                            "The named Exa key is not available. Check Secrets in the project menu.",
+                        ));
+                    }
+                    _ => {
+                        return Ok(tool_error(
+                            "project_key_locked",
+                            "Couldn’t read this project’s Exa key. Check that the login Keychain is unlocked.",
+                        ));
+                    }
+                }
+            } else if name.is_some() {
+                return Ok(tool_error(
+                    "project_required",
+                    "Named search keys are only available inside their project.",
+                ));
+            } else {
+                None
+            };
+            let operation = async {
+                if let Some(key) = scoped {
+                    let results = self
+                        .search_provider(
+                            WebSearchProvider::Exa,
+                            Some(key.expose()),
+                            query,
+                            max_results,
+                            &cancellation,
+                        )
+                        .await?;
+                    return Ok(SearchState {
+                        results,
+                        ..Default::default()
+                    }
+                    .into_output(query, max_results));
+                }
+                self.search_routes(query, max_results, &cancellation, native_search.as_ref())
+                    .await
+            };
             let result = tokio::select! {
                 () = cancellation.cancelled() => Err(SearchFailure::Cancelled),
                 result = tokio::time::timeout(REQUEST_DEADLINE, operation) => {
@@ -667,7 +690,10 @@ impl WebSearchTool {
                     "credential_rejected",
                     "A configured web search provider rejected its credentials. Check the provider key configuration.",
                 )),
-                Err(SearchFailure::RateLimited(_)) => Err(ToolFailure),
+                Err(SearchFailure::RateLimited(_)) => Ok(tool_error(
+                    "rate_limited",
+                    "Search is temporarily rate limited. Wait before trying again.",
+                )),
                 Err(SearchFailure::Unavailable) => Ok(tool_error(
                     "provider_unavailable",
                     "Web search providers are unavailable.",

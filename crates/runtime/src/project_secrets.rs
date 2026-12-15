@@ -42,25 +42,16 @@ fn remove_web_search_secret(
         .map_err(|_| RuntimeError::ProjectWebSearchKeyUnavailable)
 }
 
-fn web_search_secret_name(
-    project: ProjectId,
-    provider: WebSearchProvider,
-) -> Result<Option<String>, RuntimeError> {
-    gpui_platform_apple::keychain::read_credentials(&service(project, provider))
-        .map(|secret| secret.map(|(name, _)| name))
-        .map_err(|_| RuntimeError::ProjectWebSearchKeyUnavailable)
-}
-
 pub(crate) fn web_search_secret(
     project: ProjectId,
     provider: WebSearchProvider,
-) -> Result<Option<Secret>, RuntimeError> {
+) -> Result<Option<(String, Secret)>, RuntimeError> {
     let secret = gpui_platform_apple::keychain::read_credentials(&service(project, provider))
         .map_err(|_| RuntimeError::ProjectWebSearchKeyUnavailable)?;
     secret
-        .map(|(_, value)| {
+        .map(|(name, value)| {
             String::from_utf8(value)
-                .map(Secret::new)
+                .map(|value| (name, Secret::new(value)))
                 .map_err(|_| RuntimeError::ProjectWebSearchKeyUnavailable)
         })
         .transpose()
@@ -90,8 +81,10 @@ impl Runtime {
         project: ProjectId,
         provider: WebSearchProvider,
     ) -> Result<Option<String>, RuntimeError> {
-        self.blocking_call(move || web_search_secret_name(project, provider))
-            .await
+        self.blocking_call(move || {
+            web_search_secret(project, provider).map(|key| key.map(|(name, _)| name))
+        })
+        .await
     }
 
     /// Removes the active `provider` key for `project` from the local login Keychain.
