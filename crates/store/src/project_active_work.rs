@@ -68,7 +68,10 @@ impl Store {
                                  OR COALESCE(octet_length(t.cancellation_source_run_id),0) > 64
                              ))) AS oversized
                         FROM tasks t WHERE t.project_id=?1
-                          AND ((t.owner IS NOT NULL AND t.state='pending') OR EXISTS(SELECT 1 FROM runs r WHERE r.project_id=t.project_id AND r.task_id=t.id AND r.state='running'))
+                          AND (EXISTS(SELECT 1 FROM pending_messages p WHERE p.task_id=t.id AND p.claimed_run IS NULL)
+                               OR (t.owner IS NOT NULL AND t.state='pending'
+                                   AND NOT EXISTS(SELECT 1 FROM runs r WHERE r.task_id=t.id))
+                               OR EXISTS(SELECT 1 FROM runs r WHERE r.project_id=t.project_id AND r.task_id=t.id AND r.state='running'))
                     ) SELECT row_id,CASE WHEN octet_length(id) <= 64 THEN id END,title_bytes,running,oversized FROM candidates
                     WHERE ?2 IS NULL OR running<?2 OR (running=?2 AND id>?3)
                     ORDER BY running DESC,id ASC LIMIT ?4"
@@ -98,7 +101,7 @@ impl Store {
         })
     }
 
-    /// Reads all project tasks with a pending obligation or a persisted running run.
+    /// Reads all project tasks with an actual pending delivery or a persisted running run.
     ///
     /// Scope, cancellation, and pending-obligation facts are
     /// read in one SQLite transaction. A task without a persisted `WorkSnapshot` has unavailable
@@ -121,7 +124,9 @@ impl Store {
                      FROM tasks t
                      WHERE t.project_id=?1
                        AND (
-                         (t.owner IS NOT NULL AND t.state='pending')
+                         EXISTS(SELECT 1 FROM pending_messages p WHERE p.task_id=t.id AND p.claimed_run IS NULL)
+                         OR (t.owner IS NOT NULL AND t.state='pending'
+                             AND NOT EXISTS(SELECT 1 FROM runs r WHERE r.task_id=t.id))
                          OR EXISTS(SELECT 1 FROM runs r WHERE r.project_id=t.project_id AND r.task_id=t.id AND r.state='running')
                        )
                      ORDER BY
@@ -189,12 +194,13 @@ fn load_pending_obligations(
     task: TaskId,
 ) -> Result<PendingWorkObligations, StoreError> {
     let count: i64 = transaction.query_row(
-        "SELECT COUNT(*) FROM tasks WHERE id=?1 AND owner IS NOT NULL AND state='pending'",
+        "SELECT COUNT(*) FROM pending_messages WHERE task_id=?1 AND claimed_run IS NULL",
         [task.to_string()],
         |row| row.get(0),
     )?;
     let mut statement = transaction.prepare(
-        "SELECT owner FROM tasks WHERE id=?1 AND owner IS NOT NULL AND state='pending' ORDER BY owner",
+        "SELECT DISTINCT t.owner FROM tasks t JOIN pending_messages p ON p.task_id=t.id
+         WHERE t.id=?1 AND t.owner IS NOT NULL AND p.claimed_run IS NULL ORDER BY t.owner",
     )?;
     let owner_rows = statement.query_map([task.to_string()], |row| row.get::<_, String>(0))?;
     let owner_seat_ids = owner_rows
