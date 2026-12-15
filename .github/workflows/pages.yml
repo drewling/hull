@@ -33,6 +33,17 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
       - run: scripts/build-changelog
+      - name: Link downloads to the newest published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # GitHub lists same-day prereleases like beta.9 ahead of beta.10.
+          tag=$(gh release list --limit 100 --exclude-drafts --json tagName,publishedAt --jq 'max_by(.publishedAt).tagName')
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || exit 1
+          releases=https://github.com/drewling/hull/releases
+          sed -i "s|$releases\">Download|$releases/tag/$tag\">Download|g" website/*.html website/compare/*.html
+          sed -i "s|$releases'|$releases/tag/$tag'|g" 'guide/app/[[...slug]]/layout.tsx'
+          grep -Fq "$releases/tag/$tag" website/index.html
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
