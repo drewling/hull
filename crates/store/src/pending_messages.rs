@@ -399,8 +399,8 @@ impl Store {
 
     /// Attach messages waiting for this running seat.
     ///
-    /// Project seats receive teammate updates in order. Hull assignments keep independent outcomes. Hull receives only
-    /// checked replies, keeping grouped handoffs intact. User input stays queued.
+    /// Project seats steer ordinary updates and replies to this run. A final answer for another
+    /// run needs its own turn to reach the original requester. Hull keeps grouped handoffs intact.
     ///
     /// # Errors
     /// Rolls back the whole batch if the attempt changed or a transcript write failed.
@@ -1102,11 +1102,12 @@ impl Store {
                  WHERE seats.project_id IS ?1 AND claimed_run IS NULL
                  AND NOT (seats.project_id IS NULL AND pending_messages.task_id IS NOT NULL)
                  AND (?2 IS NULL OR (pending_messages.seat_id=?3 AND message_json IS NULL AND (
-                    (?1 IS NOT NULL AND pending_messages.task_id IN (SELECT value FROM json_each(?4)))
+                    (?1 IS NOT NULL AND pending_messages.task_id IN (SELECT value FROM json_each(?4))
+                        AND EXISTS(SELECT 1 FROM tasks WHERE id=pending_messages.task_id AND reply_message_id IS NULL))
                     OR pending_messages.id IN (SELECT reply_message_id FROM tasks
                         WHERE requester_run=?2 AND requester_seat=?3
                         UNION ALL SELECT reply_message_id FROM tasks
-                        WHERE requester_seat=?3 AND id IN (SELECT value FROM json_each(?4))))))
+                        WHERE ?1 IS NULL AND requester_seat=?3 AND id IN (SELECT value FROM json_each(?4))))))
                  ORDER BY pending_messages.created_at, pending_messages.rowid",
             )?;
         let rows = statement.query_map(
@@ -1322,18 +1323,30 @@ mod tests {
             })
             .unwrap();
         store.insert_pending_message(&pending, None).unwrap();
-        let claim = || {
+        let delivery = pending.work.unwrap().1;
+        let claim = |queued: &[TaskId]| {
             store
-                .claim_run_replies(run, crate::AttemptId::FIRST, &[])
+                .claim_run_replies(run, crate::AttemptId::FIRST, queued)
                 .unwrap()
         };
-        assert!(claim().is_empty());
+        assert!(claim(&[]).is_empty());
+        // Final deliveries are born settled, even while queued behind another task.
+        store
+            .with_connection(|connection| {
+                connection.execute(
+                    "UPDATE tasks SET reply_message_id=?1 WHERE id=?2",
+                    params![pending.id.to_string(), delivery.to_string()],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(claim(&[delivery]).is_empty());
         store.with_connection(|connection| {
             connection.execute("UPDATE tasks SET requester_run=?1, requester_seat=?2, reply_message_id=?3 WHERE id=?4",params![run.to_string(),seat.to_string(),pending.id.to_string(),task.to_string()])?;
             Ok(())
         }).unwrap();
-        assert_eq!(claim()[0].id(), pending.id);
-        assert!(claim().is_empty());
+        assert_eq!(claim(&[])[0].id(), pending.id);
+        assert!(claim(&[]).is_empty());
         assert!(store.pending_messages(Some(project)).unwrap().is_empty());
         assert_eq!(
             store.transcripts_for_run(run).unwrap()[0].message.id(),
