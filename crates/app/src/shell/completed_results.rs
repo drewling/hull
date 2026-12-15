@@ -1,4 +1,6 @@
 use super::*;
+use crate::voice_preferences::VoicePreferences;
+use hull_core::ClearedResults;
 use std::collections::HashMap;
 
 mod continuations;
@@ -23,6 +25,9 @@ pub(super) struct CompletedResults {
     pub(super) data: RuntimeProjectData,
     pub(super) items: CompletedResultsPage,
     pub(super) offset: usize,
+    pub(super) cleared: ClearedResults,
+    pub(super) undo: Option<ClearedResults>,
+    pub(super) expanded: std::collections::HashSet<hull_core::TaskId>,
     pub(super) loading_offset: Option<usize>,
     pub(super) accepting: Option<hull_core::TaskId>,
     pub(super) error: Option<String>,
@@ -105,6 +110,13 @@ impl CompletedResults {
             data,
             items: CompletedResultsPage::Loading,
             offset: 0,
+            cleared: cx
+                .try_global::<VoicePreferences>()
+                .and_then(|prefs| prefs.cleared_results.get(&selection.project()))
+                .cloned()
+                .unwrap_or_default(),
+            undo: None,
+            expanded: Default::default(),
             loading_offset: None,
             accepting: None,
             error: None,
@@ -167,6 +179,10 @@ impl CompletedResults {
             && self.accepting.is_none()
             && matches!(self.items, CompletedResultsPage::Loading)
         {
+            if self.cleared != ClearedResults::default() {
+                self.request_page(0, cx);
+                return;
+            }
             self.items = match result {
                 Ok(items) => CompletedResultsPage::Ready(items.clone()),
                 Err(_) => CompletedResultsPage::Failed(Rc::new(())),
@@ -362,6 +378,28 @@ impl CompletedResults {
         self.request_page(offset, cx);
     }
 
+    pub(super) fn set_cleared(&mut self, filter: ClearedResults, cx: &mut Context<Self>) {
+        if self.task.is_some() || self.accepting.is_some() || self.action_context.is_cancelled() {
+            return;
+        }
+        if let Err(error) = cx
+            .global_mut::<VoicePreferences>()
+            .save_cleared_results(self.selection.project(), filter.clone())
+        {
+            self.error = Some(error);
+            cx.notify();
+            return;
+        }
+        self.undo = if self.undo.as_ref() == Some(&filter) {
+            None
+        } else {
+            Some(self.cleared.clone())
+        };
+        self.cleared = filter;
+        self.notice = None;
+        self.load_page(0, cx);
+    }
+
     pub(super) fn refresh(&mut self, cx: &mut Context<Self>) {
         if self.task.is_some() || self.accepting.is_some() {
             self.refresh_pending = true;
@@ -386,10 +424,11 @@ impl CompletedResults {
         }
         let selection = self.selection;
         let data = self.data.clone();
+        let cleared = self.cleared.clone();
         self.sync_load_toast(cx);
         cx.notify();
         self.task = Some(cx.spawn(async move |this, cx| {
-            let result = data.completed_work_page(offset).await;
+            let result = data.completed_work_page(offset, cleared).await;
             this.update(cx, |view, cx| {
                 if view.selection != selection || view.loading_offset != Some(offset) {
                     return;

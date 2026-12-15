@@ -141,9 +141,18 @@ pub const PROJECT_COMPLETED_WORK_PREVIEW_CHARACTER_LIMIT: usize = 256;
 pub const WORK_OUTCOME_TEXT_PAGE_BYTES: usize = 8 * 1024;
 pub const WORK_OUTCOME_EVIDENCE_PAGE_SIZE: usize = 8;
 
+/// Per-project display preferences. Clearing a result never changes its task.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ClearedResults {
+    pub through: Option<Timestamp>,
+    pub tasks: Vec<TaskId>,
+}
+
 /// Bounded Project Home row. Full outcome content is read through WorkOutcomePage.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ProjectCompletedWorkItem {
+    /// Newest delivery across the snapshot, including other pages.
+    pub latest_delivery: Timestamp,
     pub task: TaskId,
     pub task_revision: u64,
     pub title: String,

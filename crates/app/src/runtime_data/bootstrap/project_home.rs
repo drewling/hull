@@ -49,12 +49,15 @@ impl RuntimeProjectData {
     pub async fn completed_work_page(
         &self,
         offset: usize,
+        cleared: hull_core::ClearedResults,
     ) -> Result<ProjectCompletedWorkPage, ProjectLoadError> {
         let runtime = self.runtime.clone();
         let project = self.project;
         self.tracker
             .drain_operation(&self.executor, async move {
-                runtime.project_completed_work_page(project, offset).await
+                runtime
+                    .visible_completed_work_page(project, offset, cleared)
+                    .await
             })
             .await
             .map_err(ProjectLoadError::from)?

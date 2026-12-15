@@ -73,9 +73,25 @@ impl Runtime {
         project: ProjectId,
         offset: usize,
     ) -> Result<ProjectCompletedWorkPage, RuntimeError> {
+        self.visible_completed_work_page(project, offset, Default::default())
+            .await
+    }
+
+    /// Applies the Home display filter before pagination.
+    ///
+    /// # Errors
+    /// Returns an error if the project or its results cannot be read.
+    pub async fn visible_completed_work_page(
+        &self,
+        project: ProjectId,
+        offset: usize,
+        cleared: hull_core::ClearedResults,
+    ) -> Result<ProjectCompletedWorkPage, RuntimeError> {
         const PAGE_SIZE: usize = hull_store::PROJECT_COMPLETED_WORK_PAGE_SIZE;
         let mut items = self
-            .store_call(move |store| store.project_completed_work(project, PAGE_SIZE + 1, offset))
+            .store_call(move |store| {
+                store.project_completed_work(project, PAGE_SIZE + 1, offset, &cleared)
+            })
             .await?;
         let next_offset = (items.len() > PAGE_SIZE).then(|| offset.saturating_add(PAGE_SIZE));
         items.truncate(PAGE_SIZE);

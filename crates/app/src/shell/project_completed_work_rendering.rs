@@ -61,18 +61,53 @@ fn render_ready(
     cx: &mut gpui::Context<CompletedResults>,
 ) -> gpui::AnyElement {
     let items = &page.items;
-    if items.is_empty() && model.offset == 0 && !model.focus.is_focused(window) {
+    if items.is_empty()
+        && model.cleared == Default::default()
+        && model.undo.is_none()
+        && model.error.is_none()
+        && model.offset == 0
+        && !model.focus.is_focused(window)
+    {
         return div().into_any_element();
     }
     let shell = cx.weak_entity();
     let rows = render_rows(model, items, window, cx);
-    let status = model.status(items);
+    let status = if items.is_empty() && model.error.is_none() && model.loading_offset.is_none() {
+        String::new()
+    } else {
+        model.status(items)
+    };
+    let action = |label: &'static str, filter: hull_core::ClearedResults| {
+        action_button(label, ActionVariant::Quiet, ActionSize::Small)
+            .label(label)
+            .disabled(model.task.is_some() || model.accepting.is_some())
+            .on_click(cx.listener(move |view, _, _, cx| view.set_cleared(filter.clone(), cx)))
+    };
+    let toolbar = h_flex()
+        .gap(px(spacing::XS))
+        .child(div().flex_1().child(section_heading("Delivered", None, cx)))
+        .when_some(model.undo.clone(), |row, filter| {
+            row.child(action("Undo", filter))
+        })
+        .when(
+            model.cleared != Default::default() && model.undo.as_ref() != Some(&Default::default()),
+            |row| row.child(action("Restore cleared", Default::default())),
+        )
+        .when_some(items.first(), |row, item| {
+            row.child(action(
+                "Clear all",
+                hull_core::ClearedResults {
+                    through: Some(item.latest_delivery),
+                    tasks: vec![],
+                },
+            ))
+        });
     div()
         .w_full()
         .flex()
         .flex_col()
         .gap(px(spacing::XS))
-        .child(section_heading("Delivered", None, cx))
+        .child(toolbar)
         .child(rows)
         .when(model.offset > 0 || page.next_offset.is_some(), |content| {
             content.child(render_paging_controls(model, page.next_offset, &shell))
@@ -121,10 +156,46 @@ fn render_result_row(
         window,
         cx,
     );
+    let long = crate::components::needs_message_preview;
+    let needs_toggle = item.title_truncated
+        || long(&item.title)
+        || item.result_preview_has_more
+        || item.result_preview.as_deref().is_some_and(long);
+    let expanded = model.expanded.contains(&task);
     let actions = h_flex()
+        .when(needs_toggle, |row| {
+            row.child(
+                crate::components::message_disclosure(
+                    format!("result-details-{task}"),
+                    expanded,
+                    "for this result",
+                    cx,
+                )
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    if !view.expanded.remove(&task) {
+                        view.expanded.insert(task);
+                    }
+                    cx.notify();
+                })),
+            )
+        })
         .gap(px(spacing::XS))
         .children(render_follow_up_action(model, item, &shell))
-        .child(render_accept_action(model, item, &shell, cx));
+        .child(render_accept_action(model, item, &shell, cx))
+        .child(
+            crate::components::quiet_icon_action(
+                format!("clear-result-{task}"),
+                gpui_component::IconName::Close,
+                ("Clear result", format!("Clear {}", item.title)),
+                cx,
+            )
+            .disabled(model.task.is_some() || model.accepting.is_some())
+            .on_click(cx.listener(move |view, _, _, cx| {
+                let mut filter = view.cleared.clone();
+                filter.tasks.push(task);
+                view.set_cleared(filter, cx);
+            })),
+        );
     project_home_raised_group(
         div()
             .w_full()
@@ -164,7 +235,11 @@ fn render_title(
         .id(format!("completed-result-title-{}", item.task))
         .role(gpui::Role::Label)
         .aria_label(label)
-        .whitespace_normal()
+        .when(
+            !model.expanded.contains(&item.task)
+                && (item.title_truncated || crate::components::needs_message_preview(&text)),
+            |title| title.truncate(),
+        )
         .text_size(px(BODY_SIZE))
         .child(text)
         .test_support();
@@ -265,6 +340,8 @@ fn render_result(
         .unwrap_or("No result preview is available.");
     let loaded = detail.filter(|detail| detail.content == OutcomeContentState::Loaded);
     let result_text = loaded.map_or_else(|| preview.to_owned(), |detail| detail.text.clone());
+    let collapsed = !model.expanded.contains(&item.task)
+        && (item.result_preview_has_more || crate::components::needs_message_preview(&result_text));
     let incomplete = detail.is_some_and(|detail| detail.next.is_some())
         || (loaded.is_none() && item.result_preview_has_more);
     let accessible = if incomplete {
@@ -321,7 +398,13 @@ fn render_result(
         .aria_label(accessible)
         .text_size(px(META_SIZE))
         .text_color(theme.text_muted)
-        .child(markdown)
+        .map(|summary| {
+            if collapsed {
+                summary.line_clamp(3).child(preview.to_owned())
+            } else {
+                summary.child(markdown)
+            }
+        })
         .test_support();
     let mut content = div()
         .w_full()

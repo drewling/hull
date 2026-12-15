@@ -219,6 +219,7 @@ async fn expanding_a_long_multibyte_title_shows_all_of_it(test_cx: &mut gpui::Te
         })
         .unwrap();
     let item = ProjectCompletedWorkItem {
+        latest_delivery: hull_core::Timestamp::now(),
         task,
         task_revision: 1,
         title: title.chars().take(256).collect(),
