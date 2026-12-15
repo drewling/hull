@@ -81,6 +81,8 @@ struct SendMessageArguments {
     #[serde(default)]
     wait_for_reply: bool,
     #[serde(default)]
+    interrupt: bool,
+    #[serde(default)]
     continue_task_id: Option<TaskId>,
     #[serde(rename = "final", default)]
     is_final: bool,
@@ -108,6 +110,8 @@ pub(crate) enum Settle {
     /// A question or other message that needs immediate delivery. The sender's final answer still
     /// goes back automatically.
     No,
+    /// Save an urgent instruction before stopping the recipient’s current turn.
+    Interrupt,
     /// A non-final status update. A reply to Hull waits for the final result it belongs to.
     Progress,
     /// The sender's own final answer to the request it was asked, which stops the automatic one.
@@ -129,6 +133,7 @@ pub(crate) fn tool_schema() -> ToolSchema {
                 "mission_id": {"type": "string", "description": "An existing mission of the recipient's project this assignment belongs to. Omit for ordinary work."},
                 "slice_id": {"type": "string", "description": "An existing slice of that mission; its mission is implied. Omit for ordinary work."},
                 "text": {"type": "string", "description": "Give the worker their task directly. Omit the instruction to contact that worker. Preserve their exact procedure and reply instructions. Exclude your own checks and other workers’ instructions. For updates or answers, give the message itself."},
+                "interrupt": {"type": "boolean", "description": "Project seats normally read messages at the next model call, after current tools finish. Set true only for a time-critical change that cannot wait, such as an instruction to stop obsolete work. This cancels the recipient’s active turn and runs this message next. Do not use for routine updates or final answers."},
                 "final": {"type": "boolean", "description": "True only when this message is your complete final answer to the sender's request, so no automatic answer follows. Leave unset for updates and questions."},
                 "wait_for_reply": {"type": "boolean", "description": "For project work, set true on the last assignment only when waiting is all that remains. When replying to Hull, set true for a question needing an immediate answer. Omit for progress, which arrives with the final result."},
                 "continue_task_id": {"type": "string", "description": "In Hull chat, when a follow-up extends the same handoff, pass the earlier assignment task ID on the last new request with wait_for_reply=true. Omit for unrelated work."}
@@ -186,6 +191,19 @@ pub(crate) async fn send_message(
     };
     if arguments.text.trim().is_empty() {
         return tool_error("invalid_message", "`text` must not be empty.");
+    }
+    if arguments.interrupt
+        && (arguments.is_final
+            || (arguments.project_id.is_none()
+                && arguments
+                    .to
+                    .as_deref()
+                    .is_some_and(|to| to.trim().eq_ignore_ascii_case("hull"))))
+    {
+        return tool_error(
+            "invalid_message",
+            "Interrupt is for urgent instructions to project seats only.",
+        );
     }
     if arguments.wait_for_reply && arguments.is_final {
         return tool_error(
@@ -283,7 +301,9 @@ pub(crate) async fn send_message(
             origin: context.run.task().map(|task| (task, context.run.owner)),
             mission: arguments.mission_id,
             slice: arguments.slice_id,
-            settles: if arguments.is_final {
+            settles: if arguments.interrupt {
+                Settle::Interrupt
+            } else if arguments.is_final {
                 Settle::Final(context.effect.clone())
             } else if arguments.wait_for_reply {
                 Settle::No
@@ -529,6 +549,35 @@ impl Runtime {
         } else {
             None
         };
+        // A seat can switch turns while we wait for its model boundary. Bind to the
+        // run still active at the save, never cancel a replacement after the save.
+        let mut recipient;
+        let boundary = loop {
+            recipient = if matches!(settles, Settle::Interrupt) {
+                self.inner
+                    .active
+                    .lock()
+                    .map_err(|_| SendMessageFailure::Failed)?
+                    .iter()
+                    .find(|(_, active)| active.owner == seat && active.project == project)
+                    .map(|(run, active)| (*run, active.clone()))
+            } else {
+                None
+            };
+            let Some((run, active)) = &recipient else {
+                break None;
+            };
+            let gate = active.steering_gate.lock().await;
+            if self
+                .inner
+                .active
+                .lock()
+                .map_err(|_| SendMessageFailure::Failed)?
+                .contains_key(run)
+            {
+                break Some(gate);
+            }
+        };
         let stored = message;
         let message = self
             .store_change(project, None, move |store| {
@@ -550,7 +599,7 @@ impl Runtime {
                     return Ok(None);
                 }
                 let settles_request = match &settles {
-                    Settle::No | Settle::Progress => None,
+                    Settle::No | Settle::Progress | Settle::Interrupt => None,
                     Settle::Request { task, .. } => Some(*task),
                     // A seat may question another seat, but a final answer to the seat that
                     // asked settles the request.
@@ -615,7 +664,31 @@ impl Runtime {
             return Ok(None);
         };
         let work = message.work;
-        self.spawn_delivery(message);
+        if let (Some((_, active)), Some(gate)) = (&recipient, boundary) {
+            let id = message.id;
+            let started = self.start_delivery(message).await?;
+            self.observe_delivery(started);
+            let mut queues = self
+                .inner
+                .queued_seat_messages
+                .lock()
+                .map_err(|_| SendMessageFailure::Failed)?;
+            if let Some(queue) = queues.get_mut(&(project, seat))
+                && let Some(index) = queue
+                    .messages
+                    .iter()
+                    .position(|queued| queued.input.message.id() == id)
+                && let Some(urgent) = queue.messages.remove(index)
+            {
+                // Preserve every waiting message and their relative order.
+                queue.messages.push_front(urgent);
+                if *gate {
+                    active.cancellation.cancel();
+                }
+            }
+        } else {
+            self.spawn_delivery(message);
+        }
         Ok(work)
     }
 
@@ -721,10 +794,8 @@ impl Runtime {
                 };
                 let Some(message) = next else { return };
                 match runtime.start_delivery(message).await {
-                    Ok(started) => {
-                        let finisher = runtime.clone();
-                        tokio::spawn(async move { finisher.finish_delivery(started).await });
-                    }
+                    Ok(started) => runtime.observe_delivery(started),
+                    Err(RuntimeError::RunSteered) => (),
                     Err(error) => tracing::warn!(%error, "message delivery did not complete"),
                 }
             }
@@ -733,73 +804,86 @@ impl Runtime {
 
     /// Hands a saved message to its seat: its turn starts, or the message waits behind the seat's
     /// current one.
-    pub(crate) async fn start_delivery(
+    pub(crate) fn start_delivery(
         &self,
         message: PendingMessage,
-    ) -> Result<StartedDelivery, RuntimeError> {
-        let (id, seat, work, from_seat) =
-            (message.id, message.seat, message.work, message.from_seat);
-        let (initial_message, execution_work) = if let Some((project, task)) = work {
-            let (scope, input) = self
-                .store_call(move |store| store.task_input_and_scope(project, task))
-                .await?;
-            // A queued user follow-up has its own message, separate from the original task input.
-            let initial = match (&message.user_message, input.as_deref()) {
-                (Some(user), _) => user,
-                (None, Some([saved])) if saved.id() == id && saved.role() == Role::User => saved,
-                _ => return Err(RuntimeError::InvalidWorkExecutionInput),
+    ) -> futures_util::future::BoxFuture<'_, Result<StartedDelivery, RuntimeError>> {
+        // A send_message tool can start another generation before the sender finishes.
+        Box::pin(async move {
+            let (id, seat, work, from_seat) =
+                (message.id, message.seat, message.work, message.from_seat);
+            let (initial_message, execution_work) = if let Some((project, task)) = work {
+                let (scope, input) = self
+                    .store_call(move |store| store.task_input_and_scope(project, task))
+                    .await?;
+                // A queued user follow-up has its own message, separate from the original task input.
+                let initial = match (&message.user_message, input.as_deref()) {
+                    (Some(user), _) => user,
+                    (None, Some([saved])) if saved.id() == id && saved.role() == Role::User => {
+                        saved
+                    }
+                    _ => return Err(RuntimeError::InvalidWorkExecutionInput),
+                };
+                (initial.clone(), Some((scope, task)))
+            } else if let Some(user) = &message.user_message {
+                (user.clone(), None)
+            } else {
+                let (text, label) = self
+                    .store_call(move |store| store.pending_hull_message(id, from_seat))
+                    .await?;
+                let mut framed = Message::new(id, Role::User, vec![ContentBlock::Text { text }])
+                    .with_sender_label(label);
+                if let Some(display) = &message.display_text {
+                    framed = framed.with_display_text(display.clone());
+                }
+                (framed, None)
             };
-            (initial.clone(), Some((scope, task)))
-        } else if let Some(user) = &message.user_message {
-            (user.clone(), None)
-        } else {
-            let (text, label) = self
-                .store_call(move |store| store.pending_hull_message(id, from_seat))
-                .await?;
-            let mut framed = Message::new(id, Role::User, vec![ContentBlock::Text { text }])
-                .with_sender_label(label);
-            if let Some(display) = &message.display_text {
-                framed = framed.with_display_text(display.clone());
-            }
-            (framed, None)
-        };
-        let run = RunId::new();
-        let execution = match execution_work {
-            Some((scope, task)) => SeatMessageExecution {
-                run,
-                work: Some((scope, task)),
-                route: crate::RouteId::from("seat-model-selection"),
-                max_output_tokens: None,
-            },
-            None => self.hull_lead_execution(run)?,
-        };
-        // The user's own turn has no requester to answer.
-        let answer = work
-            .filter(|_| message.user_message.is_none())
-            .map(|(project, task)| FinalAnswer {
-                run,
-                project,
-                task,
-                seat,
-            });
-        let handle = self
-            .send_to_seat(
-                DeliverSeatMessageInput {
-                    seat,
-                    message: initial_message,
-                    execution,
+            let run = RunId::new();
+            let execution = match execution_work {
+                Some((scope, task)) => SeatMessageExecution {
+                    run,
+                    work: Some((scope, task)),
+                    route: crate::RouteId::from("seat-model-selection"),
+                    max_output_tokens: None,
                 },
-                Some(message),
-                None,
-            )
-            .await?;
-        Ok(StartedDelivery { handle, answer })
+                None => self.hull_lead_execution(run)?,
+            };
+            // The user's own turn has no requester to answer.
+            let answer = work
+                .filter(|_| message.user_message.is_none())
+                .map(|(project, task)| FinalAnswer {
+                    run,
+                    project,
+                    task,
+                    seat,
+                });
+            let handle = self
+                .send_to_seat(
+                    DeliverSeatMessageInput {
+                        seat,
+                        message: initial_message,
+                        execution,
+                    },
+                    Some(message),
+                    None,
+                )
+                .await?;
+            Ok(StartedDelivery { handle, answer })
+        })
+    }
+
+    fn observe_delivery(&self, started: StartedDelivery) {
+        let runtime = self.clone();
+        tokio::spawn(async move { runtime.finish_delivery(started).await });
     }
 
     /// Waits for the delivered turn to finish, then answers the requester it served.
     async fn finish_delivery(&self, started: StartedDelivery) {
         let StartedDelivery { handle, answer } = started;
         let finished = handle.wait_for_completion().await;
+        if matches!(finished, Err(RuntimeError::RunSteered)) {
+            return;
+        }
         let hull_delivery = answer.is_none();
         if let Some(answer) = answer {
             self.send_final_answer(answer).await;

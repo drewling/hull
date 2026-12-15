@@ -1837,3 +1837,77 @@ async fn an_assignment_carries_its_slice_and_rejects_foreign_scope() {
     .expect("the delivered run's usage belongs to the slice's mission");
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
+
+#[tokio::test]
+async fn an_urgent_instruction_runs_before_waiting_work_without_dropping_it() {
+    let root = tempfile::tempdir().unwrap();
+    let started = Arc::new(tokio::sync::Notify::new());
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![
+            text_turn("obsolete"),
+            text_turn("halted"),
+            text_turn("next"),
+            text_turn("received"),
+        ])
+        .with_gate_at_call(0, started.clone(), Default::default()),
+    );
+    let ids = BusySeat {
+        project: ProjectId::new(),
+        alpha: SeatId::new(),
+        bravo: SeatId::new(),
+        task: TaskId::new(),
+    };
+    let runtime = busy_seat_runtime(root.path(), provider.clone(), ids).await;
+    let input = |text: &str| user_input(ids, vec![ContentBlock::Text { text: text.into() }]);
+    let running = runtime
+        .send_to_seat_with_cancellation(input("keep editing"), CancellationToken::new())
+        .await
+        .unwrap();
+    started.notified().await;
+    let later = input("review next week");
+    let later_id = later.message.id();
+    let waiting = runtime
+        .send_to_seat_with_cancellation(later, CancellationToken::new())
+        .await
+        .unwrap();
+    runtime
+        .queue_seat_message(
+            (Some(ids.project), ids.bravo),
+            ids.alpha,
+            ("halt the edit".into(), None),
+            None,
+            None,
+            None,
+            Settle::Interrupt,
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        running.wait_for_completion().await,
+        Err(RuntimeError::Provider(
+            hull_providers::ProviderError::Cancelled
+        ))
+    ));
+    waiting.wait_for_completion().await.unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    provider.requests(|requests| {
+        let urgent = assignment_text_blocks(&requests[1], "halt the edit");
+        assert!(urgent.iter().any(|text| text.contains("Alpha")));
+        assert!(
+            !requests[1]
+                .messages
+                .iter()
+                .any(|message| message.id() == later_id)
+        );
+        assert_eq!(
+            requests[2..]
+                .iter()
+                .filter(|request| request
+                    .messages
+                    .iter()
+                    .any(|message| message.id() == later_id))
+                .count(),
+            1
+        );
+    });
+}

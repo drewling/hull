@@ -25,6 +25,18 @@ The graph and the edge rules are in [RUST.md#layering](RUST.md#layering), enforc
 - Every conversation (Hull chat, project leads, seats, the CLI) runs the one harness in
   `hull-runtime`. A crash loses at most the in-flight turn.
 
+## Busy seats
+
+A project seat reads teammate updates before its next model request, after the current
+generation or tool batch. A final draft goes through the same check before the turn ends.
+Steer uses that boundary for user corrections. Queue saves a separate turn. A message
+that misses the boundary remains available for the next turn.
+
+Only an explicit interrupt stops the current turn. For an urgent `send_message` to a
+project seat, save the instruction and put it ahead of waiting work before cancelling
+the original run. Preserve the relative order of the other messages. Words such as
+“urgent” have no effect on scheduling.
+
 ## GPUI is a viewport
 
 `hull-app` renders projections from `Runtime` and submits intent methods back. It holds no
