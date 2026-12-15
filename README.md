@@ -102,7 +102,7 @@ Install with [Homebrew](https://brew.sh):
 brew install --cask drewling/tap/hull
 ```
 
-Or download the latest `Hull-*-macos-arm64.zip` from [Releases](https://github.com/drewling/hull/releases), unzip it and open Hull. You need Apple silicon and macOS 26 or later. Releases are signed but not yet notarized, so read [Download and start](https://drewling.github.io/hull/docs/#download-and-start) before the first launch. Hull keeps itself up to date.
+Or download the latest `Hull-*-macos-arm64.zip` via [Download for Mac](https://drewling.github.io/hull/), unzip it and open Hull. You need Apple silicon and macOS 26 or later. Releases are signed but not yet notarized, so read [Download and start](https://drewling.github.io/hull/docs/#download-and-start) before the first launch. Hull keeps itself up to date.
 
 ### Build from source
 
