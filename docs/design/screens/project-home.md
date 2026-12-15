@@ -42,7 +42,7 @@ Cmd-. stops the team while a seat is running (also the palette command "Stop tea
 
 ### Reading and clearing results
 
-Lead with one sentence about the outcome. Keep coordination in the seat chat. Use the same chevron as long teammate messages for a long title or report. Expand in place to read the original and open links. Keep evidence available. Clear (×) hides one result. Clear all hides deliveries through the displayed snapshot, across pages in this project. Offer Undo and keep Restore cleared available after reopening. These actions only change the view. They never accept work, notify a seat or erase history.
+Lead with one sentence about the outcome. Keep coordination in the seat chat. If the same reply completes both the request and its return message with the same result, show the request once. Keep distinct reports and accepted results. Use the same chevron as long teammate messages for a long title or report. Expand in place to read the original and open links. Keep evidence available. Clear (×) hides one result. Clear all hides deliveries through the displayed snapshot, across pages in this project. Offer Undo and keep Restore cleared available after reopening. These actions only change the view. They never accept work, notify a seat or erase history.
 
 ### Project secrets
 
