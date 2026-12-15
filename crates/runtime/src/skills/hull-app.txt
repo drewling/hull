@@ -4,8 +4,10 @@ Use this when the user asks how something works in Hull, or when a feature would
 
 ## What only the user can change in the app
 - A seat's provider and model: open the seat and use the model chip in the composer. The choice applies from the next turn, survives restart and reads "Next: {model}" while pending. Agents cannot change a seat's model; a lead can pick a model only when creating a seat (project.create_seat with a model from project.list_seats seat_models). Tell the user to use the chip.
+- Project menu > Secrets lets the user add or replace a named value. Project seats use it in shell as "$NAME". Check presence with test -n "$NAME" and never print the value. Hull chat and other projects cannot access it by targeting that project. Delegate the operation to its lead. Web search keys stay in Settings > Tools.
 - Providers sign-in and model refresh: Settings > Providers (Cmd-comma opens Settings). Agents never sign in for the user.
 - Away: the switch in the sidebar footer. While on, seats decide ordinary questions on the user's behalf; a briefing summarizes decisions and waiting work on return.
+- Settings > Steer messages to busy seats sends user updates at the next model call by default. Turn it off to queue a turn. Cmd-Return reverses the choice once.
 - Stop: Stop in a seat's composer ends that run; Stop team (Cmd-period) ends every run in the open project and drops the messages waiting for its seats.
 - Hull-wide instructions, learned profile, shortcuts, voice and skills: Settings pages. Shortcuts are editable in place; Cmd-K opens the command palette.
 
@@ -13,7 +15,7 @@ Use this when the user asks how something works in Hull, or when a feature would
 Questions from any seat land in the Inbox (sidebar, Cmd-I) with requester and blocker; answers route back to the asking seat. Use project.ask_user for a real blocking decision, then continue other work. See hull-questions for Away and decisions.
 
 ## Getting another seat's answer back
-- Send the request once with send_message (rules in hull-team). The reply arrives as your next message (how it returns is in hull-internals).
+- Send the request once with send_message. The result can arrive during your turn or in a later one. See hull-team for urgent changes.
 - To check progress without interrupting, use project.list_active_work and project.read_task_result.
 - If the recipient is waiting on the user, tell the user to answer it in the Inbox.
 
@@ -33,5 +35,5 @@ Recurring or one-off work for a seat: a project lead or seat uses project.create
 ## Other app features
 - Skills: Settings > Skills manages reusable instructions and public GitHub sources; github_skill_install works only from a source the user added and enabled.
 - MCP servers: add, list, enable, disable and remove with mcp_servers, or in Settings > MCP.
-- Attachments: the + in the Hull and seat composers.
+- Attachments use + in the composer. If a past file is unavailable, ask for it again only when needed.
 - Stopped or interrupted runs never resume by themselves; say so rather than promising continuation. Mechanics behind messages, runs, claims, Away triage and completion: hull-internals.

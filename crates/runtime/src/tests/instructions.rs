@@ -143,11 +143,8 @@ async fn invalid_instruction_edits_are_rejected() {
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
 }
 
-/// Text unique to the on-demand hull-app guide; the initial prompt must only point to it.
-const APP_GUIDE_TEXT: &str = "Agents cannot change a seat's model";
-
 #[tokio::test]
-async fn initial_prompts_point_to_the_app_guide_without_carrying_it() {
+async fn seats_can_load_builtin_guides_without_carrying_them_in_every_prompt() {
     let data = tempfile::tempdir().unwrap();
     let provider = Arc::new(ScriptedProvider::new(vec![durable_answer()]));
     let runtime = test_runtime_with(data.path(), provider.clone());
@@ -155,36 +152,23 @@ async fn initial_prompts_point_to_the_app_guide_without_carrying_it() {
     create_project_and_task(&runtime, project, seat, task).await;
     run_once(&runtime, project, seat).await;
     let system = last_system_text(&provider);
-    assert!(system.contains("hull-app") && !system.contains(APP_GUIDE_TEXT));
-    assert!(crate::tools::host::HULL_LEAD_PROMPT.contains("hull-app"));
-    assert!(!crate::tools::host::HULL_LEAD_PROMPT.contains(APP_GUIDE_TEXT));
-    assert!(
-        crate::skills::builtin_skill_body("hull-app")
-            .unwrap()
-            .contains(APP_GUIDE_TEXT)
-    );
-    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
-}
-
-/// Text unique to the on-demand hull-internals guide; the initial prompt must only point to it.
-const INTERNALS_GUIDE_TEXT: &str = "Writes and claims go through one lock";
-
-#[tokio::test]
-async fn initial_prompts_point_to_the_internals_guide_without_carrying_it() {
-    let data = tempfile::tempdir().unwrap();
-    let provider = Arc::new(ScriptedProvider::new(vec![durable_answer()]));
-    let runtime = test_runtime_with(data.path(), provider.clone());
-    let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
-    create_project_and_task(&runtime, project, seat, task).await;
-    run_once(&runtime, project, seat).await;
-    let system = last_system_text(&provider);
-    assert!(system.contains("hull-internals") && !system.contains(INTERNALS_GUIDE_TEXT));
-    assert!(crate::tools::host::HULL_LEAD_PROMPT.contains("hull-internals"));
-    assert!(!crate::tools::host::HULL_LEAD_PROMPT.contains(INTERNALS_GUIDE_TEXT));
-    assert!(
-        crate::skills::builtin_skill_body("hull-internals")
-            .unwrap()
-            .contains(INTERNALS_GUIDE_TEXT)
-    );
+    let guides = crate::skills::SkillRegistry::discover(None, None);
+    let prompts = [system.as_str(), crate::tools::host::HULL_LEAD_PROMPT];
+    for name in ["hull-app", "hull-internals"] {
+        assert!(prompts.iter().all(|prompt| prompt.contains(name)));
+        assert!(guides.entries().iter().any(|entry| entry.name == name));
+    }
+    for entry in guides.entries() {
+        let guide = guides.load_for_model(&entry.name).unwrap();
+        assert!(!guide.body.trim().is_empty());
+        for paragraph in guide.body.split("\n\n").skip(1) {
+            let text = paragraph.trim();
+            assert!(
+                text.is_empty() || prompts.iter().all(|prompt| !prompt.contains(text)),
+                "{}",
+                entry.name
+            );
+        }
+    }
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
 }
