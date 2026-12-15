@@ -370,3 +370,20 @@ mod tests {
         );
     }
 }
+
+#[test]
+fn menu_diamonds_decode_as_accessible_templates() {
+    for bytes in [
+        include_bytes!("../assets/status/menu-idle.svg").as_slice(),
+        include_bytes!("../assets/status/menu-working.svg").as_slice(),
+    ] {
+        let image = menu_icon(bytes).expect("AppKit must decode the menu bar image");
+        assert!(image.isTemplate());
+        assert_eq!(image.size().width, 17.);
+        assert_eq!(image.size().height, 17.);
+        assert_eq!(
+            image.accessibilityDescription().as_deref(),
+            Some(ns_string!("Hull"))
+        );
+    }
+}
