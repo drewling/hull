@@ -3,7 +3,6 @@ use gpui::{
     StatefulInteractiveElement, Styled, Task, Window, div, px,
 };
 use gpui_component::Disableable as _;
-use gpui_component::input::InputContent;
 use gpui_kit::TestSupportExt as _;
 use hull_core::RunId;
 
@@ -224,9 +223,11 @@ impl SeatView {
             self.schedule_selected,
         );
         let newer = self.editor.read(cx).value().to_string();
-        let content = InputContent::new(merged_draft(&newer, text));
+        let merged = merged_draft(&newer, text);
         self.editor
-            .update(cx, |editor, cx| editor.set_value(content, window, cx));
+            .update(cx, |editor, cx| editor.set_value(&merged, window, cx));
+        // set_value does not emit the Change event that saves typed text.
+        self.queue_draft(&merged, cx);
         self.focus_composer(window, cx);
     }
 

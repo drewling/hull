@@ -49,7 +49,7 @@ Secondary: the `...` menu holds Clear chat and Copy seat id. Clear chat starts f
 | Blocked by hook | One card "Blocked: {what it tried}" (or "Blocked: a tool action"), "Denied" in error colour, reason "A project rule stopped this." Never hook names, scripts, exit codes or JSON. Hidden: lifecycle lines, system prompt, empty "Tool" rows. Invalid output shows once as "Hook: Invalid JSON output"; malformed hook config shows once as a system notice with file path and line. |
 | Long content | Title and meta truncate at the end; tool output scrolls inside its row past 12 lines. At 900 wide the column fills with 16 padding. |
 ## Keys
-In “Queued message with Take back”, switching chats during submission keeps accepted text and attachments out of the restored draft. Preserve edits and failed submissions. Take back restores the message once, ahead of any new draft.
+In “Queued message with Take back”, switching chats during submission keeps accepted text and attachments out of the restored draft. Preserve edits and failed submissions. Take back restores the message once, ahead of any new draft. The combined draft stays there when you leave and return.
 
 In “Queued message with Take back”, Control+Return interrupts the current turn and starts the next queued message. The composer keeps the unsent draft.
 
