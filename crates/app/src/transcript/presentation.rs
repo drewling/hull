@@ -1162,23 +1162,19 @@ fn render_relayed_message(
 ) -> gpui::Div {
     let cx = render_context.cx;
     let theme = cx.hull_theme();
-    let expanded = render_context.expanded_relayed_messages.contains(&key);
-    let is_long = crate::components::needs_message_preview(body);
-    let body = if is_long && !expanded {
-        div()
-            .w_full()
-            .max_h(px(crate::theme::BODY_LINE_HEIGHT * 3.))
-            .overflow_hidden()
-            .line_clamp(3)
-            .text_ellipsis()
-            .text_size(px(crate::theme::BODY_SIZE))
-            .line_height(px(crate::theme::BODY_LINE_HEIGHT))
-            .text_color(theme.text_muted)
-            .child(body.to_owned())
-    } else {
-        render_message_content(key, body, true, sender, render_context)
-    };
     let suffix = key.suffix();
+    let state = render_context.expanded_relayed_messages.state(&key);
+    let expanded = state.is_some_and(crate::components::DisclosureState::is_open);
+    let is_long = crate::components::needs_message_preview(body);
+    let content = render_message_content(key, body, true, sender, render_context);
+    let body = if is_long {
+        crate::components::DisclosureReveal::new(format!("relay-body-{suffix}"), content)
+            .preview(px(crate::theme::BODY_LINE_HEIGHT * 3.))
+            .state(state.unwrap_or(crate::components::DisclosureState::Closing))
+            .into_any_element()
+    } else {
+        content.into_any_element()
+    };
     let toggle_id = format!("transcript-relayed-message-toggle-{suffix}");
     div()
         .w_full()
@@ -1219,9 +1215,15 @@ fn render_relayed_message(
                                 move |_, _, cx| {
                                     // The view or window may already be closed.
                                     weak.update(cx, |this, cx| {
-                                        if !this.expanded_relayed_messages.remove(&key) {
-                                            this.expanded_relayed_messages.insert(key);
-                                        }
+                                        this.list.pause_following_tail();
+                                        let generation = this.expanded_relayed_messages.toggle(key);
+                                        this.settle_disclosure(
+                                            move |this| {
+                                                this.expanded_relayed_messages
+                                                    .settle(&key, generation)
+                                            },
+                                            cx,
+                                        );
                                         cx.notify();
                                     })
                                     .ok();
