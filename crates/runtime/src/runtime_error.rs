@@ -296,10 +296,10 @@ pub enum RuntimeError {
     InvalidUserModelRewriteOutput,
     #[error("seat message must be a non-empty user text message")]
     InvalidSeatMessage,
-    #[error("A project web-search key needs a name and value.")]
-    InvalidProjectWebSearchKey,
-    #[error("The project web-search key is unavailable. Unlock your login Keychain and try again.")]
-    ProjectWebSearchKeyUnavailable,
+    #[error("Enter a variable name and a nonempty value.")]
+    InvalidProjectSecret,
+    #[error("Project secrets are unavailable. Unlock your login Keychain and try again.")]
+    ProjectSecretsUnavailable,
     #[error("Skills management configuration could not be read or written")]
     SkillConfigurationIo(#[source] std::io::Error),
     #[error("Skills management configuration is invalid or unsafe")]

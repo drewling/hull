@@ -11,7 +11,6 @@ use gpui_component::{
     input::{Input, InputContentType, InputState},
 };
 use hull_core::ProjectId;
-use hull_runtime::WebSearchProvider;
 
 struct Secrets {
     data: RuntimeHostData,
@@ -19,7 +18,8 @@ struct Secrets {
     title: String,
     name: Entity<InputState>,
     key: Entity<InputState>,
-    saved: bool,
+    saved: Vec<String>,
+    legacy: bool,
     error: Option<&'static str>,
     task: Option<Task<()>>,
 }
@@ -29,6 +29,7 @@ enum Action {
     Load,
     Save,
     Remove,
+    RemoveLegacy,
 }
 
 impl Secrets {
@@ -37,9 +38,15 @@ impl Secrets {
             return;
         }
         let name = self.name.read(cx).value().trim().to_owned();
-        let key = self.key.read(cx).value().trim().to_owned();
-        if matches!(action, Action::Save) && (name.is_empty() || key.is_empty()) {
-            self.error = Some("Enter a name and API key.");
+        let key = self.key.read(cx).value().to_string();
+        if matches!(action, Action::Save)
+            && hull_runtime::Runtime::validate_project_secret(&name, &key).is_err()
+        {
+            self.error = Some(if key.is_empty() || key.contains('\0') {
+                "Enter a value."
+            } else {
+                "Use letters, digits and underscores. Start with a letter or underscore."
+            });
             cx.notify();
             return;
         }
@@ -49,23 +56,22 @@ impl Secrets {
         let handle = window.window_handle();
         self.error = None;
         self.task = Some(cx.spawn(async move |this, cx| {
-            let provider = WebSearchProvider::Exa;
             let result = data
                 .run_on_executor(async move {
                     match action {
-                        Action::Load => {
-                            runtime.project_web_search_key_name(project, provider).await
+                        Action::Load => (),
+                        Action::Save => {
+                            runtime.set_project_secret(project, name, Some(key)).await?
                         }
-                        Action::Save => runtime
-                            .replace_project_web_search_key(project, provider, name, key)
-                            .await
-                            .map(|()| None),
-                        Action::Remove => runtime
-                            .remove_project_web_search_key(project, provider)
-                            .await
-                            .map(|()| None),
+                        Action::Remove => runtime.set_project_secret(project, name, None).await?,
+                        Action::RemoveLegacy => {
+                            runtime.remove_legacy_project_search_key(project).await?
+                        }
                     }
-                    .map_err(Into::into)
+                    runtime
+                        .project_secret_names(project)
+                        .await
+                        .map_err(Into::into)
                 })
                 .await;
             handle
@@ -73,15 +79,15 @@ impl Secrets {
                     this.update(cx, |view, cx| {
                         view.task = None;
                         match result {
-                            Ok(saved) if matches!(action, Action::Load) => {
-                                view.saved = saved.is_some();
-                                view.name.update(cx, |input, cx| {
-                                    input.set_value(saved.unwrap_or_default(), window, cx);
-                                });
+                            Ok((names, legacy)) => {
+                                view.saved = names;
+                                view.legacy = legacy;
+                                for field in [&view.name, &view.key] {
+                                    field.update(cx, |input, cx| input.set_value("", window, cx));
+                                }
                             }
-                            Ok(_) => window.close_dialog(cx),
                             Err(_) => {
-                                view.error = Some("Couldn’t access this key. Check that your login Keychain is unlocked.");
+                                view.error = Some("Unlock your login Keychain and try again.");
                             }
                         }
                         cx.notify();
@@ -104,15 +110,57 @@ impl Render for Secrets {
             .gap(px(spacing::XS))
             .text_size(px(META_SIZE))
             .text_color(theme.text_muted)
-            .child(format!("{} · Web search with Exa", self.title))
-            .child(Input::new(&self.name).aria_label("Key name").disabled(busy))
+            .child(self.title.clone())
+            .when(self.legacy, |body| {
+                body.child(
+                    action_button("legacy", ActionVariant::Quiet, ActionSize::Small)
+                        .label("Remove unused beta.8 Exa key")
+                        .disabled(busy)
+                        .on_click(cx.listener(|view, _, window, cx| {
+                            view.run(Action::RemoveLegacy, window, cx)
+                        })),
+                )
+            })
+            .when(!self.saved.is_empty(), |body| {
+                body.child(
+                    div()
+                        .id("saved-secrets")
+                        .flex()
+                        .flex_wrap()
+                        .gap(px(spacing::XS))
+                        .max_h(px(96.))
+                        .overflow_y_scroll()
+                        .children(self.saved.iter().enumerate().map(|(i, name)| {
+                            let name = name.clone();
+                            action_button(("secret", i), ActionVariant::Quiet, ActionSize::Small)
+                                .label(name.clone())
+                                .disabled(busy)
+                                .on_click(cx.listener(move |view, _, window, cx| {
+                                    view.name.update(cx, |input, cx| {
+                                        input.set_value(name.clone(), window, cx)
+                                    });
+                                    view.key.update(cx, |input, cx| {
+                                        input.set_value("", window, cx);
+                                        input.focus_handle(cx).focus(window, cx);
+                                    });
+                                    view.error = None;
+                                    cx.notify();
+                                }))
+                        })),
+                )
+            })
+            .child(
+                Input::new(&self.name)
+                    .aria_label("Variable name")
+                    .disabled(busy),
+            )
             .child(
                 Input::new(&self.key)
-                    .aria_label("API key")
+                    .aria_label("Secret value")
                     .content_type(InputContentType::Password)
                     .disabled(busy),
             )
-            .child("Stored in Keychain. Only Exa searches in this project use this key.")
+            .child("Saved in Keychain. All commands in this project can use these values.")
             .when_some(self.error, |body, message| {
                 body.child(div().text_color(theme.status_error).child(message))
             })
@@ -126,10 +174,10 @@ pub(super) fn open(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let name = cx.new(|cx| InputState::new(window, cx).placeholder("Key name"));
+    let name = cx.new(|cx| InputState::new(window, cx).placeholder("Variable name"));
     let key = cx.new(|cx| {
         InputState::new(window, cx)
-            .placeholder("Paste API key")
+            .placeholder("Secret value")
             .masked(true)
     });
     let view = cx.new(|_| Secrets {
@@ -138,14 +186,22 @@ pub(super) fn open(
         title,
         name,
         key,
-        saved: false,
+        saved: Vec::new(),
+        legacy: false,
         error: None,
         task: None,
     });
-    view.update(cx, |view, cx| view.run(Action::Load, window, cx));
+    view.update(cx, |view, cx| {
+        cx.observe(&view.name, |_, _, cx| cx.notify()).detach();
+        view.run(Action::Load, window, cx)
+    });
     window.open_owned_dialog(cx, move |dialog, _, app| {
         let state = view.read(app);
         let busy = state.task.is_some();
+        let replacing = state
+            .saved
+            .iter()
+            .any(|s| s == state.name.read(app).value().trim());
         let weak = view.downgrade();
         let save = DefaultAction::new(!busy, move |window, app| {
             weak.update(app, |v, cx| v.run(Action::Save, window, cx))
@@ -161,7 +217,7 @@ pub(super) fn open(
             .child(view.clone())
             .footer(
                 dialog_footer(app)
-                    .when(state.saved, |row| {
+                    .when(replacing, |row| {
                         row.child(
                             action_button(
                                 "remove-project-key",
@@ -176,8 +232,8 @@ pub(super) fn open(
                             }),
                         )
                     })
-                    .child(dialog_close_action("Cancel", busy))
-                    .child(save.button("save-project-key").label(if state.saved {
+                    .child(dialog_close_action("Done", busy))
+                    .child(save.button("save-project-key").label(if replacing {
                         "Replace"
                     } else {
                         "Save"
