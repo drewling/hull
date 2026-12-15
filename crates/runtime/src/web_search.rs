@@ -2,7 +2,7 @@ use crate::{
     NativeSearchContext, ToolExecutionContext, ToolFailure, ToolFuture, ToolRegistration,
     tools::{RuntimeTool, tool_error},
 };
-use hull_core::{ContentHash, ToolCall, ToolOutcome, ToolSchema};
+use hull_core::{ContentHash, ProjectId, ToolCall, ToolOutcome, ToolSchema};
 use hull_providers::ProviderError;
 use reqwest::{Client, Response, StatusCode};
 use serde::Deserialize;
@@ -334,6 +334,7 @@ fn unavailable_message(attempts: &[SearchAttempt]) -> String {
 impl WebSearchTool {
     async fn search_routes(
         &self,
+        project: Option<ProjectId>,
         query: &str,
         max_results: usize,
         cancellation: &CancellationToken,
@@ -349,11 +350,28 @@ impl WebSearchTool {
         let mut keyed = Vec::new();
         let mut unkeyed = Vec::new();
         for provider in WebSearchProvider::ALL {
-            match saved_key(&self.data_dir, provider) {
+            let key = match project {
+                Some(project) => {
+                    match crate::project_secrets::web_search_secret(project, provider) {
+                        Ok(Some(key)) => Ok(Some(key)),
+                        Ok(None) => saved_key(&self.data_dir, provider)
+                            .map(|key| key.map(hull_providers::adapters::Secret::new))
+                            .map_err(|_| SearchFailure::Unavailable),
+                        Err(_) => Err(SearchFailure::Unavailable),
+                    }
+                }
+                None => saved_key(&self.data_dir, provider)
+                    .map(|key| key.map(hull_providers::adapters::Secret::new))
+                    .map_err(|_| SearchFailure::Unavailable),
+            };
+            match key {
                 Ok(Some(key)) => keyed.push((provider, Some(key))),
                 Ok(None) => unkeyed.push(provider),
-                Err(error) => {
-                    tracing::warn!(%error, provider = provider.label(), "could not read web search credential");
+                Err(_) => {
+                    tracing::warn!(
+                        provider = provider.label(),
+                        "could not read web search credential"
+                    );
                     state.attempts.push(SearchAttempt {
                         provider: provider.label(),
                         reason: "credential_unavailable",
@@ -378,7 +396,13 @@ impl WebSearchTool {
                 continue;
             }
             let reason = match self
-                .search_provider(provider, key.as_deref(), query, max_results, cancellation)
+                .search_provider(
+                    provider,
+                    key.as_ref().map(hull_providers::adapters::Secret::expose),
+                    query,
+                    max_results,
+                    cancellation,
+                )
                 .await
             {
                 Ok(found) if found.is_empty() => "empty_results",
@@ -578,6 +602,7 @@ impl WebSearchTool {
 impl WebSearchTool {
     fn invoke_search(
         &self,
+        project: Option<ProjectId>,
         call: ToolCall,
         cancellation: CancellationToken,
         native_search: Option<NativeSearchContext>,
@@ -611,8 +636,13 @@ impl WebSearchTool {
                     "Web search could not initialize its HTTP client. Check the host TLS and network configuration, then restart Hull.",
                 ));
             }
-            let operation =
-                self.search_routes(query, max_results, &cancellation, native_search.as_ref());
+            let operation = self.search_routes(
+                project,
+                query,
+                max_results,
+                &cancellation,
+                native_search.as_ref(),
+            );
             let result = tokio::select! {
                 () = cancellation.cancelled() => Err(SearchFailure::Cancelled),
                 result = tokio::time::timeout(REQUEST_DEADLINE, operation) => {
@@ -654,21 +684,21 @@ impl RuntimeTool for WebSearchTool {
 
     fn invoke(
         &self,
-        _context: ToolExecutionContext,
+        context: ToolExecutionContext,
         call: ToolCall,
         cancellation: CancellationToken,
     ) -> ToolFuture<'_> {
-        self.invoke_search(call, cancellation, None)
+        self.invoke_search(context.run.project(), call, cancellation, None)
     }
 
     fn invoke_with_native_search(
         &self,
-        _context: ToolExecutionContext,
+        context: ToolExecutionContext,
         call: ToolCall,
         cancellation: CancellationToken,
         native_search: Option<NativeSearchContext>,
     ) -> ToolFuture<'_> {
-        self.invoke_search(call, cancellation, native_search)
+        self.invoke_search(context.run.project(), call, cancellation, native_search)
     }
 }
 

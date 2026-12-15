@@ -396,8 +396,9 @@ fn unsafe_or_unreadable_route_config_is_rejected_without_exposing_its_contents()
         let directory = tempfile::tempdir().unwrap();
         fs::write(host_provider_routes_path(directory.path()), contents).unwrap();
 
-        let error = load_host_provider_routes(directory.path())
-            .expect_err(&format!("{name} must be rejected"));
+        let Err(error) = load_host_provider_routes(directory.path()) else {
+            panic!("{name} must be rejected");
+        };
         assert_eq!(error.to_string(), expected_message, "{name}");
         assert!(
             !error.to_string().contains("private-config-marker"),

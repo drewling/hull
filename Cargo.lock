@@ -3875,6 +3875,7 @@ dependencies = [
  "dom_smoothie",
  "futures-util",
  "globset",
+ "gpui_platform_apple",
  "grep-matcher",
  "grep-regex",
  "grep-searcher",

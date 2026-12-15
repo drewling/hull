@@ -42,6 +42,7 @@ httpdate.workspace = true
 dom_smoothie.workspace = true
 roxmltree.workspace = true
 url.workspace = true
+gpui_platform_apple = "0.3"
 
 [dev-dependencies]
 hull-runtime = { path = ".", features = ["test-support"] }
