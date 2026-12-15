@@ -31,10 +31,14 @@ lto = "fat"
 opt-level = "s"
 strip = "symbols"
 
+# On macOS sign-linker strips these before signing. Rust's later strip would erase the signature.
+[profile.release.package.hull-cli]
+strip = "none"
+
 [profile.release.package.hull-app]
 codegen-units = 1
 opt-level = "z"
-strip = "symbols"
+strip = "none"
 
 [profile.release.package.hull-runtime]
 opt-level = "z"

@@ -98,6 +98,13 @@ jobs:
           grep -q "Cole Bemis" "$app/Contents/Resources/THIRD_PARTY_NOTICES.txt"
           grep -q "Cua AI, Inc." "$app/Contents/Resources/THIRD_PARTY_NOTICES.txt"
           scripts/sign-dev "$app"
+          for binary in "$app"/Contents/MacOS/{hull-app,hull,cua-driver}; do
+            codesign --verify --strict -R="anchor apple generic and certificate leaf[subject.OU] = \"$HULL_RELEASE_TEAM\" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists" "$binary"
+            details=$(codesign -dv --verbose=4 "$binary" 2>&1)
+            printf '%s\n' "$details" | grep -q "^TeamIdentifier=$HULL_RELEASE_TEAM$"
+            printf '%s\n' "$details" | grep -q '^Timestamp='
+            printf '%s\n' "$details" | grep -q '^Runtime Version='
+          done
           codesign --verify --deep --strict "$app"
           ditto -c -k --sequesterRsrc --keepParent "$app" "$archive"
 

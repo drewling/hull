@@ -1,13 +1,14 @@
 #!/bin/sh
-# Cargo linker wrapper: link with cc, then sign Hull executables with the Developer ID Application identity,
-# so every build (any seat, any target dir) keeps one stable signing identity and Keychain "Always Allow"
-# survives rebuilds. Signing failures never fail the build.
+# Keep the app and CLI on the same Keychain identity after every link.
 cc "$@" || exit $?
 out=""; prev=""
 for a in "$@"; do [ "$prev" = "-o" ] && out="$a"; prev="$a"; done
 case "${out##*/}" in
-  hull_app-*|hull-app|hull-[0-9a-f]*|hull)
-    "$(dirname "$0")/sign-dev" "$out" >/dev/null 2>&1
+  hull_app-*|hull_app|hull-app|hull-[0-9a-f]*|hull)
+    case "$out" in */release/*) strip "$out" || exit $? ;; esac
+    if ! diagnostic=$("$(dirname "$0")/sign-dev" "$out" 2>&1); then
+      printf '%s\n' "$diagnostic" >&2
+      exit 1
+    fi
     ;;
 esac
-exit 0
