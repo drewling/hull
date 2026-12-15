@@ -1,95 +1,98 @@
 use crate::{Runtime, RuntimeError};
 use hull_core::ProjectId;
-use hull_providers::adapters::Secret;
+use std::{collections::BTreeMap, sync::Mutex};
 
-use crate::web_search::WebSearchProvider;
-
-fn service(project: ProjectId, provider: WebSearchProvider) -> String {
-    format!("hull.project-secret.{project}.{}", provider.label())
+fn service(project: ProjectId) -> String {
+    format!("hull.project-environment.{project}")
 }
 
-fn checked_name(name: &str) -> Result<&str, RuntimeError> {
-    let name = name.trim();
-    if name.is_empty() {
-        return Err(RuntimeError::InvalidProjectWebSearchKey);
+fn legacy_service(project: ProjectId) -> String {
+    format!("hull.project-secret.{project}.exa")
+}
+
+pub(crate) fn load(project: ProjectId) -> Result<BTreeMap<String, String>, RuntimeError> {
+    let Some((_, bytes)) = hull_keychain::read_credentials(&service(project))
+        .map_err(|_| RuntimeError::ProjectSecretsUnavailable)?
+    else {
+        return Ok(BTreeMap::new());
+    };
+    let entries: BTreeMap<String, String> =
+        serde_json::from_slice(&bytes).map_err(|_| RuntimeError::ProjectSecretsUnavailable)?;
+    for (name, value) in &entries {
+        Runtime::validate_project_secret(name, value)?;
     }
-    Ok(name)
-}
-
-fn replace_web_search_secret(
-    project: ProjectId,
-    provider: WebSearchProvider,
-    name: &str,
-    value: &Secret,
-) -> Result<(), RuntimeError> {
-    let name = checked_name(name)?;
-    if value.expose().trim().is_empty() {
-        return Err(RuntimeError::InvalidProjectWebSearchKey);
-    }
-    hull_keychain::write_credentials(&service(project, provider), name, value.expose().as_bytes())
-        .map_err(|_| RuntimeError::ProjectWebSearchKeyUnavailable)
-}
-
-fn remove_web_search_secret(
-    project: ProjectId,
-    provider: WebSearchProvider,
-) -> Result<(), RuntimeError> {
-    hull_keychain::delete_credentials(&service(project, provider))
-        .map_err(|_| RuntimeError::ProjectWebSearchKeyUnavailable)
-}
-
-pub(crate) fn web_search_secret(
-    project: ProjectId,
-    provider: WebSearchProvider,
-) -> Result<Option<(String, Secret)>, RuntimeError> {
-    let secret = hull_keychain::read_credentials(&service(project, provider))
-        .map_err(|_| RuntimeError::ProjectWebSearchKeyUnavailable)?;
-    secret
-        .map(|(name, value)| {
-            String::from_utf8(value)
-                .map(|value| (name, Secret::new(value)))
-                .map_err(|_| RuntimeError::ProjectWebSearchKeyUnavailable)
-        })
-        .transpose()
+    Ok(entries)
 }
 
 impl Runtime {
-    /// Stores the only active `provider` key for `project` in the local login Keychain.
-    ///
-    /// The value is consumed for this call and is never written to the project, its transcript,
-    /// or Runtime diagnostics. Replacing a key updates its user-visible `name` atomically.
-    pub async fn replace_project_web_search_key(
+    /// Checks a portable environment name and a value that can be passed to a process.
+    pub fn validate_project_secret(name: &str, value: &str) -> Result<(), RuntimeError> {
+        if name.is_empty()
+            || name.as_bytes()[0].is_ascii_digit()
+            || !name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+            || value.is_empty()
+            || value.contains('\0')
+        {
+            return Err(RuntimeError::InvalidProjectSecret);
+        }
+        Ok(())
+    }
+
+    /// Returns only the variable names and whether a beta.8 search credential remains.
+    pub async fn project_secret_names(
         &self,
         project: ProjectId,
-        provider: WebSearchProvider,
+    ) -> Result<(Vec<String>, bool), RuntimeError> {
+        self.blocking_call(move || {
+            let legacy = hull_keychain::read_credentials(&legacy_service(project))
+                .map_err(|_| RuntimeError::ProjectSecretsUnavailable)?
+                .is_some();
+            Ok((load(project)?.into_keys().collect(), legacy))
+        })
+        .await
+    }
+
+    /// Set one variable for future project commands, or remove it with None.
+    pub async fn set_project_secret(
+        &self,
+        project: ProjectId,
         name: String,
-        value: String,
+        value: Option<String>,
     ) -> Result<(), RuntimeError> {
         self.blocking_call(move || {
-            replace_web_search_secret(project, provider, &name, &Secret::new(value))
+            // Keychain replaces the entire item. Serialize edits from multiple windows.
+            static EDIT: Mutex<()> = Mutex::new(());
+            let _guard = EDIT
+                .lock()
+                .map_err(|_| RuntimeError::ProjectSecretsUnavailable)?;
+            let mut entries = load(project)?;
+            if let Some(value) = value {
+                Self::validate_project_secret(&name, &value)?;
+                entries.insert(name, value);
+            } else {
+                entries.remove(&name);
+            }
+            if entries.is_empty() {
+                hull_keychain::delete_credentials(&service(project))
+            } else {
+                let bytes = serde_json::to_vec(&entries)
+                    .map_err(|_| RuntimeError::ProjectSecretsUnavailable)?;
+                hull_keychain::write_credentials(&service(project), "environment", &bytes)
+            }
+            .map_err(|_| RuntimeError::ProjectSecretsUnavailable)
         })
         .await
     }
 
-    /// Returns the name of the active `provider` key for `project`, never its value.
-    pub async fn project_web_search_key_name(
+    /// Never grant shell access to a key previously restricted to web search.
+    pub async fn remove_legacy_project_search_key(
         &self,
         project: ProjectId,
-        provider: WebSearchProvider,
-    ) -> Result<Option<String>, RuntimeError> {
+    ) -> Result<(), RuntimeError> {
         self.blocking_call(move || {
-            web_search_secret(project, provider).map(|key| key.map(|(name, _)| name))
+            hull_keychain::delete_credentials(&legacy_service(project))
+                .map_err(|_| RuntimeError::ProjectSecretsUnavailable)
         })
         .await
-    }
-
-    /// Removes the active `provider` key for `project` from the local login Keychain.
-    pub async fn remove_project_web_search_key(
-        &self,
-        project: ProjectId,
-        provider: WebSearchProvider,
-    ) -> Result<(), RuntimeError> {
-        self.blocking_call(move || remove_web_search_secret(project, provider))
-            .await
     }
 }

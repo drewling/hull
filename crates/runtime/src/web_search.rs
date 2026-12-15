@@ -2,7 +2,7 @@ use crate::{
     NativeSearchContext, ToolExecutionContext, ToolFailure, ToolFuture, ToolRegistration,
     tools::{RuntimeTool, tool_error},
 };
-use hull_core::{ContentHash, ProjectId, ToolCall, ToolOutcome, ToolSchema};
+use hull_core::{ContentHash, ToolCall, ToolOutcome, ToolSchema};
 use hull_providers::ProviderError;
 use reqwest::{Client, Response, StatusCode};
 use serde::Deserialize;
@@ -34,8 +34,7 @@ fn tool_schema() -> Value {
         "description": "Search the web and return matching pages with titles, URLs and optional snippets. A null snippet means no excerpt was returned. Use web_fetch on the relevant page when you need supporting text.",
         "properties": {
             "query": {"type": "string", "minLength": 1, "maxLength": 512},
-            "max_results": {"type": "integer"},
-            "project_key": {"type":"string","description":"For Exa search with a named key in this project's Secrets, pass its name only. Never ask for or supply a key value."}
+            "max_results": {"type": "integer"}
         },
         "required": ["query"],
         "additionalProperties": false
@@ -148,22 +147,12 @@ struct WebSearchTool {
     client: Result<Client, reqwest::Error>,
     data_dir: PathBuf,
     // None means the reported deadline cannot be represented and stays blocked until restart.
-    cooldowns: Mutex<HashMap<CooldownScope, Option<tokio::time::Instant>>>,
-}
-
-#[derive(Clone, Eq, Hash, PartialEq)]
-enum CooldownScope {
-    Provider(&'static str),
-    ProjectExa {
-        project: ProjectId,
-        credential: ContentHash,
-    },
+    cooldowns: Mutex<HashMap<&'static str, Option<tokio::time::Instant>>>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SearchArguments {
-    project_key: Option<String>,
     query: String,
     max_results: Option<usize>,
 }
@@ -381,8 +370,7 @@ impl WebSearchTool {
                 return Err(SearchFailure::Cancelled);
             }
             let label = provider.label();
-            let scope = CooldownScope::Provider(label);
-            if self.is_cooling_down(&scope).await {
+            if self.is_cooling_down(label).await {
                 state.attempts.push(SearchAttempt {
                     provider: label,
                     reason: "rate_limited_cooldown",
@@ -399,7 +387,7 @@ impl WebSearchTool {
                     break;
                 }
                 Err(SearchFailure::RateLimited(delay)) => {
-                    self.set_cooldown(scope, delay).await;
+                    self.set_cooldown(label, delay).await;
                     "rate_limited"
                 }
                 Err(SearchFailure::Cancelled) => return Err(SearchFailure::Cancelled),
@@ -440,8 +428,7 @@ impl WebSearchTool {
             return Ok(());
         };
         let provider = native_search.provider_label();
-        let scope = CooldownScope::Provider(provider);
-        if self.is_cooling_down(&scope).await {
+        if self.is_cooling_down(provider).await {
             state.attempts.push(SearchAttempt {
                 provider,
                 reason: "rate_limited_cooldown",
@@ -477,7 +464,7 @@ impl WebSearchTool {
             Err(ProviderError::Refused) => return Err(SearchFailure::Refused),
             Err(error) => {
                 if let Some(delay) = provider_rate_limit_delay(&error) {
-                    self.set_cooldown(scope, delay).await;
+                    self.set_cooldown(provider, delay).await;
                     state.attempts.push(SearchAttempt {
                         provider,
                         reason: "rate_limited",
@@ -562,15 +549,15 @@ impl WebSearchTool {
         parse_results(provider, &body).ok_or(SearchFailure::Unavailable)
     }
 
-    async fn is_cooling_down(&self, scope: &CooldownScope) -> bool {
+    async fn is_cooling_down(&self, provider: &'static str) -> bool {
         self.cooldowns
             .lock()
             .await
-            .get(scope)
+            .get(&provider)
             .is_some_and(|until| until.is_none_or(|until| until > tokio::time::Instant::now()))
     }
 
-    async fn set_cooldown(&self, scope: CooldownScope, delay: Duration) {
+    async fn set_cooldown(&self, provider: &'static str, delay: Duration) {
         let deadline = if delay == Duration::MAX {
             None
         } else {
@@ -578,7 +565,7 @@ impl WebSearchTool {
         };
         let mut cooldowns = self.cooldowns.lock().await;
         cooldowns
-            .entry(scope)
+            .entry(provider)
             .and_modify(|current| match (*current, deadline) {
                 (Some(old), Some(new)) if new > old => *current = Some(new),
                 (Some(_), None) => *current = None,
@@ -591,7 +578,6 @@ impl WebSearchTool {
 impl WebSearchTool {
     fn invoke_search(
         &self,
-        project: Option<ProjectId>,
         call: ToolCall,
         cancellation: CancellationToken,
         native_search: Option<NativeSearchContext>,
@@ -625,74 +611,8 @@ impl WebSearchTool {
                     "Web search could not initialize its HTTP client. Check the host TLS and network configuration, then restart Hull.",
                 ));
             }
-            let name = arguments.project_key.as_deref().map(str::trim);
-            let scoped = if let Some(project) = project {
-                let key = tokio::task::spawn_blocking(move || {
-                    crate::project_secrets::web_search_secret(project, WebSearchProvider::Exa)
-                })
-                .await;
-                match key {
-                    Ok(Ok(Some((saved, key)))) if name.is_none_or(|name| saved == name) => {
-                        let credential = ContentHash::sha256(key.expose().as_bytes());
-                        Some((project, credential, key))
-                    }
-                    Ok(Ok(None)) if name.is_none() => None,
-                    Ok(Ok(_)) => {
-                        return Ok(tool_error(
-                            "project_key_missing",
-                            "The named Exa key is not available. Check Secrets in the project menu.",
-                        ));
-                    }
-                    _ => {
-                        return Ok(tool_error(
-                            "project_key_locked",
-                            "Couldn’t read this project’s Exa key. Check that the login Keychain is unlocked.",
-                        ));
-                    }
-                }
-            } else if name.is_some() {
-                return Ok(tool_error(
-                    "project_required",
-                    "Named search keys are only available inside their project.",
-                ));
-            } else {
-                None
-            };
-            let operation = async {
-                if let Some((project, credential, key)) = scoped {
-                    let scope = CooldownScope::ProjectExa {
-                        project,
-                        credential,
-                    };
-                    if self.is_cooling_down(&scope).await {
-                        return Err(SearchFailure::RateLimited(Duration::ZERO));
-                    }
-                    let results = match self
-                        .search_provider(
-                            WebSearchProvider::Exa,
-                            Some(key.expose()),
-                            query,
-                            max_results,
-                            &cancellation,
-                        )
-                        .await
-                    {
-                        Ok(results) => results,
-                        Err(SearchFailure::RateLimited(delay)) => {
-                            self.set_cooldown(scope, delay).await;
-                            return Err(SearchFailure::RateLimited(delay));
-                        }
-                        Err(error) => return Err(error),
-                    };
-                    return Ok(SearchState {
-                        results,
-                        ..Default::default()
-                    }
-                    .into_output(query, max_results));
-                }
-                self.search_routes(query, max_results, &cancellation, native_search.as_ref())
-                    .await
-            };
+            let operation =
+                self.search_routes(query, max_results, &cancellation, native_search.as_ref());
             let result = tokio::select! {
                 () = cancellation.cancelled() => Err(SearchFailure::Cancelled),
                 result = tokio::time::timeout(REQUEST_DEADLINE, operation) => {
@@ -737,21 +657,21 @@ impl RuntimeTool for WebSearchTool {
 
     fn invoke(
         &self,
-        context: ToolExecutionContext,
+        _context: ToolExecutionContext,
         call: ToolCall,
         cancellation: CancellationToken,
     ) -> ToolFuture<'_> {
-        self.invoke_search(context.run.project(), call, cancellation, None)
+        self.invoke_search(call, cancellation, None)
     }
 
     fn invoke_with_native_search(
         &self,
-        context: ToolExecutionContext,
+        _context: ToolExecutionContext,
         call: ToolCall,
         cancellation: CancellationToken,
         native_search: Option<NativeSearchContext>,
     ) -> ToolFuture<'_> {
-        self.invoke_search(context.run.project(), call, cancellation, native_search)
+        self.invoke_search(call, cancellation, native_search)
     }
 }
 

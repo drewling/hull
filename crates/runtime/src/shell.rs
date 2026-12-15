@@ -47,6 +47,9 @@ struct ShellTaskState {
     output: std::fs::File,
     output_failed: bool,
     pending_output: HashMap<String, Vec<u8>>,
+    /// Bytes held until they can no longer begin a secret split across reads.
+    redaction_pending: HashMap<String, Vec<u8>>,
+    redactions: Vec<Vec<u8>>,
     next_offset: u64,
     /// Stream of the last bytes written and whether they ended a line, so labels appear only on switches.
     last_stream: String,
@@ -140,15 +143,20 @@ impl ShellTasks {
         output: std::fs::File,
         command: &str,
         wake: bool,
+        mut redactions: Vec<String>,
     ) -> Result<ShellTaskHandle, ()> {
         let mut tasks = self.tasks.lock().map_err(|_| ())?;
+        redactions.sort_by_key(|value| std::cmp::Reverse(value.len()));
         let id = hull_core::CommandId::new().to_string();
         let task = Arc::new(ShellTask {
             project,
             owner,
             run,
             call,
-            command: command.chars().take(200).collect(),
+            command: redact_text(command, &redactions)
+                .chars()
+                .take(200)
+                .collect(),
             started: std::time::Instant::now(),
             wake,
             cancellation: CancellationToken::new(),
@@ -162,6 +170,12 @@ impl ShellTasks {
                 output,
                 output_failed: false,
                 pending_output: HashMap::new(),
+                redaction_pending: HashMap::new(),
+                redactions: redactions
+                    .into_iter()
+                    .filter(|value| !value.is_empty())
+                    .map(String::into_bytes)
+                    .collect(),
                 next_offset: 0,
                 last_stream: "stdout".to_owned(),
                 at_line_start: true,
@@ -240,6 +254,7 @@ impl ShellTasks {
         let task = tasks.get(id)?;
         let mut state = task.state.lock().ok()?;
         flush_pending_output(&mut state);
+        flush_redaction_pending(&mut state);
         state.status = if state.output_failed {
             "failed"
         } else {
@@ -527,7 +542,7 @@ impl ShellTaskOutput {
             return;
         }
         let complete = pending.drain(..complete_len).collect::<Vec<_>>();
-        append_output_bytes(&mut state, stream, &complete);
+        redact_and_append_output_bytes(&mut state, stream, &complete, false);
     }
 
     pub(super) fn fail_output(&self) {
@@ -626,6 +641,59 @@ fn append_output_bytes(state: &mut ShellTaskState, stream: &str, bytes: &[u8]) {
     state.at_line_start = bytes.ends_with(b"\n");
 }
 
+fn redact_text(text: &str, redactions: &[String]) -> String {
+    redactions
+        .iter()
+        .filter(|value| !value.is_empty())
+        .fold(text.to_owned(), |text, value| {
+            text.replace(value, "[redacted]")
+        })
+}
+
+fn redact_and_append_output_bytes(
+    state: &mut ShellTaskState,
+    stream: &str,
+    bytes: &[u8],
+    flush: bool,
+) {
+    if state.redactions.is_empty() {
+        append_output_bytes(state, stream, bytes);
+        return;
+    }
+    let pending = state
+        .redaction_pending
+        .entry(stream.to_owned())
+        .or_default();
+    pending.extend_from_slice(bytes);
+    let input = std::mem::take(pending);
+    let mut output = Vec::with_capacity(input.len());
+    let mut offset = 0;
+    while offset < input.len() {
+        let remainder = &input[offset..];
+        if !flush
+            && state
+                .redactions
+                .iter()
+                .any(|secret| secret.len() > remainder.len() && secret.starts_with(remainder))
+        {
+            break;
+        } else if let Some(secret) = state
+            .redactions
+            .iter()
+            .filter(|secret| remainder.starts_with(secret.as_slice()))
+            .max_by_key(|secret| secret.len())
+        {
+            output.extend_from_slice(b"[redacted]");
+            offset += secret.len();
+        } else {
+            output.push(input[offset]);
+            offset += 1;
+        }
+    }
+    *pending = input[offset..].to_vec();
+    append_output_bytes(state, stream, &output);
+}
+
 fn flush_pending_output(state: &mut ShellTaskState) {
     for stream in ["stdout", "stderr"] {
         if let Some(bytes) = state.pending_output.remove(stream) {
@@ -636,6 +704,14 @@ fn flush_pending_output(state: &mut ShellTaskState) {
     for (stream, bytes) in other_streams {
         append_output_bytes(state, &stream, &bytes);
     }
+}
+
+fn flush_redaction_pending(state: &mut ShellTaskState) {
+    let pending = std::mem::take(&mut state.redaction_pending);
+    for (stream, bytes) in pending {
+        redact_and_append_output_bytes(state, &stream, &bytes, true);
+    }
+    state.redactions.clear();
 }
 
 fn next_utf8_unit_end(bytes: &[u8], start: usize) -> usize {

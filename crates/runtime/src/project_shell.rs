@@ -50,7 +50,31 @@ impl Runtime {
                             .into(),
                     };
                 };
-                let environment = environment.values.clone();
+                let mut environment = environment.values.clone();
+                let secrets = match project.filter(|project| context.project() == Some(*project)) {
+                    Some(project) => {
+                        match self
+                            .blocking_call(move || crate::project_secrets::load(project))
+                            .await
+                        {
+                            Ok(secrets) => secrets,
+                            Err(_) => {
+                                return ToolOutcome::Error {
+                                    code: "project_secrets_unavailable".into(),
+                                    message: "Project secrets could not be read; command was not started."
+                                        .into(),
+                                };
+                            }
+                        }
+                    }
+                    None => Default::default(),
+                };
+                let redactions = secrets.values().cloned().collect::<Vec<_>>();
+                environment.extend(
+                    secrets
+                        .into_iter()
+                        .map(|(name, value)| (OsString::from(name), OsString::from(value))),
+                );
                 let timeout = project_shell_timeout_seconds(arguments);
                 if cancellation.is_cancelled() {
                     return ToolOutcome::Cancelled;
@@ -79,6 +103,7 @@ impl Runtime {
                     output,
                     command,
                     wake,
+                    redactions,
                 ) else {
                     return ToolOutcome::Error {
                         code: "shell_task_unavailable".into(),

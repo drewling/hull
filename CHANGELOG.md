@@ -2,6 +2,14 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-beta.9 (2026-12-15)
+
+### Fixed
+
+- Open **Secrets** in the project menu to save API keys and other named values in your Mac’s Keychain. Every seat in that project can use them as environment variables in new shell commands. You can replace or remove them without pasting values in chat or creating a `.env` file.
+- Web search uses **Settings → Tools**. A project Exa key saved in beta.8 stays private and unused until you remove it from Secrets.
+- Tile dividers now extend along the full edge beside an empty space.
+
 ## v0.1.0-beta.8 (2026-12-15)
 
 ### New

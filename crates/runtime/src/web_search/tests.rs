@@ -1,6 +1,6 @@
 use super::{
-    CooldownScope, DEFAULT_COOLDOWN, SearchFailure, WebSearchProvider, WebSearchTool,
-    parse_results, retry_after, tool_schema,
+    DEFAULT_COOLDOWN, SearchFailure, WebSearchProvider, WebSearchTool, parse_results, retry_after,
+    tool_schema,
 };
 use hull_core::{ContentHash, ToolSchema};
 use hull_providers::{
@@ -109,51 +109,16 @@ async fn cooldown_keeps_the_latest_deadline_and_unrepresentable_deadlines_stay_b
         data_dir: std::env::temp_dir(),
         cooldowns: Mutex::new(HashMap::new()),
     };
-    let exa = CooldownScope::Provider("exa");
-    tool.set_cooldown(exa.clone(), Duration::from_secs(7200))
-        .await;
-    let original = tool.cooldowns.lock().await[&exa].unwrap();
-    tool.set_cooldown(exa.clone(), Duration::from_secs(60))
-        .await;
-    assert_eq!(tool.cooldowns.lock().await[&exa], Some(original));
-    assert!(tool.is_cooling_down(&exa).await);
-    tool.set_cooldown(exa.clone(), Duration::MAX).await;
-    assert_eq!(tool.cooldowns.lock().await[&exa], None);
-    tool.set_cooldown(exa, Duration::ZERO).await;
-    assert!(tool.is_cooling_down(&CooldownScope::Provider("exa")).await);
-    assert!(
-        !tool
-            .is_cooling_down(&CooldownScope::Provider("tavily"))
-            .await
-    );
-}
-
-#[tokio::test]
-async fn a_project_exa_cooldown_does_not_block_other_projects_or_host_exa() {
-    let scratch = tempfile::tempdir().unwrap();
-    let tool = offline_tool(scratch.path());
-    let project = hull_core::ProjectId::new();
-    let original = CooldownScope::ProjectExa {
-        project,
-        credential: ContentHash::sha256(b"original key"),
-    };
-    let replacement = CooldownScope::ProjectExa {
-        project,
-        credential: ContentHash::sha256(b"replacement key"),
-    };
-    tool.set_cooldown(original.clone(), Duration::MAX).await;
-
-    assert!(tool.is_cooling_down(&original).await);
-    assert!(!tool.is_cooling_down(&replacement).await);
-    assert!(
-        !tool
-            .is_cooling_down(&CooldownScope::ProjectExa {
-                project: hull_core::ProjectId::new(),
-                credential: ContentHash::sha256(b"original key"),
-            })
-            .await
-    );
-    assert!(!tool.is_cooling_down(&CooldownScope::Provider("exa")).await);
+    tool.set_cooldown("exa", Duration::from_secs(7200)).await;
+    let original = tool.cooldowns.lock().await["exa"].unwrap();
+    tool.set_cooldown("exa", Duration::from_secs(60)).await;
+    assert_eq!(tool.cooldowns.lock().await["exa"], Some(original));
+    assert!(tool.is_cooling_down("exa").await);
+    tool.set_cooldown("exa", Duration::MAX).await;
+    assert_eq!(tool.cooldowns.lock().await["exa"], None);
+    tool.set_cooldown("exa", Duration::ZERO).await;
+    assert!(tool.is_cooling_down("exa").await);
+    assert!(!tool.is_cooling_down("tavily").await);
 }
 
 #[test]
@@ -307,27 +272,4 @@ async fn rejected_native_request_is_named_for_the_seat() {
             .unwrap()
             .starts_with("scripted-native rejected the search request.")
     );
-}
-
-#[tokio::test]
-async fn a_named_project_key_never_falls_back_to_global_search() {
-    use hull_core::{ProjectId, ToolCall, ToolCallId, ToolOutcome};
-    let scratch = tempfile::tempdir().unwrap();
-    let tool = offline_tool(scratch.path());
-    for (project, expected) in [
-        (None, "project_required"),
-        (Some(ProjectId::new()), "project_key_missing"),
-    ] {
-        let call = ToolCall::new(
-            ToolCallId::new(),
-            "web_search",
-            serde_json::json!({"query":"hello","project_key":"research"}),
-        )
-        .unwrap();
-        let result = tool
-            .invoke_search(project, call, CancellationToken::new(), None)
-            .await
-            .unwrap();
-        assert!(matches!(result, ToolOutcome::Error {code, ..} if code == expected));
-    }
 }
