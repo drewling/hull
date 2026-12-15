@@ -279,14 +279,11 @@ impl SeatView {
             return None;
         }
         let theme = cx.hull_theme();
-        // The hint shows while a turn is running, since that is what the shortcut interrupts.
-        let interrupt_hint = self
-            .active_run()
-            .and_then(|_| cx.try_global::<crate::keymap::KeymapState>())
+        let interrupt_chord = cx
+            .try_global::<crate::keymap::KeymapState>()
             .and_then(|state| {
                 crate::keymap::display_state_chord(crate::keymap::ActionId::InterruptQueue, state)
-            })
-            .map(|chord| format!("{chord} Interrupt"));
+            });
         let rows = self
             .queued_messages
             .iter()
@@ -343,13 +340,14 @@ impl SeatView {
                                 div()
                                     .flex()
                                     .items_center()
-                                    .gap(px(theme::spacing::SM))
+                                    .gap(px(theme::spacing::XS))
                                     .flex_wrap()
                                     .children(long.then(|| {
                                         crate::components::message_disclosure(
                                             format!("seat-chat.queue-toggle-{index}"),
                                             expanded,
                                             "in queue",
+                                            cx,
                                         )
                                         .on_click(
                                             cx.listener(move |this, _, _, cx| {
@@ -361,14 +359,15 @@ impl SeatView {
                                     }))
                                     .children((queued.sender.is_none() && !queued.steering).then(
                                         || {
-                                            crate::components::action_button(
+                                            crate::components::quiet_icon_action(
                                                 format!("seat-chat.steer-{run}"),
-                                                crate::components::ActionVariant::Quiet,
-                                                crate::components::ActionSize::Small,
+                                                gpui_kit::assets::IconName::CornerUpRight,
+                                                (
+                                                    "Steer into the current turn",
+                                                    "Send to the current turn",
+                                                ),
+                                                cx,
                                             )
-                                            .label("Steer")
-                                            .tooltip("Send to the current turn")
-                                            .accessibility_label("Send to the current turn")
                                             .debug_selector(move || {
                                                 format!("seat-chat.steer-{index}")
                                             })
@@ -380,12 +379,26 @@ impl SeatView {
                                             )
                                         },
                                     ))
-                                    .children(
-                                        interrupt_hint
-                                            .clone()
-                                            .filter(|_| index == 0)
-                                            .map(|hint| label(hint, theme.text_muted)),
-                                    )
+                                    .children((index == 0 && self.active_run().is_some()).then(
+                                        || {
+                                            let label = "Interrupt and run next";
+                                            let tooltip = interrupt_chord
+                                                .as_ref()
+                                                .map(|chord| format!("{label} ({chord})"));
+                                            crate::components::quiet_icon_action(
+                                                format!("seat-chat.interrupt-{run}"),
+                                                gpui_kit::assets::IconName::SkipForward,
+                                                (tooltip.as_deref().unwrap_or(label), label),
+                                                cx,
+                                            )
+                                            .disabled(self.stop_requested_for.is_some())
+                                            .on_click(
+                                                cx.listener(|this, _, _, cx| {
+                                                    this.interrupt_for_queue(cx);
+                                                }),
+                                            )
+                                        },
+                                    ))
                                     // Only the user's own message can be taken back.
                                     .children(queued.sender.is_none().then(|| {
                                         crate::components::quiet_icon_action(

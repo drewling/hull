@@ -1194,21 +1194,24 @@ fn render_relayed_message(
                 .gap(px(crate::theme::spacing::SM))
                 .child(
                     div()
-                        .text_size(px(crate::theme::LABEL_SIZE))
+                        .text_size(px(crate::theme::BODY_SIZE))
                         .line_height(px(crate::theme::LABEL_LINE_HEIGHT))
-                        .text_color(theme.transcript_agent)
-                        .child(format!("Message from {sender}")),
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(theme.text)
+                        .child(sender.to_owned()),
                 )
                 .child(
                     div()
                         .flex()
                         .items_center()
                         .gap(px(crate::theme::spacing::XS))
+                        .child(message_copy)
                         .children(is_long.then(|| {
                             crate::components::message_disclosure(
                                 toggle_id,
                                 expanded,
                                 &format!("from {sender}"),
+                                cx,
                             )
                             .on_click({
                                 let weak = render_context.weak.clone();
@@ -1234,8 +1237,7 @@ fn render_relayed_message(
                                     .ok();
                                 }
                             })
-                        }))
-                        .child(message_copy),
+                        })),
                 ),
         )
         .child(body)

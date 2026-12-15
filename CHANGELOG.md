@@ -6,12 +6,12 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 
 ### New
 
-- Choose **Steer** on a queued message to send a correction to a busy seat at its next model call. Leave it queued to start a separate turn.
+- Choose the bent arrow (**Steer**) on a queued message to send a correction to a busy seat at its next model call. Leave it queued to start a separate turn.
 
 ### Improved
 
 - Tool activity stays grouped when the agent thinks between calls. Expand the group to read the steps in order. Failures stay visible.
-- Long queued messages start with a short preview. Expand one to read it in full or take it back to edit it.
+- Queued messages and seat reports use a chevron to expand long previews. Use the undo arrow to take a queued message back for editing.
 - Incoming seat reports expand and collapse in place. The animation follows your Reduce Motion setting.
 
 ### Fixed
