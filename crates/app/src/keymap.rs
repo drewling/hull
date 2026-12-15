@@ -614,9 +614,9 @@ pub(crate) fn format_chord(chord: &str) -> Option<String> {
     parse_chord(chord).ok().map(|stroke| {
         let formatted = Kbd::format(&stroke);
         if chord.ends_with('\\') {
-            formatted.strip_suffix('|').map_or(formatted.clone(), |prefix| {
-                format!("{prefix}\\")
-            })
+            formatted
+                .strip_suffix('|')
+                .map_or(formatted.clone(), |prefix| format!("{prefix}\\"))
         } else {
             formatted
         }

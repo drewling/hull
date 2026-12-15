@@ -74,6 +74,7 @@ mod project_events;
 mod project_home_metadata;
 mod project_home_rendering;
 mod project_home_view;
+mod project_instructions;
 mod project_management;
 mod project_rename;
 mod project_root_recovery;

@@ -318,6 +318,12 @@ pub(super) fn project_actions_menu(
             SidebarEvent::RenameProject(id)
         }))
         .item(
+            item("Project instructions…", |id, _, _, _| {
+                SidebarEvent::OpenProjectInstructions(id)
+            })
+            .disabled(busy || !active),
+        )
+        .item(
             item("Add Folder…", |id, _, _, _| {
                 SidebarEvent::AddProjectFolder(id)
             })

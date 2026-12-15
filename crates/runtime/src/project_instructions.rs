@@ -72,5 +72,9 @@ fn read(root: PathBuf) -> Result<ProjectInstructions, RuntimeError> {
     let text = bytes.map(String::from_utf8).transpose().map_err(|error| {
         RuntimeError::HullInstructionsIo(std::io::Error::new(ErrorKind::InvalidData, error))
     })?;
-    Ok(ProjectInstructions { text, path, revision })
+    Ok(ProjectInstructions {
+        text,
+        path,
+        revision,
+    })
 }

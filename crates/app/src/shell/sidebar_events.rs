@@ -26,6 +26,22 @@ impl AppShell {
             }
             SidebarEvent::AddProject => self.create_project_from_picker(cx),
             SidebarEvent::RenameProject(id) => self.rename_project(*id, window, cx),
+            SidebarEvent::OpenProjectInstructions(id) => {
+                if let Some(data) = self
+                    .runtime_data
+                    .as_ref()
+                    .filter(|data| data.project() == *id)
+                    .map(crate::runtime_data::RuntimeProjectData::host_data)
+                {
+                    super::project_instructions::open(
+                        data,
+                        *id,
+                        self.project_name(*id, cx),
+                        window,
+                        cx,
+                    );
+                }
+            }
             SidebarEvent::AddProjectFolder(id) => self.add_project_folder(*id, cx),
             SidebarEvent::RemoveProjectFolder(id, folder) => {
                 self.remove_project_folder(*id, folder.clone(), cx);
