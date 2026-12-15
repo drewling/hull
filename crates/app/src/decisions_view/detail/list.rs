@@ -227,6 +227,21 @@ impl DecisionsView {
                 )));
             list = list.child(scroll_list);
         } else {
+            if self.state.rows.iter().any(|r| self.state.is_aside(r)) {
+                list = list.child(
+                    action_button("show-set-aside", ActionVariant::Quiet, ActionSize::Small)
+                        .label(if self.state.show_aside {
+                            "Hide set aside"
+                        } else {
+                            "Show set aside"
+                        })
+                        .disabled(self.state.answer_in_flight)
+                        .on_click(cx.listener(|view, _, window, cx| {
+                            view.state.show_aside = !view.state.show_aside;
+                            view.sync_aside_selection(window, cx);
+                        })),
+                );
+            }
             let rows = self
                 .state
                 .grouped_visible_ids()
