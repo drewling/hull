@@ -144,6 +144,7 @@ async fn stdio_discovery_does_not_clear_a_failed_call_but_a_successful_call_does
         schema.clone(),
         "fixture error",
     );
+    let mut slow = make_call(project, catalog.revision.clone(), schema.clone(), "stall");
     let call = make_call(project, catalog.revision, schema, "hello from Hull");
     let mut expired = call.clone();
     expired.deadline =
@@ -201,6 +202,15 @@ async fn stdio_discovery_does_not_clear_a_failed_call_but_a_successful_call_does
         session.last_call_outcome(),
         hull_mcp::McpCallOutcome::Succeeded
     );
+
+    slow.deadline =
+        Timestamp::from_utc(Timestamp::now().as_utc() + Duration::from_millis(150)).unwrap();
+    let error = session
+        .invoke_with_dispatch_hook(&slow, &CancellationToken::new(), || ())
+        .await
+        .unwrap_err();
+    assert_eq!(error.cause(), Some(hull_mcp::FailureCause::TimedOut));
+    assert!(error.to_string().contains("Hull's MCP call deadline"));
 
     let cancelled = CancellationToken::new();
     session

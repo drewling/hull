@@ -279,11 +279,19 @@ impl FilePreview {
         })
     }
 
+    fn viewer_min_width(&self) -> f32 {
+        if self.file_browser_visible() {
+            FILE_VIEWER_MIN_WIDTH + FILE_TREE_MIN_WIDTH
+        } else {
+            FILE_VIEWER_MIN_WIDTH
+        }
+    }
+
     /// Whether the pane is too narrow for the host's content and the viewer side by side.
     /// Unmeasured (first frame) counts as wide.
     pub(crate) fn viewer_replaces_host(&self) -> bool {
         let pane = self.pane_width.get();
-        pane > 0. && pane < self.host_min_width + FILE_VIEWER_MIN_WIDTH
+        pane > 0. && pane < self.host_min_width + self.viewer_min_width()
     }
 
     pub(super) fn file_panel_width(&self, divider: FileDivider, window: &Window) -> f32 {
@@ -298,17 +306,17 @@ impl FilePreview {
         let pane = self.pane_width.get();
         let (minimum, maximum) = match divider {
             FileDivider::Viewer => (
-                FILE_VIEWER_MIN_WIDTH,
+                self.viewer_min_width(),
                 // The host never gives way to the viewer; narrower panes show the viewer alone.
                 (pane * 0.75).min(pane - self.host_min_width),
             ),
             FileDivider::Tree => {
-                let maximum = if self.viewer_replaces_host() {
-                    // The narrow viewer replaces chat. Leave space for its reading pane.
-                    (pane * 0.75).min(pane - FILE_VIEWER_MIN_WIDTH - FILE_DIVIDER_HIT_WIDTH)
+                let viewer = if self.viewer_replaces_host() {
+                    pane
                 } else {
-                    self.file_panel_width(FileDivider::Viewer, window) * 0.75
+                    self.file_panel_width(FileDivider::Viewer, window)
                 };
+                let maximum = (viewer * 0.75).min(viewer - FILE_VIEWER_MIN_WIDTH);
                 (FILE_TREE_MIN_WIDTH, maximum)
             }
         };

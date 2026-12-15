@@ -872,6 +872,7 @@ impl SeatView {
             if let Some(dictation) = self.dictation(cx) {
                 dictation.update(cx, |dictation, cx| dictation.cancel(cx));
             }
+            self.save_queued_submission_on_switch(window, cx);
             self.latest_submitted_run = None;
             self.pending_sent_drafts.clear();
             self.queued_sends.clear();

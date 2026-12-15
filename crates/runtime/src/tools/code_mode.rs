@@ -21,8 +21,8 @@ const MAX_OUTPUT_BYTES: usize = 64 * 1024;
 const MAX_SCRIPT_BYTES: usize = 64 * 1024;
 const MAX_CALLS: usize = 32;
 const MEMORY_LIMIT: usize = 32 * 1024 * 1024;
-/// Longer than one MCP call (120 s), so a slow call reports its own result.
-const TIMEOUT: Duration = Duration::from_secs(180);
+/// Longer than Hull's five-minute MCP deadline, so its error reaches the model.
+const TIMEOUT: Duration = Duration::from_secs(330);
 
 /// Tools the model must call directly, never from code.
 const DIRECT_ONLY: [&str; 5] = [

@@ -676,7 +676,10 @@ impl McpSession {
             biased;
             () = cancellation.cancelled() => Err(McpError::CallFailed("cancelled after dispatch".into())),
             () = self.cancellation.cancelled() => Err(McpError::CallFailed("session closed after dispatch".into())),
-            () = tokio::time::sleep_until(deadline) => Err(McpError::CallFailed("no reply before the call deadline".into())),
+            () = tokio::time::sleep_until(deadline) => Err(McpError::caused(
+                McpError::CallFailed("Hull's MCP call deadline elapsed".into()),
+                ServiceError::Timeout { timeout },
+            )),
             result = self.peer.call_tool_once(request) => result.map_err(|source| {
                 let error = McpError::caused(McpError::CallFailed("MCP tool call failed".into()), source);
                 if matches!(

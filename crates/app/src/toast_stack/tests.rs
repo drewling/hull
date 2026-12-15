@@ -137,3 +137,30 @@ fn scoped_toast_retry_and_escape_remain_in_popover_scope(cx: &mut gpui::TestAppC
     });
     assert!(window.debug_bounds("scope-popover").is_none());
 }
+
+#[gpui::test]
+fn front_toast_covers_the_transcript_outside_native_glass(cx: &mut gpui::TestAppContext) {
+    cx.update(crate::theme::init_test_app);
+    let (_, window) = cx.add_window_view(|_, _| Notice {
+        front: true,
+        ..Notice::default()
+            .message("Edited transcript text will be kept. Send remains a separate action.")
+    });
+    window.simulate_resize(size(px(440.), px(120.)));
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        // Test windows have no AppKit layer to cut through to.
+        let radius = super::TOAST_RADIUS * window.scale_factor();
+        assert!(window.painted_quads().iter().any(|quad| {
+            quad.corner_radii.top_left.0 == radius
+                && quad
+                    .background
+                    .as_solid()
+                    .is_some_and(|color| color.is_opaque())
+        }));
+    });
+}
