@@ -385,14 +385,13 @@ impl Render for Notice {
                     .when(true, |card| {
                         #[cfg(target_os = "macos")]
                         let card = card.when_some(glass_id, |card, id| {
-                            card.bg(gpui::transparent_black()).child(
-                                crate::composer_pill::control_glass::underlay(
-                                    id,
-                                    TOAST_RADIUS,
-                                    glass_tint.into(),
-                                    1.,
-                                ),
-                            )
+                            // Only the shared glass cutout may expose pixels behind the pill.
+                            card.child(crate::composer_pill::control_glass::underlay(
+                                id,
+                                TOAST_RADIUS,
+                                glass_tint.into(),
+                                1.,
+                            ))
                         });
                         card
                     })
