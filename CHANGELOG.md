@@ -2,6 +2,18 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-beta.10 (2026-12-15)
+
+### Improved
+
+- Hull now signs the Mac app, command-line tool and computer-use helper with Developer ID.
+- Teammates can look up how to send an urgent update and how to use project secrets without revealing their values.
+
+### Fixed
+
+- A reply to delegated work now reaches the original requester even when the lead is answering another question.
+- If a file from an earlier message goes missing, you can keep chatting. Hull still asks you to reattach a missing file when you send it.
+
 ## v0.1.0-beta.9 (2026-12-15)
 
 ### Fixed

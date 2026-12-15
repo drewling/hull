@@ -1,5 +1,5 @@
 #!/bin/sh
-# Cargo linker wrapper: link with cc, then sign Hull executables with the Apple Development identity,
+# Cargo linker wrapper: link with cc, then sign Hull executables with the Developer ID Application identity,
 # so every build (any seat, any target dir) keeps one stable signing identity and Keychain "Always Allow"
 # survives rebuilds. Signing failures never fail the build.
 cc "$@" || exit $?
@@ -7,8 +7,7 @@ out=""; prev=""
 for a in "$@"; do [ "$prev" = "-o" ] && out="$a"; prev="$a"; done
 case "${out##*/}" in
   hull_app-*|hull-app|hull-[0-9a-f]*|hull)
-    identity=${HULL_DEV_SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null | awk '/"Apple Development:/ { print $2; exit }')}
-    [ -n "$identity" ] && codesign --force --timestamp=none --sign "$identity" --identifier com.hull.desktop.app "$out" >/dev/null 2>&1
+    "$(dirname "$0")/sign-dev" "$out" >/dev/null 2>&1
     ;;
 esac
 exit 0

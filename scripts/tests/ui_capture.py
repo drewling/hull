@@ -99,7 +99,7 @@ fi
     codesign.chmod(0o700)
     security = tools / "security"
     security.write_text('''#!/bin/sh
-printf '%s\\n' '  1) AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA "Apple Development: Fixture"'
+printf '%s\\n' '  1) AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA "Developer ID Application: Fixture"'
 ''')
     security.chmod(0o700)
     launchctl = tools / "launchctl"

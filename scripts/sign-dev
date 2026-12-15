@@ -1,19 +1,27 @@
 #!/bin/sh
-# Sign local dev binaries with the machine's Apple Development identity so Keychain access
-# and microphone prompts stay stable across rebuilds. Usage: scripts/sign-dev <binary>...
+# The app and CLI share an identity for Keychain access. Release pins the Apple team.
 set -eu
-identity=${HULL_DEV_SIGN_IDENTITY:-$(security find-identity -v -p codesigning |
-    awk '/"Apple Development:/ { print $2; exit }')}
-[ -n "$identity" ] || { echo 'sign-dev: no Apple Development identity found' >&2; exit 1; }
-for binary in "$@"; do
-    case ${binary##*/} in
-        Hull.app)
-            codesign --force --timestamp=none --sign "$identity" --identifier com.hull.desktop.app \
-                --entitlements "$(dirname "$0")/macos/Hull.entitlements" "$binary"
-            ;;
-        cua-driver) codesign --force --timestamp=none --sign "$identity" --identifier com.hull.desktop.cua-driver "$binary" ;;
-        hull-app) codesign --force --timestamp=none --sign "$identity" --identifier com.hull.desktop.app "$binary" ;;
-        # The CLI shares the app identity so signed-identity behaviour matches the app.
-        *) codesign --force --timestamp=none --sign "$identity" --identifier com.hull.desktop.app "$binary" ;;
-    esac
-done
+team=${HULL_RELEASE_TEAM:-}
+identity=${HULL_DEV_SIGN_IDENTITY:-}
+if [ -n "$team" ] || [ -z "$identity" ]; then
+    identity=$(security find-identity -v -p codesigning |
+        awk -v team="$team" '/"Developer ID Application:/ && (!team || $NF == "(" team ")\"") { print $2; exit }')
+fi
+[ -n "$identity" ] || { echo 'sign-dev: no matching Developer ID Application identity found' >&2; exit 1; }
+
+sign() {
+    binary=$1
+    identifier=com.hull.desktop.app
+    [ "${binary##*/}" != cua-driver ] || identifier=com.hull.desktop.cua-driver
+    set -- --force --sign "$identity" --identifier "$identifier"
+    if [ -n "$team" ]; then
+        set -- "$@" --options runtime --timestamp
+    else
+        set -- "$@" --timestamp=none
+    fi
+    if [ "${binary##*/}" = Hull.app ]; then
+        set -- "$@" --entitlements "$(dirname "$0")/macos/Hull.entitlements"
+    fi
+    codesign "$@" "$binary"
+}
+for file in "$@"; do sign "$file"; done
