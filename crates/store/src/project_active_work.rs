@@ -209,7 +209,12 @@ fn load_pending_obligations(
     let mut owner_seat_ids = Vec::new();
     while let Some(row) = rows.next()? {
         owner_seat_ids.push(parse_id::<SeatId>(&row.get::<_, String>(0)?)?);
-        count += row.get::<_, usize>(1)?;
+        count += usize::try_from(row.get::<_, i64>(1)?).map_err(|source| {
+            StoreError::caused(
+                StoreError::Persistence(crate::PersistenceError::MalformedRecord),
+                source,
+            )
+        })?;
     }
     Ok(PendingWorkObligations {
         count,
