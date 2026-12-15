@@ -332,8 +332,8 @@ fn hull_assignment_input(
 impl Store {
     /// Claims a user correction selected for the running work it already waits behind.
     ///
-    /// The message remains attributable to the run and is deleted with its other claimed inputs
-    /// when that run ends. A caller can safely retry the UI action after a rejected claim.
+    /// The queued row is consumed in the same transaction as the transcript insertion. A caller
+    /// can safely retry the UI action after a rejected claim.
     pub fn claim_queued_user_message(
         &self,
         run: RunId,
@@ -379,10 +379,13 @@ impl Store {
             if saved != *message {
                 return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
             }
-            transaction.execute(
-                "UPDATE pending_messages SET claimed_run=?1 WHERE id=?2 AND claimed_run IS NULL",
-                params![run.to_string(), message.id().to_string()],
+            let consumed = transaction.execute(
+                "DELETE FROM pending_messages WHERE id=?1 AND seat_id=?2 AND claimed_run IS NULL",
+                params![message.id().to_string(), record.context.owner.to_string()],
             )?;
+            if consumed != 1 {
+                return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
+            }
             crate::transcript::insert_transcript(
                 &transaction,
                 &record.context,

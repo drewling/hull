@@ -1263,6 +1263,93 @@ async fn a_steered_correction_stays_queued_when_the_active_run_is_cancelled() {
 }
 
 #[tokio::test]
+async fn a_claimed_steered_correction_is_not_replayed_after_cancellation() {
+    let root = tempfile::tempdir().unwrap();
+    let (started, release) = (
+        Arc::new(tokio::sync::Notify::new()),
+        Arc::new(tokio::sync::Notify::new()),
+    );
+    let dropped = Arc::new(tokio::sync::Notify::new());
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![text_turn("draft"), text_turn("correction handled")])
+            .with_gate(started.clone(), release.clone())
+            .with_gate_drop_observation(dropped.clone()),
+    );
+    let ids = BusySeat {
+        project: ProjectId::new(),
+        alpha: SeatId::new(),
+        bravo: SeatId::new(),
+        task: TaskId::new(),
+    };
+    let runtime = busy_seat_runtime(root.path(), provider.clone(), ids).await;
+    let first_input = user_input(
+        ids,
+        vec![ContentBlock::Text {
+            text: "prepare the release".into(),
+        }],
+    );
+    let first_run = first_input.execution.run;
+    let first = runtime
+        .send_to_seat_with_cancellation(first_input, CancellationToken::new())
+        .await
+        .unwrap();
+    started.notified().await;
+    let correction = user_input(
+        ids,
+        vec![ContentBlock::Text {
+            text: "keep the changelog concise".into(),
+        }],
+    );
+    let correction_run = correction.execution.run;
+    let correction = runtime
+        .send_to_seat_with_cancellation(correction, CancellationToken::new())
+        .await
+        .unwrap();
+    until_queued(&runtime, ids, 1).await;
+    assert!(
+        runtime
+            .steer_queued_seat_message(correction_run)
+            .await
+            .unwrap()
+    );
+    release.notify_one();
+    started.notified().await;
+    assert_eq!(
+        provider.request_count(),
+        2,
+        "the correction was claimed before the next call"
+    );
+    assert!(matches!(
+        correction.admitted.await.unwrap(),
+        Err(RuntimeError::RunSteered)
+    ));
+    assert!(runtime.cancel_seat_message(first_run).await.unwrap());
+    dropped.notified().await;
+    assert!(matches!(
+        first.wait_for_completion().await,
+        Err(RuntimeError::Provider(
+            hull_providers::ProviderError::Cancelled
+        ))
+    ));
+    assert!(
+        runtime
+            .queued_seat_messages(Some(ids.project), ids.bravo)
+            .unwrap()
+            .is_empty()
+    );
+    let pending = runtime
+        .store_call(move |store| store.pending_messages(Some(ids.project)))
+        .await
+        .unwrap();
+    assert!(
+        pending.is_empty(),
+        "a claimed correction must not be replayed"
+    );
+    assert_eq!(provider.request_count(), 2);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn a_reply_already_consumed_with_its_group_clears_the_hull_queue_without_another_turn() {
     let root = tempfile::tempdir().unwrap();
     let started = Arc::new(tokio::sync::Notify::new());
