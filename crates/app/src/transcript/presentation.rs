@@ -1216,6 +1216,11 @@ fn render_relayed_message(
                                     // The view or window may already be closed.
                                     weak.update(cx, |this, cx| {
                                         this.list.pause_following_tail();
+                                        if let Some(index) =
+                                            this.rows.iter().position(|row| row.key() == key)
+                                        {
+                                            this.list.remeasure_items(index..index + 1);
+                                        }
                                         let generation = this.expanded_relayed_messages.toggle(key);
                                         this.settle_disclosure(
                                             move |this| {
