@@ -151,26 +151,6 @@ impl super::RuntimeHostData {
         run: RunId,
         attachments: Vec<hull_core::ContentBlock>,
     ) -> Result<SeatMessageResult, String> {
-        self.send_seat_message_with_busy_steering(
-            target,
-            project_seat,
-            text,
-            run,
-            attachments,
-            false,
-        )
-        .await
-    }
-
-    pub(crate) async fn send_seat_message_with_busy_steering(
-        &self,
-        target: crate::seat_view::SeatViewTarget,
-        project_seat: Option<(RuntimeProjectData, hull_core::SeatView)>,
-        text: String,
-        run: RunId,
-        attachments: Vec<hull_core::ContentBlock>,
-        steer_busy: bool,
-    ) -> Result<SeatMessageResult, String> {
         match (target.project, project_seat) {
             (Some(project), Some((data, seat)))
                 if target.seat != self.hull_seat_id()
@@ -178,13 +158,7 @@ impl super::RuntimeHostData {
                     && seat.project == project
                     && seat.seat == target.seat =>
             {
-                let result = data.send_seat_message(seat, text, run, attachments).await?;
-                if steer_busy && let SeatMessageResult::Queued(queued) = &result {
-                    // Keep the receipt for take-back and later admission. Steering only changes
-                    // when Runtime delivers it, never whether this composer can send again.
-                    data.steer_queued_seat_message(queued.run).await?;
-                }
-                Ok(result)
+                data.send_seat_message(seat, text, run, attachments).await
             }
             (None, None) if target.seat == self.hull_seat_id() => {
                 let text = text.trim().to_owned();
@@ -220,6 +194,15 @@ impl super::RuntimeHostData {
                 .await
             }
             _ => Err("This chat no longer matches the selected seat.".to_owned()),
+        }
+    }
+
+    pub(crate) async fn steer_if_queued(&self, result: &Result<SeatMessageResult, String>) {
+        if let Ok(SeatMessageResult::Queued(queued)) = result
+            && let Err(error) = self.steer_queued_seat_message(queued.run).await
+        {
+            // The message is already saved. Reporting a failed send would invite a duplicate.
+            tracing::warn!(%error, "Message queued but steering failed");
         }
     }
 

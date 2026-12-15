@@ -540,7 +540,7 @@ impl Runtime {
         let run = input.execution.run;
         if let Some(id) = pending_message
             .as_ref()
-            .filter(|pending| pending.user_message.is_none())
+            .filter(|pending| pending.work.is_some() && pending.user_message.is_none())
             .map(|pending| pending.id)
             && !self
                 .store_call(move |store| store.pending_message_is_unclaimed(id))

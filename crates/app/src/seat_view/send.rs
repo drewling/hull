@@ -156,17 +156,13 @@ impl SeatView {
                     "The project lead is unavailable. Keep this draft and try again.".to_owned(),
                 ),
                 (Ok(blocks), false, project_seat, _) => {
-                    data.send_seat_message_with_busy_steering(
-                        target,
-                        project_seat,
-                        message,
-                        submitted_run,
-                        blocks,
-                        steer_busy,
-                    )
-                    .await
+                    data.send_seat_message(target, project_seat, message, submitted_run, blocks)
+                        .await
                 }
             };
+            if steer_busy && !schedule && sent_follow_up.is_none() {
+                data.steer_if_queued(&result).await;
+            }
             if result.is_ok() {
                 attachment_drafts.remove(target.project, target.seat, &attachments);
             }

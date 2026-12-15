@@ -59,6 +59,7 @@ async fn a_queued_message_can_be_taken_back_before_the_seat_reads_it(
     window
         .condition(&view, |view, cx| {
             view.queued_messages.len() == 1
+                && view.queued_messages[0].steering
                 && !view.composer_sending
                 && view.editor.read(cx).value().is_empty()
         })
@@ -164,7 +165,9 @@ async fn steering_a_queued_message_keeps_the_new_draft(test_cx: &mut gpui::TestA
         .recv_timeout(std::time::Duration::from_secs(10))
         .expect("the provider receives the first request");
 
-    send_text(window, &view, "check the staging database");
+    // Queue this send explicitly, then steer it while composing the next draft.
+    window.simulate_input("check the staging database");
+    window.simulate_keystrokes("cmd-enter");
     window
         .condition(&view, |view, _| {
             view.queued_messages.len() == 1 && !view.composer_sending
