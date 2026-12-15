@@ -18,6 +18,8 @@ In Hull chat, seat chat and tiles, align “You” and the user’s bubble to th
 
 Use the compact solid surface for messages and reports from other seats. Label the sender with “Message from Reviewer” using the real sender name. Show up to three lines in muted text. For longer messages, “Show full message” reveals the complete formatted body in place and “Hide full message” restores the preview. Keep Copy working on the full text. Leave human turns, direct answers and tool receipts unchanged.
 
+In the File viewer → Circular header controls frame, reserve 240 pt for File or Changes beside the resizable tree. When the tree, preview and chat cannot fit together, use the existing viewer-only layout. Hiding the tree returns its space to the preview and restores chat when it fits.
+
 In Project files, mark modified (M), added (A), deleted (D) and untracked (?) files at the trailing edge. Explain each marker in the accessible name and tooltip. Keep the tree and open preview current as files change. In the existing header, switch between File and Changes for changed text. Changes compares the current working copy with HEAD, including staged edits. Show removed lines with a minus and added lines with a plus, preserving context. Deleted files open directly to Changes. Keep the existing file preview for clean files and non-repositories. Both disclosures and preview controls support keyboard focus and activation.
 
 The 49px header is one row. It keeps the breadcrumb left, truthful usage right, and the plan trigger immediately after Seat actions. The plan trigger stays visible during loading or read failure; only a successful empty read hides it. The 272px popover is anchored to the trigger, scrolls its plan within the available height, and never pushes the composer. Its error Retry is a filled 144×28 primary button.
@@ -47,6 +49,8 @@ Secondary: the `...` menu holds Clear chat and Copy seat id. Clear chat starts f
 | Blocked by hook | One card "Blocked: {what it tried}" (or "Blocked: a tool action"), "Denied" in error colour, reason "A project rule stopped this." Never hook names, scripts, exit codes or JSON. Hidden: lifecycle lines, system prompt, empty "Tool" rows. Invalid output shows once as "Hook: Invalid JSON output"; malformed hook config shows once as a system notice with file path and line. |
 | Long content | Title and meta truncate at the end; tool output scrolls inside its row past 12 lines. At 900 wide the column fills with 16 padding. |
 ## Keys
+In “Queued message with Take back”, switching chats during submission keeps accepted text and attachments out of the restored draft. Preserve edits and failed submissions. Take back restores the message once, ahead of any new draft.
+
 In “Queued message with Take back”, Control+Return interrupts the current turn and starts the next queued message. The composer keeps the unsent draft.
 
 Opening a seat focuses the composer; its card has a plain grey outline and no glow, and a blue ring appears only while the editor has keyboard focus. Tab: work-plan trigger, Seat actions, chat, recovery actions, then composer controls in visual order, including Remove when a file is selected and Attach file before the model; the file-picker Retry follows Send when shown. Esc in the composer goes to the chat, J and K move between messages, Esc again returns to the sidebar. Menu opens with Enter or Space. The turn navigator is one Tab stop; arrows select a loaded turn and Enter reveals it, with an accessible label and count. Reduced motion uses immediate movement. In the model menu, Up/Down skip headings and disabled rows, Enter selects, Esc returns focus to the chip, and Tab closes.
@@ -58,7 +62,7 @@ Approved live Page 03 frames: loading 98784249771, failed read 98784250080, and 
 - Usage remains truthful and right aligned. Keep Copy seat ID in the Seat actions overflow. The list-todo 14px trigger sits immediately after overflow; accessible labels are Show work plan and Hide work plan.
 - The existing saved-plan loader is authoritative. Keep the trigger during pending or failed reads. Only a successful empty read hides it. Closing the popover does not imply an empty plan.
 - Loading shows a 16px Hull spinner and "Loading work plan…". Error says "Couldn't load the work plan." and offers a filled 144×28 Retry at x16/y88; Retry begins one fresh read, never a message or tool replay.
-- In the Saved work plan → Scroll error frame, the toast belongs to the open plan. Dismiss hides only the toast. Retry requests the failed page once and keeps the visible steps. Clicking outside both closes the plan.
+- In the Saved work plan → Scroll error frame, the toast belongs to the open plan. The front toast uses the same glass as the composer menu. Text behind it must not show through the message. Dismiss hides only the toast. Retry requests the failed page once and keeps the visible steps. Clicking outside both closes the plan.
 - The plan panel is 272px wide with 12px radius and theme surface/border. The list scrolls within available height at 760×480; it does not move the composer. The panel includes a close control and dismisses on Escape, returning focus to the trigger.
 - Stop remains in the active composer, including project seats. Seat and project status remains on the existing status surfaces; do not add a header status chip.
 
