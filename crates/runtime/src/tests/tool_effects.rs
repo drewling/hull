@@ -20,19 +20,9 @@ async fn foreign_project_glob_is_denied_without_disclosing_files() {
     let task = TaskId::new();
     let run = RunId::new();
     create_project_and_task(&runtime, project, seat, task).await;
-    generate_command(
-        &runtime,
-        CommandId::new(),
-        run,
-        task,
-        Scope::new(project, None, None).unwrap(),
-        seat,
-        MessageId::new(),
-        "find files",
-        Some(64),
-    )
-    .await
-    .unwrap();
+    run_task(&runtime, run, project, task, seat, "find files", 64)
+        .await
+        .unwrap();
     let transcript = runtime.load_transcript_history(run).await.unwrap();
     assert!(transcript.iter().flat_map(Message::content).any(|block| matches!(block,
         ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Denied { .. })
@@ -75,16 +65,14 @@ async fn malformed_tool_argument_fragments_never_dispatch_the_tool() {
     let task = TaskId::new();
     let run = RunId::new();
     create_project_and_task(&runtime, project, seat, task).await;
-    let result = generate_command(
+    let result = run_task(
         &runtime,
-        CommandId::new(),
         run,
+        project,
         task,
-        Scope::new(project, None, None).unwrap(),
         seat,
-        MessageId::new(),
         "malformed tool arguments",
-        Some(32),
+        32,
     )
     .await;
     assert!(matches!(
@@ -133,16 +121,14 @@ async fn unknown_tool_call_returns_error_and_continues() {
     let run = RunId::new();
     create_project_and_task(&runtime, project, seat, task).await;
 
-    let result = generate_command(
+    let result = run_task(
         &runtime,
-        CommandId::new(),
         run,
+        project,
         task,
-        Scope::new(project, None, None).unwrap(),
         seat,
-        MessageId::new(),
         "call an unavailable tool",
-        Some(32),
+        32,
     )
     .await;
     assert!(result.is_ok());
@@ -199,16 +185,14 @@ async fn duplicate_provider_call_ids_reject_the_complete_proposal_set_before_dis
     let task = TaskId::new();
     let run = RunId::new();
     create_project_and_task(&runtime, project, seat, task).await;
-    let result = generate_command(
+    let result = run_task(
         &runtime,
-        CommandId::new(),
         run,
+        project,
         task,
-        Scope::new(project, None, None).unwrap(),
         seat,
-        MessageId::new(),
         "ambiguous native IDs",
-        Some(32),
+        32,
     )
     .await;
     assert!(matches!(
@@ -269,18 +253,7 @@ async fn run_output_limit_after_tool_work(
     );
     let (project, seat, task, run) = (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
     create_project_and_task(&runtime, project, seat, task).await;
-    let result = generate_command(
-        &runtime,
-        CommandId::new(),
-        run,
-        task,
-        Scope::new(project, None, None).unwrap(),
-        seat,
-        MessageId::new(),
-        "echo twice",
-        Some(8_192),
-    )
-    .await;
+    let result = run_task(&runtime, run, project, task, seat, "echo twice", 8_192).await;
     (root, result, provider, tool_calls, runtime, run)
 }
 
@@ -376,16 +349,14 @@ async fn tool_rounds_far_below_the_context_limit_make_one_token_count_request() 
     );
     let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
     create_project_and_task(&runtime, project, seat, task).await;
-    generate_command(
+    run_task(
         &runtime,
-        CommandId::new(),
         RunId::new(),
+        project,
         task,
-        Scope::new(project, None, None).unwrap(),
         seat,
-        MessageId::new(),
         "echo three times",
-        Some(64),
+        64,
     )
     .await
     .unwrap();

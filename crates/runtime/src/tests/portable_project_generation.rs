@@ -40,16 +40,14 @@ async fn dynamic_seat_runs_in_large_team_without_manifest_while_imported_seat_ke
         .create_task(project, task, "dynamic".into(), added)
         .await
         .unwrap();
-    let result = generate_command(
+    let result = run_task(
         &runtime,
-        CommandId::new(),
         RunId::new(),
+        project,
         task,
-        Scope::new(project, None, None).unwrap(),
         added,
-        MessageId::new(),
         "Start work",
-        Some(32),
+        32,
     )
     .await;
     assert!(result.is_ok(), "{result:?}");
@@ -155,18 +153,7 @@ async fn assert_imported_source_unavailable(
             .create_task(project, task, source_state.into(), lead)
             .await
             .unwrap();
-        let result = generate_command(
-            runtime,
-            CommandId::new(),
-            RunId::new(),
-            task,
-            Scope::new(project, None, None).unwrap(),
-            lead,
-            MessageId::new(),
-            "Start work",
-            Some(32),
-        )
-        .await;
+        let result = run_task(runtime, RunId::new(), project, task, lead, "Start work", 32).await;
         assert!(matches!(
             result,
             Err(RuntimeError::ContextSourceUnavailable)

@@ -34,6 +34,16 @@ fn pending_wakes(
     )
 }
 
+fn work_input() -> Vec<hull_core::Message> {
+    vec![hull_core::Message::new(
+        hull_core::MessageId::new(),
+        hull_core::Role::User,
+        vec![hull_core::ContentBlock::Text {
+            text: "Do the requested work.".into(),
+        }],
+    )]
+}
+
 fn open_store(directory: &TempDir) -> Store {
     Store::open(directory.path().join("hull.sqlite3")).expect("Store opens")
 }

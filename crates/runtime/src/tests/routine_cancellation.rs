@@ -123,16 +123,14 @@ async fn seat_can_cancel_only_its_routine_without_dispatching_or_leaking_foreign
         .await
         .unwrap();
 
-    generate_command(
+    run_task(
         &runtime,
-        CommandId::new(),
         RunId::new(),
+        project,
         task,
-        Scope::new(project, None, None).unwrap(),
         seat,
-        MessageId::new(),
         "Cancel the requested routine only if it belongs to your seat",
-        Some(32),
+        32,
     )
     .await
     .unwrap();

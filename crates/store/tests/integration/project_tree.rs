@@ -115,13 +115,7 @@ fn create_slice_decisions(
             outcome: "Sidebar has durable tree data".to_owned(),
             done_condition: "Projection returns counts".to_owned(),
             owner: seat,
-            input: vec![hull_core::Message::new(
-                hull_core::MessageId::new(),
-                hull_core::Role::User,
-                vec![hull_core::ContentBlock::Text {
-                    text: "Do the requested work.".into(),
-                }],
-            )],
+            input: crate::work_input(),
         })
         .unwrap();
     let request = decision_request(scope, seat, task, item);

@@ -35,13 +35,7 @@ fn create_run(store: &Store, project: ProjectId, owner: SeatId) -> (TaskId, hull
             outcome: "Complete the replay task".into(),
             done_condition: "The task is complete".into(),
             owner,
-            input: vec![hull_core::Message::new(
-                hull_core::MessageId::new(),
-                hull_core::Role::User,
-                vec![hull_core::ContentBlock::Text {
-                    text: "Do the requested work.".into(),
-                }],
-            )],
+            input: crate::work_input(),
         })
         .unwrap();
     let run = hull_store::NewRun {

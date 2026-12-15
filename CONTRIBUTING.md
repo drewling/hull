@@ -29,12 +29,15 @@ Keep each pull request to one focused change and fill in the template, including
 ```sh
 cargo run --release -p hull-app          # the app
 cargo build --release -p hull-cli        # the hull CLI
+scripts/test-ratio origin/main           # compare tracked Rust test and production lines (requires uv)
 scripts/pre-push                         # formatting, whitespace and changed design assets
 cargo nextest run -p hull-<crate>        # focused tests
 scripts/measure-seats --check            # memory and CPU at 1, 5 and 20 seats against the baseline
 ```
 
 Follow [docs/RUST.md](docs/RUST.md) for code and the shared components and `theme.rs` tokens for UI. For UI changes, add a screenshot from a real build to the PR.
+
+Keep test code within half the production line count across the workspace. While above that limit, CI rejects increases in the ratio. Share fixtures and combine scenarios that protect the same behavior. Preserve distinct failure paths. The count covers tracked Rust in `crates/`, including test helpers, evals and inline test items. It excludes examples, blank lines and comments. Stage new files before comparing.
 
 CI runs on a self-hosted Mac after changes land on `main`, never on pull requests, so code from forks never runs on that machine. Run the checks above before you open a PR.
 

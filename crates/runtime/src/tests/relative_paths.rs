@@ -61,16 +61,14 @@ async fn file_tools_and_shell_share_the_seat_working_folder() {
         .create_task(project, task, "generate".into(), seat)
         .await
         .unwrap();
-    generate_command(
+    run_task(
         &runtime,
-        CommandId::new(),
         RunId::new(),
+        project,
         task,
-        Scope::of_project(project),
         seat,
-        MessageId::new(),
         "use a relative path everywhere",
-        Some(64),
+        64,
     )
     .await
     .unwrap();
@@ -136,16 +134,14 @@ async fn absolute_paths_work_after_the_working_folder_is_deleted() {
         .create_task(project, task, "generate".into(), seat)
         .await
         .unwrap();
-    generate_command(
+    run_task(
         &runtime,
-        CommandId::new(),
         RunId::new(),
+        project,
         task,
-        Scope::of_project(project),
         seat,
-        MessageId::new(),
         "write by absolute path",
-        Some(64),
+        64,
     )
     .await
     .unwrap();

@@ -392,30 +392,28 @@ pub(crate) async fn create_project_and_task(
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "The test generation needs the runtime, run, task, scope, owner, message, and route."
+    reason = "Tests supply the run and work identities, prompt and token limit."
 )]
-async fn generate_command(
+async fn run_task(
     runtime: &Runtime,
-    _command_id: CommandId,
     run: RunId,
+    project: ProjectId,
     task: TaskId,
-    scope: Scope,
     owner: SeatId,
-    message_id: MessageId,
     message: &str,
-    max_output_tokens: Option<u32>,
+    max_output_tokens: u32,
 ) -> Result<(), RuntimeError> {
     runtime
         .generate(
             owner,
             crate::SeatMessageExecution {
                 run,
-                work: Some((scope, task)),
+                work: Some((Scope::of_project(project), task)),
                 route: RouteId::from("scripted-route"),
-                max_output_tokens,
+                max_output_tokens: Some(max_output_tokens),
             },
             vec![Message::new(
-                message_id,
+                MessageId::new(),
                 Role::User,
                 vec![ContentBlock::Text {
                     text: message.to_owned(),

@@ -143,16 +143,14 @@ impl Case {
     async fn call(&self) -> Result<(), RuntimeError> {
         match self.scope {
             Scope_::Project => {
-                generate_command(
+                run_task(
                     &self.runtime,
-                    CommandId::new(),
                     self.run,
+                    self.project,
                     self.task,
-                    Scope::of_project(self.project),
                     self.seat,
-                    MessageId::new(),
                     "call the tool",
-                    Some(64),
+                    64,
                 )
                 .await
             }

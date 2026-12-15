@@ -52,16 +52,14 @@ async fn project_edit_rejects_a_file_changed_after_the_authorized_read() {
     );
     create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
 
-    generate_command(
+    run_task(
         &runtime,
-        CommandId::new(),
         RunId::new(),
+        project,
         task,
-        Scope::new(project, None, None).unwrap(),
         seat,
-        MessageId::new(),
         "Edit only if the file has not changed",
-        Some(32),
+        32,
     )
     .await
     .unwrap();
@@ -126,16 +124,14 @@ async fn project_patch_accepts_paged_read_of_large_file() {
         .await
         .unwrap();
 
-    generate_command(
+    run_task(
         &runtime,
-        CommandId::new(),
         RunId::new(),
+        project,
         task,
-        Scope::new(project, None, None).unwrap(),
         seat,
-        MessageId::new(),
         "create and update files with a patch",
-        Some(64),
+        64,
     )
     .await
     .unwrap();
@@ -223,16 +219,14 @@ async fn project_edits_and_patches_chain_after_one_full_read() {
         ],
     );
     create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
-    generate_command(
+    run_task(
         &runtime,
-        CommandId::new(),
         run,
+        project,
         task,
-        Scope::new(project, None, None).unwrap(),
         seat,
-        MessageId::new(),
         "edit the file several times",
-        Some(64),
+        64,
     )
     .await
     .unwrap();
@@ -279,16 +273,14 @@ async fn two_edits_in_one_batch_follow_one_full_read() {
         ],
     );
     create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
-    generate_command(
+    run_task(
         &runtime,
-        CommandId::new(),
         RunId::new(),
+        project,
         task,
-        Scope::new(project, None, None).unwrap(),
         seat,
-        MessageId::new(),
         "edit the file twice",
-        Some(64),
+        64,
     )
     .await
     .unwrap();
@@ -352,19 +344,9 @@ async fn failed_patch_and_edit_keep_the_read_and_a_whole_file_page_authorizes_ed
     );
     create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
     let run = RunId::new();
-    generate_command(
-        &runtime,
-        CommandId::new(),
-        run,
-        task,
-        Scope::new(project, None, None).unwrap(),
-        seat,
-        MessageId::new(),
-        "edit the file",
-        Some(64),
-    )
-    .await
-    .unwrap();
+    run_task(&runtime, run, project, task, seat, "edit the file", 64)
+        .await
+        .unwrap();
     assert_file_contents(&path, "one\n2\n");
     let transcript = runtime.load_transcript_history(run).await.unwrap();
     let codes: Vec<String> = transcript
@@ -410,19 +392,9 @@ async fn project_patch_requires_a_prior_read_for_an_existing_file() {
         )],
     );
     create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
-    generate_command(
-        &runtime,
-        CommandId::new(),
-        run,
-        task,
-        Scope::new(project, None, None).unwrap(),
-        seat,
-        MessageId::new(),
-        "patch the file",
-        Some(64),
-    )
-    .await
-    .unwrap();
+    run_task(&runtime, run, project, task, seat, "patch the file", 64)
+        .await
+        .unwrap();
     assert_file_contents(&path, "before\n");
     let transcript = runtime.load_transcript_history(run).await.unwrap();
     assert!(transcript.iter().any(|message| message.content().iter().any(|block| matches!(block,
@@ -477,18 +449,7 @@ async fn project_patch_rejects_file_changed_after_paged_read() {
     create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
     let worker = runtime.clone();
     let generation = tokio::spawn(async move {
-        generate_command(
-            &worker,
-            CommandId::new(),
-            run,
-            task,
-            Scope::new(project, None, None).unwrap(),
-            seat,
-            MessageId::new(),
-            "patch the file",
-            Some(64),
-        )
-        .await
+        run_task(&worker, run, project, task, seat, "patch the file", 64).await
     });
     tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
         .await
@@ -558,19 +519,9 @@ async fn paged_read_cannot_authorize_delete_or_unseen_patch_hunk() {
             ],
         );
         create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
-        generate_command(
-            &runtime,
-            CommandId::new(),
-            run,
-            task,
-            Scope::new(project, None, None).unwrap(),
-            seat,
-            MessageId::new(),
-            "patch the file",
-            Some(64),
-        )
-        .await
-        .unwrap();
+        run_task(&runtime, run, project, task, seat, "patch the file", 64)
+            .await
+            .unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), contents);
         let transcript = runtime.load_transcript_history(run).await.unwrap();
         assert!(transcript.iter().any(|message| message.content().iter().any(|block| matches!(block,
@@ -603,19 +554,9 @@ async fn code_mode_keeps_oversized_output_and_the_effects_of_its_calls() {
         host_tool_registrations(project, &project_root, root.path()),
     );
     create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
-    generate_command(
-        &runtime,
-        CommandId::new(),
-        run,
-        task,
-        Scope::new(project, None, None).unwrap(),
-        seat,
-        MessageId::new(),
-        "run code",
-        Some(64),
-    )
-    .await
-    .unwrap();
+    run_task(&runtime, run, project, task, seat, "run code", 64)
+        .await
+        .unwrap();
     let transcript = runtime.load_transcript_history(run).await.unwrap();
     let outcome = transcript
         .iter()
@@ -652,19 +593,9 @@ async fn tool_error_for(
         vec![registration(project, project_root.clone())],
     );
     create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
-    generate_command(
-        &runtime,
-        CommandId::new(),
-        run,
-        task,
-        Scope::new(project, None, None).unwrap(),
-        seat,
-        MessageId::new(),
-        "use the tool",
-        Some(64),
-    )
-    .await
-    .unwrap();
+    run_task(&runtime, run, project, task, seat, "use the tool", 64)
+        .await
+        .unwrap();
     let transcript = runtime.load_transcript_history(run).await.unwrap();
     assert!(transcript.iter().flat_map(|message| message.content()).any(|block|
         matches!(block, ContentBlock::ToolCall(call) if call.name() == tool && call.arguments() == &expected_arguments)
@@ -788,19 +719,9 @@ async fn page_edit_with_a_wrong_offset_reports_the_range_and_where_the_text_is()
         ],
     );
     create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
-    generate_command(
-        &runtime,
-        CommandId::new(),
-        run,
-        task,
-        Scope::new(project, None, None).unwrap(),
-        seat,
-        MessageId::new(),
-        "edit the file",
-        Some(64),
-    )
-    .await
-    .unwrap();
+    run_task(&runtime, run, project, task, seat, "edit the file", 64)
+        .await
+        .unwrap();
     let transcript = runtime.load_transcript_history(run).await.unwrap();
     let errors: Vec<String> = transcript
         .iter()

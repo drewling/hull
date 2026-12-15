@@ -7,19 +7,9 @@ async fn run_once(runtime: &Runtime, project: ProjectId, seat: SeatId) {
         .create_task(project, task, "work".into(), seat)
         .await
         .unwrap();
-    generate_command(
-        runtime,
-        CommandId::new(),
-        RunId::new(),
-        task,
-        Scope::new(project, None, None).unwrap(),
-        seat,
-        MessageId::new(),
-        "go",
-        Some(32),
-    )
-    .await
-    .unwrap();
+    run_task(runtime, RunId::new(), project, task, seat, "go", 32)
+        .await
+        .unwrap();
 }
 
 /// System text of the most recent provider request.

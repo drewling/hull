@@ -67,8 +67,6 @@ struct CompletionFixture {
     runtime: Runtime,
     provider: Arc<ScriptedProvider>,
     count_calls: Arc<AtomicUsize>,
-    command_id: CommandId,
-    message_id: MessageId,
 }
 
 fn completion_script(
@@ -173,8 +171,6 @@ async fn completion_fixture(
         runtime,
         provider: scripted,
         count_calls,
-        command_id: CommandId::new(),
-        message_id: MessageId::new(),
     }
 }
 
@@ -231,19 +227,9 @@ async fn cancellation_tool_records_work_without_closing_assignment_or_stopping_r
         .await
         .unwrap();
 
-    generate_command(
-        &runtime,
-        CommandId::new(),
-        run,
-        task,
-        Scope::new(project, None, None).unwrap(),
-        seat,
-        MessageId::new(),
-        "Cancel this work",
-        Some(64),
-    )
-    .await
-    .unwrap();
+    run_task(&runtime, run, project, task, seat, "Cancel this work", 64)
+        .await
+        .unwrap();
 
     let snapshot = runtime.work_snapshot(project, task, 16).await.unwrap();
     let cancellation = snapshot.cancellation.clone().unwrap();
@@ -284,8 +270,6 @@ async fn completion_tool_settles_effect_and_finishes_run_before_restart() {
         runtime,
         provider,
         count_calls,
-        command_id: generation_command_id,
-        message_id: user_message_id,
     } = completion_fixture(false, false, b"completed output").await;
     assert_eq!(
         runtime
@@ -301,16 +285,14 @@ async fn completion_tool_settles_effect_and_finishes_run_before_restart() {
             hull_store::WorkErrorKind::Incomplete
         ))))
     ));
-    let generation_result = generate_command(
+    let generation_result = run_task(
         &runtime,
-        generation_command_id,
         run,
+        project,
         task,
-        Scope::new(project, None, None).unwrap(),
         seat,
-        user_message_id,
         "Complete the work explicitly",
-        Some(64),
+        64,
     )
     .await;
     if let Err(error) = generation_result {
@@ -340,16 +322,14 @@ async fn completion_tool_settles_effect_and_finishes_run_before_restart() {
 #[tokio::test]
 async fn same_turn_completion_records_later_proposal_as_not_dispatched() {
     let fixture = completion_fixture(true, true, b"completed output").await;
-    generate_command(
+    run_task(
         &fixture.runtime,
-        fixture.command_id,
         fixture.run,
+        fixture.project,
         fixture.task,
-        Scope::new(fixture.project, None, None).unwrap(),
         fixture.seat,
-        fixture.message_id,
         "Complete the work explicitly",
-        Some(64),
+        64,
     )
     .await
     .unwrap();
@@ -498,16 +478,14 @@ async fn a_final_reply_without_a_declared_result_is_not_a_completed_result() {
     let runtime = test_runtime_with(data.path(), provider);
     let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
     create_project_and_task(&runtime, project, seat, task).await;
-    generate_command(
+    run_task(
         &runtime,
-        CommandId::new(),
         RunId::new(),
+        project,
         task,
-        Scope::new(project, None, None).unwrap(),
         seat,
-        MessageId::new(),
         "make the change",
-        Some(64),
+        64,
     )
     .await
     .unwrap();
@@ -548,16 +526,14 @@ async fn a_declared_result_appears_while_other_work_is_still_open() {
             .await
             .unwrap();
     }
-    generate_command(
+    run_task(
         &runtime,
-        CommandId::new(),
         RunId::new(),
+        project,
         task,
-        Scope::new(project, None, None).unwrap(),
         seat,
-        MessageId::new(),
         "deliver the report",
-        Some(64),
+        64,
     )
     .await
     .unwrap();
@@ -621,19 +597,9 @@ async fn a_failed_completion_is_recoverable_in_the_same_run() {
         })
         .await
         .unwrap();
-    generate_command(
-        &runtime,
-        CommandId::new(),
-        RunId::new(),
-        task,
-        Scope::new(project, None, None).unwrap(),
-        seat,
-        MessageId::new(),
-        "deliver",
-        Some(64),
-    )
-    .await
-    .unwrap();
+    run_task(&runtime, RunId::new(), project, task, seat, "deliver", 64)
+        .await
+        .unwrap();
     assert_eq!(provider.request_count(), 2);
     let snapshot = runtime.work_snapshot(project, task, 16).await.unwrap();
     assert!(snapshot.completion.is_none());

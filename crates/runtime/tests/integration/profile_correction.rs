@@ -2,9 +2,8 @@ use hull_core::user_profile::{UserCorrection, UserCorrectionOutcome};
 use hull_core::{
     Actor, AnswerOrigin, AwayIntervalId, PresenceMode, ProjectId, SeatId, SetPresenceInput,
 };
-use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
-    DecisionReadContext, ProviderRegistration, Runtime, ShutdownMode,
+    DecisionReadContext, Runtime, ShutdownMode,
     testing::{ScriptedProvider, text_turn},
 };
 use hull_store::Store;
@@ -214,25 +213,8 @@ async fn correction_is_bound_to_automatic_answer_and_stale_retry_cannot_restore_
     let provider = Arc::new(ScriptedProvider::new(vec![text_turn(
         "Prefers reversible choices.",
     )]));
-    let provider_id = ProviderId::from("correction-provider");
-    let route = RouteId::from("correction-route");
-    let reopened = Runtime::open_with_providers(
-        root.path(),
-        vec![Route::new(
-            route.clone(),
-            provider_id.clone(),
-            "https://example.invalid",
-            "fixture",
-            None,
-        )],
-        vec![ProviderRegistration {
-            id: provider_id,
-            name: "fixture".into(),
-            adapter: provider.clone(),
-        }],
-    )
-    .await
-    .unwrap();
+    let (reopened, route) =
+        super::user_profile::profile_runtime(root.path(), provider.clone()).await;
     assert_eq!(reopened.user_profile().await.unwrap(), recorded);
     reopened
         .rewrite_user_profile(route, CancellationToken::new())

@@ -55,17 +55,7 @@ async fn replaced_project_root_cannot_execute_pre_or_post_tool_hooks() {
         .create_task(project, task, "generate".into(), seat)
         .await
         .unwrap();
-    let generation = generate_command(
-        &runtime,
-        CommandId::new(),
-        run,
-        task,
-        Scope::of_project(project),
-        seat,
-        MessageId::new(),
-        "exercise tools",
-        Some(64),
-    );
+    let generation = run_task(&runtime, run, project, task, seat, "exercise tools", 64);
     let replace_root = async {
         started.notified().await;
         fs::rename(&root, scratch.path().join("original-project")).unwrap();
@@ -128,18 +118,7 @@ async fn question_with_blocked_post_hook() -> (
     let generation = {
         let runtime = runtime.clone();
         tokio::spawn(async move {
-            generate_command(
-                &runtime,
-                CommandId::new(),
-                run,
-                task,
-                Scope::of_project(project),
-                seat,
-                MessageId::new(),
-                "Ask the question",
-                Some(64),
-            )
-            .await
+            run_task(&runtime, run, project, task, seat, "Ask the question", 64).await
         })
     };
     wait_for_hook_readiness(&started, "post-tool hook should start").await;
@@ -243,19 +222,9 @@ async fn hook_context_never_exposes_sensitive_values_to_provider_or_transcript()
         test_runtime_with_hooks(root.path(), &project_root, &user_data_dir, provider.clone()).await;
     let (project, seat, task, run) = (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
     create_project_and_task(&runtime, project, seat, task).await;
-    generate_command(
-        &runtime,
-        CommandId::new(),
-        run,
-        task,
-        Scope::of_project(project),
-        seat,
-        MessageId::new(),
-        "use hook context",
-        Some(64),
-    )
-    .await
-    .unwrap();
+    run_task(&runtime, run, project, task, seat, "use hook context", 64)
+        .await
+        .unwrap();
     let transcript = runtime.load_transcript_history(run).await.unwrap();
     let provider_text = provider.requests(|requests| hook_transcript_text(&requests[0].messages));
     let persisted = hook_transcript_text(&transcript);
@@ -304,18 +273,7 @@ async fn prompt_veto_hides_multiline_credentials_but_keeps_safe_reasons() {
         let (project, seat, task, run) =
             (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
         create_project_and_task(&runtime, project, seat, task).await;
-        let result = generate_command(
-            &runtime,
-            CommandId::new(),
-            run,
-            task,
-            Scope::of_project(project),
-            seat,
-            MessageId::new(),
-            "submit prompt",
-            Some(64),
-        )
-        .await;
+        let result = run_task(&runtime, run, project, task, seat, "submit prompt", 64).await;
         assert!(matches!(result, Err(RuntimeError::PromptBlocked(_))));
 
         let transcript = runtime.load_transcript_history(run).await.unwrap();
@@ -355,19 +313,9 @@ async fn failing_hook_never_exposes_command_or_stderr_credentials() {
         test_runtime_with_hooks(root.path(), &project_root, &user_data_dir, provider.clone()).await;
     let (project, seat, task, run) = (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
     create_project_and_task(&runtime, project, seat, task).await;
-    let error = generate_command(
-        &runtime,
-        CommandId::new(),
-        run,
-        task,
-        Scope::of_project(project),
-        seat,
-        MessageId::new(),
-        "fail safely",
-        Some(64),
-    )
-    .await
-    .unwrap_err();
+    let error = run_task(&runtime, run, project, task, seat, "fail safely", 64)
+        .await
+        .unwrap_err();
     let transcript = runtime.load_transcript_history(run).await.unwrap();
     assert!(!error.to_string().contains("fixture-cookie-value"));
     assert!(!hook_transcript_text(&transcript).contains("fixture-cookie-value"));
@@ -400,18 +348,7 @@ async fn cancelling_prompt_hook_cancels_the_run_without_provider_dispatch() {
     let generation = {
         let runtime = runtime.clone();
         tokio::spawn(async move {
-            generate_command(
-                &runtime,
-                CommandId::new(),
-                run,
-                task,
-                Scope::of_project(project),
-                seat,
-                MessageId::new(),
-                "cancel prompt hook",
-                Some(64),
-            )
-            .await
+            run_task(&runtime, run, project, task, seat, "cancel prompt hook", 64).await
         })
     };
     wait_for_hook_readiness(&started, "Prompt hook should start before cancellation").await;
@@ -493,19 +430,9 @@ async fn source_project_hook_vetoes_a_write_to_an_explicit_target_project() {
         .create_task(source, task, "Test".into(), seat)
         .await
         .unwrap();
-    generate_command(
-        &runtime,
-        CommandId::new(),
-        run,
-        task,
-        Scope::of_project(source),
-        seat,
-        MessageId::new(),
-        "Write",
-        Some(64),
-    )
-    .await
-    .unwrap();
+    run_task(&runtime, run, source, task, seat, "Write", 64)
+        .await
+        .unwrap();
     let transcript = runtime.load_transcript_history(run).await.unwrap();
     assert!(transcript.iter().flat_map(Message::content).any(|block| matches!(block,
         ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Denied { .. })
@@ -589,19 +516,9 @@ async fn pre_tool_hook_cannot_redirect_an_explicit_project_target() {
         .create_task(source, task, "Test".into(), seat)
         .await
         .unwrap();
-    generate_command(
-        &runtime,
-        CommandId::new(),
-        run,
-        task,
-        Scope::of_project(source),
-        seat,
-        MessageId::new(),
-        "Write",
-        Some(64),
-    )
-    .await
-    .unwrap();
+    run_task(&runtime, run, source, task, seat, "Write", 64)
+        .await
+        .unwrap();
     let transcript = runtime.load_transcript_history(run).await.unwrap();
     let rejections = transcript.iter().flat_map(Message::content).filter(|block| matches!(block,
         ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Error { code, .. } if code == "not_authorized")
@@ -652,19 +569,9 @@ async fn team_hooks_cannot_redirect_targets_but_can_change_a_new_seat_name() {
         .await
         .unwrap();
     let run = RunId::new();
-    generate_command(
-        &runtime,
-        CommandId::new(),
-        run,
-        task,
-        Scope::of_project(source),
-        seat,
-        MessageId::new(),
-        "Create pods",
-        Some(64),
-    )
-    .await
-    .unwrap();
+    run_task(&runtime, run, source, task, seat, "Create pods", 64)
+        .await
+        .unwrap();
     assert_team_hook_results(&runtime, run, [source, target, other]).await;
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
@@ -763,16 +670,14 @@ async fn timed_out_prompt_hook_is_recorded_and_prevents_provider_dispatch() {
     let run = RunId::new();
     create_project_and_task(&runtime, project, seat, task).await;
 
-    let result = generate_command(
+    let result = run_task(
         &runtime,
-        CommandId::new(),
         run,
+        project,
         task,
-        Scope::new(project, None, None).unwrap(),
         seat,
-        MessageId::new(),
         "Do not dispatch after hook timeout",
-        Some(32),
+        32,
     )
     .await;
 
@@ -847,16 +752,14 @@ async fn cancelling_pre_tool_use_hook_pairs_outer_call_with_cancelled_result() {
     let generation = {
         let runtime = runtime.clone();
         tokio::spawn(async move {
-            generate_command(
+            run_task(
                 &runtime,
-                CommandId::new(),
                 run,
+                project,
                 task,
-                Scope::new(project, None, None).unwrap(),
                 seat,
-                MessageId::new(),
                 "Cancel while PreToolUse is running",
-                Some(64),
+                64,
             )
             .await
         })
@@ -925,16 +828,14 @@ async fn stop_continuation_respects_the_terminal_unattended_turn_limit() {
         .await
         .unwrap();
 
-    generate_command(
+    run_task(
         &runtime,
-        CommandId::new(),
         run,
+        project,
         task,
-        Scope::new(project, None, None).unwrap(),
         seat,
-        MessageId::new(),
         "Stop at the configured turn limit",
-        Some(32),
+        32,
     )
     .await
     .unwrap();
@@ -967,19 +868,9 @@ async fn stop_continuation_request_carries_the_rejected_draft_before_the_feedbac
     let (project, seat, task, run) = (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
     create_project_and_task(&runtime, project, seat, task).await;
 
-    generate_command(
-        &runtime,
-        CommandId::new(),
-        run,
-        task,
-        Scope::new(project, None, None).unwrap(),
-        seat,
-        MessageId::new(),
-        "Answer",
-        Some(32),
-    )
-    .await
-    .unwrap();
+    run_task(&runtime, run, project, task, seat, "Answer", 32)
+        .await
+        .unwrap();
 
     assert_eq!(provider.request_count(), 2);
     let sent = provider.requests(|requests| hook_transcript_text(&requests[1].messages));
@@ -1043,16 +934,14 @@ async fn unattended_turn_limit_saves_the_closing_summary_in_the_transcript() {
         .await
         .unwrap();
 
-    let result = generate_command(
+    let result = run_task(
         &runtime,
-        CommandId::new(),
         run,
+        project,
         task,
-        Scope::new(project, None, None).unwrap(),
         seat,
-        MessageId::new(),
         "Work until the limit",
-        Some(32),
+        32,
     )
     .await;
 
@@ -1107,16 +996,14 @@ async fn stop_continuation_is_not_admitted_after_cancellation_during_the_hook() 
     let generation = {
         let runtime = runtime.clone();
         tokio::spawn(async move {
-            generate_command(
+            run_task(
                 &runtime,
-                CommandId::new(),
                 run,
+                project,
                 task,
-                Scope::new(project, None, None).unwrap(),
                 seat,
-                MessageId::new(),
                 "Cancel the pending Stop continuation",
-                Some(64),
+                64,
             )
             .await
         })
