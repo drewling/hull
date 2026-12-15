@@ -536,7 +536,8 @@ pub type LanguageParserFactory =
 
 /// Registry for code highlighter languages.
 pub struct LanguageRegistry {
-    languages: Mutex<HashMap<SharedString, GrammarConfig>>,
+    // Built-in names are available to editors before any grammar or query is needed.
+    languages: Mutex<HashMap<SharedString, Option<GrammarConfig>>>,
     parser_factories: Mutex<HashMap<SharedString, LanguageParserFactory>>,
     /// Bumped by every registration; see [`Self::generation`].
     generation: AtomicU64,
@@ -547,7 +548,7 @@ impl LanguageRegistry {
         Self {
             languages: Mutex::new(
                 languages::Language::all()
-                    .map(|language| (language.name().into(), language.config()))
+                    .map(|language| (language.name().into(), None))
                     .collect(),
             ),
             parser_factories: Mutex::new(HashMap::new()),
@@ -580,7 +581,7 @@ impl LanguageRegistry {
         self.languages
             .lock()
             .unwrap()
-            .insert(lang.to_string().into(), config.clone());
+            .insert(lang.to_string().into(), Some(config.clone()));
         self.generation.fetch_add(1, Ordering::Relaxed);
     }
 
@@ -668,11 +669,13 @@ impl LanguageRegistry {
 
     /// Returns the language configuration for the given language name.
     pub fn language(&self, name: &str) -> Option<GrammarConfig> {
-        let languages = self.languages.lock().unwrap();
-        languages.get(name).cloned().or_else(|| {
-            languages::Language::from_name(name)
-                .and_then(|language| languages.get(language.name()).cloned())
-        })
+        let mut languages = self.languages.lock().unwrap();
+        if let Some(Some(config)) = languages.get(name) {
+            return Some(config.clone());
+        }
+        let language = languages::Language::from_name(name)?;
+        let config = languages.get_mut(language.name())?;
+        Some(config.get_or_insert_with(|| language.config()).clone())
     }
 }
 
@@ -733,7 +736,20 @@ mod tests {
     #[test]
     fn test_registry() {
         use super::LanguageRegistry;
-        let registry = LanguageRegistry::singleton();
+        let registry = LanguageRegistry::with_default_languages();
+        assert_eq!(registry.editing_language_name("jsonc"), "json");
+        let loaded = || {
+            registry
+                .languages
+                .lock()
+                .unwrap()
+                .values()
+                .flatten()
+                .count()
+        };
+        assert_eq!(loaded(), 0);
+        assert_eq!(registry.language("jsonc").unwrap().name, "json");
+        assert_eq!(loaded(), 1);
         registry.register(
             "foo",
             &GrammarConfig::new("foo", tree_sitter_json::LANGUAGE.into(), vec![], "", "", ""),
