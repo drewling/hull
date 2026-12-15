@@ -1051,6 +1051,80 @@ async fn only_the_users_queued_message_can_be_taken_back() {
 }
 
 #[tokio::test]
+async fn a_steered_user_correction_reaches_the_next_model_call_once() {
+    let root = tempfile::tempdir().unwrap();
+    let (started, release) = (
+        Arc::new(tokio::sync::Notify::new()),
+        Arc::new(tokio::sync::Notify::new()),
+    );
+    let provider =
+        Arc::new(
+            ScriptedProvider::new(vec![text_turn("draft"), text_turn("corrected")])
+                .with_gate_at_call(0, started.clone(), release.clone()),
+        );
+    let ids = BusySeat {
+        project: ProjectId::new(),
+        alpha: SeatId::new(),
+        bravo: SeatId::new(),
+        task: TaskId::new(),
+    };
+    let runtime = busy_seat_runtime(root.path(), provider.clone(), ids).await;
+    let first = runtime
+        .send_to_seat_with_cancellation(
+            user_input(
+                ids,
+                vec![ContentBlock::Text {
+                    text: "prepare the release".into(),
+                }],
+            ),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    started.notified().await;
+    let correction = user_input(
+        ids,
+        vec![ContentBlock::Text {
+            text: "keep the changelog concise".into(),
+        }],
+    );
+    let correction_run = correction.execution.run;
+    let correction = runtime
+        .send_to_seat_with_cancellation(correction, CancellationToken::new())
+        .await
+        .unwrap();
+    until_queued(&runtime, ids, 1).await;
+    assert!(
+        runtime
+            .steer_queued_seat_message(correction_run)
+            .await
+            .unwrap()
+    );
+    release.notify_one();
+    first.wait_for_completion().await.unwrap();
+    assert!(matches!(
+        correction.admitted.await.unwrap(),
+        Err(RuntimeError::RunSteered)
+    ));
+    let second = provider.requests(|requests| {
+        assert_eq!(requests.len(), 2);
+        format!("{:?}", requests[1].messages)
+    });
+    assert_eq!(
+        second.matches("keep the changelog concise").count(),
+        1,
+        "{second}"
+    );
+    assert!(
+        runtime
+            .queued_seat_messages(Some(ids.project), ids.bravo)
+            .unwrap()
+            .is_empty()
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn a_reply_already_consumed_with_its_group_clears_the_hull_queue_without_another_turn() {
     let root = tempfile::tempdir().unwrap();
     let started = Arc::new(tokio::sync::Notify::new());

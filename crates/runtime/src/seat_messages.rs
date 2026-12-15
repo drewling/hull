@@ -1,4 +1,6 @@
-use crate::{DeliverSeatMessageInput, ProjectId, RunAdmitted, RuntimeError, RuntimeInner, SeatId};
+use crate::{
+    DeliverSeatMessageInput, ProjectId, RunAdmitted, RunId, RuntimeError, RuntimeInner, SeatId,
+};
 use std::{collections::VecDeque, sync::Arc};
 use tokio::sync::{Notify, mpsc, oneshot};
 use tokio_util::sync::DropGuard;
@@ -10,6 +12,8 @@ pub(super) struct QueuedSeatMessage {
     pub(super) completion: oneshot::Sender<Result<(), RuntimeError>>,
     pub(super) cancellation_finished: Option<DropGuard>,
     pub(super) provisional_events: mpsc::Sender<crate::ProvisionalOutput>,
+    /// The active run this queued correction should join at its next safe boundary.
+    pub(super) steer: Option<RunId>,
 }
 
 pub(super) struct QueuedSeatMessages {

@@ -201,10 +201,33 @@ impl Runtime {
                             break;
                         }
                     };
-                    if finishing {
-                        if incoming.is_empty() {
+                    let steered = if finishing {
+                        let mut steering = active_run.steering_gate.lock().await;
+                        let steered = match self
+                            .claim_steered_messages(run, (project, owner), task)
+                            .await
+                        {
+                            Ok(steered) => steered,
+                            Err(error) => {
+                                provider_error = Some(error);
+                                break;
+                            }
+                        };
+                        if incoming.is_empty() && steered.is_empty() {
+                            *steering = false;
                             break;
                         }
+                        steered
+                    } else {
+                        match self.claim_steered_messages(run, (project, owner), task).await {
+                            Ok(steered) => steered,
+                            Err(error) => {
+                                provider_error = Some(error);
+                                break;
+                            }
+                        }
+                    };
+                    if finishing {
                         // Keep the draft in model history only, before the replies that superseded it.
                         let draft = Message::new(MessageId::new(), Role::Assistant,
                             vec![ContentBlock::Text {text: std::mem::take(&mut final_text)}]);
@@ -214,10 +237,10 @@ impl Runtime {
                         turn_loop.record_tool_round();
                         finishing = false;
                     }
-                    if !incoming.is_empty() {
+                    if !incoming.is_empty() || !steered.is_empty() {
                         delivered_answer = None;
                     }
-                    for message in incoming {
+                    for message in steered.into_iter().chain(incoming) {
                         transcript_sequence = transcript_sequence.saturating_add(1);
                         current_transcript_ids.insert(message.id());
                         compaction_history.push(message);

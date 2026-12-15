@@ -5,6 +5,8 @@ use tokio_util::sync::CancellationToken;
 
 pub(super) struct ActiveRun {
     pub(super) cancellation: CancellationToken,
+    /// Serializes a selected user correction with the loop's final boundary.
+    pub(super) steering_gate: tokio::sync::Mutex<bool>,
     pub(super) owner: SeatId,
     pub(super) project: Option<ProjectId>,
     pub(super) task: Option<TaskId>,

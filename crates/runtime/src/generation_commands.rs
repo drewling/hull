@@ -240,6 +240,7 @@ impl Runtime {
         let done = tokio_util::sync::CancellationToken::new();
         let active = std::sync::Arc::new(crate::ActiveRun {
             cancellation: tokio_util::sync::CancellationToken::new(),
+            steering_gate: tokio::sync::Mutex::new(true),
             owner: input.owner,
             project: input.project(),
             task: input.work.map(|(_, task)| task),

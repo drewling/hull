@@ -1,7 +1,7 @@
 use crate::{CreateWorkInput, TransactionBehavior, work_creation::persist_create_work};
 use crate::{Store, StoreError, parse_id, parse_timestamp, seat_view::timestamp_text};
 use hull_core::{
-    ContentBlock, Message, MessageId, ProjectId, Role, RunId, SeatId, TaskId, Timestamp,
+    ContentBlock, Message, MessageId, ProjectId, Role, RunId, RunState, SeatId, TaskId, Timestamp,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 use sha2::{Digest, Sha256};
@@ -330,6 +330,64 @@ fn hull_assignment_input(
 }
 
 impl Store {
+    /// Claims a user correction selected for the running work it already waits behind.
+    ///
+    /// The message remains attributable to the run and is deleted with its other claimed inputs
+    /// when that run ends. A caller can safely retry the UI action after a rejected claim.
+    pub fn claim_queued_user_message(
+        &self,
+        run: RunId,
+        message: &Message,
+    ) -> Result<Message, StoreError> {
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let record = crate::runs::load_run(&transaction, run)?;
+            let Some(project) = record.context.project() else {
+                return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
+            };
+            let Some(task) = record.context.task() else {
+                return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
+            };
+            if record.state != RunState::Running || record.context.owner == SeatId::HULL_LEAD {
+                return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
+            }
+            let saved: Option<String> = transaction
+                .query_row(
+                    "SELECT p.message_json FROM pending_messages p JOIN tasks t ON t.id=p.task_id
+                     WHERE p.id=?1 AND p.seat_id=?2 AND p.task_id=?3 AND t.project_id=?4
+                       AND p.claimed_run IS NULL AND p.message_json IS NOT NULL",
+                    params![
+                        message.id().to_string(),
+                        record.context.owner.to_string(),
+                        task.to_string(),
+                        project.to_string(),
+                    ],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let Some(saved) = saved else {
+                return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
+            };
+            let saved: Message = serde_json::from_str(&saved)?;
+            if saved != *message {
+                return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
+            }
+            transaction.execute(
+                "UPDATE pending_messages SET claimed_run=?1 WHERE id=?2 AND claimed_run IS NULL",
+                params![run.to_string(), message.id().to_string()],
+            )?;
+            crate::transcript::insert_transcript(
+                &transaction,
+                &record.context,
+                record.attempt,
+                message,
+            )?;
+            transaction.commit()?;
+            Ok(saved)
+        })
+    }
+
     /// Attach replies to this run's assignments and handoffs Hull has checked.
     /// Earlier grouped handoffs still arrive together. User input stays queued.
     ///
