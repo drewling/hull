@@ -429,13 +429,6 @@ fn install_app_commands(cx: &mut App, data_dir: Option<&std::path::Path>) {
     cx.bind_keys(shell::open_folder_bindings());
     cx.bind_keys(decisions_view::tab_bindings());
     cx.bind_keys(settings_view::tab_bindings());
-    // Text inputs own their raw key events, so the shell's custom-shortcut fallback cannot see
-    // the documented default while a composer is focused.
-    cx.bind_keys([KeyBinding::new(
-        "secondary-\\",
-        keymap::ToggleSidebar,
-        Some("Input"),
-    )]);
     cx.bind_keys([KeyBinding::new(
         "escape",
         decisions_view::CloseInboxDetail,

@@ -20,7 +20,7 @@ fn shown_chords(cx: &TestAppContext, action: &dyn gpui::Action) -> Vec<String> {
 }
 
 #[gpui::test]
-fn menu_shortcuts_follow_the_keymap_without_duplicating(cx: &mut TestAppContext) {
+fn keymap_bindings_follow_the_keymap_without_duplicating(cx: &mut TestAppContext) {
     let directory = tempfile::tempdir().unwrap();
     cx.update(|cx| {
         cx.set_global(KeymapState::load(Some(directory.path())));
@@ -31,6 +31,11 @@ fn menu_shortcuts_follow_the_keymap_without_duplicating(cx: &mut TestAppContext)
         shown_chords(cx, &keymap::OpenCommandPalette),
         ["cmd-k"],
         "reinstalling must not stack bindings"
+    );
+    assert_eq!(
+        shown_chords(cx, &keymap::ToggleSidebar),
+        ["cmd-\\", "cmd-\\"],
+        "the sidebar shortcut is available both normally and while an input owns raw keys"
     );
 
     cx.update(|cx| {
@@ -43,9 +48,25 @@ fn menu_shortcuts_follow_the_keymap_without_duplicating(cx: &mut TestAppContext)
 
     cx.update(|cx| {
         cx.global_mut::<KeymapState>()
+            .set(ActionId::ToggleSidebar, Some("secondary-b".to_owned()))
+            .unwrap();
+        install(cx);
+    });
+    assert_eq!(
+        shown_chords(cx, &keymap::ToggleSidebar),
+        ["cmd-b", "cmd-b"],
+        "focused inputs use the remapped sidebar shortcut"
+    );
+
+    cx.update(|cx| {
+        cx.global_mut::<KeymapState>()
             .set(ActionId::OpenCommandPalette, None)
+            .unwrap();
+        cx.global_mut::<KeymapState>()
+            .set(ActionId::ToggleSidebar, None)
             .unwrap();
         install(cx);
     });
     assert!(shown_chords(cx, &keymap::OpenCommandPalette).is_empty());
+    assert!(shown_chords(cx, &keymap::ToggleSidebar).is_empty());
 }

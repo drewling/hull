@@ -1,6 +1,6 @@
 //! The native menu bar. Items reuse existing actions; shortcuts shown beside them follow the
-//! current keymap through bindings in a context that is never active, so keys still go through
-//! the shell's own handlers.
+//! current keymap through bindings in a context that is never active. The one focused-input
+//! binding uses the same source of truth, because text inputs own raw key events.
 
 use crate::keymap::{self, ActionId, KeymapState};
 use crate::{
@@ -15,9 +15,9 @@ use gpui_component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 
 const INERT_CONTEXT: &str = "HullMenuShortcut";
 const MENU_SHORTCUT: KeyBindingMetaIndex = KeyBindingMetaIndex(u32::MAX);
+const FOCUSED_INPUT_SHORTCUT: KeyBindingMetaIndex = KeyBindingMetaIndex(u32::MAX - 1);
 
-/// Builds the menu bar and binds the display-only shortcuts for the current keymap. Call again
-/// after the keymap changes.
+/// Builds the menu bar and shared keymap bindings. Call again after the keymap changes.
 pub(crate) fn install(cx: &mut App) {
     let shortcuts = [
         (ActionId::OpenSettings, keymap::OpenSettings.boxed_clone()),
@@ -44,7 +44,7 @@ pub(crate) fn install(cx: &mut App) {
         .key_bindings()
         .borrow()
         .bindings()
-        .filter(|binding| binding.meta() != Some(MENU_SHORTCUT))
+        .filter(|binding| !matches!(binding.meta(), Some(MENU_SHORTCUT | FOCUSED_INPUT_SHORTCUT)))
         .cloned()
         .collect();
     if let Some(state) = cx.try_global::<KeymapState>()
@@ -67,6 +67,19 @@ pub(crate) fn install(cx: &mut App) {
             .map(|binding| binding.with_meta(MENU_SHORTCUT))
             .collect();
         bindings.extend(menu_bindings);
+        if let Ok(input_context) = KeyBindingContextPredicate::parse("Input")
+            && let Some(chord) = state.chord(ActionId::ToggleSidebar)
+            && let Ok(binding) = KeyBinding::load(
+                chord,
+                keymap::ToggleSidebar.boxed_clone(),
+                Some(std::rc::Rc::new(input_context)),
+                false,
+                None,
+                cx,
+            )
+        {
+            bindings.push(binding.with_meta(FOCUSED_INPUT_SHORTCUT));
+        }
     }
     cx.clear_key_bindings();
     cx.bind_keys(bindings);
