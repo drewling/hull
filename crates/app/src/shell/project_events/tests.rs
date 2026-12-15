@@ -309,16 +309,28 @@ async fn unavailable_project_folder_keeps_one_retry_and_restores_work(
     test_cx.executor().allow_parking();
     let root = tempfile::tempdir().unwrap();
     let executor = event_executor();
-    use crate::runtime_data::test_support::{
-        ask_routed_question, routed_question_provider, scripted_host_runtime,
-    };
+    use crate::runtime_data::test_support::{routed_question_provider, scripted_host_runtime};
     let runtime = executor.block_on(scripted_host_runtime(
         root.path(),
         routed_question_provider(),
     ));
     let project = open_test_project(&executor, &runtime, root.path(), "Folder recovery");
-    let fixture = runtime_data(runtime.clone(), &executor, project, "Folder recovery");
-    let _ = ask_routed_question(&fixture);
+    let seat = hull_core::SeatId::new();
+    executor.block_on(async {
+        runtime
+            .create_seat(project, seat, "Requester".into(), "worker".into())
+            .await
+            .unwrap();
+        runtime
+            .create_task(
+                project,
+                hull_core::TaskId::new(),
+                "Choose a route".into(),
+                seat,
+            )
+            .await
+            .unwrap();
+    });
     let folder = root.path().join(project.as_uuid().to_string());
     let moved = root.path().join("moved-project");
     std::fs::rename(&folder, &moved).unwrap();

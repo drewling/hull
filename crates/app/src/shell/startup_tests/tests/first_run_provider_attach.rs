@@ -176,7 +176,7 @@ async fn disconnected_no_project_hull_chat_attaches_and_continues_for_local_rout
     test_cx: &mut gpui::TestAppContext,
 ) {
     for keyed in [true, false] {
-        first_run_local_chat(test_cx, keyed).await;
+        first_run_local_chat(&mut test_cx.new_app(), keyed).await;
     }
 }
 
