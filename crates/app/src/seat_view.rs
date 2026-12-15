@@ -228,6 +228,7 @@ pub(crate) struct SeatView {
     queued_messages: Vec<crate::runtime_data::QueuedMessage>,
     /// Receipts for the queued messages this view sent.
     queued_sends: Vec<queued::QueuedSend>,
+    expanded_queue_message: Option<RunId>,
     taking_back: std::collections::HashSet<RunId>,
     failed_sent_drafts: Vec<(PendingSentDraft, String)>,
     stop_requested_for: Option<(SeatViewTarget, RunId)>,
@@ -409,6 +410,17 @@ impl SeatView {
         window: &mut Window,
         cx: &mut gpui::App,
     ) -> Result<Entity<Self>, &'static str> {
+        Self::new_with_transcript(data, target, project_seat, None, window, cx)
+    }
+
+    pub(crate) fn new_with_transcript(
+        data: RuntimeHostData,
+        target: SeatViewTarget,
+        project_seat: Option<(RuntimeProjectData, RuntimeSeatView)>,
+        transcript: Option<Entity<crate::transcript::TranscriptView>>,
+        window: &mut Window,
+        cx: &mut gpui::App,
+    ) -> Result<Entity<Self>, &'static str> {
         Self::validate_target(target, project_seat.as_ref(), data.hull_seat_id())?;
         let preferences_path = crate::voice_preferences::preferences_path(data.data_dir());
         Ok(cx.new(|cx| {
@@ -417,6 +429,7 @@ impl SeatView {
                 target,
                 project_seat,
                 preferences_path,
+                transcript,
                 window,
                 cx,
             )
@@ -433,6 +446,7 @@ impl SeatView {
         target: SeatViewTarget,
         project_seat: Option<(RuntimeProjectData, RuntimeSeatView)>,
         draft_preferences_path: PathBuf,
+        transcript: Option<Entity<crate::transcript::TranscriptView>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -501,15 +515,17 @@ impl SeatView {
             .as_ref()
             .map_or(Err(ViewError::Unknown), |(_, seat)| seat.current_run);
         let overflow_focus = cx.focus_handle().tab_stop(true);
-        let transcript = cx.new(|cx| {
-            crate::transcript::TranscriptView::new(
-                data.clone(),
-                target,
-                seat_name.clone(),
-                project_seat.as_ref().map(|(_, seat)| seat),
-                window,
-                cx,
-            )
+        let transcript = transcript.unwrap_or_else(|| {
+            cx.new(|cx| {
+                crate::transcript::TranscriptView::new(
+                    data.clone(),
+                    target,
+                    seat_name.clone(),
+                    project_seat.as_ref().map(|(_, seat)| seat),
+                    window,
+                    cx,
+                )
+            })
         });
         cx.observe(&transcript, |_, _, cx| cx.notify()).detach();
         let transcript_subscription = cx.subscribe_in(
@@ -714,6 +730,7 @@ impl SeatView {
             welcome_example_focus: std::array::from_fn(|_| {
                 (cx.focus_handle(), std::rc::Rc::default())
             }),
+            context_usage: transcript.read(cx).context_usage(),
             transcript,
             team_tiles: None,
             file_preview,
@@ -721,7 +738,6 @@ impl SeatView {
             terminal: None,
             terminal_task: None,
             _transcript_subscription: transcript_subscription,
-            context_usage: hull_runtime::ContextUsageState::Unknown,
             todo_view,
             todo_subscription,
             todo_open: false,
@@ -744,6 +760,7 @@ impl SeatView {
             pending_sent_drafts: Vec::new(),
             queued_messages,
             queued_sends: Vec::new(),
+            expanded_queue_message: None,
             taking_back: std::collections::HashSet::new(),
             failed_sent_drafts: Vec::new(),
             stop_requested_for: None,
@@ -877,6 +894,7 @@ impl SeatView {
             self.pending_sent_drafts.clear();
             self.queued_sends.clear();
             self.taking_back.clear();
+            self.expanded_queue_message = None;
             self.failed_sent_drafts.clear();
             self.dismiss_provider_recovery_toast(cx);
             self.clear_effort_retry(window, cx);

@@ -2,6 +2,22 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-beta.6 (2026-12-14)
+
+### New
+
+- Choose the bent arrow (**Steer**) on a queued message to send a correction to a busy seat at its next model call. Leave it queued to start a separate turn.
+
+### Improved
+
+- Tool activity stays grouped when the agent thinks between calls. Expand the group to read the steps in order. Failures stay visible.
+- Queued messages and seat reports use a chevron to expand long previews. Use the undo arrow to take a queued message back for editing.
+- Incoming seat reports expand and collapse in place. The animation follows your Reduce Motion setting.
+
+### Fixed
+
+- Switching seats in tiled chats keeps your place in each conversation.
+
 ## v0.1.0-beta.5 (2026-12-14)
 
 ### Improved

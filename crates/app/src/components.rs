@@ -547,10 +547,37 @@ pub(crate) fn action_button(
     style_action_button(Button::new(id), variant, size)
 }
 
+pub(crate) fn needs_message_preview(body: &str) -> bool {
+    body.lines().nth(3).is_some() || body.chars().nth(180).is_some()
+}
+
+pub(crate) fn message_disclosure(
+    id: String,
+    expanded: bool,
+    subject: &str,
+    cx: &gpui::App,
+) -> Button {
+    use gpui_component::Selectable as _;
+    let label = if expanded {
+        "Hide full message"
+    } else {
+        "Show full message"
+    };
+    let icon = if expanded {
+        gpui_component::IconName::ChevronUp
+    } else {
+        gpui_component::IconName::ChevronDown
+    };
+    quiet_icon_action(id.clone(), icon, (label, format!("{label} {subject}")), cx)
+        .debug_selector(move || id.clone())
+        .toggled(expanded)
+        .selected(expanded)
+}
+
 /// A small quiet icon-only action with a tooltip and an accessible name, such as Rewind or Take back.
 pub(crate) fn quiet_icon_action(
     id: impl Into<gpui::ElementId>,
-    icon: gpui_component::IconName,
+    icon: impl Into<gpui_component::Icon>,
     (tooltip, accessibility_label): (&str, impl Into<gpui::SharedString>),
     cx: &gpui::App,
 ) -> Button {

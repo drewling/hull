@@ -1126,7 +1126,8 @@ async fn tiled_team_keeps_the_selected_recipient_offscreen_and_each_seat_draft(
         .to_string(),
     )
     .unwrap();
-    let provider = ScriptedProvider::new(Vec::new()).with_responder(|_, _| text_turn("On it."));
+    let provider = ScriptedProvider::new(Vec::new())
+        .with_responder(|_, _| text_turn(&"A line of project history.\n\n".repeat(60)));
     let runtime = executor
         .block_on(Runtime::open_with_providers(
             root.path(),
@@ -1309,10 +1310,11 @@ async fn tiled_team_keeps_the_selected_recipient_offscreen_and_each_seat_draft(
     );
     window.simulate_keystrokes("enter");
     let delivered = |runtime: &Runtime| {
-        !executor
+        executor
             .block_on(runtime.seat_transcript_runs(Some(project), second))
             .unwrap()
-            .is_empty()
+            .iter()
+            .any(|run| run.state == Some(hull_core::RunState::Completed))
     };
     window
         .real_condition(
@@ -1339,6 +1341,34 @@ async fn tiled_team_keeps_the_selected_recipient_offscreen_and_each_seat_draft(
     let first_tile = window
         .debug_bounds(tile(first))
         .expect("scrolling back shows the first seat");
+    let second_tile = window.debug_bounds(tile(second)).unwrap();
+    let reading = |window: &mut gpui::VisualTestContext| {
+        window.update(|_, cx| {
+            shell
+                .read(cx)
+                .team_tiles
+                .as_ref()
+                .unwrap()
+                .read(cx)
+                .transcript(second)
+                .is_some_and(|transcript| transcript.read(cx).is_reading_history())
+        })
+    };
+    for _ in 0..8 {
+        draw(window);
+        window.simulate_event(ScrollEvent {
+            position: second_tile.center(),
+            delta: ScrollDelta::Lines(point(0., 8.)),
+            ..Default::default()
+        });
+        if reading(window) {
+            break;
+        }
+    }
+    assert!(
+        reading(window),
+        "scrolling the second tile pauses following, {second_tile:?} in {grid:?}"
+    );
     window.simulate_click(first_tile.center(), Modifiers::default());
     draw(window);
     assert_eq!(recipient(window).unwrap().0, first);
@@ -1346,6 +1376,15 @@ async fn tiled_team_keeps_the_selected_recipient_offscreen_and_each_seat_draft(
         composer_value(window, "Draft for the first seat"),
         "selecting a seat restores its draft"
     );
+    assert!(
+        reading(window),
+        "reading history survives selecting another seat"
+    );
+    window.simulate_click(second_tile.center(), Modifiers::default());
+    draw(window);
+    assert!(reading(window), "returning keeps the reader off the tail");
+    window.simulate_click(first_tile.center(), Modifiers::default());
+    draw(window);
     // The newly opened seat's header settles a frame later.
     draw(window);
     let toggle = label_center(window, "Show one chat").unwrap();

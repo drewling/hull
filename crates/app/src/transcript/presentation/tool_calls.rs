@@ -16,7 +16,7 @@ use std::collections::{HashMap, HashSet};
 /// The first line of a shell command shown in its row; the full script stays in the call.
 const MAX_SHELL_SUMMARY_CHARS: usize = 60;
 
-/// Consecutive tool rounds with no assistant prose or Thinking header between them share one row:
+/// Consecutive tool rounds with no assistant prose between them share one row:
 /// the row that starts the group summarizes it, and the calls show once the group is opened.
 #[derive(Default)]
 pub(in crate::transcript) struct ToolGroups {
@@ -80,7 +80,7 @@ impl ToolGroups {
     }
 }
 
-/// How many calls a row shows and whether it shows anything else (prose or a Thinking header);
+/// How many calls a row shows and whether it shows content outside the group;
 /// `None` when it shows nothing.
 fn row_shape(row: &TranscriptRow, pairs: &TranscriptToolPairs) -> Option<(usize, bool)> {
     let message = transcript_message_for_display(row.message())?;
@@ -101,8 +101,7 @@ fn row_shape(row: &TranscriptRow, pairs: &TranscriptToolPairs) -> Option<(usize,
         return transcript_message_without_paired_results(&message, row.run, pairs)
             .map(|_| (0, true));
     }
-    // A Thinking header shows above its calls, so it ends the group before it like prose does.
-    Some((calls, other > 0 || message.reasoning_summary().is_some()))
+    Some((calls, other > 0))
 }
 
 pub(super) fn render_tool_call_row(
@@ -110,6 +109,7 @@ pub(super) fn render_tool_call_row(
     key: TranscriptMessageKey,
     display_sequence: u64,
     committed_at: Option<hull_core::Timestamp>,
+    thinking: impl FnOnce() -> Option<gpui::Div>,
     render_context: &TranscriptRenderContext<'_>,
 ) -> gpui::Div {
     let plain_content = message
@@ -119,7 +119,17 @@ pub(super) fn render_tool_call_row(
         .cloned()
         .collect::<Vec<_>>();
     let mut row = div().w_full().flex().flex_col();
+    let groups = render_context.tool_groups;
+    let group = groups.start(render_context.row_index);
+    let group_state = group
+        .and_then(|start| render_context.rows.get(start))
+        .and_then(|start| render_context.expanded_tool_groups.state(&start.key()));
+    let open = group_state.is_some_and(crate::components::DisclosureState::is_open);
+    let mut thinking = (group.is_none() || open || !plain_content.is_empty())
+        .then(thinking)
+        .flatten();
     if !plain_content.is_empty() {
+        row = row.children(thinking.take());
         let plain = Message::new(message.id(), message.role(), plain_content);
         row = row.child(render_plain_message_row(
             &plain,
@@ -130,12 +140,6 @@ pub(super) fn render_tool_call_row(
             render_context,
         ));
     }
-    let groups = render_context.tool_groups;
-    let group = groups.start(render_context.row_index);
-    let group_state = group
-        .and_then(|start| render_context.rows.get(start))
-        .and_then(|start| render_context.expanded_tool_groups.state(&start.key()));
-    let open = group_state.is_some_and(crate::components::DisclosureState::is_open);
     if group == Some(render_context.row_index) {
         row = row.child(render_tool_group_row(
             render_context.row_index,
@@ -143,6 +147,16 @@ pub(super) fn render_tool_call_row(
             render_context,
         ));
     }
+    row = row.children(thinking.map(|header| {
+        if group.is_some() {
+            div()
+                .w_full()
+                .pl(px(crate::theme::spacing::LG))
+                .child(header)
+        } else {
+            header
+        }
+    }));
     for call in message.content().iter().filter_map(|block| match block {
         ContentBlock::ToolCall(call) => Some(call),
         ContentBlock::Text { .. }

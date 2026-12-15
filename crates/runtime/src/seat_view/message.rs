@@ -38,6 +38,8 @@ pub struct QueuedSeatMessageInfo {
     /// Typed by the user, so only the user's messages can be taken back; others come from a
     /// teammate or Hull and carry their sender in the message.
     pub from_user: bool,
+    /// The user selected this correction for the seat's current run.
+    pub steering: bool,
 }
 
 /// A message the user typed, not one a teammate or Hull handed to the seat.
@@ -226,6 +228,7 @@ impl Runtime {
                 run: queued.input.execution.run,
                 message: queued.input.message.clone(),
                 from_user: from_user(queued),
+                steering: queued.steer.is_some(),
             })
             .collect())
     }
@@ -257,6 +260,106 @@ impl Runtime {
         let message = queued.input.message.clone();
         withdraw(queued);
         Ok(Some(message))
+    }
+
+    /// Adds a queued user correction to its seat's current work at the next provider boundary.
+    ///
+    /// Returns false unless the message is still queued behind the same active task. Teammate
+    /// messages and unrelated user work stay queued and retain their ordinary take-back path.
+    pub async fn steer_queued_seat_message(&self, run: RunId) -> Result<bool, RuntimeError> {
+        let queued = {
+            let queues = self
+                .inner
+                .queued_seat_messages
+                .lock()
+                .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+            let Some((key, queued)) = queues.iter().find_map(|(key, queue)| {
+                queue
+                    .messages
+                    .iter()
+                    .find(|queued| queued.input.execution.run == run && from_user(queued))
+                    .map(|queued| (*key, queued))
+            }) else {
+                return Ok(false);
+            };
+            if queued.steer.is_some() {
+                return Ok(false);
+            }
+            if queued.pending_message.is_none() {
+                return Ok(false);
+            }
+            (key, queued.input.execution.work.map(|(_, task)| task))
+        };
+        let (key, task) = queued;
+        let active = self
+            .inner
+            .active
+            .lock()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?
+            .iter()
+            .find(|(_, active)| {
+                active.project == key.0 && active.owner == key.1 && active.task == task
+            })
+            .map(|(active_run, active)| (*active_run, active.clone()));
+        let Some((active_run, active)) = active else {
+            return Ok(false);
+        };
+        let steering = active.steering_gate.lock().await;
+        if !*steering {
+            return Ok(false);
+        }
+        let _submission = self.inner.seat_submission_gate.lock().await;
+        let mut queues = self
+            .inner
+            .queued_seat_messages
+            .lock()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+        let Some(queue) = queues.get_mut(&key) else {
+            return Ok(false);
+        };
+        let Some(queued) = queue.messages.iter_mut().find(|queued| {
+            queued.input.execution.run == run && from_user(queued) && queued.steer.is_none()
+        }) else {
+            return Ok(false);
+        };
+        queued.steer = Some(active_run);
+        drop(queues);
+        drop(steering);
+        Ok(true)
+    }
+
+    pub(crate) async fn claim_steered_messages(
+        &self,
+        run: RunId,
+        key: crate::SeatKey,
+        task: Option<TaskId>,
+    ) -> Result<Vec<Message>, RuntimeError> {
+        let _submission = self.inner.seat_submission_gate.lock().await;
+        let selected = self
+            .inner
+            .queued_seat_messages
+            .lock()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?
+            .get(&key)
+            .into_iter()
+            .flat_map(|queue| &queue.messages)
+            .filter(|queued| queued.steer == Some(run))
+            .filter(|queued| queued.input.execution.work.map(|(_, task)| task) == task)
+            .map(|queued| (queued.input.execution.run, queued.input.message.clone()))
+            .collect::<Vec<_>>();
+        let mut claimed = Vec::with_capacity(selected.len());
+        for (queued_run, message) in selected {
+            let message = self
+                .store_call(move |store| store.claim_queued_user_message(run, &message))
+                .await?;
+            let queued = self
+                .remove_queued_seat_message(queued_run, true)?
+                .ok_or(RuntimeError::StoreWorkerFailed)?;
+            drop(queued.started.send(Err(RuntimeError::RunSteered)));
+            drop(queued.completion.send(Err(RuntimeError::RunSteered)));
+            claimed.push(message);
+        }
+        Ok(claimed)
     }
 
     fn queued_pending_message_id(
@@ -528,6 +631,7 @@ impl Runtime {
             completion,
             cancellation_finished,
             provisional_events,
+            steer: None,
         });
         let start_worker = !std::mem::replace(&mut queue.worker_running, true);
         drop(queues);
@@ -671,6 +775,7 @@ impl Runtime {
             completion,
             cancellation_finished,
             provisional_events,
+            steer: _,
         } = queued;
         let (submission, mut receipt) = oneshot::channel();
         let mut run = Box::pin(self.run_seat_message(SeatMessageRun {

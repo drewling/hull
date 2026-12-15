@@ -7,6 +7,7 @@ use gpui::{
 pub struct MotionReveal {
     id: ElementId,
     progress: f32,
+    collapsed: Pixels,
     child: AnyElement,
 }
 
@@ -19,9 +20,16 @@ impl MotionReveal {
     pub fn new(id: impl Into<ElementId>, progress: f32, child: AnyElement) -> Self {
         Self {
             id: id.into(),
+            collapsed: px(0.),
             progress: progress.clamp(0.0, 1.0),
             child,
         }
+    }
+
+    /// Leave the start of the content visible when closed.
+    pub fn collapsed_height(mut self, height: Pixels) -> Self {
+        self.collapsed = height;
+        self
     }
 }
 
@@ -54,9 +62,12 @@ impl Element for MotionReveal {
         let mut style = Style::default();
         style.size.width = relative(1.0).into();
         match height {
-            None if self.progress > 0.0 => {}
-            None => style.size.height = px(0.0).into(),
-            Some(height) => style.size.height = (height * self.progress).into(),
+            None if self.progress > 0.0 && self.collapsed == px(0.) => {}
+            None => style.size.height = self.collapsed.into(),
+            Some(height) => {
+                let start = self.collapsed.min(height);
+                style.size.height = (start + (height - start) * self.progress).into();
+            }
         }
         (window.request_layout(style, None, cx), ())
     }

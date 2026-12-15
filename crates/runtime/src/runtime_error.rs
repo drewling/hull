@@ -169,6 +169,8 @@ pub enum RuntimeError {
     ShuttingDown,
     #[error("run is not active in this Runtime")]
     RunNotActive,
+    #[error("queued message was added to the current run")]
+    RunSteered,
     #[error("tool activity is already observed for this run")]
     ToolActivityAlreadyObserved,
     #[error("live output is already observed for this run")]

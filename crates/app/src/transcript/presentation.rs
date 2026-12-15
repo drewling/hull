@@ -919,7 +919,25 @@ fn render_message_row(
     else {
         return div();
     };
-    let body = if message
+    let thinking = || {
+        message.reasoning_summary().map(|summary| {
+            let state = render_context.expanded_thinking.state(&key);
+            let which = ThinkingRow::Saved(key);
+            render_thinking_row(
+                which,
+                state.map(|_| {
+                    TextView::markdown(
+                        format!("{}-markdown", which.id()),
+                        without_control_and_bidi_keeping_lines(summary),
+                    )
+                }),
+                state,
+                render_context.weak,
+                render_context.cx,
+            )
+        })
+    };
+    if message
         .content()
         .iter()
         .any(|block| matches!(block, ContentBlock::ToolCall(_)))
@@ -929,41 +947,22 @@ fn render_message_row(
             key,
             display_sequence,
             committed_at,
+            thinking,
             render_context,
         )
     } else {
-        render_plain_message_row(
+        let body = render_plain_message_row(
             &message,
             key,
             display_sequence,
             committed_at,
             compaction_divider,
             render_context,
-        )
-    };
-    match message.reasoning_summary() {
-        Some(summary) => {
-            let state = render_context.expanded_thinking.state(&key);
-            let which = ThinkingRow::Saved(key);
-            div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .child(render_thinking_row(
-                    which,
-                    state.map(|_| {
-                        TextView::markdown(
-                            format!("{}-markdown", which.id()),
-                            without_control_and_bidi_keeping_lines(summary),
-                        )
-                    }),
-                    state,
-                    render_context.weak,
-                    render_context.cx,
-                ))
-                .child(body)
+        );
+        match thinking() {
+            Some(header) => div().w_full().flex().flex_col().child(header).child(body),
+            None => body,
         }
-        None => body,
     }
 }
 
@@ -1163,23 +1162,19 @@ fn render_relayed_message(
 ) -> gpui::Div {
     let cx = render_context.cx;
     let theme = cx.hull_theme();
-    let expanded = render_context.expanded_relayed_messages.contains(&key);
-    let is_long = body.lines().nth(3).is_some() || body.chars().nth(180).is_some();
-    let body = if is_long && !expanded {
-        div()
-            .w_full()
-            .max_h(px(crate::theme::BODY_LINE_HEIGHT * 3.))
-            .overflow_hidden()
-            .line_clamp(3)
-            .text_ellipsis()
-            .text_size(px(crate::theme::BODY_SIZE))
-            .line_height(px(crate::theme::BODY_LINE_HEIGHT))
-            .text_color(theme.text_muted)
-            .child(body.to_owned())
-    } else {
-        render_message_content(key, body, true, sender, render_context)
-    };
     let suffix = key.suffix();
+    let state = render_context.expanded_relayed_messages.state(&key);
+    let expanded = state.is_some_and(crate::components::DisclosureState::is_open);
+    let is_long = crate::components::needs_message_preview(body);
+    let content = render_message_content(key, body, true, sender, render_context);
+    let body = if is_long {
+        crate::components::DisclosureReveal::new(format!("relay-body-{suffix}"), content)
+            .preview(px(crate::theme::BODY_LINE_HEIGHT * 3.))
+            .state(state.unwrap_or(crate::components::DisclosureState::Closing))
+            .into_any_element()
+    } else {
+        content.into_any_element()
+    };
     let toggle_id = format!("transcript-relayed-message-toggle-{suffix}");
     div()
         .w_full()
@@ -1199,50 +1194,50 @@ fn render_relayed_message(
                 .gap(px(crate::theme::spacing::SM))
                 .child(
                     div()
-                        .text_size(px(crate::theme::LABEL_SIZE))
+                        .text_size(px(crate::theme::BODY_SIZE))
                         .line_height(px(crate::theme::LABEL_LINE_HEIGHT))
-                        .text_color(theme.transcript_agent)
-                        .child(format!("Message from {sender}")),
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(theme.text)
+                        .child(sender.to_owned()),
                 )
                 .child(
                     div()
                         .flex()
                         .items_center()
                         .gap(px(crate::theme::spacing::XS))
+                        .child(message_copy)
                         .children(is_long.then(|| {
-                            crate::components::action_button(
-                                toggle_id.clone(),
-                                crate::components::ActionVariant::Quiet,
-                                crate::components::ActionSize::Small,
+                            crate::components::message_disclosure(
+                                toggle_id,
+                                expanded,
+                                &format!("from {sender}"),
+                                cx,
                             )
-                            .debug_selector(move || toggle_id.clone())
-                            .label(if expanded {
-                                "Hide full message"
-                            } else {
-                                "Show full message"
-                            })
-                            .accessibility_label(if expanded {
-                                format!("Hide full message from {sender}")
-                            } else {
-                                format!("Show full message from {sender}")
-                            })
-                            .toggled(expanded)
-                            .selected(expanded)
                             .on_click({
                                 let weak = render_context.weak.clone();
                                 move |_, _, cx| {
                                     // The view or window may already be closed.
                                     weak.update(cx, |this, cx| {
-                                        if !this.expanded_relayed_messages.remove(&key) {
-                                            this.expanded_relayed_messages.insert(key);
+                                        this.list.pause_following_tail();
+                                        if let Some(index) =
+                                            this.rows.iter().position(|row| row.key() == key)
+                                        {
+                                            this.list.remeasure_items(index..index + 1);
                                         }
+                                        let generation = this.expanded_relayed_messages.toggle(key);
+                                        this.settle_disclosure(
+                                            move |this| {
+                                                this.expanded_relayed_messages
+                                                    .settle(&key, generation)
+                                            },
+                                            cx,
+                                        );
                                         cx.notify();
                                     })
                                     .ok();
                                 }
                             })
-                        }))
-                        .child(message_copy),
+                        })),
                 ),
         )
         .child(body)

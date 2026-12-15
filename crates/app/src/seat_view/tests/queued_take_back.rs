@@ -53,7 +53,9 @@ async fn a_queued_message_can_be_taken_back_before_the_seat_reads_it(
         .recv_timeout(std::time::Duration::from_secs(10))
         .expect("the provider receives the first request");
 
-    send_text(window, &view, "use the wrong database");
+    let correction = "use the wrong database ".repeat(26);
+    let correction = correction.trim();
+    send_text(window, &view, correction);
     window
         .condition(&view, |view, cx| {
             view.queued_messages.len() == 1
@@ -61,6 +63,21 @@ async fn a_queued_message_can_be_taken_back_before_the_seat_reads_it(
                 && view.editor.read(cx).value().is_empty()
         })
         .await;
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let run = window.update(|_, cx| view.read(cx).queued_messages[0].run);
+    let preview = window.debug_bounds("seat-chat.queue-body-0").unwrap();
+    assert!(preview.size.height <= gpui::px(crate::theme::BODY_LINE_HEIGHT * 3.));
+    for show in [true, false] {
+        let button = window.debug_bounds("seat-chat.queue-toggle-0").unwrap();
+        window.simulate_click(button.center(), Modifiers::default());
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        let height = window
+            .debug_bounds("seat-chat.queue-body-0")
+            .unwrap()
+            .size
+            .height;
+        assert_eq!(height > preview.size.height, show);
+    }
     window.simulate_input("also run the tests");
     window.update(|window, cx| window.draw(cx).clear(cx));
     let take_back = window
@@ -69,7 +86,6 @@ async fn a_queued_message_can_be_taken_back_before_the_seat_reads_it(
         .center();
 
     // The seat reading the message first is reported, and the message stays queued.
-    let run = window.update(|_, cx| view.read(cx).queued_messages[0].run);
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.finish_take_back(run, Ok(None), window, cx);
@@ -93,7 +109,7 @@ async fn a_queued_message_can_be_taken_back_before_the_seat_reads_it(
         .condition(&view, |view, cx| {
             // The queue empties when the runtime lets go of the message, before the view gets the text back.
             view.queued_messages.is_empty()
-                && view.editor.read(cx).value() == "use the wrong database\n\nalso run the tests"
+                && view.editor.read(cx).value() == format!("{correction}\n\nalso run the tests")
         })
         .await;
 
@@ -101,13 +117,83 @@ async fn a_queued_message_can_be_taken_back_before_the_seat_reads_it(
         let view = view.read(cx);
         let (draft, error) = load_seat_composer_draft(&view.draft_preferences_path, &data, target);
         assert_eq!(error, None);
-        assert_eq!(draft.text, "use the wrong database\n\nalso run the tests");
+        assert_eq!(draft.text, format!("{correction}\n\nalso run the tests"));
     });
 
     reply();
     window
         .condition(&view, |view, _| matches!(view.current_run, Ok(None)))
         .await;
+    server.join().unwrap();
+    drop(data);
+    crate::runtime_data::test_support::shutdown_test_host(&mut host);
+}
+
+#[gpui::test]
+async fn steering_a_queued_message_keeps_the_new_draft(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let (request_seen, server) =
+        crate::runtime_data::test_support::gated_provider(root.path(), 2, Some("unsent draft"));
+    let mut host =
+        crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
+    let data = host.data();
+    let target = SeatViewTarget {
+        project: None,
+        seat: data.hull_seat_id(),
+    };
+    let (view, window) = super::add_rooted_seat(test_cx, |window, cx| {
+        SeatView::new(data.clone(), target, None, window, cx).unwrap()
+    });
+    window
+        .condition(&view, |view, _| matches!(view.current_run, Ok(None)))
+        .await;
+    window.update(|window, cx| view.update(cx, |view, cx| view.focus_composer(window, cx)));
+    send_text(window, &view, "first message");
+    window
+        .condition(&view, |view, cx| {
+            matches!(view.current_run, Ok(Some(_)))
+                && !view.composer_sending
+                && view.editor.read(cx).value().is_empty()
+        })
+        .await;
+
+    // The provider holds the first request, so the seat cannot read a queued message before this.
+    let reply = request_seen
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .expect("the provider receives the first request");
+
+    send_text(window, &view, "check the staging database");
+    window
+        .condition(&view, |view, _| {
+            view.queued_messages.len() == 1 && !view.composer_sending
+        })
+        .await;
+    window.simulate_input("unsent draft");
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let steer = window.debug_bounds("seat-chat.steer-0").unwrap();
+    window.simulate_click(steer.center(), Modifiers::default());
+    window
+        .condition(&view, |view, _| {
+            view.queued_messages.iter().any(|message| message.steering)
+        })
+        .await;
+    reply();
+    let finish = request_seen
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .expect("the turn continues with the correction");
+    finish();
+    window
+        .condition(&view, |view, _| {
+            matches!(view.current_run, Ok(None)) && view.queued_messages.is_empty()
+        })
+        .await;
+    window.update(|_, cx| {
+        let seat = view.read(cx);
+        assert_eq!(seat.editor.read(cx).value(), "unsent draft");
+        assert!(seat.composer_error.is_none());
+    });
     server.join().unwrap();
     drop(data);
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
@@ -152,6 +238,7 @@ async fn a_teammates_queued_message_names_its_sender_and_cannot_be_taken_back(
                 .map(|(text, sender)| crate::runtime_data::QueuedMessage {
                     run: hull_core::RunId::new(),
                     text: text.into(),
+                    steering: false,
                     sender,
                 })
                 .collect();
@@ -160,6 +247,8 @@ async fn a_teammates_queued_message_names_its_sender_and_cannot_be_taken_back(
     });
     window.update(|window, cx| window.draw(cx).clear(cx));
     assert!(window.debug_bounds("seat-chat.take-back-0").is_some());
+    assert!(window.debug_bounds("seat-chat.steer-0").is_some());
+    assert!(window.debug_bounds("seat-chat.steer-1").is_none());
     assert!(
         window.debug_bounds("seat-chat.take-back-1").is_none(),
         "a teammate's message is not the user's to take back"

@@ -377,7 +377,9 @@ fn reply_text(task: TaskId, request: &str, answer: &str) -> String {
     if excerpt.len() < request.trim().len() {
         excerpt.push_str("...");
     }
-    format!("Reply to your message (work {task}, {excerpt:?}):\n\n{answer}")
+    format!(
+        "Reply to your message (work {task}, {excerpt:?}):\n\n{answer}\n\nThis is the completed result of your request. Do not acknowledge it with another message; use it to continue the requested work or report it to the user."
+    )
 }
 
 /// Names the sender so the receiver can act on the message and reply with `send_message`.

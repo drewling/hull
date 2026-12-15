@@ -26,6 +26,8 @@ gpui_kit::assets::icon_assets!(
         LoaderCircle,
         Settings2,
         CornerDownLeft,
+        CornerUpRight,
+        SkipForward,
         Box,
         Server,
         Eraser,

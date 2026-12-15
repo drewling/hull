@@ -142,7 +142,8 @@ fn shutdown_cancels_an_admitted_active_seat_message_without_reporting_success() 
         let started = tokio::time::timeout(Duration::from_secs(5), queued.admission)
             .await
             .expect("the active-task follow-up is admitted")
-            .expect("the follow-up starts a run");
+            .expect("the follow-up is accepted")
+            .expect("a queued follow-up starts its own run");
         tokio::time::timeout(Duration::from_secs(5), fixture.provider_started.notified())
             .await
             .expect("the follow-up reaches the provider");

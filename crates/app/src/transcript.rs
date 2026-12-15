@@ -104,7 +104,7 @@ pub(crate) struct TranscriptView {
     code_scroll_controls: Rc<HashMap<TranscriptCopyTarget, TranscriptCodeScrollControl>>,
     expanded_message_details: HashSet<TranscriptMessageKey>,
     /// Relayed seat messages use a separate disclosure from tool-result details.
-    expanded_relayed_messages: HashSet<TranscriptMessageKey>,
+    expanded_relayed_messages: Disclosures<TranscriptMessageKey>,
     expanded_tool_calls: Disclosures<(TranscriptMessageKey, ToolCallId)>,
     /// Tool-call groups, by the row that starts the group.
     expanded_tool_groups: Disclosures<TranscriptMessageKey>,
@@ -761,7 +761,7 @@ impl TranscriptView {
             copied: Default::default(),
             code_scroll_controls: Rc::default(),
             expanded_message_details: HashSet::new(),
-            expanded_relayed_messages: HashSet::new(),
+            expanded_relayed_messages: Disclosures::default(),
             expanded_tool_calls: Disclosures::default(),
             expanded_tool_groups: Disclosures::default(),
             live_shell: Rc::default(),
@@ -1277,6 +1277,10 @@ impl TranscriptView {
         self.live_shell = Rc::default();
         self.provisional_drop_requested = Some(self.provisional_sequence);
         self.refresh_run_content(run, cx);
+    }
+
+    pub(crate) fn context_usage(&self) -> hull_runtime::ContextUsageState {
+        self.context_usage
     }
 
     fn set_context_usage(

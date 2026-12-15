@@ -883,14 +883,9 @@ fn user_input(ids: BusySeat, blocks: Vec<ContentBlock>) -> crate::DeliverSeatMes
     }
 }
 
-async fn until_queued(runtime: &Runtime, ids: BusySeat, count: usize) {
+async fn until_queued(runtime: &Runtime, project: Option<ProjectId>, seat: SeatId, count: usize) {
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
-        while runtime
-            .queued_seat_messages(Some(ids.project), ids.bravo)
-            .unwrap()
-            .len()
-            != count
-        {
+        while runtime.queued_seat_messages(project, seat).unwrap().len() != count {
             tokio::task::yield_now().await;
         }
     })
@@ -947,7 +942,7 @@ async fn only_the_users_queued_message_can_be_taken_back() {
         )
         .await
         .unwrap();
-    until_queued(&runtime, ids, 2).await;
+    until_queued(&runtime, Some(ids.project), ids.bravo, 2).await;
 
     let waiting = runtime
         .queued_seat_messages(Some(ids.project), ids.bravo)
@@ -1048,6 +1043,127 @@ async fn only_the_users_queued_message_can_be_taken_back() {
     assert_eq!(seen.len(), 2);
     assert_eq!(seen[1].matches("check the logs").count(), 1);
     assert!(!seen.concat().contains("staging database"));
+}
+
+#[tokio::test]
+async fn steering_delivers_each_correction_once_even_across_cancellation() {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Stop {
+        Never,
+        BeforeClaim,
+        AfterClaim,
+    }
+    for project_seat in [false, true] {
+        for stop in [Stop::Never, Stop::BeforeClaim, Stop::AfterClaim] {
+            let root = tempfile::tempdir().unwrap();
+            let started = Arc::new(tokio::sync::Notify::new());
+            let release = Arc::new(tokio::sync::Notify::new());
+            let provider = ScriptedProvider::new(vec![text_turn("draft"), text_turn("corrected")]);
+            let provider = Arc::new(if stop == Stop::AfterClaim {
+                provider.with_gate(started.clone(), release.clone())
+            } else {
+                provider.with_gate_at_call(0, started.clone(), release.clone())
+            });
+            let ids = BusySeat {
+                project: ProjectId::new(),
+                alpha: SeatId::new(),
+                bravo: SeatId::new(),
+                task: TaskId::new(),
+            };
+            let runtime = if project_seat {
+                busy_seat_runtime(root.path(), provider.clone(), ids).await
+            } else {
+                test_runtime_with(root.path(), provider.clone())
+            };
+            let project = project_seat.then_some(ids.project);
+            let seat = if project_seat {
+                ids.bravo
+            } else {
+                runtime.hull_seat_id()
+            };
+            let input = |text: &str| {
+                let mut message = user_input(ids, vec![ContentBlock::Text { text: text.into() }]);
+                if !project_seat {
+                    message.seat = seat;
+                    message.execution.work = None;
+                }
+                message
+            };
+            let first = input("prepare the release");
+            let run = first.execution.run;
+            let first = runtime
+                .send_to_seat_with_cancellation(first, CancellationToken::new())
+                .await
+                .unwrap();
+            started.notified().await;
+            let correction = input("keep the changelog concise");
+            let queued = correction.execution.run;
+            let correction = runtime
+                .send_to_seat_with_cancellation(correction, CancellationToken::new())
+                .await
+                .unwrap();
+            until_queued(&runtime, project, seat, 1).await;
+            assert!(runtime.steer_queued_seat_message(queued).await.unwrap());
+
+            if stop != Stop::BeforeClaim {
+                release.notify_one();
+                if stop == Stop::AfterClaim {
+                    started.notified().await;
+                }
+            }
+            if stop == Stop::Never {
+                first.wait_for_completion().await.unwrap();
+            } else {
+                assert!(runtime.cancel_seat_message(run).await.unwrap());
+                assert!(matches!(
+                    first.wait_for_completion().await,
+                    Err(RuntimeError::Provider(
+                        hull_providers::ProviderError::Cancelled
+                    ))
+                ));
+            }
+            if stop == Stop::BeforeClaim {
+                correction.wait_for_completion().await.unwrap();
+            } else {
+                assert!(matches!(
+                    correction.admitted.await.unwrap(),
+                    Err(RuntimeError::RunSteered)
+                ));
+            }
+            provider.requests(|requests| {
+                assert_eq!(requests.len(), 2, "{project:?} {stop:?}");
+                assert_eq!(
+                    requests[1]
+                        .messages
+                        .iter()
+                        .flat_map(|m| m.content())
+                        .filter_map(|b| match b {
+                            ContentBlock::Text { text } => Some(text),
+                            _ => None,
+                        })
+                        .map(|text| text.matches("keep the changelog concise").count())
+                        .sum::<usize>(),
+                    1,
+                    "{project:?} {stop:?}"
+                );
+            });
+            assert!(
+                runtime
+                    .queued_seat_messages(project, seat)
+                    .unwrap()
+                    .is_empty()
+            );
+            let pending = runtime
+                .store_call(move |store| store.pending_messages(project))
+                .await
+                .unwrap();
+            assert!(
+                pending.is_empty(),
+                "correction left for replay: {project:?} {stop:?}"
+            );
+            runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+        }
+    }
 }
 
 #[tokio::test]

@@ -312,7 +312,10 @@ impl SeatView {
             Ok(crate::runtime_data::SeatMessageResult::Queued(queued)) => {
                 self.queue_sent_message(queued, cx);
             }
-            Ok(crate::runtime_data::SeatMessageResult::Compacted) => {
+            Ok(
+                crate::runtime_data::SeatMessageResult::Compacted
+                | crate::runtime_data::SeatMessageResult::Steered,
+            ) => {
                 self.complete_pending_sent_draft(run, cx);
                 self.composer_notice = None;
             }

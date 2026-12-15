@@ -73,6 +73,7 @@ pub(crate) struct DisclosureReveal {
     id: ElementId,
     state: DisclosureState,
     content: gpui::AnyElement,
+    preview: gpui::Pixels,
 }
 
 impl DisclosureReveal {
@@ -81,7 +82,13 @@ impl DisclosureReveal {
             id: id.into(),
             state: DisclosureState::Opening,
             content: content.into_any_element(),
+            preview: px(0.),
         }
+    }
+
+    pub(crate) fn preview(mut self, height: gpui::Pixels) -> Self {
+        self.preview = height;
+        self
     }
 
     pub(crate) fn state(mut self, state: DisclosureState) -> Self {
@@ -122,13 +129,15 @@ pub(crate) fn enter_progress(
 impl RenderOnce for DisclosureReveal {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let progress = enter_progress(self.id.clone(), self.state, window, cx);
-        if !self.state.is_open() && progress == 0.0 {
+        if self.preview == px(0.) && !self.state.is_open() && progress == 0.0 {
             return gpui::div().into_any_element();
         }
         // Once open the content lays out normally, so it can fill its parent and track later size changes.
-        if self.state.is_open() && progress >= 1.0 {
+        if self.state.is_open() && progress >= 1.0 && self.preview == px(0.) {
             return self.content;
         }
-        gpui_kit::base::MotionReveal::new(self.id, progress, self.content).into_any_element()
+        gpui_kit::base::MotionReveal::new(self.id, progress, self.content)
+            .collapsed_height(self.preview)
+            .into_any_element()
     }
 }

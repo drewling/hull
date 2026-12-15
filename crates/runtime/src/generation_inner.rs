@@ -201,10 +201,25 @@ impl Runtime {
                             break;
                         }
                     };
-                    if finishing {
-                        if incoming.is_empty() {
+                    let steering = if finishing {
+                        Some(active_run.steering_gate.lock().await)
+                    } else {
+                        None
+                    };
+                    let steered = match self.claim_steered_messages(run, (project, owner), task).await {
+                        Ok(steered) => steered,
+                        Err(error) => {
+                            provider_error = Some(error);
                             break;
                         }
+                    };
+                    if let Some(mut gate) = steering
+                        && incoming.is_empty() && steered.is_empty()
+                    {
+                        *gate = false;
+                        break;
+                    }
+                    if finishing {
                         // Keep the draft in model history only, before the replies that superseded it.
                         let draft = Message::new(MessageId::new(), Role::Assistant,
                             vec![ContentBlock::Text {text: std::mem::take(&mut final_text)}]);
@@ -214,10 +229,10 @@ impl Runtime {
                         turn_loop.record_tool_round();
                         finishing = false;
                     }
-                    if !incoming.is_empty() {
+                    if !incoming.is_empty() || !steered.is_empty() {
                         delivered_answer = None;
                     }
-                    for message in incoming {
+                    for message in steered.into_iter().chain(incoming) {
                         transcript_sequence = transcript_sequence.saturating_add(1);
                         current_transcript_ids.insert(message.id());
                         compaction_history.push(message);

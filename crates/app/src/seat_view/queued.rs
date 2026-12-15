@@ -1,3 +1,4 @@
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, Task, Window, div, px,
@@ -67,7 +68,7 @@ impl SeatView {
     fn queued_message_settled(
         &mut self,
         run: RunId,
-        result: Result<StartedRun, String>,
+        result: Result<Option<StartedRun>, String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -79,7 +80,12 @@ impl SeatView {
             return;
         };
         match result {
-            Ok(started) => {
+            Ok(None) => {
+                self.queued_sends.remove(index);
+                self.pending_sent_drafts
+                    .retain(|pending| pending.run != run);
+            }
+            Ok(Some(started)) => {
                 self.queued_sends.remove(index);
                 self.attach_started_run(started, cx);
             }
@@ -99,6 +105,25 @@ impl SeatView {
             }
         }
         self.refresh_queued_messages(cx);
+    }
+
+    fn steer_message(&mut self, run: RunId, cx: &mut Context<Self>) {
+        let data = self.data.clone();
+        let target = self.target;
+        cx.spawn(async move |this, cx| {
+            let result = data.steer_queued_seat_message(run).await;
+            // The view may have closed while the seat was accepting the correction.
+            this.update(cx, |this, cx| {
+                if this.target == target {
+                    match result {
+                        Ok(true) => {}
+                        Ok(false) => this.composer_error = Some("This message can no longer join the current turn. Check the queue and transcript.".into()),
+                        Err(error) => this.composer_error = Some(error.into()),
+                    }
+                    this.refresh_queued_messages(cx);
+                }
+            }).ok();
+        }).detach();
     }
 
     pub(super) fn take_back_message(&mut self, run: RunId, cx: &mut Context<Self>) {
@@ -254,20 +279,19 @@ impl SeatView {
             return None;
         }
         let theme = cx.hull_theme();
-        // The hint shows while a turn is running, since that is what the shortcut interrupts.
-        let interrupt_hint = self
-            .active_run()
-            .and_then(|_| cx.try_global::<crate::keymap::KeymapState>())
+        let interrupt_chord = cx
+            .try_global::<crate::keymap::KeymapState>()
             .and_then(|state| {
                 crate::keymap::display_state_chord(crate::keymap::ActionId::InterruptQueue, state)
-            })
-            .map(|chord| format!("{chord} Interrupt"));
+            });
         let rows = self
             .queued_messages
             .iter()
             .enumerate()
             .map(|(index, queued)| {
                 let run = queued.run;
+                let expanded = self.expanded_queue_message == Some(run);
+                let long = crate::components::needs_message_preview(&queued.text);
                 let id = format!("seat-chat.take-back-{index}");
                 let label = |text: String, color| {
                     div()
@@ -289,6 +313,7 @@ impl SeatView {
                             .flex()
                             .items_center()
                             .justify_between()
+                            .flex_wrap()
                             .child(
                                 div()
                                     .flex()
@@ -301,19 +326,79 @@ impl SeatView {
                                         )
                                         .font_weight(gpui::FontWeight::SEMIBOLD),
                                     )
-                                    .child(label("Queued".into(), theme.text_muted)),
+                                    .child(label(
+                                        if queued.steering {
+                                            "Next model call"
+                                        } else {
+                                            "Queued"
+                                        }
+                                        .into(),
+                                        theme.text_muted,
+                                    )),
                             )
                             .child(
                                 div()
                                     .flex()
                                     .items_center()
-                                    .gap(px(theme::spacing::SM))
-                                    .children(
-                                        interrupt_hint
-                                            .clone()
-                                            .filter(|_| index == 0)
-                                            .map(|hint| label(hint, theme.text_muted)),
-                                    )
+                                    .gap(px(theme::spacing::XS))
+                                    .flex_wrap()
+                                    .children(long.then(|| {
+                                        crate::components::message_disclosure(
+                                            format!("seat-chat.queue-toggle-{index}"),
+                                            expanded,
+                                            "in queue",
+                                            cx,
+                                        )
+                                        .on_click(
+                                            cx.listener(move |this, _, _, cx| {
+                                                this.expanded_queue_message =
+                                                    (!expanded).then_some(run);
+                                                cx.notify();
+                                            }),
+                                        )
+                                    }))
+                                    .children((queued.sender.is_none() && !queued.steering).then(
+                                        || {
+                                            crate::components::quiet_icon_action(
+                                                format!("seat-chat.steer-{run}"),
+                                                gpui_kit::assets::IconName::CornerUpRight,
+                                                (
+                                                    "Steer into the current turn",
+                                                    "Send to the current turn",
+                                                ),
+                                                cx,
+                                            )
+                                            .debug_selector(move || {
+                                                format!("seat-chat.steer-{index}")
+                                            })
+                                            .disabled(self.taking_back.contains(&run))
+                                            .on_click(
+                                                cx.listener(move |this, _, _, cx| {
+                                                    this.steer_message(run, cx)
+                                                }),
+                                            )
+                                        },
+                                    ))
+                                    .children((index == 0 && self.active_run().is_some()).then(
+                                        || {
+                                            let label = "Interrupt and run next";
+                                            let tooltip = interrupt_chord
+                                                .as_ref()
+                                                .map(|chord| format!("{label} ({chord})"));
+                                            crate::components::quiet_icon_action(
+                                                format!("seat-chat.interrupt-{run}"),
+                                                gpui_kit::assets::IconName::SkipForward,
+                                                (tooltip.as_deref().unwrap_or(label), label),
+                                                cx,
+                                            )
+                                            .disabled(self.stop_requested_for.is_some())
+                                            .on_click(
+                                                cx.listener(|this, _, _, cx| {
+                                                    this.interrupt_for_queue(cx);
+                                                }),
+                                            )
+                                        },
+                                    ))
                                     // Only the user's own message can be taken back.
                                     .children(queued.sender.is_none().then(|| {
                                         crate::components::quiet_icon_action(
@@ -334,6 +419,19 @@ impl SeatView {
                     )
                     .child(
                         div()
+                            .id(format!("seat-chat.queue-body-{run}"))
+                            .debug_selector(move || format!("seat-chat.queue-body-{index}"))
+                            .w_full()
+                            .when(long && !expanded, |body| {
+                                body.max_h(px(theme::BODY_LINE_HEIGHT * 3.))
+                                    .overflow_hidden()
+                                    .line_clamp(3)
+                                    .text_ellipsis()
+                            })
+                            .when(expanded, |body| {
+                                body.max_h(px(theme::BODY_LINE_HEIGHT * 9.))
+                                    .overflow_y_scroll()
+                            })
                             .text_size(px(theme::BODY_SIZE))
                             .line_height(px(theme::BODY_LINE_HEIGHT))
                             .text_color(theme.text_muted)
