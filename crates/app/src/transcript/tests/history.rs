@@ -964,26 +964,19 @@ async fn stale_load_next_cannot_page_replaced_cursor_or_host(test_cx: &mut gpui:
 }
 
 #[gpui::test]
-async fn durable_event_during_empty_descriptor_read_loads_the_new_run(
+async fn durable_events_reload_transcript_across_held_descriptor_read_states(
     test_cx: &mut gpui::TestAppContext,
 ) {
-    held_descriptor_read_reloads_new_run(test_cx, DescriptorCase::Empty).await;
+    for case in [
+        DescriptorCase::Empty,
+        DescriptorCase::Existing,
+        DescriptorCase::Completion,
+    ] {
+        held_descriptor_read_reloads_new_run(test_cx, case).await;
+    }
 }
 
-#[gpui::test]
-async fn durable_event_during_existing_descriptor_read_finishes_page_and_refreshes_descriptors(
-    test_cx: &mut gpui::TestAppContext,
-) {
-    held_descriptor_read_reloads_new_run(test_cx, DescriptorCase::Existing).await;
-}
-
-#[gpui::test]
-async fn completing_run_during_descriptor_read_does_not_cancel_the_read(
-    test_cx: &mut gpui::TestAppContext,
-) {
-    held_descriptor_read_reloads_new_run(test_cx, DescriptorCase::Completion).await;
-}
-
+#[derive(Clone, Copy)]
 enum DescriptorCase {
     Empty,
     Existing,
