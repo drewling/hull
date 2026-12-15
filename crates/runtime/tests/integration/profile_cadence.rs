@@ -7,10 +7,8 @@ use hull_core::{
     DecisionResponsePayload, DecisionRevision, DecisionState, DecisionUrgency, DecisionValue,
     ProjectId, Scope, SeatId, Timestamp,
 };
-use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
-    AnswerDecisionInput, CreateDecisionInput, HostProviderRouteSettings, ProviderRegistration,
-    Runtime, ShutdownMode,
+    AnswerDecisionInput, CreateDecisionInput, HostProviderRouteSettings, Runtime, ShutdownMode,
     testing::{ScriptedProvider, text_turn},
 };
 use hull_store::Store;
@@ -51,25 +49,8 @@ async fn scheduler_fixture() -> SchedulerFixture {
         ])
         .with_gate(started.clone(), release.clone()),
     );
-    let provider_id = ProviderId::from("profile-publication");
-    let route = RouteId::from("profile-publication");
-    let runtime = Runtime::open_with_providers(
-        root.path(),
-        vec![Route::new(
-            route.clone(),
-            provider_id.clone(),
-            "https://example.invalid",
-            "scripted",
-            None,
-        )],
-        vec![ProviderRegistration {
-            id: provider_id,
-            name: "scripted".into(),
-            adapter: provider.clone(),
-        }],
-    )
-    .await
-    .unwrap();
+    let (runtime, route) =
+        super::user_profile::profile_runtime(root.path(), provider.clone()).await;
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
             default_route: Some(route),

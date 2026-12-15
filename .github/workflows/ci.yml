@@ -34,7 +34,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 1
+          fetch-depth: 2
       - name: Classify docs-only push
         id: docs-fast-path
         continue-on-error: true
@@ -63,6 +63,14 @@ jobs:
           rustc --version && cargo --version
       - name: Check formatting
         run: cargo fmt --all -- --check
+      - name: Compare test code with the previous main revision
+        env:
+          BASE: ${{ github.event.before || 'HEAD^' }}
+        run: |
+          if ! git rev-parse --verify --quiet "$BASE^{commit}" >/dev/null; then
+            git fetch --depth=1 origin "$BASE"
+          fi
+          scripts/test-ratio "$BASE"
       - name: Run Clippy
         if: needs.classify.outputs.skip_compiled != 'true'
         run: cargo clippy --locked --workspace --all-targets -- -D warnings

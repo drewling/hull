@@ -82,13 +82,7 @@ fn another_ready(store: &Store, project: ProjectId) -> DecisionId {
             outcome: "Outcome".into(),
             done_condition: "Done".into(),
             owner: seat,
-            input: vec![hull_core::Message::new(
-                hull_core::MessageId::new(),
-                hull_core::Role::User,
-                vec![hull_core::ContentBlock::Text {
-                    text: "Do the requested work.".into(),
-                }],
-            )],
+            input: crate::work_input(),
         })
         .unwrap();
     make_ready(store, project, seat, task)
@@ -717,13 +711,7 @@ fn project_pending(store: &Store, project: ProjectId, id: MessageId) -> PendingM
             outcome: "Outcome".into(),
             done_condition: "Done".into(),
             owner: seat,
-            input: vec![hull_core::Message::new(
-                hull_core::MessageId::new(),
-                hull_core::Role::User,
-                vec![hull_core::ContentBlock::Text {
-                    text: "Do the requested work.".into(),
-                }],
-            )],
+            input: crate::work_input(),
         })
         .unwrap();
     PendingMessage {

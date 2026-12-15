@@ -1,0 +1,95 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["tree-sitter==0.26.1", "tree-sitter-rust==0.24.2"]
+# ///
+"""Count tracked Rust code from the repository root. An optional Git ref sets the comparison."""
+import collections
+import io
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tarfile
+from fractions import Fraction
+
+import tree_sitter_rust
+from tree_sitter import Language, Parser
+
+parser = Parser(Language(tree_sitter_rust.language()))
+test_attr = re.compile(
+    rb'#\[(?:(?:\w+::)?test\b|cfg\((?:test\)|all\(test,|feature="test-support"\)|any\(test,feature="test-support"\)))'
+)
+
+
+def counts(path, source):
+    tree = parser.parse(source)
+    if tree.root_node.has_error:
+        raise ValueError(f"Cannot parse {path}")
+    code, tests = set(), set()
+
+    def visit(node):
+        if node.type in ("line_comment", "block_comment"):
+            return
+        if not node.child_count:
+            if node.text.strip():
+                code.update(range(node.start_point.row, node.end_point.row + 1))
+            return
+        attrs = []
+        for child in node.children:
+            if child.type == "attribute_item":
+                attrs.append(child)
+            elif attrs and child.type not in ("line_comment", "block_comment"):
+                if any(test_attr.match(b"".join(a.text.split())) for a in attrs):
+                    tests.update(range(attrs[0].start_point.row, child.end_point.row + 1))
+                attrs.clear()
+            visit(child)
+
+    visit(tree.root_node)
+    code.intersection_update(i for i, line in enumerate(source.split(b"\n")) if line.strip())
+    if ("tests" in path.parts or "evals" in path.parts
+            or path.stem in {"tests", "testing", "test_wait", "test_support"}
+            or path.stem.endswith(("_tests", "_test_support"))):
+        return len(code), 0
+    return len(code & tests), len(code - tests)
+
+
+def sources(ref):
+    if ref:
+        archive = subprocess.check_output(["git", "archive", ref, "crates"])
+        with tarfile.open(fileobj=io.BytesIO(archive)) as files:
+            for entry in files:
+                if entry.isfile() and entry.name.endswith(".rs"):
+                    yield Path(entry.name), files.extractfile(entry).read()
+    else:
+        names = subprocess.check_output(["git", "ls-files", "-z", "crates/*.rs"])
+        for name in names.decode().split("\0")[:-1]:
+            path = Path(name)
+            if path.exists():
+                yield path, path.read_bytes()
+
+
+def measure(ref=None):
+    tests, prod = collections.Counter(), collections.Counter()
+    for path, source in sources(ref):
+        if "examples" in path.parts:
+            continue
+        crate = path.parts[1]
+        t, p = counts(path, source)
+        tests[crate] += t
+        prod[crate] += p
+    if not ref:
+        print(f"{'crate':14} {'tests':>8} {'production':>12}")
+        for crate in sorted(tests):
+            print(f"{crate:14} {tests[crate]:8} {prod[crate]:12}")
+    ratio = Fraction(tests.total(), prod.total())
+    print(f"{ref or 'workspace'}: {tests.total()} / {prod.total()} = {float(ratio):.6f}")
+    return ratio
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 2:
+        sys.exit("usage: scripts/test-ratio [base-ref]")
+    current = measure()
+    if len(sys.argv) == 2 and current > max(Fraction(1, 2), measure(sys.argv[1])):
+        sys.exit("Test code grew relative to production above 0.5. Consolidate repeated coverage.")

@@ -1,8 +1,7 @@
 use std::{sync::Arc, time::Duration};
 
-use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
-    HostProviderRouteSettings, ProviderRegistration, Runtime, ShutdownMode,
+    HostProviderRouteSettings, ShutdownMode,
     testing::{ScriptedProvider, text_turn},
 };
 use hull_store::Store;
@@ -27,25 +26,7 @@ async fn shutdown_cancels_and_joins_a_pending_forget_rebuild() {
             .with_gate(started.clone(), release)
             .with_gate_drop_observation(dropped.clone()),
     );
-    let provider_id = ProviderId::from("shutdown-profile-provider");
-    let route = RouteId::from("shutdown-profile-route");
-    let runtime = Runtime::open_with_providers(
-        root.path(),
-        vec![Route::new(
-            route.clone(),
-            provider_id.clone(),
-            "https://example.invalid",
-            "scripted",
-            None,
-        )],
-        vec![ProviderRegistration {
-            id: provider_id,
-            name: "scripted".into(),
-            adapter: provider,
-        }],
-    )
-    .await
-    .unwrap();
+    let (runtime, route) = super::user_profile::profile_runtime(root.path(), provider).await;
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
             default_route: Some(route),

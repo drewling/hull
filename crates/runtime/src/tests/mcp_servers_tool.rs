@@ -108,16 +108,14 @@ async fn hull_chat_adds_an_mcp_server_and_a_seat_cannot_duplicate_or_remove_it_s
     let seat = SeatId::new();
     let task = TaskId::new();
     create_project_and_task(&runtime, project, seat, task).await;
-    generate_command(
+    run_task(
         &runtime,
-        CommandId::new(),
         RunId::new(),
+        project,
         task,
-        Scope::new(project, None, None).unwrap(),
         seat,
-        MessageId::new(),
         "add figcraft again",
-        Some(64),
+        64,
     )
     .await
     .unwrap();

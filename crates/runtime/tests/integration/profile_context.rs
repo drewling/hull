@@ -4,9 +4,8 @@ use hull_core::{
     Actor, AwayIntervalId, ContentBlock, Message, MessageId, PresenceMode, ProjectId, Role, RunId,
     Scope, SeatId, SetPresenceInput, TaskId,
 };
-use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
-    DeliverSeatMessageInput, ProviderRegistration, Runtime, SeatMessageExecution, ShutdownMode,
+    DeliverSeatMessageInput, SeatMessageExecution, ShutdownMode,
     testing::{ScriptedProvider, text_turn},
 };
 use hull_store::Store;
@@ -39,25 +38,8 @@ async fn away_profile_reaches_all_seat_kinds_as_untrusted_non_system_context() {
         text_turn("four"),
         text_turn("five"),
     ]));
-    let provider_id = ProviderId::from("profile-context-provider");
-    let route = RouteId::from("profile-context");
-    let runtime = Runtime::open_with_providers(
-        root.path(),
-        vec![Route::new(
-            route.clone(),
-            provider_id.clone(),
-            "https://example.invalid",
-            "scripted",
-            None,
-        )],
-        vec![ProviderRegistration {
-            id: provider_id,
-            name: "scripted".into(),
-            adapter: provider.clone(),
-        }],
-    )
-    .await
-    .unwrap();
+    let (runtime, route) =
+        super::user_profile::profile_runtime(root.path(), provider.clone()).await;
     runtime.pin_project_roots().await.unwrap();
     runtime.ensure_default_project_lead(project).await.unwrap();
     let lead = runtime

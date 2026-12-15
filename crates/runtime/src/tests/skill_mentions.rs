@@ -94,19 +94,9 @@ async fn inline_skill_mentions_load_in_hull_chat_and_seat_turns() {
 
     let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
     create_project_and_task(&runtime, project, seat, task).await;
-    generate_command(
-        &runtime,
-        CommandId::new(),
-        RunId::new(),
-        task,
-        Scope::new(project, None, None).unwrap(),
-        seat,
-        MessageId::new(),
-        MESSAGE,
-        Some(64),
-    )
-    .await
-    .unwrap();
+    run_task(&runtime, RunId::new(), project, task, seat, MESSAGE, 64)
+        .await
+        .unwrap();
 
     provider.requests(|requests| {
         assert_eq!(requests.len(), 4);
@@ -200,19 +190,9 @@ async fn leading_skill_invocation_keeps_the_typed_message_and_loads_the_skill_on
     }
     let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
     create_project_and_task(&runtime, project, seat, task).await;
-    generate_command(
-        &runtime,
-        CommandId::new(),
-        RunId::new(),
-        task,
-        Scope::new(project, None, None).unwrap(),
-        seat,
-        MessageId::new(),
-        LEADING,
-        Some(64),
-    )
-    .await
-    .unwrap();
+    run_task(&runtime, RunId::new(), project, task, seat, LEADING, 64)
+        .await
+        .unwrap();
 
     provider.requests(|requests| {
         assert_eq!(requests.len(), 3, "the load costs no model call");

@@ -49,13 +49,7 @@ fn cancellation_activity_after_away_start_preserves_the_carry_in_blocker() {
             outcome: "Complete the work".into(),
             done_condition: "The work is no longer needed".into(),
             owner,
-            input: vec![hull_core::Message::new(
-                hull_core::MessageId::new(),
-                hull_core::Role::User,
-                vec![hull_core::ContentBlock::Text {
-                    text: "Do the requested work.".into(),
-                }],
-            )],
+            input: crate::work_input(),
         })
         .unwrap();
     store
@@ -227,13 +221,7 @@ fn continuation_rehydrates_mutable_task_values_without_changing_order_keys() {
                 outcome: "Completed outcome".into(),
                 done_condition: "Done".into(),
                 owner,
-                input: vec![hull_core::Message::new(
-                    hull_core::MessageId::new(),
-                    hull_core::Role::User,
-                    vec![hull_core::ContentBlock::Text {
-                        text: "Do the requested work.".into(),
-                    }],
-                )],
+                input: crate::work_input(),
             })
             .unwrap();
         tasks.push(task);

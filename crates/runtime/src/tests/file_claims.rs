@@ -103,19 +103,9 @@ async fn run_kit_then_rowan(kit: Vec<Call>, rowan: Vec<Call>, hold_kit: bool) ->
     let generate = |(seat, task, run): (SeatId, TaskId, RunId)| {
         let runtime = runtime.clone();
         async move {
-            generate_command(
-                &runtime,
-                CommandId::new(),
-                run,
-                task,
-                Scope::new(project, None, None).unwrap(),
-                seat,
-                MessageId::new(),
-                "go",
-                Some(64),
-            )
-            .await
-            .unwrap();
+            run_task(&runtime, run, project, task, seat, "go", 64)
+                .await
+                .unwrap();
         }
     };
     let kit_run = tokio::spawn(generate(seats[0]));
