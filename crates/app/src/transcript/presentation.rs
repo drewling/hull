@@ -919,7 +919,25 @@ fn render_message_row(
     else {
         return div();
     };
-    let body = if message
+    let thinking = || {
+        message.reasoning_summary().map(|summary| {
+            let state = render_context.expanded_thinking.state(&key);
+            let which = ThinkingRow::Saved(key);
+            render_thinking_row(
+                which,
+                state.map(|_| {
+                    TextView::markdown(
+                        format!("{}-markdown", which.id()),
+                        without_control_and_bidi_keeping_lines(summary),
+                    )
+                }),
+                state,
+                render_context.weak,
+                render_context.cx,
+            )
+        })
+    };
+    if message
         .content()
         .iter()
         .any(|block| matches!(block, ContentBlock::ToolCall(_)))
@@ -929,41 +947,22 @@ fn render_message_row(
             key,
             display_sequence,
             committed_at,
+            thinking,
             render_context,
         )
     } else {
-        render_plain_message_row(
+        let body = render_plain_message_row(
             &message,
             key,
             display_sequence,
             committed_at,
             compaction_divider,
             render_context,
-        )
-    };
-    match message.reasoning_summary() {
-        Some(summary) => {
-            let state = render_context.expanded_thinking.state(&key);
-            let which = ThinkingRow::Saved(key);
-            div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .child(render_thinking_row(
-                    which,
-                    state.map(|_| {
-                        TextView::markdown(
-                            format!("{}-markdown", which.id()),
-                            without_control_and_bidi_keeping_lines(summary),
-                        )
-                    }),
-                    state,
-                    render_context.weak,
-                    render_context.cx,
-                ))
-                .child(body)
+        );
+        match thinking() {
+            Some(header) => div().w_full().flex().flex_col().child(header).child(body),
+            None => body,
         }
-        None => body,
     }
 }
 
