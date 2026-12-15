@@ -201,32 +201,24 @@ impl Runtime {
                             break;
                         }
                     };
-                    let steered = if finishing {
-                        let mut steering = active_run.steering_gate.lock().await;
-                        let steered = match self
-                            .claim_steered_messages(run, (project, owner), task)
-                            .await
-                        {
-                            Ok(steered) => steered,
-                            Err(error) => {
-                                provider_error = Some(error);
-                                break;
-                            }
-                        };
-                        if incoming.is_empty() && steered.is_empty() {
-                            *steering = false;
+                    let steering = if finishing {
+                        Some(active_run.steering_gate.lock().await)
+                    } else {
+                        None
+                    };
+                    let steered = match self.claim_steered_messages(run, (project, owner), task).await {
+                        Ok(steered) => steered,
+                        Err(error) => {
+                            provider_error = Some(error);
                             break;
                         }
-                        steered
-                    } else {
-                        match self.claim_steered_messages(run, (project, owner), task).await {
-                            Ok(steered) => steered,
-                            Err(error) => {
-                                provider_error = Some(error);
-                                break;
-                            }
-                        }
                     };
+                    if let Some(mut gate) = steering
+                        && incoming.is_empty() && steered.is_empty()
+                    {
+                        *gate = false;
+                        break;
+                    }
                     if finishing {
                         // Keep the draft in model history only, before the replies that superseded it.
                         let draft = Message::new(MessageId::new(), Role::Assistant,

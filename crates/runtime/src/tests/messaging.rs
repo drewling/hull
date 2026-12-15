@@ -1057,10 +1057,11 @@ async fn a_steered_user_correction_replaces_a_held_final_response() {
         Arc::new(tokio::sync::Notify::new()),
         Arc::new(tokio::sync::Notify::new()),
     );
-    let provider = Arc::new(
-        ScriptedProvider::new(vec![text_turn("draft"), text_turn("corrected")])
-            .with_gate(started.clone(), release.clone()),
-    );
+    let provider =
+        Arc::new(
+            ScriptedProvider::new(vec![text_turn("draft"), text_turn("corrected")])
+                .with_gate_at_call(0, started.clone(), release.clone()),
+        );
     let ids = BusySeat {
         project: ProjectId::new(),
         alpha: SeatId::new(),
@@ -1120,6 +1121,73 @@ async fn a_steered_user_correction_replaces_a_held_final_response() {
             .unwrap()
             .is_empty()
     );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_steered_hull_correction_replaces_a_held_final_response() {
+    let root = tempfile::tempdir().unwrap();
+    let (started, release) = (
+        Arc::new(tokio::sync::Notify::new()),
+        Arc::new(tokio::sync::Notify::new()),
+    );
+    let provider =
+        Arc::new(
+            ScriptedProvider::new(vec![text_turn("draft"), text_turn("corrected")])
+                .with_gate_at_call(0, started.clone(), release.clone()),
+        );
+    let runtime = test_runtime_with(root.path(), provider.clone());
+    let hull = runtime.hull_seat_id();
+    let input = |text: &str| crate::DeliverSeatMessageInput {
+        seat: hull,
+        message: Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text { text: text.into() }],
+        ),
+        execution: crate::SeatMessageExecution {
+            run: RunId::new(),
+            work: None,
+            route: RouteId::from("scripted-route"),
+            max_output_tokens: None,
+        },
+    };
+    let first = runtime
+        .send_to_seat_with_cancellation(input("prepare the release"), CancellationToken::new())
+        .await
+        .unwrap();
+    started.notified().await;
+    let correction_input = input("keep the changelog concise");
+    let correction_run = correction_input.execution.run;
+    let correction = runtime
+        .send_to_seat_with_cancellation(correction_input, CancellationToken::new())
+        .await
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while runtime.queued_seat_messages(None, hull).unwrap().len() != 1 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the hull correction should be waiting");
+    assert!(
+        runtime
+            .steer_queued_seat_message(correction_run)
+            .await
+            .unwrap()
+    );
+    release.notify_one();
+    first.wait_for_completion().await.unwrap();
+    assert!(matches!(
+        correction.admitted.await.unwrap(),
+        Err(RuntimeError::RunSteered)
+    ));
+    let second = provider.requests(|requests| {
+        assert_eq!(requests.len(), 2);
+        format!("{:?}", requests[1].messages)
+    });
+    assert_eq!(second.matches("keep the changelog concise").count(), 1);
+    assert!(runtime.queued_seat_messages(None, hull).unwrap().is_empty());
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 

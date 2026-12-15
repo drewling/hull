@@ -343,29 +343,35 @@ impl Store {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let record = crate::runs::load_run(&transaction, run)?;
-            let Some(project) = record.context.project() else {
-                return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
-            };
-            let Some(task) = record.context.task() else {
-                return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
-            };
-            if record.state != RunState::Running || record.context.owner == SeatId::HULL_LEAD {
+            if record.state != RunState::Running {
                 return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
             }
-            let saved: Option<String> = transaction
-                .query_row(
-                    "SELECT p.message_json FROM pending_messages p JOIN tasks t ON t.id=p.task_id
-                     WHERE p.id=?1 AND p.seat_id=?2 AND p.task_id=?3 AND t.project_id=?4
-                       AND p.claimed_run IS NULL AND p.message_json IS NOT NULL",
-                    params![
-                        message.id().to_string(),
-                        record.context.owner.to_string(),
-                        task.to_string(),
-                        project.to_string(),
-                    ],
-                    |row| row.get(0),
-                )
-                .optional()?;
+            let saved: Option<String> = match (record.context.project(), record.context.task()) {
+                (Some(project), Some(task)) => transaction
+                    .query_row(
+                        "SELECT p.message_json FROM pending_messages p JOIN tasks t ON t.id=p.task_id
+                         WHERE p.id=?1 AND p.seat_id=?2 AND p.task_id=?3 AND t.project_id=?4
+                           AND p.claimed_run IS NULL AND p.message_json IS NOT NULL",
+                        params![
+                            message.id().to_string(),
+                            record.context.owner.to_string(),
+                            task.to_string(),
+                            project.to_string(),
+                        ],
+                        |row| row.get(0),
+                    )
+                    .optional()?,
+                (None, None) if record.context.owner == SeatId::HULL_LEAD => transaction
+                    .query_row(
+                        "SELECT message_json FROM pending_messages
+                         WHERE id=?1 AND seat_id=?2 AND task_id IS NULL
+                           AND claimed_run IS NULL AND message_json IS NOT NULL",
+                        params![message.id().to_string(), record.context.owner.to_string()],
+                        |row| row.get(0),
+                    )
+                    .optional()?,
+                _ => return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition)),
+            };
             let Some(saved) = saved else {
                 return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
             };

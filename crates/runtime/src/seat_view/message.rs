@@ -301,7 +301,7 @@ impl Runtime {
                 active.project == key.0 && active.owner == key.1 && active.task == task
             })
             .map(|(active_run, active)| (*active_run, active.clone()));
-        let Some((_active_run, active)) = active else {
+        let Some((active_run, active)) = active else {
             return Ok(false);
         };
         let steering = active.steering_gate.lock().await;
@@ -322,7 +322,7 @@ impl Runtime {
         }) else {
             return Ok(false);
         };
-        queued.steer = Some(_active_run);
+        queued.steer = Some(active_run);
         drop(queues);
         drop(steering);
         Ok(true)
