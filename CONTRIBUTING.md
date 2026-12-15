@@ -26,6 +26,8 @@ Keep each pull request to one focused change and fill in the template, including
 
 ## Building and checking
 
+On Apple silicon, install a Developer ID Application certificate with its private key in your login Keychain. Local builds and tests sign offline. If you have several matching identities, set `HULL_DEV_SIGN_IDENTITY` to the certificate fingerprint. Release builds always use the Hull team and request an Apple timestamp.
+
 ```sh
 cargo run --release -p hull-app          # the app
 cargo build --release -p hull-cli        # the hull CLI

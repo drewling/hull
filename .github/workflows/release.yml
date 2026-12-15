@@ -69,6 +69,7 @@ jobs:
 
       - name: Sign and package app
         env:
+          HULL_RELEASE_TEAM: WD745N3YA9
           TAG: ${{ github.event.inputs.tag }}
         run: |
           set -euo pipefail
@@ -97,6 +98,14 @@ jobs:
           grep -q "Cole Bemis" "$app/Contents/Resources/THIRD_PARTY_NOTICES.txt"
           grep -q "Cua AI, Inc." "$app/Contents/Resources/THIRD_PARTY_NOTICES.txt"
           scripts/sign-dev "$app"
+          for binary in "$app"/Contents/MacOS/{hull-app,hull,cua-driver}; do
+            codesign --verify --strict -R="anchor apple generic and certificate leaf[subject.OU] = \"$HULL_RELEASE_TEAM\" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists" "$binary"
+            details=$(codesign -dv --verbose=4 "$binary" 2>&1)
+            printf '%s\n' "$details" | grep -q "^TeamIdentifier=$HULL_RELEASE_TEAM$"
+            printf '%s\n' "$details" | grep -q '^Timestamp='
+            printf '%s\n' "$details" | grep -q '^Runtime Version='
+          done
+          codesign --verify --deep --strict "$app"
           ditto -c -k --sequesterRsrc --keepParent "$app" "$archive"
 
       - name: Write release notes
@@ -112,7 +121,7 @@ jobs:
           current_schema=$(schema "$TAG")
           [ -n "$current_schema" ] || { echo "Could not read CURRENT_SCHEMA_VERSION." >&2; exit 1; }
           {
-            printf 'Apple Silicon, macOS 26 or later. Signed with an Apple Development identity and not notarized: read [Download and start](https://drewling.github.io/hull/docs/#download-and-start) before opening it.\n\n'
+            printf 'Apple Silicon, macOS 26 or later. Signed with Developer ID. This build is not notarized. Read [Download and start](https://drewling.github.io/hull/docs/#download-and-start) before opening it.\n\n'
             # Installed updaters treat IMPORTANT blocks about data as a reset.
             if [ -n "$previous" ] && [ "$(schema "$previous")" != "$current_schema" ]; then
               printf '> [!NOTE]\n> This release changes how Hull stores data. On first launch Hull upgrades your existing data and keeps a copy of the old database next to it.\n\n'

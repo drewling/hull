@@ -56,7 +56,7 @@ class DevSigning(unittest.TestCase):
 import os
 with open(os.environ['FAKE_HELPER_ENV_LOG'], 'a') as log:
     log.write('security|' + os.environ['HOME'] + '|' + os.environ['TMPDIR'] + '\\n')
-print('  1) ' + os.environ['FAKE_FINGERPRINT'] + ' "Apple Development: Synthetic"')
+print('  1) ' + os.environ['FAKE_FINGERPRINT'] + ' "Developer ID Application: Synthetic (TESTTEAM01)"')
 ''')
         self.tool(tools / "codesign", '''#!/usr/bin/env python3
 import json, os, pathlib, sys
@@ -217,11 +217,18 @@ pathlib.Path(str(path) + '.tampered').unlink(missing_ok=True)
         bundle = self.root / "Hull.app"
         bundle.mkdir()
         log = self.root / "bundle-sign.json"
-        subprocess.run([signer, bundle], env=dict(self.env, FAKE_BUNDLE_LOG=str(log)), check=True)
+        env = dict(self.env, FAKE_BUNDLE_LOG=str(log), HULL_RELEASE_TEAM="TESTTEAM01",
+                   HULL_DEV_SIGN_IDENTITY="-")
+        subprocess.run([signer, bundle], env=env, check=True)
         arguments = json.loads(log.read_text())
         self.assertEqual(arguments[arguments.index("--identifier") + 1], "com.hull.desktop.app")
         self.assertEqual(arguments[arguments.index("--entitlements") + 1], str(entitlements))
         self.assertEqual(arguments[-1], str(bundle))
+        self.assertEqual(arguments[arguments.index("--sign") + 1], self.env["FAKE_FINGERPRINT"])
+        self.assertIn("--timestamp", arguments)
+        self.assertEqual(arguments[arguments.index("--options") + 1], "runtime")
+        env["HULL_RELEASE_TEAM"] = "WRONGTEAM0"
+        self.assertNotEqual(subprocess.run([signer, bundle], env=env, capture_output=True).returncode, 0)
 
     def test_unsigned_in_use_executable_is_not_changed_or_run(self):
         for mode in ('execute', 'w', 'u', '?'):

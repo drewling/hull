@@ -315,6 +315,10 @@ async fn a_new_seats_brief_leads_its_first_delegated_provider_request_only() {
         })
         .await
         .unwrap();
+    let recipient_key = recipient.to_string();
+    let for_recipient = |request: &&hull_providers::testing::RecordedRequest| {
+        request.cache_key.as_deref() == Some(recipient_key.as_str())
+    };
     for assignment in ["first assignment", "second assignment"] {
         runtime
             .queue_seat_message(
@@ -331,7 +335,7 @@ async fn a_new_seats_brief_leads_its_first_delegated_provider_request_only() {
         tokio::time::timeout(std::time::Duration::from_secs(5), async {
             loop {
                 if provider.requests(|requests| {
-                    requests.iter().any(|request| {
+                    requests.iter().filter(for_recipient).any(|request| {
                         request.messages.iter().flat_map(Message::content).any(|block| {
                             matches!(block, ContentBlock::Text { text } if text.contains(assignment))
                         })
@@ -346,16 +350,7 @@ async fn a_new_seats_brief_leads_its_first_delegated_provider_request_only() {
         .unwrap();
     }
     provider.requests(|requests| {
-        let delegated = requests
-            .iter()
-            .filter(|request| {
-                request.messages.iter().any(|message| {
-                    message.content().iter().any(|block| {
-                        matches!(block, ContentBlock::Text { text } if text.contains("assignment"))
-                    })
-                })
-            })
-            .collect::<Vec<_>>();
+        let delegated = requests.iter().filter(for_recipient).collect::<Vec<_>>();
         assert_eq!(
             delegated.len(),
             2,
