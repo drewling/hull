@@ -79,19 +79,23 @@ async fn narrowing_the_window_keeps_the_chat_pane_at_its_minimum(cx: &mut gpui::
             view.file_preview.read(cx).file_browser_visible()
         })
         .await;
-    for width in [1008., 1100., 1280.] {
+    for width in [1104., 1160., 1280.] {
         window.simulate_resize(size(px(width), px(800.)));
         for _ in 0..3 {
             window.update(|window, cx| window.draw(cx).clear(cx));
         }
         let chat = window.debug_bounds("seat-chat-pane").unwrap().size.width;
-        let viewer = window.debug_bounds("file-viewer").unwrap().size.width;
+        let viewer = window
+            .debug_bounds("file-viewer-content")
+            .unwrap()
+            .size
+            .width;
         assert!(
             chat >= px(crate::components::CHAT_PANE_MIN_WIDTH) && viewer >= px(240.),
             "chat {chat:?} and viewer {viewer:?} at {width}px"
         );
     }
-    for width in [1007., 900., 760.] {
+    for width in [1103., 1033., 900., 760.] {
         window.simulate_resize(size(px(width), px(800.)));
         for _ in 0..3 {
             window.update(|window, cx| window.draw(cx).clear(cx));
@@ -103,7 +107,7 @@ async fn narrowing_the_window_keeps_the_chat_pane_at_its_minimum(cx: &mut gpui::
         );
     }
     // Widening back restores the split.
-    window.simulate_resize(size(px(1010.), px(800.)));
+    window.simulate_resize(size(px(1104.), px(800.)));
     for _ in 0..3 {
         window.update(|window, cx| window.draw(cx).clear(cx));
     }
@@ -112,7 +116,7 @@ async fn narrowing_the_window_keeps_the_chat_pane_at_its_minimum(cx: &mut gpui::
         .map(|bounds| bounds.size.width);
     assert!(
         chat.is_some_and(|chat| chat >= px(crate::components::CHAT_PANE_MIN_WIDTH)),
-        "chat pane is {chat:?} after widening to 1010px"
+        "chat pane is {chat:?} after widening to 1104px"
     );
     executor
         .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
