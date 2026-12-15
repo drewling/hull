@@ -132,6 +132,12 @@ impl AppShell {
         let toggle_sidebar = matches(ActionId::ToggleSidebar);
         if toggle_palette {
             self.close_palette(window, cx);
+        } else if matches(ActionId::OpenHull) {
+            if !event.is_held {
+                self.close_palette(window, cx);
+                self.open_hull_conversation(window, cx);
+                window.prevent_default();
+            }
         } else if switch_project {
             if !event.is_held {
                 self.close_palette(window, cx);
@@ -144,7 +150,7 @@ impl AppShell {
                 self.toggle_sidebar_overlay(window, cx);
             }
         } else {
-            return false;
+            return self.open_indexed_destination(event, window, cx);
         }
         cx.notify();
         true
