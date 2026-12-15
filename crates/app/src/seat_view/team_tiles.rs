@@ -809,7 +809,11 @@ impl TeamTiles {
                     .min_h_0()
                     .flex()
                     .flex_col()
-                    .children(tile.map(|tile| tile.transcript.clone())),
+                    .children(tile.map(|tile| {
+                        tile.transcript
+                            .clone()
+                            .cached(gpui::StyleRefinement::default().size_full())
+                    })),
             )
             .when(keyboard_focused && !selected, |tile| {
                 tile.child(crate::theme::focus_outline(0., 2., theme.focus))
