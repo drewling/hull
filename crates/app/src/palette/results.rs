@@ -1,6 +1,6 @@
 use crate::view_model::SeatRoster;
 use crate::view_model::app_seat_status_for_view;
-use hull_core::SeatView;
+use hull_core::{ProjectListItem, SeatView};
 use hull_runtime::commands::{CommandDiagnostic, CommandDiagnosticKind};
 use std::collections::HashMap;
 
@@ -64,6 +64,7 @@ pub enum PaletteResultId {
     PromptCommandRetry,
     PromptCommandEmpty,
     PromptCommandDiagnostics,
+    Project(hull_core::ProjectId),
     Seat(hull_core::SeatId),
 }
 
@@ -104,6 +105,7 @@ pub(crate) fn apply_keymap_shortcuts(results: &mut [PaletteResult], keymap: &Key
         };
         let action = match command {
             PaletteCommandId::ToggleSidebar => Some(ActionId::ToggleSidebar),
+            PaletteCommandId::OpenHull => Some(ActionId::OpenHull),
             PaletteCommandId::OpenProjectSwitcher => Some(ActionId::SwitchProject),
             PaletteCommandId::OpenProject => Some(ActionId::OpenProjectFolder),
             PaletteCommandId::OpenInbox => Some(ActionId::OpenInbox),
@@ -204,8 +206,33 @@ pub fn app_palette_results(
         selected_seat_exists,
         selected_seat,
     ));
-    results.extend(snapshot.seats.iter().map(palette_seat_result));
+    results.extend(
+        snapshot
+            .seats
+            .iter()
+            .enumerate()
+            .map(|(index, seat)| palette_seat_result(seat, index)),
+    );
     results
+}
+
+pub(crate) fn project_palette_results(projects: &[ProjectListItem]) -> Vec<PaletteResult> {
+    projects
+        .iter()
+        .filter(|project| project.archived_at.is_none())
+        .enumerate()
+        .map(|(index, project)| {
+            PaletteResult::new(
+                PaletteResultId::Project(project.id),
+                "Projects",
+                project.name.clone(),
+                "Open project".to_owned(),
+                &["project", "switch", project.name.as_str()],
+                (index < 9).then(|| format!("secondary-{}", index + 1)),
+                Availability::Available,
+            )
+        })
+        .collect()
 }
 
 pub(crate) fn append_prompt_commands(
@@ -398,7 +425,7 @@ fn palette_navigation_actions(no_project: bool) -> Vec<PaletteResult> {
             "Open Hull".to_owned(),
             "Open the Hull conversation".to_owned(),
             &["chat", "conversation", "assistant"],
-            None,
+            keymap::chord(ActionId::OpenHull).map(str::to_owned),
             Availability::Available,
         ),
         PaletteResult::new(
@@ -718,7 +745,7 @@ fn settings_palette_actions() -> Vec<PaletteResult> {
     ]
 }
 
-fn palette_seat_result(seat: &SeatView) -> PaletteResult {
+fn palette_seat_result(seat: &SeatView, index: usize) -> PaletteResult {
     let pod = seat.pod.as_ref().map(|pod| pod.name.as_str());
     let (age, _) =
         crate::view_model::format_last_activity(seat.last_activity, hull_core::Timestamp::now());
@@ -741,7 +768,7 @@ fn palette_seat_result(seat: &SeatView) -> PaletteResult {
             app_seat_status_for_view(seat).label(),
             pod.unwrap_or(""),
         ],
-        None,
+        (index < 9).then(|| format!("secondary-alt-{}", index + 1)),
         Availability::Available,
     )
 }

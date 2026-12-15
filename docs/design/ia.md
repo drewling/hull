@@ -11,6 +11,8 @@ Sidebar, top to bottom: **Hull** conversation, **Inbox** (global count), then **
 - Agents manage the team, so the tree only displays it. The one manual team control is a seat's provider and model. Stopping work, for one seat or the whole team (Stop team), is a run control rather than team management, and is always allowed while something runs.
 - Unknown values (cost, count, status) show as unknown or loading, never as zero.
 
+- Open Hull chat with ⌘⇧H. Use ⌘1–9 for active projects in sidebar order and ⌥⌘1–9 for seats in the selected project. ⌘K finds projects and current seats by name and shows their shortcuts. Archived projects have no numbers.
+
 ## Shared patterns
 
 Build with `crates/app/src/components/` and `theme.rs` tokens. Use the gpui-component widget when one exists.

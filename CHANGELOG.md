@@ -6,6 +6,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 
 ### New
 
+- Press ⌘⇧H for Hull chat, ⌘1–9 for a project or ⌥⌘1–9 for a seat in the current project. Use ⌘K to find them by name.
 - Edit shared instructions from the project menu. Seats pick them up on their next turn.
 - Save an Exa search key in your Mac’s Keychain for a single project. Teammates can use it without seeing its value.
 - Clear one delivered result or the whole list without accepting the work. Undo a clear or restore earlier results later.
