@@ -1034,9 +1034,12 @@ async fn only_the_users_queued_message_can_be_taken_back() {
     release.notify_one();
     first.wait_for_completion().await.unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    // Alpha may have received its answer before shutdown. Count only Bravo's reads.
+    let bravo = ids.bravo.to_string();
     let seen = provider.requests(|requests| {
         requests
             .iter()
+            .filter(|request| request.cache_key.as_deref() == Some(bravo.as_str()))
             .map(|request| format!("{:?}", request.messages))
             .collect::<Vec<_>>()
     });

@@ -233,7 +233,7 @@ impl Runtime {
             .get(&key)
             .into_iter()
             .flat_map(|queue| &queue.messages)
-            .filter_map(|queued| teammate_task(queued))
+            .filter_map(teammate_task)
             .collect())
     }
 
