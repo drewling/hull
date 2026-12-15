@@ -46,4 +46,4 @@ Lead with one sentence about the outcome. Keep coordination in the seat chat. If
 
 ### Project secrets
 
-Open Secrets from the project menu. Show the project and integration above a name field and a masked API key field. Reuse the search key control from Settings. Save stores the key in the local Keychain for this project and Exa web search alone. When a key exists, show its name, leave the value blank and offer Replace and Remove. Show a Keychain read or write failure without displaying the key.
+Open Secrets from the project menu. Show saved names above a variable name and a masked value. Select a name to replace or remove it without revealing the value. Save clears the fields for the next entry. Done closes the dialog. Store values in the local Keychain and make them available to every new shell command in this project. Explain the scope before saving. A beta.8 Exa key can be removed but never becomes a shell variable automatically.
