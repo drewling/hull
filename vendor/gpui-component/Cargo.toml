@@ -56,12 +56,14 @@ inspector = [
     "gpui-base/inspector",
     "gpui-fast?/inspector",
 ]
-speech = [
+speech-capture = [
     "dep:cpal",
+    "dep:objc2-av-foundation",
+]
+speech-system = [
     "dep:block2",
     "dep:objc2-speech",
     "dep:objc2-avf-audio",
-    "dep:objc2-av-foundation",
     "objc2-foundation/NSArray",
     "objc2-foundation/NSBundle",
     "objc2-foundation/NSDictionary",
@@ -73,6 +75,8 @@ speech = [
     "dep:windows-collections",
     "dep:windows-future",
 ]
+# Backward-compatible combined microphone capture and system-recognition support.
+speech = ["speech-capture", "speech-system"]
 syntect = [
     "dep:syntect",
     "dep:two-face",
