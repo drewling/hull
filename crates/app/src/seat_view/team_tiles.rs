@@ -140,16 +140,6 @@ impl Placed {
         (self.column..self.end()).contains(&column)
             && (self.row..self.row + self.span.rows).contains(&row)
     }
-
-    fn has_right_neighbour(&self, layout: &[Self], row: usize) -> bool {
-        layout.iter().any(|other| other.covers(self.end(), row))
-    }
-
-    fn has_bottom_neighbour(&self, layout: &[Self], column: usize) -> bool {
-        layout
-            .iter()
-            .any(|other| other.covers(column, self.row + self.span.rows))
-    }
 }
 
 /// The shell opens the chosen seat, so the header, plan and composer follow it.
@@ -1044,35 +1034,28 @@ impl Render for TeamTiles {
                     .h(gpui::relative(h))
                     .flex()
                     .child(tile);
-                // Each seam is painted once, only over the adjoining grid cell. The outer edges
-                // and unused cells stay bare.
-                for row in placed.row..placed.row + placed.span.rows {
-                    if placed.has_right_neighbour(&self.layout, row) {
-                        let top = (row - placed.row) as f32 / placed.span.rows as f32;
-                        cell = cell.child(
-                            div()
-                                .absolute()
-                                .top(gpui::relative(top))
-                                .right_0()
-                                .h(gpui::relative(1. / placed.span.rows as f32))
-                                .w(gpui::px(1.))
-                                .bg(seam),
-                        );
-                    }
+                // Draw each internal edge once, even if the next cell is empty.
+                if placed.end() < self.column_count {
+                    cell = cell.child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .right_0()
+                            .h_full()
+                            .w(px(1.))
+                            .bg(seam),
+                    );
                 }
-                for column in placed.column..placed.end() {
-                    if placed.has_bottom_neighbour(&self.layout, column) {
-                        let left = (column - placed.column) as f32 / placed.span.columns as f32;
-                        cell = cell.child(
-                            div()
-                                .absolute()
-                                .left(gpui::relative(left))
-                                .bottom_0()
-                                .w(gpui::relative(1. / placed.span.columns as f32))
-                                .h(gpui::px(1.))
-                                .bg(seam),
-                        );
-                    }
+                if placed.row + placed.span.rows < GRID_ROWS {
+                    cell = cell.child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .bottom_0()
+                            .w_full()
+                            .h(px(1.))
+                            .bg(seam),
+                    );
                 }
                 cell
             })
