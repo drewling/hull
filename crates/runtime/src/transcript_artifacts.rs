@@ -14,6 +14,8 @@ use std::{
     sync::Arc,
 };
 
+type LoadedAttachment = (ArtifactRef, Arc<[u8]>);
+
 impl Runtime {
     /// Stores a PNG or JPEG attachment for a user message. The bytes are borrowed from the caller's
     /// owner, so a shared buffer is written without a copy.
@@ -72,8 +74,37 @@ impl Runtime {
     pub async fn load_image_attachments(
         &self,
         messages: &[Message],
-        loaded: &[(ArtifactRef, Arc<[u8]>)],
-    ) -> Result<Vec<(ArtifactRef, Arc<[u8]>)>, RuntimeError> {
+        loaded: &[LoadedAttachment],
+    ) -> Result<Vec<LoadedAttachment>, RuntimeError> {
+        let (attachments, missing) = self.read_attachments(messages, loaded).await?;
+        if !missing.is_empty() {
+            return Err(RuntimeError::AttachmentUnavailable);
+        }
+        Ok(attachments)
+    }
+
+    /// Only finished turns can continue without their files. New input is checked strictly.
+    pub(super) async fn load_history_attachments(
+        &self,
+        history: &mut [Message],
+    ) -> Result<Vec<LoadedAttachment>, RuntimeError> {
+        let (attachments, missing) = self.read_attachments(history, &[]).await?;
+        if !missing.is_empty() {
+            for message in history
+                .iter_mut()
+                .filter(|m| matches!(m.role(), Role::User | Role::Tool))
+            {
+                message.mark_unavailable_attachments(&missing);
+            }
+        }
+        Ok(attachments)
+    }
+
+    async fn read_attachments(
+        &self,
+        messages: &[Message],
+        loaded: &[LoadedAttachment],
+    ) -> Result<(Vec<LoadedAttachment>, Vec<ArtifactRef>), RuntimeError> {
         let mut artifacts = image_artifacts(messages);
         for message in messages
             .iter()
@@ -96,38 +127,20 @@ impl Runtime {
             reused.is_none()
         });
         if artifacts.is_empty() {
-            return Ok(attachments);
+            return Ok((attachments, Vec::new()));
         }
         let root = self.inner.artifact_root.clone();
-        attachments.extend(
-            self.blocking_call(move || {
-                artifacts
-                    .into_iter()
-                    .map(|artifact| {
-                        if !matches!(
-                            artifact.media_type.as_deref(),
-                            Some("image/png" | "image/jpeg" | "application/octet-stream")
-                        ) {
-                            return Err(RuntimeError::AttachmentUnavailable);
-                        }
-                        let file = crate::workflows::open_artifact_file(&root, &artifact)
-                            .map_err(|_| RuntimeError::AttachmentUnavailable)?;
-                        let mut bytes = Vec::new();
-                        file.take((5 * 1024 * 1024 + 1) as u64)
-                            .read_to_end(&mut bytes)
-                            .map_err(|_| RuntimeError::AttachmentUnavailable)?;
-                        if bytes.len() > 5 * 1024 * 1024
-                            || ContentHash::sha256(&bytes) != artifact.content_hash
-                        {
-                            return Err(RuntimeError::AttachmentUnavailable);
-                        }
-                        Ok((artifact, Arc::from(bytes)))
-                    })
-                    .collect::<Result<Vec<_>, _>>()
-            })
-            .await?,
-        );
-        Ok(attachments)
+        self.blocking_call(move || {
+            let mut missing = Vec::new();
+            for artifact in artifacts {
+                match read_attachment(&root, &artifact) {
+                    Some(bytes) => attachments.push((artifact, bytes)),
+                    None => missing.push(artifact),
+                }
+            }
+            Ok((attachments, missing))
+        })
+        .await
     }
 
     pub(super) async fn load_completed_chat_history(
@@ -353,6 +366,24 @@ pub(super) fn push_image_artifacts(message: &Message, artifacts: &mut Vec<Artifa
     if matches!(message.role(), Role::User | Role::Tool) {
         collect(message.content(), artifacts);
     }
+}
+
+fn read_attachment(root: &Path, artifact: &ArtifactRef) -> Option<Arc<[u8]>> {
+    if !matches!(
+        artifact.media_type.as_deref(),
+        Some("image/png" | "image/jpeg" | "application/octet-stream")
+    ) {
+        return None;
+    }
+    let file = crate::workflows::open_artifact_file(root, artifact).ok()?;
+    let mut bytes = Vec::new();
+    file.take((5 * 1024 * 1024 + 1) as u64)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() > 5 * 1024 * 1024 || ContentHash::sha256(&bytes) != artifact.content_hash {
+        return None;
+    }
+    Some(Arc::from(bytes))
 }
 
 fn artifact_write_cause(error: impl std::error::Error + Send + Sync + 'static) -> RuntimeError {

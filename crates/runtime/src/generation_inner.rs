@@ -69,7 +69,7 @@ impl Runtime {
             mut fallbacks,
             context,
             transcript_history,
-            prior_chat_history,
+            mut prior_chat_history,
             prior_transcript_sequence,
             default_system_message,
             cancellation,
@@ -142,6 +142,7 @@ impl Runtime {
                 Err(error)
             } else {
                 async {
+                let mut images = self.load_history_attachments(&mut prior_chat_history).await?;
                 conversation.insert(0, default_system_message.clone());
                 let (mut protected_context, mut compaction_history) = context::prepare_compaction_context(
                     &conversation,
@@ -159,7 +160,7 @@ impl Runtime {
                 drop((transcript_history, raw_projected_transcript, projected_transcript, prior_chat_history));
                 let mut todo_nudge = None;
                 let mut plan_watch = crate::todo::PlanWatch::new(self, project);
-                let mut images = Vec::new();
+
                 // A `/skill` word loads that skill once, as a tool call of its own, before the
                 // model's first call. The user's message stays exactly as typed.
                 let mut invoked_skill_turn = match messages

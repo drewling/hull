@@ -173,16 +173,33 @@ async fn work_blocked_before_commit_stays_blocked_while_the_run_completes() {
 }
 
 #[tokio::test]
-async fn a_missing_attachment_fails_the_run_with_an_actionable_reason_after_reopen() {
+async fn a_missing_attachment_fails_only_its_own_turn_after_reopen() {
     let root = tempfile::tempdir().unwrap();
     let (project, seat, task, run) = (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
-    let provider = Arc::new(ScriptedProvider::new(vec![text_turn("never sent")]));
+    let provider = Arc::new(ScriptedProvider::new(vec![text_turn("Back to work")]));
     let runtime = fixture(&root, project, seat, task, provider.clone()).await;
     let attachment = ArtifactRef {
         path: ProjectRelativePath::new(format!("{project}/missing.png")).unwrap(),
         content_hash: ContentHash::sha256(b"missing"),
         media_type: Some("image/png".into()),
     };
+    let task = TaskId::new();
+    let input = vec![Message::new(
+        MessageId::new(),
+        Role::User,
+        vec![
+            ContentBlock::Text {
+                text: "Look at this".into(),
+            },
+            ContentBlock::Image {
+                artifact: attachment,
+            },
+        ],
+    )];
+    runtime
+        .create_task_with_input(project, task, "Look at this".into(), seat, input.clone())
+        .await
+        .unwrap();
     let result = runtime
         .generate(
             seat,
@@ -192,25 +209,14 @@ async fn a_missing_attachment_fails_the_run_with_an_actionable_reason_after_reop
                 route: RouteId::from("primary"),
                 max_output_tokens: Some(128),
             },
-            vec![Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![
-                    ContentBlock::Text {
-                        text: "Look at this".into(),
-                    },
-                    ContentBlock::Image {
-                        artifact: attachment,
-                    },
-                ],
-            )],
+            input,
             None,
         )
         .await;
     assert!(matches!(result, Err(RuntimeError::AttachmentUnavailable)));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
-    let reopened = fixture_reopen(&root, project, provider).await;
+    let reopened = fixture_reopen(&root, project, provider.clone()).await;
     let record = reopened
         .run_record(Some(project), run)
         .await
@@ -218,6 +224,32 @@ async fn a_missing_attachment_fails_the_run_with_an_actionable_reason_after_reop
         .unwrap();
     assert_eq!(record.state, hull_core::RunState::Failed);
     assert!(record.error.unwrap().contains("Attach it again"));
+    assert_eq!(provider.request_count(), 0);
+    let next = TaskId::new();
+    reopened
+        .create_task(project, next, "Continue".into(), seat)
+        .await
+        .unwrap();
+    start_turn(reopened.clone(), project, seat, next)
+        .await
+        .unwrap()
+        .unwrap();
+    provider.requests(|requests| {
+        assert_eq!(requests.len(), 1);
+        let history = requests[0]
+            .messages
+            .iter()
+            .flat_map(Message::content)
+            .filter_map(|block| match block {
+                ContentBlock::Text { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(history.contains("Earlier attachment unavailable"));
+        assert!(history.contains("Look at this"));
+        assert!(history.contains("Do work"));
+    });
     reopened.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 

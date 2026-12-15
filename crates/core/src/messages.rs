@@ -339,6 +339,31 @@ impl Message {
         self.notes.as_ref()?.covered_up_to
     }
 
+    /// Mark unavailable attachments in a prompt copy without changing the saved message or its notes.
+    pub fn mark_unavailable_attachments(&mut self, unavailable: &[ArtifactRef]) {
+        fn mark(blocks: &mut [ContentBlock], unavailable: &[ArtifactRef]) {
+            for block in blocks {
+                match block {
+                    ContentBlock::Image { artifact } | ContentBlock::File { artifact, .. }
+                        if unavailable.contains(artifact) =>
+                    {
+                        *block = ContentBlock::Text {
+                            text: "[Earlier attachment unavailable. Ask for it again if needed.]"
+                                .into(),
+                        };
+                    }
+                    ContentBlock::ToolResult(result) => {
+                        if let ToolOutcome::Success { content } = &mut result.outcome {
+                            mark(content, unavailable);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        mark(Arc::make_mut(&mut self.content), unavailable);
+    }
+
     #[must_use]
     pub fn content(&self) -> &[ContentBlock] {
         &self.content
