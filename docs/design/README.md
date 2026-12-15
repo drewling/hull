@@ -2,6 +2,10 @@
 
 Open [product.figcraft](product.figcraft) or [website.figcraft](website.figcraft) in FigCraft. The files on `main` are the approved designs. Each contains editable layers, components, image assets and the original comment threads. The [app map](ia.md) describes the product flows.
 
+Start at the top left of each screen page. Follow a task down its column. Related tasks and exceptional states sit to the right. On **05 · Chat & transcript**, start with the [conversation](previews/transcript-bottom-edge-light.png), then inspect incoming and queued messages, tool groups and Thinking, or rewind and error cases in the next three columns.
+
+When a state changes only timing, focus or a transition, describe it in [the interaction notes](ia.md) or [motion](motion.md). Reuse the existing frame for each distinct layout. Keep examples of a control beside the task that uses it, with matching light and dark examples together.
+
 | Design | Review in GitHub |
 | --- | --- |
 | Product | [Inbox in light mode](previews/inbox-light.png) · [Dark mode](previews/inbox-dark.png) |
