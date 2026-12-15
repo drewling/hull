@@ -1878,7 +1878,7 @@ pub(crate) fn project_shell_schema() -> hull_core::ToolSchema {
                 "action": {
                     "type": "string",
                     "enum": ["run", "start", "read", "cancel"],
-                    "description": "run waits for completion and returns an output page; start returns a task_id immediately and may report queued. If has_more is true, use read with the task_id and after_offset set to next_offset. Use read or cancel within the same run. Output uses temporary disk space and remains available only until that run ends, unless the command was started with wake_on_exit; storage errors mean output is incomplete and the command is not retried."
+                    "description": "run waits for completion and returns an output page; start returns a task_id immediately and may report queued. If has_more is true, use read with the task_id and after_offset set to next_offset. A running command with no new output should not be read again until it exits or has a reason to produce output. Use wake_on_exit when completion is all that matters. Use read or cancel within the same run. Output uses temporary disk space and remains available only until that run ends, unless the command was started with wake_on_exit; storage errors mean output is incomplete and the command is not retried."
                 },
                 "command": {"type": "string"},
                 "wake_on_exit": {
