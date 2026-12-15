@@ -26,6 +26,7 @@ data directory; they open a real window. Nothing touches Application Support/Hul
 Build the app first with scripts/ui-capture/dev.sh build.
 """
 import argparse, http.server, json, os, platform, re, shutil, signal, statistics, subprocess, sys, tempfile, threading, time
+from contextlib import ExitStack, contextmanager, suppress
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -133,20 +134,36 @@ def children_rss(pid):
     return sum(s[0] for child in pids if (s := sample(int(child))) is not None)
 
 
+@contextmanager
 def launch_app(app, scratch):
-    """Starts a private copy of hull-app on `scratch/data` and returns its pid."""
-    # A private copy keeps other agents' name-based `pkill hull-app` from ending the measurement.
+    """Keep startup in the peak, but start settling only after the first usable frame."""
     private = f"{scratch}/hull-measure"
     shutil.copy2(app, private)
-    # Launched directly as a child, the app received SIGTERM within a second on this machine. Started
-    # detached (parent pid 1), as Finder does, it runs normally; so start it through a shell and
-    # find it by its private path.
-    subprocess.run(["sh", "-c", '"$0" --data-dir "$1" >/dev/null 2>&1 &', private, f"{scratch}/data"], check=True)
-    time.sleep(1)
-    pids = subprocess.run(["pgrep", "-f", private], capture_output=True, text=True).stdout.split()
-    if len(pids) != 1:
-        sys.exit("could not find the launched hull-app")
-    return int(pids[0])
+    log = Path(scratch) / "startup.log"
+    # Detach through a shell as a direct child can receive SIGTERM on launch.
+    pid = int(subprocess.check_output(
+        ["sh", "-c", '"$0" --data-dir "$1" >/dev/null 2>"$2" & echo $!', private, f"{scratch}/data", log],
+        env={k: v for k, v in os.environ.items() if k != "RUST_LOG"},
+    ))
+    try:
+        samples, children = [], []
+        deadline = time.monotonic() + 90
+        while time.monotonic() < deadline:
+            if (s := sample(pid)) is None:
+                sys.exit("hull-app exited before its first usable frame")
+            samples.append((time.monotonic(), *s))
+            children.append((time.monotonic(), children_rss(pid)))
+            trace = log.read_bytes() if log.exists() else b""
+            if b'first usable shell frame' in trace:
+                if b'runtime_result="ready"' not in trace:
+                    sys.exit("hull-app reported a startup error")
+                yield pid, samples, children
+                return
+            time.sleep(0.1)
+        sys.exit("No usable frame within 90 seconds. Keep the measurement window visible.")
+    finally:
+        with suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGTERM)
 
 
 def measure_app(app, seats, binary, settle, duration, rounds, scratch):
@@ -154,10 +171,8 @@ def measure_app(app, seats, binary, settle, duration, rounds, scratch):
     # first, so the app has a real history to open. The seed run's own memory is not measured.
     seed = ["seed-only"] if rounds == 0 else ["1"]
     subprocess.run([binary, scratch, str(seats), "0", str(rounds), *seed], check=True, stdout=subprocess.DEVNULL)
-    pid = launch_app(app, scratch)
-    try:
+    with launch_app(app, scratch) as (pid, samples, children):
         opened = time.monotonic()
-        samples, children = [], []
         deadline = opened + settle + duration
         while time.monotonic() < deadline:
             if (s := sample(pid)) is None:
@@ -176,8 +191,6 @@ def measure_app(app, seats, binary, settle, duration, rounds, scratch):
         result["children_peak_rss_mb"] = round(max(c[1] for c in children), 1)
         result["children_settled_rss_mb"] = round(statistics.median(c[1] for c in children if c[0] >= start), 1)
         return result
-    finally:
-        os.kill(pid, signal.SIGTERM)
 
 
 def measure_app_stream(app, cli, chunks, scratch):
@@ -197,16 +210,16 @@ def measure_app_stream(app, cli, chunks, scratch):
         def log_message(self, *args):
             pass
 
-    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Stream) as server:
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Stream) as server, ExitStack() as stack:
         data = Path(scratch) / "data"
         data.mkdir()
         (data / "provider-routes.json").write_text(json.dumps({"default_route": "local", "routes": [{
             "id": "local", "provider_id": "local", "provider": "chat_completions",
             "endpoint": f"http://127.0.0.1:{server.server_port}/v1", "model": "test"}]}))
-        pid = launch_app(app, scratch)
         env = {**os.environ, "HULL_DATA_DIR": str(data)}
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        try:
+        stack.callback(server.shutdown)
+        with launch_app(app, scratch) as (pid, _, _):
             time.sleep(15)
             idle = sample(pid)[0]
             seats = subprocess.check_output([cli, "seats", "--json"], env=env)
@@ -221,9 +234,6 @@ def measure_app_stream(app, cli, chunks, scratch):
                 sys.exit("streaming through the app failed")
             time.sleep(15)
             return {"idle_mb": round(idle, 1), "stream_peak_mb": round(peak, 1), "settled_mb": round(sample(pid)[0], 1)}
-        finally:
-            server.shutdown()
-            os.kill(pid, signal.SIGTERM)
 
 
 def measure_app_ui(cycles):
