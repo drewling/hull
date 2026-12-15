@@ -2,6 +2,18 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.0-beta.3 (2026-12-14)
+
+### Improved
+
+- MCP tools have up to five minutes to reply. If time runs out, Hull says which deadline expired and warns that the tool may already have acted.
+- Project files keeps room for File and Changes beside the tree. When chat no longer fits, the viewer takes the full pane until you close it or make more room.
+
+### Fixed
+
+- Switching chats just after queuing a message could leave a second copy in the draft. Take back now restores it once, above any newer text.
+- Toasts keep their background wherever the native glass leaves the message uncovered.
+
 ## v0.1.0-beta.2 (2026-12-14)
 
 ### New
