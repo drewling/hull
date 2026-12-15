@@ -413,7 +413,7 @@ impl RuntimeHostData {
             .map_err(ProjectLoadError::from)
     }
 
-    async fn run_on_executor<T, F>(&self, future: F) -> Result<T, ProjectLoadError>
+    pub(crate) async fn run_on_executor<T, F>(&self, future: F) -> Result<T, ProjectLoadError>
     where
         T: Send + 'static,
         F: Future<Output = Result<T, ProjectLoadError>> + Send + 'static,

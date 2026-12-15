@@ -11,11 +11,11 @@ use gpui::{
     App, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _, Task, Window, div,
     prelude::*, px,
 };
-use gpui_component::{Disableable as _, WindowExt as _, input::TextareaState};
+use gpui_component::{WindowExt as _, input::TextareaState};
 use hull_core::ProjectId;
 use hull_runtime::ProjectInstructions;
 
-const EDITOR_HEIGHT: f32 = 220.0;
+const EDITOR_HEIGHT: f32 = 160.0;
 
 struct ProjectInstructionsDialog {
     data: RuntimeHostData,
@@ -146,7 +146,7 @@ impl Render for ProjectInstructionsDialog {
                     changed.then(|| {
                         action_button(
                             "reload-project-instructions",
-                            ActionVariant::Default,
+                            ActionVariant::Quiet,
                             ActionSize::Small,
                         )
                         .label("Reload file")
@@ -181,7 +181,6 @@ pub(super) fn open(
         let state = view.read(app);
         let ready = state.loaded.is_some() && !state.busy;
         let changed = state.error == Some(InstructionsError::Changed);
-        let editor = state.editor.clone();
         let save_view = view.downgrade();
         let save = crate::components::DefaultAction::new(ready, move |window, app| {
             save_view
