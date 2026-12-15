@@ -1,0 +1,14 @@
+[package]
+name = "hull-keychain"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Reuse the vendored Keychain code without linking GPUI into Runtime or CLI tools.
+[lib]
+path = "../gpui_platform_apple/src/keychain.rs"
+
+[dependencies]
+objc2-core-foundation = { version = "=0.3.2", default-features = false, features = ["std", "CFData", "CFDictionary", "CFString", "CFNumber", "CFBase"] }
+objc2-security = { version = "0.3.2", default-features = false, features = ["std", "SecBase", "SecItem"] }
+thiserror = "2"

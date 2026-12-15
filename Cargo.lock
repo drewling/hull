@@ -3819,6 +3819,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "hull-keychain"
+version = "0.1.0"
+dependencies = [
+ "objc2-core-foundation",
+ "objc2-security",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "hull-mcp"
 version = "0.1.0"
 dependencies = [
@@ -3870,12 +3879,12 @@ dependencies = [
  "dom_smoothie",
  "futures-util",
  "globset",
- "gpui_platform_apple",
  "grep-matcher",
  "grep-regex",
  "grep-searcher",
  "httpdate",
  "hull-core",
+ "hull-keychain",
  "hull-mcp",
  "hull-providers",
  "hull-runtime",

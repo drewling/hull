@@ -70,18 +70,23 @@ impl Secrets {
                 .await;
             handle
                 .update(cx, |_, window, cx| {
-                    this.update(cx,|view,cx|{
- view.task=None;
- match result{
- Ok(saved) if matches!(action,Action::Load)=>{
- view.saved=saved.is_some();
- view.name.update(cx,|input,cx|input.set_value(saved.unwrap_or_default(),window,cx));
- }
- Ok(_)=>window.close_dialog(cx),
- Err(_)=>view.error=Some("Couldn’t access this key. Check that your login Keychain is unlocked."),
- }
- cx.notify();
- }).ok();
+                    this.update(cx, |view, cx| {
+                        view.task = None;
+                        match result {
+                            Ok(saved) if matches!(action, Action::Load) => {
+                                view.saved = saved.is_some();
+                                view.name.update(cx, |input, cx| {
+                                    input.set_value(saved.unwrap_or_default(), window, cx);
+                                });
+                            }
+                            Ok(_) => window.close_dialog(cx),
+                            Err(_) => {
+                                view.error = Some("Couldn’t access this key. Check that your login Keychain is unlocked.");
+                            }
+                        }
+                        cx.notify();
+                    })
+                    .ok();
                 })
                 .ok();
         }));

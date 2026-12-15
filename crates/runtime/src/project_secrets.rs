@@ -26,7 +26,7 @@ fn replace_web_search_secret(
     if value.expose().trim().is_empty() {
         return Err(RuntimeError::InvalidProjectWebSearchKey);
     }
-    gpui_platform_apple::keychain::write_credentials(
+    hull_keychain::write_credentials(
         &service(project, provider),
         name,
         value.expose().as_bytes(),
@@ -38,7 +38,7 @@ fn remove_web_search_secret(
     project: ProjectId,
     provider: WebSearchProvider,
 ) -> Result<(), RuntimeError> {
-    gpui_platform_apple::keychain::delete_credentials(&service(project, provider))
+    hull_keychain::delete_credentials(&service(project, provider))
         .map_err(|_| RuntimeError::ProjectWebSearchKeyUnavailable)
 }
 
@@ -46,7 +46,7 @@ pub(crate) fn web_search_secret(
     project: ProjectId,
     provider: WebSearchProvider,
 ) -> Result<Option<(String, Secret)>, RuntimeError> {
-    let secret = gpui_platform_apple::keychain::read_credentials(&service(project, provider))
+    let secret = hull_keychain::read_credentials(&service(project, provider))
         .map_err(|_| RuntimeError::ProjectWebSearchKeyUnavailable)?;
     secret
         .map(|(name, value)| {

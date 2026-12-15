@@ -13,6 +13,8 @@ The graph and the edge rules are in [RUST.md#layering](RUST.md#layering), enforc
 `scripts/check-deps`. The headless `hull` CLI is the `hull-cli` crate
 (`crates/cli/src/main.rs`). With the app open, the app serves CLI commands on `hull.sock` in the data dir (`crates/cli/src/remote.rs`) and the CLI forwards to it, so both run one `execute` path on one Runtime. Each crate README says what it owns and where to start.
 
+The macOS Runtime reads project search credentials through `vendor/hull-keychain`. Its manifest builds only the vendored Apple Keychain module, keeping GPUI and Metal out of headless tools.
+
 ## One store, one process
 
 - All operational state is one SQLite file per data dir, owned by `hull-store`. Store is
