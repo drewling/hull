@@ -397,8 +397,10 @@ impl Store {
         })
     }
 
-    /// Attach replies to this run's assignments and handoffs Hull has checked.
-    /// Earlier grouped handoffs still arrive together. User input stays queued.
+    /// Attach messages waiting for this running seat.
+    ///
+    /// Project seats receive ordinary teammate and Hull updates in order. Hull receives only
+    /// checked replies, keeping grouped handoffs intact. User input stays queued.
     ///
     /// # Errors
     /// Rolls back the whole batch if the attempt changed or a transcript write failed.
@@ -989,6 +991,21 @@ impl Store {
         })
     }
 
+    /// Whether a saved delivery still has not been attached to another running turn.
+    pub fn pending_message_is_unclaimed(&self, id: MessageId) -> Result<bool, StoreError> {
+        self.with_connection(|connection| {
+            connection
+                .query_row(
+                    "SELECT claimed_run IS NULL FROM pending_messages WHERE id=?1",
+                    [id.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map(|available: Option<bool>| available.unwrap_or(false))
+                .map_err(Into::into)
+        })
+    }
+
     /// The seat's latest finished run on each request nobody has answered yet, as the run, its
     /// project and task, and the seat that owes the answer. A request whose requester is its own
     /// seat, or that is itself a reply, never gets an automatic answer. Finishing
@@ -1021,6 +1038,27 @@ impl Store {
                 Ok((parse_id(&run)?, parse_id(&project)?, parse_id(&task)?, parse_id(&seat)?))
             })
             .collect()
+        })
+    }
+
+    /// Lists project tasks attached to this run before terminal cleanup deletes their rows.
+    pub fn claimed_project_tasks(
+        &self,
+        run: RunId,
+        owner: SeatId,
+    ) -> Result<Vec<TaskId>, StoreError> {
+        self.with_connection(|connection| {
+            let mut statement = connection.prepare(
+                "SELECT DISTINCT pending.task_id FROM pending_messages pending
+                 JOIN tasks task ON task.id=pending.task_id
+                 WHERE pending.claimed_run=?1 AND pending.task_id IS NOT NULL
+                   AND task.requester_seat IS NOT NULL AND task.requester_seat<>?2
+                   AND task.reply_message_id IS NULL",
+            )?;
+            let rows = statement.query_map(params![run.to_string(), owner.to_string()], |row| {
+                row.get::<_, String>(0)
+            })?;
+            rows.map(|row| parse_id(&row?)).collect()
         })
     }
 
@@ -1061,7 +1099,10 @@ impl Store {
                  FROM pending_messages JOIN seats ON seats.id = pending_messages.seat_id
                  WHERE seats.project_id IS ?1 AND claimed_run IS NULL
                  AND NOT (seats.project_id IS NULL AND pending_messages.task_id IS NOT NULL)
-                 AND (?2 IS NULL OR (pending_messages.seat_id=?3 AND message_json IS NULL
+                 AND (?2 IS NULL OR (
+                    ?1 IS NOT NULL AND pending_messages.seat_id=?3 AND pending_messages.from_seat!=pending_messages.seat_id
+                       AND message_json IS NULL
+                 ) OR (pending_messages.seat_id=?3 AND message_json IS NULL
                     AND pending_messages.id IN (SELECT reply_message_id FROM tasks
                         WHERE requester_run=?2 AND requester_seat=?3
                         UNION ALL SELECT reply_message_id FROM tasks
@@ -1073,7 +1114,7 @@ impl Store {
                 project.map(|id| id.to_string()),
                 request.map(|(run, _)| run.to_string()),
                 request.map(|(_, seat)| seat.to_string()),
-                serde_json::to_string(checked)?
+                serde_json::to_string(checked)?,
             ],
             |row| {
                 Ok((

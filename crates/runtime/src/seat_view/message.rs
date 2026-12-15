@@ -199,6 +199,7 @@ impl Runtime {
             withdraw(queued);
             return Ok(true);
         }
+        drop(_submission);
         match self.cancel(run).await {
             Ok(_) => Ok(true),
             Err(RuntimeError::RunNotActive) => Ok(false),
@@ -215,6 +216,13 @@ impl Runtime {
         project: Option<ProjectId>,
         seat: SeatId,
     ) -> Result<Vec<QueuedSeatMessageInfo>, RuntimeError> {
+        let recipient_is_running = self
+            .inner
+            .active
+            .lock()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?
+            .values()
+            .any(|active| active.project == project && active.owner == seat);
         let queues = self
             .inner
             .queued_seat_messages
@@ -228,7 +236,11 @@ impl Runtime {
                 run: queued.input.execution.run,
                 message: queued.input.message.clone(),
                 from_user: from_user(queued),
-                steering: queued.steer.is_some(),
+                steering: queued.steer.is_some()
+                    || (recipient_is_running
+                        && queued.pending_message.as_ref().is_some_and(|pending| {
+                            pending.user_message.is_none() && pending.from_seat != pending.seat
+                        })),
             })
             .collect())
     }
@@ -333,8 +345,36 @@ impl Runtime {
         run: RunId,
         key: crate::SeatKey,
         task: Option<TaskId>,
+        incoming: &[Message],
     ) -> Result<Vec<Message>, RuntimeError> {
         let _submission = self.inner.seat_submission_gate.lock().await;
+        let incoming = incoming
+            .iter()
+            .map(Message::id)
+            .collect::<std::collections::HashSet<_>>();
+        let consumed = self
+            .inner
+            .queued_seat_messages
+            .lock()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?
+            .get(&key)
+            .into_iter()
+            .flat_map(|queue| &queue.messages)
+            .filter(|queued| {
+                queued
+                    .pending_message
+                    .as_ref()
+                    .is_some_and(|pending| incoming.contains(&pending.id))
+            })
+            .map(|queued| queued.input.execution.run)
+            .collect::<Vec<_>>();
+        for queued_run in consumed {
+            let queued = self
+                .remove_queued_seat_message(queued_run, false)?
+                .ok_or(RuntimeError::StoreWorkerFailed)?;
+            drop(queued.started.send(Err(RuntimeError::RunSteered)));
+            drop(queued.completion.send(Err(RuntimeError::RunSteered)));
+        }
         let selected = self
             .inner
             .queued_seat_messages
@@ -498,6 +538,16 @@ impl Runtime {
         let _submission = self.inner.seat_submission_gate.lock().await;
         input.execution.max_output_tokens = None;
         let run = input.execution.run;
+        if let Some(id) = pending_message
+            .as_ref()
+            .filter(|pending| pending.user_message.is_none())
+            .map(|pending| pending.id)
+            && !self
+                .store_call(move |store| store.pending_message_is_unclaimed(id))
+                .await?
+        {
+            return Err(RuntimeError::RunSteered);
+        }
         // A message that must wait is saved first, so a crash leaves it for the next launch.
         let mut pending_message = match pending_message {
             None if self.seat_is_busy((input.project(), input.seat))? => {

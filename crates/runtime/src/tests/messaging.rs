@@ -1839,6 +1839,78 @@ async fn an_assignment_carries_its_slice_and_rejects_foreign_scope() {
 }
 
 #[tokio::test]
+async fn busy_project_seat_receives_ordered_scope_updates_in_its_next_call() {
+    let root = tempfile::tempdir().unwrap();
+    let (started, release) = (
+        Arc::new(tokio::sync::Notify::new()),
+        Arc::new(tokio::sync::Notify::new()),
+    );
+    let provider =
+        Arc::new(
+            ScriptedProvider::new(vec![text_turn("draft"), text_turn("revised")])
+                .with_gate_at_call(0, started.clone(), release.clone()),
+        );
+    let ids = BusySeat {
+        project: ProjectId::new(),
+        alpha: SeatId::new(),
+        bravo: SeatId::new(),
+        task: TaskId::new(),
+    };
+    let runtime = busy_seat_runtime(root.path(), provider.clone(), ids).await;
+    let running = runtime
+        .send_to_seat_with_cancellation(
+            user_input(
+                ids,
+                vec![ContentBlock::Text {
+                    text: "prepare the release".into(),
+                }],
+            ),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    started.notified().await;
+    for text in ["include migration notes", "keep the changelog concise"] {
+        runtime
+            .queue_seat_message(
+                (Some(ids.project), ids.bravo),
+                ids.alpha,
+                (text.into(), None),
+                None,
+                None,
+                None,
+                Settle::No,
+            )
+            .await
+            .unwrap();
+    }
+    until_queued(&runtime, Some(ids.project), ids.bravo, 2).await;
+    release.notify_one();
+    running.wait_for_completion().await.unwrap();
+    assert!(
+        runtime
+            .queued_seat_messages(Some(ids.project), ids.bravo)
+            .unwrap()
+            .is_empty()
+    );
+    provider.requests(|requests| {
+        assert_eq!(requests.len(), 2);
+        let updates = assignment_text_blocks(&requests[1], "include migration notes");
+        assert!(updates.iter().any(|text| text.contains("Alpha")));
+        let messages = format!("{:?}", requests[1].messages);
+        let first = messages.find("include migration notes").unwrap();
+        let second = messages.find("keep the changelog concise").unwrap();
+        assert!(first < second, "{messages}");
+    });
+    let pending = runtime
+        .store_call(move |store| store.pending_messages(Some(ids.project)))
+        .await
+        .unwrap();
+    assert!(pending.iter().all(|message| message.seat != ids.bravo));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn an_urgent_instruction_runs_before_waiting_work_without_dropping_it() {
     let root = tempfile::tempdir().unwrap();
     let started = Arc::new(tokio::sync::Notify::new());

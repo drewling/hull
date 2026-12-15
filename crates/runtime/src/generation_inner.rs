@@ -192,6 +192,12 @@ impl Runtime {
                     if cancellation.is_cancelled() {
                         break;
                     }
+                    // Saving an urgent interruption and claiming ordinary delivery share this
+                    // boundary. Once held, no late interruption can be claimed behind a call.
+                    let mut steering = active_run.steering_gate.lock().await;
+                    if cancellation.is_cancelled() {
+                        break;
+                    }
                     // A checked handoff may finish during a later call, including the final draft.
                     let checked = handoff.checked_results.clone();
                     let incoming = match self.store_call(move |store| store.claim_run_replies(run,attempt,&checked)).await {
@@ -201,24 +207,24 @@ impl Runtime {
                             break;
                         }
                     };
-                    let steering = if finishing {
-                        Some(active_run.steering_gate.lock().await)
+                    let automatic: &[Message] = if project.is_some() {
+                        incoming.as_slice()
                     } else {
-                        None
+                        &[]
                     };
-                    let steered = match self.claim_steered_messages(run, (project, owner), task).await {
+                    let steered = match self.claim_steered_messages(run, (project, owner), task, automatic).await {
                         Ok(steered) => steered,
                         Err(error) => {
                             provider_error = Some(error);
                             break;
                         }
                     };
-                    if let Some(mut gate) = steering
-                        && incoming.is_empty() && steered.is_empty()
+                    if finishing && incoming.is_empty() && steered.is_empty()
                     {
-                        *gate = false;
+                        *steering = false;
                         break;
                     }
+                    drop(steering);
                     if finishing {
                         // Keep the draft in model history only, before the replies that superseded it.
                         let draft = Message::new(MessageId::new(), Role::Assistant,
@@ -766,6 +772,7 @@ impl Runtime {
             // A cancellation may arrive while the last assistant message or evidence is saved.
             let was_cancelled = was_cancelled || cancellation.is_cancelled();
             let mut terminal_state = None;
+            let mut claimed_tasks = Vec::new();
             if max_turns_stop_requested
                 && !awaiting_user_answer
                 && !was_cancelled
@@ -799,13 +806,25 @@ impl Runtime {
                     }
                 }
             } else {
-                let state = if was_cancelled {
+                let mut state = if was_cancelled {
                     RunState::Cancelled
                 } else if completed && finalization_error.is_none() {
                     RunState::Completed
                 } else {
                     RunState::Failed
                 };
+                if state == RunState::Completed && project.is_some() {
+                    match self
+                        .store_call(move |store| store.claimed_project_tasks(run, owner))
+                        .await
+                    {
+                        Ok(tasks) => claimed_tasks = tasks,
+                        Err(error) => {
+                            state = RunState::Failed;
+                            finalization_error.get_or_insert(error);
+                        }
+                    }
+                }
                 let error = (state == RunState::Failed)
                     .then(|| {
                         generation_finalization::failure_detail(
@@ -842,6 +861,19 @@ impl Runtime {
                 }
             }
             *terminal = terminal_state;
+            if terminal_state == Some(RunState::Completed)
+                && let Some(project) = project
+            {
+                for task in claimed_tasks {
+                    self.send_final_answer(crate::tools::messaging::FinalAnswer {
+                        run,
+                        project,
+                        task,
+                        seat: owner,
+                    })
+                    .await;
+                }
+            }
             if let Some(error) = finalization_error {
                 return Err(error);
             }
