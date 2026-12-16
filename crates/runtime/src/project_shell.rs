@@ -232,6 +232,9 @@ impl Runtime {
                 shell_task_outcome(result.map(|mut view| {
                     if foreground && view.status == "running" {
                         view.detail = Some(MOVED_NOTE.to_owned());
+                    } else if foreground && view.read_to_end() {
+                        // It finished after moving, and this call returns its result.
+                        manager.result_read(&id, run);
                     }
                     view
                 }))
@@ -265,8 +268,8 @@ impl Runtime {
                         });
                     tokio::task::spawn_blocking(move || {
                         let view = manager.read(&id, project, owner, run, after, max_bytes)?;
-                        if !view.has_more && !matches!(view.status, "queued" | "running") {
-                            manager.result_read(&id);
+                        if view.read_to_end() {
+                            manager.result_read(&id, run);
                         }
                         Ok(view)
                     })
@@ -330,8 +333,8 @@ impl Runtime {
         self.inner.shell_tasks.live_output(run, call)
     }
 
-    /// Tells a seat about its finished waking commands in one message. A seat that is busy
-    /// hears when its run ends, so a burst of exits is one turn, not one per command.
+    /// Tells a seat about its finished waking commands, one message per request they serve. A seat
+    /// that is busy hears when its run ends, so a burst of exits is one turn, not one per command.
     pub(super) async fn announce_shell_completions(
         &self,
         project: Option<hull_core::ProjectId>,
@@ -346,40 +349,74 @@ impl Runtime {
             return;
         }
         let completions = self.inner.shell_tasks.take_completions(owner);
-        if completions.is_empty() {
-            return;
-        }
-        let mut text = String::new();
-        for completion in &completions {
-            let exit = completion
-                .exit_code
-                .map_or_else(|| "none".to_owned(), |code| code.to_string());
-            let output = match completion.output_bytes {
-                0 => "no output".to_owned(),
-                bytes => format!("{bytes} bytes of output"),
+        // A result goes to the turn that serves the request of the run that started the command,
+        // so that turn answers it. Commands of different requests are told apart.
+        let mut groups: Vec<(Option<hull_core::TaskId>, Vec<shell::ShellCompletion>)> = Vec::new();
+        for completion in completions {
+            let run = completion.run;
+            let origin = match project {
+                Some(project) => self
+                    .store_call(move |store| {
+                        let task = store
+                            .run_record(Some(project), run)?
+                            .and_then(|record| record.context.task());
+                        task.map_or(Ok(None), |task| store.open_request(task, owner))
+                    })
+                    .await
+                    .inspect_err(
+                        |error| tracing::warn!(%error, "command request could not be read"),
+                    )
+                    .ok()
+                    .flatten()
+                    .map(|(request, ..)| request),
+                None => None,
             };
-            text.push_str(&format!(
-                "Background shell command {} finished: status {}, exit code {exit}, {output}. Command: {}\n",
-                completion.id, completion.status, completion.command
-            ));
+            match groups.iter_mut().find(|(known, _)| *known == origin) {
+                Some((_, group)) => group.push(completion),
+                None => groups.push((origin, vec![completion])),
+            }
         }
-        text.push_str("Read output with the shell action read and the task_id. Do not rerun them.");
-        let display = match completions.as_slice() {
-            [one] => format!("Shell command finished ({})", one.status),
-            many => format!("{} shell commands finished", many.len()),
-        };
-        if let Err(error) = self
-            .queue_seat_message(
-                (project, owner),
-                owner,
-                (text, Some(display)),
-                None,
-                None,
-                crate::tools::messaging::Settle::No,
-            )
-            .await
-        {
-            tracing::warn!(?error, "shell command wake could not be delivered");
+        for (origin, completions) in groups {
+            let mut text = String::new();
+            for completion in &completions {
+                let exit = completion
+                    .exit_code
+                    .map_or_else(|| "none".to_owned(), |code| code.to_string());
+                let output = match completion.output_bytes {
+                    0 => "no output".to_owned(),
+                    bytes => format!("{bytes} bytes of output"),
+                };
+                text.push_str(&format!(
+                    "Background shell command {} finished: status {}, exit code {exit}, {output}. Command: {}\n",
+                    completion.id, completion.status, completion.command
+                ));
+            }
+            text.push_str(
+                "Read output with the shell action read and the task_id. Do not rerun them.",
+            );
+            let display = match completions.as_slice() {
+                [one] => format!("Shell command finished ({})", one.status),
+                many => format!("{} shell commands finished", many.len()),
+            };
+            let settles = origin.map_or(crate::tools::messaging::Settle::No, |request| {
+                crate::tools::messaging::Settle::Continue(request)
+            });
+            let queued = self
+                .queue_seat_message(
+                    (project, owner),
+                    owner,
+                    (text, Some(display)),
+                    None,
+                    None,
+                    settles,
+                )
+                .await;
+            for completion in &completions {
+                self.inner.shell_tasks.message_saved(&completion.id);
+            }
+            if let Err(error) = queued {
+                tracing::warn!(?error, "shell command wake could not be delivered");
+            }
         }
     }
 }

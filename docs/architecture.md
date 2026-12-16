@@ -36,7 +36,8 @@ rule, except that the answers of one grouped handoff are read together once all 
 
 A foreground shell command does not hold a message back. Once something is waiting, the command
 has two seconds to finish, then moves to the background and wakes the seat when it exits.
-Stopping the run that was waiting for it still stops it.
+Stopping the run that was waiting for it still stops it. A request that run was serving stays open
+until the turn the exit wakes answers it.
 
 Send and Return steer by default. Settings > Input can switch them to Queue, which saves a
 separate turn. Command-Return reverses the choice once. A steered message belongs to the seat,

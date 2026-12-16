@@ -112,6 +112,8 @@ pub(crate) enum Settle {
     Progress,
     /// The sender's own final answer to the request it was asked, which stops the automatic one.
     Final(std::sync::Arc<std::sync::OnceLock<super::TurnEffect>>),
+    /// The seat's own message, read by the turn that answers this open request of its own.
+    Continue(TaskId),
     /// The automatic answer to these requests, whose task takes the first one's title.
     Request { tasks: Vec<TaskId>, title: String },
 }
@@ -121,7 +123,7 @@ pub(crate) fn tool_schema() -> ToolSchema {
         "send_message",
         serde_json::json!({
             "type": "object",
-            "description": "Send a task, decision, blocker or new evidence. Start work without announcing readiness, acknowledging instructions or relaying status. Your final answer goes back automatically. Do not send the result as a progress update first. Use final=true if delivering it explicitly. If you pass the work on, send the result to the original sender when it comes back, with final true. A delivered final result settles its request: do not send an acknowledgement unless it includes a new decision, question, evidence or assignment. Use to for a teammate or Hull. To contact a project's designated lead, provide project_id alone; it is created if not yet initialized. To contact a specific project seat, add either to (the seat name) or seat_id, but not both. Successful calls create new messages; wait for a reply rather than resending. Do not automatically resend a failed call.",
+            "description": "Send a task, decision, blocker or new evidence. Start work without announcing readiness, acknowledging instructions or relaying status. Your final answer goes back automatically. Do not send the result as a progress update first. Use final=true to deliver it explicitly: it answers everything that recipient asked this turn, so send it once, after all of it is done. If you passed work on, send its result to the original sender with final true. A delivered final result settles those requests: send no acknowledgement unless it adds a decision, question, evidence or assignment. Use to for a teammate or Hull. To contact a project's designated lead, provide project_id alone; it is created if not yet initialized. To contact a specific project seat, add either to (the seat name) or seat_id, but not both. Successful calls create new messages; wait for a reply rather than resending. Do not automatically resend a failed call.",
             "properties": {
                 "to": {"type": "string", "description": "With project_id, the exact seat name. Without project_id, a teammate, Hull, or `<project name> lead`."},
                 "project_id": {"type": "string", "description": "Target project ID. Alone, addresses its designated lead; optionally add to or seat_id for a specific seat."},
@@ -626,7 +628,9 @@ impl Runtime {
                     return Ok(None);
                 }
                 let mut settles_requests = match &settles {
-                    Settle::No | Settle::Progress | Settle::Interrupt => Vec::new(),
+                    Settle::No | Settle::Progress | Settle::Interrupt | Settle::Continue(_) => {
+                        Vec::new()
+                    }
                     Settle::Request { tasks, .. } => tasks.clone(),
                     // A seat may question another seat, but a final answer to the seat that
                     // asked settles what it asked.
@@ -636,9 +640,10 @@ impl Runtime {
                 // automatic one does.
                 // A routine can deliver to Hull directly without a requesting seat.
                 let direct_to_hull = project.is_none() && owed.is_empty();
-                let origin = match settles_requests.first() {
-                    Some(request) => store.request_origin(*request)?,
-                    None => owed.first().map(|(task, _, _)| *task),
+                let origin = match (settles_requests.first(), &settles) {
+                    (Some(request), _) => store.request_origin(*request)?,
+                    (None, Settle::Continue(request)) => Some(*request),
+                    (None, _) => owed.first().map(|(task, _, _)| *task),
                 };
                 if let (Settle::Final(_), Some((run, _))) = (&settles, &sender_run) {
                     let first = settles_requests.first().copied();
@@ -947,6 +952,8 @@ impl Runtime {
             seat,
         } = answer;
         let hull = self.hull_seat_id();
+        // A command this turn started will wake the seat with its result, which the answer waits for.
+        let waiting = self.inner.shell_tasks.waiting_for(run);
         let read = self
             .store_call(move |store| {
                 let Some(record) = store.run_record(Some(project), run)? else {
@@ -957,11 +964,12 @@ impl Runtime {
                     let Some((request, to, text)) = store.open_request(task, seat)? else {
                         continue;
                     };
-                    let outcome = store.run_outcome(run, task, request)?;
-                    // A seat's own wake has no one to answer. A seat that passed the work on keeps
-                    // the request open until that result comes back, and one that asked the user
-                    // waits for the answer. Interrupted and cancelled runs stay stopped: the user
-                    // or a restart ended them.
+                    let mut outcome = store.run_outcome(run, task, request)?;
+                    outcome.handed_off |= waiting && record.context.task() == Some(task);
+                    // A seat's own wake has no one to answer. A seat that passed the work on, or
+                    // is waiting for its command, keeps the request open until that result comes
+                    // back, and one that asked the user waits for the answer. Interrupted and
+                    // cancelled runs stay stopped: the user or a restart ended them.
                     let answer = match record.state {
                         _ if to == seat => continue,
                         RunState::Completed
