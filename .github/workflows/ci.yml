@@ -1,13 +1,13 @@
 name: Rust CI
 
-# No pull_request trigger: fork code must never reach the self-hosted runner.
+# No pull_request trigger: fork code must never reach the self-hosted runner. Pull requests run
+# checks.yml on its own.
 on:
   push:
     branches: [main]
   workflow_dispatch:
 
 permissions:
-  actions: read
   contents: read
 
 concurrency:
@@ -21,94 +21,9 @@ env:
   CARGO_INCREMENTAL: "0"
 
 jobs:
-  classify:
-    name: Classify CI scope
+  checks:
     if: github.repository == 'drewling/hull'
-    runs-on: [self-hosted, macOS, ARM64, hull-local]
-    timeout-minutes: 60
-    outputs:
-      skip_compiled: ${{ steps.docs-fast-path.outcome == 'success' && steps.docs-fast-path.outputs.skip_compiled == 'true' }}
-    steps:
-      - &checkout
-        name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.sha }}
-          fetch-depth: 1
-      - name: Classify docs-only push
-        id: docs-fast-path
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/ci_docs_fast_path.py
-
-  lint:
-    name: Rust lint and repository checks
-    needs: classify
-    runs-on: [self-hosted, macOS, ARM64, hull-local]
-    timeout-minutes: 60
-    steps:
-      - *checkout
-      # Use each runner's own rustup and target, without installing brew packages.
-      - &rust
-        name: Install Rust (rust-toolchain.toml)
-        run: |
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          echo "/opt/homebrew/bin" >> "$GITHUB_PATH"
-          echo "CARGO_TARGET_DIR=$HOME/.hull-ci-target-$RUNNER_NAME" >> "$GITHUB_ENV"
-          # Wipe this runner's target once it passes 30 GB; sccache refills the dependencies.
-          scripts/prune-targets "$HOME/.hull-ci-target-$RUNNER_NAME"
-          export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
-          rustup show active-toolchain || rustup toolchain install
-          rustc --version && cargo --version
-      - name: Check formatting
-        run: cargo fmt --all -- --check
-      - name: Run Clippy
-        if: needs.classify.outputs.skip_compiled != 'true'
-        run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      - name: Check repository rules and tooling
-        run: scripts/check
-
-  tests:
-    name: Rust tests (${{ matrix.shard }}/2)
-    needs: classify
-    if: needs.classify.outputs.skip_compiled != 'true'
-    runs-on: [self-hosted, macOS, ARM64, hull-local]
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2]
-    steps:
-      - *checkout
-      - *rust
-      - name: Run tests
-        run: scripts/test --profile ci --partition count:${{ matrix.shard }}/2
-
-  rust:
-    name: fmt, clippy, test
-    needs: [classify, lint, tests]
-    if: always() && github.repository == 'drewling/hull'
-    runs-on: [self-hosted, macOS, ARM64, hull-local]
-    timeout-minutes: 60
-    steps:
-      - name: Require successful Rust jobs
-        env:
-          CLASSIFY: ${{ needs.classify.result }}
-          LINT: ${{ needs.lint.result }}
-          TESTS: ${{ needs.tests.result }}
-          SKIP_COMPILED: ${{ needs.classify.outputs.skip_compiled }}
-        run: |
-          echo "classify=$CLASSIFY lint=$LINT tests=$TESTS skip_compiled=$SKIP_COMPILED"
-          test "$CLASSIFY" = success && test "$LINT" = success || exit 1
-          if [ "$SKIP_COMPILED" = true ]; then
-            test "$TESTS" = skipped
-          else
-            test "$TESTS" = success
-          fi
-      - name: Full compiled checks passed
-        if: needs.classify.outputs.skip_compiled != 'true'
-        run: echo 'Both test partitions and lint passed.'
+    uses: ./.github/workflows/checks.yml
 
   # The production app and CLI for a release merge, built once here beside the checks. The
   # Release workflow publishes exactly these binaries after this run succeeds; see
@@ -119,7 +34,7 @@ jobs:
     runs-on: [self-hosted, macOS, ARM64, hull-integrate]
     timeout-minutes: 90
     steps:
-      - *checkout
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build
         env:
           CARGO_BUILD_JOBS: "4"

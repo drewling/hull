@@ -41,7 +41,7 @@ Follow [docs/RUST.md](docs/RUST.md) for code and the shared components and `them
 
 Aim for at most one test line per two production lines across the workspace. The optional local report helps track progress. Share fixtures and combine scenarios that protect the same behavior. Preserve distinct failure paths. The count covers tracked Rust in `crates/`, including test helpers, evals and inline test items. It excludes examples, blank lines and comments. Stage new files before comparing.
 
-CI runs on a self-hosted Mac after changes land on `main`, never on pull requests, so code from forks never runs on that machine. Run the checks above before you open a PR.
+Every pull request and every push to `main` runs lint and the full test suite on GitHub's Macs, signed with a certificate made for that job. Release and Dev builds run on a self-hosted Mac, only after changes land on `main`.
 
 ## Releases
 

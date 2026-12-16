@@ -4,14 +4,14 @@ name: Checks
 # secret to this file.
 on:
   pull_request:
-  push:
-    branches: [ci/github-hosted-checks]
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # A main run is cancelled, or kept for a release, by ci.yml.
+  group: checks-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 env:
@@ -40,8 +40,8 @@ jobs:
       - &cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: checks
-          save-if: ${{ github.event_name == 'push' }}
+          # Pull requests read main's cache and never write it.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Run Clippy
