@@ -207,6 +207,11 @@ const TOOL_GROUPS: [(&str, &[ToolEntry]); 5] = [
                 "Give a seat a new name.",
             ),
             (
+                "project.seat_role_prompt",
+                "Seat instructions",
+                "Read or change how a seat always works.",
+            ),
+            (
                 "project.remove_seat",
                 "Remove seat",
                 "Take an idle seat off the team.",

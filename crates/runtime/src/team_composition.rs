@@ -254,6 +254,10 @@ pub(super) async fn create_seat(
         Ok(instructions) => instructions,
         Err(outcome) => return outcome,
     };
+    let source = |chosen: bool, default| if chosen { "you chose it" } else { default };
+    let model_source = source(arguments.model.is_some(), "same as yours");
+    let effort_source = source(arguments.effort.is_some(), "Hull's default");
+    let has_role = arguments.role_prompt.is_some();
     let initial_model = match runtime
         .new_seat_route(creator, arguments.model, arguments.source, arguments.effort)
         .await
@@ -284,6 +288,10 @@ pub(super) async fn create_seat(
         }
     };
     let name = arguments.name.clone();
+    let model = runtime.route_registry_snapshot().map_or_else(
+        |_| (None, None),
+        |registry| reads::seat_model_and_effort(&registry, initial_model.as_ref()),
+    );
     let worktree = checkout.clone().flatten();
     let created = runtime
         .store_change_with_team_definition(project, Some(project), None, move |store| {
@@ -323,8 +331,22 @@ pub(super) async fn create_seat(
             worktree.display()
         ),
     };
+    let role = if has_role {
+        " Its role_prompt is saved and applies to every task."
+    } else {
+        " It has NO role_prompt: after the first task it keeps no standing instructions. If it will get more than one task, save how it should always work with project.seat_role_prompt."
+    };
+    let model = match model {
+        (Some(model), Some(effort)) => {
+            format!(" Model: {model} ({model_source}). Effort: {effort} ({effort_source}).")
+        }
+        (Some(model), None) => {
+            format!(" Model: {model} ({model_source}). Effort: the model's own.")
+        }
+        _ => " Model: none selected yet.".to_owned(),
+    };
     success(format!(
-        "Created seat {name} ({seat}). No work was started. Its brief will accompany its first task. Use send_message to assign work. The role prompt, if provided, is retained separately.{checkout}"
+        "Created seat {name} ({seat}). No work was started. Its brief goes with its first task only. Use send_message to assign work.{role}{model}{checkout}"
     ))
 }
 
@@ -495,6 +517,54 @@ struct RenameSeatArguments {
     _project_id: Option<ProjectId>,
     seat: SeatId,
     name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SeatRolePromptArguments {
+    #[serde(rename = "project_id")]
+    _project_id: Option<ProjectId>,
+    seat: SeatId,
+    role_prompt: Option<String>,
+}
+
+/// Saves a seat's lasting role when one is given, then reports what is stored.
+pub(super) async fn seat_role_prompt(
+    runtime: &Runtime,
+    project: ProjectId,
+    context: &RunContext,
+    call: &ToolCall,
+    cancellation: CancellationToken,
+) -> ToolOutcome {
+    if cancellation.is_cancelled() {
+        return ToolOutcome::Cancelled;
+    }
+    let Ok(arguments) = serde_json::from_value::<SeatRolePromptArguments>(call.arguments().clone())
+    else {
+        return invalid_arguments();
+    };
+    let (seat, run_owner) = (arguments.seat, (context.run, context.owner));
+    if let Some(text) = arguments.role_prompt {
+        let role_prompt = (!text.is_empty()).then_some(text);
+        if let Err(error) = runtime
+            .store_change_with_team_definition(project, Some(project), None, move |store| {
+                store.set_seat_role_prompt(project, seat, role_prompt, Some(run_owner))
+            })
+            .await
+        {
+            return command_failure(error);
+        }
+    }
+    match runtime
+        .store_call(move |store| store.seat_role_prompt(Some(project), seat))
+        .await
+    {
+        Ok(role_prompt) => success(
+            serde_json::json!({"seat": seat, "role_prompt": role_prompt, "applies": "from the seat's next turn"})
+                .to_string(),
+        ),
+        Err(error) => command_failure(error),
+    }
 }
 
 pub(super) async fn create_pod(

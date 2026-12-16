@@ -140,26 +140,38 @@ impl Store {
     }
 
     /// Replaces a seat's persistent role prompt; `None` clears it so the seat inherits only
-    /// Hull and project instructions.
+    /// Hull and project instructions. An agent's edit names the run it was made in.
     ///
     /// # Errors
     /// Returns an error if the prompt is blank or too long, the seat is absent from the
-    /// project, or persistence fails.
+    /// project, the run is no longer live, or persistence fails.
     pub fn set_seat_role_prompt(
         &self,
         project: ProjectId,
         seat: SeatId,
         role_prompt: Option<String>,
+        run_owner: Option<(hull_core::RunId, SeatId)>,
     ) -> Result<(), StoreError> {
         validate_seat_identity(&None, &role_prompt)?;
         self.with_connection(|connection| {
-            let changed = connection.execute(
+            let transaction =
+                connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            if let Some((_, owner)) = run_owner {
+                crate::team_composition::validate_seat_mutation(
+                    &transaction,
+                    project,
+                    Actor::Seat(owner),
+                    run_owner,
+                )?;
+            }
+            let changed = transaction.execute(
                 "UPDATE seats SET role_prompt=?3 WHERE project_id=?1 AND id=?2",
                 params![project.to_string(), seat.to_string(), role_prompt],
             )?;
             if changed == 0 {
                 return Err(StoreError::Team(crate::TeamErrorKind::SeatNotFound));
             }
+            transaction.commit()?;
             Ok(())
         })
     }
