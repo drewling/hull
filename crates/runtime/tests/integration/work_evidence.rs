@@ -52,7 +52,7 @@ async fn assert_outcome_during_drain(tool: &str, args: serde_json::Value) {
 }
 
 #[tokio::test]
-async fn a_blank_final_answer_fails_the_run_with_a_reason_and_completes_nothing() {
+async fn a_blank_final_answer_leaves_the_assignment_open_with_a_reason() {
     let blank_scripts = [
         vec![Ok(ProviderEvent::Completed)],
         text_turn("  \n"),
@@ -82,8 +82,7 @@ async fn a_blank_final_answer_fails_the_run_with_a_reason_and_completes_nothing(
         let store = Store::open(root.path().join("hull.sqlite")).unwrap();
         let snapshot = store.work_snapshot(project, task, 100).unwrap();
         assert!(snapshot.completion.is_none());
-        // Nobody is owed an answer to the user's own task, so its failed run closes it.
-        assert_eq!(snapshot.state, hull_core::TaskState::Cancelled);
+        assert_eq!(snapshot.state, hull_core::TaskState::Pending);
     }
 }
 

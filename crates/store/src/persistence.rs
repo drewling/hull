@@ -383,7 +383,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
      WHERE state='pending' AND blocked_reason IS NULL
          AND CASE (SELECT state FROM runs WHERE task_id=tasks.id ORDER BY started_at DESC,rowid DESC LIMIT 1)
              WHEN 'cancelled' THEN 1 WHEN 'running' THEN 0
-             ELSE reply_message_id IS NOT NULL OR requester_seat IS NULL OR requester_seat=owner END
+             ELSE reply_message_id IS NOT NULL OR requester_seat=owner END
          AND EXISTS(SELECT 1 FROM runs WHERE task_id=tasks.id)
          AND NOT EXISTS(SELECT 1 FROM pending_messages WHERE task_id=tasks.id AND claimed_run IS NULL)
          AND NOT EXISTS(SELECT 1 FROM wake_intents WHERE task_id=tasks.id AND state='pending' AND stop_reason IS NULL)

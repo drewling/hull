@@ -283,8 +283,7 @@ async fn prompt_veto_hides_multiline_credentials_but_keeps_safe_reasons() {
         let stored = record.error.unwrap();
         assert!(stored.contains("hook blocked this prompt") && !stored.contains(expected));
         let snapshot = runtime.work_snapshot(project, task, 16).await.unwrap();
-        // The failed run of the user's own task owes nobody an answer, so it closes the task.
-        assert_eq!(snapshot.state, hull_core::TaskState::Cancelled);
+        assert_eq!(snapshot.state, hull_core::TaskState::Pending);
         assert_eq!(provider.request_count(), 0);
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     }

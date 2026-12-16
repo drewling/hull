@@ -687,18 +687,18 @@ fn ended_work_stays_pending_only_while_something_can_continue_it() {
         run(&reply, ended);
         assert_eq!(state(reply.0), expected, "a read reply leaves nothing");
     }
-    // Nobody is owed an answer to the user's own task or one the seat sent itself.
+    // A seat owes itself no answer. Work with no requester stays open for whoever created it.
     let mut routine_task = None;
     for from in [None, Some(worker)] {
         for ended in [RunState::Completed, RunState::Failed, RunState::Interrupted] {
             let own = send(from, worker, None);
             run(&own, ended);
-            let expected = if ended == RunState::Completed {
-                TaskState::Completed
-            } else {
-                TaskState::Cancelled
+            let expected = match (from, ended) {
+                (None, _) => TaskState::Pending,
+                (_, RunState::Completed) => TaskState::Completed,
+                _ => TaskState::Cancelled,
             };
-            assert_eq!(state(own.0), expected, "{from:?} {ended:?} owes nobody");
+            assert_eq!(state(own.0), expected, "{from:?} {ended:?}");
             if from.is_none() && ended == RunState::Completed {
                 routine_task = Some(own.0);
             }
@@ -708,12 +708,12 @@ fn ended_work_stays_pending_only_while_something_can_continue_it() {
     run(&interrupted, RunState::Interrupted);
     let page = store.project_work_page(project, None, 100).unwrap();
     assert_eq!(
-        page.pending_count, 1,
-        "only the interrupted request is open"
+        page.pending_count, 4,
+        "work with no requester and the interrupted request are open"
     );
 
     // Work that ended before tasks closed with their runs is corrected by the upgrade. A routine's
-    // answered question whose wake was given up on starts over first, so its work stays open.
+    // answered question whose wake was given up on starts over.
     drop(store);
     let routine_task = routine_task.unwrap();
     let database = directory.path().join("hull.sqlite3");
@@ -729,14 +729,8 @@ fn ended_work_stays_pending_only_while_something_can_continue_it() {
         .unwrap();
     drop(connection);
     let store = open_store(&directory);
-    let mut expected = page.items.clone();
-    for item in &mut expected {
-        if item.task == routine_task {
-            item.state = TaskState::Pending;
-        }
-    }
     let upgraded = store.project_work_page(project, None, 100).unwrap();
-    assert_eq!(upgraded.items, expected);
+    assert_eq!(upgraded.items, page.items);
     let wake = rusqlite::Connection::open(&database)
         .unwrap()
         .query_row(
