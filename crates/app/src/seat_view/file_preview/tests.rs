@@ -550,6 +550,7 @@ async fn changed_and_deleted_project_files_open_current_git_changes(cx: &mut gpu
 
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
+    cx.update(|cx| cx.set_reduce_motion(true));
     let scratch = tempfile::tempdir().unwrap();
     let root = scratch.path().canonicalize().unwrap();
     let changed = root.join("changed.txt");
@@ -697,6 +698,19 @@ async fn changed_and_deleted_project_files_open_current_git_changes(cx: &mut gpu
                 ])
         })
         .await;
+    window.run_until_parked();
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let marker_edges = [&added, &changed, &deleted, &inner].map(|path| {
+        let name = path.file_name().unwrap().display();
+        window
+            .debug_bounds(Box::leak(format!("file-status-{name}").into_boxed_str()))
+            .expect("every changed file shows its status")
+            .right()
+    });
+    assert!(
+        marker_edges.iter().all(|edge| *edge == marker_edges[0]),
+        "status markers share the panel's right edge: {marker_edges:?}"
+    );
     window.update(|window, cx| view.update(cx, |preview, cx| preview.step_change(-1, window, cx)));
     window
         .condition(&view, |view, cx| {

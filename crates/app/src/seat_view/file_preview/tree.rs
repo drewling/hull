@@ -817,8 +817,10 @@ impl FilePreview {
                                 _ => parent.file_name().unwrap_or_default().to_string_lossy(),
                             })
                             .unwrap_or_default();
+                        // The folder takes the space the file name leaves.
                         row.child(
                             div()
+                                .flex_1()
                                 .min_w_0()
                                 .truncate()
                                 .text_size(px(crate::theme::LABEL_SIZE))
@@ -829,11 +831,22 @@ impl FilePreview {
                     .when_some(status_marker, |row, (marker, _)| {
                         row.child(
                             div()
+                                .debug_selector(|| {
+                                    format!(
+                                        "file-status-{}",
+                                        path.file_name().unwrap_or_default().display()
+                                    )
+                                })
                                 .id(format!("project-file-status-{}", path.display()))
                                 .ml_auto()
                                 .flex_shrink_0()
                                 .text_size(px(crate::theme::LABEL_SIZE))
-                                .text_color(theme.text_muted)
+                                .text_color(match status {
+                                    Some(GitFileStatus::Modified) => theme.accent,
+                                    Some(GitFileStatus::Added) => theme.status_running,
+                                    Some(GitFileStatus::Deleted) => theme.status_error,
+                                    _ => theme.text_muted,
+                                })
                                 .child(marker),
                         )
                     }),
@@ -870,12 +883,18 @@ impl FilePreview {
         match folder_menu {
             Some(menu) => div()
                 .id(format!("project-folder-menu-{}", path.display()))
+                .w_full()
                 .flex()
                 .flex_col()
                 .child(row)
                 .context_menu(move |popup, _, _| menu(popup))
                 .into_any_element(),
-            None => row.into_any_element(),
+            None => div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .child(row)
+                .into_any_element(),
         }
     }
 
