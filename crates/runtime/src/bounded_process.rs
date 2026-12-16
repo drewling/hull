@@ -8,6 +8,10 @@ use tokio_util::sync::CancellationToken;
 
 use crate::shell;
 
+/// How long leftover descendants and open output pipes may hold a command whose shell has exited.
+/// A running shell is never limited by this.
+const POST_EXIT_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+
 #[derive(Clone, Copy)]
 pub(super) enum ProcessAuthority {
     Project(ProjectId),
@@ -267,6 +271,8 @@ pub(super) async fn run_bounded_process_with_output(
         if let Some(output) = task_output.as_ref() {
             output.set_exit_code(status.as_ref().and_then(std::process::ExitStatus::code));
         }
+        let post_exit = tokio::time::Instant::now() + POST_EXIT_LIMIT;
+        let deadline = Some(deadline.map_or(post_exit, |deadline| deadline.min(post_exit)));
         if process_group_exists(process_group) {
             if !signalable_process_group(process_group) {
                 if let Some(output) = task_output.as_ref() {
@@ -339,12 +345,14 @@ pub(super) async fn run_bounded_process_with_output(
                 },
             }
         };
+        // The group is gone by now, so only a descendant outside it can still hold the pipes.
+        let pipes_held = drained.is_none();
         let Some((_, Ok(Ok((stdout, stdout_overflow))), Ok(Ok((stderr, stderr_overflow))))) =
             drained
         else {
             let cleanup_complete = terminate_process_group(&mut child, process_group).await;
             if let Some(output) = task_output.as_ref() {
-                output.set_cleanup_complete(cleanup_complete);
+                output.set_cleanup_complete(cleanup_complete && !pipes_held);
             }
             if task_output.is_none() {
                 stdin_task.abort();
