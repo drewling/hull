@@ -43,11 +43,15 @@ pub(super) fn occurrence_started(
         ));
     }
     match &occurrence.disposition {
-        OccurrenceDisposition::Pending | OccurrenceDisposition::Interrupted => {}
+        OccurrenceDisposition::Pending | OccurrenceDisposition::Interrupted
+            if occurrence.run.is_none_or(|previous| previous == run) => {}
+        // The occurrence has had its run. A later one continues the task, such as after the user
+        // answers its question, and leaves what the occurrence recorded as it is.
+        OccurrenceDisposition::Interrupted
+        | OccurrenceDisposition::Completed
+        | OccurrenceDisposition::Cancelled
+        | OccurrenceDisposition::Failed { .. } => return Ok(Some(occurrence.routine)),
         _ => return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition)),
-    }
-    if occurrence.run.is_some_and(|previous| previous != run) {
-        return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
     }
     occurrence.run = Some(run);
     occurrence.started_at.get_or_insert(at);
