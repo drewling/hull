@@ -1193,7 +1193,10 @@ fn render_relayed_message(
                 .justify_between()
                 .gap(px(crate::theme::spacing::SM))
                 .child(
+                    // A long path wraps, so the seat at its end always shows.
                     div()
+                        .flex_1()
+                        .min_w_0()
                         .text_size(px(crate::theme::BODY_SIZE))
                         .line_height(px(crate::theme::LABEL_LINE_HEIGHT))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
@@ -1405,10 +1408,11 @@ pub(super) struct ToolFileCardDetails {
 }
 
 /// The seat that sent a relayed message, so it is not shown as "You". The label is display text
-/// only: control and bidi characters dropped and the length bounded.
+/// only: control and bidi characters dropped and the length bounded, with room for a whole
+/// `Project / Pod / Seat` path.
 pub(super) fn sender_display_label(message: &Message) -> Option<String> {
     let label = without_control_and_bidi(message.sender_label()?);
-    let label = bounded_text(label.trim(), 40);
+    let label = bounded_text(label.trim(), 200);
     (!label.is_empty()).then_some(label)
 }
 

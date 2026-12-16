@@ -685,7 +685,7 @@ async fn saved_message_is_delivered_after_restart_without_opening_the_project() 
         .seat;
     let task = TaskId::new();
     let id = MessageId::new();
-    let input = saved_input(id, ("Alpha (a teammate on this project)", "Alpha", "ping"));
+    let input = saved_input(id, ("Alpha (a teammate on this project)", "Messaging / Alpha", "ping"));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
     let store = Store::open(root.path().join("store.sqlite")).unwrap();
@@ -949,7 +949,7 @@ async fn only_the_users_queued_message_can_be_taken_back() {
             .collect::<Vec<_>>(),
         [true, false]
     );
-    assert_eq!(waiting[1].message.sender_label(), Some("Alpha"));
+    assert_eq!(waiting[1].message.sender_label(), Some("Messaging / Alpha"));
     let request_run = waiting[1].run;
     assert!(
         runtime

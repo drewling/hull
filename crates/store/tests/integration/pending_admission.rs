@@ -546,3 +546,45 @@ fn waiting_hull_admits_both_final_answers_once_after_reopen() {
         combined
     );
 }
+
+#[test]
+fn a_sender_is_named_by_its_own_project_and_pod() {
+    let (directory, website) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let store = open_store(&directory);
+    let (hull, site, pod) = (ProjectId::new(), ProjectId::new(), hull_core::PodId::new());
+    store
+        .create_project(hull, "Hull", directory.path())
+        .unwrap();
+    store
+        .create_project(site, "Website", website.path())
+        .unwrap();
+    store
+        .create_pod(hull_core::CreatePodInput {
+            project: hull,
+            pod,
+            name: "Engineering".into(),
+            actor: Actor::User,
+        })
+        .unwrap();
+    let (grouped, ungrouped) = (SeatId::new(), SeatId::new());
+    store
+        .create_seat(hull, grouped, "Reviewer", "worker")
+        .unwrap();
+    store
+        .create_seat(site, ungrouped, "Reviewer", "worker")
+        .unwrap();
+    store
+        .set_seat_pod(hull_core::SetSeatPodInput {
+            project: hull,
+            seat: grouped,
+            pod: Some(pod),
+            actor: Actor::User,
+        })
+        .unwrap();
+    // The reader's own project never changes the path.
+    for reader in [None, Some(hull), Some(site)] {
+        let path = |seat| store.message_sender_label(reader, seat).unwrap().1;
+        assert_eq!(path(grouped), "Hull / Engineering / Reviewer");
+        assert_eq!(path(ungrouped), "Website / Reviewer");
+    }
+}
