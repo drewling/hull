@@ -1097,15 +1097,20 @@ impl Store {
                      AND request.requester_seat IS NOT NULL AND request.requester_seat<>run.seat_id
                      AND request.reply_message_id IS NULL AND request.outcome IS NOT NULL
                  UNION ALL
-                 -- A request that joined a turn has no run of its own.
-                 SELECT run.id,run.project_id,request.id,run.seat_id
-                 FROM tasks request
-                 JOIN transcripts ON message_id=json_extract(request.input_json,'$[0].id')
-                 JOIN runs run ON run.id=transcripts.run_id AND run.seat_id=request.owner
-                 WHERE run.state='completed' AND run.rewound=0 AND request.state='completed'
+                 -- A message that joined a turn has no run of its own. Only the seat's latest turn can
+                 -- have stopped between finishing and answering, so older ones are never answered late.
+                 SELECT run.id,run.project_id,joined.id,run.seat_id
+                 FROM runs run JOIN transcripts ON transcripts.run_id=run.id
+                 JOIN tasks joined ON joined.owner=run.seat_id
+                     AND json_extract(joined.input_json,'$[0].id')=message_id
+                 LEFT JOIN tasks origin ON origin.id=joined.origin_task
+                 JOIN tasks request ON request.id=CASE
+                     WHEN origin.owner=run.seat_id THEN origin.id ELSE joined.id END
+                 WHERE run.state='completed' AND run.rewound=0 AND joined.state='completed'
+                     AND run.rowid=(SELECT MAX(rowid) FROM runs WHERE seat_id=run.seat_id)
                      AND request.requester_seat<>run.seat_id
                      AND request.reply_message_id IS NULL AND request.outcome IS NOT NULL
-                     AND NOT EXISTS(SELECT 1 FROM runs WHERE task_id=request.id)",
+                     AND NOT EXISTS(SELECT 1 FROM runs WHERE task_id=joined.id)",
             )?;
             let rows = statement.query_map([], |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, row.get::<_, String>(3)?))
@@ -1415,11 +1420,14 @@ mod tests {
         }
 
         let second = chat();
-        ask(worker, lead, None, (Some(from_teammate), Some(passed_on)));
+        let result = ask(worker, lead, None, (Some(from_teammate), Some(passed_on)));
         assert_eq!(claim(second).len(), 1);
         assert_eq!(owed(second), [from_teammate]);
         finish(second, RunState::Completed);
         assert!(!outcome(second, from_teammate).handed_off);
+        let unanswered = store.unanswered_requests().unwrap();
+        assert!(unanswered.contains(&(second, project, result, lead)));
+        assert!(!unanswered.contains(&(first, project, from_hull, lead)));
         // The turn that passed the work on must not answer once a later one has the result.
         assert!(outcome(first, from_teammate).handed_off);
     }

@@ -40,7 +40,8 @@ not to one run, so if the turn ends first the next turn reads it at its first re
 
 A turn ends with one answer, which goes to everyone whose request joined it. Work passed on
 keeps the turn's first request open until the result returns, and the turn that reads the
-result answers it. A turn that ends by asking the user answers nothing: requests that joined
+result answers it. A seat cannot end such a turn by waiting: it answers the other requests
+first. A turn that ends by asking the user answers nothing: requests that joined
 it get their own turn. A finished answer to a request goes out before anything new is read,
 so a late message cannot replace it.
 If a reader fails, its saved messages from other seats return to delivery. Stop Seat

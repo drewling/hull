@@ -309,7 +309,18 @@ pub(crate) async fn send_message(
         .await
     {
         Ok(Some((seat, work))) => {
-            let wait_for_reply = arguments.wait_for_reply && work.is_some();
+            // Waiting ends the turn without an answer, so a turn that other requests joined goes on
+            // until it has answered them.
+            let (run, owner) = (context.run.run, context.run.owner);
+            let answers_first = arguments.wait_for_reply
+                && runtime
+                    .store_call(move |store| store.open_requests(run, owner))
+                    .await
+                    .inspect_err(|error| tracing::warn!(%error, "owed answers could not be read"))
+                    .map_or(true, |owed| {
+                        owed.iter().any(|(task, ..)| *task != owed[0].0)
+                    });
+            let wait_for_reply = arguments.wait_for_reply && work.is_some() && !answers_first;
             if let Some((_, task)) = work {
                 context.effect.get_or_init(|| super::TurnEffect::Assigned {
                     task,
@@ -333,6 +344,8 @@ pub(crate) async fn send_message(
             };
             let reply = if project.is_none() {
                 format!("{recipient} can reply in this chat. ")
+            } else if answers_first {
+                "Other requests joined this turn. Answer those now in your final answer; this one is answered when the reply returns. ".to_owned()
             } else {
                 String::new()
             };

@@ -1339,7 +1339,8 @@ async fn a_status_message_to_hull_does_not_swallow_the_answer() {
     });
 }
 
-/// A second request joins the turn already working on the first, which passes that work on. The
+/// A second request joins the turn already working on the first, which passes that work on and
+/// asks to wait. The
 /// second is answered when the turn ends and the first when its result returns, each once.
 #[tokio::test]
 async fn requests_that_share_a_turn_are_each_answered_once() {
@@ -1358,7 +1359,11 @@ async fn requests_that_share_a_turn_are_each_answered_once() {
     let lead_provider = Arc::new(
         ScriptedProvider::new(vec![
             tell("update", "hull", "Counting started"),
-            tell("delegate", "Counter", "Count the beds"),
+            tool_turn(
+                "delegate",
+                "send_message",
+                serde_json::json!({"to": "Counter", "text": "Count the beds", "wait_for_reply": true}),
+            ),
             text_turn("Weeds pulled. The Counter is counting."),
             text_turn("Verified: 2 beds"),
         ])
