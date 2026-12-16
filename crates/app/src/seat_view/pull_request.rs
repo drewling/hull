@@ -38,8 +38,14 @@ impl SeatView {
         }
     }
 
-    pub(super) fn render_pull_request(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+    pub(super) fn render_pull_request(
+        &self,
+        window: &gpui::Window,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
         let theme = cx.hull_theme();
+        // A narrow header keeps its room for the seat name; the tooltip still has the title.
+        let narrow = window.bounds().size.width < px(crate::theme::NARROW_WINDOW_BREAKPOINT);
         let icon = |tone| {
             gpui::svg()
                 .path("seat/git-pull-request.svg")
@@ -97,8 +103,9 @@ impl SeatView {
                                 label(format!("#{}", pull_request.number), theme.text)
                                     .font_weight(gpui::FontWeight::MEDIUM),
                             )
-                            .child(
+                            .children((!narrow).then(|| {
                                 div()
+                                    .debug_selector(|| "seat-pull-request-title".into())
                                     .max_w(px(TITLE_MAX_WIDTH))
                                     .min_w_0()
                                     .overflow_hidden()
@@ -106,8 +113,8 @@ impl SeatView {
                                     .whitespace_nowrap()
                                     .text_size(px(META_SIZE))
                                     .text_color(theme.text_muted)
-                                    .child(title),
-                            )
+                                    .child(title)
+                            }))
                             .child(label(state.to_owned(), theme.text_muted))
                             .children(
                                 attention.map(|text| label(text.to_owned(), theme.status_error)),
@@ -261,5 +268,27 @@ mod tests {
         });
         assert!(view.read_with(window, |view, _| view.pull_request.is_none()));
         answered(window);
+
+        view.update(window, |view, cx| {
+            view.pull_request = Some(PullRequestLookup::Found(hull_runtime::PullRequest {
+                number: 7,
+                title: "A long pull request title that fills its space".into(),
+                branch: "feat/seven".into(),
+                url: "https://github.com/example/repo/pull/7".into(),
+                state: hull_runtime::PullRequestState::Open,
+                review: None,
+                checks: hull_runtime::PullRequestChecks::default(),
+            }));
+            cx.notify();
+        });
+        for (width, titled) in [(1000., true), (760., false)] {
+            window.simulate_resize(size(px(width), px(700.)));
+            window.run_until_parked();
+            assert_eq!(
+                window.debug_bounds("seat-pull-request-title").is_some(),
+                titled,
+                "a {width} pt window leaves the title to the tooltip when narrow"
+            );
+        }
     }
 }
