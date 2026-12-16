@@ -1,0 +1,66 @@
+name: Checks
+
+# Runs on GitHub's machines, so code from forks is safe here. Never add a self-hosted runner or a
+# secret to this file.
+on:
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  # A main run is cancelled, or kept for a release, by ci.yml.
+  group: checks-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  lint:
+    name: Lint and repository checks
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - &tools
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: nextest,ripgrep
+      # Hull signs its test binaries. A certificate made for this job alone stands in for the
+      # Developer ID one, which must never reach a machine that runs pull request code.
+      - &certificate
+        name: Make a signing certificate for this job
+        run: scripts/ci-signing-identity
+      - &cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # Pull requests read main's cache and never write it.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Run Clippy
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Install the shell tools the checks use
+        run: brew install --quiet bash coreutils
+      - name: Check repository rules and tooling
+        run: scripts/check
+
+  tests:
+    name: Tests
+    runs-on: xcode-27
+    timeout-minutes: 90
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+    steps:
+      - *checkout
+      - *tools
+      - *certificate
+      - *cache
+      - name: Run tests
+        run: scripts/test --profile ci

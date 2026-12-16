@@ -1,0 +1,21 @@
+#!/bin/sh
+# Make and trust a signing certificate that lasts as long as this CI machine. Its name matches what
+# scripts/sign-dev looks for. It is for GitHub's throwaway machines only.
+set -eu
+[ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] || { echo 'ci-signing-identity: only for GitHub-hosted runners' >&2; exit 1; }
+dir=$(mktemp -d)
+keychain=$dir/ci.keychain-db
+password=$(/usr/bin/openssl rand -hex 16)
+/usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -days 2 -keyout "$dir/key.pem" -out "$dir/cert.pem" \
+    -subj '/CN=Developer ID Application: Hull CI (HULLCI)' \
+    -addext 'keyUsage=critical,digitalSignature' -addext 'extendedKeyUsage=critical,codeSigning'
+/usr/bin/openssl pkcs12 -export -inkey "$dir/key.pem" -in "$dir/cert.pem" -out "$dir/ci.p12" -passout "pass:$password"
+security create-keychain -p "$password" "$keychain"
+security set-keychain-settings "$keychain"
+security unlock-keychain -p "$password" "$keychain"
+security import "$dir/ci.p12" -k "$keychain" -P "$password" -T /usr/bin/codesign
+security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null
+security list-keychains -d user -s "$keychain" "$HOME/Library/Keychains/login.keychain-db"
+sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$dir/cert.pem"
+rm "$dir/key.pem" "$dir/ci.p12"
+security find-identity -v -p codesigning | grep 'Hull CI'
