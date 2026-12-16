@@ -106,6 +106,23 @@ jobs:
             printf '%s\n' "$details" | grep -q '^Runtime Version='
           done
           codesign --verify --deep --strict "$app"
+          # Notarize with the runner's hull-notary Keychain profile (xcrun notarytool store-credentials),
+          # then staple so the app opens offline. The ticket sits outside the code signature.
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$RUNNER_TEMP/notarize.zip"
+          # notarytool exits 0 for an Invalid verdict, so read the status and fail closed on anything but Accepted.
+          result=$(xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" --keychain-profile hull-notary --wait --output-format json)
+          status=$(printf '%s' "$result" | /usr/bin/plutil -extract status raw -o - -)
+          if [ "$status" != Accepted ]; then
+            id=$(printf '%s' "$result" | /usr/bin/plutil -extract id raw -o - -)
+            xcrun notarytool log "$id" --keychain-profile hull-notary >&2 || true
+            echo "Apple notarization returned $status for $TAG; nothing was published." >&2
+            exit 1
+          fi
+          rm "$RUNNER_TEMP/notarize.zip"
+          xcrun stapler staple "$app"
+          xcrun stapler validate "$app"
+          spctl -a -vv "$app" 2>&1 | grep -q 'source=Notarized Developer ID'
+          codesign --verify --deep --strict "$app"
           ditto -c -k --sequesterRsrc --keepParent "$app" "$archive"
 
       - name: Write release notes
@@ -121,7 +138,7 @@ jobs:
           current_schema=$(schema "$TAG")
           [ -n "$current_schema" ] || { echo "Could not read CURRENT_SCHEMA_VERSION." >&2; exit 1; }
           {
-            printf 'Apple Silicon, macOS 26 or later. Signed with Developer ID. This build is not notarized. Read [Download and start](https://drewling.github.io/hull/docs/#download-and-start) before opening it.\n\n'
+            printf 'Apple Silicon, macOS 26 or later. Signed with Developer ID and notarized by Apple. Read [Download and start](https://drewling.github.io/hull/docs/#download-and-start) before opening it.\n\n'
             # Installed updaters treat IMPORTANT blocks about data as a reset.
             if [ -n "$previous" ] && [ "$(schema "$previous")" != "$current_schema" ]; then
               printf '> [!NOTE]\n> This release changes how Hull stores data. On first launch Hull upgrades your existing data and keeps a copy of the old database next to it.\n\n'
