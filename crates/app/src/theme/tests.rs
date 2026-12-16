@@ -22,6 +22,21 @@ fn primary_hover_and_press_stay_distinct_and_readable(cx: &mut gpui::TestAppCont
     }
 }
 
+#[test]
+fn seat_tones_stay_readable_on_every_row_state() {
+    for appearance in [WindowAppearance::Light, WindowAppearance::Dark] {
+        let theme = Theme::for_appearance(appearance, false);
+        for tone in theme.seat_tones {
+            for fill in [theme.bg, theme.surface, theme.hover, theme.selected] {
+                assert!(
+                    contrast_ratio(tone, fill) >= 4.5,
+                    "{tone:?} on {fill:?} ({appearance:?})"
+                );
+            }
+        }
+    }
+}
+
 fn contrast_ratio(foreground: gpui::Rgba, background: gpui::Rgba) -> f32 {
     let foreground = relative_luminance(foreground);
     let background = relative_luminance(background);
