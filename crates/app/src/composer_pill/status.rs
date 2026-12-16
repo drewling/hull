@@ -54,7 +54,7 @@ pub(super) fn context_usage_presentation(
     let hull_runtime::ContextUsageState::Reported(snapshot) = state else {
         return unknown([
             Some("Context usage unknown".to_owned()),
-            Some("No response has reported usage yet.".to_owned()),
+            Some("Shown after the next response that reports it.".to_owned()),
             window_line(catalog_window),
         ]);
     };

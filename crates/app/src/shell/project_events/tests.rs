@@ -1165,7 +1165,10 @@ async fn tiled_team_keeps_the_selected_recipient_offscreen_and_each_seat_draft(
     .unwrap();
     let release = std::sync::Arc::new(tokio::sync::Notify::new());
     let provider = ScriptedProvider::new(Vec::new())
-        .with_responder(|_, _| text_turn(&"A line of project history.\n\n".repeat(60)))
+        .with_responder(|turn, _| match turn {
+            1 => text_turn("Held turn finished"),
+            _ => text_turn(&"A line of project history.\n\n".repeat(60)),
+        })
         .with_gate_at_call(1, std::sync::Arc::default(), release.clone());
     let runtime = executor
         .block_on(Runtime::open_with_providers(
@@ -1426,6 +1429,8 @@ async fn tiled_team_keeps_the_selected_recipient_offscreen_and_each_seat_draft(
     // What waits for a busy seat shows in its own tile while another tile is selected.
     let (_, chat) = recipient(window).unwrap();
     let queue: &'static str = format!("team-tile-queue-{second}").leak();
+    // As with `hull seat send`, each sender keeps its run's stream, so no tile can follow it.
+    let mut senders = Vec::new();
     for text in ["Hold the turn", "First waiting", "Second waiting"] {
         let seat = executor
             .block_on(runtime.seat_view_snapshot(project, 100))
@@ -1438,7 +1443,7 @@ async fn tiled_team_keeps_the_selected_recipient_offscreen_and_each_seat_draft(
             project: Some(project),
             seat: second,
         };
-        executor
+        let sender = executor
             .block_on(data.host_data().send_seat_message(
                 target,
                 Some((data.clone(), seat)),
@@ -1447,6 +1452,7 @@ async fn tiled_team_keeps_the_selected_recipient_offscreen_and_each_seat_draft(
                 Vec::new(),
             ))
             .unwrap();
+        senders.push(sender);
     }
     let waiting = || {
         runtime
@@ -1469,6 +1475,15 @@ async fn tiled_team_keeps_the_selected_recipient_offscreen_and_each_seat_draft(
         window.debug_bounds(queue).is_none(),
         "nothing stale remains"
     );
+    let transcript = window.update(|_, cx| {
+        let tiles = shell.read(cx).team_tiles.as_ref().unwrap().read(cx);
+        tiles.transcript(second).unwrap()
+    });
+    window
+        .real_condition(&transcript, "the tile shows the held reply", |view, _| {
+            crate::transcript::tests::settled_copy_target(view, "Held turn finished").is_some()
+        })
+        .await;
     window.simulate_click(second_tile.center(), Modifiers::default());
     draw(window);
     window.simulate_click(first_tile.center(), Modifiers::default());

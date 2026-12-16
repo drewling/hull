@@ -27,6 +27,8 @@ pub(super) struct RuntimeInner {
     pub(super) provider_config_writes: Mutex<()>,
     pub(super) skill_config_lock: Arc<Mutex<()>>,
     pub(super) provider_rate_limits: Mutex<HashMap<RouteId, Vec<ProviderRateLimitWindow>>>,
+    /// The latest usage reading per seat and the run it came from.
+    pub(super) context_usage: Mutex<HashMap<SeatId, (RunId, crate::ContextUsageState)>>,
     pub(super) tools: HashMap<(Option<ProjectId>, String), ToolRegistration>,
     pub(super) host_mcp: RwLock<crate::HostMcpContext>,
     pub(super) host_mcp_mutation_gate: tokio::sync::Semaphore,
@@ -454,6 +456,7 @@ impl Runtime {
                 provider_config_writes: Mutex::new(()),
                 skill_config_lock: Arc::new(Mutex::new(())),
                 provider_rate_limits: Mutex::new(HashMap::new()),
+                context_usage: Mutex::new(HashMap::new()),
                 tools: tool_map,
                 host_mcp: RwLock::new(crate::HostMcpContext {
                     tools: HashMap::new(),
