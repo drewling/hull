@@ -1,9 +1,9 @@
 use hull_core::{
     ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId, ToolOutcome,
 };
-use hull_providers::{ProviderId, Route, RouteId};
+use hull_providers::RouteId;
 use hull_runtime::{
-    ProviderRegistration, Runtime, ShutdownMode,
+    Runtime, ShutdownMode,
     testing::{ScriptedProvider, text_turn, tool_calls_turn},
 };
 use hull_store::Store;
@@ -30,7 +30,6 @@ async fn a_project_with_two_folders_resolves_each_path_to_the_folder_it_names() 
     let task = TaskId::new();
     let run = RunId::new();
     let route = RouteId::from("folders-route");
-    let provider_id = ProviderId::from("folders-provider");
     let patch = "*** Begin Patch\n*** Add File: api/NOTES.md\n+api notes\n*** End Patch\n";
     let provider = Arc::new(ScriptedProvider::new(vec![
         tool_calls_turn(&[
@@ -57,20 +56,12 @@ async fn a_project_with_two_folders_resolves_each_path_to_the_folder_it_names() 
         ]),
         text_turn("done"),
     ]));
+    let (routes, providers) =
+        crate::scripted_registry(route.clone(), "folders-provider", "qa-model", provider);
     let runtime = Runtime::open_with_tools(
         scratch.path(),
-        vec![Route::new(
-            route.clone(),
-            provider_id.clone(),
-            "https://example.invalid",
-            "qa-model",
-            None,
-        )],
-        vec![ProviderRegistration {
-            id: provider_id,
-            name: "folders".into(),
-            adapter: provider,
-        }],
+        routes,
+        providers,
         hull_runtime::host_tool_registrations(project, &app, scratch.path()),
         None,
     )

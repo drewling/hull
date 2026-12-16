@@ -3,10 +3,10 @@ use hull_core::{
     ProjectRelativePath, Role, RunId, Scope, SeatId, TaskId, TodoItem, TodoItemId, TodoStatus,
     ToolOutcome,
 };
-use hull_providers::{ProviderId, Route, RouteId};
+use hull_providers::RouteId;
 use hull_runtime::{
-    DecisionReadContext, DeliverSeatMessageInput, ProviderRegistration, Runtime, RuntimeError,
-    RuntimeStoreErrorKind, SeatMessageExecution, ShutdownMode, ToolRegistration,
+    DecisionReadContext, DeliverSeatMessageInput, Runtime, RuntimeError, RuntimeStoreErrorKind,
+    SeatMessageExecution, ShutdownMode, ToolRegistration,
     testing::{ScriptedProvider, text_turn, tool_turn},
 };
 use std::{path::Path, sync::Arc};
@@ -16,26 +16,10 @@ async fn runtime(
     provider: Arc<ScriptedProvider>,
     tools: Vec<ToolRegistration>,
 ) -> Runtime {
-    let provider_id = ProviderId::from("fixture");
-    Runtime::open_with_tools(
-        root,
-        vec![Route::new(
-            RouteId::from("fixture"),
-            provider_id.clone(),
-            "https://example.invalid",
-            "model",
-            None,
-        )],
-        vec![ProviderRegistration {
-            id: provider_id,
-            name: "fixture".into(),
-            adapter: provider,
-        }],
-        tools,
-        None,
-    )
-    .await
-    .unwrap()
+    let (routes, providers) = crate::scripted_registry("fixture", "fixture", "model", provider);
+    Runtime::open_with_tools(root, routes, providers, tools, None)
+        .await
+        .unwrap()
 }
 
 async fn create_project_and_task(

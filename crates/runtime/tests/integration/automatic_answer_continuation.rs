@@ -1,15 +1,15 @@
 use hull_core::CreateWorkInput;
 use hull_core::{
-    Actor, AnswerOrigin, AttemptId, AwayIntervalId, BlockedWorkContext, BlockedWorkItem, CommandId,
-    ContentBlock, DecisionAnswer, DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin,
+    Actor, AnswerOrigin, AttemptId, BlockedWorkContext, BlockedWorkItem, CommandId, ContentBlock,
+    DecisionAnswer, DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin,
     DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionResponsePayload,
-    DecisionRevision, DecisionState, DecisionUrgency, Message, MessageId, PresenceMode, ProjectId,
-    Role, RunId, RunState, Scope, SeatId, SetPresenceInput, TaskId, Timestamp, WakeId,
+    DecisionRevision, DecisionState, DecisionUrgency, Message, MessageId, ProjectId, Role, RunId,
+    RunState, Scope, SeatId, TaskId, Timestamp, WakeId,
 };
-use hull_providers::{ProviderId, Route, RouteId};
+use hull_providers::RouteId;
 use hull_runtime::{
-    DecisionReadContext, HostProviderRouteSettings, ProviderRegistration, Runtime, ShutdownMode,
-    WakeDispatchInput, WakeDispatchOutcome,
+    DecisionReadContext, HostProviderRouteSettings, Runtime, ShutdownMode, WakeDispatchInput,
+    WakeDispatchOutcome,
     testing::{ScriptedProvider, text_turn},
 };
 use hull_store::{AnswerDecisionInput, CreateDecisionForRunInput, Store};
@@ -34,24 +34,15 @@ struct Harness {
 }
 
 async fn build_runtime(root: &Path, route: &RouteId, provider: &Arc<ScriptedProvider>) -> Runtime {
-    let provider_id = ProviderId::from("automatic-answer-continuation-provider");
-    Runtime::open_with_providers(
-        root,
-        vec![Route::new(
-            route.clone(),
-            provider_id.clone(),
-            "https://example.invalid",
-            "automatic-answer-continuation-model",
-            None,
-        )],
-        vec![ProviderRegistration {
-            id: provider_id,
-            name: "Continuation test provider".into(),
-            adapter: provider.clone(),
-        }],
-    )
-    .await
-    .unwrap()
+    let (routes, providers) = crate::scripted_registry(
+        route.clone(),
+        "automatic-answer-continuation-provider",
+        "automatic-answer-continuation-model",
+        provider.clone(),
+    );
+    Runtime::open_with_providers(root, routes, providers)
+        .await
+        .unwrap()
 }
 
 fn set_default_provider_route(runtime: &Runtime, route: &RouteId) {
@@ -226,19 +217,6 @@ fn decision_request(fixture: &DecisionFixture) -> DecisionRequest {
     }
 }
 
-async fn enable_away(runtime: &Runtime) {
-    let policy = runtime.away_policy().await.unwrap();
-    runtime
-        .set_presence(SetPresenceInput {
-            actor: Actor::System,
-            expected_revision: policy.revision,
-            mode: PresenceMode::Away,
-            interval: Some(AwayIntervalId::new()),
-        })
-        .await
-        .unwrap();
-}
-
 async fn harness() -> Harness {
     let provider = Arc::new(ScriptedProvider::new(vec![text_turn(CONTINUATION_OUTPUT)]));
     harness_with_provider(provider).await
@@ -267,7 +245,7 @@ async fn harness_with_provider(provider: Arc<ScriptedProvider>) -> Harness {
     drop(store);
     let runtime = build_runtime(root.path(), &route, &provider).await;
     runtime.pin_project_roots().await.unwrap();
-    enable_away(&runtime).await;
+    crate::set_away(&runtime, Actor::System).await;
     Harness {
         _root: root,
         runtime,

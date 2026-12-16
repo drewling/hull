@@ -1,5 +1,4 @@
 use super::*;
-use hull_runtime::DeliverSeatMessageInput;
 
 #[tokio::test]
 #[expect(
@@ -24,7 +23,6 @@ async fn every_seat_rejects_team_creation_in_an_archived_project() {
         ]),
         text_turn("done"),
     ]).collect()));
-    let provider_id = ProviderId::from("archive-provider");
     let route = RouteId::from("archive-route");
     let database = root.path().join("hull.sqlite");
     let store = Store::open(&database).unwrap();
@@ -41,23 +39,15 @@ async fn every_seat_rejects_team_creation_in_an_archived_project() {
         })
         .unwrap();
     drop(store);
-    let runtime = Runtime::open_with_providers(
-        root.path(),
-        vec![Route::new(
-            route.clone(),
-            provider_id.clone(),
-            "https://example.invalid",
-            "scripted",
-            None,
-        )],
-        vec![ProviderRegistration {
-            id: provider_id,
-            name: "scripted".into(),
-            adapter: provider.clone(),
-        }],
-    )
-    .await
-    .unwrap();
+    let (routes, providers) = crate::scripted_registry(
+        route.clone(),
+        "archive-provider",
+        "scripted",
+        provider.clone(),
+    );
+    let runtime = Runtime::open_with_providers(root.path(), routes, providers)
+        .await
+        .unwrap();
     runtime.pin_project_roots().await.unwrap();
     runtime
         .create_project(source, "Source".into(), source_root)
@@ -68,39 +58,16 @@ async fn every_seat_rejects_team_creation_in_an_archived_project() {
         .create_seat(source, worker, "Worker".into(), "worker".into())
         .await
         .unwrap();
-    let lead = runtime
-        .ensure_default_project_lead(source)
-        .await
-        .unwrap()
-        .designation
-        .seat
-        .unwrap();
+    let lead = crate::default_lead(&runtime, source).await;
     runtime.archive_project(target, true).await.unwrap();
-    runtime
-        .send_to_seat_with_cancellation(
-            DeliverSeatMessageInput {
-                seat: runtime.hull_seat_id(),
-                message: Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "Create the team".into(),
-                    }],
-                ),
-                execution: SeatMessageExecution {
-                    run: RunId::new(),
-                    work: None,
-                    route: route.clone(),
-                    max_output_tokens: None,
-                },
-            },
-            tokio_util::sync::CancellationToken::new(),
-        )
-        .await
-        .unwrap()
-        .wait_for_completion()
-        .await
-        .unwrap();
+    crate::tell_seat(
+        &runtime,
+        runtime.hull_seat_id(),
+        route.clone(),
+        RunId::new(),
+        "Create the team",
+    )
+    .await;
     for seat in [lead, worker] {
         run_team_request(&runtime, source, seat, &route).await;
     }

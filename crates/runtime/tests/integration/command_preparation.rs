@@ -1,18 +1,13 @@
 use hull_core::{ContentBlock, Message, MessageId, ProjectId, Role, RunId};
-use hull_providers::{ProviderId, Route, RouteId};
+use hull_providers::RouteId;
 use hull_runtime::{
-    DeliverSeatMessageInput, ProviderRegistration, Runtime, SeatMessageExecution, ShutdownMode,
-    ToolRegistration,
+    DeliverSeatMessageInput, Runtime, SeatMessageExecution, ShutdownMode, ToolRegistration,
     commands::CommandError,
     testing::{ScriptedProvider, text_turn},
 };
 use std::sync::Arc;
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Verifies both literal host sends through one real Runtime and provider."
-)]
 async fn host_sends_path_like_and_malformed_builtin_text_literally() {
     let root = tempfile::tempdir().unwrap();
     let provider = Arc::new(ScriptedProvider::new(vec![
@@ -20,41 +15,19 @@ async fn host_sends_path_like_and_malformed_builtin_text_literally() {
         text_turn("second"),
     ]));
     let route = RouteId::from("fixture");
-    let provider_id = ProviderId::from("fixture");
+    let (routes, providers) =
+        crate::scripted_registry(route.clone(), "fixture", "model", provider.clone());
     let runtime = Runtime::open_with_tools(
         root.path(),
-        vec![Route::new(
-            route.clone(),
-            provider_id.clone(),
-            "https://example.invalid",
-            "model",
-            None,
-        )],
-        vec![ProviderRegistration {
-            id: provider_id,
-            name: "fixture".into(),
-            adapter: provider.clone(),
-        }],
+        routes,
+        providers,
         vec![ToolRegistration::skill(root.path())],
         None,
     )
     .await
     .unwrap();
     for text in ["/Users/x/file look", "/compact 'free form"] {
-        let input = DeliverSeatMessageInput {
-            seat: runtime.hull_seat_id(),
-            message: Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text { text: text.into() }],
-            ),
-            execution: SeatMessageExecution {
-                run: RunId::new(),
-                work: None,
-                route: route.clone(),
-                max_output_tokens: None,
-            },
-        };
+        let input = crate::chat_input(runtime.hull_seat_id(), route.clone(), RunId::new(), text);
         runtime
             .send_to_seat_with_cancellation(input, tokio_util::sync::CancellationToken::new())
             .await
@@ -154,21 +127,12 @@ async fn hull_chat(
         (0..turns).map(|_| text_turn("ok")).collect(),
     ));
     let route = RouteId::from("fixture");
-    let provider_id = ProviderId::from("fixture");
+    let (routes, providers) =
+        crate::scripted_registry(route.clone(), "fixture", "model", provider.clone());
     let runtime = Runtime::open_with_tools(
         root,
-        vec![Route::new(
-            route.clone(),
-            provider_id.clone(),
-            "https://example.invalid",
-            "model",
-            None,
-        )],
-        vec![ProviderRegistration {
-            id: provider_id,
-            name: "fixture".into(),
-            adapter: provider.clone(),
-        }],
+        routes,
+        providers,
         vec![ToolRegistration::skill(root)],
         None,
     )

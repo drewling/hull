@@ -175,9 +175,8 @@ struct Harness {
 async fn harness(
     root: tempfile::TempDir,
     project: ProjectId,
-    tool_name: &str,
-    arguments: serde_json::Value,
     registration: ToolRegistration,
+    input: &str,
     gate: Option<Arc<ProviderGate>>,
 ) -> Harness {
     let project_root = root.path().join("project");
@@ -185,8 +184,8 @@ async fn harness(
     let provider = Arc::new(ProcessProvider {
         calls: AtomicUsize::new(0),
         plan: ProcessPlan {
-            tool_name: tool_name.into(),
-            arguments,
+            tool_name: "qa.process".into(),
+            arguments: serde_json::json!({ "input": input }),
         },
         observed_result: Arc::new(Mutex::new(None)),
         gate,
@@ -279,6 +278,17 @@ fn generate_command(
                 None,
             )
             .await
+    }
+}
+
+/// One KiB of input and output, and the given timeout.
+fn process_limits(timeout: Duration) -> ProcessLimits {
+    ProcessLimits {
+        timeout,
+        max_input_bytes: 1024,
+        max_output_bytes: 1024,
+        max_fixed_args_bytes: TEST_MAX_FIXED_ARGS_BYTES,
+        max_fixed_args_count: TEST_MAX_FIXED_ARGS_COUNT,
     }
 }
 

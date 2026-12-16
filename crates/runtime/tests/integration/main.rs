@@ -63,3 +63,103 @@ pub(crate) async fn eventually(
     };
     assert!(tokio::time::timeout(timeout, wait).await.is_ok(), "{what}");
 }
+
+/// A user text message to `seat` for `run`, with no work attached and no output limit.
+pub(crate) fn chat_input(
+    seat: hull_core::SeatId,
+    route: impl Into<hull_providers::RouteId>,
+    run: hull_core::RunId,
+    text: &str,
+) -> hull_runtime::DeliverSeatMessageInput {
+    hull_runtime::DeliverSeatMessageInput {
+        seat,
+        message: hull_core::Message::new(
+            hull_core::MessageId::new(),
+            hull_core::Role::User,
+            vec![hull_core::ContentBlock::Text {
+                text: text.to_owned(),
+            }],
+        ),
+        execution: hull_runtime::SeatMessageExecution {
+            run,
+            work: None,
+            route: route.into(),
+            max_output_tokens: None,
+        },
+    }
+}
+
+/// Sends a chat message to `seat` and waits until its run finishes successfully.
+pub(crate) async fn tell_seat(
+    runtime: &hull_runtime::Runtime,
+    seat: hull_core::SeatId,
+    route: impl Into<hull_providers::RouteId>,
+    run: hull_core::RunId,
+    text: &str,
+) {
+    runtime
+        .send_to_seat_with_cancellation(
+            chat_input(seat, route, run, text),
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .unwrap()
+        .wait_for_completion()
+        .await
+        .unwrap();
+}
+
+/// One route on `model` served by `adapter`, registered as the provider named `provider`.
+pub(crate) fn scripted_registry(
+    route: impl Into<hull_providers::RouteId>,
+    provider: &str,
+    model: &str,
+    adapter: std::sync::Arc<dyn hull_providers::Provider>,
+) -> (
+    Vec<hull_providers::Route>,
+    Vec<hull_runtime::ProviderRegistration>,
+) {
+    let id = hull_providers::ProviderId::from(provider);
+    (
+        vec![hull_providers::Route::new(
+            route.into(),
+            id.clone(),
+            "https://example.invalid",
+            model,
+            None,
+        )],
+        vec![hull_runtime::ProviderRegistration {
+            id,
+            name: provider.to_owned(),
+            adapter,
+        }],
+    )
+}
+
+/// Switches the user to Away from the current policy revision, acting as `actor`.
+pub(crate) async fn set_away(runtime: &hull_runtime::Runtime, actor: hull_core::Actor) {
+    let policy = runtime.away_policy().await.unwrap();
+    runtime
+        .set_presence(hull_core::SetPresenceInput {
+            actor,
+            expected_revision: policy.revision,
+            mode: hull_core::PresenceMode::Away,
+            interval: Some(hull_core::AwayIntervalId::new()),
+        })
+        .await
+        .unwrap();
+}
+
+/// The seat of `project`'s default lead, created on first use.
+pub(crate) async fn default_lead(
+    runtime: &hull_runtime::Runtime,
+    project: hull_core::ProjectId,
+) -> hull_core::SeatId {
+    runtime
+        .ensure_default_project_lead(project)
+        .await
+        .unwrap()
+        .designation
+        .seat
+        .unwrap()
+}

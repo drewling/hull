@@ -20,23 +20,9 @@ async fn public_cancel_kills_started_process_and_persists_unknown_effect() {
         "qa.process",
         executable,
         child_args,
-        ProcessLimits {
-            timeout: Duration::from_secs(10),
-            max_input_bytes: 1024,
-            max_output_bytes: 1024,
-            max_fixed_args_bytes: TEST_MAX_FIXED_ARGS_BYTES,
-            max_fixed_args_count: TEST_MAX_FIXED_ARGS_COUNT,
-        },
+        process_limits(Duration::from_secs(10)),
     );
-    let h = Box::pin(harness(
-        root,
-        project,
-        "qa.process",
-        serde_json::json!({"input":""}),
-        registration,
-        None,
-    ))
-    .await;
+    let h = Box::pin(harness(root, project, registration, "", None)).await;
     let cleanup = DetachedChildCleanup(grandchild_pid_path.clone());
     let run = RunId::new();
     let _attempt = AttemptId::FIRST;
@@ -91,24 +77,10 @@ async fn public_cancel_before_provider_tool_proposal_prevents_process_launch() {
         "qa.process",
         "/usr/bin/touch",
         vec![side_effect.to_string_lossy().into_owned()],
-        ProcessLimits {
-            timeout: Duration::from_secs(3),
-            max_input_bytes: 1024,
-            max_output_bytes: 1024,
-            max_fixed_args_bytes: TEST_MAX_FIXED_ARGS_BYTES,
-            max_fixed_args_count: TEST_MAX_FIXED_ARGS_COUNT,
-        },
+        process_limits(Duration::from_secs(3)),
     );
     let gate = Arc::new(ProviderGate::new());
-    let h = Box::pin(harness(
-        root,
-        project,
-        "qa.process",
-        serde_json::json!({"input":""}),
-        registration,
-        Some(gate.clone()),
-    ))
-    .await;
+    let h = Box::pin(harness(root, project, registration, "", Some(gate.clone()))).await;
     let run = RunId::new();
     let generation_command = generate_command(&h, run);
     let generate = tokio::spawn(generation_command);

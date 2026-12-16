@@ -73,15 +73,12 @@ fn project_home_artifact_pages_reauthorize_the_canonical_reference() {
         })
         .unwrap();
     let run = RunId::new();
-    store
-        .begin_run(&hull_store::NewRun {
-            id: run,
-            target: hull_core::RunTarget::Project { project, task },
-            seat: owner,
-            route_id: "test".into(),
-            model: "test".into(),
-        })
-        .unwrap();
+    crate::begin_run(
+        &store,
+        run,
+        hull_core::RunTarget::Project { project, task },
+        owner,
+    );
     store
         .declare_work_completed(
             task,
@@ -216,15 +213,12 @@ fn work_completion_rolls_back_on_activity_failure_and_rejects_a_second_outcome()
         })
         .unwrap();
     let run = RunId::new();
-    store
-        .begin_run(&hull_store::NewRun {
-            id: run,
-            target: hull_core::RunTarget::Project { project, task },
-            seat: owner,
-            route_id: "test".into(),
-            model: "test".into(),
-        })
-        .unwrap();
+    crate::begin_run(
+        &store,
+        run,
+        hull_core::RunTarget::Project { project, task },
+        owner,
+    );
     let connection = rusqlite::Connection::open(&database).unwrap();
     connection
         .execute_batch(
@@ -331,28 +325,22 @@ fn outcome_page_rejects_a_declaration_for_a_different_source_task() {
         })
         .unwrap();
     let reader_run = RunId::new();
-    store
-        .begin_run(&hull_store::NewRun {
-            id: reader_run,
-            target: hull_core::RunTarget::Project {
-                project,
-                task: reader_task,
-            },
-            seat: reader,
-            route_id: "test".into(),
-            model: "test".into(),
-        })
-        .unwrap();
+    crate::begin_run(
+        &store,
+        reader_run,
+        hull_core::RunTarget::Project {
+            project,
+            task: reader_task,
+        },
+        reader,
+    );
     let run = RunId::new();
-    store
-        .begin_run(&hull_store::NewRun {
-            id: run,
-            target: hull_core::RunTarget::Project { project, task },
-            seat: owner,
-            route_id: "test".into(),
-            model: "test".into(),
-        })
-        .unwrap();
+    crate::begin_run(
+        &store,
+        run,
+        hull_core::RunTarget::Project { project, task },
+        owner,
+    );
     store
         .declare_work_completed(
             task,

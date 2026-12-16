@@ -298,15 +298,12 @@ fn duplicate_decision_id_cannot_reset_an_answered_decision() {
 fn bounded_reads_remain_indexed_with_multiple_matching_decision_events() {
     let (directory, store, project, requester, task, item, owner) = setup();
     let run = hull_core::RunId::new();
-    store
-        .begin_run(&hull_store::NewRun {
-            id: run,
-            target: hull_core::RunTarget::Project { project, task },
-            seat: requester,
-            route_id: "route".into(),
-            model: "model".into(),
-        })
-        .unwrap();
+    crate::begin_run(
+        &store,
+        run,
+        hull_core::RunTarget::Project { project, task },
+        requester,
+    );
     let message = hull_core::Message::new(
         hull_core::MessageId::new(),
         hull_core::Role::Assistant,

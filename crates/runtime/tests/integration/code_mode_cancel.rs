@@ -4,10 +4,10 @@ use hull_core::{
     ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId, ToolCall,
     ToolOutcome, ToolSchema,
 };
-use hull_providers::{ProviderId, Route, RouteId};
+use hull_providers::RouteId;
 use hull_runtime::{
-    ProviderRegistration, Runtime, RuntimeTool, SeatMessageExecution, ShutdownMode,
-    ToolExecutionContext, ToolFuture, ToolRegistration, host_tool_registrations,
+    Runtime, RuntimeTool, SeatMessageExecution, ShutdownMode, ToolExecutionContext, ToolFuture,
+    ToolRegistration, host_tool_registrations,
     testing::{ScriptedProvider, tool_turn},
 };
 use tokio_util::sync::CancellationToken;
@@ -41,7 +41,6 @@ async fn cancelling_code_mode_interrupts_javascript_and_drains_worker() {
     let task = TaskId::new();
     let run = RunId::new();
     let route = RouteId::from("code-cancel");
-    let provider_id = ProviderId::from("code-cancel-provider");
     let entered = Arc::new(tokio::sync::Notify::new());
     let mut schema = host_tool_registrations(project, scratch.path(), scratch.path())
         .into_iter()
@@ -57,20 +56,12 @@ async fn cancelling_code_mode_interrupts_javascript_and_drains_worker() {
             "code":"await tools.signal({}); while (true) {}"
         }),
     )]));
+    let (routes, providers) =
+        crate::scripted_registry(route.clone(), "code-cancel-provider", "scripted", provider);
     let runtime = Runtime::open_with_tools(
         scratch.path(),
-        vec![Route::new(
-            route.clone(),
-            provider_id.clone(),
-            "https://example.invalid",
-            "scripted",
-            None,
-        )],
-        vec![ProviderRegistration {
-            id: provider_id,
-            name: "scripted".into(),
-            adapter: provider,
-        }],
+        routes,
+        providers,
         vec![ToolRegistration::new(Arc::new(SignalTool {
             project,
             schema,
@@ -139,7 +130,6 @@ async fn code_mode_result(code: &str) -> String {
     let project = ProjectId::new();
     let (seat, task, run) = (SeatId::new(), TaskId::new(), RunId::new());
     let route = RouteId::from("code-result");
-    let provider_id = ProviderId::from("code-result-provider");
     let mut schema = host_tool_registrations(project, scratch.path(), scratch.path())
         .into_iter()
         .find(|tool| tool.schema().name == "project.list_seats")
@@ -151,20 +141,16 @@ async fn code_mode_result(code: &str) -> String {
         tool_turn("code", "code_mode", serde_json::json!({"code": code})),
         hull_runtime::testing::text_turn("done"),
     ]));
+    let (routes, providers) = crate::scripted_registry(
+        route.clone(),
+        "code-result-provider",
+        "scripted",
+        provider.clone(),
+    );
     let runtime = Runtime::open_with_tools(
         scratch.path(),
-        vec![Route::new(
-            route.clone(),
-            provider_id.clone(),
-            "https://example.invalid",
-            "scripted",
-            None,
-        )],
-        vec![ProviderRegistration {
-            id: provider_id,
-            name: "scripted".into(),
-            adapter: provider.clone(),
-        }],
+        routes,
+        providers,
         vec![ToolRegistration::new(Arc::new(SignalTool {
             project,
             schema,

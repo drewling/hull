@@ -4,10 +4,9 @@ use hull_core::{
     ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId, TodoItem,
     TodoItemId, TodoStatus, ToolOutcome,
 };
-use hull_providers::{ProviderId, Route, RouteId};
+use hull_providers::RouteId;
 use hull_runtime::{
-    DecisionReadContext, DeliverSeatMessageInput, ProviderRegistration, Runtime,
-    SeatMessageExecution,
+    DecisionReadContext, DeliverSeatMessageInput, Runtime, SeatMessageExecution,
     testing::{ScriptedProvider, text_turn, tool_calls_turn},
 };
 use hull_store::Store;
@@ -98,35 +97,16 @@ async fn hull_lead_and_worker_share_ordered_plans_with_revision_conflicts() {
     ]));
     let route = RouteId::from("shared-todo");
     drop(store);
-    let provider_id = ProviderId::from("shared-todo");
-    let runtime = Runtime::open_with_providers(
-        scratch.path(),
-        vec![Route::new(
-            route.clone(),
-            provider_id.clone(),
-            "https://example.invalid",
-            "scripted",
-            None,
-        )],
-        vec![ProviderRegistration {
-            id: provider_id,
-            name: "scripted".into(),
-            adapter: provider.clone(),
-        }],
-    )
-    .await
-    .unwrap();
+    let (routes, providers) =
+        crate::scripted_registry(route.clone(), "shared-todo", "scripted", provider.clone());
+    let runtime = Runtime::open_with_providers(scratch.path(), routes, providers)
+        .await
+        .unwrap();
     runtime
         .create_project(project, "Plans".into(), scratch.path().into())
         .await
         .unwrap();
-    let lead = runtime
-        .ensure_default_project_lead(project)
-        .await
-        .unwrap()
-        .designation
-        .seat
-        .unwrap();
+    let lead = crate::default_lead(&runtime, project).await;
     runtime
         .create_seat(project, worker, "Worker".into(), "worker".into())
         .await

@@ -7,10 +7,10 @@ use hull_core::{
     Actor, ContentBlock, CreateSeatInput, Message, MessageId, ProjectId, Role, RunId, Scope,
     SeatId, TaskId, Timestamp,
 };
-use hull_providers::{ProviderId, Route, RouteId};
+use hull_providers::RouteId;
 use hull_runtime::{
-    HostProviderRouteSettings, ProviderRegistration, Runtime, SeatMessageExecution, ShutdownMode,
-    ToolRegistration, WakeDispatchInput,
+    HostProviderRouteSettings, Runtime, SeatMessageExecution, ShutdownMode, ToolRegistration,
+    WakeDispatchInput,
     testing::{ScriptedProvider, Turn, text_turn, tool_calls_turn, tool_turn},
 };
 use hull_store::Store;
@@ -157,20 +157,11 @@ async fn open_retained_listing_runtime(
     route: RouteId,
     provider: Arc<ScriptedProvider>,
 ) -> Runtime {
+    let (routes, providers) = crate::scripted_registry(route, "worktrees", "scripted", provider);
     let runtime = Runtime::open_with_tools(
         data,
-        vec![Route::new(
-            route,
-            ProviderId::from("worktrees"),
-            "https://example.invalid",
-            "scripted",
-            None,
-        )],
-        vec![ProviderRegistration {
-            id: ProviderId::from("worktrees"),
-            name: "scripted".into(),
-            adapter: provider,
-        }],
+        routes,
+        providers,
         vec![ToolRegistration::project_list_retained_worktrees(project)],
         Some(
             hull_runtime::capture_login_shell_environment(
@@ -223,20 +214,12 @@ async fn check_worktree_cleanup(change_branches: bool) {
     drop(store);
     let seats = Arc::new(Mutex::new(Vec::new()));
     let provider = Arc::new(team_script(seats.clone()));
+    let (routes, providers) =
+        crate::scripted_registry("team", "scripted", "scripted", provider.clone());
     let runtime = Runtime::open_with_tools(
         data.path(),
-        vec![Route::new(
-            RouteId::from("team"),
-            ProviderId::from("scripted"),
-            "https://example.invalid",
-            "scripted",
-            None,
-        )],
-        vec![ProviderRegistration {
-            id: ProviderId::from("scripted"),
-            name: "scripted".into(),
-            adapter: provider.clone(),
-        }],
+        routes,
+        providers,
         vec![
             ToolRegistration::project_file_read(project, &root),
             ToolRegistration::project_edit(project, &root),

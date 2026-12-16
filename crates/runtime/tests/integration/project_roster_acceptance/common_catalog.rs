@@ -1,5 +1,4 @@
 use super::*;
-use hull_runtime::DeliverSeatMessageInput;
 
 #[tokio::test]
 #[expect(
@@ -147,7 +146,6 @@ async fn every_seat_can_use_common_tools_in_an_explicit_project() {
             ])
             .collect(),
     ));
-    let provider_id = ProviderId::from("common-catalog-provider");
     let route = RouteId::from("common-catalog-route");
     let shell_environment = hull_runtime::capture_login_shell_environment(
         std::path::Path::new("/bin/sh"),
@@ -159,20 +157,16 @@ async fn every_seat_can_use_common_tools_in_an_explicit_project() {
     let mut tools = hull_runtime::host_tool_registrations(source, &source_root, root.path());
     tools.push(ToolRegistration::skill(root.path()));
     drop(store);
+    let (routes, providers) = crate::scripted_registry(
+        route.clone(),
+        "common-catalog-provider",
+        "scripted",
+        provider.clone(),
+    );
     let runtime = Runtime::open_with_tools(
         root.path(),
-        vec![Route::new(
-            route.clone(),
-            provider_id.clone(),
-            "https://example.invalid",
-            "scripted",
-            None,
-        )],
-        vec![ProviderRegistration {
-            id: provider_id,
-            name: "scripted".into(),
-            adapter: provider.clone(),
-        }],
+        routes,
+        providers,
         tools,
         Some(shell_environment),
     )
@@ -191,13 +185,7 @@ async fn every_seat_can_use_common_tools_in_an_explicit_project() {
         .create_seat(target, target_seat, "Target worker".into(), "worker".into())
         .await
         .unwrap();
-    let lead = runtime
-        .ensure_default_project_lead(source)
-        .await
-        .unwrap()
-        .designation
-        .seat
-        .unwrap();
+    let lead = crate::default_lead(&runtime, source).await;
     send_host(&runtime, &route).await;
     for seat in [lead, worker] {
         run_team_request(&runtime, source, seat, &route).await;
@@ -310,7 +298,6 @@ async fn hull_lead_and_worker_load_the_same_user_skill() {
     let project = ProjectId::new();
     let worker = SeatId::new();
     let route = RouteId::from("shared-skill");
-    let provider_id = ProviderId::from("shared-skill-provider");
     let environment = hull_runtime::capture_login_shell_environment(
         std::path::Path::new("/bin/sh"),
         vec![("HOME".into(), user_root.as_os_str().to_owned())],
@@ -320,25 +307,16 @@ async fn hull_lead_and_worker_load_the_same_user_skill() {
     .unwrap();
     let mut tools = hull_runtime::host_tool_registrations(project, &project_root, root.path());
     tools.push(ToolRegistration::skill(&user_root));
-    let runtime = Runtime::open_with_tools(
-        root.path(),
-        vec![Route::new(
-            route.clone(),
-            provider_id.clone(),
-            "https://example.invalid",
-            "scripted",
-            None,
-        )],
-        vec![ProviderRegistration {
-            id: provider_id,
-            name: "scripted".into(),
-            adapter: provider.clone(),
-        }],
-        tools,
-        Some(environment),
-    )
-    .await
-    .unwrap();
+    let (routes, providers) = crate::scripted_registry(
+        route.clone(),
+        "shared-skill-provider",
+        "scripted",
+        provider.clone(),
+    );
+    let runtime =
+        Runtime::open_with_tools(root.path(), routes, providers, tools, Some(environment))
+            .await
+            .unwrap();
     runtime
         .create_project(project, "Project".into(), project_root)
         .await
@@ -351,13 +329,7 @@ async fn hull_lead_and_worker_load_the_same_user_skill() {
         .create_seat(project, worker, "Worker".into(), "worker".into())
         .await
         .unwrap();
-    let lead = runtime
-        .ensure_default_project_lead(project)
-        .await
-        .unwrap()
-        .designation
-        .seat
-        .unwrap();
+    let lead = crate::default_lead(&runtime, project).await;
     send_host(&runtime, &route).await;
     for seat in [lead, worker] {
         run_team_request(&runtime, project, seat, &route).await;
@@ -376,31 +348,14 @@ async fn hull_lead_and_worker_load_the_same_user_skill() {
 }
 
 async fn send_host(runtime: &Runtime, route: &RouteId) {
-    runtime
-        .send_to_seat_with_cancellation(
-            DeliverSeatMessageInput {
-                seat: runtime.hull_seat_id(),
-                message: Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "Inspect the target project".into(),
-                    }],
-                ),
-                execution: SeatMessageExecution {
-                    run: RunId::new(),
-                    work: None,
-                    route: route.clone(),
-                    max_output_tokens: None,
-                },
-            },
-            tokio_util::sync::CancellationToken::new(),
-        )
-        .await
-        .unwrap()
-        .wait_for_completion()
-        .await
-        .unwrap();
+    crate::tell_seat(
+        runtime,
+        runtime.hull_seat_id(),
+        route.clone(),
+        RunId::new(),
+        "Inspect the target project",
+    )
+    .await;
 }
 
 fn assert_catalog_and_results(

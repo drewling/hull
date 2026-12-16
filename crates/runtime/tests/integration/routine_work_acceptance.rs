@@ -63,7 +63,6 @@ async fn context_ready_runtime_fixture()
 async fn open_gated_runtime(
     data_dir: &std::path::Path,
 ) -> Result<GatedRuntime, Box<dyn std::error::Error>> {
-    let provider_id = ProviderId::from("routine-context-provider");
     let route = RouteId::from("routine-context-route");
     let started = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
@@ -71,22 +70,13 @@ async fn open_gated_runtime(
         ScriptedProvider::new(vec![text_turn("Routine resumed")])
             .with_gate(started.clone(), release.clone()),
     );
-    let runtime = Runtime::open_with_providers(
-        data_dir,
-        vec![Route::new(
-            route.clone(),
-            provider_id.clone(),
-            "https://example.invalid",
-            "routine-context-model",
-            None,
-        )],
-        vec![ProviderRegistration {
-            id: provider_id,
-            name: "Routine context test provider".into(),
-            adapter: provider.clone(),
-        }],
-    )
-    .await?;
+    let (routes, providers) = crate::scripted_registry(
+        route.clone(),
+        "routine-context-provider",
+        "routine-context-model",
+        provider.clone(),
+    );
+    let runtime = Runtime::open_with_providers(data_dir, routes, providers).await?;
     runtime.set_initial_host_provider_route_settings(HostProviderRouteSettings {
         default_route: Some(route),
         ..HostProviderRouteSettings::default()

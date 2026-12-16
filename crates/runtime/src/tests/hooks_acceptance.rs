@@ -85,6 +85,16 @@ async fn replaced_project_root_cannot_execute_pre_or_post_tool_hooks() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
+/// A scratch root with project and user-data folders for hook configuration.
+fn hook_roots() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    let user_data = root.path().join("user-data");
+    fs::create_dir_all(&project_root).unwrap();
+    fs::create_dir_all(&user_data).unwrap();
+    (root, project_root, user_data)
+}
+
 async fn question_with_blocked_post_hook() -> (
     tempfile::TempDir,
     Runtime,
@@ -92,11 +102,7 @@ async fn question_with_blocked_post_hook() -> (
     RunId,
     tokio::task::JoinHandle<Result<(), RuntimeError>>,
 ) {
-    let root = tempfile::tempdir().unwrap();
-    let project_root = root.path().join("project");
-    let user_data = root.path().join("user-data");
-    fs::create_dir_all(&project_root).unwrap();
-    fs::create_dir_all(&user_data).unwrap();
+    let (root, project_root, user_data) = hook_roots();
     let started = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = started.local_addr().unwrap().port();
     let command =
@@ -203,11 +209,7 @@ fn hook_transcript_text(messages: &[Message]) -> String {
 
 #[tokio::test]
 async fn hook_context_never_exposes_sensitive_values_to_provider_or_transcript() {
-    let root = tempfile::tempdir().unwrap();
-    let project_root = root.path().join("project");
-    let user_data_dir = root.path().join("user-data");
-    fs::create_dir_all(&project_root).unwrap();
-    fs::create_dir_all(&user_data_dir).unwrap();
+    let (root, project_root, user_data_dir) = hook_roots();
     let start = r#"printf '%s' '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"safe start\nCookie:\nfixture-session-value"}}'"#;
     let prompt = r#"printf '%s' '{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"safe prompt\nCredential:\nfixture-prompt-value"}}'"#;
     write_hook_config(
@@ -253,11 +255,7 @@ async fn prompt_veto_hides_multiline_credentials_but_keeps_safe_reasons() {
             "Please add a project summary",
         ),
     ] {
-        let root = tempfile::tempdir().unwrap();
-        let project_root = root.path().join("project");
-        let user_data_dir = root.path().join("user-data");
-        fs::create_dir_all(&project_root).unwrap();
-        fs::create_dir_all(&user_data_dir).unwrap();
+        let (root, project_root, user_data_dir) = hook_roots();
         let output = serde_json::json!({"decision":"block", "reason": reason}).to_string();
         let command = format!("printf '%s' '{output}'");
         write_hook_config(
@@ -297,11 +295,7 @@ async fn prompt_veto_hides_multiline_credentials_but_keeps_safe_reasons() {
 
 #[tokio::test]
 async fn failing_hook_never_exposes_command_or_stderr_credentials() {
-    let root = tempfile::tempdir().unwrap();
-    let project_root = root.path().join("project");
-    let user_data_dir = root.path().join("user-data");
-    fs::create_dir_all(&project_root).unwrap();
-    fs::create_dir_all(&user_data_dir).unwrap();
+    let (root, project_root, user_data_dir) = hook_roots();
     write_hook_config(
         &user_data_dir,
         &serde_json::json!({"hooks":{
@@ -325,11 +319,7 @@ async fn failing_hook_never_exposes_command_or_stderr_credentials() {
 
 #[tokio::test]
 async fn cancelling_prompt_hook_cancels_the_run_without_provider_dispatch() {
-    let root = tempfile::tempdir().unwrap();
-    let project_root = root.path().join("project");
-    let user_data_dir = root.path().join("user-data");
-    fs::create_dir_all(&project_root).unwrap();
-    fs::create_dir_all(&user_data_dir).unwrap();
+    let (root, project_root, user_data_dir) = hook_roots();
     let started = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = started.local_addr().unwrap().port();
     let command =
@@ -646,11 +636,7 @@ async fn assert_team_hook_results(runtime: &Runtime, run: RunId, projects: [Proj
 
 #[tokio::test]
 async fn timed_out_prompt_hook_is_recorded_and_prevents_provider_dispatch() {
-    let root = tempfile::tempdir().unwrap();
-    let project_root = root.path().join("project");
-    let user_data_dir = root.path().join("user-data");
-    fs::create_dir_all(&project_root).unwrap();
-    fs::create_dir_all(&user_data_dir).unwrap();
+    let (root, project_root, user_data_dir) = hook_roots();
     write_hook_config(
         &user_data_dir,
         &serde_json::json!({
@@ -705,11 +691,7 @@ async fn timed_out_prompt_hook_is_recorded_and_prevents_provider_dispatch() {
     reason = "Keep cancellation, paired-result, and no-effect checks in one end-to-end regression."
 )]
 async fn cancelling_pre_tool_use_hook_pairs_outer_call_with_cancelled_result() {
-    let root = tempfile::tempdir().unwrap();
-    let project_root = root.path().join("project");
-    let user_data_dir = root.path().join("user-data");
-    fs::create_dir_all(&project_root).unwrap();
-    fs::create_dir_all(&user_data_dir).unwrap();
+    let (root, project_root, user_data_dir) = hook_roots();
     let started = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = started.local_addr().unwrap().port();
     let command =
@@ -794,11 +776,7 @@ async fn cancelling_pre_tool_use_hook_pairs_outer_call_with_cancelled_result() {
 
 #[tokio::test]
 async fn stop_continuation_respects_the_terminal_unattended_turn_limit() {
-    let root = tempfile::tempdir().unwrap();
-    let project_root = root.path().join("project");
-    let user_data_dir = root.path().join("user-data");
-    fs::create_dir_all(&project_root).unwrap();
-    fs::create_dir_all(&user_data_dir).unwrap();
+    let (root, project_root, user_data_dir) = hook_roots();
     write_hook_config(
         &project_root,
         &serde_json::json!({
@@ -848,11 +826,7 @@ async fn stop_continuation_respects_the_terminal_unattended_turn_limit() {
 
 #[tokio::test]
 async fn stop_continuation_request_carries_the_rejected_draft_before_the_feedback() {
-    let root = tempfile::tempdir().unwrap();
-    let project_root = root.path().join("project");
-    let user_data_dir = root.path().join("user-data");
-    fs::create_dir_all(&project_root).unwrap();
-    fs::create_dir_all(&user_data_dir).unwrap();
+    let (root, project_root, user_data_dir) = hook_roots();
     // Reject only the first draft; the revised answer passes.
     let command = r#"input=$(cat); case "$input" in *"Initial draft"*) printf '%s' '{"hookSpecificOutput":{"hookEventName":"Stop","decision":"continue","reason":"Correct the second paragraph."}}';; esac"#;
     write_hook_config(
@@ -909,11 +883,7 @@ async fn stop_continuation_request_carries_the_rejected_draft_before_the_feedbac
 
 #[tokio::test]
 async fn unattended_turn_limit_saves_the_closing_summary_in_the_transcript() {
-    let root = tempfile::tempdir().unwrap();
-    let project_root = root.path().join("project");
-    let user_data_dir = root.path().join("user-data");
-    fs::create_dir_all(&project_root).unwrap();
-    fs::create_dir_all(&user_data_dir).unwrap();
+    let (root, project_root, user_data_dir) = hook_roots();
     let provider = Arc::new(ScriptedProvider::new(vec![
         tool_turn("round", "shell", serde_json::json!({"command": "true"})),
         text_turn("Closing summary of the work so far"),
@@ -965,11 +935,7 @@ async fn unattended_turn_limit_saves_the_closing_summary_in_the_transcript() {
 
 #[tokio::test]
 async fn stop_continuation_is_not_admitted_after_cancellation_during_the_hook() {
-    let root = tempfile::tempdir().unwrap();
-    let project_root = root.path().join("project");
-    let user_data_dir = root.path().join("user-data");
-    fs::create_dir_all(&project_root).unwrap();
-    fs::create_dir_all(&user_data_dir).unwrap();
+    let (root, project_root, user_data_dir) = hook_roots();
     let marker = root.path().join("stop-hook-started");
     let started = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = started.local_addr().unwrap().port();

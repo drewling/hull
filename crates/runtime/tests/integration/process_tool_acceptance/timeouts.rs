@@ -12,23 +12,9 @@ async fn public_runtime_process_timeout_is_unknown_and_returns_promptly() {
         "qa.process",
         "/bin/sleep",
         vec!["10".into()],
-        ProcessLimits {
-            timeout: Duration::from_millis(150),
-            max_input_bytes: 1024,
-            max_output_bytes: 1024,
-            max_fixed_args_bytes: TEST_MAX_FIXED_ARGS_BYTES,
-            max_fixed_args_count: TEST_MAX_FIXED_ARGS_COUNT,
-        },
+        process_limits(Duration::from_millis(150)),
     );
-    let h = Box::pin(harness(
-        root,
-        project,
-        "qa.process",
-        serde_json::json!({"input":""}),
-        registration,
-        None,
-    ))
-    .await;
+    let h = Box::pin(harness(root, project, registration, "", None)).await;
     let started = Instant::now();
     let result = generate_command(&h, RunId::new()).await;
     assert!(
@@ -66,23 +52,9 @@ async fn public_runtime_timeout_kills_same_group_grandchild_and_reports_an_error
         "qa.process",
         executable,
         child_args,
-        ProcessLimits {
-            timeout: Duration::from_secs(4),
-            max_input_bytes: 1024,
-            max_output_bytes: 1024,
-            max_fixed_args_bytes: TEST_MAX_FIXED_ARGS_BYTES,
-            max_fixed_args_count: TEST_MAX_FIXED_ARGS_COUNT,
-        },
+        process_limits(Duration::from_secs(4)),
     );
-    let h = Box::pin(harness(
-        root,
-        project,
-        "qa.process",
-        serde_json::json!({"input":""}),
-        registration,
-        None,
-    ))
-    .await;
+    let h = Box::pin(harness(root, project, registration, "", None)).await;
     let cleanup = DetachedChildCleanup(grandchild_pid_path.clone());
     let started = Instant::now();
     let generation = tokio::spawn(generate_command(&h, RunId::new()));
@@ -154,25 +126,9 @@ async fn public_runtime_process_drain_deadline_reports_detached_descendant_as_an
             child_pid_path.to_string_lossy().into_owned(),
             readiness_port.to_string(),
         ],
-        ProcessLimits {
-            // The deadline includes process startup; leave room for the child to fork and signal
-            // readiness before the detached-descendant pipe-drain deadline is exercised.
-            timeout: Duration::from_secs(20),
-            max_input_bytes: 1024,
-            max_output_bytes: 1024,
-            max_fixed_args_bytes: TEST_MAX_FIXED_ARGS_BYTES,
-            max_fixed_args_count: TEST_MAX_FIXED_ARGS_COUNT,
-        },
+        process_limits(Duration::from_secs(20)),
     );
-    let h = Box::pin(harness(
-        root,
-        project,
-        "qa.process",
-        serde_json::json!({"input":""}),
-        registration,
-        None,
-    ))
-    .await;
+    let h = Box::pin(harness(root, project, registration, "", None)).await;
     let cleanup = DetachedChildCleanup(child_pid_path.clone());
     let run = RunId::new();
     let started = Instant::now();

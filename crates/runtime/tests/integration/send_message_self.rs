@@ -3,10 +3,9 @@ use std::sync::Arc;
 use hull_core::{
     ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatModelRoute, TaskId,
 };
-use hull_providers::{ProviderId, Route, RouteId};
+use hull_providers::RouteId;
 use hull_runtime::{
-    DeliverSeatMessageInput, ProviderRegistration, Runtime, SeatMessageExecution, ShutdownMode,
-    ToolRegistration,
+    DeliverSeatMessageInput, Runtime, SeatMessageExecution, ShutdownMode, ToolRegistration,
     testing::{ScriptedProvider, text_turn, tool_turn},
 };
 
@@ -19,7 +18,6 @@ async fn project_send_message_rejects_self_target_without_saving_work() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
     let route_id = RouteId::from("provenance");
-    let provider_id = ProviderId::from("provenance");
     let provider = Arc::new(ScriptedProvider::new(vec![
         tool_turn(
             "self-message-call",
@@ -28,20 +26,12 @@ async fn project_send_message_rejects_self_target_without_saving_work() {
         ),
         text_turn("SYN-PROV-SELF-SEND-REJECTED-01"),
     ]));
+    let (routes, providers) =
+        crate::scripted_registry(route_id.clone(), "provenance", "scripted", provider);
     let runtime = Runtime::open_with_tools(
         root.path(),
-        vec![Route::new(
-            route_id.clone(),
-            provider_id.clone(),
-            "https://example.invalid",
-            "scripted",
-            None,
-        )],
-        vec![ProviderRegistration {
-            id: provider_id,
-            name: "provenance".into(),
-            adapter: provider,
-        }],
+        routes,
+        providers,
         vec![ToolRegistration::project_send_message(project)],
         None,
     )
@@ -51,13 +41,7 @@ async fn project_send_message_rejects_self_target_without_saving_work() {
         .create_project(project, "Provenance fixture".into(), root.path().into())
         .await
         .unwrap();
-    let lead = runtime
-        .ensure_default_project_lead(project)
-        .await
-        .unwrap()
-        .designation
-        .seat
-        .unwrap();
+    let lead = crate::default_lead(&runtime, project).await;
     runtime
         .request_seat_model_change(project, lead, SeatModelRoute::new("provenance").unwrap())
         .await

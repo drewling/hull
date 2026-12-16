@@ -13,15 +13,12 @@ fn ready_question() -> (TempDir, Store, ProjectId, DecisionId) {
 
 fn make_ready(store: &Store, project: ProjectId, requester: SeatId, task: TaskId) -> DecisionId {
     let run = hull_core::RunId::new();
-    store
-        .begin_run(&hull_store::NewRun {
-            id: run,
-            target: hull_core::RunTarget::Project { project, task },
-            seat: requester,
-            route_id: "route".into(),
-            model: "model".into(),
-        })
-        .unwrap();
+    crate::begin_run(
+        store,
+        run,
+        hull_core::RunTarget::Project { project, task },
+        requester,
+    );
     let question = request(project, requester, task, TaskId::new());
     let decision = question.id;
     let call = hull_core::ToolCallId::from_uuid(decision.as_uuid());
@@ -194,15 +191,12 @@ fn empty_ambiguous_triage_ids_remain_readable_after_reopen() {
 fn stopped_run_stays_manual_until_hull_repair_is_demonstrated() {
     let (_directory, store, project, requester, task, item, owner) = setup();
     let run = hull_core::RunId::new();
-    store
-        .begin_run(&hull_store::NewRun {
-            id: run,
-            target: hull_core::RunTarget::Project { project, task },
-            seat: requester,
-            route_id: "route".into(),
-            model: "model".into(),
-        })
-        .unwrap();
+    crate::begin_run(
+        &store,
+        run,
+        hull_core::RunTarget::Project { project, task },
+        requester,
+    );
     let mut question = request(project, requester, task, item);
     question.origin.task = None;
     let decision = question.id;

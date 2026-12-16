@@ -195,15 +195,7 @@ fn begin_triage(
         )
         .unwrap();
     let triage = RunId::new();
-    store
-        .begin_run(&NewRun {
-            id: triage,
-            target: RunTarget::Host,
-            seat: decision.owner,
-            route_id: "route".into(),
-            model: "model".into(),
-        })
-        .unwrap();
+    crate::begin_run(store, triage, RunTarget::Host, decision.owner);
     append_answer_call(store, triage, call, input)
 }
 
