@@ -948,6 +948,25 @@ impl Store {
         })
     }
 
+    /// Whether `task` only delivered a reply to `owner` and no request is waiting on what `owner`
+    /// does with it, so a turn that has nothing to add finishes it.
+    ///
+    /// # Errors
+    /// Returns an error if the read fails or a stored ID is malformed.
+    pub fn reply_needs_no_answer(&self, task: TaskId, owner: SeatId) -> Result<bool, StoreError> {
+        if self.open_request(task, owner)?.is_some() {
+            return Ok(false);
+        }
+        self.with_connection(|connection| {
+            Ok(connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1 AND owner=?2
+                     AND requester_seat IS NOT NULL AND reply_message_id IS NOT NULL)",
+                params![task.to_string(), owner.to_string()],
+                |row| row.get(0),
+            )?)
+        })
+    }
+
     /// What `run`'s answer to `request` depends on, read without its transcript: whether it asked
     /// the user a question, whether it handed work to another seat whose reply has not yet
     /// reached it, and its final reply, or else the result it declared for `task`.

@@ -1504,6 +1504,13 @@ async fn answer_lost_between_finishing_and_saving(request_text: &str) {
 /// response is blank: no automatic answer repeats it, and the answer it sent is not answered back.
 #[tokio::test]
 async fn an_explicit_final_answer_is_delivered_once_and_never_echoed() {
+    // Alpha may say nothing at all about the answer it got: that settles its turn too.
+    for acknowledgement in ["Thanks", " "] {
+        explicit_final_answer_settles_both_seats(acknowledgement).await;
+    }
+}
+
+async fn explicit_final_answer_settles_both_seats(acknowledgement: &str) {
     let root = tempfile::tempdir().unwrap();
     let ids = BusySeat {
         project: ProjectId::new(),
@@ -1518,7 +1525,7 @@ async fn an_explicit_final_answer_is_delivered_once_and_never_echoed() {
             serde_json::json!({"to": "Alpha", "text": "Forty beds", "final": true}),
         ),
         text_turn(" "),
-        text_turn("Thanks"),
+        text_turn(acknowledgement),
     ]));
     let runtime = busy_seat_runtime_with_tools(
         root.path(),
@@ -1589,6 +1596,15 @@ async fn an_explicit_final_answer_is_delivered_once_and_never_echoed() {
     assert_eq!(provider.request_count(), 3);
     let heard = provider.requests(|requests| format!("{:?}", requests[2].messages));
     assert_eq!(heard.matches("Message from Bravo").count(), 1, "{heard}");
+    let open: i64 = rusqlite::Connection::open(root.path().join("hull.sqlite"))
+        .unwrap()
+        .query_row(
+            "SELECT COUNT(*) FROM tasks WHERE requester_seat IS NOT NULL AND state<>'completed'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(open, 0, "nothing stays open after {acknowledgement:?}");
 }
 
 /// Reopens the runtime on an existing data directory.

@@ -752,9 +752,19 @@ impl Runtime {
                 )
                 .await
                 {
-                    // An explicit completion leaves nothing to complete, so a blank final answer
-                    // only fails work the run never finished.
-                    Ok(Some(_)) if final_text.trim().is_empty() => {
+                    // An explicit completion leaves nothing to complete, and a reply that came back
+                    // needs no acknowledgement, so a blank final answer only fails work the run
+                    // never finished.
+                    Ok(Some(_))
+                        if final_text.trim().is_empty()
+                            && !matches!(
+                                self.store_call(move |store| {
+                                    store.reply_needs_no_answer(task, owner)
+                                })
+                                .await,
+                                Ok(true)
+                            ) =>
+                    {
                         completed = false;
                         finalization_error.get_or_insert(RuntimeError::EmptyResponse);
                     }
