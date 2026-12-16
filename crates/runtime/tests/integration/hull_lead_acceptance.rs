@@ -164,6 +164,18 @@ async fn ask_user_accepts_paragraph_breaks_and_names_validation_failures() {
                 ),
                 6 => text_turn("Host project-file reference refused"),
                 7 => tool_turn(
+                    "ask-no-question",
+                    "project.ask_user",
+                    serde_json::json!({"options": ["A", "B"]}),
+                ),
+                8 => text_turn("Missing question refused"),
+                9 => tool_turn(
+                    "ask-no-options",
+                    "project.ask_user",
+                    serde_json::json!({"question": "Choose?"}),
+                ),
+                10 => text_turn("Missing options refused"),
+                11 => tool_turn(
                     "ask-project-linebreak",
                     "project.ask_user",
                     serde_json::json!({
@@ -175,12 +187,14 @@ async fn ask_user_accepts_paragraph_breaks_and_names_validation_failures() {
             }),
     );
     let runtime = host_question_runtime(root.path(), provider.clone(), "ask-user-validation").await;
-    let runs = [RunId::new(), RunId::new(), RunId::new(), RunId::new()];
+    let runs: [RunId; 6] = std::array::from_fn(|_| RunId::new());
     for (run, text) in runs.iter().copied().zip([
         "Ask the multiline question",
         "Ask the control-character question",
         "Ask about the control-character option",
         "Ask with a project-file reference",
+        "Ask without a question",
+        "Ask without options",
     ]) {
         crate::tell_seat(
             &runtime,
@@ -228,6 +242,8 @@ async fn ask_user_accepts_paragraph_breaks_and_names_validation_failures() {
             runs[3],
             "project_file references require a project-scoped run",
         ),
+        (runs[4], "`question` is required"),
+        (runs[5], "`options` is required"),
     ] {
         let transcript = runtime
             .transcript_page(None, run, None, 100, 65536)
@@ -240,7 +256,7 @@ async fn ask_user_accepts_paragraph_breaks_and_names_validation_failures() {
             .find_map(|block| match block {
                 ContentBlock::ToolResult(result) => match result.outcome() {
                     hull_core::ToolOutcome::Error { code, message }
-                        if code == "invalid_arguments" =>
+                        if code == "invalid_arguments" || code == "invalid_tool_arguments" =>
                     {
                         Some(message.as_str())
                     }
@@ -307,7 +323,7 @@ async fn ask_user_accepts_paragraph_breaks_and_names_validation_failures() {
         project_inbox.decisions[0].request.question,
         multiline_question
     );
-    assert_eq!(provider.request_count(), 8);
+    assert_eq!(provider.request_count(), 12);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
