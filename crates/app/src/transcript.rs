@@ -95,6 +95,9 @@ pub(crate) struct TranscriptView {
     scroll_motion: scroll_motion::ScrollMotion,
     navigator: navigator::NavigatorState,
     load_task: Option<Task<()>>,
+    /// When the chat last loaded rows or was scrolled, and the wait that releases idle rows.
+    last_used: std::time::Instant,
+    idle_release: Option<Task<()>>,
     error: Option<&'static str>,
     error_owner: std::sync::Arc<()>,
     dismissed_error: Option<std::sync::Arc<()>>,
@@ -752,6 +755,8 @@ impl TranscriptView {
             scroll_motion: scroll_motion::ScrollMotion::default(),
             navigator: navigator::NavigatorState::new(cx),
             load_task: None,
+            last_used: cx.background_executor().now(),
+            idle_release: None,
             error: (!selection_matches)
                 .then_some("Selected seat data does not match this transcript."),
             error_owner: std::sync::Arc::new(()),

@@ -8,6 +8,8 @@ pub(super) const MAX_LOADED_ROWS: usize = 200;
 /// Runs and pages with a row this close to the top visible row stay loaded, and pages this close
 /// to the reading position load again.
 const NEARBY_ROWS: usize = 50;
+/// How long a chat rests before it keeps only the rows near the reading position.
+pub(super) const IDLE_RELEASE: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 
 impl TranscriptView {
     pub(super) fn load_history(&mut self, cx: &mut Context<Self>) {
@@ -215,11 +217,52 @@ impl TranscriptView {
             .map_or(0, |index| index + 1);
     }
 
-    /// Keeps the loaded rows near the reading position. Past `MAX_LOADED_ROWS`, runs with no row
+    /// Keeps the loaded rows near the reading position. Past the limit, runs with no row
     /// near the top visible row are dropped, farthest first; the newest run, the active run and
     /// `keep` stay, but lose their far pages. Then a page or run missing beside the reading
     /// position loads from the saved transcript, so the conversation reads in order.
     pub(super) fn settle_working_set(&mut self, keep: Option<RunId>, cx: &mut Context<Self>) {
+        self.release_rows_when_idle(cx);
+        self.settle_within(MAX_LOADED_ROWS, keep, cx);
+    }
+
+    /// Restarts the rest period, after which the rows away from the reading position leave memory.
+    /// They load again when scrolled back to. A running turn, however quiet, is not a rest.
+    fn release_rows_when_idle(&mut self, cx: &mut Context<Self>) {
+        self.last_used = cx.background_executor().now();
+        if self.idle_release.is_some() {
+            return;
+        }
+        self.idle_release = Some(cx.spawn(async move |this, cx| {
+            let mut wait = IDLE_RELEASE;
+            loop {
+                cx.background_executor().timer(wait).await;
+                let remaining = this.update(cx, |this, cx| {
+                    let running = this
+                        .run_descriptors
+                        .iter()
+                        .any(|descriptor| descriptor.state == Some(hull_core::RunState::Running));
+                    if running || this.find.is_some() {
+                        return Some(IDLE_RELEASE);
+                    }
+                    let rested = cx.background_executor().now() - this.last_used;
+                    if rested < IDLE_RELEASE {
+                        return Some(IDLE_RELEASE - rested);
+                    }
+                    this.idle_release = None;
+                    this.settle_within(0, None, cx);
+                    None
+                });
+                // The view may already be closed.
+                let Ok(Some(remaining)) = remaining else {
+                    return;
+                };
+                wait = remaining;
+            }
+        }));
+    }
+
+    fn settle_within(&mut self, limit: usize, keep: Option<RunId>, cx: &mut Context<Self>) {
         if self.history_load_state != TranscriptHistoryLoadState::Loaded
             || self.scroll_motion.is_active()
             || self
@@ -229,7 +272,7 @@ impl TranscriptView {
         {
             return;
         }
-        if self.rows.len() > MAX_LOADED_ROWS {
+        if self.rows.len() > limit {
             let top = self.list.logical_scroll_top().item_ix;
             let near = top.saturating_sub(NEARBY_ROWS)..top.saturating_add(NEARBY_ROWS);
             let mut far: Vec<_> = self
@@ -256,7 +299,7 @@ impl TranscriptView {
             far.sort_by_key(|(distance, _)| std::cmp::Reverse(*distance));
             let mut dropped = false;
             for (_, run) in far {
-                if self.rows.len() <= MAX_LOADED_ROWS {
+                if self.rows.len() <= limit {
                     break;
                 }
                 self.unload_run(run);
@@ -268,7 +311,7 @@ impl TranscriptView {
             }
             // A Find jump is walking pages to reach its match, so none may drop under it.
             if self.find.as_ref().is_none_or(|find| find.jump.is_none()) {
-                self.drop_far_pages(cx);
+                self.drop_far_pages(limit, cx);
             }
         }
         if self.find.as_ref().is_some_and(|find| find.jump.is_some()) {
@@ -606,12 +649,12 @@ impl TranscriptView {
         Some(start..end + 1)
     }
 
-    /// While a run holds more than `MAX_LOADED_ROWS`, drops its first or last page in memory when
+    /// While more than `limit` rows are loaded, drops a run's first or last page in memory when
     /// that page is the farthest from the reading position. Pages beside the reading position and
     /// the page holding the shown Find match stay, as does one page of every run.
-    fn drop_far_pages(&mut self, cx: &mut Context<Self>) -> bool {
+    fn drop_far_pages(&mut self, limit: usize, cx: &mut Context<Self>) -> bool {
         let mut dropped = false;
-        while self.rows.len() > MAX_LOADED_ROWS {
+        while self.rows.len() > limit {
             let top = self.list.logical_scroll_top().item_ix;
             let near = top.saturating_sub(NEARBY_ROWS)..top.saturating_add(NEARBY_ROWS);
             let shown = self.find.as_ref().and_then(|find| {
