@@ -223,6 +223,20 @@ impl RuntimeHostData {
             .map_err(|error| error.to_string())
     }
 
+    pub(crate) async fn seat_pull_request(
+        &self,
+        project: ProjectId,
+        seat: SeatId,
+    ) -> hull_runtime::PullRequestLookup {
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move { runtime.seat_pull_request(project, seat).await })
+            .await
+            .unwrap_or_else(|_| {
+                hull_runtime::PullRequestLookup::Unavailable("The GitHub lookup failed.".into())
+            })
+    }
+
     pub(crate) async fn remove_project_folder(
         &self,
         project: ProjectId,

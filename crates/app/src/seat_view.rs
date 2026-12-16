@@ -16,6 +16,7 @@ mod header;
 mod instructions;
 mod presentation;
 mod provider_recovery;
+mod pull_request;
 mod queued;
 mod send;
 mod team_tiles;
@@ -242,6 +243,9 @@ pub(crate) struct SeatView {
     model_status_toast: Option<(String, bool)>,
     provider_recovery_task: Option<Task<()>>,
     composer_notice: Option<String>,
+    /// The pull request for the branch this seat's checkout is on; `None` until looked up.
+    pull_request: Option<hull_runtime::PullRequestLookup>,
+    pull_request_task: Option<Task<()>>,
     active: bool,
     unread: bool,
 }
@@ -780,6 +784,8 @@ impl SeatView {
             model_status_toast: None,
             provider_recovery_task: None,
             composer_notice: None,
+            pull_request: None,
+            pull_request_task: None,
             active: true,
             unread: false,
         };
@@ -827,6 +833,7 @@ impl SeatView {
         }
         view.observe_run_changes(cx);
         view.refresh_run_state(cx);
+        view.refresh_pull_request(cx);
         view
     }
 
@@ -995,6 +1002,9 @@ impl SeatView {
         self.project_seat = project_seat;
         self.provider_recovery = recovery;
         self.refresh_run_state(cx);
+        if target_changed || host_changed {
+            self.refresh_pull_request(cx);
+        }
         cx.notify();
         Ok(())
     }
@@ -1094,6 +1104,9 @@ impl SeatView {
                             && let Some(state) = change.state
                         {
                             view.apply_run_transition(target, change.run, state, cx);
+                            if state != RunState::Running {
+                                view.look_up_pull_request(cx);
+                            }
                         }
                     })
                     .is_err()
@@ -1122,6 +1135,7 @@ impl SeatView {
             return;
         }
         self.active = active;
+        self.refresh_pull_request(cx);
         // A welcome left behind while hidden is not a first send.
         self.was_welcome &= active;
         self.composer_glide = None;
