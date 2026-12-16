@@ -365,6 +365,42 @@ impl Runtime {
         Ok(claimed)
     }
 
+    /// Resolves once something a busy seat would read at its next model call is waiting.
+    pub(crate) async fn message_waiting(&self, (project, owner): crate::SeatKey) {
+        let mut changes = self.inner.changes.subscribe();
+        loop {
+            let steered = self.inner.queued_seat_messages.lock().is_ok_and(|queues| {
+                queues
+                    .get(&(project, owner))
+                    .is_some_and(|queue| queue.messages.iter().any(|queued| queued.steer))
+            });
+            if steered {
+                return;
+            }
+            match self
+                .store_call(move |store| store.has_waiting_messages(project, owner))
+                .await
+            {
+                Ok(true) => return,
+                Ok(false) => {}
+                Err(error) => tracing::warn!(%error, "waiting messages could not be read"),
+            }
+            loop {
+                match changes.recv().await {
+                    Ok(crate::RuntimeChange::Run(change)) if change.owner != owner => {}
+                    Ok(crate::RuntimeChange::Data {
+                        project: Some(changed),
+                        ..
+                    }) if project.is_some_and(|project| project != changed) => {}
+                    Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => break,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                        return std::future::pending().await;
+                    }
+                }
+            }
+        }
+    }
+
     fn queued_pending_message_id(
         &self,
         run: RunId,

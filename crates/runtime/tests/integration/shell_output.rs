@@ -1054,3 +1054,100 @@ async fn leftover_child(child: &str, cancel: bool, cleaned: bool) {
     });
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
+
+#[tokio::test]
+async fn a_message_moves_a_foreground_command_to_the_background() {
+    for stop in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let project = ProjectId::new();
+        let (seat, task) = (SeatId::new(), TaskId::new());
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let recorded = seen.clone();
+        let (gate, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+        let provider = Arc::new(
+            ScriptedProvider::new(Vec::new())
+                .with_input_tokens(1)
+                .with_responder(move |call, messages| {
+                    if call == 0 {
+                        return tool_turn(
+                            "shell",
+                            "shell",
+                            json!({"project_id":project,"command":"echo $$ > pid; echo early; while [ ! -f go ]; do sleep 0.02; done; echo late"}),
+                        );
+                    }
+                    recorded
+                        .lock()
+                        .unwrap()
+                        .push(messages.iter().rev().take(2).map(message_text).collect::<String>());
+                    text_turn("Noted")
+                })
+                .with_gate_at_call(1, gate.clone(), release.clone()),
+        );
+        let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
+        runtime
+            .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
+                default_route: Some(RouteId::from("scripted")),
+                configured_routes: vec![RouteId::from("scripted")],
+                ..hull_runtime::HostProviderRouteSettings::default()
+            })
+            .unwrap();
+        create_project_shell_seat(&runtime, project, seat, task).await;
+        let run = RunId::new();
+        let handle = submit_project_shell_run(&runtime, project, seat, task, run).await;
+        let pid_file = root.path().join("project/pid");
+        crate::eventually(Duration::from_secs(30), "the command must start", || {
+            std::fs::read_to_string(&pid_file).is_ok_and(|pid| pid.ends_with('\n'))
+        })
+        .await;
+
+        let mut correction = project_shell_message(seat, project, task, RunId::new());
+        correction.message = Message::from_text(Role::User, "also check the logs");
+        let queued = correction.execution.run;
+        let _correction = runtime
+            .send_to_seat_with_cancellation(correction, tokio_util::sync::CancellationToken::new())
+            .await
+            .unwrap();
+        assert!(runtime.steer_queued_seat_message(queued).unwrap());
+        tokio::time::timeout(Duration::from_secs(30), gate.notified())
+            .await
+            .expect("the seat reads the message while the command runs");
+
+        if stop {
+            runtime.cancel(run).await.unwrap();
+            let pid = std::fs::read_to_string(&pid_file).unwrap();
+            let alive = std::process::Command::new("/bin/kill")
+                .args(["-0", pid.trim()])
+                .output()
+                .unwrap();
+            assert!(
+                !alive.status.success(),
+                "stopping the run stops the command"
+            );
+            runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+            assert_eq!(
+                provider.request_count(),
+                2,
+                "a stopped command wakes nobody"
+            );
+            continue;
+        }
+        release.notify_one();
+        handle.wait_for_completion().await.unwrap();
+        std::fs::write(root.path().join("project/go"), "").unwrap();
+        crate::eventually(Duration::from_secs(30), "the seat must wake", || {
+            provider.request_count() == 3
+        })
+        .await;
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+        let seen = seen.lock().unwrap();
+        assert!(
+            seen[0].contains("also check the logs")
+                && seen[0].contains("early")
+                && seen[0].contains("moved to the background"),
+            "{}",
+            seen[0]
+        );
+        assert!(seen[1].contains("status completed"), "{}", seen[1]);
+        assert_eq!(provider.request_count(), 3, "the command reports once");
+    }
+}

@@ -34,6 +34,10 @@ generation or tool batch: user messages, teammate updates, new requests from Hul
 teammate, and results coming back, whichever work they belong to. Hull chat follows the same
 rule, except that the answers of one grouped handoff are read together once all have arrived.
 
+A foreground shell command does not hold a message back. Once something is waiting, the command
+has two seconds to finish, then moves to the background and wakes the seat when it exits.
+Stopping the run that was waiting for it still stops it.
+
 Send and Return steer by default. Settings > Input can switch them to Queue, which saves a
 separate turn. Command-Return reverses the choice once. A steered message belongs to the seat,
 not to one run, so if the turn ends first the next turn reads it at its first request.

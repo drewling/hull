@@ -398,6 +398,25 @@ impl Store {
         })
     }
 
+    /// Whether a seat's next model call would read anything new.
+    ///
+    /// # Errors
+    /// Returns an error when the waiting messages cannot be read.
+    pub fn has_waiting_messages(
+        &self,
+        project: Option<ProjectId>,
+        seat: SeatId,
+    ) -> Result<bool, StoreError> {
+        self.with_connection(|connection| {
+            for row in Self::read_pending(connection, project, Some(seat))? {
+                if project.is_some() || hull_reply_ready(connection, row.id)? {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        })
+    }
+
     /// Attaches every message from another seat that is waiting for this running seat, including
     /// requests and final answers. Hull reads the answers of one grouped handoff together.
     ///

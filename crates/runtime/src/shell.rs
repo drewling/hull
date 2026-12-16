@@ -36,6 +36,11 @@ pub(super) struct ShellCompletion {
 }
 
 struct ShellTaskState {
+    /// Outlives its run and wakes its seat once when it finishes.
+    wake: bool,
+    /// A waiting message moved this foreground command to the background, so stopping the run
+    /// that was waiting for it still stops it.
+    moved: bool,
     /// The originating run has ended, so its seat may be told about this command.
     run_over: bool,
     /// The seat was stopped, or was already told, so nothing more announces this command.
@@ -65,8 +70,6 @@ struct ShellTask {
     call: ToolCallId,
     command: String,
     started: std::time::Instant,
-    /// Outlives its run and wakes its seat once when it finishes.
-    wake: bool,
     cancellation: CancellationToken,
     state: Mutex<ShellTaskState>,
     join: AsyncMutex<Option<JoinHandle<()>>>,
@@ -158,9 +161,10 @@ impl ShellTasks {
                 .take(200)
                 .collect(),
             started: std::time::Instant::now(),
-            wake,
             cancellation: CancellationToken::new(),
             state: Mutex::new(ShellTaskState {
+                wake,
+                moved: false,
                 run_over: false,
                 announced: false,
                 status: "queued",
@@ -233,26 +237,48 @@ impl ShellTasks {
         Ok(())
     }
 
-    /// Records the outcome and returns the final status and exit code.
-    pub(super) fn finish(
-        &self,
-        id: &str,
-        completion: ShellTaskCompletion,
-    ) -> Option<(&'static str, Option<i32>)> {
+    /// Turns a running foreground command into a waking one. Returns false once it has finished
+    /// or is being stopped, so its result still belongs to the waiting call.
+    pub(super) fn move_to_background(&self, id: &str) -> bool {
+        let Some(task) = self
+            .tasks
+            .lock()
+            .ok()
+            .and_then(|tasks| tasks.get(id).cloned())
+        else {
+            return false;
+        };
+        let Ok(mut state) = task.state.lock() else {
+            return false;
+        };
+        if state.finished_at.is_some() || task.cancellation.is_cancelled() {
+            return false;
+        }
+        state.wake = true;
+        state.moved = true;
+        true
+    }
+
+    /// Records the outcome and returns whether the seat should be woken for it.
+    pub(super) fn finish(&self, id: &str, completion: ShellTaskCompletion) -> bool {
         let Ok(mut tasks) = self.tasks.lock() else {
-            return None;
+            return false;
         };
         // A finished waking task stays readable after its run ends, for a while.
         tasks.retain(|_, task| {
-            !task.wake
-                || task.state.lock().map_or(true, |state| {
-                    state
+            task.state.lock().map_or(true, |state| {
+                !state.wake
+                    || state
                         .finished_at
                         .is_none_or(|at| at.elapsed() < WAKE_TASK_RETENTION)
-                })
+            })
         });
-        let task = tasks.get(id)?;
-        let mut state = task.state.lock().ok()?;
+        let Some(task) = tasks.get(id) else {
+            return false;
+        };
+        let Ok(mut state) = task.state.lock() else {
+            return false;
+        };
         flush_pending_output(&mut state);
         flush_redaction_pending(&mut state);
         state.status = if state.output_failed {
@@ -268,11 +294,12 @@ impl ShellTasks {
         };
         state.cleanup_complete = completion.cleanup_complete;
         state.finished_at = Some(std::time::Instant::now());
-        let ended = (state.status, state.exit_code);
+        // Stopping the command wakes nobody.
+        let wakes = state.wake && state.status != "cancelled";
         let active_permit = state.active_permit.take();
         drop(state);
         drop(active_permit);
-        Some(ended)
+        wakes
     }
 
     pub(super) fn read(
@@ -401,10 +428,20 @@ impl ShellTasks {
         .map_err(|_| ShellTaskAccessError::Unavailable)?
     }
 
+    /// The seat has read a finished command's output to its end, so it needs no wake for it.
+    pub(super) fn result_read(&self, id: &str) {
+        let Ok(tasks) = self.tasks.lock() else { return };
+        if let Some(task) = tasks.get(id)
+            && let Ok(mut state) = task.state.lock()
+        {
+            state.announced = true;
+        }
+    }
+
     /// Records that a run ended. A stopped run's waking commands never announce themselves.
     pub(super) fn run_ended(&self, run: RunId, stopped: bool) {
         let Ok(tasks) = self.tasks.lock() else { return };
-        for task in tasks.values().filter(|task| task.run == run && task.wake) {
+        for task in tasks.values().filter(|task| task.run == run) {
             if let Ok(mut state) = task.state.lock() {
                 state.run_over = true;
                 state.announced |= stopped;
@@ -420,10 +457,11 @@ impl ShellTasks {
         };
         let mut found: Vec<_> = tasks
             .iter()
-            .filter(|(_, task)| task.wake && task.owner == owner)
+            .filter(|(_, task)| task.owner == owner)
             .filter_map(|(id, task)| {
                 let mut state = task.state.lock().ok()?;
-                if !state.run_over || state.announced || state.finished_at.is_none() {
+                if !state.wake || !state.run_over || state.announced || state.finished_at.is_none()
+                {
                     return None;
                 }
                 state.announced = true;
@@ -446,14 +484,22 @@ impl ShellTasks {
             .collect()
     }
 
-    pub(super) async fn finish_run(&self, run: RunId) {
+    /// Stops the commands that end with their run: all but waking ones, and when the run was
+    /// stopped, also those it was waiting for when a message moved them to the background.
+    pub(super) async fn finish_run(&self, run: RunId, stopped: bool) {
         let tasks = self
             .tasks
             .lock()
             .map(|tasks| {
                 tasks
                     .iter()
-                    .filter(|(_, task)| task.run == run && !task.wake)
+                    .filter(|(_, task)| {
+                        task.run == run
+                            && task
+                                .state
+                                .lock()
+                                .map_or(true, |state| !state.wake || (stopped && state.moved))
+                    })
                     .map(|(id, task)| (id.clone(), task.clone()))
                     .collect::<Vec<_>>()
             })
@@ -516,7 +562,8 @@ impl ShellTasks {
             .get(id)
             .cloned()
             .ok_or(ShellTaskAccessError::Missing)?;
-        if task.project != project || task.owner != owner || (task.run != run && !task.wake) {
+        let wakes = task.state.lock().is_ok_and(|state| state.wake);
+        if task.project != project || task.owner != owner || (task.run != run && !wakes) {
             return Err(ShellTaskAccessError::Denied);
         }
         Ok(task)

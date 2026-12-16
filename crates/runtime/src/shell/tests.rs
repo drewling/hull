@@ -269,17 +269,15 @@ fn secret_output_is_redacted_across_streaming_chunks() {
     tasks.mark_running(&handle.id, None).unwrap();
     handle.output.append("stdout", b"token-");
     handle.output.append("stdout", b"value");
-    tasks
-        .finish(
-            &handle.id,
-            ShellTaskCompletion {
-                status: "completed",
-                exit_code: Some(0),
-                detail: None,
-                cleanup_complete: Some(true),
-            },
-        )
-        .unwrap();
+    tasks.finish(
+        &handle.id,
+        ShellTaskCompletion {
+            status: "completed",
+            exit_code: Some(0),
+            detail: None,
+            cleanup_complete: Some(true),
+        },
+    );
     let output = tasks
         .read(&handle.id, project, owner, run, 0, MAX_READ_BYTES)
         .unwrap()
@@ -474,7 +472,7 @@ async fn finishing_a_run_cancels_and_removes_its_background_handles() {
     let run = RunId::new();
     let handle = start_task(&tasks, project, owner, run);
 
-    tasks.finish_run(run).await;
+    tasks.finish_run(run, false).await;
 
     assert!(handle.cancellation.is_cancelled());
     assert!(matches!(
