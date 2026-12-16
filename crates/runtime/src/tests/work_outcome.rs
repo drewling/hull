@@ -172,7 +172,7 @@ async fn completion_fixture(
 }
 
 #[tokio::test]
-async fn cancellation_tool_records_work_without_closing_assignment_or_stopping_run() {
+async fn cancellation_tool_records_work_without_completing_it_or_stopping_run() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
     let seat = SeatId::new();
@@ -234,7 +234,8 @@ async fn cancellation_tool_records_work_without_closing_assignment_or_stopping_r
     assert_eq!(cancellation.evidence, vec![evidence.clone()]);
     assert_eq!(snapshot.evidence[0].artifact, evidence);
     assert!(snapshot.completion.is_none());
-    assert_eq!(snapshot.state, hull_core::TaskState::Pending);
+    // The run ended with nobody owed an answer, so it closed the task.
+    assert_eq!(snapshot.state, hull_core::TaskState::Completed);
     assert_eq!(
         runtime
             .run_record(Some(project), run)
@@ -250,7 +251,7 @@ async fn cancellation_tool_records_work_without_closing_assignment_or_stopping_r
     let store = Store::open(root.path().join("store.sqlite")).unwrap();
     let reopened = store.work_snapshot(project, task, 16).unwrap();
     assert_eq!(reopened.cancellation, Some(cancellation));
-    assert_eq!(reopened.state, hull_core::TaskState::Pending);
+    assert_eq!(reopened.state, hull_core::TaskState::Completed);
 }
 
 #[tokio::test]

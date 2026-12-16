@@ -169,10 +169,11 @@ pub(crate) fn begin_run_in_transaction(
     Ok(context)
 }
 
-/// Closes a task once nothing can continue it: its last run was stopped, or has ended and its
-/// request is answered. A task that only delivered a reply is answered from the start. One with a
-/// question, wake or message still waiting stays open, as does a failed or interrupted run that
-/// owes an answer.
+/// Closes a task once nothing can continue it: its last run was stopped, or has ended and nobody
+/// is owed an answer, because its request is answered, it has no requester or the seat asked
+/// itself. A task that only delivered a reply is answered from the start. One with a question,
+/// wake or message still waiting stays open, as does an ended run that owes its requester an
+/// answer.
 pub(crate) fn close_ended_task(
     transaction: &Transaction<'_>,
     task: TaskId,
@@ -183,7 +184,8 @@ pub(crate) fn close_ended_task(
              WHEN 'completed' THEN 'completed' ELSE 'cancelled' END
      WHERE id=?1 AND state='pending' AND blocked_reason IS NULL
          AND CASE (SELECT state FROM runs WHERE task_id=tasks.id ORDER BY started_at DESC,rowid DESC LIMIT 1)
-             WHEN 'cancelled' THEN 1 WHEN 'running' THEN 0 ELSE reply_message_id IS NOT NULL END
+             WHEN 'cancelled' THEN 1 WHEN 'running' THEN 0
+             ELSE reply_message_id IS NOT NULL OR requester_seat IS NULL OR requester_seat=owner END
          AND EXISTS(SELECT 1 FROM runs WHERE task_id=tasks.id)
          AND NOT EXISTS(SELECT 1 FROM pending_messages WHERE task_id=tasks.id AND claimed_run IS NULL)
          AND NOT EXISTS(SELECT 1 FROM wake_intents WHERE task_id=tasks.id AND state='pending' AND stop_reason IS NULL)
