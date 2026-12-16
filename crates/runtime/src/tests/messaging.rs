@@ -112,7 +112,7 @@ async fn send_message_identifies_invalid_project_and_seat_ids_before_delivery() 
             crate::tools::messaging::send_message(&runtime, context.clone(), &call).await,
             ToolOutcome::Error { ref code, ref message }
                 if code == "unknown_project"
-                    && message == "`project_id` does not name a project. Get a project ID from list_projects."
+                    && message == "`project_id` does not name a project. For a seat in your own project, omit it and use `to`. Otherwise copy the exact ID from list_projects."
         ));
     }
     let project = ProjectId::new();

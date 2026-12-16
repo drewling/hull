@@ -666,7 +666,7 @@ async fn write_file_explains_null_and_hash_and_never_treats_quoted_null_as_creat
 }
 
 #[tokio::test]
-async fn patch_names_the_missing_boundary_marker() {
+async fn a_rejected_patch_says_what_to_correct() {
     for (patch, expected) in [
         (
             "*** Update File: notes.txt\n*** End Patch",
@@ -676,6 +676,18 @@ async fn patch_names_the_missing_boundary_marker() {
             "*** Begin Patch\n*** Update File: notes.txt",
             "*** End Patch",
         ),
+        (
+            "*** Begin Patch\n*** Update File: notes.txt\n-before\n+after\n*** End Patch",
+            "put an @@ line before",
+        ),
+        (
+            "*** Begin Patch\n*** Update File: notes.txt\n@@\nbefore\n*** End Patch",
+            "start with a space for context",
+        ),
+        (
+            "*** Begin Patch\n*** Update File: notes.txt\n@@\n-other\n+after\n*** End Patch",
+            "project.read_file in this run",
+        ),
     ] {
         let (code, message, _) = tool_error_for(
             "project.apply_patch",
@@ -683,7 +695,15 @@ async fn patch_names_the_missing_boundary_marker() {
             ToolRegistration::project_apply_patch,
         )
         .await;
-        assert_eq!(code, "invalid_patch");
+        let unread = expected.starts_with("project.read_file");
+        assert_eq!(
+            code,
+            if unread {
+                "read_required"
+            } else {
+                "invalid_patch"
+            }
+        );
         assert!(message.contains(expected), "{message}");
     }
 }

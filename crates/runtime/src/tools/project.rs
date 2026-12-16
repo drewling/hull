@@ -559,7 +559,7 @@ pub(crate) fn project_apply_patch_schema() -> hull_core::ToolSchema {
         "project.apply_patch",
         serde_json::json!({
             "type": "object",
-            "description": "Apply a V4A file patch. Operation paths are relative to your working folder unless absolute; parent components and symlinks are followed. Operations: `*** Add File: path` (every body line starts with +), `*** Update File: path` (hunks introduced by @@), and `*** Delete File: path` (no body). The patch starts with `*** Begin Patch` and ends with `*** End Patch`. Read existing targets before updating them, and read the whole file before deleting it.",
+            "description": "Apply a V4A file patch. Operation paths are relative to your working folder unless absolute; parent components and symlinks are followed. Operations: `*** Add File: path` (every body line starts with +), `*** Update File: path` (each hunk is an @@ line, then lines that each start with a space for context, - to remove or + to add), and `*** Delete File: path` (no body). The patch starts with `*** Begin Patch` and ends with `*** End Patch`. Read existing targets before updating them, and read the whole file before deleting it.",
             "properties": {"project_id": {"type": "string", "description": "Target project ID; omit to use the current project."}, "patch": {"type": "string"}},
             "required": ["patch"],
             "additionalProperties": false
@@ -636,7 +636,7 @@ pub(crate) fn project_set_working_directory_schema() -> hull_core::ToolSchema {
             "type": "object",
             "description": "Set the folder your shell and file tools start from, relative to your checkout: the project root, or your own Git worktree.",
             "properties": {
-                "path": {"type": ["string", "null"], "description": "Directory relative to your checkout. Use null to return to the checkout's root."}
+                "path": {"type": ["string", "null"], "description": "Directory relative to your checkout, such as `crates/app`; never absolute, `.` or `..`. Use null to return to the checkout's root."}
             },
             "required": ["path"],
             "additionalProperties": false

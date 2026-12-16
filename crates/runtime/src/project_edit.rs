@@ -57,7 +57,7 @@ impl ReadLedger {
                     && key.4 == path
             })
             .max_by_key(|(key, _)| key.3)
-            .ok_or("read the project file before editing it")?;
+            .ok_or("read this file with project.read_file in this run, using this exact path, then edit it in your next response. A read from an earlier run, another path to the file, or shell output does not count")?;
         if key.3 == edit_round && !receipt.usable_in_same_round {
             return Err(
                 "the file was read in this response. Use that result in your next response without rereading",

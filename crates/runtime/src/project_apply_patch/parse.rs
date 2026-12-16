@@ -41,7 +41,9 @@ pub(super) fn parse_patch(patch_text: &str) -> Result<Vec<Operation>, ApplyPatch
     lines.remove(0);
     lines.pop();
     if lines.is_empty() {
-        return Err(ApplyPatchError::InvalidPatch("patch has no operations"));
+        return Err(ApplyPatchError::InvalidPatch(
+            "add at least one `*** Add File: path`, `*** Update File: path` or `*** Delete File: path`",
+        ));
     }
 
     let mut operations = Vec::new();
@@ -54,7 +56,9 @@ pub(super) fn parse_patch(patch_text: &str) -> Result<Vec<Operation>, ApplyPatch
             let mut added = Vec::new();
             while index < lines.len() && !is_operation_header(lines[index]) {
                 let Some(line) = lines[index].strip_prefix('+') else {
-                    return Err(ApplyPatchError::InvalidPatch("add lines must begin with +"));
+                    return Err(ApplyPatchError::InvalidPatch(
+                        "every line of an added file must start with +, including blank lines",
+                    ));
                 };
                 added.push(line.to_owned());
                 index += 1;
@@ -76,22 +80,26 @@ pub(super) fn parse_patch(patch_text: &str) -> Result<Vec<Operation>, ApplyPatch
                         end_of_file: false,
                     });
                 } else if line == END_OF_FILE {
-                    let hunk = current
-                        .as_mut()
-                        .ok_or(ApplyPatchError::InvalidPatch("EOF marker outside a hunk"))?;
+                    let hunk = current.as_mut().ok_or(ApplyPatchError::InvalidPatch(
+                        "put an @@ line before the end-of-file marker",
+                    ))?;
                     hunk.end_of_file = true;
                 } else {
-                    let hunk = current
-                        .as_mut()
-                        .ok_or(ApplyPatchError::InvalidPatch("change line outside a hunk"))?;
+                    let hunk = current.as_mut().ok_or(ApplyPatchError::InvalidPatch(
+                        "put an @@ line before the first changed line",
+                    ))?;
                     let (prefix, body) = line
                         .split_at_checked(1)
-                        .ok_or(ApplyPatchError::InvalidPatch("empty change line"))?;
+                        .ok_or(ApplyPatchError::InvalidPatch("a blank line in a hunk still needs a prefix: a space for context, - to remove or + to add"))?;
                     match prefix {
                         " " => hunk.lines.push(HunkLine::Context(body.to_owned())),
                         "-" => hunk.lines.push(HunkLine::Remove(body.to_owned())),
                         "+" => hunk.lines.push(HunkLine::Add(body.to_owned())),
-                        _ => return Err(ApplyPatchError::InvalidPatch("unknown hunk line prefix")),
+                        _ => {
+                            return Err(ApplyPatchError::InvalidPatch(
+                                "every hunk line must start with a space for context, - to remove or + to add",
+                            ));
+                        }
                     }
                 }
                 index += 1;
@@ -100,17 +108,23 @@ pub(super) fn parse_patch(patch_text: &str) -> Result<Vec<Operation>, ApplyPatch
                 hunks.push(hunk);
             }
             if hunks.is_empty() {
-                return Err(ApplyPatchError::InvalidPatch("update has no hunks"));
+                return Err(ApplyPatchError::InvalidPatch(
+                    "an update needs a hunk: an @@ line, then the changed lines",
+                ));
             }
             operations.push(Operation::Update { path, hunks });
         } else if let Some(path) = header.strip_prefix(DELETE) {
             let path = parse_path(path)?;
             if index < lines.len() && !is_operation_header(lines[index]) {
-                return Err(ApplyPatchError::InvalidPatch("delete operation has a body"));
+                return Err(ApplyPatchError::InvalidPatch(
+                    "remove the lines under `*** Delete File: path`; a deletion has no body",
+                ));
             }
             operations.push(Operation::Delete { path });
         } else {
-            return Err(ApplyPatchError::InvalidPatch("unknown operation header"));
+            return Err(ApplyPatchError::InvalidPatch(
+                "each operation must start with `*** Add File: path`, `*** Update File: path` or `*** Delete File: path`",
+            ));
         }
     }
     Ok(operations)

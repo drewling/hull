@@ -35,7 +35,7 @@ pub(crate) async fn set_working_directory(
             Err(_) => {
                 return error(
                     "invalid_working_directory_path",
-                    "path must be a non-empty project-relative directory",
+                    "path must be relative to your checkout, such as `crates/app`, with no leading `/`, `./` or `..`. Use null for the checkout's root.",
                 );
             }
         },

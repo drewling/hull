@@ -159,7 +159,7 @@ impl ToolRegistration {
 fn unknown_project() -> ToolOutcome {
     tool_error(
         "unknown_project",
-        "`project_id` does not name a project. Get a project ID from list_projects.",
+        "`project_id` does not name a project. For a seat in your own project, omit it and use `to`. Otherwise copy the exact ID from list_projects.",
     )
 }
 

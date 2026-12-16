@@ -157,7 +157,8 @@ fn value_error(value: &Value, schema: &Value) -> Option<String> {
     if let Some(values) = schema.get("enum").and_then(Value::as_array)
         && !values.contains(value)
     {
-        return Some("choose one of the listed values".into());
+        let listed: Vec<_> = values.iter().map(Value::to_string).collect();
+        return Some(format!("use one of {}", listed.join(", ")));
     }
     if let (Some(min), Some(max)) = (
         schema.get("minimum").and_then(Value::as_i64),
@@ -288,6 +289,10 @@ mod tests {
         assert_eq!(
             tool_arguments_error(&schema, &json!({"path":42})).unwrap(),
             r#"`path`: expected "string""#
+        );
+        assert_eq!(
+            tool_arguments_error(&json!({"enum":["run","start"]}), &json!({})).unwrap(),
+            r#"use one of "run", "start""#
         );
         assert!(!supported_host_tool_schema(
             &json!({"type":"integer","minimum":5,"maximum":1})

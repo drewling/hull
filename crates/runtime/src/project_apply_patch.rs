@@ -77,9 +77,13 @@ pub(crate) enum ApplyPatchError {
     MissingParentDirectory,
     #[error("patch path appears more than once")]
     DuplicatePath,
-    #[error("patch target does not match the file")]
+    #[error(
+        "a hunk's context or removed lines do not match the file. Copy them exactly from your latest read, including indentation, in file order"
+    )]
     InvalidContext,
-    #[error("patch operation does not match the file state")]
+    #[error(
+        "Add File needs a path that does not exist yet. Update File and Delete File need one that does"
+    )]
     InvalidFileState,
     #[error("project files could not be staged safely")]
     FilesystemFailure,
@@ -115,7 +119,10 @@ impl Runtime {
             .get("patch")
             .and_then(serde_json::Value::as_str)
         else {
-            return patch_error("invalid_patch", "patch must be a V4A patch string");
+            return patch_error(
+                "invalid_patch",
+                "send the V4A patch as text in `patch`, from `*** Begin Patch` to `*** End Patch`",
+            );
         };
         let operations = match parse_patch(patch) {
             Ok(operations) => operations,
