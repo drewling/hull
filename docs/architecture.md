@@ -428,6 +428,13 @@ streams finished. Median app RSS over 66 samples with all streams active was
 seat switching and previews measured 103.0 / 113.5 / 113.5 MiB over 20 cycles
 and 103.2 / 116.2 / 116.2 over 60. Sampling can miss brief peaks during PNG capture.
 
+On 2026-12-15, signed Dev 1a7f9a3fc measured 125.7 MiB app RSS and a 115 MB physical footprint with one
+empty seat, and 124.9 MiB and 114 MB with 600 tool calls of history. No build ran during either sample.
+A minimal AppKit and Metal window with no Hull code, the same 1280 × 800 at 2×, measured 84 MiB RSS and
+95 MB footprint. It holds the same two 16 MB drawables and about 39 MB of driver-owned GPU memory. Hull
+added about 19 MB of footprint: 17 MB of live heap, the rest fonts, metadata and allocator slack. The
+window alone exceeds the 64 MiB target on a Retina display (#7049).
+
 ## GOAL item to modules
 
 Numbers are the requirement numbers in GOAL.md.

@@ -25,5 +25,6 @@ python3 scripts/tests/check_design_layout.py || fail=1
 python3 scripts/tests/build_changelog.py || fail=1
 python3 scripts/tests/worktree_cargo_target.py || fail=1
 python3 scripts/tests/prune_targets.py || fail=1
+python3 scripts/tests/measure_seats.py || fail=1
 
 exit "$fail"

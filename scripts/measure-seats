@@ -24,6 +24,9 @@ The runtime rows run one Runtime with N seats against a scripted provider that n
 work phase is Hull's own cost per turn, not model latency. The app rows launch hull-app on a scratch
 data directory; they open a real window. Nothing touches Application Support/Hull.
 Build the app first with scripts/ui-capture/dev.sh build.
+
+A Rust build on the same Mac skews every figure. The run refuses to start beside one, and fails with
+no report if one starts while it samples.
 """
 import argparse, http.server, json, os, platform, re, shutil, signal, statistics, subprocess, sys, tempfile, threading, time
 from contextlib import ExitStack, contextmanager, suppress
@@ -37,6 +40,36 @@ OWNER = (Path.home() / "Library/Application Support/Hull").resolve()
 
 def command_output(*command):
     return subprocess.run(command, capture_output=True, text=True, check=True).stdout.strip()
+
+
+def building():
+    """Whether any Cargo or rustc process is running on this Mac."""
+    names = {Path(name).name for name in command_output("ps", "-axo", "comm=").splitlines()}
+    return bool(names & {"cargo", "cargo-nextest", "rustc"})
+
+
+@contextmanager
+def quiet_machine():
+    """Fail the measurement if a build runs before or during it."""
+    if building():
+        sys.exit("a Rust build is running; measure again once it finishes")
+    done, overlapped = threading.Event(), threading.Event()
+
+    def watch():
+        while not done.wait(0.5):
+            if building():
+                overlapped.set()
+                return
+
+    watcher = threading.Thread(target=watch)
+    watcher.start()
+    try:
+        yield
+    finally:
+        done.set()
+        watcher.join()
+    if overlapped.is_set() or building():
+        sys.exit("a Rust build ran during the measurement; discard it and measure again")
 
 
 def sample(pid):
@@ -321,21 +354,22 @@ def main():
     if (args.app or args.app_stream or args.app_ui) and not Path(app).exists():
         sys.exit("run scripts/ui-capture/dev.sh build first")
 
-    stream = None
-    if args.app_stream:
-        with tempfile.TemporaryDirectory(prefix="hull-measure-") as scratch:
-            stream = measure_app_stream(app, str(TARGET / "signed/hull"), args.app_stream, scratch)
-
-    ui = measure_app_ui(args.app_ui) if args.app_ui else None
-    rows = {}
-    for seats in counts:
-        with tempfile.TemporaryDirectory(prefix="hull-measure-") as scratch:
-            assert OWNER not in Path(scratch).resolve().parents and Path(scratch).resolve() != OWNER
-            row = {"runtime": measure_runtime(binary, seats, args.idle, args.rounds, args.periods, scratch)}
-        if args.app:
+    with quiet_machine():
+        stream = None
+        if args.app_stream:
             with tempfile.TemporaryDirectory(prefix="hull-measure-") as scratch:
-                row["app_idle"] = measure_app(app, seats, binary, args.app_settle, args.app_seconds, args.app_rounds, scratch)
-        rows[str(seats)] = row
+                stream = measure_app_stream(app, str(TARGET / "signed/hull"), args.app_stream, scratch)
+
+        ui = measure_app_ui(args.app_ui) if args.app_ui else None
+        rows = {}
+        for seats in counts:
+            with tempfile.TemporaryDirectory(prefix="hull-measure-") as scratch:
+                assert OWNER not in Path(scratch).resolve().parents and Path(scratch).resolve() != OWNER
+                row = {"runtime": measure_runtime(binary, seats, args.idle, args.rounds, args.periods, scratch)}
+            if args.app:
+                with tempfile.TemporaryDirectory(prefix="hull-measure-") as scratch:
+                    row["app_idle"] = measure_app(app, seats, binary, args.app_settle, args.app_seconds, args.app_rounds, scratch)
+            rows[str(seats)] = row
 
     report = {
         "machine": f"{command_output('sysctl', '-n', 'machdep.cpu.brand_string')}, {int(command_output('sysctl', '-n', 'hw.memsize')) // 2**30} GB, macOS {platform.mac_ver()[0]}",
