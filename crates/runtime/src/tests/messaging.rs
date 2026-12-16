@@ -1443,7 +1443,11 @@ async fn answer_lost_between_finishing_and_saving(request_text: &str) {
         owner: ids.bravo,
         input: vec![saved_input(
             id,
-            ("Alpha (a teammate on this project)", "Alpha", request_text),
+            (
+                "Alpha (a teammate on this project)",
+                "Queue / Alpha",
+                request_text,
+            ),
         )],
     };
     runtime
@@ -1565,7 +1569,7 @@ async fn explicit_final_answer_settles_both_seats(acknowledgement: &str) {
                 id,
                 (
                     "Alpha (a teammate on this project)",
-                    "Alpha",
+                    "Queue / Alpha",
                     "Count the beds",
                 ),
             )],
@@ -1669,7 +1673,7 @@ async fn a_slow_first_load_still_delivers_messages_in_order() {
             owner: ids.bravo,
             input: vec![saved_input(
                 id,
-                ("Alpha (a teammate on this project)", "Alpha", text),
+                ("Alpha (a teammate on this project)", "Queue / Alpha", text),
             )],
         };
         runtime
