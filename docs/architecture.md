@@ -66,7 +66,8 @@ a missing measurement is not a pass, and a miss means investigate, not relabel.
 | Scroll at 60 Hz | at most 1% missed frames, no stall over 100 ms |
 | Scroll input to visible update | p95 50 ms, p99 100 ms |
 | Local command and selection feedback | p95 100 ms, p99 200 ms |
-| Extra UI RSS over Runtime | median 64 MiB at 1 idle seat, 128 MiB at 20 active; peak 256 MiB at 100-seat render stress |
+| Idle UI RSS over a blank AppKit and Metal window, same size and scale | median 64 MiB at 1 seat |
+| Extra UI RSS over Runtime | median 128 MiB at 20 active seats; peak 256 MiB at 100-seat render stress |
 
 Startup, idle RSS and idle CPU at 1, 5 and 20 seats: `crates/cli/examples/footprint.rs` (the
 command is in its doc comment).
@@ -433,7 +434,8 @@ empty seat, and 124.9 MiB and 114 MB with 600 tool calls of history. No build ra
 A minimal AppKit and Metal window with no Hull code, the same 1280 × 800 at 2×, measured 84 MiB RSS and
 95 MB footprint. It holds the same two 16 MB drawables and about 39 MB of driver-owned GPU memory. Hull
 added about 19 MB of footprint: 17 MB of live heap, the rest fonts, metadata and allocator slack. The
-window alone exceeds the 64 MiB target on a Retina display (#7049).
+window alone exceeds 64 MiB on a Retina display, so the idle budget now counts what Hull adds above it:
+about 41 MiB RSS here (#7049). Earlier idle entries used the old basis, RSS over Runtime.
 
 ## GOAL item to modules
 
