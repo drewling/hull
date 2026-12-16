@@ -18,7 +18,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 - Messages between seats show the sender's project and pod.
 - Seat icons use richer colours that are easier to tell apart.
 - When a tool call is rejected, seats are told what to correct.
-- A chat left alone for five minutes keeps less in memory and loads the rest when you scroll.
+- Apple now notarizes every release, so macOS can check the download before you open it.
 
 ### Fixed
 
