@@ -236,6 +236,15 @@ impl DecisionsView {
         let command = input.answer.command;
         let data = self.data.clone();
         let window_handle = self.window_handle;
+        let confirmation = self.state.selected().map(|snapshot| {
+            let request = &snapshot.request;
+            let requester = super::seat_name(
+                request.scope.project(),
+                request.origin.requester,
+                &self.state.seat_names,
+            );
+            format!("Answer sent to {requester}")
+        });
         self.answer_task = Some(cx.spawn(async move |this, cx| {
             let result = data.answer_decision(input).await;
             let retryable = matches!(&result, Err(AnswerSubmissionError::RetrySameCommand(_)));
@@ -270,13 +279,13 @@ impl DecisionsView {
                 cx.notify();
                 (this.state.can_retry_answer(), confirmed)
             });
-            if matches!(&applied, Ok((_, true))) {
+            if let (Some(confirmation), Ok((_, true))) = (confirmation, &applied) {
                 cx.update_window(window_handle, |_, window, cx| {
                     use crate::toast_stack::ToastWindowExt as _;
                     window.push_toast(
                         crate::toast_stack::Notice::default()
                             .id1::<DecisionsView>("answer-recorded")
-                            .message("Answer recorded"),
+                            .message(confirmation),
                         cx,
                     );
                 })
