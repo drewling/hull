@@ -254,16 +254,7 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
     if let Some(focus) = spec.focus.as_ref() {
         control = control.track_focus(focus);
     }
-    let tooltip_id = format!("{id}.tooltip");
-    let control = if spec.suffix == "voice-record" && !props.record_enabled {
-        div()
-            .id(tooltip_id)
-            .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
-            .child(control)
-            .into_any_element()
-    } else {
-        control.tooltip(tooltip).into_any_element()
-    };
+    let control = control.tooltip(tooltip);
     let control = if spec.suffix == "voice-record" && props.model_missing {
         div()
             .relative()
@@ -279,7 +270,7 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
             )
             .into_any_element()
     } else {
-        control
+        control.into_any_element()
     };
     Some(focusable(
         control,
