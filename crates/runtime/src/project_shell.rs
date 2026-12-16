@@ -351,10 +351,7 @@ impl Runtime {
         let completions = self.inner.shell_tasks.take_completions(owner);
         // A result goes to the turn that serves the request of the run that started the command,
         // so that turn answers it. Commands of different requests are told apart.
-        let mut groups: Vec<(
-            Option<(hull_core::TaskId, String)>,
-            Vec<shell::ShellCompletion>,
-        )> = Vec::new();
+        let mut groups = Vec::<(_, Vec<shell::ShellCompletion>)>::new();
         for completion in completions {
             let run = completion.run;
             let origin = match project {

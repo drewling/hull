@@ -879,18 +879,17 @@ impl Runtime {
             }
             if terminal_state == Some(RunState::Completed)
                 && let Some(project) = project
+                && !joined_tasks.is_empty()
             {
-                if !joined_tasks.is_empty() {
-                    // Answered together, so a sender with several requests here hears back once.
-                    let own = task.filter(|_| answers_own_task);
-                    self.send_final_answer(crate::tools::messaging::FinalAnswer {
-                        run,
-                        project,
-                        tasks: own.into_iter().chain(joined_tasks).collect(),
-                        seat: owner,
-                    })
-                    .await;
-                }
+                // Answered together, so a sender with several requests here hears back once.
+                let own = task.filter(|_| answers_own_task);
+                self.send_final_answer(crate::tools::messaging::FinalAnswer {
+                    run,
+                    project,
+                    tasks: own.into_iter().chain(joined_tasks).collect(),
+                    seat: owner,
+                })
+                .await;
             }
             if let Some(error) = finalization_error {
                 return Err(error);
