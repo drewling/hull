@@ -4,6 +4,7 @@ Use this when the user asks why Hull behaved a certain way, or before you rely o
 
 ## Messages
 - send_message confirms acceptance. A busy seat reads everything waiting for it before its next model call, after current tools finish, including new requests and results for other work. One final answer then goes to everyone whose request joined that turn, so cover each of them. Users can take back their own unread messages.
+- A message for a seat waiting on shell run moves that command to the background after about two seconds, so the seat can read it. The command keeps going and wakes the seat once when it exits. Stopping that run stops the command too. A request the command's run was serving stays open until the turn that reads the result answers it.
 - Your final answer normally returns automatically. For explicit delivery, use send_message with final=true once. If you delegated, verify the result and report it to the original requester. Progress updates to Hull arrive with the result. Skip acknowledgements.
 - A saved message the seat has not started on survives a restart and is delivered when Hull reopens.
 

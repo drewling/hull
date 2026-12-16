@@ -12,6 +12,13 @@ pub(crate) fn interrupt_unfinished(transaction: &Transaction<'_>) -> Result<(), 
     for run_text in running {
         let run = load_run(transaction, parse_id::<RunId>(&run_text)?)?;
         end_run(transaction, &run.context, RunState::Interrupted, None)?;
+        // The app stopped some time ago, so the run ended with the last thing it recorded.
+        transaction.execute(
+            "UPDATE runs SET ended_at=MAX(started_at,
+                COALESCE((SELECT MAX(created_at) FROM transcripts WHERE run_id=?1),''),
+                COALESCE((SELECT MAX(at) FROM usage WHERE run_id=?1),'')) WHERE id=?1",
+            [&run_text],
+        )?;
     }
     Ok(())
 }

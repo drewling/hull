@@ -1,5 +1,5 @@
 use super::*;
-use hull_core::{Actor, CreateWorkInput};
+use hull_core::{Actor, CreateWorkInput, TaskState};
 use hull_core::{
     ContentBlock, Message, MessageId, Role, RunId, RunState, RunTarget, TaskId, Timestamp,
 };
@@ -357,7 +357,7 @@ fn concurrent_final_replies_settle_a_request_once() {
                 let barrier = barrier.clone();
                 scope.spawn(move || {
                     barrier.wait();
-                    store.insert_final_reply_message(reply, None, request)
+                    store.insert_final_reply_message(reply, None, &[request])
                 })
             })
             .collect::<Vec<_>>();
@@ -453,7 +453,9 @@ fn waiting_hull_admits_both_final_answers_once_after_reopen() {
         ..run.clone()
     };
     store.begin_run(&edit).unwrap();
-    store.insert_final_reply_message(&quick, None, a).unwrap();
+    store
+        .insert_final_reply_message(&quick, None, &[a])
+        .unwrap();
     assert!(store.waiting_hull_assignment(a).unwrap());
     let (b, slow) = assign(edit.id, "Slow");
     store
@@ -499,7 +501,7 @@ fn waiting_hull_admits_both_final_answers_once_after_reopen() {
         })
         .unwrap();
     store
-        .insert_final_reply_message_for_run(&slow, None, (sender, None), b)
+        .insert_final_reply_message_for_run(&slow, None, (sender, None), &[b])
         .unwrap();
     let combined = store
         .pending_hull_reply(&framed(&store, &slow))
@@ -531,7 +533,7 @@ fn waiting_hull_admits_both_final_answers_once_after_reopen() {
     assert_eq!(store.pending_messages(None).unwrap(), vec![update]);
     assert!(!store.waiting_hull_assignment(a).unwrap());
     store
-        .insert_final_reply_message(&separate, None, unrelated)
+        .insert_final_reply_message(&separate, None, &[unrelated])
         .unwrap();
     let plain = framed(&store, &separate);
     assert_eq!(store.pending_hull_reply(&plain).unwrap(), Some(plain));
@@ -585,4 +587,163 @@ fn a_sender_is_named_by_its_own_project_and_pod() {
         assert_eq!(path(grouped), "Hull / Engineering / Reviewer");
         assert_eq!(path(ungrouped), "Website / Reviewer");
     }
+}
+
+#[test]
+fn ended_work_stays_pending_only_while_something_can_continue_it() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = ProjectId::new();
+    let [asker, worker] = [SeatId::new(), SeatId::new()];
+    store
+        .create_project(project, "Ended work", directory.path())
+        .unwrap();
+    for (seat, name) in [(asker, "Asker"), (worker, "Worker")] {
+        store.create_seat(project, seat, name, "worker").unwrap();
+    }
+    let send = |from: Option<SeatId>, to: SeatId, settles: Option<TaskId>| {
+        let task = TaskId::new();
+        let pending = PendingMessage {
+            id: MessageId::new(),
+            seat: to,
+            work: Some((project, task)),
+            from_seat: from.unwrap_or(to),
+            text: "text".into(),
+            display_text: None,
+            created_at: Timestamp::now(),
+            user_message: None,
+        };
+        let input = framed(&store, &pending);
+        let work = CreateWorkInput {
+            task,
+            scope: Scope::of_project(project),
+            title: "Title".into(),
+            outcome: "text".into(),
+            done_condition: "Done".into(),
+            owner: to,
+            input: vec![input.clone()],
+        };
+        match (from, settles) {
+            // The user's own message has no requester.
+            (None, _) => store.create_work(work).unwrap(),
+            (_, Some(request)) => assert!(
+                store
+                    .insert_final_reply_message(&pending, Some((&work, None)), &[request])
+                    .unwrap()
+            ),
+            (_, None) => store
+                .insert_pending_message(&pending, Some((&work, None)))
+                .unwrap(),
+        }
+        (task, to, from.map(|_| pending), input)
+    };
+    let run = |(task, seat, pending, input): &(TaskId, SeatId, Option<PendingMessage>, Message),
+               state| {
+        let new = NewRun {
+            id: RunId::new(),
+            target: RunTarget::Project {
+                project,
+                task: *task,
+            },
+            seat: *seat,
+            route_id: "route".into(),
+            model: "model".into(),
+        };
+        store
+            .admit_generate(
+                &new,
+                GenerateAdmissionOptions {
+                    initial_user_turn: Some(input),
+                    pending_message: pending.as_ref(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        store.finish_run(new.id, state, *seat, None).unwrap();
+    };
+    let state = |task: TaskId| store.work_snapshot(project, task, 10).unwrap().state;
+
+    for (ended, expected) in [
+        (RunState::Cancelled, TaskState::Cancelled),
+        (RunState::Failed, TaskState::Cancelled),
+        (RunState::Completed, TaskState::Completed),
+    ] {
+        let request = send(Some(asker), worker, None);
+        run(&request, ended);
+        if ended != RunState::Cancelled {
+            assert_eq!(
+                state(request.0),
+                TaskState::Pending,
+                "{ended:?} owes an answer"
+            );
+        }
+        if ended == RunState::Cancelled {
+            assert_eq!(state(request.0), expected, "a stopped request is over");
+            continue;
+        }
+        let reply = send(Some(worker), asker, Some(request.0));
+        assert_eq!(state(request.0), expected, "{ended:?} and answered");
+        assert_eq!(state(reply.0), TaskState::Pending, "the reply is unread");
+        run(&reply, ended);
+        assert_eq!(state(reply.0), expected, "a read reply leaves nothing");
+    }
+    // A seat owes itself no answer. Work with no requester stays open for whoever created it.
+    let mut routine_task = None;
+    for from in [None, Some(worker)] {
+        for ended in [RunState::Completed, RunState::Failed, RunState::Interrupted] {
+            let own = send(from, worker, None);
+            run(&own, ended);
+            let expected = match (from, ended) {
+                (None, _) => TaskState::Pending,
+                (_, RunState::Completed) => TaskState::Completed,
+                _ => TaskState::Cancelled,
+            };
+            assert_eq!(state(own.0), expected, "{from:?} {ended:?}");
+            if from.is_none() && ended == RunState::Completed {
+                routine_task = Some(own.0);
+            }
+        }
+    }
+    let interrupted = send(Some(asker), worker, None);
+    run(&interrupted, RunState::Interrupted);
+    let page = store.project_work_page(project, None, 100).unwrap();
+    assert_eq!(
+        page.pending_count, 4,
+        "work with no requester and the interrupted request are open"
+    );
+
+    // Work that ended before tasks closed with their runs is corrected by the upgrade. A routine's
+    // answered question whose wake was given up on starts over.
+    drop(store);
+    let routine_task = routine_task.unwrap();
+    let database = directory.path().join("hull.sqlite3");
+    let connection = rusqlite::Connection::open(&database).unwrap();
+    connection
+        .execute_batch(&format!(
+            "PRAGMA foreign_keys=OFF; UPDATE tasks SET state='pending'; PRAGMA user_version=114;
+             INSERT INTO routine_occurrences(project_id,occurrence_id,routine_id,revision,occurrence_key_json,disposition,command_id,occurrence_json,created_at)
+                 VALUES('{project}','o','r',1,'k','running','c','{{\"task\":\"{routine_task}\"}}','2026-01-01T00:00:00Z');
+             INSERT INTO wake_intents(id,project_id,task_id,target_seat,decision_id,state,attempts,last_failure,stop_reason)
+                 VALUES('w','{project}','{routine_task}','{worker}','d','pending',3,'transient','attempts_exhausted');"
+        ))
+        .unwrap();
+    drop(connection);
+    let store = open_store(&directory);
+    let upgraded = store.project_work_page(project, None, 100).unwrap();
+    assert_eq!(upgraded.items, page.items);
+    let wake = rusqlite::Connection::open(&database)
+        .unwrap()
+        .query_row(
+            "SELECT attempts,stop_reason,last_failure FROM wake_intents WHERE id='w'",
+            [],
+            |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                ))
+            },
+        )
+        .unwrap();
+    assert_eq!(wake, (0, None, None));
 }

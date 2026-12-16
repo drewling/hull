@@ -660,3 +660,75 @@ async fn write_file_explains_null_and_hash_and_never_treats_quoted_null_as_creat
     assert_eq!(code, "invalid_tool_arguments");
     assert_eq!(contents, "before\n");
 }
+
+#[tokio::test]
+async fn a_page_edit_needs_an_offset_only_to_choose_between_matches() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    fs::create_dir_all(&project_root).unwrap();
+    let path = project_root.join("notes.txt");
+    fs::write(&path, "only twin twin far | far\n").unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let read = || {
+        tool_turn(
+            "read",
+            "project.read_file",
+            serde_json::json!({"path":"notes.txt","offset":0,"max_bytes":19}),
+        )
+    };
+    let edit = |old: &str, offset: Option<u64>| {
+        let mut arguments =
+            serde_json::json!({"path":"notes.txt","old_string":old,"new_string":"new"});
+        if let Some(offset) = offset {
+            arguments["offset"] = offset.into();
+        }
+        tool_turn("edit", "project.edit", arguments)
+    };
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        read(),
+        edit("twin", Some(1)),
+        edit("far", None),
+        edit("absent", Some(0)),
+        edit("only", Some(900)),
+        read(),
+        edit("twin", Some(9)),
+        text_turn("done"),
+    ]));
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        provider,
+        vec![
+            ToolRegistration::project_file_read(project, project_root.clone()),
+            ToolRegistration::project_edit(project, project_root.clone()),
+        ],
+    );
+    create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
+    let run = RunId::new();
+    run_task(&runtime, run, project, task, seat, "edit the file", 64)
+        .await
+        .unwrap();
+    assert_file_contents(&path, "new twin new far | far\n");
+    let errors: Vec<String> = runtime
+        .load_transcript_history(run)
+        .await
+        .unwrap()
+        .iter()
+        .flat_map(|message| message.content())
+        .filter_map(|block| match block {
+            ContentBlock::ToolResult(result) => match result.outcome() {
+                ToolOutcome::Error { message, .. } => Some(message.clone()),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    let [twins, elsewhere, absent] = errors.as_slice() else {
+        panic!("{errors:?}");
+    };
+    assert!(twins.contains("offsets 5, 10"), "{twins}");
+    assert!(elsewhere.contains("elsewhere in the file"), "{elsewhere}");
+    assert!(absent.contains("does not occur"), "{absent}");
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}

@@ -1,8 +1,8 @@
-use super::{ReadLedger, ReadReceipt, find_in_page, replace_text_to_file};
+use super::{ReadLedger, ReadReceipt, find_matches, replace_text_to_file};
 use crate::project_file_write::ProjectMutationEntryIdentity;
 use hull_core::{ContentHash, ProjectId, RunId, SeatId};
 use std::io::{Read, Write};
-use std::ops::Range;
+use tokio_util::sync::CancellationToken;
 
 fn identity() -> ProjectMutationEntryIdentity {
     ProjectMutationEntryIdentity {
@@ -13,7 +13,9 @@ fn identity() -> ProjectMutationEntryIdentity {
 }
 
 fn replace_text(source: &str, old: &str, new: &str, replace_all: bool) -> Option<(String, usize)> {
-    let (mut output, count) = replace_text_to_file(source, old, new, replace_all).ok()??;
+    let (mut output, count) = replace_text_to_file(source, old, new, replace_all)
+        .ok()?
+        .ok()?;
     let mut edited = String::new();
     output.read_to_string(&mut edited).ok()?;
     Some((edited, count))
@@ -128,12 +130,15 @@ fn edit_falls_back_to_line_endings_and_trailing_whitespace_only() {
 }
 
 #[test]
-fn mismatch_finds_overlapping_byte_matches_inside_a_read_page() {
+fn matches_are_found_when_they_overlap_or_span_two_reads() {
     let mut source = tempfile::tempfile().unwrap();
+    let padding = 64 * 1024 - 1;
+    source.write_all(&vec![b'.'; padding]).unwrap();
     source.write_all(b"aaa").unwrap();
 
+    let end = padding as u64 + 3;
     assert_eq!(
-        find_in_page(&mut source, &Range { start: 0, end: 3 }, "aa").unwrap(),
-        [0, 1]
+        find_matches(&mut source, &(0..end), "aa", 5, &CancellationToken::new()).unwrap(),
+        [end - 3, end - 2]
     );
 }

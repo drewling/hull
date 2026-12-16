@@ -1,14 +1,16 @@
 use hull_core::CreateRoutineInput;
 use hull_core::PendingWorkObligations;
 use hull_core::{
-    CommandId, MissedRunPolicy, Occurrence, OccurrenceDisposition, OccurrenceId, OccurrenceKey,
-    OccurrenceTiming, PinnedRoutineWork, ProjectId, Recurrence, RoutineDefinition, RoutineId,
-    RoutineRevision, Scope, SeatId, TaskId, Timestamp, WakeId,
+    CommandId, DecisionAnswer, DecisionResponsePayload, DecisionValue, MissedRunPolicy, Occurrence,
+    OccurrenceDisposition, OccurrenceId, OccurrenceKey, OccurrenceTiming, PinnedRoutineWork,
+    ProjectId, Recurrence, RoutineDefinition, RoutineId, RoutineRevision, Scope, SeatId, TaskId,
+    Timestamp, WakeId,
 };
 use hull_providers::RouteId;
 use hull_runtime::{
-    HostProviderRouteSettings, Runtime, ShutdownMode,
-    testing::{ScriptedProvider, text_turn},
+    AnswerDecisionInput, DecisionInboxFilter, DecisionReadContext, HostProviderRouteSettings,
+    Runtime, ShutdownMode,
+    testing::{ScriptedProvider, text_turn, tool_turn},
 };
 use std::{fs, path::PathBuf, sync::Arc, time::Duration};
 use tempfile::TempDir;
@@ -482,6 +484,98 @@ async fn queued_routine_task_starts_after_reopen_from_its_original_instruction()
                 .any(|text| text.contains("Rewrite the release plan")),
             "a later routine edit does not change a created task"
         );
+    });
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_answer_to_a_routines_question_continues_its_work()
+-> Result<(), Box<dyn std::error::Error>> {
+    let directory = TempDir::new()?;
+    let (project, seat) = (ProjectId::new(), SeatId::new());
+    let route = RouteId::from("routine-question-route");
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "ask",
+            "project.ask_user",
+            serde_json::json!({"question": "Ship the plan?", "options": ["Yes", "No"]}),
+        ),
+        text_turn("Plan shipped"),
+    ]));
+    let (routes, providers) = crate::scripted_registry(
+        route.clone(),
+        "routine-question-provider",
+        "routine-question-model",
+        provider.clone(),
+    );
+    let runtime = Runtime::open_with_providers(directory.path(), routes, providers).await?;
+    runtime.set_initial_host_provider_route_settings(HostProviderRouteSettings {
+        default_route: Some(route),
+        ..HostProviderRouteSettings::default()
+    })?;
+    create_project_and_seat(&runtime, &directory, project, seat).await?;
+    runtime
+        .register_host_project_context(directory.path(), project)
+        .await?;
+    let mut changes = runtime.subscribe_changes();
+    runtime.start_routine_scheduler(None)?;
+    let (task, _) = admit_routine_task(&runtime, project, seat, "Release plan reviewed").await?;
+
+    let context = DecisionReadContext::for_local_user(vec![project])?;
+    let question = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            changes.recv().await.unwrap();
+            let idle = runtime
+                .seat_view_snapshot(project, 10)
+                .await
+                .unwrap()
+                .seats
+                .iter()
+                .all(|view| view.execution == hull_core::ExecutionState::Idle);
+            let inbox = runtime
+                .decision_inbox_page(&context, DecisionInboxFilter::WaitingOnYou, None, 10)
+                .await
+                .unwrap();
+            if let (true, Some(decision)) = (idle, inbox.decisions.into_iter().next()) {
+                break decision.request;
+            }
+        }
+    })
+    .await?;
+    runtime
+        .answer_decision(AnswerDecisionInput {
+            answer: DecisionAnswer {
+                decision: question.id,
+                command: CommandId::new(),
+                actor: hull_core::Actor::User,
+                origin: hull_core::AnswerOrigin::Manual,
+                selected_option: question.response_options[0].id,
+                payload: DecisionResponsePayload::Choose {
+                    value: DecisionValue::Text("Yes".into()),
+                },
+                proposal: None,
+                note: None,
+            },
+            owner: None,
+            continuation_wake: Some(WakeId::new()),
+        })
+        .await?;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while runtime
+            .work_snapshot(project, task, 10)
+            .await
+            .unwrap()
+            .state
+            != hull_core::TaskState::Completed
+        {
+            changes.recv().await.unwrap();
+        }
+    })
+    .await?;
+    runtime.shutdown(ShutdownMode::Drain).await?;
+    provider.requests(|requests| {
+        assert_eq!(requests.len(), 2, "the answer starts one more turn");
+        assert!(format!("{:?}", requests[1].messages).contains("Ship the plan?"));
     });
     Ok(())
 }

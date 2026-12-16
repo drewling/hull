@@ -6,6 +6,10 @@ use super::{
 use crate::tools::tool_error;
 use std::ffi::OsString;
 
+/// How long a foreground command may still finish once a message is waiting for its seat.
+const MOVE_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
+const MOVED_NOTE: &str = "A message is waiting for you, so this command moved to the background and is still running. Do not rerun or poll it: you get one message when it exits.";
+
 impl Runtime {
     #[expect(
         clippy::too_many_lines,
@@ -113,100 +117,9 @@ impl Runtime {
                     };
                 };
                 let id = handle.id.clone();
-                let output = handle.output.clone();
-                if action == "run" {
-                    match manager.mark_running(&id, None) {
-                        Ok(()) => {}
-                        Err(shell::ShellTaskAdmissionError::Cancelled) => return ToolOutcome::Cancelled,
-                        Err(shell::ShellTaskAdmissionError::Unavailable) => return ToolOutcome::Error {
-                            code: "shell_task_unavailable".into(),
-                            message: "shell task could not enter the running state; command was not started".into(),
-                        },
-                    }
-                    let task_cancellation = handle.cancellation.clone();
-                    let process = run_bounded_process_with_output(
-                        ProcessRunConfig {
-                            authority,
-                            root,
-                            executable: PathBuf::from("/bin/sh"),
-                            fixed_args: vec!["-c".into(), command.to_owned()].into(),
-                            stdin_data: None,
-                            timeout,
-                            environment,
-                            max_input_bytes: 0,
-                            max_output_bytes: 64 * 1024,
-                            capture_error_output: false,
-                        },
-                        context,
-                        task_cancellation.clone(),
-                        Some(output.clone()),
-                    );
-                    tokio::pin!(process);
-                    let outcome = tokio::select! {
-                        biased;
-                        () = cancellation.cancelled() => {
-                            task_cancellation.cancel();
-                            process.await
-                        }
-                        outcome = &mut process => outcome,
-                    };
-                    let completion = shell_task_completion(&outcome, &output);
-                    let finish_manager = manager.clone();
-                    let finish_id = id.clone();
-                    if tokio::task::spawn_blocking(move || {
-                        finish_manager.finish(&finish_id, completion)
-                    })
-                    .await
-                    .is_err()
-                    {
-                        return tool_error(
-                            "shell_task_unavailable",
-                            "shell finished; output unavailable",
-                        );
-                    }
-                    if cancellation.is_cancelled() && matches!(outcome, ToolOutcome::Cancelled) {
-                        return ToolOutcome::Cancelled;
-                    }
-                    let owner = context.owner;
-                    let run = context.run;
-                    let result = tokio::task::spawn_blocking(move || {
-                        manager.read(&id, project, owner, run, 0, shell::MAX_READ_BYTES)
-                    })
-                    .await
-                    .unwrap_or(Err(shell::ShellTaskAccessError::Unavailable));
-                    let page = shell_task_outcome(result);
-                    return match (outcome, page) {
-                        (ToolOutcome::Success { .. }, page) => page,
-                        (
-                            ToolOutcome::Error { code, message },
-                            ToolOutcome::Success { content },
-                        ) => {
-                            let page = content
-                                .into_iter()
-                                .find_map(|block| match block {
-                                    ContentBlock::Text { text } => Some(text),
-                                    _ => None,
-                                })
-                                .unwrap_or_default();
-                            ToolOutcome::Error {
-                                code,
-                                message: format!("{message}\nRetained output page: {page}"),
-                            }
-                        }
-                        (
-                            ToolOutcome::Error { code, message },
-                            ToolOutcome::Error {
-                                message: reason, ..
-                            },
-                        ) => ToolOutcome::Error {
-                            code,
-                            message: format!("{message}\n{reason}"),
-                        },
-                        (ToolOutcome::Cancelled, page @ ToolOutcome::Error { .. }) => page,
-                        (outcome, _) => outcome,
-                    };
-                }
-                let worker_output = output.clone();
+                let foreground = action == "run";
+                let (finished, finished_receiver) = tokio::sync::oneshot::channel();
+                let worker_output = handle.output.clone();
                 let worker_manager = manager.clone();
                 let worker_context = context.clone();
                 let worker_id = id.clone();
@@ -214,64 +127,55 @@ impl Runtime {
                 let command = command.to_owned();
                 let task_cancellation = handle.cancellation.clone();
                 let join = tokio::spawn(async move {
-                    let outcome = match worker_manager.acquire_active_slot(&task_cancellation).await
+                    let permit = if foreground {
+                        Ok(None)
+                    } else {
+                        worker_manager
+                            .acquire_active_slot(&task_cancellation)
+                            .await
+                            .map(Some)
+                    };
+                    let outcome = match permit
+                        .and_then(|permit| worker_manager.mark_running(&worker_id, permit))
                     {
-                        Ok(active_permit) => match worker_manager
-                            .mark_running(&worker_id, Some(active_permit))
-                        {
-                            Ok(()) => {
-                                run_bounded_process_with_output(
-                                    ProcessRunConfig {
-                                        authority,
-                                        root,
-                                        executable: PathBuf::from("/bin/sh"),
-                                        fixed_args: vec!["-c".into(), command].into(),
-                                        stdin_data: None,
-                                        timeout,
-                                        environment,
-                                        max_input_bytes: 0,
-                                        max_output_bytes: 64 * 1024,
-                                        capture_error_output: false,
-                                    },
-                                    &worker_context,
-                                    task_cancellation,
-                                    Some(worker_output.clone()),
-                                )
-                                .await
-                            }
-                            Err(shell::ShellTaskAdmissionError::Cancelled) => {
-                                ToolOutcome::Cancelled
-                            }
-                            Err(shell::ShellTaskAdmissionError::Unavailable) => {
-                                ToolOutcome::Error {
-                                    code: "shell_task_unavailable".into(),
-                                    message: "background task could not enter the running state"
-                                        .into(),
-                                }
-                            }
-                        },
+                        Ok(()) => {
+                            run_bounded_process_with_output(
+                                ProcessRunConfig {
+                                    authority,
+                                    root,
+                                    executable: PathBuf::from("/bin/sh"),
+                                    fixed_args: vec!["-c".into(), command].into(),
+                                    stdin_data: None,
+                                    timeout,
+                                    environment,
+                                    max_input_bytes: 0,
+                                    max_output_bytes: 64 * 1024,
+                                    capture_error_output: false,
+                                },
+                                &worker_context,
+                                task_cancellation,
+                                Some(worker_output.clone()),
+                            )
+                            .await
+                        }
                         Err(shell::ShellTaskAdmissionError::Cancelled) => ToolOutcome::Cancelled,
                         Err(shell::ShellTaskAdmissionError::Unavailable) => ToolOutcome::Error {
                             code: "shell_task_unavailable".into(),
-                            message: "background task capacity is unavailable".into(),
+                            message: "shell task could not enter the running state; command was not started".into(),
                         },
                     };
                     let completion = shell_task_completion(&outcome, &worker_output);
-                    let finish_manager = worker_manager.clone();
-                    let finish_id = worker_id.clone();
-                    let Ok(ended) = tokio::task::spawn_blocking(move || {
-                        finish_manager.finish(&finish_id, completion)
+                    let Ok(wakes) = tokio::task::spawn_blocking(move || {
+                        worker_manager.finish(&worker_id, completion)
                     })
                     .await
                     else {
-                        tracing::warn!("background task completion could not be recorded");
+                        tracing::warn!("shell task completion could not be recorded");
                         return;
                     };
-                    // Stopping the command wakes nobody.
-                    if let Some((status, _)) = ended
-                        && wake
-                        && status != "cancelled"
-                    {
+                    // Only a waiting `run` listens for this.
+                    drop(finished.send(outcome));
+                    if wakes {
                         runtime
                             .announce_shell_completions(
                                 worker_context.project(),
@@ -285,6 +189,25 @@ impl Runtime {
                     handle.cancellation.cancel();
                     return tool_error("shell_task_unavailable", "worker attach failed");
                 }
+                let outcome = if foreground {
+                    let Ok(outcome) = self
+                        .wait_for_foreground(context, &handle, finished_receiver, &cancellation)
+                        .await
+                    else {
+                        return tool_error(
+                            "shell_task_unavailable",
+                            "shell finished; output unavailable",
+                        );
+                    };
+                    if cancellation.is_cancelled()
+                        && matches!(outcome, Some(ToolOutcome::Cancelled))
+                    {
+                        return ToolOutcome::Cancelled;
+                    }
+                    outcome
+                } else {
+                    None
+                };
                 let owner = context.owner;
                 let run = context.run;
                 let read_manager = manager.clone();
@@ -294,6 +217,9 @@ impl Runtime {
                 })
                 .await
                 .unwrap_or(Err(shell::ShellTaskAccessError::Unavailable));
+                if let Some(outcome) = outcome {
+                    return foreground_outcome(outcome, shell_task_outcome(result));
+                }
                 if result.is_err() {
                     handle.cancellation.cancel();
                     if let Err(error) = manager.cancel(&id, project, owner, run).await
@@ -303,7 +229,15 @@ impl Runtime {
                     }
                     return shell_task_outcome(result);
                 }
-                shell_task_outcome(result)
+                shell_task_outcome(result.map(|mut view| {
+                    if foreground && view.status == "running" {
+                        view.detail = Some(MOVED_NOTE.to_owned());
+                    } else if foreground && view.read_to_end() {
+                        // It finished after moving, and this call returns its result.
+                        manager.result_read(&id, run);
+                    }
+                    view
+                }))
             }
             "read" | "cancel" => {
                 let Some(id) = arguments.get("task_id").and_then(serde_json::Value::as_str) else {
@@ -333,7 +267,11 @@ impl Runtime {
                             usize::try_from(bytes).unwrap_or(shell::MAX_READ_BYTES)
                         });
                     tokio::task::spawn_blocking(move || {
-                        manager.read(&id, project, owner, run, after, max_bytes)
+                        let view = manager.read(&id, project, owner, run, after, max_bytes)?;
+                        if view.read_to_end() {
+                            manager.result_read(&id, run);
+                        }
+                        Ok(view)
                     })
                     .await
                     .unwrap_or(Err(shell::ShellTaskAccessError::Unavailable))
@@ -349,6 +287,40 @@ impl Runtime {
 }
 
 impl Runtime {
+    /// Waits for a foreground command to finish. `None` means a message arrived for the seat, so
+    /// the command moved to the background and wakes the seat when it exits.
+    async fn wait_for_foreground(
+        &self,
+        context: &RunContext,
+        handle: &shell::ShellTaskHandle,
+        mut finished: tokio::sync::oneshot::Receiver<ToolOutcome>,
+        cancellation: &CancellationToken,
+    ) -> Result<Option<ToolOutcome>, tokio::sync::oneshot::error::RecvError> {
+        let deadline = tokio::select! {
+            biased;
+            () = cancellation.cancelled() => None,
+            outcome = &mut finished => return outcome.map(Some),
+            () = self.message_waiting((context.project(), context.owner)) => Some(tokio::time::Instant::now() + MOVE_GRACE),
+        };
+        if let Some(deadline) = deadline {
+            // A command that is about to finish keeps its result in this call.
+            tokio::select! {
+                biased;
+                () = cancellation.cancelled() => {}
+                outcome = &mut finished => return outcome.map(Some),
+                () = tokio::time::sleep_until(deadline) => {
+                    if self.inner.shell_tasks.move_to_background(&handle.id) {
+                        return Ok(None);
+                    }
+                }
+            }
+        }
+        if cancellation.is_cancelled() {
+            handle.cancellation.cancel();
+        }
+        finished.await.map(Some)
+    }
+
     /// What a running `shell` call has printed so far and how long it has run, or `None` when
     /// the call started no command in this run. Reads the retained output file, so call it off
     /// the UI thread.
@@ -361,8 +333,8 @@ impl Runtime {
         self.inner.shell_tasks.live_output(run, call)
     }
 
-    /// Tells a seat about its finished waking commands in one message. A seat that is busy
-    /// hears when its run ends, so a burst of exits is one turn, not one per command.
+    /// Tells a seat about its finished waking commands, one message per request they serve. A seat
+    /// that is busy hears when its run ends, so a burst of exits is one turn, not one per command.
     pub(super) async fn announce_shell_completions(
         &self,
         project: Option<hull_core::ProjectId>,
@@ -377,40 +349,77 @@ impl Runtime {
             return;
         }
         let completions = self.inner.shell_tasks.take_completions(owner);
-        if completions.is_empty() {
-            return;
-        }
-        let mut text = String::new();
-        for completion in &completions {
-            let exit = completion
-                .exit_code
-                .map_or_else(|| "none".to_owned(), |code| code.to_string());
-            let output = match completion.output_bytes {
-                0 => "no output".to_owned(),
-                bytes => format!("{bytes} bytes of output"),
+        // A result goes to the turn that serves the request of the run that started the command,
+        // so that turn answers it. Commands of different requests are told apart.
+        let mut groups: Vec<(
+            Option<(hull_core::TaskId, String)>,
+            Vec<shell::ShellCompletion>,
+        )> = Vec::new();
+        for completion in completions {
+            let run = completion.run;
+            let origin = match project {
+                Some(project) => self
+                    .store_call(move |store| {
+                        let task = store
+                            .run_record(Some(project), run)?
+                            .and_then(|record| record.context.task());
+                        task.map_or(Ok(None), |task| store.open_request(task, owner))
+                    })
+                    .await
+                    .inspect_err(
+                        |error| tracing::warn!(%error, "command request could not be read"),
+                    )
+                    .ok()
+                    .flatten()
+                    .map(|(request, _, text)| (request, hull_core::work::work_title(&text))),
+                None => None,
             };
-            text.push_str(&format!(
-                "Background shell command {} finished: status {}, exit code {exit}, {output}. Command: {}\n",
-                completion.id, completion.status, completion.command
-            ));
+            match groups.iter_mut().find(|(known, _)| *known == origin) {
+                Some((_, group)) => group.push(completion),
+                None => groups.push((origin, vec![completion])),
+            }
         }
-        text.push_str("Read output with the shell action read and the task_id. Do not rerun them.");
-        let display = match completions.as_slice() {
-            [one] => format!("Shell command finished ({})", one.status),
-            many => format!("{} shell commands finished", many.len()),
-        };
-        if let Err(error) = self
-            .queue_seat_message(
-                (project, owner),
-                owner,
-                (text, Some(display)),
-                None,
-                None,
-                crate::tools::messaging::Settle::No,
-            )
-            .await
-        {
-            tracing::warn!(?error, "shell command wake could not be delivered");
+        for (origin, completions) in groups {
+            let mut text = String::new();
+            for completion in &completions {
+                let exit = completion
+                    .exit_code
+                    .map_or_else(|| "none".to_owned(), |code| code.to_string());
+                let output = match completion.output_bytes {
+                    0 => "no output".to_owned(),
+                    bytes => format!("{bytes} bytes of output"),
+                };
+                text.push_str(&format!(
+                    "Background command finished: {}\nstatus {}, exit code {exit}, {output}. task_id {}\n",
+                    completion.command, completion.status, completion.id
+                ));
+            }
+            text.push_str(
+                "Read output with the shell action read and the task_id. Do not rerun them.",
+            );
+            let display = match completions.as_slice() {
+                [one] => format!("Shell command finished ({})", one.status),
+                many => format!("{} shell commands finished", many.len()),
+            };
+            let settles = origin.map_or(crate::tools::messaging::Settle::No, |(request, title)| {
+                crate::tools::messaging::Settle::Continue { request, title }
+            });
+            let queued = self
+                .queue_seat_message(
+                    (project, owner),
+                    owner,
+                    (text, Some(display)),
+                    None,
+                    None,
+                    settles,
+                )
+                .await;
+            for completion in &completions {
+                self.inner.shell_tasks.message_saved(&completion.id);
+            }
+            if let Err(error) = queued {
+                tracing::warn!(?error, "shell command wake could not be delivered");
+            }
         }
     }
 }
@@ -522,6 +531,37 @@ pub(super) fn project_shell_timeout_seconds(
         .and_then(serde_json::Value::as_u64)
         .filter(|timeout| *timeout > 0)
         .map(std::time::Duration::from_secs)
+}
+
+/// Joins how a foreground command ended with the first page of its output.
+fn foreground_outcome(outcome: ToolOutcome, page: ToolOutcome) -> ToolOutcome {
+    match (outcome, page) {
+        (ToolOutcome::Success { .. }, page) => page,
+        (ToolOutcome::Error { code, message }, ToolOutcome::Success { content }) => {
+            let page = content
+                .into_iter()
+                .find_map(|block| match block {
+                    ContentBlock::Text { text } => Some(text),
+                    _ => None,
+                })
+                .unwrap_or_default();
+            ToolOutcome::Error {
+                code,
+                message: format!("{message}\nRetained output page: {page}"),
+            }
+        }
+        (
+            ToolOutcome::Error { code, message },
+            ToolOutcome::Error {
+                message: reason, ..
+            },
+        ) => ToolOutcome::Error {
+            code,
+            message: format!("{message}\n{reason}"),
+        },
+        (ToolOutcome::Cancelled, page @ ToolOutcome::Error { .. }) => page,
+        (outcome, _) => outcome,
+    }
 }
 
 fn shell_task_completion(

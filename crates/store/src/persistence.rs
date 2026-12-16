@@ -367,7 +367,29 @@ fn restore_database(
 
 /// Upgrade steps in order. Step `n` moves the schema from `BASELINE_SCHEMA_VERSION + n` to the
 /// next version. Every schema change appends a step here and updates `current_schema.sql`.
-pub(crate) const MIGRATIONS: &[&str] = &["ALTER TABLE pending_messages ADD COLUMN from_name TEXT"];
+pub(crate) const MIGRATIONS: &[&str] = &[
+    "ALTER TABLE pending_messages ADD COLUMN from_name TEXT",
+    // Answers to a routine's question could not start their turn, so their wakes were retried and
+    // stopped. Start them over, before the next step reads them as live.
+    "UPDATE wake_intents SET attempts=0,next_attempt_at=NULL,last_failure=NULL,stop_reason=NULL,revision=revision+1
+     WHERE state='pending' AND decision_id IS NOT NULL AND attempts>0 AND last_failure='transient'
+         AND task_id IN (SELECT id FROM tasks WHERE state='pending')
+         AND task_id IN (SELECT json_extract(occurrence_json,'$.task') FROM routine_occurrences)",
+    // Closes tasks that stayed pending after their work ended. `runs::close_ended_task` now does
+    // this as runs end.
+    "UPDATE tasks SET revision=revision+1,
+         state=CASE (SELECT state FROM runs WHERE task_id=tasks.id ORDER BY started_at DESC,rowid DESC LIMIT 1)
+             WHEN 'completed' THEN 'completed' ELSE 'cancelled' END
+     WHERE state='pending' AND blocked_reason IS NULL
+         AND CASE (SELECT state FROM runs WHERE task_id=tasks.id ORDER BY started_at DESC,rowid DESC LIMIT 1)
+             WHEN 'cancelled' THEN 1 WHEN 'running' THEN 0
+             ELSE reply_message_id IS NOT NULL OR requester_seat=owner END
+         AND EXISTS(SELECT 1 FROM runs WHERE task_id=tasks.id)
+         AND NOT EXISTS(SELECT 1 FROM pending_messages WHERE task_id=tasks.id AND claimed_run IS NULL)
+         AND NOT EXISTS(SELECT 1 FROM wake_intents WHERE task_id=tasks.id AND state='pending' AND stop_reason IS NULL)
+         AND NOT EXISTS(SELECT 1 FROM decisions JOIN runs ON runs.id=source_run_id
+             WHERE runs.task_id=tasks.id AND decisions.state='open')",
+];
 
 fn initialize_schema(connection: &mut Connection, path: &Path) -> Result<(), StoreError> {
     let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;

@@ -56,11 +56,25 @@ fn restart_mid_tool_marks_run_interrupted_without_changing_transcript() {
         )
         .unwrap();
     drop(store);
+    let connection = rusqlite::Connection::open(&database).unwrap();
+    connection
+        .execute_batch(
+            "UPDATE runs SET started_at='2026-12-16T06:19:05Z';
+             UPDATE transcripts SET created_at='2026-12-16T06:19:24Z';",
+        )
+        .unwrap();
 
     let store = Store::open(&database).unwrap();
     let record = store.run_record(Some(project), run).unwrap().unwrap();
     assert_eq!(record.state, RunState::Interrupted);
     assert_eq!(record.attempt, attempt);
+    let ended: String = connection
+        .query_row("SELECT ended_at FROM runs", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(
+        ended, "2026-12-16T06:19:24Z",
+        "it ended when it last worked"
+    );
     let transcript = store.transcripts_for_run(run).unwrap();
     assert_eq!(transcript.len(), 2, "restart does not add a tool result");
     assert_eq!(transcript[0].message.content(), calls);

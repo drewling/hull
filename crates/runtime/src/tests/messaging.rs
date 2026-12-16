@@ -2093,3 +2093,211 @@ async fn an_urgent_instruction_runs_before_waiting_work_without_dropping_it() {
         );
     });
 }
+
+/// A sender with several requests in one turn hears back once, and that reply settles them all.
+#[tokio::test]
+async fn several_requests_from_one_seat_in_one_turn_get_one_reply() {
+    for from_hull in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let (started, release) = (
+            Arc::new(tokio::sync::Notify::new()),
+            Arc::new(tokio::sync::Notify::new()),
+        );
+        let provider = Arc::new(
+            ScriptedProvider::new(vec![
+                // A second request joins only while the turn is still working.
+                tool_turn(
+                    "read",
+                    "project.read_file",
+                    serde_json::json!({"path":"missing.txt"}),
+                ),
+                text_turn("both are done"),
+                text_turn("thanks"),
+            ])
+            .with_gate_at_call(0, started.clone(), release.clone()),
+        );
+        let ids = BusySeat {
+            project: ProjectId::new(),
+            alpha: SeatId::new(),
+            bravo: SeatId::new(),
+            task: TaskId::new(),
+        };
+        let runtime = busy_seat_runtime_with_tools(
+            root.path(),
+            provider.clone(),
+            ids,
+            vec![ToolRegistration::project_file_read(
+                ids.project,
+                root.path().to_path_buf(),
+            )],
+        )
+        .await;
+        let sender = if from_hull {
+            runtime.hull_seat_id()
+        } else {
+            ids.alpha
+        };
+        let ask = async |text: &str| {
+            runtime
+                .queue_seat_message(
+                    (Some(ids.project), ids.bravo),
+                    sender,
+                    (text.into(), None),
+                    None,
+                    None,
+                    Settle::No,
+                )
+                .await
+                .unwrap();
+        };
+        ask("check the logs").await;
+        started.notified().await;
+        ask("update the notes").await;
+        until_queued(&runtime, Some(ids.project), ids.bravo, 1).await;
+        release.notify_one();
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while provider.request_count() < 3 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+        assert_eq!(provider.request_count(), 3, "one reply starts one turn");
+        provider.requests(|requests| {
+            let reply = format!("{:?}", requests[2].messages);
+            assert_eq!(
+                reply.matches("Reply to your messages (").count(),
+                1,
+                "{reply}"
+            );
+            assert!(
+                reply.contains("check the logs") && reply.contains("update the notes"),
+                "{reply}"
+            );
+        });
+        let store = hull_store::Store::open(root.path().join("hull.sqlite")).unwrap();
+        assert!(store.unanswered_requests().unwrap().is_empty());
+        assert!(store.pending_messages(None).unwrap().is_empty());
+        assert!(
+            store
+                .pending_messages(Some(ids.project))
+                .unwrap()
+                .is_empty()
+        );
+    }
+}
+
+/// A request is not answered by the interim text of a turn that left a command running. The turn
+/// the command's exit wakes answers it, once.
+#[tokio::test]
+async fn a_request_waits_for_the_command_its_turn_left_running() {
+    for from_hull in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let provider = Arc::new(ScriptedProvider::new(vec![
+            tool_turn(
+                "build",
+                "shell",
+                serde_json::json!({"action":"start","wake_on_exit":true,"command":"while [ ! -f go ]; do sleep 0.02; done"}),
+            ),
+            text_turn("started, waiting"),
+            text_turn("the build passed"),
+            text_turn("thanks"),
+        ]));
+        let ids = BusySeat {
+            project: ProjectId::new(),
+            alpha: SeatId::new(),
+            bravo: SeatId::new(),
+            task: TaskId::new(),
+        };
+        let environment = crate::capture_login_shell_environment(
+            Path::new("/bin/sh"),
+            vec![("HOME".into(), root.path().as_os_str().to_owned())],
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        let (route, adapter) = test_route_and_provider(provider.clone());
+        let runtime = Runtime::new_with_tools(
+            Store::open(root.path().join("store.sqlite")).unwrap(),
+            root.path().join("artifacts"),
+            None,
+            vec![route],
+            vec![adapter],
+            vec![ToolRegistration::project_shell(ids.project)],
+            Some(environment),
+        )
+        .unwrap();
+        runtime
+            .set_initial_host_provider_route_settings(HostProviderRouteSettings {
+                default_route: Some(RouteId::from("scripted-route")),
+                configured_routes: vec![RouteId::from("scripted-route")],
+                ..HostProviderRouteSettings::default()
+            })
+            .unwrap();
+        runtime
+            .create_project(ids.project, "Queue".into(), root.path().to_path_buf())
+            .await
+            .unwrap();
+        for (seat, name) in [(ids.alpha, "Alpha"), (ids.bravo, "Bravo")] {
+            runtime
+                .create_seat(ids.project, seat, name.into(), "worker".into())
+                .await
+                .unwrap();
+        }
+        let sender = if from_hull {
+            runtime.hull_seat_id()
+        } else {
+            ids.alpha
+        };
+        runtime
+            .queue_seat_message(
+                (Some(ids.project), ids.bravo),
+                sender,
+                ("build it".into(), None),
+                None,
+                None,
+                Settle::No,
+            )
+            .await
+            .unwrap();
+        let within = std::time::Duration::from_secs(20);
+        tokio::time::timeout(within, async {
+            while provider.request_count() < 2 || !runtime.inner.active.lock().unwrap().is_empty() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        std::fs::write(root.path().join("go"), "").unwrap();
+        tokio::time::timeout(within, async {
+            while provider.request_count() < 4 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+        assert_eq!(
+            provider.request_count(),
+            4,
+            "one reply, from the later turn"
+        );
+        provider.requests(|requests| {
+            let reply = format!("{:?}", requests[3].messages);
+            assert_eq!(reply.matches("Reply to your message").count(), 1, "{reply}");
+            assert!(reply.contains("the build passed"), "{reply}");
+            assert!(!reply.contains("started, waiting"), "{reply}");
+        });
+        let store = Store::open(root.path().join("store.sqlite")).unwrap();
+        assert!(store.unanswered_requests().unwrap().is_empty());
+        let work = store.project_work_page(ids.project, None, 10).unwrap();
+        let titles: Vec<_> = work
+            .items
+            .iter()
+            .filter(|item| item.owner == Some(ids.bravo))
+            .map(|item| item.title.as_str())
+            .collect();
+        assert_eq!(titles, ["build it"; 2], "named after the request it serves");
+    }
+}
