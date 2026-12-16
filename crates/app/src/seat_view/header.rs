@@ -187,7 +187,7 @@ impl SeatView {
         let plan_trigger = self.render_plan_trigger(cx);
         let team_toggle = self.render_team_toggle(cx);
         let back = self.render_back(cx);
-        let pull_request = self.render_pull_request(cx);
+        let pull_request = self.render_pull_request(window, cx);
         let overflow = self.render_seat_overflow(window, cx);
         div()
             .w_full()
