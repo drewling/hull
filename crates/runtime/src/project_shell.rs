@@ -390,7 +390,7 @@ impl Runtime {
                     bytes => format!("{bytes} bytes of output"),
                 };
                 text.push_str(&format!(
-                    "Background command finished: {}\nStatus {}, exit code {exit}, {output}, task_id {}.\n",
+                    "Background command finished: {}\nstatus {}, exit code {exit}, {output}. task_id {}\n",
                     completion.command, completion.status, completion.id
                 ));
             }

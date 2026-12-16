@@ -14,7 +14,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 ### Fixed
 
 - Finished and stopped work no longer stays in a project's list of open work. Work left over from earlier versions is cleared when you update. Anything still waiting for an answer stays.
-- Work that runs a long command in the background now reports back with the command's result, not an interim answer.
+- Work that runs a long command in the background now reports back with the command's result, not an interim answer. Its entry under Delivered is named after the work you asked for.
 - An answer to a question asked by a scheduled routine now reaches the seat, including answers given before this update that never arrived.
 - The Inbox shows one confirmation that names who your answer went to, instead of two overlapping ones.
 - A seat that was interrupted when Hull closed no longer shows the time Hull was closed as time spent working.

@@ -616,7 +616,7 @@ async fn idle_seat_wakes_once_with_the_failed_command_output() {
                 2 => {
                     let wake = messages.last().map(message_text).unwrap_or_default();
                     let id = wake
-                        .split_once("shell command ")
+                        .split_once("task_id ")
                         .and_then(|(_, rest)| rest.split_whitespace().next())
                         .unwrap_or_default()
                         .to_owned();
