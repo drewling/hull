@@ -9,13 +9,13 @@ Hull is beta software. It runs a team of AI agents on your Mac: you talk to one 
 
 Choose **Download** for the newest build. Hull requires Apple silicon and macOS 26 or later. The [changelog](https://drewling.github.io/hull/changelog.html) lists releases newest first.
 
-Starting with beta.10, Hull uses a Developer ID Application certificate. Downloads are not yet notarized. Use macOS Privacy & Security only for a build you trust.
+Starting with beta.10, Hull uses a Developer ID Application certificate. Releases are notarized by Apple, so macOS does not flag them as from an unidentified developer. If macOS still blocks a download, check its checksum before overriding.
 
 To install by hand, download the zip and `SHA256SUMS.txt`, verify the checksum, then extract. Quit Hull and back up your data before replacing it.
 
 Hull checks for a newer release at launch and from **About > Check for updates**. It downloads the update, verifies the checksum and signature, and restarts into it once agents are idle. This applies to release builds only: a build from source never updates, and an app opened straight from Downloads must be moved to Applications first.
 
-When a release changes how Hull stores data, its notes say so. On first launch Hull saves the old data as a backup and starts with a fresh database.
+When a release changes how Hull stores data, its notes say so. On first launch Hull upgrades your existing data and keeps a copy of the old database next to it.
 
 ## Connect a provider
 
