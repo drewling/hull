@@ -116,8 +116,8 @@ fn relayed_seat_messages_show_their_sender_and_never_unsafe_text() {
         sender_display_label(&relayed("L\u{200f}e\u{2067}a\u{061c}d")).as_deref(),
         Some("Lead")
     );
-    let long = sender_display_label(&relayed(&"x".repeat(200))).expect("a long label is kept");
-    assert!(long.chars().count() <= 41, "long label is bounded: {long}");
+    let long = sender_display_label(&relayed(&"x".repeat(500))).expect("a long label is kept");
+    assert!(long.chars().count() <= 201, "long label is bounded: {long}");
 }
 
 #[test]

@@ -685,7 +685,14 @@ async fn saved_message_is_delivered_after_restart_without_opening_the_project() 
         .seat;
     let task = TaskId::new();
     let id = MessageId::new();
-    let input = saved_input(id, ("Alpha (a teammate on this project)", "Alpha", "ping"));
+    let input = saved_input(
+        id,
+        (
+            "Alpha (a teammate on this project)",
+            "Messaging / Alpha",
+            "ping",
+        ),
+    );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
     let store = Store::open(root.path().join("store.sqlite")).unwrap();
@@ -949,7 +956,7 @@ async fn only_the_users_queued_message_can_be_taken_back() {
             .collect::<Vec<_>>(),
         [true, false]
     );
-    assert_eq!(waiting[1].message.sender_label(), Some("Alpha"));
+    assert_eq!(waiting[1].message.sender_label(), Some("Queue / Alpha"));
     let request_run = waiting[1].run;
     assert!(
         runtime
@@ -1436,7 +1443,11 @@ async fn answer_lost_between_finishing_and_saving(request_text: &str) {
         owner: ids.bravo,
         input: vec![saved_input(
             id,
-            ("Alpha (a teammate on this project)", "Alpha", request_text),
+            (
+                "Alpha (a teammate on this project)",
+                "Queue / Alpha",
+                request_text,
+            ),
         )],
     };
     runtime
@@ -1558,7 +1569,7 @@ async fn explicit_final_answer_settles_both_seats(acknowledgement: &str) {
                 id,
                 (
                     "Alpha (a teammate on this project)",
-                    "Alpha",
+                    "Queue / Alpha",
                     "Count the beds",
                 ),
             )],
@@ -1662,7 +1673,7 @@ async fn a_slow_first_load_still_delivers_messages_in_order() {
             owner: ids.bravo,
             input: vec![saved_input(
                 id,
-                ("Alpha (a teammate on this project)", "Alpha", text),
+                ("Alpha (a teammate on this project)", "Queue / Alpha", text),
             )],
         };
         runtime

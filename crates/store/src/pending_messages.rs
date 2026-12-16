@@ -170,6 +170,7 @@ fn unique_project_seat(
     Ok(matched)
 }
 
+/// How the model is told who sent a message, and the `Project / Pod / Seat` path people see.
 fn sender_label(
     connection: &rusqlite::Connection,
     recipient_project: Option<ProjectId>,
@@ -187,13 +188,17 @@ fn sender_label(
             "Hull".to_owned(),
         ));
     }
-    let sender: Option<(String, Option<String>, Option<String>)> = connection.query_row(
-        "SELECT seats.name, projects.id, projects.name FROM seats LEFT JOIN projects ON projects.id=seats.project_id WHERE seats.id=?1",
+    let sender: Option<(String, Option<String>, Option<String>, Option<String>)> = connection.query_row(
+        "SELECT seats.name, projects.id, projects.name, pods.name FROM seats LEFT JOIN projects ON projects.id=seats.project_id LEFT JOIN pods ON pods.id=seats.pod_id WHERE seats.id=?1",
         [from_seat.to_string()],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
     ).optional()?;
     Ok(match sender {
-        Some((name, Some(project_id), Some(project))) => {
+        Some((name, Some(project_id), Some(project), pod)) => {
+            let path = match pod {
+                Some(pod) => format!("{project} / {pod} / {name}"),
+                None => format!("{project} / {name}"),
+            };
             let escaped_name = crate::seat_view::escape_c0_and_del(&name);
             let escaped_project = crate::seat_view::escape_c0_and_del(&project);
             let changed = escaped_name != name || escaped_project != project;
@@ -208,10 +213,9 @@ fn sender_label(
             } else {
                 sender
             };
-            (sender, name)
+            (sender, path)
         }
-        Some((name, _, Some(project))) => (format!("{name} on {project}"), name),
-        Some((name, _, _)) => (name.clone(), name),
+        Some((name, ..)) => (name.clone(), name),
         None => match pending {
             Some(pending) => connection
                 .query_row(

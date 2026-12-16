@@ -1737,7 +1737,7 @@ async fn assert_shared_host_transcript(root: &std::path::Path, project: ProjectI
         latest
             .blocks
             .iter()
-            .filter(|block| block.message.sender_label() == Some("Lead"))
+            .filter(|block| block.message.sender_label() == Some("Garden / Lead"))
             .count(),
         1,
         "Hull receives one attributed lead reply"

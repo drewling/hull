@@ -214,7 +214,7 @@ async fn pending_message_delivers_its_original_sender_label_after_rename() {
             text: "Message from Sender (a teammate on this project):\n\ndo work".into(),
         }],
     )
-    .with_sender_label("Sender".into());
+    .with_sender_label("Garden / Sender".into());
     let work = hull_core::CreateWorkInput {
         task,
         scope: hull_core::Scope::of_project(project),
