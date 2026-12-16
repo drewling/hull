@@ -9,11 +9,14 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 - A message now reaches a seat that is in the middle of a long command. The command keeps running in the background and the seat gets its result when it finishes.
 - Seats run builds, test suites and other long commands in the background from the start, so they stay free to read messages.
 - When a seat answers several requests from the same sender in one turn, the sender gets one reply that names them all.
-- Edits no longer fail because a seat gave the wrong position for text that appears only once in the part of the file it read. When an edit does fail, the seat is told whether the text was missing or appeared more than once.
+- Edits no longer fail because a seat gave the wrong position for text that appears only once in the file. When an edit does fail, the seat is told whether the text was missing or appeared more than once.
 
 ### Fixed
 
 - Finished and stopped work no longer stays in a project's list of open work. Work left over from earlier versions is cleared when you update. Anything still waiting for an answer stays.
+- Work that runs a long command in the background now reports back with the command's result, not an interim answer.
+- An answer to a question asked by a scheduled routine now reaches the seat, including answers given before this update that never arrived.
+- The Inbox shows one confirmation that names who your answer went to, instead of two overlapping ones.
 - A seat that was interrupted when Hull closed no longer shows the time Hull was closed as time spent working.
 
 ## v0.1.1-beta.12 (2026-12-16)

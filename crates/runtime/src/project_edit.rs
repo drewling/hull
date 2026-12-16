@@ -283,11 +283,14 @@ pub(super) async fn edit(
                 );
             }
             Ok(Err(found)) => {
+                let advice = if replace_all {
+                    "some of them differ from old_string in whitespace or line endings; copy it exactly from your read"
+                } else {
+                    "include more surrounding text to pick one, or set replace_all"
+                };
                 return error(
                     "edit_match_failed",
-                    format!(
-                        "old_string matches {found} places in the file; include more surrounding text to pick one, or set replace_all"
-                    ),
+                    format!("old_string matches {found} places in the file; {advice}"),
                 );
             }
             Err(_) => {
