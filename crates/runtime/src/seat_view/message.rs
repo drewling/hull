@@ -363,6 +363,7 @@ impl Runtime {
         };
         queued.steer = Some(active_run);
         drop(queues);
+        self.seat_queue_changed(key, run);
         drop(steering);
         Ok(true)
     }
@@ -460,12 +461,31 @@ impl Runtime {
             .queued_seat_messages
             .lock()
             .map_err(|_| RuntimeError::StoreWorkerFailed)?;
-        Ok(queues.values_mut().find_map(|queue| {
+        let removed = queues.iter_mut().find_map(|(key, queue)| {
             let position = queue.messages.iter().position(|message| {
                 message.input.execution.run == run && (!user_only || from_user(message))
             })?;
-            queue.messages.remove(position)
+            Some((*key, queue.messages.remove(position)?))
+        });
+        drop(queues);
+        Ok(removed.map(|(key, queued)| {
+            self.seat_queue_changed(key, run);
+            queued
         }))
+    }
+
+    /// Asks views to reread a seat's waiting messages after one joins, changes or leaves them.
+    fn seat_queue_changed(&self, (project, owner): crate::SeatKey, run: RunId) {
+        drop(
+            self.inner
+                .changes
+                .send(crate::RuntimeChange::Run(crate::RunChange {
+                    project,
+                    owner,
+                    run,
+                    state: None,
+                })),
+        );
     }
 
     /// Stops a project's whole team: drops every message waiting for its seats, including saved
@@ -713,6 +733,7 @@ impl Runtime {
         let start_worker = !std::mem::replace(&mut queue.worker_running, true);
         drop(queues);
         drop(active);
+        self.seat_queue_changed(key, run);
         if let Some(watch) = cancellation.take() {
             self.start_seat_message_cancellation_watch(run, watch);
         }
@@ -826,16 +847,7 @@ impl Runtime {
                 return;
             };
             // A reply consumed with an earlier one leaves the queue without starting a run.
-            drop(
-                self.inner
-                    .changes
-                    .send(crate::RuntimeChange::Run(crate::RunChange {
-                        project: key.0,
-                        owner: key.1,
-                        run: queued.input.execution.run,
-                        state: None,
-                    })),
-            );
+            self.seat_queue_changed(key, queued.input.execution.run);
             self.run_queued_seat_message(queued, _submission).await;
         }
     }

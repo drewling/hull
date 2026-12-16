@@ -1883,6 +1883,7 @@ async fn busy_project_seat_receives_ordered_scope_updates_in_its_next_call() {
             .await
             .unwrap();
         started.notified().await;
+        let mut changes = runtime.inner.changes.subscribe();
         for text in ["include migration notes", "keep the changelog concise"] {
             runtime
                 .queue_seat_message(
@@ -1897,8 +1898,28 @@ async fn busy_project_seat_receives_ordered_scope_updates_in_its_next_call() {
                 .await
                 .unwrap();
         }
+        // A view rereads the queue only when told to, so joining and leaving it must both say so.
+        let mut queued_run_changed = async |run| {
+            tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                while !matches!(
+                    changes.recv().await.unwrap(),
+                    crate::RuntimeChange::Run(change) if change.run == run
+                ) {}
+            })
+            .await
+            .expect("a queue change should be published");
+        };
         until_queued(&runtime, Some(ids.project), ids.bravo, 2).await;
+        let queued = runtime
+            .queued_seat_messages(Some(ids.project), ids.bravo)
+            .unwrap();
+        for message in &queued {
+            queued_run_changed(message.run).await;
+        }
         release.notify_one();
+        for message in &queued {
+            queued_run_changed(message.run).await;
+        }
         assert_eq!(running.wait_for_completion().await.is_err(), fail_reader);
         if fail_reader {
             // An unsuccessful reader releases its claims without needing an app restart.
