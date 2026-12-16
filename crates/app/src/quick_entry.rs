@@ -499,7 +499,7 @@ impl QuickEntry {
                 },
             };
             if steer_busy {
-                data.steer_if_queued(&result).await;
+                data.steer_if_queued(&result);
             }
             entry
                 .update(cx, |entry, cx| {

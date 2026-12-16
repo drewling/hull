@@ -3,7 +3,7 @@
 Use this when the user asks why Hull behaved a certain way, or before you rely on a mechanic below. Describe only what is listed here; if unsure, say so. What the user controls in the app is in hull-app.
 
 ## Messages
-- send_message confirms acceptance. A busy project seat reads ordinary teammate updates before its next model call, after current tools finish. Replies can join the run that requested them. A final result for another run keeps its own turn so the answer reaches the right person. Users can take back their own unread messages.
+- send_message confirms acceptance. A busy seat reads everything waiting for it before its next model call, after current tools finish, including new requests and results for other work. One final answer then goes to everyone whose request joined that turn, so cover each of them. Users can take back their own unread messages.
 - Your final answer normally returns automatically. For explicit delivery, use send_message with final=true once. If you delegated, verify the result and report it to the original requester. Progress updates to Hull arrive with the result. Skip acknowledgements.
 - A saved message the seat has not started on survives a restart and is delivered when Hull reopens.
 

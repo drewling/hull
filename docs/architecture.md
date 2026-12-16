@@ -29,13 +29,21 @@ The macOS Runtime reads named project secrets through `vendor/hull-keychain`. It
 
 ## Busy seats
 
-A project seat reads teammate updates before its next model request, after the current
-generation or tool batch. A final draft goes through the same check before the turn ends.
-Send and Return steer user corrections by default. Settings > Input can switch them
-to Queue, which saves a separate turn. Command-Return reverses the choice once.
-A message that misses the boundary remains available for the next turn. Hull's
-independent assignments keep separate turns so each gets its own outcome.
-If a reader fails, its saved teammate updates return to delivery. Stop Seat
+A busy seat reads everything waiting for it before its next model request, after the current
+generation or tool batch: user messages, teammate updates, new requests from Hull or a
+teammate, and results coming back, whichever work they belong to. Hull chat follows the same
+rule, except that the answers of one grouped handoff are read together once all have arrived.
+
+Send and Return steer by default. Settings > Input can switch them to Queue, which saves a
+separate turn. Command-Return reverses the choice once. A steered message belongs to the seat,
+not to one run, so if the turn ends first the next turn reads it at its first request.
+
+A turn ends with one answer, which goes to everyone whose request joined it. If the seat
+passed work on, requests made before that wait until the result returns, whichever turn reads
+it (`Store::open_requests`). Later requests never wait for it, so two seats cannot block each
+other. A finished answer goes out before anything new is read, so a late message cannot
+replace it.
+If a reader fails, its saved messages from other seats return to delivery. Stop Seat
 removes pending work before cancelling the reader.
 
 Only an explicit interrupt stops the current turn. For an urgent `send_message` to a

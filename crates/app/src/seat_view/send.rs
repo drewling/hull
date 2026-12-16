@@ -160,8 +160,8 @@ impl SeatView {
                         .await
                 }
             };
-            if steer_busy && !schedule && sent_follow_up.is_none() {
-                data.steer_if_queued(&result).await;
+            if steer_busy {
+                data.steer_if_queued(&result);
             }
             if result.is_ok() {
                 attachment_drafts.remove(target.project, target.seat, &attachments);

@@ -321,7 +321,6 @@ async fn a_new_seats_brief_leads_its_first_delegated_provider_request_only() {
                 (assignment.into(), None),
                 None,
                 None,
-                None,
                 crate::tools::messaging::Settle::No,
             )
             .await
@@ -920,7 +919,6 @@ async fn only_the_users_queued_message_can_be_taken_back() {
             ("check the logs".into(), None),
             None,
             None,
-            None,
             crate::tools::messaging::Settle::No,
         )
         .await
@@ -1027,7 +1025,11 @@ async fn only_the_users_queued_message_can_be_taken_back() {
             .collect::<Vec<_>>()
     });
     assert_eq!(seen.len(), 2);
-    assert_eq!(seen[1].matches("check the logs").count(), 1);
+    assert!(seen[1].contains("check the logs"));
+    assert_eq!(
+        seen[1].matches("Text { text: \"Message from Alpha").count(),
+        1
+    );
     assert!(!seen.concat().contains("staging database"));
 }
 
@@ -1089,7 +1091,7 @@ async fn steering_delivers_each_correction_once_even_across_cancellation() {
                 .await
                 .unwrap();
             until_queued(&runtime, project, seat, 1).await;
-            assert!(runtime.steer_queued_seat_message(queued).await.unwrap());
+            assert!(runtime.steer_queued_seat_message(queued).unwrap());
 
             if stop != Stop::BeforeClaim {
                 release.notify_one();
@@ -1186,7 +1188,6 @@ async fn a_reply_already_consumed_with_its_group_clears_the_hull_queue_without_a
         .unwrap();
     started.notified().await;
 
-    // The grouped turn has already consumed this reply's saved row.
     let reply = hull_store::PendingMessage {
         id: MessageId::new(),
         seat: hull,
@@ -1199,11 +1200,21 @@ async fn a_reply_already_consumed_with_its_group_clears_the_hull_queue_without_a
     };
     let queued = input(saved_input(reply.id, ("Bravo", "Bravo", &reply.text)));
     let run = queued.execution.run;
+    let (id, saved) = (reply.id, reply.clone());
+    runtime
+        .store_call(move |store| store.insert_pending_message(&saved, None))
+        .await
+        .unwrap();
     let receipt = runtime
         .send_to_seat(queued, Some(reply), None)
         .await
         .unwrap();
     assert_eq!(runtime.queued_seat_messages(None, hull).unwrap().len(), 1);
+    // A grouped turn has already consumed this reply's saved row.
+    runtime
+        .store_call(move |store| store.delete_pending_message(id))
+        .await
+        .unwrap();
     let mut changes = runtime.subscribe_changes();
     release.notify_one();
     first.wait_for_completion().await.unwrap();
@@ -1664,7 +1675,7 @@ async fn a_slow_first_load_still_delivers_messages_in_order() {
     }
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
-    // The bad input between the two messages must stay saved without blocking the correction.
+    // The bad input between the two messages must not block the correction.
     let db = rusqlite::Connection::open(root.path().join("store.sqlite")).unwrap();
     assert_eq!(
         db.execute(
@@ -1710,20 +1721,6 @@ async fn a_slow_first_load_still_delivers_messages_in_order() {
     })
     .await
     .expect("both messages should reach Bravo");
-    // Alpha may already have a queued automatic reply from Bravo.
-    let mut pending = runtime
-        .store_call(move |store| store.pending_messages(Some(ids.project)))
-        .await
-        .unwrap();
-    pending.retain(|message| message.seat == ids.bravo);
-    assert_eq!(pending.len(), 1);
-    assert_eq!(pending[0].text, "broken");
-    assert!(matches!(
-        runtime
-            .start_delivery(pending.into_iter().next().unwrap())
-            .await,
-        Err(RuntimeError::InvalidWorkExecutionInput)
-    ));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
@@ -1740,7 +1737,6 @@ fn delegation(
         name_project: None,
         content: (text.into(), None),
         run: None,
-        origin: None,
         mission,
         slice,
         settles: Settle::No,
@@ -1900,7 +1896,6 @@ async fn busy_project_seat_receives_ordered_scope_updates_in_its_next_call() {
                     (text.into(), None),
                     None,
                     None,
-                    None,
                     Settle::No,
                 )
                 .await
@@ -1961,6 +1956,71 @@ async fn busy_project_seat_receives_ordered_scope_updates_in_its_next_call() {
     }
 }
 
+/// The turn a steered message was sent to ends before reading it, and a teammate's request is next.
+/// The message joins that turn's first call instead of waiting for a turn of its own.
+#[tokio::test]
+async fn a_steered_message_joins_the_next_turn_when_its_own_ends_first() {
+    let root = tempfile::tempdir().unwrap();
+    let (started, release) = (
+        Arc::new(tokio::sync::Notify::new()),
+        Arc::new(tokio::sync::Notify::new()),
+    );
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![
+            text_turn("draft"),
+            text_turn("done"),
+            text_turn("noted"),
+        ])
+        .with_gate_at_call(0, started.clone(), release.clone()),
+    );
+    let ids = BusySeat {
+        project: ProjectId::new(),
+        alpha: SeatId::new(),
+        bravo: SeatId::new(),
+        task: TaskId::new(),
+    };
+    let runtime = busy_seat_runtime(root.path(), provider.clone(), ids).await;
+    let input = |text: &str| user_input(ids, vec![ContentBlock::Text { text: text.into() }]);
+    let first = input("prepare the release");
+    let run = first.execution.run;
+    let first = runtime
+        .send_to_seat_with_cancellation(first, CancellationToken::new())
+        .await
+        .unwrap();
+    started.notified().await;
+    runtime
+        .queue_seat_message(
+            (Some(ids.project), ids.bravo),
+            ids.alpha,
+            ("check the logs".into(), None),
+            None,
+            None,
+            Settle::No,
+        )
+        .await
+        .unwrap();
+    until_queued(&runtime, Some(ids.project), ids.bravo, 1).await;
+    let correction = input("keep the changelog concise");
+    let queued = correction.execution.run;
+    let correction = runtime
+        .send_to_seat_with_cancellation(correction, CancellationToken::new())
+        .await
+        .unwrap();
+    assert!(runtime.steer_queued_seat_message(queued).unwrap());
+    assert!(runtime.cancel_seat_message(run).await.unwrap());
+    assert!(first.wait_for_completion().await.is_err());
+    assert!(matches!(
+        correction.admitted.await.unwrap(),
+        Err(RuntimeError::RunSteered)
+    ));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    provider.requests(|requests| {
+        let next = format!("{:?}", requests[1].messages);
+        assert!(next.contains("check the logs"), "{next}");
+        assert!(next.contains("keep the changelog concise"), "{next}");
+    });
+}
+
 #[tokio::test]
 async fn an_urgent_instruction_runs_before_waiting_work_without_dropping_it() {
     let root = tempfile::tempdir().unwrap();
@@ -1998,7 +2058,6 @@ async fn an_urgent_instruction_runs_before_waiting_work_without_dropping_it() {
             (Some(ids.project), ids.bravo),
             ids.alpha,
             ("halt the edit".into(), None),
-            None,
             None,
             None,
             Settle::Interrupt,

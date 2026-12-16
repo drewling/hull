@@ -1200,6 +1200,23 @@ async fn wait_for_runs(
     .expect("the seat must start its runs");
 }
 
+/// Releases one gated call each time `provider` has made the next number of calls in `calls`, so
+/// each message it sends arrives during that call and gets a turn of its own.
+async fn follow_calls(
+    provider: &ScriptedProvider,
+    calls: std::ops::Range<usize>,
+    started: &tokio::sync::Notify,
+    release: &tokio::sync::Notify,
+) {
+    for count in calls {
+        started.notified().await;
+        while provider.request_count() < count {
+            tokio::task::yield_now().await;
+        }
+        release.notify_one();
+    }
+}
+
 fn tell(id: &str, to: &str, text: &str) -> hull_runtime::testing::Turn {
     tool_turn(
         id,
@@ -1239,11 +1256,16 @@ async fn a_result_the_lead_passed_on_reaches_hull_once() {
         text_turn("Verified: 2 beds"),
     ]));
     // The Counter asks the lead a question first: the lead's answer goes back to the Counter.
-    let counter_provider = Arc::new(ScriptedProvider::new(vec![
-        tell("ask", "Lead", "Raised beds only?"),
-        text_turn("Waiting for the lead"),
-        text_turn("2 beds"),
-    ]));
+    // Each of its messages is sent during the lead's last call, so each gets a turn of its own.
+    let (counter_started, release_counter) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let counter_provider = Arc::new(
+        ScriptedProvider::new(vec![
+            tell("ask", "Lead", "Raised beds only?"),
+            text_turn("Waiting for the lead"),
+            text_turn("2 beds"),
+        ])
+        .with_gate(counter_started.clone(), release_counter.clone()),
+    );
     let garden = garden_with_counter(
         root.path(),
         hull_provider.clone(),
@@ -1255,6 +1277,7 @@ async fn a_result_the_lead_passed_on_reaches_hull_once() {
         tokio::join!(
             tell_hull(&garden.runtime, "How many beds? Wait until it is verified."),
             async {
+                follow_calls(&lead_provider, 2..5, &counter_started, &release_counter).await;
                 reply_started.notified().await;
                 release_reply.notify_one();
             }
@@ -1316,11 +1339,15 @@ async fn a_status_message_to_hull_does_not_swallow_the_answer() {
     });
 }
 
-/// Two requests wait on the same seat together. Each gets a progress update and then its own
-/// outcome, one a result and one a failure, and Hull hears every one exactly once.
+/// A second request joins the turn already working on the first, which then passes work on. Neither
+/// is answered early, and both get the verified result once.
 #[tokio::test]
-async fn progress_updates_do_not_replace_the_outcome_of_two_requests_to_one_seat() {
+async fn requests_that_share_a_turn_each_get_the_verified_result_once() {
     let root = tempfile::tempdir().unwrap();
+    let (started, release) = (
+        Arc::new(tokio::sync::Notify::new()),
+        Arc::new(tokio::sync::Notify::new()),
+    );
     let hull_provider = Arc::new(ScriptedProvider::new(vec![
         tell("first", "Garden lead", "Count the beds"),
         tell("second", "Garden lead", "Pull the weeds"),
@@ -1328,32 +1355,44 @@ async fn progress_updates_do_not_replace_the_outcome_of_two_requests_to_one_seat
         text_turn("Noted"),
         text_turn("Noted"),
     ]));
-    let lead_provider = Arc::new(ScriptedProvider::new(vec![
-        tell("update-1", "hull", "Counting started"),
-        text_turn("Beds: 2"),
-        tell("update-2", "hull", "Weeding started"),
-        vec![Err(hull_providers::ProviderError::InvalidRequest)],
-    ]));
-    let garden = garden_with_providers(root.path(), hull_provider.clone(), lead_provider).await;
+    let lead_provider = Arc::new(
+        ScriptedProvider::new(vec![
+            tell("update", "hull", "Counting started"),
+            tell("delegate", "Counter", "Count the beds"),
+            text_turn("I've asked the Counter"),
+            text_turn("Verified: 2 beds, no weeds"),
+        ])
+        .with_gate_at_call(0, started.clone(), release.clone()),
+    );
+    let garden = garden_with_counter(
+        root.path(),
+        hull_provider.clone(),
+        lead_provider.clone(),
+        Arc::new(ScriptedProvider::new(vec![text_turn("2 beds")])),
+    )
+    .await;
     let mut admitted = hull_runtime::testing::run_starts(&garden.runtime);
     tell_hull(&garden.runtime, "Count the beds and pull the weeds").await;
-    wait_for_runs(&mut admitted, garden.runtime.hull_seat_id(), 3).await;
+    started.notified().await;
+    release.notify_one();
+    wait_for_runs(&mut admitted, garden.runtime.hull_seat_id(), 2).await;
     garden.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    lead_provider.requests(|requests| {
+        let heard = user_texts(&requests[1].messages).join("\n");
+        assert!(heard.contains("Pull the weeds"), "{heard}");
+    });
     hull_provider.requests(|requests| {
-        assert_eq!(requests.len(), 5, "one delivery per outcome");
-        let heard = user_texts(&requests[4].messages).join("\n");
+        let heard = user_texts(&requests.last().unwrap().messages).join("\n");
+        assert!(!heard.contains("I've asked the Counter"), "{heard}");
         assert_eq!(
-            heard
-                .matches("Progress updates before the final result")
-                .count(),
+            heard.matches("Verified: 2 beds, no weeds").count(),
             2,
             "{heard}"
         );
         for once in [
+            "\"Count the beds\"",
+            "\"Pull the weeds\"",
             "Counting started",
-            "Weeding started",
-            "Beds: 2",
-            "The work failed before it finished",
         ] {
             assert_eq!(heard.matches(once).count(), 1, "{once}: {heard}");
         }
@@ -1374,11 +1413,18 @@ async fn a_progress_update_to_the_requesting_seat_does_not_replace_its_result() 
         text_turn("Noted the update"),
         text_turn("Verified: 2 beds"),
     ]));
-    let counter_provider = Arc::new(ScriptedProvider::new(vec![
-        tell("status", "Lead", "Counting now"),
-        text_turn("2 beds"),
-        text_turn("Thanks"),
-    ]));
+    let (started, release) = (
+        Arc::new(tokio::sync::Notify::new()),
+        Arc::new(tokio::sync::Notify::new()),
+    );
+    let counter_provider = Arc::new(
+        ScriptedProvider::new(vec![
+            tell("status", "Lead", "Counting now"),
+            text_turn("2 beds"),
+            text_turn("Thanks"),
+        ])
+        .with_gate(started.clone(), release.clone()),
+    );
     let garden = garden_with_counter(
         root.path(),
         hull_provider.clone(),
@@ -1388,6 +1434,7 @@ async fn a_progress_update_to_the_requesting_seat_does_not_replace_its_result() 
     .await;
     let mut admitted = hull_runtime::testing::run_starts(&garden.runtime);
     tell_hull(&garden.runtime, "How many beds?").await;
+    follow_calls(&lead_provider, 2..5, &started, &release).await;
     wait_for_runs(&mut admitted, garden.runtime.hull_seat_id(), 2).await;
     garden.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     lead_provider.requests(|requests| {

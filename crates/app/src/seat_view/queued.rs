@@ -108,22 +108,10 @@ impl SeatView {
     }
 
     fn steer_message(&mut self, run: RunId, cx: &mut Context<Self>) {
-        let data = self.data.clone();
-        let target = self.target;
-        cx.spawn(async move |this, cx| {
-            let result = data.steer_queued_seat_message(run).await;
-            // The view may have closed while the seat was accepting the correction.
-            this.update(cx, |this, cx| {
-                if this.target == target {
-                    match result {
-                        Ok(true) => {}
-                        Ok(false) => this.composer_error = Some("This message can no longer join the current turn. Check the queue and transcript.".into()),
-                        Err(error) => this.composer_error = Some(error.into()),
-                    }
-                    this.refresh_queued_messages(cx);
-                }
-            }).ok();
-        }).detach();
+        if let Err(error) = self.data.steer_queued_seat_message(run) {
+            self.composer_error = Some(error.into());
+        }
+        self.refresh_queued_messages(cx);
     }
 
     pub(super) fn take_back_message(&mut self, run: RunId, cx: &mut Context<Self>) {
