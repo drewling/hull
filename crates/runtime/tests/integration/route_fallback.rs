@@ -1,10 +1,8 @@
-use hull_core::{
-    ContentBlock, Message, MessageId, ProjectId, Role, RunId, RunState, Scope, SeatId, TaskId,
-};
+use hull_core::{ContentBlock, ProjectId, RunId, RunState, Scope, SeatId, TaskId};
 use hull_providers::{ProviderError, ProviderEvent, ProviderId, Route, RouteId};
 use hull_runtime::{
     DeliverSeatMessageInput, HostProviderRouteSettings, ProviderRegistration, Runtime,
-    SeatMessageExecution, ShutdownMode,
+    ShutdownMode,
     testing::{ScriptedProvider, Turn, text_turn, tool_turn},
 };
 use std::sync::Arc;
@@ -51,22 +49,7 @@ async fn runtime(
 }
 
 fn message(run: RunId, seat: SeatId) -> DeliverSeatMessageInput {
-    DeliverSeatMessageInput {
-        seat,
-        message: Message::new(
-            MessageId::new(),
-            Role::User,
-            vec![ContentBlock::Text {
-                text: "Hello".into(),
-            }],
-        ),
-        execution: SeatMessageExecution {
-            run,
-            work: None,
-            route: RouteId::from("primary"),
-            max_output_tokens: None,
-        },
-    }
+    crate::chat_input(seat, "primary", run, "Hello")
 }
 #[tokio::test]
 async fn project_task_fallback_preserves_task_lineage_and_records_notice() {

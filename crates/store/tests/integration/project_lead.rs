@@ -1,5 +1,5 @@
 use hull_core::{ProjectId, ProjectLeadState, RunId, SeatId};
-use hull_store::{NewRun, Store, StoreError};
+use hull_store::{Store, StoreError};
 
 fn live_run_fixture() -> (tempfile::TempDir, Store, ProjectId, SeatId, RunId) {
     let directory = tempfile::tempdir().unwrap();
@@ -15,15 +15,12 @@ fn live_run_fixture() -> (tempfile::TempDir, Store, ProjectId, SeatId, RunId) {
         .create_seat(project, owner, "Worker", "worker")
         .unwrap();
     store.create_task(project, task, "Work", owner).unwrap();
-    store
-        .begin_run(&NewRun {
-            id: run,
-            target: hull_core::RunTarget::Project { project, task },
-            seat: owner,
-            route_id: "route".into(),
-            model: "model".into(),
-        })
-        .unwrap();
+    crate::begin_run(
+        &store,
+        run,
+        hull_core::RunTarget::Project { project, task },
+        owner,
+    );
     (directory, store, project, owner, run)
 }
 
@@ -58,15 +55,7 @@ fn lead_transitions_reject_invalid_owner_run_target_and_revision() {
 
     let host = store.hull_seat_id();
     let host_run = RunId::new();
-    store
-        .begin_run(&NewRun {
-            id: host_run,
-            target: hull_core::RunTarget::Host,
-            seat: host,
-            route_id: "route".into(),
-            model: "model".into(),
-        })
-        .unwrap();
+    crate::begin_run(&store, host_run, hull_core::RunTarget::Host, host);
     store
         .finish_run(host_run, hull_core::RunState::Completed, host, None)
         .unwrap();
@@ -84,18 +73,15 @@ fn lead_transitions_reject_invalid_owner_run_target_and_revision() {
         .create_task(project, source_task, "Another live run", owner)
         .unwrap();
     let live_source = RunId::new();
-    store
-        .begin_run(&NewRun {
-            id: live_source,
-            target: hull_core::RunTarget::Project {
-                project,
-                task: source_task,
-            },
-            seat: owner,
-            route_id: "route".into(),
-            model: "model".into(),
-        })
-        .unwrap();
+    crate::begin_run(
+        &store,
+        live_source,
+        hull_core::RunTarget::Project {
+            project,
+            task: source_task,
+        },
+        owner,
+    );
     let archived = ProjectId::new();
     let root = directory.path().join("archived-target");
     std::fs::create_dir(&root).unwrap();

@@ -1,35 +1,24 @@
 use hull_core::{
     ContentBlock, CreateWorkInput, Message, MessageId, Role, RunId, Scope, SeatId, TaskId,
 };
-use hull_providers::{ProviderId, Route, RouteId};
+use hull_providers::RouteId;
 use hull_runtime::{
-    DeliverSeatMessageInput, HostProviderRouteSettings, ProviderRegistration, Runtime,
-    SeatMessageExecution, ShutdownMode,
+    DeliverSeatMessageInput, HostProviderRouteSettings, Runtime, SeatMessageExecution,
+    ShutdownMode,
     testing::{ScriptedProvider, text_turn, tool_turn},
 };
 use std::sync::Arc;
 
 async fn open_runtime(root: &std::path::Path, provider: &Arc<ScriptedProvider>) -> Runtime {
-    let provider_id = ProviderId::from("hull-provider");
-    let runtime = Runtime::open_with_tools(
-        root,
-        vec![Route::new(
-            RouteId::from("hull-route"),
-            provider_id.clone(),
-            "https://example.invalid",
-            "scripted-model",
-            None,
-        )],
-        vec![ProviderRegistration {
-            id: provider_id,
-            name: "scripted".into(),
-            adapter: provider.clone(),
-        }],
-        Vec::new(),
-        None,
-    )
-    .await
-    .unwrap();
+    let (routes, providers) = crate::scripted_registry(
+        "hull-route",
+        "hull-provider",
+        "scripted-model",
+        provider.clone(),
+    );
+    let runtime = Runtime::open_with_tools(root, routes, providers, Vec::new(), None)
+        .await
+        .unwrap();
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
             default_route: Some(RouteId::from("hull-route")),
@@ -64,31 +53,14 @@ async fn hull_chat_adds_a_folder_once_before_any_project_exists() {
             .projects
             .is_empty()
     );
-    runtime
-        .send_to_seat_with_cancellation(
-            DeliverSeatMessageInput {
-                seat: runtime.hull_seat_id(),
-                message: Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "Add the garden folder".into(),
-                    }],
-                ),
-                execution: SeatMessageExecution {
-                    run: RunId::new(),
-                    work: None,
-                    route: RouteId::from("hull-route"),
-                    max_output_tokens: None,
-                },
-            },
-            tokio_util::sync::CancellationToken::new(),
-        )
-        .await
-        .unwrap()
-        .wait_for_completion()
-        .await
-        .unwrap();
+    crate::tell_seat(
+        &runtime,
+        runtime.hull_seat_id(),
+        "hull-route",
+        RunId::new(),
+        "Add the garden folder",
+    )
+    .await;
 
     let projects = runtime.list_projects(0, 10).await.unwrap().projects;
     assert_eq!(projects.len(), 1);

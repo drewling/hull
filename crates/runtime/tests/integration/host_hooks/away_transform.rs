@@ -88,31 +88,14 @@ async fn transformed_host_answer_fails_closed_when_effective_input_is_not_durabl
         .unwrap()
         .runtime;
     let run = RunId::new();
-    runtime
-        .send_to_seat_with_cancellation(
-            DeliverSeatMessageInput {
-                seat: runtime.hull_seat_id(),
-                message: Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "Answer the question".into(),
-                    }],
-                ),
-                execution: SeatMessageExecution {
-                    run,
-                    work: None,
-                    route: RouteId::from("local"),
-                    max_output_tokens: None,
-                },
-            },
-            tokio_util::sync::CancellationToken::new(),
-        )
-        .await
-        .unwrap()
-        .wait_for_completion()
-        .await
-        .unwrap();
+    crate::tell_seat(
+        &runtime,
+        runtime.hull_seat_id(),
+        "local",
+        run,
+        "Answer the question",
+    )
+    .await;
     let transcript = runtime
         .transcript_page(None, run, None, 100, 65536)
         .await

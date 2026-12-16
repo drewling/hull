@@ -43,29 +43,7 @@ async fn configured_with_default(
 }
 
 async fn send_host_message(runtime: &Runtime, run: RunId, text: &str) {
-    runtime
-        .send_to_seat_with_cancellation(
-            DeliverSeatMessageInput {
-                seat: runtime.hull_seat_id(),
-                message: Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text { text: text.into() }],
-                ),
-                execution: SeatMessageExecution {
-                    run,
-                    work: None,
-                    route: RouteId::from("host-away"),
-                    max_output_tokens: None,
-                },
-            },
-            tokio_util::sync::CancellationToken::new(),
-        )
-        .await
-        .unwrap()
-        .wait_for_completion()
-        .await
-        .unwrap();
+    crate::tell_seat(&runtime, runtime.hull_seat_id(), "host-away", run, text).await;
 }
 
 pub(super) async fn ask_while_present(root: &std::path::Path) -> hull_core::DecisionSnapshot {
@@ -118,7 +96,7 @@ async fn admitted_away_answer_survives_drain_and_continues_after_restart() {
         .with_gate(started.clone(), release.clone()),
     );
     let runtime = configured(root.path(), provider.clone()).await;
-    set_away(&runtime).await;
+    crate::set_away(&runtime, Actor::User).await;
     tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
         .await
         .unwrap();
@@ -325,7 +303,7 @@ async fn away_wake_keeps_pinned_route_after_default_change_and_restart() {
         Some(hull_core::SeatModelRoute::new("host-away").unwrap())
     );
     let mut changes = runtime.subscribe_changes();
-    set_away(&runtime).await;
+    crate::set_away(&runtime, Actor::User).await;
     wait_for_automatic_answer(&runtime, decision, &mut changes).await;
     let wakes = runtime
         .pending_host_wakes_due_page(Timestamp::now(), None, 10)
@@ -580,19 +558,6 @@ async fn competing_automatic_claims_for_one_question_produce_one_continuation() 
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
-async fn set_away(runtime: &Runtime) {
-    let policy = runtime.away_policy().await.unwrap();
-    runtime
-        .set_presence(SetPresenceInput {
-            actor: Actor::User,
-            expected_revision: policy.revision,
-            mode: PresenceMode::Away,
-            interval: Some(AwayIntervalId::new()),
-        })
-        .await
-        .unwrap();
-}
-
 pub(crate) async fn wait_for_automatic_answer(
     runtime: &Runtime,
     decision: hull_core::DecisionId,
@@ -781,7 +746,7 @@ async fn away_tool_accepts_each_valid_approval_response_kind() {
         ]));
         let runtime = configured(root.path(), provider).await;
         let mut changes = runtime.subscribe_changes();
-        set_away(&runtime).await;
+        crate::set_away(&runtime, Actor::User).await;
         let context = DecisionReadContext::for_local_user_including_host(Vec::new());
         runtime
             .retry_away_triage(

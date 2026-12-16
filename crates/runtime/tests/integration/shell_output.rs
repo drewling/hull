@@ -5,10 +5,9 @@ use std::{
 };
 
 use hull_core::{ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId};
-use hull_providers::{ProviderId, Route, RouteId};
+use hull_providers::RouteId;
 use hull_runtime::{
-    DeliverSeatMessageInput, ProviderRegistration, Runtime, SeatMessageExecution, ShutdownMode,
-    ToolRegistration,
+    DeliverSeatMessageInput, Runtime, SeatMessageExecution, ShutdownMode, ToolRegistration,
     testing::{ScriptedProvider, text_turn, tool_turn},
 };
 use serde_json::{Value, json};
@@ -77,7 +76,6 @@ async fn scripted_runtime(
 ) -> Runtime {
     let project_root = root.join("project");
     std::fs::create_dir(&project_root).unwrap();
-    let provider_id = ProviderId::from("scripted");
     let environment = hull_runtime::capture_login_shell_environment(
         std::path::Path::new("/bin/sh"),
         vec![("HOME".into(), root.as_os_str().to_owned())],
@@ -85,20 +83,12 @@ async fn scripted_runtime(
     )
     .await
     .unwrap();
+    let (routes, providers) =
+        crate::scripted_registry("scripted", "scripted", "scripted", provider);
     let runtime = Runtime::open_with_tools(
         root,
-        vec![Route::new(
-            RouteId::from("scripted"),
-            provider_id.clone(),
-            "https://example.invalid",
-            "scripted",
-            None,
-        )],
-        vec![ProviderRegistration {
-            id: provider_id,
-            name: "scripted".into(),
-            adapter: provider,
-        }],
+        routes,
+        providers,
         vec![ToolRegistration::project_shell(project)],
         Some(environment),
     )
@@ -934,31 +924,14 @@ async fn hull_chat_shell_runs_in_home_without_a_project_and_in_the_target_projec
     ]));
     let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
     runtime.pin_project_roots().await.unwrap();
-    runtime
-        .send_to_seat_with_cancellation(
-            DeliverSeatMessageInput {
-                seat: runtime.hull_seat_id(),
-                message: Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "Where am I?".into(),
-                    }],
-                ),
-                execution: SeatMessageExecution {
-                    run: RunId::new(),
-                    work: None,
-                    route: RouteId::from("scripted"),
-                    max_output_tokens: None,
-                },
-            },
-            tokio_util::sync::CancellationToken::new(),
-        )
-        .await
-        .unwrap()
-        .wait_for_completion()
-        .await
-        .unwrap();
+    crate::tell_seat(
+        &runtime,
+        runtime.hull_seat_id(),
+        "scripted",
+        RunId::new(),
+        "Where am I?",
+    )
+    .await;
     let results = provider.requests(|requests| {
         let mut results = Vec::new();
         for block in requests

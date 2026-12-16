@@ -1,7 +1,5 @@
 use hull_core::user_profile::{UserCorrection, UserCorrectionOutcome};
-use hull_core::{
-    Actor, AnswerOrigin, AwayIntervalId, PresenceMode, ProjectId, SeatId, SetPresenceInput,
-};
+use hull_core::{Actor, AnswerOrigin, ProjectId, SeatId};
 use hull_runtime::{
     DecisionReadContext, Runtime, ShutdownMode,
     testing::{ScriptedProvider, text_turn},
@@ -51,16 +49,7 @@ async fn correction_is_bound_to_automatic_answer_and_stale_retry_cannot_restore_
     );
     runtime.answer_decision(open).await.unwrap();
     let decision = automatic.answer.decision;
-    let policy = runtime.away_policy().await.unwrap();
-    runtime
-        .set_presence(SetPresenceInput {
-            actor: Actor::System,
-            expected_revision: policy.revision,
-            mode: PresenceMode::Away,
-            interval: Some(AwayIntervalId::new()),
-        })
-        .await
-        .unwrap();
+    crate::set_away(&runtime, Actor::System).await;
     automatic.answer.actor = Actor::System;
     automatic.answer.origin = AnswerOrigin::Automatic {
         delegating_authority: Actor::User,

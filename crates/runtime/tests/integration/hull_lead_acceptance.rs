@@ -49,22 +49,7 @@ async fn host_message_rejects_previous_uuid_when_store_selects_another_seat() {
     assert_eq!(runtime.hull_seat_id(), alternate);
     let result = runtime
         .send_to_seat_with_cancellation(
-            DeliverSeatMessageInput {
-                seat: previous,
-                message: Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "hello".into(),
-                    }],
-                ),
-                execution: SeatMessageExecution {
-                    run: RunId::new(),
-                    work: None,
-                    route: RouteId::from("unused"),
-                    max_output_tokens: None,
-                },
-            },
+            crate::chat_input(previous, "unused", RunId::new(), "hello"),
             tokio_util::sync::CancellationToken::new(),
         )
         .await;
@@ -104,31 +89,7 @@ async fn hull_prompt_is_sent_but_not_saved_across_restart() {
     for (index, text) in ["First question", "Continue"].iter().enumerate() {
         let runtime = host_question_runtime(root.path(), provider.clone(), "prompt-test").await;
         let run = RunId::new();
-        runtime
-            .send_to_seat_with_cancellation(
-                DeliverSeatMessageInput {
-                    seat: runtime.hull_seat_id(),
-                    message: Message::new(
-                        MessageId::new(),
-                        Role::User,
-                        vec![ContentBlock::Text {
-                            text: (*text).into(),
-                        }],
-                    ),
-                    execution: SeatMessageExecution {
-                        run,
-                        work: None,
-                        route: RouteId::from("prompt-test"),
-                        max_output_tokens: None,
-                    },
-                },
-                tokio_util::sync::CancellationToken::new(),
-            )
-            .await
-            .unwrap()
-            .wait_for_completion()
-            .await
-            .unwrap();
+        crate::tell_seat(&runtime, runtime.hull_seat_id(), "prompt-test", run, text).await;
         let transcript = runtime
             .transcript_page(None, run, None, 100, 65536)
             .await
@@ -172,31 +133,14 @@ async fn project_free_question_rejects_project_file_references() {
     ]));
     let runtime = host_question_runtime(root.path(), provider, "host-invalid-reference").await;
     let run = RunId::new();
-    runtime
-        .send_to_seat_with_cancellation(
-            DeliverSeatMessageInput {
-                seat: SeatId::HULL_LEAD,
-                message: Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "Ask me".into(),
-                    }],
-                ),
-                execution: SeatMessageExecution {
-                    run,
-                    work: None,
-                    route: RouteId::from("host-invalid-reference"),
-                    max_output_tokens: None,
-                },
-            },
-            tokio_util::sync::CancellationToken::new(),
-        )
-        .await
-        .unwrap()
-        .wait_for_completion()
-        .await
-        .unwrap();
+    crate::tell_seat(
+        &runtime,
+        SeatId::HULL_LEAD,
+        "host-invalid-reference",
+        run,
+        "Ask me",
+    )
+    .await;
     let context = DecisionReadContext::for_local_user_including_host(Vec::new());
     assert!(
         runtime
@@ -353,31 +297,14 @@ async fn garden_with_extra_route(
 }
 
 async fn ask_hull_to_contact_project(runtime: &Runtime) {
-    runtime
-        .send_to_seat_with_cancellation(
-            DeliverSeatMessageInput {
-                seat: runtime.hull_seat_id(),
-                message: Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "Ask the project lead for help".into(),
-                    }],
-                ),
-                execution: SeatMessageExecution {
-                    run: RunId::new(),
-                    work: None,
-                    route: RouteId::from("hull-route"),
-                    max_output_tokens: None,
-                },
-            },
-            tokio_util::sync::CancellationToken::new(),
-        )
-        .await
-        .unwrap()
-        .wait_for_completion()
-        .await
-        .unwrap();
+    crate::tell_seat(
+        &runtime,
+        runtime.hull_seat_id(),
+        "hull-route",
+        RunId::new(),
+        "Ask the project lead for help",
+    )
+    .await;
 }
 
 #[tokio::test]
@@ -491,22 +418,12 @@ async fn lead_question_answered(
     let host_run = RunId::new();
     runtime
         .send_to_seat_with_cancellation(
-            DeliverSeatMessageInput {
-                seat: runtime.hull_seat_id(),
-                message: Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "Get the garden planted".into(),
-                    }],
-                ),
-                execution: SeatMessageExecution {
-                    run: host_run,
-                    work: None,
-                    route: RouteId::from("hull-route"),
-                    max_output_tokens: None,
-                },
-            },
+            crate::chat_input(
+                runtime.hull_seat_id(),
+                "hull-route",
+                host_run,
+                "Get the garden planted",
+            ),
             tokio_util::sync::CancellationToken::new(),
         )
         .await
@@ -748,22 +665,12 @@ async fn seat_question_answered_in_inbox_still_replies_to_the_requesting_seat_on
     let mut admitted = hull_runtime::testing::run_starts(&runtime);
     runtime
         .send_to_seat_with_cancellation(
-            DeliverSeatMessageInput {
-                seat: runtime.hull_seat_id(),
-                message: Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "Get the tomatoes planted".into(),
-                    }],
-                ),
-                execution: SeatMessageExecution {
-                    run: RunId::new(),
-                    work: None,
-                    route: RouteId::from("hull-route"),
-                    max_output_tokens: None,
-                },
-            },
+            crate::chat_input(
+                runtime.hull_seat_id(),
+                "hull-route",
+                RunId::new(),
+                "Get the tomatoes planted",
+            ),
             tokio_util::sync::CancellationToken::new(),
         )
         .await
@@ -1039,29 +946,14 @@ async fn project_scoped_message_names_do_not_cross_projects_or_guess() {
 
 /// Sends one user message to the Hull chat and waits for its turn to finish.
 async fn tell_hull(runtime: &Runtime, text: &str) {
-    runtime
-        .send_to_seat_with_cancellation(
-            DeliverSeatMessageInput {
-                seat: runtime.hull_seat_id(),
-                message: Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text { text: text.into() }],
-                ),
-                execution: SeatMessageExecution {
-                    run: RunId::new(),
-                    work: None,
-                    route: RouteId::from("hull-route"),
-                    max_output_tokens: None,
-                },
-            },
-            tokio_util::sync::CancellationToken::new(),
-        )
-        .await
-        .unwrap()
-        .wait_for_completion()
-        .await
-        .unwrap();
+    crate::tell_seat(
+        &runtime,
+        runtime.hull_seat_id(),
+        "hull-route",
+        RunId::new(),
+        text,
+    )
+    .await;
 }
 
 #[tokio::test]
@@ -1098,22 +990,12 @@ async fn hull_lead_delegates_to_a_project_lead_and_hears_back() {
     let mut admitted = hull_runtime::testing::run_starts(&runtime);
     let host_delivery = runtime
         .send_to_seat_with_cancellation(
-            DeliverSeatMessageInput {
-                seat: runtime.hull_seat_id(),
-                message: Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "Get the garden planted".into(),
-                    }],
-                ),
-                execution: SeatMessageExecution {
-                    run: RunId::new(),
-                    work: None,
-                    route: RouteId::from("hull-route"),
-                    max_output_tokens: None,
-                },
-            },
+            crate::chat_input(
+                runtime.hull_seat_id(),
+                "hull-route",
+                RunId::new(),
+                "Get the garden planted",
+            ),
             tokio_util::sync::CancellationToken::new(),
         )
         .await

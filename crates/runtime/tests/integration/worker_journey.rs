@@ -2,14 +2,14 @@ use std::{sync::Arc, time::Duration};
 
 use hull_core::{
     Actor, AnswerOrigin, CommandId, ContentBlock, DecisionAnswer, DecisionResponsePayload,
-    DecisionValue, Message, MessageId, ProjectId, Role, RunId, RunState, SeatId, SeatModelRoute,
-    Timestamp, WakeId,
+    DecisionValue, Message, ProjectId, Role, RunId, RunState, SeatId, SeatModelRoute, Timestamp,
+    WakeId,
 };
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
-    AnswerDecisionInput, DecisionInboxFilter, DecisionReadContext, DeliverSeatMessageInput,
-    HostProviderRouteSettings, ProviderRegistration, Runtime, RuntimeChange, SeatMessageExecution,
-    ShutdownMode, ToolRegistration, WakeDispatchInput, WakeDispatchOutcome,
+    AnswerDecisionInput, DecisionInboxFilter, DecisionReadContext, HostProviderRouteSettings,
+    ProviderRegistration, Runtime, RuntimeChange, ShutdownMode, ToolRegistration,
+    WakeDispatchInput, WakeDispatchOutcome,
     testing::{ScriptedProvider, text_turn, tool_turn},
 };
 
@@ -103,13 +103,7 @@ async fn worker_answer_continues_once_through_project_lead_to_hull() {
         .create_project(project, "Garden".into(), root.path().into())
         .await
         .unwrap();
-    let lead = runtime
-        .ensure_default_project_lead(project)
-        .await
-        .unwrap()
-        .designation
-        .seat
-        .unwrap();
+    let lead = crate::default_lead(&runtime, project).await;
     runtime
         .create_seat(project, worker, "Worker".into(), "worker".into())
         .await
@@ -124,31 +118,14 @@ async fn worker_answer_continues_once_through_project_lead_to_hull() {
     let mut changes = runtime.subscribe_changes();
     let mut admitted = hull_runtime::testing::run_starts(&runtime);
     let host_run = RunId::new();
-    runtime
-        .send_to_seat_with_cancellation(
-            DeliverSeatMessageInput {
-                seat: runtime.hull_seat_id(),
-                message: Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "Prepare the garden".into(),
-                    }],
-                ),
-                execution: SeatMessageExecution {
-                    run: host_run,
-                    work: None,
-                    route: RouteId::from("journey-hull"),
-                    max_output_tokens: None,
-                },
-            },
-            tokio_util::sync::CancellationToken::new(),
-        )
-        .await
-        .unwrap()
-        .wait_for_completion()
-        .await
-        .unwrap();
+    crate::tell_seat(
+        &runtime,
+        runtime.hull_seat_id(),
+        "journey-hull",
+        host_run,
+        "Prepare the garden",
+    )
+    .await;
     tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             if let RuntimeChange::Run(change) = changes.recv().await.unwrap()

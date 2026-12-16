@@ -112,13 +112,7 @@ async fn stopping_a_team_cancels_its_runs_and_drops_every_waiting_message() {
         .create_project(project, "Team".into(), root.path().into())
         .await
         .unwrap();
-    let lead = runtime
-        .ensure_default_project_lead(project)
-        .await
-        .unwrap()
-        .designation
-        .seat
-        .unwrap();
+    let lead = crate::default_lead(&runtime, project).await;
     runtime
         .create_seat(project, worker, "Worker".into(), "worker".into())
         .await
@@ -210,25 +204,10 @@ async fn deleting_a_project_stops_its_work_and_removes_it_for_good_but_keeps_the
         ScriptedProvider::new(vec![text_turn("working")])
             .with_gate(started.clone(), Arc::new(Notify::new())),
     );
-    let runtime = Runtime::open_with_tools(
-        root.path(),
-        vec![Route::new(
-            RouteId::from("doomed"),
-            ProviderId::from("doomed"),
-            "https://example.invalid",
-            "scripted",
-            None,
-        )],
-        vec![ProviderRegistration {
-            id: ProviderId::from("doomed"),
-            name: "doomed".into(),
-            adapter: provider,
-        }],
-        vec![],
-        None,
-    )
-    .await
-    .unwrap();
+    let (routes, providers) = crate::scripted_registry("doomed", "doomed", "scripted", provider);
+    let runtime = Runtime::open_with_tools(root.path(), routes, providers, vec![], None)
+        .await
+        .unwrap();
     runtime
         .create_project(project, "Doomed".into(), folder.clone())
         .await
@@ -237,13 +216,7 @@ async fn deleting_a_project_stops_its_work_and_removes_it_for_good_but_keeps_the
         .create_project(other, "Survivor".into(), root.path().into())
         .await
         .unwrap();
-    let lead = runtime
-        .ensure_default_project_lead(project)
-        .await
-        .unwrap()
-        .designation
-        .seat
-        .unwrap();
+    let lead = crate::default_lead(&runtime, project).await;
     runtime
         .request_seat_model_change(project, lead, SeatModelRoute::new("doomed").unwrap())
         .await

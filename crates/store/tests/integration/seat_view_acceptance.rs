@@ -27,15 +27,12 @@ fn start_usage_attempt(store: &Store, project: ProjectId, seat: SeatId) -> (RunI
         .create_task(project, task, "Usage projection", seat)
         .unwrap();
     let run = RunId::new();
-    store
-        .begin_run(&hull_store::NewRun {
-            id: run,
-            target: hull_core::RunTarget::Project { project, task },
-            seat,
-            route_id: "route".to_owned(),
-            model: "fixture-model".to_owned(),
-        })
-        .unwrap();
+    crate::begin_run(
+        &store,
+        run,
+        hull_core::RunTarget::Project { project, task },
+        seat,
+    );
     let attempt = AttemptId::FIRST;
     (run, attempt)
 }

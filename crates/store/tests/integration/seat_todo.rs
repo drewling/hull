@@ -7,15 +7,12 @@ fn active_run(store: &Store, project: ProjectId, seat: SeatId) -> RunId {
     let task = TaskId::new();
     store.create_task(project, task, "Work", seat).unwrap();
     let run = RunId::new();
-    store
-        .begin_run(&hull_store::NewRun {
-            id: run,
-            target: hull_core::RunTarget::Project { project, task },
-            seat,
-            route_id: "route".to_owned(),
-            model: "model".to_owned(),
-        })
-        .unwrap();
+    crate::begin_run(
+        &store,
+        run,
+        hull_core::RunTarget::Project { project, task },
+        seat,
+    );
     run
 }
 
@@ -281,15 +278,7 @@ fn host_plan_fixture() -> (tempfile::TempDir, Store, SeatId, RunId) {
     let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
     let hull = store.hull_seat_id();
     let run = RunId::new();
-    store
-        .begin_run(&hull_store::NewRun {
-            id: run,
-            target: hull_core::RunTarget::Host,
-            seat: hull,
-            route_id: "route".into(),
-            model: "model".into(),
-        })
-        .unwrap();
+    crate::begin_run(&store, run, hull_core::RunTarget::Host, hull);
     (directory, store, hull, run)
 }
 

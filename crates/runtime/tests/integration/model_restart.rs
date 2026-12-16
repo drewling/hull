@@ -324,24 +324,11 @@ async fn open_scripted_catalog_runtime(
 }
 
 async fn sentinel_runtime(root: &std::path::Path, provider: Arc<ScriptedProvider>) -> Runtime {
-    let provider_id = ProviderId::from("scripted");
-    Runtime::open_with_providers(
-        root,
-        vec![Route::new(
-            RouteId::from("seat-model-selection"),
-            provider_id.clone(),
-            "https://example.invalid",
-            "scripted",
-            None,
-        )],
-        vec![ProviderRegistration {
-            id: provider_id,
-            name: "scripted".into(),
-            adapter: provider,
-        }],
-    )
-    .await
-    .unwrap()
+    let (routes, providers) =
+        crate::scripted_registry("seat-model-selection", "scripted", "scripted", provider);
+    Runtime::open_with_providers(root, routes, providers)
+        .await
+        .unwrap()
 }
 
 #[tokio::test]

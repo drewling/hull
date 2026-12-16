@@ -118,7 +118,6 @@ async fn admitted_seat_creation_assigns_pod_and_holds_first_instructions_during_
         .with_gate(started.clone(), release.clone()),
     );
     let route = RouteId::from("primary");
-    let provider_id = ProviderId::from("primary");
     let database = root.path().join("hull.sqlite");
     let store = Store::open(&database).unwrap();
     store
@@ -133,23 +132,11 @@ async fn admitted_seat_creation_assigns_pod_and_holds_first_instructions_during_
         })
         .unwrap();
     drop(store);
-    let runtime = Runtime::open_with_providers(
-        root.path(),
-        vec![Route::new(
-            route.clone(),
-            provider_id.clone(),
-            "https://example.invalid",
-            "scripted",
-            None,
-        )],
-        vec![ProviderRegistration {
-            id: provider_id,
-            name: "scripted".into(),
-            adapter: provider.clone(),
-        }],
-    )
-    .await
-    .unwrap();
+    let (routes, providers) =
+        crate::scripted_registry(route.clone(), "primary", "scripted", provider.clone());
+    let runtime = Runtime::open_with_providers(root.path(), routes, providers)
+        .await
+        .unwrap();
     runtime.pin_project_roots().await.unwrap();
     runtime
         .create_seat(project, seat, "Worker".into(), "worker".into())
@@ -355,13 +342,7 @@ async fn project_lead_keeps_local_work_shape_and_can_inspect_an_explicit_project
     seed_usage_that_cannot_be_aggregated(&root, source, worker);
     let home = runtime.project_active_work_snapshot(source).await.unwrap();
     assert_eq!(home.seat_snapshot, Err(hull_core::ViewError::Unavailable));
-    let lead = runtime
-        .ensure_default_project_lead(source)
-        .await
-        .unwrap()
-        .designation
-        .seat
-        .unwrap();
+    let lead = crate::default_lead(&runtime, source).await;
     runtime
         .create_task(source, task, "Lead work".into(), lead)
         .await
@@ -614,7 +595,6 @@ async fn drain_fixture_at(
     pod: Option<hull_core::PodId>,
 ) -> (Runtime, ProjectId, RouteId) {
     let route = RouteId::from("primary");
-    let provider_id = ProviderId::from("primary");
     if let Some(pod) = pod {
         let store = Store::open(root.path().join("hull.sqlite")).unwrap();
         store
@@ -629,25 +609,11 @@ async fn drain_fixture_at(
             })
             .unwrap();
     }
-    let runtime = Runtime::open_with_tools(
-        root.path(),
-        vec![Route::new(
-            route.clone(),
-            provider_id.clone(),
-            "https://example.invalid",
-            "scripted",
-            None,
-        )],
-        vec![ProviderRegistration {
-            id: provider_id,
-            name: "scripted".into(),
-            adapter: provider,
-        }],
-        tools(project),
-        None,
-    )
-    .await
-    .unwrap();
+    let (routes, providers) =
+        crate::scripted_registry(route.clone(), "primary", "scripted", provider);
+    let runtime = Runtime::open_with_tools(root.path(), routes, providers, tools(project), None)
+        .await
+        .unwrap();
     if pod.is_some() {
         runtime.pin_project_roots().await.unwrap();
     } else {

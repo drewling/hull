@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
-use hull_providers::{ProviderEvent, ProviderId, Route, RouteId};
+use hull_providers::{ProviderEvent, RouteId};
 use hull_runtime::{
-    ProviderRegistration, Runtime, RuntimeError, ShutdownMode,
+    Runtime, RuntimeError, ShutdownMode,
     testing::{ScriptedProvider, text_turn, tool_turn},
 };
 use hull_store::Store;
@@ -13,24 +13,11 @@ pub(super) async fn profile_runtime(
     provider: Arc<ScriptedProvider>,
 ) -> (Runtime, RouteId) {
     let route_id = RouteId::from("profile");
-    let provider_id = ProviderId::from("profile-test");
-    let runtime = Runtime::open_with_providers(
-        root,
-        vec![Route::new(
-            route_id.clone(),
-            provider_id.clone(),
-            "https://example.invalid",
-            "profile-model",
-            None,
-        )],
-        vec![ProviderRegistration {
-            id: provider_id,
-            name: "scripted".into(),
-            adapter: provider,
-        }],
-    )
-    .await
-    .unwrap();
+    let (routes, providers) =
+        crate::scripted_registry(route_id.clone(), "profile-test", "profile-model", provider);
+    let runtime = Runtime::open_with_providers(root, routes, providers)
+        .await
+        .unwrap();
     (runtime, route_id)
 }
 

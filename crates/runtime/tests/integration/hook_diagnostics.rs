@@ -1,7 +1,7 @@
 use hull_core::{ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId};
-use hull_providers::{ProviderId, Route, RouteId};
+use hull_providers::RouteId;
 use hull_runtime::{
-    ProviderRegistration, Runtime, SeatMessageExecution, ShutdownMode, ToolRegistration,
+    Runtime, SeatMessageExecution, ShutdownMode, ToolRegistration,
     testing::{ScriptedProvider, text_turn, tool_turn},
 };
 use std::{
@@ -61,7 +61,6 @@ async fn fixture() -> Fixture {
         .with_gate(started.clone(), release.clone()),
     );
     let route = RouteId::from("scripted");
-    let provider_id = ProviderId::from("scripted");
     let environment = hull_runtime::capture_login_shell_environment(
         Path::new("/bin/sh"),
         vec![("HOME".into(), home.as_os_str().to_owned())],
@@ -71,20 +70,11 @@ async fn fixture() -> Fixture {
     .unwrap();
     let project = ProjectId::new();
     let seat = SeatId::new();
+    let (routes, providers) = crate::scripted_registry(route.clone(), "scripted", "test", provider);
     let runtime = Runtime::open_with_tools(
         &data,
-        vec![Route::new(
-            route.clone(),
-            provider_id.clone(),
-            "https://example.invalid",
-            "test",
-            None,
-        )],
-        vec![ProviderRegistration {
-            id: provider_id,
-            name: "scripted".into(),
-            adapter: provider,
-        }],
+        routes,
+        providers,
         vec![ToolRegistration::project_file_read(project, &project_root)],
         Some(environment),
     )

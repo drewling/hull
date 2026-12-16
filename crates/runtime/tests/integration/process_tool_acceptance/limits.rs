@@ -12,23 +12,9 @@ async fn bounded_process_uses_startup_snapshot_instead_of_ambient_home() {
         "qa.process",
         "/bin/sh",
         vec!["-c".into(), "printf '%s' \"$HOME\"".into()],
-        ProcessLimits {
-            timeout: Duration::from_secs(3),
-            max_input_bytes: 1024,
-            max_output_bytes: 1024,
-            max_fixed_args_bytes: TEST_MAX_FIXED_ARGS_BYTES,
-            max_fixed_args_count: TEST_MAX_FIXED_ARGS_COUNT,
-        },
+        process_limits(Duration::from_secs(3)),
     );
-    let h = Box::pin(harness(
-        root,
-        project,
-        "qa.process",
-        serde_json::json!({"input":""}),
-        registration,
-        None,
-    ))
-    .await;
+    let h = Box::pin(harness(root, project, registration, "", None)).await;
     generate_command(&h, RunId::new()).await.unwrap();
     assert!(
         matches!(h.provider.observed_result.lock().unwrap().as_ref(),
@@ -54,20 +40,13 @@ async fn public_runtime_process_uses_fixed_executable_and_stdin_and_returns_outp
         "qa.process",
         "/bin/cat",
         Vec::new(),
-        ProcessLimits {
-            timeout: Duration::from_secs(3),
-            max_input_bytes: 1024,
-            max_output_bytes: 1024,
-            max_fixed_args_bytes: TEST_MAX_FIXED_ARGS_BYTES,
-            max_fixed_args_count: TEST_MAX_FIXED_ARGS_COUNT,
-        },
+        process_limits(Duration::from_secs(3)),
     );
     let h = Box::pin(harness(
         root,
         project,
-        "qa.process",
-        serde_json::json!({"input":"plain stdin; not a command"}),
         registration,
+        "plain stdin; not a command",
         None,
     ))
     .await;

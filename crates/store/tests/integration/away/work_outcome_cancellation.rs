@@ -1,7 +1,7 @@
 use super::create_project;
 use hull_core::CreateWorkInput;
 use hull_core::{Actor, AttemptId, RunId, RunTarget, SeatId, TaskId};
-use hull_store::{NewRun, Store};
+use hull_store::Store;
 use tempfile::TempDir;
 
 #[test]
@@ -27,15 +27,7 @@ fn declared_work_cancellation_is_durable_after_reopen() -> Result<(), Box<dyn st
         })
         .unwrap();
     let run = RunId::new();
-    store
-        .begin_run(&NewRun {
-            id: run,
-            target: RunTarget::Project { project, task },
-            seat: owner,
-            route_id: "route".to_owned(),
-            model: "model".to_owned(),
-        })
-        .unwrap();
+    crate::begin_run(&store, run, RunTarget::Project { project, task }, owner);
     let attempt = AttemptId::FIRST;
     let before = store.work_snapshot(project, task, 10).unwrap();
     assert!(matches!(

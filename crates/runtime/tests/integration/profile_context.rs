@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use hull_core::{
-    Actor, AwayIntervalId, ContentBlock, Message, MessageId, PresenceMode, ProjectId, Role, RunId,
-    Scope, SeatId, SetPresenceInput, TaskId,
+    Actor, ContentBlock, Message, MessageId, PresenceMode, ProjectId, Role, RunId, Scope, SeatId,
+    SetPresenceInput, TaskId,
 };
 use hull_runtime::{
     DeliverSeatMessageInput, SeatMessageExecution, ShutdownMode,
@@ -48,16 +48,7 @@ async fn away_profile_reaches_all_seat_kinds_as_untrusted_non_system_context() {
         .unwrap()
         .seat
         .unwrap();
-    let policy = runtime.away_policy().await.unwrap();
-    runtime
-        .set_presence(SetPresenceInput {
-            actor: Actor::User,
-            expected_revision: policy.revision,
-            mode: PresenceMode::Away,
-            interval: Some(AwayIntervalId::new()),
-        })
-        .await
-        .unwrap();
+    crate::set_away(&runtime, Actor::User).await;
     let message = || {
         Message::new(
             MessageId::new(),
@@ -140,16 +131,7 @@ async fn away_profile_reaches_all_seat_kinds_as_untrusted_non_system_context() {
     runtime.set_profile_learning(revision, true).await.unwrap();
     runtime.answer_decision(answer).await.unwrap();
     assert!(runtime.user_profile().await.unwrap().rewrite_required);
-    let policy = runtime.away_policy().await.unwrap();
-    runtime
-        .set_presence(SetPresenceInput {
-            actor: Actor::User,
-            expected_revision: policy.revision,
-            mode: PresenceMode::Away,
-            interval: Some(AwayIntervalId::new()),
-        })
-        .await
-        .unwrap();
+    crate::set_away(&runtime, Actor::User).await;
     runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {

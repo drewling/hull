@@ -317,3 +317,16 @@ fn pending_messages_keep_chronological_order_across_fractional_precision_and_reo
         ["earlier", "between", "later"]
     );
 }
+
+/// Starts `run` for `seat` on `target` with the fixture route and model.
+fn begin_run(store: &Store, run: hull_core::RunId, target: hull_core::RunTarget, seat: SeatId) {
+    store
+        .begin_run(&hull_store::NewRun {
+            id: run,
+            target,
+            seat,
+            route_id: "route".into(),
+            model: "model".into(),
+        })
+        .unwrap();
+}

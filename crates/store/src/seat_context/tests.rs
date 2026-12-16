@@ -3,6 +3,18 @@ use crate::{AttemptId, CreateTaskWithInput, RunState};
 use hull_core::{ContentBlock, Message, MessageId, Role, SeatAttention, TaskId};
 use tempfile::TempDir;
 
+fn begin_run(store: &Store, run: RunId, target: hull_core::RunTarget, seat: SeatId) {
+    store
+        .begin_run(&crate::NewRun {
+            id: run,
+            target,
+            seat,
+            route_id: "route".to_owned(),
+            model: "model".to_owned(),
+        })
+        .unwrap();
+}
+
 struct SourceFixture {
     _directory: TempDir,
     store: Store,
@@ -48,15 +60,12 @@ fn source_fixture(completed: bool) -> SourceFixture {
         .unwrap();
 
     let run = RunId::new();
-    store
-        .begin_run(&crate::NewRun {
-            id: run,
-            target: hull_core::RunTarget::Project { project, task },
-            seat,
-            route_id: "route".to_owned(),
-            model: "model".to_owned(),
-        })
-        .unwrap();
+    begin_run(
+        &store,
+        run,
+        hull_core::RunTarget::Project { project, task },
+        seat,
+    );
     let attempt = AttemptId::FIRST;
 
     let messages = vec![
@@ -100,19 +109,15 @@ fn source_fixture(completed: bool) -> SourceFixture {
 fn rewound_runs_do_not_drive_seat_attention_or_hide_a_rerun_task_input() {
     let fixture = source_fixture(true);
     let failed = RunId::new();
-    fixture
-        .store
-        .begin_run(&crate::NewRun {
-            id: failed,
-            target: hull_core::RunTarget::Project {
-                project: fixture.project,
-                task: fixture.task,
-            },
-            seat: fixture.seat,
-            route_id: "route".to_owned(),
-            model: "model".to_owned(),
-        })
-        .unwrap();
+    begin_run(
+        &fixture.store,
+        failed,
+        hull_core::RunTarget::Project {
+            project: fixture.project,
+            task: fixture.task,
+        },
+        fixture.seat,
+    );
     fixture
         .store
         .finish_run(
@@ -142,19 +147,15 @@ fn rewound_runs_do_not_drive_seat_attention_or_hide_a_rerun_task_input() {
     );
 
     let rerun = RunId::new();
-    fixture
-        .store
-        .begin_run(&crate::NewRun {
-            id: rerun,
-            target: hull_core::RunTarget::Project {
-                project: fixture.project,
-                task: fixture.task,
-            },
-            seat: fixture.seat,
-            route_id: "route".to_owned(),
-            model: "model".to_owned(),
-        })
-        .unwrap();
+    begin_run(
+        &fixture.store,
+        rerun,
+        hull_core::RunTarget::Project {
+            project: fixture.project,
+            task: fixture.task,
+        },
+        fixture.seat,
+    );
     fixture
         .store
         .finish_run(rerun, RunState::Completed, fixture.seat, None)
@@ -192,15 +193,7 @@ fn host_history_reads_one_snapshot_during_a_concurrent_commit() {
     let directory = TempDir::new().unwrap();
     let store = Store::open(directory.path().join("store.sqlite3")).unwrap();
     let run = RunId::new();
-    store
-        .begin_run(&crate::NewRun {
-            id: run,
-            target: hull_core::RunTarget::Host,
-            seat: SeatId::HULL_LEAD,
-            route_id: "route".to_owned(),
-            model: "model".to_owned(),
-        })
-        .unwrap();
+    begin_run(&store, run, hull_core::RunTarget::Host, SeatId::HULL_LEAD);
     let message = Message::new(
         MessageId::new(),
         Role::User,
@@ -358,15 +351,7 @@ fn clearing_the_hull_chat_hides_earlier_runs_and_keeps_them_stored() {
     let directory = TempDir::new().unwrap();
     let store = Store::open(directory.path().join("store.sqlite3")).unwrap();
     let run = RunId::new();
-    store
-        .begin_run(&crate::NewRun {
-            id: run,
-            target: hull_core::RunTarget::Host,
-            seat: SeatId::HULL_LEAD,
-            route_id: "route".to_owned(),
-            model: "model".to_owned(),
-        })
-        .unwrap();
+    begin_run(&store, run, hull_core::RunTarget::Host, SeatId::HULL_LEAD);
     let message = Message::new(
         MessageId::new(),
         Role::User,
@@ -381,15 +366,12 @@ fn clearing_the_hull_chat_hides_earlier_runs_and_keeps_them_stored() {
         .finish_run(run, RunState::Completed, SeatId::HULL_LEAD, None)
         .unwrap();
     let empty_run = RunId::new();
-    store
-        .begin_run(&crate::NewRun {
-            id: empty_run,
-            target: hull_core::RunTarget::Host,
-            seat: SeatId::HULL_LEAD,
-            route_id: "route".to_owned(),
-            model: "model".to_owned(),
-        })
-        .unwrap();
+    begin_run(
+        &store,
+        empty_run,
+        hull_core::RunTarget::Host,
+        SeatId::HULL_LEAD,
+    );
     store
         .finish_run(empty_run, RunState::Completed, SeatId::HULL_LEAD, None)
         .unwrap();
@@ -434,15 +416,7 @@ fn text(role: Role, text: &str) -> Message {
 /// Completes one Hull chat run holding `messages`.
 fn host_run(store: &Store, messages: &[&Message]) {
     let run = RunId::new();
-    store
-        .begin_run(&crate::NewRun {
-            id: run,
-            target: hull_core::RunTarget::Host,
-            seat: SeatId::HULL_LEAD,
-            route_id: "route".to_owned(),
-            model: "model".to_owned(),
-        })
-        .unwrap();
+    begin_run(&store, run, hull_core::RunTarget::Host, SeatId::HULL_LEAD);
     for message in messages {
         store
             .append_transcript(run, AttemptId::FIRST, message)
@@ -534,19 +508,15 @@ fn project_history_resumes_without_the_covered_task_input() {
         })
         .unwrap();
     let run = RunId::new();
-    fixture
-        .store
-        .begin_run(&crate::NewRun {
-            id: run,
-            target: hull_core::RunTarget::Project {
-                project: fixture.project,
-                task,
-            },
-            seat: fixture.seat,
-            route_id: "route".to_owned(),
-            model: "model".to_owned(),
-        })
-        .unwrap();
+    begin_run(
+        &fixture.store,
+        run,
+        hull_core::RunTarget::Project {
+            project: fixture.project,
+            task,
+        },
+        fixture.seat,
+    );
     fixture
         .store
         .append_transcript(run, AttemptId::FIRST, &summary)

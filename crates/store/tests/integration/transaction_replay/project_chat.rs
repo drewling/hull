@@ -150,15 +150,12 @@ fn project_chat_setup() -> ProjectChatSetup {
         .unwrap();
     let task = create_cancelled_task(&store, &database, project, owner);
     let source_run = RunId::new();
-    store
-        .begin_run(&NewRun {
-            id: source_run,
-            target: RunTarget::Project { project, task },
-            seat: owner,
-            route_id: "route".into(),
-            model: "model".into(),
-        })
-        .unwrap();
+    crate::begin_run(
+        &store,
+        source_run,
+        RunTarget::Project { project, task },
+        owner,
+    );
     assert_eq!(
         store
             .run_source_task(source_run, AttemptId::FIRST, owner)

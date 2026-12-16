@@ -35,20 +35,7 @@ async fn setup(root: &std::path::Path) -> (Runtime, Arc<ScriptedProvider>) {
 }
 
 fn input(runtime: &Runtime, text: &str, run: RunId) -> DeliverSeatMessageInput {
-    DeliverSeatMessageInput {
-        seat: runtime.hull_seat_id(),
-        message: Message::new(
-            MessageId::new(),
-            Role::User,
-            vec![ContentBlock::Text { text: text.into() }],
-        ),
-        execution: SeatMessageExecution {
-            run,
-            work: None,
-            route: RouteId::from("route"),
-            max_output_tokens: None,
-        },
-    }
+    crate::chat_input(runtime.hull_seat_id(), "route", run, text)
 }
 
 #[tokio::test]
@@ -62,23 +49,10 @@ async fn rejected_host_dispatch_clears_its_attempted_activity() {
         ),
         text_turn("Done"),
     ]));
-    let runtime = Runtime::open_with_providers(
-        root.path(),
-        vec![Route::new(
-            RouteId::from("route"),
-            ProviderId::from("provider"),
-            "https://example.invalid",
-            "model",
-            None,
-        )],
-        vec![ProviderRegistration {
-            id: ProviderId::from("provider"),
-            name: "provider".into(),
-            adapter: provider,
-        }],
-    )
-    .await
-    .unwrap();
+    let (routes, providers) = crate::scripted_registry("route", "provider", "model", provider);
+    let runtime = Runtime::open_with_providers(root.path(), routes, providers)
+        .await
+        .unwrap();
     let run = RunId::new();
     let activity = runtime.prepare_tool_activity(run).unwrap();
     runtime

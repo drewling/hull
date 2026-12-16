@@ -1,5 +1,5 @@
 use super::*;
-use hull_core::{Actor, AwayIntervalId, DecisionId, PresenceMode, SetPresenceInput, Timestamp};
+use hull_core::{Actor, DecisionId, Timestamp};
 use hull_runtime::{DecisionReadContext, WakeDispatchInput};
 use serde_json::{Value, json};
 
@@ -73,31 +73,7 @@ fn dynamic_server(root: &std::path::Path, requests: usize) -> std::thread::JoinH
 
 async fn ask_while_away(runtime: &hull_runtime::Runtime) -> DecisionId {
     let source = RunId::new();
-    runtime
-        .send_to_seat_with_cancellation(
-            DeliverSeatMessageInput {
-                seat: runtime.hull_seat_id(),
-                message: Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "Choose".into(),
-                    }],
-                ),
-                execution: SeatMessageExecution {
-                    run: source,
-                    work: None,
-                    route: RouteId::from("local"),
-                    max_output_tokens: None,
-                },
-            },
-            tokio_util::sync::CancellationToken::new(),
-        )
-        .await
-        .unwrap()
-        .wait_for_completion()
-        .await
-        .unwrap();
+    crate::tell_seat(&runtime, runtime.hull_seat_id(), "local", source, "Choose").await;
     let transcript = runtime
         .transcript_page(None, source, None, 100, 65536)
         .await
@@ -183,16 +159,7 @@ async fn assert_post_hook_keeps_question_manually_answerable(command: &str) {
         .await
         .unwrap()
         .runtime;
-    let policy = runtime.away_policy().await.unwrap();
-    runtime
-        .set_presence(SetPresenceInput {
-            actor: Actor::User,
-            expected_revision: policy.revision,
-            mode: PresenceMode::Away,
-            interval: Some(AwayIntervalId::new()),
-        })
-        .await
-        .unwrap();
+    crate::set_away(&runtime, Actor::User).await;
     let decision = ask_while_away(&runtime).await;
     let read = DecisionReadContext::for_local_user_including_host(Vec::new());
     let record = runtime
@@ -281,16 +248,7 @@ async fn successful_post_tool_hook_allows_away_triage() {
         .unwrap()
         .runtime;
     let mut changes = runtime.subscribe_changes();
-    let policy = runtime.away_policy().await.unwrap();
-    runtime
-        .set_presence(SetPresenceInput {
-            actor: Actor::User,
-            expected_revision: policy.revision,
-            mode: PresenceMode::Away,
-            interval: Some(AwayIntervalId::new()),
-        })
-        .await
-        .unwrap();
+    crate::set_away(&runtime, Actor::User).await;
     let decision = ask_while_away(&runtime).await;
     assert_answer_and_continuation(&runtime, decision, &mut changes).await;
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
