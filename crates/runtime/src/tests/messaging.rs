@@ -1596,7 +1596,7 @@ async fn explicit_final_answer_settles_both_seats(acknowledgement: &str) {
     assert_eq!(provider.request_count(), 3);
     let heard = provider.requests(|requests| format!("{:?}", requests[2].messages));
     assert_eq!(heard.matches("Message from Bravo").count(), 1, "{heard}");
-    let open: i64 = rusqlite::Connection::open(root.path().join("hull.sqlite"))
+    let open: i64 = rusqlite::Connection::open(root.path().join("store.sqlite"))
         .unwrap()
         .query_row(
             "SELECT COUNT(*) FROM tasks WHERE requester_seat IS NOT NULL AND state<>'completed'",
