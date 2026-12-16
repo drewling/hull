@@ -81,6 +81,7 @@ pub(super) fn render_collapsed_success_tool_row(
 
 fn render_tool_card_title(
     name: &str,
+    quiet_from: Option<usize>,
     preview: Option<&str>,
     title_color: gpui::Rgba,
     failed_or_denied: bool,
@@ -108,7 +109,18 @@ fn render_tool_card_title(
                     title.line_height(px(crate::theme::BODY_LINE_HEIGHT))
                 })
                 .text_ellipsis()
-                .child(name.to_owned()),
+                .child(
+                    gpui::StyledText::new(name.to_owned()).with_highlights(quiet_from.map(
+                        |from| {
+                            let quiet = gpui::HighlightStyle {
+                                color: Some(theme.text_muted.into()),
+                                font_weight: Some(gpui::FontWeight::NORMAL),
+                                ..Default::default()
+                            };
+                            (from..name.len(), quiet)
+                        },
+                    )),
+                ),
         );
 
     if let Some(preview) = preview {
@@ -125,9 +137,12 @@ fn render_tool_card_title(
     title
 }
 
+/// `quiet_from` is where a name that leads with a problem returns to the usual text colour.
+#[expect(clippy::too_many_arguments, reason = "one row for calls and stretches")]
 pub(super) fn render_tool_call_row(
     id: &str,
     name: &str,
+    quiet_from: Option<usize>,
     file_details: Option<&ToolFileCardDetails>,
     result: Option<&ToolResult>,
     unloaded: bool,
@@ -180,6 +195,7 @@ pub(super) fn render_tool_call_row(
         )
         .child(render_tool_card_title(
             name,
+            quiet_from,
             file_details.and_then(|details| details.preview.as_deref()),
             title_color,
             failed_or_denied,
