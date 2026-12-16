@@ -81,16 +81,19 @@ impl TranscriptView {
                             this.initial_history = InitialHistory::Loaded;
                         }
                         this.history_load_state = TranscriptHistoryLoadState::Loaded;
-                        if !this.pending_run_refreshes.is_empty() {
-                            let run = this.pending_run_refreshes.remove(0);
-                            let page_is_loading = this
-                                .loaded_runs
+                        let loading = |this: &Self| {
+                            this.loaded_runs
                                 .iter()
-                                .find(|loaded| loaded.metadata.run == run)
-                                .is_some_and(|loaded| loaded.page_load_state.is_loading());
-                            if !page_is_loading {
-                                this.refresh_run_content(run, cx);
-                            }
+                                .find(|loaded| loaded.page_load_state.is_loading())
+                                .map(|loaded| loaded.metadata.run)
+                        };
+                        let current = loading(this);
+                        this.pending_run_refreshes
+                            .retain(|run| Some(*run) != current);
+                        // A run with nothing saved yet starts no load, so go on to the next.
+                        while loading(this).is_none() && !this.pending_run_refreshes.is_empty() {
+                            let run = this.pending_run_refreshes.remove(0);
+                            this.refresh_run_content(run, cx);
                         }
                     }
                     Err(error) => {

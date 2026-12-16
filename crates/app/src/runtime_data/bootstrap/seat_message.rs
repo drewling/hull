@@ -221,11 +221,9 @@ impl super::RuntimeHostData {
                 steering: queued.steering,
                 text: user_text(&queued.message),
                 sender: (!queued.from_user).then(|| {
-                    queued
-                        .message
-                        .sender_label()
-                        .unwrap_or("A teammate")
-                        .to_owned()
+                    crate::format::without_control_and_bidi(
+                        queued.message.sender_label().unwrap_or("A teammate"),
+                    )
                 }),
             })
             .collect())
