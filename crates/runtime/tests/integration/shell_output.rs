@@ -983,3 +983,117 @@ async fn hull_chat_shell_runs_in_home_without_a_project_and_in_the_target_projec
     assert!(results[1].contains("project"), "{}", results[1]);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
+
+/// A finished or stopped command releases its seat even when a child ignores SIGTERM or leaves the
+/// process group holding the output pipes. Waiting messages then arrive once each, in order.
+#[tokio::test]
+async fn leftover_preview_child_releases_the_seat_and_its_queued_messages() {
+    tokio::join!(
+        leftover_child("(trap '' TERM; exec /bin/sleep 300)", false, true),
+        leftover_child("(trap '' TERM; exec /bin/sleep 300)", true, true),
+        leftover_child("set -m; /bin/sleep 300", false, false),
+    );
+}
+
+async fn leftover_child(child: &str, cancel: bool, cleaned: bool) {
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let (seat, task, run) = (SeatId::new(), TaskId::new(), RunId::new());
+    let command = format!(
+        "printf x >> runs; printf saved > preview.html; {child} & echo $! > child; while [ ! -f exit ]; do sleep 0.05; done"
+    );
+    let provider = Arc::new(
+        ScriptedProvider::new(Vec::new())
+            .with_input_tokens(1)
+            .with_responder(move |call, _| match call {
+                0 => tool_turn(
+                    "shell",
+                    "shell",
+                    json!({"project_id":project,"action":"run","command":command}),
+                ),
+                _ => text_turn("done"),
+            }),
+    );
+    let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
+    create_project_shell_seat(&runtime, project, seat, task).await;
+    let delivery = submit_project_shell_run(&runtime, project, seat, task, run).await;
+    let files = root.path().join("project");
+    let mut pid = String::new();
+    crate::eventually(Duration::from_secs(30), "the child should start", || {
+        pid = std::fs::read_to_string(files.join("child")).unwrap_or_default();
+        pid.ends_with('\n')
+    })
+    .await;
+
+    let sent = ["follow-up one", "follow-up two", "follow-up three"];
+    let mut followups = Vec::new();
+    for text in sent {
+        let mut input = project_shell_message(seat, project, task, RunId::new());
+        input.message = Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text { text: text.into() }],
+        );
+        followups.push(
+            runtime
+                .send_to_seat_with_cancellation(input, tokio_util::sync::CancellationToken::new())
+                .await
+                .unwrap(),
+        );
+    }
+    if cancel {
+        runtime.cancel(run).await.unwrap();
+    } else {
+        std::fs::write(files.join("exit"), "").unwrap();
+    }
+    tokio::time::timeout(Duration::from_secs(60), async {
+        assert_eq!(delivery.wait_for_completion().await.is_err(), cancel);
+        for followup in followups {
+            followup.wait_for_completion().await.unwrap();
+        }
+    })
+    .await
+    .expect("a leftover child must not hold the seat");
+
+    if !cancel {
+        let hull_core::ToolOutcome::Error { code, message } =
+            last_tool_outcome(&runtime, Some(project), run).await
+        else {
+            panic!("a leftover child leaves the outcome uncertain");
+        };
+        assert_eq!(code, "outcome_unknown");
+        let page = tool_result(&Value::String(message)).unwrap();
+        assert_eq!(page["exit_code"], 0);
+        assert_eq!(page["cleanup_complete"], cleaned);
+    }
+    let alive = std::process::Command::new("/bin/kill")
+        .args(["-9", pid.trim()])
+        .output()
+        .unwrap()
+        .status
+        .success();
+    assert_eq!(alive, !cleaned);
+    assert_eq!(std::fs::read_to_string(files.join("runs")).unwrap(), "x");
+    assert_eq!(
+        std::fs::read_to_string(files.join("preview.html")).unwrap(),
+        "saved"
+    );
+    provider.requests(|requests| {
+        let received: Vec<_> = requests[if cancel { 1 } else { 2 }..]
+            .iter()
+            .map(|request| {
+                let last = request
+                    .messages
+                    .iter()
+                    .rfind(|message| message.role() == Role::User)
+                    .unwrap();
+                format!("{:?}", last.content())
+            })
+            .collect();
+        assert_eq!(received.len(), sent.len());
+        for (received, sent) in received.iter().zip(sent) {
+            assert!(received.contains(sent), "{received}");
+        }
+    });
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
