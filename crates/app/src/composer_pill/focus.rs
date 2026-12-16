@@ -145,11 +145,7 @@ impl Composer {
                 order.push(handles.voice_discard.clone());
             }
         }
-        if status.context_usage.is_some_and(|state| {
-            super::status::context_usage_presentation(state)
-                .percent
-                .is_some()
-        }) {
+        if status.context_usage.is_some() {
             order.push(handles.context_usage.clone());
         }
         if status
