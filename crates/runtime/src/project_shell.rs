@@ -351,7 +351,10 @@ impl Runtime {
         let completions = self.inner.shell_tasks.take_completions(owner);
         // A result goes to the turn that serves the request of the run that started the command,
         // so that turn answers it. Commands of different requests are told apart.
-        let mut groups: Vec<(Option<hull_core::TaskId>, Vec<shell::ShellCompletion>)> = Vec::new();
+        let mut groups: Vec<(
+            Option<(hull_core::TaskId, String)>,
+            Vec<shell::ShellCompletion>,
+        )> = Vec::new();
         for completion in completions {
             let run = completion.run;
             let origin = match project {
@@ -368,7 +371,7 @@ impl Runtime {
                     )
                     .ok()
                     .flatten()
-                    .map(|(request, ..)| request),
+                    .map(|(request, _, text)| (request, hull_core::work::work_title(&text))),
                 None => None,
             };
             match groups.iter_mut().find(|(known, _)| *known == origin) {
@@ -387,8 +390,8 @@ impl Runtime {
                     bytes => format!("{bytes} bytes of output"),
                 };
                 text.push_str(&format!(
-                    "Background shell command {} finished: status {}, exit code {exit}, {output}. Command: {}\n",
-                    completion.id, completion.status, completion.command
+                    "Background command finished: {}\nStatus {}, exit code {exit}, {output}, task_id {}.\n",
+                    completion.command, completion.status, completion.id
                 ));
             }
             text.push_str(
@@ -398,8 +401,8 @@ impl Runtime {
                 [one] => format!("Shell command finished ({})", one.status),
                 many => format!("{} shell commands finished", many.len()),
             };
-            let settles = origin.map_or(crate::tools::messaging::Settle::No, |request| {
-                crate::tools::messaging::Settle::Continue(request)
+            let settles = origin.map_or(crate::tools::messaging::Settle::No, |(request, title)| {
+                crate::tools::messaging::Settle::Continue { request, title }
             });
             let queued = self
                 .queue_seat_message(

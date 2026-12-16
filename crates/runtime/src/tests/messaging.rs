@@ -2291,5 +2291,14 @@ async fn a_request_waits_for_the_command_its_turn_left_running() {
         });
         let store = Store::open(root.path().join("store.sqlite")).unwrap();
         assert!(store.unanswered_requests().unwrap().is_empty());
+        let work = store.project_work_page(ids.project, None, 10).unwrap();
+        let titles = work.items.iter().filter(|item| item.owner == ids.bravo);
+        assert!(
+            titles.clone().count() == 2
+                && titles
+                    .clone()
+                    .all(|item| item.title.as_deref() == Some("build it")),
+            "the command's turn is named after the request it serves"
+        );
     }
 }

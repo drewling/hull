@@ -112,8 +112,9 @@ pub(crate) enum Settle {
     Progress,
     /// The sender's own final answer to the request it was asked, which stops the automatic one.
     Final(std::sync::Arc<std::sync::OnceLock<super::TurnEffect>>),
-    /// The seat's own message, read by the turn that answers this open request of its own.
-    Continue(TaskId),
+    /// The seat's own message, read by the turn that answers this open request of its own. Its task
+    /// takes the request's title.
+    Continue { request: TaskId, title: String },
     /// The automatic answer to these requests, whose task takes the first one's title.
     Request { tasks: Vec<TaskId>, title: String },
 }
@@ -566,7 +567,7 @@ impl Runtime {
                 framed = framed.with_display_text(display.clone());
             }
             let title = match &settles {
-                Settle::Request { title, .. } => title.clone(),
+                Settle::Request { title, .. } | Settle::Continue { title, .. } => title.clone(),
                 _ => hull_core::work::work_title(&message.text),
             };
             message_work(&message, framed, scope, title)?
@@ -628,7 +629,7 @@ impl Runtime {
                     return Ok(None);
                 }
                 let mut settles_requests = match &settles {
-                    Settle::No | Settle::Progress | Settle::Interrupt | Settle::Continue(_) => {
+                    Settle::No | Settle::Progress | Settle::Interrupt | Settle::Continue { .. } => {
                         Vec::new()
                     }
                     Settle::Request { tasks, .. } => tasks.clone(),
@@ -642,7 +643,7 @@ impl Runtime {
                 let direct_to_hull = project.is_none() && owed.is_empty();
                 let origin = match (settles_requests.first(), &settles) {
                     (Some(request), _) => store.request_origin(*request)?,
-                    (None, Settle::Continue(request)) => Some(*request),
+                    (None, Settle::Continue { request, .. }) => Some(*request),
                     (None, _) => owed.first().map(|(task, _, _)| *task),
                 };
                 if let (Settle::Final(_), Some((run, _))) = (&settles, &sender_run) {

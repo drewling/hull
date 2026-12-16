@@ -767,7 +767,7 @@ async fn commands_that_exit_while_the_seat_is_busy_wake_it_once_with_their_comma
 
     let seen = seen.lock().unwrap();
     assert_eq!(
-        seen.matches("Background shell command").count(),
+        seen.matches("Background command finished").count(),
         3,
         "{seen}"
     );
