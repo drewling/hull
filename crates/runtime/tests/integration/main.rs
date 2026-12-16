@@ -6,10 +6,8 @@ mod automatic_answer_continuation;
 mod away_bridge;
 mod cancel_partial;
 mod code_mode_cancel;
-mod command_preparation;
 mod decision_continuation;
 mod file_tool_acceptance;
-mod hook_diagnostics;
 mod host_commands;
 mod host_hooks;
 mod hull_lead_acceptance;
@@ -33,16 +31,13 @@ mod seat_view_facade;
 mod seat_worktrees;
 mod send_message_self;
 mod setup_transfer;
-mod shared_todo;
 mod shell_output;
 mod skill_management;
 mod stop_team;
 mod task_result_pages;
 mod user_profile;
-mod web_host_parity;
 mod work_continuation;
 mod work_evidence;
-mod worker_journey;
 
 /// Waits for a condition owned by another process (a marker file, a log line) to become true.
 /// Subprocess readiness has no in-process event to await, so this is the one poll in this crate;

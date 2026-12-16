@@ -1,5 +1,3 @@
-use super::*;
-
 #[test]
 fn failure_notices_preserve_recovery_guidance_and_safe_provider_details() {
     use super::super::presentation::turn_failure_message;

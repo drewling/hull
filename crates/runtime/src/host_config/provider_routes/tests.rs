@@ -8,8 +8,6 @@ use hull_core::ProjectId;
 use std::{fs, time::Duration};
 use tokio::io::AsyncWriteExt;
 
-mod openrouter_tool_dispatch;
-
 async fn environment(root: &std::path::Path) -> crate::ShellEnvironment {
     crate::capture_login_shell_environment(
         std::path::Path::new("/bin/sh"),

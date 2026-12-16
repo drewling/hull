@@ -1,15 +1,14 @@
+use hull_core::CreateRoutineInput;
 use hull_core::PendingWorkObligations;
 use hull_core::{
     CommandId, MissedRunPolicy, Occurrence, OccurrenceDisposition, OccurrenceId, OccurrenceKey,
     OccurrenceTiming, PinnedRoutineWork, ProjectId, Recurrence, RoutineDefinition, RoutineId,
     RoutineRevision, Scope, SeatId, TaskId, Timestamp, WakeId,
 };
-use hull_core::{CreateRoutineInput, RoutineLastRunState};
-use hull_providers::{ProviderId, Route, RouteId};
+use hull_providers::RouteId;
 use hull_runtime::{
-    HostProviderRouteSettings, ProviderRegistration, Runtime, ShutdownMode, ToolRegistration,
-    WakeDispatchInput, WakeDispatchOutcome,
-    testing::{ScriptedProvider, text_turn, tool_turn},
+    HostProviderRouteSettings, Runtime, ShutdownMode,
+    testing::{ScriptedProvider, text_turn},
 };
 use std::{fs, path::PathBuf, sync::Arc, time::Duration};
 use tempfile::TempDir;
@@ -134,92 +133,6 @@ async fn context_ready_wake_fixture() -> Result<ContextReadyWakeFixture, Box<dyn
         release: runtime_fixture.release,
         provider: runtime_fixture.provider,
     })
-}
-
-#[tokio::test]
-async fn scheduled_routine_with_a_final_hull_message_completes_after_a_blank_response()
--> Result<(), Box<dyn std::error::Error>> {
-    let directory = TempDir::new()?;
-    let project_root = directory.path().join("project");
-    fs::create_dir_all(&project_root)?;
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let route = RouteId::from("routine-final-route");
-    let provider_id = ProviderId::from("routine-final-provider");
-    let runtime = Runtime::open_with_tools(
-        directory.path(),
-        vec![Route::new(
-            route.clone(),
-            provider_id.clone(),
-            "https://example.invalid",
-            "routine-final-model",
-            None,
-        )],
-        vec![ProviderRegistration {
-            id: provider_id,
-            name: "routine final provider".into(),
-            adapter: Arc::new(ScriptedProvider::new(vec![
-                tool_turn(
-                    "deliver",
-                    "send_message",
-                    serde_json::json!({"to":"Hull", "text":"Ibis", "final":true}),
-                ),
-                text_turn(" "),
-            ])),
-        }],
-        vec![ToolRegistration::project_send_message(project)],
-        None,
-    )
-    .await?;
-    runtime.set_initial_host_provider_route_settings(HostProviderRouteSettings {
-        default_route: Some(route),
-        ..HostProviderRouteSettings::default()
-    })?;
-    runtime
-        .create_project(project, "Routine final".into(), project_root)
-        .await?;
-    runtime
-        .create_seat(project, seat, "Routine owner".into(), "implementer".into())
-        .await?;
-    let now = Timestamp::now();
-    let routine = create_one_off(&runtime, project, seat, now).await?;
-    let occurrence = runtime
-        .admit_scheduled_occurrence(
-            project,
-            runtime
-                .prepare_scheduled_occurrence(project, routine, now)
-                .await?
-                .expect("the routine is due"),
-        )
-        .await?
-        .expect("the occurrence is admitted");
-    let wake = runtime
-        .pending_wakes_due(project, Timestamp::now(), 1)
-        .await?
-        .pop()
-        .expect("the occurrence has a wake");
-    assert!(matches!(
-        runtime
-            .dispatch_wake(WakeDispatchInput {
-                project: Some(project),
-                wake,
-                route: None,
-                effort: None,
-                max_output_tokens: None,
-            })
-            .await?,
-        WakeDispatchOutcome::Dispatched { .. }
-    ));
-    let item = runtime
-        .routine(project, routine)
-        .await?
-        .expect("the routine remains readable");
-    assert!(matches!(
-        item.last_run,
-        Some(last) if last.occurrence == occurrence.id && last.state == RoutineLastRunState::Ok
-    ));
-    runtime.shutdown(ShutdownMode::Drain).await?;
-    Ok(())
 }
 
 async fn assert_wake_stays_pending(

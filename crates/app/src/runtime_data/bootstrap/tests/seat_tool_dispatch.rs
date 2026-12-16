@@ -4,7 +4,6 @@ use hull_core::{Message, ProjectId, Role, RunId, Scope, SeatId, TaskId};
 use hull_runtime::{Runtime, ShutdownMode};
 use serde_json::json;
 use std::{fs, path::PathBuf};
-use tokio::io::AsyncWriteExt;
 
 #[test]
 fn app_runtime_host_records_prompt_hook_veto_without_dispatching_provider_request() {

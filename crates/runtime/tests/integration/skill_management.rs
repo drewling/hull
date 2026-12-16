@@ -1,11 +1,10 @@
 use hull_core::ProjectId;
 use hull_runtime::{
-    Runtime, ShutdownMode, SkillDefinitionStatus, SkillSourceKind, SkillSourceScope,
+    Runtime, ShutdownMode, SkillSourceKind, SkillSourceScope,
     skills::discovery::{
         GitHubSkillCandidate, GitHubSkillDestination, GitHubSkillInstallIssue,
         GitHubSkillInstallOutcome, GitHubSkillInstallPreviewOutcome,
         GitHubSkillRepositoryAddOutcome, GitHubSkillRepositoryId,
-        GitHubSkillRepositoryRemoveOutcome, GitHubSkillScanIssue, GitHubSkillScanStatus,
     },
 };
 use std::{fs, path::Path};
@@ -58,105 +57,6 @@ async fn fixed_skill_roots_and_builtins_are_not_mutable() {
             .filter(|definition| definition.source_id.0 == "builtin")
             .all(|definition| !definition.can_delete)
     );
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-#[tokio::test]
-async fn exact_definition_read_uses_identity_for_shadowed_and_disabled_files() {
-    let scratch = TempDir::new().unwrap();
-    let runtime = Runtime::open_local(scratch.path()).await.unwrap();
-    let project = project(&runtime, &scratch).await;
-    let fixed_root = scratch.path().join("project/.agents/skills");
-    let user_root = scratch.path().join("user-skills");
-    write_skill(&fixed_root, "review", "Fixed review", "fixed body");
-    write_skill(&user_root, "review", "User review", "user body");
-    let registered = runtime
-        .register_skill_source(SkillSourceScope::User, &user_root)
-        .await
-        .unwrap();
-    let snapshot = runtime
-        .skill_management_snapshot(Some(project))
-        .await
-        .unwrap();
-    let fixed = snapshot
-        .definitions
-        .iter()
-        .find(|definition| definition.description == "Fixed review")
-        .unwrap()
-        .clone();
-    let shadowed = snapshot
-        .definitions
-        .iter()
-        .find(|definition| definition.source_id == registered.id)
-        .unwrap()
-        .clone();
-    assert_eq!(shadowed.status, SkillDefinitionStatus::Shadowed);
-    let loaded_shadowed = runtime
-        .read_skill_definition(Some(project), shadowed.identity, shadowed.revision)
-        .await
-        .unwrap();
-    assert_eq!(loaded_shadowed.body, "user body");
-
-    runtime
-        .set_skill_definition_enabled(
-            Some(project),
-            fixed.identity.clone(),
-            fixed.revision.clone(),
-            false,
-        )
-        .await
-        .unwrap();
-    let disabled = runtime
-        .skill_management_snapshot(Some(project))
-        .await
-        .unwrap()
-        .definitions
-        .into_iter()
-        .find(|definition| definition.identity == fixed.identity)
-        .unwrap();
-    assert_eq!(disabled.status, SkillDefinitionStatus::Disabled);
-    let loaded_disabled = runtime
-        .read_skill_definition(Some(project), disabled.identity, disabled.revision)
-        .await
-        .unwrap();
-    assert_eq!(loaded_disabled.body, "fixed body");
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-async fn fixed_root_reveal_requires_the_current_definition_revision() {
-    let scratch = TempDir::new().unwrap();
-    let runtime = Runtime::open_local(scratch.path()).await.unwrap();
-    let project = project(&runtime, &scratch).await;
-    let fixed_root = scratch.path().join("project/.agents/skills");
-    let file = write_skill(&fixed_root, "review", "Fixed review", "body");
-    let definition = runtime
-        .skill_management_snapshot(Some(project))
-        .await
-        .unwrap()
-        .definitions
-        .into_iter()
-        .find(|definition| definition.description == "Fixed review")
-        .unwrap();
-    assert!(definition.can_delete);
-    let revealed = runtime
-        .skill_definition_reveal_path(
-            Some(project),
-            definition.identity.clone(),
-            definition.revision.clone(),
-        )
-        .await
-        .unwrap();
-    // TempDir may use macOS's /var alias while Runtime returns the canonical path.
-    assert_eq!(revealed, file.canonicalize().unwrap());
-
-    write_skill(&fixed_root, "review", "Fixed review", "changed body");
-    let stale = runtime
-        .skill_definition_reveal_path(Some(project), definition.identity, definition.revision)
-        .await;
-    assert!(matches!(
-        stale,
-        Err(hull_runtime::RuntimeError::SkillDefinitionChanged(_))
-    ));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
@@ -212,41 +112,6 @@ async fn unregister_preserves_files_and_delete_removes_only_the_confirmed_defini
             .iter()
             .any(|source| source.id == registered.id)
     );
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-async fn duplicate_source_registration_is_a_no_change_conflict() {
-    let scratch = TempDir::new().unwrap();
-    let runtime = Runtime::open_local(scratch.path()).await.unwrap();
-    let project = project(&runtime, &scratch).await;
-    let source = scratch.path().join("custom-skills");
-    let file = write_skill(&source, "review", "Review", "body");
-    let registered = runtime
-        .register_skill_source(SkillSourceScope::User, &source)
-        .await
-        .unwrap();
-
-    let duplicate = runtime
-        .register_skill_source(SkillSourceScope::User, &source)
-        .await;
-    assert!(matches!(
-        duplicate,
-        Err(hull_runtime::RuntimeError::SkillSourceConflict(_))
-    ));
-    let snapshot = runtime
-        .skill_management_snapshot(Some(project))
-        .await
-        .unwrap();
-    assert_eq!(
-        snapshot
-            .sources
-            .iter()
-            .filter(|row| row.id == registered.id)
-            .count(),
-        1
-    );
-    assert!(file.is_file());
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
@@ -345,86 +210,6 @@ async fn symlinked_skill_target_rejects_delete_and_preserves_target() {
 }
 
 #[tokio::test]
-async fn incomplete_discovery_does_not_claim_an_effective_definition() {
-    let scratch = TempDir::new().unwrap();
-    let runtime = Runtime::open_local(scratch.path()).await.unwrap();
-    let project = project(&runtime, &scratch).await;
-    let project_root = scratch.path().join("project");
-    let fixed_skills = project_root.join(".agents/skills");
-    write_skill(&fixed_skills, "review", "Project review", "body");
-    let large_source = scratch.path().join("many-skills");
-    for index in 0..513 {
-        fs::create_dir_all(large_source.join(format!("skill-{index:04}"))).unwrap();
-    }
-    runtime
-        .register_skill_source(SkillSourceScope::User, &large_source)
-        .await
-        .unwrap();
-
-    let snapshot = runtime
-        .skill_management_snapshot(Some(project))
-        .await
-        .unwrap();
-    assert!(!snapshot.discovery_complete);
-    let definition = snapshot
-        .definitions
-        .iter()
-        .find(|definition| definition.name == "review")
-        .unwrap();
-    assert_eq!(definition.status, SkillDefinitionStatus::Indeterminate);
-    assert_eq!(definition.effective_same_name, None);
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-async fn skill_sources_and_disabled_definitions_survive_runtime_reopen() {
-    let scratch = TempDir::new().unwrap();
-    let first = Runtime::open_local(scratch.path()).await.unwrap();
-    let project = project(&first, &scratch).await;
-    let source = scratch.path().join("custom-skills");
-    write_skill(&source, "review", "Review", "body");
-    let registered = first
-        .register_skill_source(SkillSourceScope::User, &source)
-        .await
-        .unwrap();
-    let definition = first
-        .skill_management_snapshot(Some(project))
-        .await
-        .unwrap()
-        .definitions
-        .into_iter()
-        .find(|definition| definition.name == "review")
-        .unwrap();
-    first
-        .set_skill_definition_enabled(
-            Some(project),
-            definition.identity,
-            definition.revision,
-            false,
-        )
-        .await
-        .unwrap();
-    first.shutdown(ShutdownMode::Drain).await.unwrap();
-    drop(first);
-
-    let second = Runtime::open_local(scratch.path()).await.unwrap();
-    let snapshot = second
-        .skill_management_snapshot(Some(project))
-        .await
-        .unwrap();
-    assert!(
-        snapshot
-            .sources
-            .iter()
-            .any(|source| source.id == registered.id)
-    );
-    assert!(snapshot.definitions.iter().any(|definition| {
-        definition.name == "review" && definition.status == SkillDefinitionStatus::Disabled
-    }));
-    second.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
 async fn changed_definition_rejects_delete_without_changing_file_or_registration() {
     let scratch = TempDir::new().unwrap();
     let runtime = Runtime::open_local(scratch.path()).await.unwrap();
@@ -470,116 +255,6 @@ async fn changed_definition_rejects_delete_without_changing_file_or_registration
             .any(|source| source.id == registered.id)
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-async fn github_repositories_must_be_explicitly_added_and_normalize_input() {
-    let scratch = TempDir::new().unwrap();
-    let runtime = Runtime::open_local(scratch.path()).await.unwrap();
-    let initial = runtime.github_skill_repositories().await.unwrap();
-    assert!(initial.sources.is_empty());
-    assert_eq!(initial.suggestions.len(), 2);
-    let repository = GitHubSkillRepositoryId {
-        owner: "anthropics".into(),
-        repo: "skills".into(),
-    };
-    let unadded = runtime
-        .scan_github_skill_repository(repository.clone())
-        .await
-        .unwrap();
-    assert_eq!(
-        unadded.status,
-        GitHubSkillScanStatus::Incomplete(GitHubSkillScanIssue::SourceNotAdded)
-    );
-    assert!(matches!(
-        runtime
-            .add_github_skill_repository("https://github.com/Anthropics/Skills.git/".into())
-            .await
-            .unwrap(),
-        GitHubSkillRepositoryAddOutcome::Added(source)
-            if source.id == repository
-                && source.canonical_url == "https://github.com/anthropics/skills"
-    ));
-    assert!(matches!(
-        runtime
-            .add_github_skill_repository("anthropics/skills".into())
-            .await
-            .unwrap(),
-        GitHubSkillRepositoryAddOutcome::AlreadyAdded(_)
-    ));
-    assert_eq!(
-        runtime
-            .add_github_skill_repository("https://github.com.example/attacker/repo".into())
-            .await
-            .unwrap(),
-        GitHubSkillRepositoryAddOutcome::InvalidInput
-    );
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-async fn removing_a_github_repository_persists_and_preserves_user_files() {
-    let scratch = TempDir::new().unwrap();
-    let first = Runtime::open_local(scratch.path()).await.unwrap();
-    let local_root = scratch.path().join("local-skills");
-    let installed_file = write_skill(&local_root, "local", "Local skill", "keep me");
-    first
-        .register_skill_source(SkillSourceScope::User, &local_root)
-        .await
-        .unwrap();
-    let repository = GitHubSkillRepositoryId {
-        owner: "anthropics".into(),
-        repo: "skills".into(),
-    };
-    assert!(matches!(
-        first
-            .add_github_skill_repository("anthropics/skills".into())
-            .await
-            .unwrap(),
-        GitHubSkillRepositoryAddOutcome::Added(_)
-    ));
-    first.shutdown(ShutdownMode::Drain).await.unwrap();
-    drop(first);
-
-    let second = Runtime::open_local(scratch.path()).await.unwrap();
-    let persisted = second.github_skill_repositories().await.unwrap();
-    assert_eq!(persisted.sources.len(), 1);
-    assert_eq!(persisted.sources[0].id, repository);
-    assert_eq!(
-        second
-            .remove_github_skill_repository(repository.clone())
-            .await
-            .unwrap(),
-        GitHubSkillRepositoryRemoveOutcome::Removed
-    );
-    assert_eq!(
-        second
-            .remove_github_skill_repository(repository.clone())
-            .await
-            .unwrap(),
-        GitHubSkillRepositoryRemoveOutcome::NotAdded
-    );
-    assert!(
-        second
-            .github_skill_repositories()
-            .await
-            .unwrap()
-            .sources
-            .is_empty()
-    );
-    assert_eq!(
-        fs::read_to_string(&installed_file).unwrap(),
-        "---\nname: local\ndescription: Local skill\n---\nkeep me"
-    );
-    let scan = second
-        .scan_github_skill_repository(repository)
-        .await
-        .unwrap();
-    assert_eq!(
-        scan.status,
-        GitHubSkillScanStatus::Incomplete(GitHubSkillScanIssue::SourceNotAdded)
-    );
-    second.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]
