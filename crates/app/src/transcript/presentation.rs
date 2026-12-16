@@ -31,7 +31,7 @@ use thinking::{ThinkingRow, render_thinking_row};
 pub(super) use tool_calls::ToolGroups;
 #[cfg(test)]
 pub(super) use tool_calls::decode_provider_tool_name;
-use tool_calls::render_tool_call_row;
+use tool_calls::{render_live_thinking_step, render_thinking_step, render_tool_call_row};
 #[cfg(test)]
 pub(super) use tool_calls::{
     shell_result_text, tool_file_card_details, tool_name_display, tool_result_details_text,
@@ -440,9 +440,20 @@ impl TranscriptView {
             .filter(|loaded| loaded.next_page().is_some())
             .map(|loaded| loaded.metadata.run)
             .collect::<HashSet<_>>();
+        // The stretch still growing says what is happening, so no second row repeats it.
+        let live_stretch = tool_groups.live(&rows, self.run);
+        let growing = live_stretch.filter(|_| provisional_text.is_none());
+        let live_step = growing.and_then(|start| {
+            if has_reasoning {
+                Some((start, "Thinking"))
+            } else {
+                activity_visible.then_some((start, "Working"))
+            }
+        });
         // A running tool row already shows a spinner; the status line repeats it only to say
         // what the tool is doing.
         let activity_visible = activity_visible
+            && growing.is_none()
             && !(quiet_tool
                 && rows.iter().any(|row| {
                     self.run == Some(row.run)
@@ -522,6 +533,7 @@ impl TranscriptView {
                                 unloaded_runs: &unloaded_runs,
                                 rows: &rows,
                                 row_index: index,
+                                live_step,
                                 assistant_name: &assistant_name,
                                 find: find_results.as_deref(),
                                 window,
@@ -664,12 +676,17 @@ impl TranscriptView {
                                         .w_full()
                                         .child(rendered)
                                         .when(has_reasoning, |row| {
-                                            row.child(render_thinking_row(
+                                            let header = render_thinking_row(
                                                 ThinkingRow::Live,
                                                 reasoning.as_ref().map(TextView::new),
                                                 live_thinking,
                                                 render_context.weak,
                                                 render_context.cx,
+                                            );
+                                            row.children(render_live_thinking_step(
+                                                header,
+                                                live_stretch,
+                                                &render_context,
                                             ))
                                         })
                                         .when_some(provisional_text.as_ref(), |row, text| {
@@ -959,8 +976,15 @@ fn render_message_row(
             compaction_divider,
             render_context,
         );
-        match thinking() {
-            Some(header) => div().w_full().flex().flex_col().child(header).child(body),
+        match render_thinking_step(thinking, render_context) {
+            Some(thinking) => div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .child(thinking)
+                .when(message.content().iter().any(tool_calls::is_prose), |row| {
+                    row.child(body)
+                }),
             None => body,
         }
     }

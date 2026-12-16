@@ -393,7 +393,7 @@ fn tool_card_labels_mask_credentials_and_announce_terminal_status_once(
     }
     let (_executor, view, window) = mount_tool_history(test_cx, root.path(), messages);
     // The five consecutive calls share one row; open it to read every call's label.
-    click_label(window, "Show 5 tool calls");
+    click_label(window, "Show 5 steps");
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
@@ -804,12 +804,15 @@ fn consecutive_tool_calls_share_one_row_that_opens_in_order(test_cx: &mut gpui::
         labels.iter().any(|(label, _)| label.starts_with(prefix))
     };
     assert!(
-        has(&labels, "Show 3 tool calls: 2 succeeded · 1 failed"),
+        has(
+            &labels,
+            "Show 3 steps: 1 failed · Ran 2 commands, read 1 file"
+        ),
         "{labels:?}"
     );
     assert!(
-        has(&labels, "Show details for Ran npm run lint · Failed"),
-        "failures stay visible"
+        !has(&labels, "Show details for Ran npm run lint · Failed"),
+        "the group summary shows the failure without a second activity row"
     );
     assert!(
         !has(&labels, "Show details for Ran git status --short"),
@@ -824,7 +827,7 @@ fn consecutive_tool_calls_share_one_row_that_opens_in_order(test_cx: &mut gpui::
         "a call after assistant prose starts its own row"
     );
 
-    click_label(window, "Show 3 tool calls");
+    click_label(window, "Show 3 steps");
     let labels = visible_labels(window);
     let top = |prefix: &str| {
         labels
@@ -834,7 +837,7 @@ fn consecutive_tool_calls_share_one_row_that_opens_in_order(test_cx: &mut gpui::
             .1
             .top()
     };
-    assert!(has(&labels, "Hide 3 tool calls"), "{labels:?}");
+    assert!(has(&labels, "Hide 3 steps"), "{labels:?}");
     assert!(top("Show details for Ran git status") < top("Show details for Read README.md"));
     assert!(top("Show details for Read README.md") < top("Show details for Ran npm run lint ·"));
 
@@ -922,14 +925,25 @@ fn tool_group_keeps_interleaved_thinking_in_order(test_cx: &mut gpui::TestAppCon
         }
         messages.extend(round);
     }
-    let (_executor, _view, window) = mount_tool_history(test_cx, root.path(), messages);
+    // Thinking before the answer ends the stretch; the answer itself stays outside it.
+    messages.push(
+        Message::new(
+            MessageId::new(),
+            Role::Assistant,
+            vec![ContentBlock::Text {
+                text: "All five ran.".into(),
+            }],
+        )
+        .with_reasoning_summary("Wrapping up."),
+    );
+    let (_executor, view, window) = mount_tool_history(test_cx, root.path(), messages);
     window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(600.)));
 
     let labels = visible_labels(window);
     assert!(
         labels
             .iter()
-            .any(|(label, _)| label.starts_with("Show 5 tool calls")),
+            .any(|(label, _)| label.starts_with("Show 8 steps")),
         "{labels:?}"
     );
     assert!(
@@ -937,7 +951,7 @@ fn tool_group_keeps_interleaved_thinking_in_order(test_cx: &mut gpui::TestAppCon
             .iter()
             .any(|(label, _)| label.starts_with("Show thinking"))
     );
-    click_label(window, "Show 5 tool calls");
+    click_label(window, "Show 8 steps");
     let labels = visible_labels(window);
     let tops = |prefix: &str| {
         let mut tops: Vec<_> = labels
@@ -950,14 +964,42 @@ fn tool_group_keeps_interleaved_thinking_in_order(test_cx: &mut gpui::TestAppCon
     };
     let thinking = tops("Show thinking summary");
     let single = tops("Show details for Ran echo b");
-    assert_eq!(thinking.len(), 2, "{labels:?}");
+    assert_eq!(thinking.len(), 3, "{labels:?}");
     assert_eq!(single.len(), 1, "{labels:?}");
     assert!(thinking[0] < single[0] && single[0] < thinking[1]);
-    click_label(window, "Hide 5 tool calls");
+    assert!(
+        tops("Show details for Ran echo c2")[0] < thinking[2],
+        "the last thought follows the last call"
+    );
+    click_label(window, "Hide 8 steps");
     assert!(
         !visible_labels(window)
             .iter()
             .any(|(label, _)| label.starts_with("Show thinking"))
+    );
+
+    // While the run goes on, the same row says what is happening instead of adding another.
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.edit_rows(|rows| rows.truncate(rows.len() - 1));
+            view.list.reset(view.rows.len());
+            view.run = view.rows.last().map(|row| row.run);
+            view.provisional_reasoning = "Still going.".into();
+            cx.notify();
+        });
+    });
+    let labels = visible_labels(window);
+    assert!(
+        labels
+            .iter()
+            .any(|(label, _)| label == "Show 7 steps: Thinking · 5 done"),
+        "{labels:?}"
+    );
+    assert!(
+        !labels
+            .iter()
+            .any(|(label, _)| label.starts_with("Show thinking")),
+        "{labels:?}"
     );
 }
 
@@ -985,6 +1027,7 @@ fn thinking_row_stays_closed_until_opened_and_keeps_its_place_before_the_tools(
     let (_executor, _view, window) = mount_tool_history(test_cx, root.path(), messages);
     window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(600.)));
 
+    click_label(window, "Show 2 steps: Thought, ran 1 command");
     let labels = visible_labels(window);
     let top = |prefix: &str| {
         labels

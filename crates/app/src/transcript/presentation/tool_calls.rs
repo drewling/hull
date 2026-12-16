@@ -16,92 +16,181 @@ use std::collections::{HashMap, HashSet};
 /// The first line of a shell command shown in its row; the full script stays in the call.
 const MAX_SHELL_SUMMARY_CHARS: usize = 60;
 
-/// Consecutive tool rounds with no assistant prose between them share one row:
-/// the row that starts the group summarizes it, and the calls show once the group is opened.
+/// The Thinking and tool calls between two pieces of prose share one row: the row that starts
+/// the stretch summarizes it, and its steps show once it is opened.
 #[derive(Default)]
 pub(in crate::transcript) struct ToolGroups {
-    /// For each row in a group of two or more calls, the index of the row that starts the group.
-    starts: Vec<Option<usize>>,
-    /// The last row of each group, by the index of its first row.
+    /// For each row, the row that starts the stretch holding its Thinking, then its calls.
+    /// `None` outside a stretch of two or more steps.
+    starts: Vec<[Option<usize>; 2]>,
+    /// The last row of each stretch, by the index of its first row.
     ends: HashMap<usize, usize>,
+    /// The stretch nothing has followed yet: the one a live run is still adding to.
+    tail: Option<usize>,
 }
+
+/// Where a row keeps the stretch of its Thinking and of its calls in `ToolGroups::starts`.
+const THINKING: usize = 0;
+const CALLS: usize = 1;
 
 impl ToolGroups {
     pub(in crate::transcript) fn new(rows: &[TranscriptRow], pairs: &TranscriptToolPairs) -> Self {
         let mut groups = Self {
-            starts: vec![None; rows.len()],
-            ends: HashMap::new(),
+            starts: vec![[None; 2]; rows.len()],
+            ..Self::default()
         };
-        // The rows of the open group and how many calls they hold.
-        let mut members: Vec<usize> = Vec::new();
-        let mut calls = 0;
+        // The row and part of each step so far, and how many steps they are.
+        let mut members: Vec<(usize, usize)> = Vec::new();
+        let mut steps = 0;
         for (index, row) in rows.iter().enumerate() {
-            let Some((row_calls, prose)) = row_shape(row, pairs) else {
+            let Some(shape) = row_shape(row, pairs) else {
                 continue;
             };
-            let continues = row_calls > 0
-                && !prose
-                && members
-                    .first()
-                    .and_then(|first| rows.get(*first))
-                    .is_some_and(|first| first.run == row.run);
+            let continues = members
+                .first()
+                .and_then(|(first, _)| rows.get(*first))
+                .is_some_and(|first| first.run == row.run);
             if !continues {
-                groups.close(&members, calls);
-                members.clear();
-                calls = 0;
-                if row_calls == 0 {
-                    continue;
-                }
+                groups.close(&mut members, &mut steps);
             }
-            members.push(index);
-            calls += row_calls;
+            if shape.thinking {
+                members.push((index, THINKING));
+                steps += 1;
+            }
+            if shape.prose {
+                groups.close(&mut members, &mut steps);
+            }
+            if shape.calls > 0 {
+                members.push((index, CALLS));
+                steps += shape.calls;
+            }
         }
-        groups.close(&members, calls);
+        groups.tail = groups.close(&mut members, &mut steps);
         groups
     }
 
-    fn close(&mut self, members: &[usize], calls: usize) {
-        let (Some(&first), Some(&last)) = (members.first(), members.last()) else {
-            return;
-        };
-        if calls < 2 {
-            return;
+    fn close(&mut self, members: &mut Vec<(usize, usize)>, steps: &mut usize) -> Option<usize> {
+        let members = std::mem::take(members);
+        let (&(first, _), &(last, _)) = (members.first()?, members.last()?);
+        if std::mem::take(steps) < 2 {
+            return None;
         }
-        for &member in members {
-            if let Some(start) = self.starts.get_mut(member) {
+        for (row, part) in members {
+            if let Some(start) = self.starts.get_mut(row).and_then(|row| row.get_mut(part)) {
                 *start = Some(first);
             }
         }
         self.ends.insert(first, last);
+        Some(first)
     }
 
-    fn start(&self, row: usize) -> Option<usize> {
-        self.starts.get(row).copied().flatten()
+    fn start(&self, row: usize, part: usize) -> Option<usize> {
+        self.starts.get(row)?.get(part).copied().flatten()
+    }
+
+    /// The stretch `run` is still adding to.
+    pub(super) fn live(&self, rows: &[TranscriptRow], run: Option<RunId>) -> Option<usize> {
+        self.tail
+            .filter(|start| rows.get(*start).map(|row| row.run) == run)
     }
 }
 
-/// How many calls a row shows and whether it shows content outside the group;
-/// `None` when it shows nothing.
-fn row_shape(row: &TranscriptRow, pairs: &TranscriptToolPairs) -> Option<(usize, bool)> {
+/// What a row shows, in order: Thinking, then prose or anything else outside a stretch, then calls.
+struct RowShape {
+    thinking: bool,
+    prose: bool,
+    calls: usize,
+}
+
+/// `None` when the row shows nothing.
+fn row_shape(row: &TranscriptRow, pairs: &TranscriptToolPairs) -> Option<RowShape> {
     let message = transcript_message_for_display(row.message())?;
-    let mut calls = 0;
-    let mut other = 0;
-    for block in message.content() {
-        match block {
-            ContentBlock::ToolCall(_) => calls += 1,
-            ContentBlock::ToolResult(result) if pairs.is_paired(row.run, result.call_id()) => {}
-            ContentBlock::Text { .. }
-            | ContentBlock::Image { .. }
-            | ContentBlock::File { .. }
-            | ContentBlock::ToolResult(_) => other += 1,
+    // A paired result usually shows nothing, but a hook's result keeps its own row.
+    let visible = transcript_message_without_paired_results(&message, row.run, pairs)?;
+    let calls = visible
+        .content()
+        .iter()
+        .filter(|block| matches!(block, ContentBlock::ToolCall(_)))
+        .count();
+    let thinking = visible.reasoning_summary().is_some();
+    Some(RowShape {
+        thinking,
+        prose: if calls > 0 || thinking {
+            visible.covered_up_to().is_some() || visible.content().iter().any(is_prose)
+        } else {
+            true
+        },
+        calls,
+    })
+}
+
+/// Content shown outside a stretch. Models often send blank text beside their calls.
+pub(super) fn is_prose(block: &ContentBlock) -> bool {
+    match block {
+        ContentBlock::ToolCall(_) => false,
+        ContentBlock::Text { text } => !text.trim().is_empty(),
+        ContentBlock::Image { .. } | ContentBlock::File { .. } | ContentBlock::ToolResult(_) => {
+            true
         }
     }
-    if calls == 0 && other == 0 {
-        // A paired result usually shows nothing, but a hook's result keeps its own row.
-        return transcript_message_without_paired_results(&message, row.run, pairs)
-            .map(|_| (0, true));
-    }
-    Some((calls, other > 0))
+}
+
+/// A row's Thinking: on its own, or as a step of its stretch, after the summary when it starts one.
+pub(super) fn render_thinking_step(
+    header: impl FnOnce() -> Option<gpui::Div>,
+    render_context: &TranscriptRenderContext<'_>,
+) -> Option<gpui::Div> {
+    let index = render_context.row_index;
+    let Some(start) = render_context.tool_groups.start(index, THINKING) else {
+        return header();
+    };
+    let state = group_state(start, render_context);
+    let step = state.and_then(|state| Some(render_step(index, header()?, state)));
+    Some(
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .when(start == index, |row| {
+                row.child(render_tool_group_row(start, render_context))
+            })
+            .children(step),
+    )
+}
+
+/// The Thinking still streaming, as the last step of the stretch it belongs to.
+pub(super) fn render_live_thinking_step(
+    header: gpui::Div,
+    stretch: Option<usize>,
+    render_context: &TranscriptRenderContext<'_>,
+) -> Option<gpui::Div> {
+    let Some(start) = stretch else {
+        return Some(header);
+    };
+    group_state(start, render_context)
+        .map(|state| div().w_full().child(render_step("live", header, state)))
+}
+
+/// Whether the reader has opened the stretch starting at `start`.
+fn group_state(
+    start: usize,
+    render_context: &TranscriptRenderContext<'_>,
+) -> Option<crate::components::DisclosureState> {
+    let key = render_context.rows.get(start)?.key();
+    render_context.expanded_tool_groups.state(&key)
+}
+
+/// One step of an opened stretch; it grows open and shut with the summary.
+fn render_step(
+    id: impl std::fmt::Display,
+    step: gpui::Div,
+    state: crate::components::DisclosureState,
+) -> impl IntoElement {
+    crate::components::DisclosureReveal::new(
+        gpui::ElementId::Name(format!("tool-group-step-{id}").into()),
+        div().w_full().pl(px(crate::theme::spacing::LG)).child(step),
+    )
+    .state(state)
 }
 
 pub(super) fn render_tool_call_row(
@@ -115,21 +204,19 @@ pub(super) fn render_tool_call_row(
     let plain_content = message
         .content()
         .iter()
-        .filter(|block| !matches!(block, ContentBlock::ToolCall(_)))
+        .filter(|block| is_prose(block))
         .cloned()
         .collect::<Vec<_>>();
-    let mut row = div().w_full().flex().flex_col();
+    let index = render_context.row_index;
     let groups = render_context.tool_groups;
-    let group = groups.start(render_context.row_index);
-    let group_state = group
-        .and_then(|start| render_context.rows.get(start))
-        .and_then(|start| render_context.expanded_tool_groups.state(&start.key()));
-    let open = group_state.is_some_and(crate::components::DisclosureState::is_open);
-    let mut thinking = (group.is_none() || open || !plain_content.is_empty())
-        .then(thinking)
-        .flatten();
+    let group = groups.start(index, CALLS);
+    let group_state = group.and_then(|start| group_state(start, render_context));
+    let mut row = div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .children(render_thinking_step(thinking, render_context));
     if !plain_content.is_empty() {
-        row = row.children(thinking.take());
         let plain = Message::new(message.id(), message.role(), plain_content);
         row = row.child(render_plain_message_row(
             &plain,
@@ -140,23 +227,9 @@ pub(super) fn render_tool_call_row(
             render_context,
         ));
     }
-    if group == Some(render_context.row_index) {
-        row = row.child(render_tool_group_row(
-            render_context.row_index,
-            open,
-            render_context,
-        ));
+    if group == Some(index) && groups.start(index, THINKING) != group {
+        row = row.child(render_tool_group_row(index, render_context));
     }
-    row = row.children(thinking.map(|header| {
-        if group.is_some() {
-            div()
-                .w_full()
-                .pl(px(crate::theme::spacing::LG))
-                .child(header)
-        } else {
-            header
-        }
-    }));
     for call in message.content().iter().filter_map(|block| match block {
         ContentBlock::ToolCall(call) => Some(call),
         ContentBlock::Text { .. }
@@ -167,22 +240,12 @@ pub(super) fn render_tool_call_row(
         let card = || render_tool_call_card(call, key, render_context);
         if group.is_none() {
             row = row.child(card());
-        } else if stays_visible_in_group(call, tool_result(call, key, render_context)) {
+        } else if stays_visible_in_group(call) {
+            let open = group_state.is_some_and(crate::components::DisclosureState::is_open);
             let indent = if open { crate::theme::spacing::LG } else { 0.0 };
             row = row.child(div().w_full().pl(px(indent)).child(card()));
         } else if let Some(state) = group_state {
-            // The reader has opened this group; its rows grow open and shut with the heading.
-            let indented = div()
-                .w_full()
-                .pl(px(crate::theme::spacing::LG))
-                .child(card());
-            row = row.child(
-                crate::components::DisclosureReveal::new(
-                    gpui::ElementId::Name(format!("tool-group-call-{}", call.id()).into()),
-                    indented,
-                )
-                .state(state),
-            );
+            row = row.child(render_step(call.id(), card(), state));
         }
     }
     row
@@ -198,83 +261,90 @@ fn tool_result<'a>(
         .result(render_context.rows, key.run(), call.id())
 }
 
-/// Failures and questions for the user stay on screen while their group is closed.
-fn stays_visible_in_group(call: &hull_core::ToolCall, result: Option<&ToolResult>) -> bool {
-    is_failure_or_denied(result)
-        || decode_provider_tool_name(call.name()).as_deref() == Some("project.ask_user")
+/// Questions for the user stay actionable while their group is closed.
+fn stays_visible_in_group(call: &hull_core::ToolCall) -> bool {
+    decode_provider_tool_name(call.name()).as_deref() == Some("project.ask_user")
 }
 
-/// The one row standing for a group: what is running now, or a summary once it is done.
-fn render_tool_group_row(
-    start: usize,
-    open: bool,
-    render_context: &TranscriptRenderContext<'_>,
-) -> gpui::Div {
+/// The one row standing for a stretch: what is happening now, or a summary once it is done.
+fn render_tool_group_row(start: usize, render_context: &TranscriptRenderContext<'_>) -> gpui::Div {
     let cx = render_context.cx;
     let groups = render_context.tool_groups;
     let end = groups.ends.get(&start).copied().unwrap_or(start);
-    let calls = render_context
-        .rows
-        .get(start..=end)
-        .unwrap_or_default()
-        .iter()
-        .enumerate()
-        .filter(|(offset, _)| groups.start(start + offset) == Some(start))
-        .flat_map(|(_, row)| {
-            row.message()
-                .content()
-                .iter()
-                .filter_map(move |block| match block {
-                    ContentBlock::ToolCall(call) => Some((row.key(), call)),
-                    ContentBlock::Text { .. }
-                    | ContentBlock::Image { .. }
-                    | ContentBlock::File { .. }
-                    | ContentBlock::ToolResult(_) => None,
-                })
-        })
-        .map(|(key, call)| (call, tool_result(call, key, render_context)))
-        .collect::<Vec<_>>();
     let Some(start_key) = render_context.rows.get(start).map(TranscriptRow::key) else {
         return div();
     };
+    let open =
+        group_state(start, render_context).is_some_and(crate::components::DisclosureState::is_open);
+    let mut thoughts = 0;
+    let mut calls = Vec::new();
+    for (index, row) in render_context
+        .rows
+        .iter()
+        .enumerate()
+        .take(end + 1)
+        .skip(start)
+    {
+        if groups.start(index, THINKING) == Some(start) {
+            thoughts += 1;
+        }
+        if groups.start(index, CALLS) == Some(start) {
+            calls.extend(
+                row.message()
+                    .content()
+                    .iter()
+                    .filter_map(|block| match block {
+                        ContentBlock::ToolCall(call) => {
+                            Some((call, tool_result(call, row.key(), render_context)))
+                        }
+                        ContentBlock::Text { .. }
+                        | ContentBlock::Image { .. }
+                        | ContentBlock::File { .. }
+                        | ContentBlock::ToolResult(_) => None,
+                    }),
+            );
+        }
+    }
     let id = format!("transcript-tool-group-{}", start_key.suffix());
     let running = calls.iter().rev().find(|(_, result)| result.is_none());
-    let title = tool_group_outcomes(&calls);
-    let row = if let Some((call, _)) = running {
-        let unloaded = render_context.unloaded_runs.contains(&start_key.run());
-        let title = if unloaded {
-            if title.is_empty() {
-                "Results on next page".into()
-            } else {
-                format!("{title} · More results on next page")
-            }
-        } else {
-            tool_call_title(call, None, render_context.live_shell.get(&call.id()))
-        };
-        let row = row::render_tool_call_row(&id, &title, None, None, unloaded, open, cx);
-        (row, title)
-    } else if calls
-        .iter()
-        .all(|(_, result)| is_failure_or_denied(*result))
-    {
-        let result = calls.last().and_then(|(_, result)| *result);
-        let row = row::render_tool_call_row(&id, &title, None, result, false, open, cx);
-        (row, title)
+    let unloaded = running.is_some() && render_context.unloaded_runs.contains(&start_key.run());
+    let now = if unloaded {
+        Some("More results on next page".to_owned())
+    } else if let Some((call, _)) = running {
+        Some(tool_call_title(
+            call,
+            None,
+            render_context.live_shell.get(&call.id()),
+        ))
     } else {
-        let row = row::render_collapsed_success_tool_row(&id, &title, None, open, None, cx);
-        (row, title)
+        render_context
+            .live_step
+            .filter(|(live, _)| *live == start)
+            .map(|(_, step)| step.to_owned())
     };
-    let (row, title) = row;
+    let outcomes = tool_group_outcomes(&calls, now.is_some());
+    let summary = || tool_group_summary(thoughts, &calls);
+    let (label, row) = if let Some(now) = now {
+        let label = join_present(&[&now, &outcomes]);
+        let row = row::render_tool_call_row(&id, &label, None, None, None, unloaded, open, cx);
+        (label, row)
+    } else if let Some(result) = leading_problem(&calls) {
+        let label = join_present(&[&outcomes, &summary()]);
+        let quiet = Some(outcomes.len());
+        let row =
+            row::render_tool_call_row(&id, &label, quiet, None, Some(result), false, open, cx);
+        (label, row)
+    } else {
+        let label = summary();
+        let row = row::render_collapsed_success_tool_row(&id, &label, None, open, None, cx);
+        (label, row)
+    };
     let action = if open { "Hide" } else { "Show" };
     let weak = render_context.weak.clone();
     tool_row_button(
         id,
-        format!("{action} {} tool calls: {title}", calls.len()),
-        if open {
-            "Hide tool calls"
-        } else {
-            "Show tool calls"
-        },
+        format!("{action} {} steps: {label}", thoughts + calls.len()),
+        if open { "Hide steps" } else { "Show steps" },
         row,
         move |_, _, cx| {
             // The view or window may already be closed.
@@ -300,8 +370,11 @@ fn render_tool_group_row(
     )
 }
 
-/// "Ran 28 commands, read 3 files": what a finished group did, by kind of call.
-fn tool_group_summary(calls: &[(&hull_core::ToolCall, Option<&ToolResult>)]) -> String {
+/// "Thought, ran 28 commands, read 3 files": what a finished stretch did, by kind of step.
+fn tool_group_summary(
+    thoughts: usize,
+    calls: &[(&hull_core::ToolCall, Option<&ToolResult>)],
+) -> String {
     let (mut commands, mut read, mut edited, mut other) = (0, 0, 0, 0);
     for (call, _) in calls {
         match decode_provider_tool_name(call.name()).as_deref() {
@@ -315,6 +388,9 @@ fn tool_group_summary(calls: &[(&hull_core::ToolCall, Option<&ToolResult>)]) -> 
         format!("{count} {}", if count == 1 { one } else { many })
     };
     let mut parts = Vec::new();
+    if thoughts > 0 {
+        parts.push("thought".to_owned());
+    }
     if commands > 0 {
         parts.push(format!("ran {}", plural(commands, "command", "commands")));
     }
@@ -325,7 +401,7 @@ fn tool_group_summary(calls: &[(&hull_core::ToolCall, Option<&ToolResult>)]) -> 
         parts.push(format!("edited {}", plural(edited, "file", "files")));
     }
     if other > 0 {
-        let other_tools = if parts.is_empty() {
+        let other_tools = if commands + read + edited == 0 {
             plural(other, "tool", "tools")
         } else {
             plural(other, "other tool", "other tools")
@@ -339,33 +415,54 @@ fn tool_group_summary(calls: &[(&hull_core::ToolCall, Option<&ToolResult>)]) -> 
     })
 }
 
-/// The completed outcomes in a group. Individual failed calls remain visible, while this lets
-/// the collapsed row describe a mixed batch without presenting all of it as a failure.
-fn tool_group_outcomes(calls: &[(&hull_core::ToolCall, Option<&ToolResult>)]) -> String {
-    let (mut succeeded, mut failed, mut cancelled) = (0, 0, 0);
+/// "4 done, 1 failed" while a stretch runs; only what went wrong once it has finished.
+fn tool_group_outcomes(
+    calls: &[(&hull_core::ToolCall, Option<&ToolResult>)],
+    running: bool,
+) -> String {
+    let (mut done, mut failed, mut denied, mut cancelled) = (0, 0, 0, 0);
     for (_, result) in calls {
         match result.map(ToolResult::outcome) {
-            Some(hull_core::ToolOutcome::Success { .. }) => succeeded += 1,
+            Some(hull_core::ToolOutcome::Success { .. }) => done += 1,
+            Some(hull_core::ToolOutcome::Error { .. }) => failed += 1,
+            Some(hull_core::ToolOutcome::Denied { .. }) => denied += 1,
             Some(hull_core::ToolOutcome::Cancelled) => cancelled += 1,
-            Some(hull_core::ToolOutcome::Error { .. } | hull_core::ToolOutcome::Denied { .. }) => {
-                failed += 1
-            }
             None => {}
         }
     }
-    if succeeded == calls.len() {
-        return tool_group_summary(calls);
-    }
     [
-        (succeeded, "succeeded"),
+        (if running { done } else { 0 }, "done"),
         (failed, "failed"),
+        (denied, "denied"),
         (cancelled, "cancelled"),
     ]
     .into_iter()
     .filter(|(count, _)| *count > 0)
     .map(|(count, label)| format!("{count} {label}"))
     .collect::<Vec<_>>()
-    .join(" · ")
+    .join(", ")
+}
+
+/// The result whose icon leads a finished stretch: a failure or denial before a cancelled call.
+fn leading_problem<'a>(
+    calls: &[(&hull_core::ToolCall, Option<&'a ToolResult>)],
+) -> Option<&'a ToolResult> {
+    let results = || calls.iter().filter_map(|(_, result)| *result);
+    results()
+        .find(|result| is_failure_or_denied(Some(result)))
+        .or_else(|| {
+            results()
+                .find(|result| !matches!(result.outcome(), hull_core::ToolOutcome::Success { .. }))
+        })
+}
+
+fn join_present(parts: &[&str]) -> String {
+    let present: Vec<_> = parts
+        .iter()
+        .copied()
+        .filter(|part| !part.is_empty())
+        .collect();
+    present.join(" · ")
 }
 
 /// A quiet, full-width transcript row control: one per tool call or group.
@@ -675,6 +772,7 @@ fn render_tool_call_card(
         row::render_tool_call_row(
             &format!("{:?}", call_key),
             &accessible_title,
+            None,
             file_details
                 .as_ref()
                 .filter(|_| !expanded || !failed_or_denied),
@@ -1341,16 +1439,22 @@ mod collapsed_success_display_tests {
             "Edit notes.md"
         );
         assert_eq!(
-            tool_group_outcomes(&[(&calls[1], Some(&failure))]),
+            tool_group_outcomes(
+                &[(&calls[0], Some(&success)), (&calls[1], Some(&failure))],
+                false
+            ),
             "1 failed"
         );
         assert_eq!(
-            tool_group_outcomes(&[
-                (&calls[0], Some(&success)),
-                (&calls[1], Some(&failure)),
-                (&calls[2], None)
-            ]),
-            "1 succeeded · 1 failed"
+            tool_group_outcomes(
+                &[
+                    (&calls[0], Some(&success)),
+                    (&calls[1], Some(&failure)),
+                    (&calls[2], None)
+                ],
+                true
+            ),
+            "1 done, 1 failed"
         );
     }
 }
