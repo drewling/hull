@@ -2,6 +2,31 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.11 (2026-12-16)
+
+### New
+
+- See the GitHub pull request for a seat's branch in its header, with its status and any failing checks. Click it to open it on GitHub.
+- Press **Changes** in Project files to see every uncommitted change in one list, then step through the diffs. A clean checkout says so.
+- Leads can give a seat lasting instructions, read them back and change them later. Creating a seat says when it has none.
+
+### Improved
+
+- Thinking and tool calls between messages share one line that says what is happening now. Open it to see every step.
+- The context meter is always visible in the composer, even before the first reply, and now works for every seat.
+- In tiled chats, each tile shows the messages waiting for its own seat.
+- Messages between seats show the sender's project and pod.
+- Seat icons use richer colours that are easier to tell apart.
+- When a tool call is rejected, seats are told what to correct.
+- A chat left alone for five minutes keeps less in memory and loads the rest when you scroll.
+
+### Fixed
+
+- A seat no longer gets stuck when a command finishes but leaves a process running behind it.
+- A message stops showing as Queued once a busy seat has picked it up.
+- A seat that has nothing to add to a teammate's result no longer shows a failed run.
+- A team tile shows every finished reply, even when the message was sent from the command line.
+
 ## v0.1.0-beta.10 (2026-12-15)
 
 ### Improved
