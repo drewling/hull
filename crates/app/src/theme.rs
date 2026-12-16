@@ -121,7 +121,7 @@ pub struct Theme {
     pub status_running: Rgba,
     pub status_waiting: Rgba,
     pub status_error: Rgba,
-    /// Five hues for seat symbols (FigCraft color/seat-symbol-blue, teal, violet, amber, rose).
+    /// Five hues for seat symbols (FigCraft color/seat-symbol-blue, teal, violet, orange, rose).
     pub seat_tones: [Rgba; 5],
 }
 
@@ -220,11 +220,11 @@ impl Theme {
                 status_waiting: rgb(0x00fb_bf24),
                 status_error: rgb(0x00f8_7171),
                 seat_tones: [
-                    0x008a_a0ff,
-                    0x0066_d5c6,
-                    0x00c3_a5f0,
-                    0x00f0_c06a,
-                    0x00f1_9dbb,
+                    0x006e_a8ff,
+                    0x002d_d4bf,
+                    0x00b7_94f6,
+                    0x00fb_923c,
+                    0x00f4_72b6,
                 ]
                 .map(rgb),
             }
@@ -261,11 +261,11 @@ impl Theme {
                 status_waiting: rgb(0x008a_4d00),
                 status_error: rgb(0x00b4_2318),
                 seat_tones: [
-                    0x0036_51d4,
-                    0x0012_736e,
-                    0x0070_44a5,
-                    0x008a_5500,
-                    0x00a7_3560,
+                    0x001d_4ed8,
+                    0x000a_6f5c,
+                    0x007e_22ce,
+                    0x00a8_4300,
+                    0x00bc_1268,
                 ]
                 .map(rgb),
             }
