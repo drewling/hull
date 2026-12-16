@@ -104,10 +104,10 @@ impl Composer {
 
     fn context_usage_control(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let state = self.status.context_usage?;
-        let presentation = super::status::context_usage_presentation(state);
-        // A ring with no computable percentage (unknown or partial usage) reads as a broken control.
-        presentation.percent?;
+        let presentation =
+            super::status::context_usage_presentation(state, self.status.context_window_tokens);
         let theme = cx.hull_theme();
+        let narrow = window.bounds().size.width < px(crate::theme::NARROW_WINDOW_BREAKPOINT);
         let color = match presentation.percent {
             Some(percent) if percent >= 95 => theme.status_error,
             Some(percent) if percent >= 80 => theme.status_waiting,
@@ -117,7 +117,7 @@ impl Composer {
         let percent = presentation
             .percent
             .map_or_else(|| "–".to_owned(), |value| format!("{value}%"));
-        let accessibility_label = presentation.tooltip.clone();
+        let accessibility_label = presentation.tooltip.replace('\n', " · ");
         let listener: Listener = Rc::new(|_, _, _| {});
         let click_handler = listener.clone();
         let button = crate::components::variant_button(id.clone(), ActionVariant::Quiet)
@@ -135,12 +135,24 @@ impl Composer {
                     .gap(px(spacing::ICON_GAP))
                     .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
-                    .child(
-                        ProgressCircle::new(format!("{id}.ring"))
-                            .value(f32::from(presentation.percent.unwrap_or_default()))
-                            .color(color),
-                    )
-                    .child(percent),
+                    .child(presentation.percent.map_or_else(
+                        || {
+                            div()
+                                .size(px(crate::theme::ICON_SIZE))
+                                .rounded_full()
+                                .border_1()
+                                .border_dashed()
+                                .border_color(theme.border_strong)
+                                .into_any_element()
+                        },
+                        |percent| {
+                            ProgressCircle::new(format!("{id}.ring"))
+                                .value(f32::from(percent))
+                                .color(color)
+                                .into_any_element()
+                        },
+                    ))
+                    .when(!narrow, |row| row.child(percent)),
             )
             .into_any_element();
         Some(

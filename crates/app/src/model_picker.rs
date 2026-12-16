@@ -326,25 +326,37 @@ impl ModelPicker {
         )
     }
 
-    /// Effort levels the provider catalog lists for the selected route's model.
-    pub(crate) fn effort_levels(&self) -> &[String] {
+    pub(crate) fn context_window_tokens(&self) -> Option<u32> {
+        if self.loading || self.saving {
+            return None;
+        }
+        self.selected_model()?.context_window_tokens
+    }
+
+    /// The selected model entry shared by catalog-backed composer values.
+    fn selected_model(&self) -> Option<&hull_runtime::ProviderModel> {
         let (Some(source), Some(route)) = (self.selected_source_route(), self.selected_route_id())
         else {
-            return &[];
+            return None;
         };
-        let Some(model) = self
+        let model = self
             .settings
-            .as_ref()
-            .and_then(|settings| settings.route_summaries.iter().find(|s| &s.id == route))
-            .map(|summary| &summary.model)
-        else {
-            return &[];
-        };
+            .as_ref()?
+            .route_summaries
+            .iter()
+            .find(|summary| &summary.id == route)
+            .map(|summary| &summary.model)?;
         self.discovered_models
             .iter()
             .chain(&self.recorded_models)
             .find(|found| found.route_id == source && &found.model.id == model)
-            .map_or(&[], |found| &found.model.supported_efforts)
+            .map(|found| &found.model)
+    }
+
+    /// Effort levels the provider catalog lists for the selected route's model.
+    pub(crate) fn effort_levels(&self) -> &[String] {
+        self.selected_model()
+            .map_or(&[], |model| &model.supported_efforts)
     }
 
     pub(super) fn signed_out_model_with_alternative(

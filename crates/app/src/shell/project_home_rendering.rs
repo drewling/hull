@@ -405,7 +405,12 @@ fn mission_usage_line(
         Some(ProjectHomeSection::Ready(usage)) => {
             let line = crate::format::usage_label(usage).map_or_else(
                 || "No usage yet".to_owned(),
-                |cost| format!("{cost} · {} tokens", grouped_count(usage_tokens(usage))),
+                |cost| {
+                    format!(
+                        "{cost} · {} tokens",
+                        crate::format::grouped_count(usage_tokens(usage))
+                    )
+                },
             );
             let line = if idle {
                 format!("Idle · {line}")
@@ -443,19 +448,6 @@ fn usage_tokens(usage: &hull_core::UsageTotals) -> u64 {
         .saturating_add(usage.output_tokens)
         .saturating_add(usage.cache_read_tokens)
         .saturating_add(usage.cache_write_tokens)
-}
-
-/// "1024" reads "1,024".
-fn grouped_count(count: u64) -> String {
-    let digits = count.to_string();
-    let mut grouped = String::with_capacity(digits.len() + digits.len() / 3);
-    for (index, digit) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index).is_multiple_of(3) {
-            grouped.push(',');
-        }
-        grouped.push(digit);
-    }
-    grouped
 }
 
 fn project_home_header(

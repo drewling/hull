@@ -164,9 +164,22 @@ pub(crate) fn usage_label(usage: &hull_core::UsageTotals) -> Option<String> {
     })
 }
 
+/// `1024` reads `1,024`.
+pub(crate) fn grouped_count(count: u64) -> String {
+    let digits = count.to_string();
+    let mut grouped = String::with_capacity(digits.len() + digits.len() / 3);
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            grouped.push(',');
+        }
+        grouped.push(digit);
+    }
+    grouped
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{cost_label, message_time, without_control_and_bidi};
+    use super::{cost_label, grouped_count, message_time, without_control_and_bidi};
     use hull_core::Timestamp;
     use jiff::tz::TimeZone;
 
@@ -228,5 +241,11 @@ mod tests {
             Some("At least $0.0123")
         );
         assert_eq!(cost_label(1_500_000, 2, 2).as_deref(), Some("Cost $1.50"));
+    }
+
+    #[test]
+    fn grouped_count_separates_thousands() {
+        assert_eq!(grouped_count(10_000), "10,000");
+        assert_eq!(grouped_count(200_000), "200,000");
     }
 }

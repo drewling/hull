@@ -225,6 +225,8 @@ pub(crate) struct ComposerStatus {
     pub progress: Option<String>,
     pub sending: bool,
     pub context_usage: Option<hull_runtime::ContextUsageState>,
+    /// The selected model's catalog limit while response usage is unknown.
+    pub context_window_tokens: Option<u32>,
     pub effort: Option<(hull_runtime::RouteId, Option<hull_runtime::ProviderEffort>)>,
     pub effort_saving: bool,
     /// Effort levels the selected model advertises; the effort control shows only when there are some.

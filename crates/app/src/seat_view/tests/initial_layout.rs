@@ -1,4 +1,5 @@
 use super::*;
+use gpui::{px, size};
 use std::time::Duration;
 
 struct DeferredChat {
@@ -394,6 +395,189 @@ async fn keyboard_send_waits_for_initial_history_even_when_a_provider_is_ready(
     window
         .condition(&view, |_, _| provider.request_count() == 1)
         .await;
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
+fn is_context_meter(label: &str) -> bool {
+    label.starts_with("Context usage unknown") || label.contains("tokens used")
+}
+
+fn context_meter(window: &mut gpui::VisualTestContext) -> (String, gpui::Bounds<gpui::Pixels>) {
+    window
+        .update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .find_map(|item| {
+                    if !item.visible() {
+                        return None;
+                    }
+                    let label = item.label()?;
+                    is_context_meter(label).then(|| (label.to_owned(), item.bounds()))
+                })
+        })
+        .expect("composer context meter")
+}
+
+fn reported_context_usage(input: u64) -> hull_runtime::ContextUsageState {
+    hull_runtime::ContextUsageState::Reported(hull_runtime::ContextUsageSnapshot {
+        tokens: hull_core::TokenUsage {
+            input,
+            cache_read: Some(0),
+            cache_write: Some(0),
+            ..hull_core::TokenUsage::default()
+        },
+        context_window_tokens: Some(200_000),
+    })
+}
+#[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "One composer scenario covers unknown, reported, narrow, model-change, and cross-chat usage."
+)]
+async fn context_meter_stays_visible_and_scoped_to_the_current_chat_and_model(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(Vec::new()));
+    let (runtime, data, project_target, project_seat, _) =
+        super::catalog::scripted_model_fixture(root.path(), &executor, provider);
+    let host_data = data.host_data();
+    let view_data = data.clone();
+    let seat = project_seat.clone();
+    let (view, window) = add_rooted_seat(test_cx, move |window, cx| {
+        SeatView::new(
+            host_data,
+            project_target,
+            Some((view_data, seat)),
+            window,
+            cx,
+        )
+        .unwrap()
+    });
+    window.simulate_resize(size(px(1280.), px(800.)));
+    window
+        .condition(&view, |view, cx| {
+            view.transcript.read(cx).is_history_settled()
+        })
+        .await;
+    assert_eq!(
+        view.read_with(window, |view, _| view.context_usage),
+        hull_runtime::ContextUsageState::Unknown
+    );
+    let unknown = context_meter(window).0;
+    assert!(unknown.contains("usage unknown"), "{unknown}");
+    assert_eq!(
+        view.read_with(window, |view, cx| view.editor.read(cx).value().to_owned()),
+        ""
+    );
+
+    let reported = reported_context_usage(10_000);
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.context_usage = reported;
+            view.sync_composer(false, window, cx);
+            cx.notify();
+        });
+    });
+    let (wide_label, wide_bounds) = context_meter(window);
+    assert!(
+        wide_label.contains("10,000 of 200,000 tokens used (5%)"),
+        "{wide_label}"
+    );
+
+    window.simulate_resize(size(px(760.), px(800.)));
+    let (narrow_label, narrow_bounds) = context_meter(window);
+    assert!(
+        narrow_label.contains("10,000 of 200,000 tokens used (5%)"),
+        "{narrow_label}"
+    );
+    assert!(
+        narrow_bounds.size.width < wide_bounds.size.width,
+        "narrow mode keeps the ring but omits its number: {wide_bounds:?} -> {narrow_bounds:?}"
+    );
+
+    let picker = window.update(|_, cx| view.read(cx).model_picker.clone().unwrap());
+    window
+        .condition(&picker, |picker, _| {
+            !picker.is_loading() && picker.selected_route_id().is_some()
+        })
+        .await;
+    let alternate = crate::composer_pill::ModelChoiceTarget::Configured(
+        hull_core::SeatModelRoute::new("alternate-route").unwrap(),
+    );
+    let composer = window.update(|_, cx| view.read(cx).composer.clone());
+    window.update(|_, cx| {
+        composer.update(cx, |_, cx| {
+            cx.emit(crate::composer_pill::ComposerEvent::ModelChanged(alternate))
+        });
+    });
+    window
+        .condition(&picker, |picker, _| {
+            picker
+                .selected_route_id()
+                .is_some_and(|route| route.as_str() == "alternate-route")
+        })
+        .await;
+    assert_eq!(
+        view.read_with(window, |view, _| view.context_usage),
+        hull_runtime::ContextUsageState::Unknown
+    );
+    assert!(context_meter(window).0.contains("usage unknown"));
+
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.context_usage = reported_context_usage(0);
+            view.sync_composer(false, window, cx);
+            cx.notify();
+        });
+    });
+    let zero_label = context_meter(window).0;
+    assert!(
+        zero_label.contains("0 of 200,000 tokens used (0%)"),
+        "{zero_label}"
+    );
+
+    let hull_target = SeatViewTarget {
+        project: None,
+        seat: runtime.hull_seat_id(),
+    };
+    let host_data = data.host_data();
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.set_target(host_data, hull_target, None, window, cx)
+                .unwrap();
+        });
+    });
+    window
+        .condition(&view, |view, cx| {
+            view.transcript.read(cx).is_history_settled()
+        })
+        .await;
+    // The Hull chat's controls fade in on the test clock.
+    for _ in 0..20 {
+        window.executor().advance_clock(Duration::from_millis(100));
+        window.run_until_parked();
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.simulate_next_frame(cx);
+        });
+    }
+    let hull_label = context_meter(window).0;
+    assert!(
+        hull_label.contains("usage unknown"),
+        "the project seat's previous reading is not reused: {hull_label}"
+    );
+    assert_eq!(
+        view.read_with(window, |view, _| view.context_usage),
+        hull_runtime::ContextUsageState::Unknown
+    );
+
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))
         .unwrap();

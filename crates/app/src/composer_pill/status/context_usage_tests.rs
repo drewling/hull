@@ -1,31 +1,67 @@
 use super::context_usage_presentation;
+use hull_core::TokenUsage;
+use hull_runtime::{ContextUsageSnapshot, ContextUsageState};
 
-#[test]
-fn unknown_response_context_never_renders_as_zero_usage() {
-    let presentation = context_usage_presentation(hull_runtime::ContextUsageState::Unknown);
-
-    assert_eq!(presentation.percent, None);
-    assert!(presentation.tooltip.contains("usage unknown"));
-    assert!(presentation.tooltip.contains("remaining tokens unknown"));
-    assert!(presentation.tooltip.contains("cache hit rate unknown"));
-    assert!(presentation.tooltip.contains("context window unknown"));
+fn reported(input: u64, cached: Option<u64>, window: Option<u32>) -> ContextUsageState {
+    ContextUsageState::Reported(ContextUsageSnapshot {
+        tokens: TokenUsage {
+            input,
+            cache_read: cached,
+            cache_write: cached.map(|_| 0),
+            ..TokenUsage::default()
+        },
+        context_window_tokens: window,
+    })
 }
 
 #[test]
-fn incomplete_cache_breakdown_keeps_total_and_remaining_unknown() {
-    let presentation = context_usage_presentation(hull_runtime::ContextUsageState::Reported(
-        hull_runtime::ContextUsageSnapshot {
-            tokens: hull_core::TokenUsage {
-                input: 80,
-                cache_read: Some(5),
-                ..hull_core::TokenUsage::default()
-            },
-            context_window_tokens: Some(200),
-        },
-    ));
-
-    assert_eq!(presentation.percent, None);
-    assert!(presentation.tooltip.contains("uncached input 80 tokens"));
-    assert!(presentation.tooltip.contains("remaining tokens unknown"));
-    assert!(presentation.tooltip.contains("cache hit rate unknown"));
+fn context_usage_states_what_is_known_and_never_reads_unknown_as_zero() {
+    for (state, catalog, percent, tooltip) in [
+        (
+            ContextUsageState::Unknown,
+            None,
+            None,
+            "Context usage unknown\nNo response has reported usage yet.",
+        ),
+        (
+            ContextUsageState::Unknown,
+            Some(200_000),
+            None,
+            "Context usage unknown\nNo response has reported usage yet.\nWindow: 200,000 tokens",
+        ),
+        (
+            reported(80, None, Some(200)),
+            None,
+            None,
+            "Context usage unknown\n80 uncached input tokens reported; cached input unknown.\nWindow: 200 tokens",
+        ),
+        (
+            reported(10_000, Some(0), None),
+            Some(200_000),
+            None,
+            "10,000 tokens used\nThe model’s context window is unknown.",
+        ),
+        (
+            reported(0, Some(0), Some(200_000)),
+            None,
+            Some(0),
+            "0 of 200,000 tokens used (0%)\nReported by the latest response",
+        ),
+        (
+            reported(6_000, Some(4_000), Some(200_000)),
+            None,
+            Some(5),
+            "10,000 of 200,000 tokens used (5%)\nLatest response · 190,000 remaining\nCache hit rate 40%",
+        ),
+        (
+            reported(300_000, Some(0), Some(200_000)),
+            None,
+            Some(100),
+            "300,000 of 200,000 tokens used (100%)\nCompact soon to keep room for replies",
+        ),
+    ] {
+        let presentation = context_usage_presentation(state, catalog);
+        assert_eq!(presentation.percent, percent, "{tooltip}");
+        assert_eq!(presentation.tooltip, tooltip);
+    }
 }

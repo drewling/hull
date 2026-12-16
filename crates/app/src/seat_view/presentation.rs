@@ -289,9 +289,8 @@ impl SeatView {
             sending: self.composer_sending,
             stop_active: self.active_run().is_some(),
             stop_disabled: self.stop_requested_for.is_some(),
-            context_usage: (self.target.project.is_none()
-                && self.target.seat == self.data.hull_seat_id())
-            .then_some(self.context_usage),
+            context_usage: Some(self.context_usage),
+            context_window_tokens: picker.and_then(|picker| picker.context_window_tokens()),
             effort: self.route_effort(cx).filter(|_| !effort_levels.is_empty()),
             effort_levels,
             effort_saving: self.effort_task.is_some(),
@@ -390,9 +389,11 @@ impl SeatView {
             }
             ComposerEvent::ModelChanged(target) => {
                 self.clear_effort_retry(window, cx);
+                self.context_usage = hull_runtime::ContextUsageState::Unknown;
                 if let Some(picker) = &self.model_picker {
                     picker.update(cx, |picker, cx| picker.select(target.clone(), window, cx));
                 }
+                cx.notify();
             }
             ComposerEvent::EffortChanged(route, effort) => {
                 self.save_effort(route.clone(), effort.clone(), window, cx);
