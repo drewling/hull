@@ -46,6 +46,8 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Run Clippy
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Install the shell tools the checks use
+        run: brew install --quiet bash coreutils
       - name: Check repository rules and tooling
         run: scripts/check
 
