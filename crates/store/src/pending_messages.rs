@@ -188,10 +188,17 @@ fn sender_label(
             "Hull".to_owned(),
         ));
     }
-    let sender: Option<(String, Option<String>, Option<String>, Option<String>)> = connection.query_row(
+    let sender = connection.query_row(
         "SELECT seats.name, projects.id, projects.name, pods.name FROM seats LEFT JOIN projects ON projects.id=seats.project_id LEFT JOIN pods ON pods.id=seats.pod_id WHERE seats.id=?1",
         [from_seat.to_string()],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, Option<String>>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, Option<String>>(3)?,
+            ))
+        },
     ).optional()?;
     Ok(match sender {
         Some((name, Some(project_id), Some(project), pod)) => {
