@@ -2619,6 +2619,24 @@ async fn browsing_and_finding_a_long_chat_keeps_a_bounded_set_of_rows(
         assert!(!view.rows.iter().any(|row| row.run == oldest));
     });
 
+    // Five idle minutes release the rows away from the reading position, but not while a turn runs.
+    let rows = |window: &mut gpui::VisualTestContext| view.read_with(window, |v, _| v.rows.len());
+    let before = rows(window);
+    let rest = |window: &mut gpui::VisualTestContext, state| {
+        window.update(|_, cx| view.update(cx, |v, _| v.run_descriptors[0].state = Some(state)));
+        window
+            .executor()
+            .advance_clock(super::super::history::IDLE_RELEASE);
+        window.run_until_parked();
+    };
+    rest(window, hull_core::RunState::Running);
+    assert_eq!(rows(window), before, "a quiet turn is not idle");
+    rest(window, hull_core::RunState::Completed);
+    assert!(rows(window) < before, "kept {} of {before}", rows(window));
+    view.read_with(window, |view, _| {
+        assert!(view.rows.last().is_some_and(|row| row.run == newest));
+    });
+
     // Find reaches the first message through the saved chat and loads only what is near it.
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
