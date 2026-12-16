@@ -1,7 +1,6 @@
 use crate::{Runtime, ShutdownMode, ToolExecutionContext, ToolFuture, ToolRegistration};
 use hull_core::{
-    ContentBlock, ContentHash, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId,
-    ToolSchema,
+    ContentBlock, ContentHash, Message, ProjectId, Role, RunId, Scope, SeatId, TaskId, ToolSchema,
 };
 use hull_core::{ToolCall, ToolOutcome};
 use hull_providers::CredentialRef;
@@ -138,10 +137,6 @@ fn openrouter_final_events() -> Vec<serde_json::Value> {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "This acceptance test keeps route loading, adapter dispatch, durable tool execution, and the follow-up request in one end-to-end proof."
-)]
 async fn configured_openrouter_responses_route_executes_an_inert_tool_locally() {
     let temp = tempfile::tempdir().unwrap();
     let data_dir = temp.path().join("data");
@@ -240,12 +235,9 @@ async fn configured_openrouter_responses_route_executes_an_inert_tool_locally() 
                 route: route_id,
                 max_output_tokens: Some(64),
             },
-            vec![Message::new(
-                MessageId::new(),
+            vec![Message::from_text(
                 Role::User,
-                vec![ContentBlock::Text {
-                    text: "Add 2 and 3 using the add tool".into(),
-                }],
+                "Add 2 and 3 using the add tool",
             )],
             None,
         )

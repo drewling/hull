@@ -146,13 +146,7 @@ pub(crate) fn has_user_prompt_display_text(view: &TranscriptView, expected: &str
 fn transcript_block(sequence: u64, text: &str) -> TranscriptMessageBlock {
     TranscriptMessageBlock {
         sequence,
-        message: Message::new(
-            MessageId::new(),
-            Role::System,
-            vec![ContentBlock::Text {
-                text: text.to_owned(),
-            }],
-        ),
+        message: Message::from_text(Role::System, text.to_owned()),
         committed_at: None,
     }
 }

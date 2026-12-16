@@ -271,12 +271,9 @@ async fn generate_command(
                 route: RouteId::from(ROUTE),
                 max_output_tokens: Some(64),
             },
-            vec![Message::new(
-                MessageId::new(),
+            vec![Message::from_text(
                 Role::User,
-                vec![ContentBlock::Text {
-                    text: "call the discovered echo tool".into(),
-                }],
+                "call the discovered echo tool",
             )],
             None,
         )
@@ -512,10 +509,6 @@ async fn runtime_excludes_foreign_schema_and_denies_forced_call_without_server_i
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "The project-isolation acceptance journey verifies cross-call routing, per-registration process counts, and teardown together."
-)]
 // Runtime keeps one session per registration; this proves repeated calls reuse
 // those owned sessions without asserting MCP-pool behavior or key coalescing.
 async fn identical_tool_names_are_isolated_and_dispatched_by_project() {

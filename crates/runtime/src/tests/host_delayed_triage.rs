@@ -25,13 +25,7 @@ fn spawn_busy_hull(
             .send_to_seat_with_cancellation(
                 DeliverSeatMessageInput {
                     seat: runtime.hull_seat_id(),
-                    message: Message::new(
-                        MessageId::new(),
-                        Role::User,
-                        vec![ContentBlock::Text {
-                            text: "Keep Hull busy".into(),
-                        }],
-                    ),
+                    message: Message::from_text(Role::User, "Keep Hull busy"),
                     execution: SeatMessageExecution {
                         run: RunId::new(),
                         work: None,
@@ -186,10 +180,6 @@ fn create_question(store: &Store, project: ProjectId, seat: SeatId) -> AnswerDec
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Verify pending retry, presence change and profile exclusion together."
-)]
 async fn delayed_away_triage_in_present_has_no_profile_and_cannot_answer() {
     let root = tempfile::tempdir().unwrap();
     let database = root.path().join("hull.sqlite");
@@ -382,10 +372,6 @@ async fn ready_project_question(
     (Store::open(&database).unwrap(), project, decision, option)
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "The collision setup must commit the away claim and queued input as one reusable acceptance fixture."
-)]
 async fn send_colliding_user_message(
     runtime: &Runtime,
     project: ProjectId,
@@ -759,13 +745,7 @@ async fn ask_for_triage(runtime: &Runtime, project: ProjectId, seat: SeatId) {
                 route: RouteId::from("lead-route"),
                 max_output_tokens: None,
             },
-            vec![Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "Proceed".into(),
-                }],
-            )],
+            vec![Message::from_text(Role::User, "Proceed")],
             None,
         )
         .await

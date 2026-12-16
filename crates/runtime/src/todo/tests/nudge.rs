@@ -83,13 +83,7 @@ async fn run_plan_fixture(
                 route: route_id,
                 max_output_tokens: Some(32),
             },
-            vec![Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "Save this todo item".into(),
-                }],
-            )],
+            vec![Message::from_text(Role::User, "Save this todo item")],
             None,
         )
         .await
@@ -392,13 +386,7 @@ async fn each_tool_round_request_extends_the_previous_one_while_a_plan_is_open()
                 route: route_id,
                 max_output_tokens: Some(32),
             },
-            vec![Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "Work the plan".into(),
-                }],
-            )],
+            vec![Message::from_text(Role::User, "Work the plan")],
             None,
         )
         .await
@@ -470,13 +458,7 @@ async fn an_unreadable_saved_plan_does_not_stop_an_unrelated_reply() {
                 route: route_id,
                 max_output_tokens: Some(32),
             },
-            vec![Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "Say hello".into(),
-                }],
-            )],
+            vec![Message::from_text(Role::User, "Say hello")],
             None,
         )
         .await

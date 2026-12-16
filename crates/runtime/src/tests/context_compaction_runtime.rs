@@ -408,12 +408,9 @@ async fn generate_with_compaction_fixture_for_run(
                 route: RouteId::from("scripted-route"),
                 max_output_tokens: Some(1024),
             },
-            vec![Message::new(
-                MessageId::new(),
+            vec![Message::from_text(
                 Role::User,
-                vec![ContentBlock::Text {
-                    text: "inspect the large output and finish".into(),
-                }],
+                "inspect the large output and finish",
             )],
             None,
         )

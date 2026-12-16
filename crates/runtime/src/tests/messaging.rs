@@ -235,13 +235,7 @@ async fn successful_wait_for_reply_ends_the_delegator_turn_without_another_model
                 route: RouteId::from("scripted-route"),
                 max_output_tokens: None,
             },
-            vec![Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "delegate".into(),
-                }],
-            )],
+            vec![Message::from_text(Role::User, "delegate")],
             None,
         )
         .await
@@ -533,12 +527,9 @@ async fn two_seat_project(
             outcome: "Bravo answers Alpha".into(),
             done_condition: "Alpha has the answer".into(),
             owner: alpha,
-            input: vec![hull_core::Message::new(
-                hull_core::MessageId::new(),
+            input: vec![hull_core::Message::from_text(
                 hull_core::Role::User,
-                vec![hull_core::ContentBlock::Text {
-                    text: "Do the requested work.".into(),
-                }],
+                "Do the requested work.",
             )],
         })
         .await
@@ -560,10 +551,6 @@ fn saved_input(id: MessageId, (sender, label, text): (&str, &str, &str)) -> Mess
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Verify the durable message handoff and provider turn through the public Runtime lifecycle."
-)]
 async fn admitted_pending_message_is_consumed_before_provider_turn() {
     let root = tempfile::tempdir().unwrap();
     let started = Arc::new(tokio::sync::Notify::new());
@@ -859,13 +846,7 @@ async fn busy_seat_runtime_with_tools(
             outcome: "Keep working".into(),
             done_condition: "Done".into(),
             owner: ids.bravo,
-            input: vec![Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "Start".into(),
-                }],
-            )],
+            input: vec![Message::from_text(Role::User, "Start")],
         })
         .await
         .unwrap();

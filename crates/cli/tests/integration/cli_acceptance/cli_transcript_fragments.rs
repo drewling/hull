@@ -1,5 +1,5 @@
 use super::*;
-use hull_core::{AttemptId, MessageId, RunId, RunState, RunTarget, TaskId, TranscriptCursor};
+use hull_core::{AttemptId, RunId, RunState, RunTarget, TaskId, TranscriptCursor};
 
 fn completed_large_message(store: &Store, root: &Path) -> (ProjectId, SeatId, Message) {
     let (project, seat, task, run) = (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
@@ -18,13 +18,7 @@ fn completed_large_message(store: &Store, root: &Path) -> (ProjectId, SeatId, Me
             model: "model".into(),
         })
         .unwrap();
-    let expected = Message::new(
-        MessageId::new(),
-        Role::Assistant,
-        vec![ContentBlock::Text {
-            text: "λ\\\"\n".repeat(250_000),
-        }],
-    );
+    let expected = Message::from_text(Role::Assistant, "λ\\\"\n".repeat(250_000));
     store
         .append_transcript(run, AttemptId::FIRST, &expected)
         .unwrap();

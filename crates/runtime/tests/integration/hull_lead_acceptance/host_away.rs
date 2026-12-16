@@ -69,10 +69,6 @@ pub(super) async fn ask_while_present(root: &std::path::Path) -> hull_core::Deci
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Follow a waiting host question through Drain, restart, and continuation."
-)]
 async fn admitted_away_answer_survives_drain_and_continues_after_restart() {
     let root = tempfile::tempdir().unwrap();
     // This helper asserts Away off leaves the question waiting without triage.
@@ -148,10 +144,6 @@ async fn admitted_away_answer_survives_drain_and_continues_after_restart() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "The Away answer and its selected-route continuation form one scenario."
-)]
 async fn zero_project_away_answers_host_question_and_continues_once() {
     let root = tempfile::tempdir().unwrap();
     let snapshot = ask_while_present(root.path()).await;
@@ -271,10 +263,6 @@ async fn zero_project_away_answers_host_question_and_continues_once() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Exercise route pinning across Away answer, continuation, default change, and Runtime reopen."
-)]
 async fn away_wake_keeps_pinned_route_after_default_change_and_restart() {
     let root = tempfile::tempdir().unwrap();
     let question = ask_while_present(root.path()).await;
@@ -363,10 +351,6 @@ async fn away_wake_keeps_pinned_route_after_default_change_and_restart() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Race one public Away claim and follow its single continuation through Runtime."
-)]
 async fn competing_automatic_claims_for_one_question_produce_one_continuation() {
     let root = tempfile::tempdir().unwrap();
     let question = ask_while_present(root.path()).await;

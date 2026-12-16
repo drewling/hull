@@ -640,10 +640,6 @@ async fn complete_sign_in_rejects_wrong_state_and_client_id_before_token_exchang
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "One integration scenario checks valid and invalid signed-token claims against the JWKS fixture."
-)]
 async fn id_token_validation_checks_claims_key_id_algorithm_and_signature() {
     let listener = TcpListener::bind(("127.0.0.1", 0))
         .await

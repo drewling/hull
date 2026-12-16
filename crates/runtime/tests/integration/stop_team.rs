@@ -1,9 +1,6 @@
 use std::{sync::Arc, time::Duration};
 
-use hull_core::{
-    ContentBlock, Message, MessageId, ProjectId, Role, RunId, RunState, Scope, SeatId,
-    SeatModelRoute, TaskId,
-};
+use hull_core::{Message, ProjectId, Role, RunId, RunState, Scope, SeatId, SeatModelRoute, TaskId};
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
     DeliverSeatMessageInput, ProviderRegistration, RunHandle, Runtime, SeatMessageExecution,
@@ -30,11 +27,7 @@ async fn send(
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
                 seat,
-                message: Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text { text: text.into() }],
-                ),
+                message: Message::from_text(Role::User, text),
                 execution: SeatMessageExecution {
                     run,
                     work: Some((Scope::of_project(project), task)),
@@ -50,10 +43,6 @@ async fn send(
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "One journey: two busy seats with waiting messages, one stop, nothing after it."
-)]
 async fn stopping_a_team_cancels_its_runs_and_drops_every_waiting_message() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();

@@ -4,13 +4,7 @@ use super::*;
 fn loaded_work_prompt_survives_an_empty_history_refresh() {
     let run = RunId::new();
     let task = TaskId::new();
-    let prompt = Message::new(
-        MessageId::new(),
-        Role::User,
-        vec![ContentBlock::Text {
-            text: "Write the requested file".to_owned(),
-        }],
-    );
+    let prompt = Message::from_text(Role::User, "Write the requested file");
     let started_at = hull_core::Timestamp::now();
     let loaded = SeatTranscriptRun {
         run,

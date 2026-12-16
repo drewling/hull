@@ -4,8 +4,8 @@ use std::{
 };
 
 use hull_core::{
-    Actor, ContentBlock, CreateSeatInput, Message, MessageId, ProjectId, Role, RunId, Scope,
-    SeatId, TaskId, Timestamp,
+    Actor, ContentBlock, CreateSeatInput, Message, ProjectId, Role, RunId, Scope, SeatId, TaskId,
+    Timestamp,
 };
 use hull_providers::RouteId;
 use hull_runtime::{
@@ -130,11 +130,7 @@ async fn lead_request(runtime: &Runtime, project: ProjectId, lead: SeatId, text:
                     route: RouteId::from("team"),
                     max_output_tokens: Some(512),
                 },
-                message: Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text { text: text.into() }],
-                ),
+                message: Message::from_text(Role::User, text),
             },
             tokio_util::sync::CancellationToken::new(),
         )
@@ -189,10 +185,6 @@ async fn removal_keeps_a_seat_branch_and_removes_a_clean_merged_worktree() {
     check_worktree_cleanup(true).await;
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "One journey: create, edit in parallel, hand off and clean up two worktree seats."
-)]
 async fn check_worktree_cleanup(change_branches: bool) {
     let data = tempfile::tempdir().unwrap();
     let checkout = tempfile::tempdir().unwrap();

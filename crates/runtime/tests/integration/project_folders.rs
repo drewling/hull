@@ -1,5 +1,5 @@
 use hull_core::{
-    ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId, ToolOutcome,
+    ContentBlock, Message, ProjectId, Role, RunId, Scope, SeatId, TaskId, ToolOutcome,
 };
 use hull_providers::RouteId;
 use hull_runtime::{
@@ -12,10 +12,6 @@ use std::{fs, path::PathBuf, sync::Arc};
 /// A lead given one request across an app and an API folder reaches each folder by name, and a
 /// link or mention to either README opens the one it meant.
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "One journey covers tools, working folder, links and mentions across two folders."
-)]
 async fn a_project_with_two_folders_resolves_each_path_to_the_folder_it_names() {
     let scratch = tempfile::tempdir().unwrap();
     let app = fs::canonicalize(scratch.path()).unwrap().join("app");
@@ -93,12 +89,9 @@ async fn a_project_with_two_folders_resolves_each_path_to_the_folder_it_names() 
                 route,
                 max_output_tokens: Some(256),
             },
-            vec![Message::new(
-                MessageId::new(),
+            vec![Message::from_text(
                 Role::User,
-                vec![ContentBlock::Text {
-                    text: "Read both READMEs and note the API.".into(),
-                }],
+                "Read both READMEs and note the API.",
             )],
             None,
         )

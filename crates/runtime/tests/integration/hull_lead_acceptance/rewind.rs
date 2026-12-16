@@ -3,11 +3,7 @@ use hull_core::{Scope, TaskId};
 use tokio::sync::Notify;
 
 fn user(text: &str) -> Message {
-    Message::new(
-        MessageId::new(),
-        Role::User,
-        vec![ContentBlock::Text { text: text.into() }],
-    )
+    Message::from_text(Role::User, text)
 }
 
 fn echo_provider() -> Arc<ScriptedProvider> {

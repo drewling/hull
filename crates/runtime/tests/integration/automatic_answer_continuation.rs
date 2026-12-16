@@ -74,13 +74,7 @@ async fn seed_project_work(
         .create_seat(project, seat, "Worker".into(), "worker".into())
         .await
         .unwrap();
-    let work_input = Message::new(
-        MessageId::new(),
-        Role::User,
-        vec![ContentBlock::Text {
-            text: prompt.into(),
-        }],
-    );
+    let work_input = Message::from_text(Role::User, prompt);
     runtime
         .create_work(CreateWorkInput {
             task,

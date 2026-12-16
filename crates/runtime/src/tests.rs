@@ -412,13 +412,7 @@ async fn run_task(
                 route: RouteId::from("scripted-route"),
                 max_output_tokens: Some(max_output_tokens),
             },
-            vec![Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: message.to_owned(),
-                }],
-            )],
+            vec![Message::from_text(Role::User, message.to_owned())],
             None,
         )
         .await

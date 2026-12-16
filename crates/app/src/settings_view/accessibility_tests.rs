@@ -25,10 +25,6 @@ impl gpui::Render for SettingsNavHost {
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Checks forward and reverse focus across the complete Learned section."
-)]
 async fn learned_tab_order_reaches_actions_and_returns_to_switch(
     test_cx: &mut gpui::TestAppContext,
 ) {

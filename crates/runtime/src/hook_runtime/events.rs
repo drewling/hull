@@ -86,12 +86,9 @@ impl Runtime {
             },
         };
         if let Some(context_text) = decision.additional_context() {
-            let message = Message::new(
-                MessageId::new(),
+            let message = Message::from_text(
                 Role::System,
-                vec![ContentBlock::Text {
-                    text: format!("Context from UserPromptSubmit hooks:\n{context_text}"),
-                }],
+                format!("Context from UserPromptSubmit hooks:\n{context_text}"),
             );
             self.persist_transcript(context.run, attempt, message.clone())
                 .await?;
@@ -253,11 +250,7 @@ impl Runtime {
         text: String,
         visible_messages: &mut Vec<Message>,
     ) -> Result<(), RuntimeError> {
-        let message = Message::new(
-            MessageId::new(),
-            Role::HookNote,
-            vec![ContentBlock::Text { text }],
-        );
+        let message = Message::from_text(Role::HookNote, text);
         self.persist_transcript(context.run, attempt, message.clone())
             .await?;
         visible_messages.push(message);
@@ -301,12 +294,9 @@ impl Runtime {
             transcript.extend(messages);
             match context_result {
                 Ok(Some(text)) => {
-                    let message = Message::new(
-                        MessageId::new(),
+                    let message = Message::from_text(
                         Role::System,
-                        vec![ContentBlock::Text {
-                            text: format!("{}{text}", hooks::SESSION_START_CONTEXT_LABEL),
-                        }],
+                        format!("{}{text}", hooks::SESSION_START_CONTEXT_LABEL),
                     );
                     self.persist_transcript(context.run, attempt, message.clone())
                         .await?;

@@ -1,10 +1,6 @@
 use super::*;
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Covers decision creation and its single continuation together."
-)]
 async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation() {
     let directory = TempDir::new().unwrap();
     let provider = ask_user_provider();
@@ -49,13 +45,7 @@ async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation(
             outcome: "The user answer is applied once".into(),
             done_condition: "One continuation run completes".into(),
             owner,
-            input: vec![Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "Ask before continuing.".into(),
-                }],
-            )],
+            input: vec![Message::from_text(Role::User, "Ask before continuing.")],
         })
         .await
         .unwrap();

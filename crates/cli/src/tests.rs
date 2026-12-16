@@ -102,12 +102,12 @@ async fn cli_slash_send_uses_runtime_discovery_and_keeps_the_original_message() 
     assert_eq!(message.content().len(), 2);
     assert!(matches!(
         &message.content()[0],
-        ContentBlock::Text { text } if text.contains("Review the project request: inspect logging")
+        hull_core::ContentBlock::Text { text } if text.contains("Review the project request: inspect logging")
             && text.contains("Then summarize the findings.")
     ));
     assert!(matches!(
         &message.content()[1],
-        ContentBlock::Text { text } if text == "/review inspect logging"
+        hull_core::ContentBlock::Text { text } if text == "/review inspect logging"
     ));
     assert_eq!(
         message_for_send(&runtime, project, "/compact 'unclosed")

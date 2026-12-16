@@ -585,13 +585,7 @@ fn assert_selected_turn_survives_older_history(
                     blocks: (0..5)
                         .map(|index| TranscriptMessageBlock {
                             sequence: index,
-                            message: Message::new(
-                                MessageId::new(),
-                                Role::User,
-                                vec![ContentBlock::Text {
-                                    text: format!("Older turn {index}"),
-                                }],
-                            ),
+                            message: Message::from_text(Role::User, format!("Older turn {index}")),
                             committed_at: None,
                         })
                         .collect(),

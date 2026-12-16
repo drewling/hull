@@ -344,10 +344,6 @@ async fn configured_missing_environment_key_never_sends_pipe_request() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[expect(
-    clippy::too_many_lines,
-    reason = "One MCP client journey: closed app, handshake, submit, then status until the answer."
-)]
 async fn mcp_client_submits_work_to_the_open_app_and_reads_the_answer() {
     let (root, project, _, endpoint, mut received) = fixture().await;
     configured(&root, &endpoint, None);

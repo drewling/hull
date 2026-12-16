@@ -408,10 +408,6 @@ impl AppShell {
         }
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "Initializes the shell's owned views, focus handles, and runtime state as one setup sequence."
-    )]
     pub fn new(window: &mut Window, cx: &mut Context<Self>, launch: AppLaunch) -> Self {
         if cx.try_global::<KeymapState>().is_none() {
             cx.set_global(KeymapState::load(launch.data_dir.as_deref()));

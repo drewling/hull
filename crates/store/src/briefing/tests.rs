@@ -90,12 +90,9 @@ fn create_work(store: &Store, project: ProjectId, owner: SeatId) -> TaskId {
             outcome: "completed".to_owned(),
             done_condition: "verified".to_owned(),
             owner,
-            input: vec![hull_core::Message::new(
-                hull_core::MessageId::new(),
+            input: vec![hull_core::Message::from_text(
                 hull_core::Role::User,
-                vec![hull_core::ContentBlock::Text {
-                    text: "Do the requested work.".into(),
-                }],
+                "Do the requested work.",
             )],
         })
         .unwrap();
@@ -330,12 +327,9 @@ fn briefing_includes_evidence_linked_to_the_completed_obligation() {
             outcome: "completed".to_owned(),
             done_condition: "verified".to_owned(),
             owner,
-            input: vec![hull_core::Message::new(
-                hull_core::MessageId::new(),
+            input: vec![hull_core::Message::from_text(
                 hull_core::Role::User,
-                vec![hull_core::ContentBlock::Text {
-                    text: "Do the requested work.".into(),
-                }],
+                "Do the requested work.",
             )],
         })
         .unwrap();

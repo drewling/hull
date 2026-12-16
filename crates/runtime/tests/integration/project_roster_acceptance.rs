@@ -1,4 +1,4 @@
-use hull_core::{ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId};
+use hull_core::{ContentBlock, Message, ProjectId, Role, RunId, Scope, SeatId, TaskId};
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
     ProviderRegistration, Runtime, SeatMessageExecution, ShutdownMode, ToolRegistration,
@@ -14,10 +14,6 @@ mod task_scope;
 mod team_management;
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Exercise an admitted tool through Drain and inspect its durable pending message."
-)]
 async fn admitted_message_to_named_teammate_is_saved_during_drain() {
     let root = TempDir::new().unwrap();
     let started = Arc::new(tokio::sync::Notify::new());
@@ -56,13 +52,7 @@ async fn admitted_message_to_named_teammate_is_saved_during_drain() {
                     route,
                     max_output_tokens: Some(128),
                 },
-                vec![Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "Send a message".into(),
-                    }],
-                )],
+                vec![Message::from_text(Role::User, "Send a message")],
                 None,
             )
             .await
@@ -92,10 +82,6 @@ async fn admitted_message_to_named_teammate_is_saved_during_drain() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Exercise seat creation, pod assignment and first instructions through Drain and Store reopen."
-)]
 async fn admitted_seat_creation_assigns_pod_and_holds_first_instructions_during_drain() {
     let root = TempDir::new().unwrap();
     let (project, seat, task, pod) = (
@@ -157,13 +143,7 @@ async fn admitted_seat_creation_assigns_pod_and_holds_first_instructions_during_
                     route,
                     max_output_tokens: Some(128),
                 },
-                vec![Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "Create a teammate".into(),
-                    }],
-                )],
+                vec![Message::from_text(Role::User, "Create a teammate")],
                 None,
             )
             .await
@@ -215,13 +195,7 @@ async fn admitted_seat_creation_assigns_pod_and_holds_first_instructions_during_
             task: first,
             title: "First assignment".into(),
             owner: helpers[0].id,
-            input: vec![Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "Start here.".into(),
-                }],
-            )],
+            input: vec![Message::from_text(Role::User, "Start here.")],
         })
         .unwrap();
     let input = format!(
@@ -279,13 +253,7 @@ async fn project_worker_can_page_active_work_of_another_project() {
                 route,
                 max_output_tokens: Some(128),
             },
-            vec![Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "Inspect the other project".into(),
-                }],
-            )],
+            vec![Message::from_text(Role::User, "Inspect the other project")],
             None,
         )
         .await
@@ -422,13 +390,7 @@ async fn generate_work_inspection(
                 route,
                 max_output_tokens: Some(128),
             },
-            vec![Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "Inspect work".into(),
-                }],
-            )],
+            vec![Message::from_text(Role::User, "Inspect work")],
             None,
         )
         .await
@@ -686,12 +648,9 @@ async fn run_team_request(runtime: &Runtime, project: ProjectId, seat: SeatId, r
                 route: route.clone(),
                 max_output_tokens: Some(128),
             },
-            vec![Message::new(
-                MessageId::new(),
+            vec![Message::from_text(
                 Role::User,
-                vec![ContentBlock::Text {
-                    text: "List seats and create a pod".into(),
-                }],
+                "List seats and create a pod",
             )],
             None,
         )

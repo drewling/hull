@@ -19,12 +19,9 @@ async fn completed_task(garden: &Garden) -> TaskId {
             outcome: "Complete the earlier work".into(),
             done_condition: "Work completed".into(),
             owner: garden.lead,
-            input: vec![hull_core::Message::new(
-                hull_core::MessageId::new(),
+            input: vec![hull_core::Message::from_text(
                 hull_core::Role::User,
-                vec![hull_core::ContentBlock::Text {
-                    text: "Do the requested work.".into(),
-                }],
+                "Do the requested work.",
             )],
         })
         .await
@@ -34,13 +31,7 @@ async fn completed_task(garden: &Garden) -> TaskId {
         .write_work_evidence_artifact(
             garden.project,
             hull_core::RunId::new(),
-            &Message::new(
-                MessageId::new(),
-                Role::Assistant,
-                vec![ContentBlock::Text {
-                    text: "Earlier evidence".into(),
-                }],
-            ),
+            &Message::from_text(Role::Assistant, "Earlier evidence"),
         )
         .await
         .unwrap();
@@ -59,13 +50,7 @@ async fn ask_from_project_chat(garden: &Garden, task: TaskId) -> hull_core::Deci
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
                 seat: garden.lead,
-                message: Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "Please choose a direction".into(),
-                    }],
-                ),
+                message: Message::from_text(Role::User, "Please choose a direction"),
                 execution: SeatMessageExecution {
                     run: source_run,
                     work: Some((Scope::of_project(garden.project), task)),
@@ -199,10 +184,6 @@ async fn unpinned_completed_project_chat_question_resumes_once_after_answer() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "The Away answer and single project-chat continuation form one public Runtime journey."
-)]
 async fn project_chat_question_is_answered_and_continued_once_while_away() {
     let root = tempfile::tempdir().unwrap();
     let answer_ids = Arc::new(std::sync::Mutex::new(None));

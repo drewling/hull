@@ -30,12 +30,9 @@ fn persist_routine_work(
     let scope = &definition.scope;
 
     // The task keeps its own copy, so a later routine edit leaves this task's instruction intact.
-    let input = crate::work_creation::task_input_json(&[hull_core::Message::new(
-        hull_core::MessageId::new(),
+    let input = crate::work_creation::task_input_json(&[hull_core::Message::from_text(
         hull_core::Role::User,
-        vec![hull_core::ContentBlock::Text {
-            text: work.instruction.clone(),
-        }],
+        work.instruction.clone(),
     )])?;
     transaction.execute(
         "INSERT INTO tasks(id,project_id,title,owner,mission_id,slice_id,outcome,done_condition,input_json)

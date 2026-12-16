@@ -177,10 +177,6 @@ async fn create_lead(runtime: &Runtime, root: &Path, project: ProjectId) -> (Pro
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Follow a pinned pending message through a sender rename and delivery."
-)]
 async fn pending_message_delivers_its_original_sender_label_after_rename() {
     let root = tempfile::tempdir().unwrap();
     let started = Arc::new(tokio::sync::Notify::new());
@@ -314,13 +310,7 @@ async fn a_removed_sender_is_named_once_after_reopen() {
                 title: "Remove sender".into(),
                 outcome: "Remove sender".into(),
                 done_condition: "Removed".into(),
-                input: vec![Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "Remove sender".into(),
-                    }],
-                )],
+                input: vec![Message::from_text(Role::User, "Remove sender")],
             })?;
             store.begin_run(&hull_store::NewRun {
                 id: run,

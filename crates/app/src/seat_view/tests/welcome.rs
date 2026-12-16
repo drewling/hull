@@ -4,10 +4,6 @@ use gpui::px;
 use hull_core::SeatId;
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "The same mounted welcome covers unknown, empty and populated projects and draft safety."
-)]
 async fn welcome_examples_fill_a_draft_without_sending_or_overwriting(
     test_cx: &mut gpui::TestAppContext,
 ) {

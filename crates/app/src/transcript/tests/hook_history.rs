@@ -95,13 +95,7 @@ async fn transcript_keeps_recorded_hook_warnings_across_runs(test_cx: &mut gpui:
         for (run, hooks) in [(older, "{"), (newer, "{}")] {
             std::fs::write(project_root.join("hooks.json"), hooks).unwrap();
             let task = TaskId::new();
-            let message = Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "Check hook diagnostics".into(),
-                }],
-            );
+            let message = Message::from_text(Role::User, "Check hook diagnostics");
             runtime
                 .create_work(CreateWorkInput {
                     task,

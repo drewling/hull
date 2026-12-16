@@ -3,10 +3,6 @@ use hull_core::ProjectId;
 use std::time::Duration;
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "The mounted journey verifies focus traversal, activation, draft and no send together."
-)]
 async fn welcome_example_enter_fills_draft_after_real_tab(cx: &mut gpui::TestAppContext) {
     cx.executor().allow_parking();
     let root = tempfile::tempdir().unwrap();

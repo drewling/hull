@@ -9,9 +9,8 @@ use crate::{
 };
 use crate::{RunChange, Runtime, RuntimeChange};
 use hull_core::{
-    Actor, AnswerDecisionInput, AnswerOrigin, CommandId, ContentBlock, DecisionAnswer,
-    DecisionResponsePayload, DecisionValue, Message, MessageId, Role, RunId, RunState, SeatId,
-    Timestamp, WakeId,
+    Actor, AnswerDecisionInput, AnswerOrigin, CommandId, DecisionAnswer, DecisionResponsePayload,
+    DecisionValue, Message, Role, RunId, RunState, SeatId, Timestamp, WakeId,
 };
 use tokio::sync::broadcast::{
     Receiver,
@@ -58,13 +57,7 @@ pub async fn answered_host_wake(
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
                 seat: SeatId::HULL_LEAD,
-                message: Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "Ask me".into(),
-                    }],
-                ),
+                message: Message::from_text(Role::User, "Ask me"),
                 execution: SeatMessageExecution {
                     run: RunId::new(),
                     work: None,

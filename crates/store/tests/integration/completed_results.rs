@@ -27,10 +27,6 @@ fn replace_outcome_evidence(
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "This Store acceptance test covers canonical evidence selection, scoped cursors, missing-commitment behavior, and run-owner separation."
-)]
 fn project_home_artifact_pages_reauthorize_the_canonical_reference() {
     let directory = tempfile::tempdir().unwrap();
     let database = directory.path().join("hull.sqlite3");
@@ -277,10 +273,6 @@ fn work_completion_rolls_back_on_activity_failure_and_rejects_a_second_outcome()
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "This Store regression test verifies source-task binding for both user and live run-owner reads."
-)]
 fn outcome_page_rejects_a_declaration_for_a_different_source_task() {
     let directory = tempfile::tempdir().unwrap();
     let database = directory.path().join("hull.sqlite3");

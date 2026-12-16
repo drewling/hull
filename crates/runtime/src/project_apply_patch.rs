@@ -94,10 +94,6 @@ pub(crate) enum ApplyPatchError {
 }
 
 impl Runtime {
-    #[expect(
-        clippy::too_many_lines,
-        reason = "Patch validation and the ordered application of file mutations share one transaction."
-    )]
     pub(crate) async fn apply_project_patch(
         &self,
         selection: (ProjectId, bool),

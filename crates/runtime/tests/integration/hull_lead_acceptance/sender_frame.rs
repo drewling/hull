@@ -11,13 +11,7 @@ async fn start_worker(runtime: &Runtime, project: ProjectId, sender: SeatId) -> 
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
                 seat: sender,
-                message: Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "Report to Hull".into(),
-                    }],
-                ),
+                message: Message::from_text(Role::User, "Report to Hull"),
                 execution: SeatMessageExecution {
                     run,
                     work: Some((hull_core::Scope::of_project(project), task)),

@@ -23,11 +23,7 @@ fn a_tool_without_a_description_is_sent_with_an_empty_one() {
         schema: serde_json::json!({"type":"object","properties":{}}),
         schema_hash: hull_core::ContentHash::sha256(b"mcp__plain"),
     };
-    let message = Message::new(
-        MessageId::new(),
-        Role::User,
-        vec![ContentBlock::Text { text: "hi".into() }],
-    );
+    let message = Message::from_text(Role::User, "hi");
     let body = super::request_body(&ProviderRequest::new(
         route,
         vec![message],

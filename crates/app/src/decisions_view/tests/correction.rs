@@ -4,10 +4,6 @@ use hull_core::{Actor, AnswerOrigin, AwayIntervalId, PresenceMode, SetPresenceIn
 use hull_runtime::{DecisionInboxFilter, DecisionReadContext, ShutdownMode};
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "The user action, exact retry, Forget and learning-off share one durable decision journey."
-)]
 async fn correcting_away_answer_records_user_evidence_without_replaying_it(
     cx: &mut gpui::TestAppContext,
 ) {

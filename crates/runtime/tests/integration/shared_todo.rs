@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use hull_core::{
-    ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId, TodoItem,
-    TodoItemId, TodoStatus, ToolOutcome,
+    ContentBlock, Message, ProjectId, Role, RunId, Scope, SeatId, TaskId, TodoItem, TodoItemId,
+    TodoStatus, ToolOutcome,
 };
 use hull_providers::RouteId;
 use hull_runtime::{
@@ -12,10 +12,6 @@ use hull_runtime::{
 use hull_store::Store;
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "One journey exercises shared plans across all three agent contexts."
-)]
 async fn hull_lead_and_worker_share_ordered_plans_with_revision_conflicts() {
     let scratch = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
@@ -119,15 +115,7 @@ async fn hull_lead_and_worker_share_ordered_plans_with_revision_conflicts() {
             .await
             .unwrap();
     }
-    let message = || {
-        vec![Message::new(
-            MessageId::new(),
-            Role::User,
-            vec![ContentBlock::Text {
-                text: "Update the plan".into(),
-            }],
-        )]
-    };
+    let message = || vec![Message::from_text(Role::User, "Update the plan")];
     runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {

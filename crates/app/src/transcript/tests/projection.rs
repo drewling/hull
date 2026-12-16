@@ -8,21 +8,12 @@ fn lifecycle_hook_bookkeeping_is_hidden_but_failures_remain_visible() {
         "UserPromptSubmit: accepted",
         "UserPromptSubmit: completed",
     ] {
-        let note = Message::new(
-            MessageId::new(),
-            Role::HookNote,
-            vec![ContentBlock::Text {
-                text: text.to_owned(),
-            }],
-        );
+        let note = Message::from_text(Role::HookNote, text.to_owned());
         assert!(transcript_message_for_display(&note).is_none());
     }
-    let failure = Message::new(
-        MessageId::new(),
+    let failure = Message::from_text(
         Role::HookNote,
-        vec![ContentBlock::Text {
-            text: "UserPromptSubmit: hook process did not exit successfully".to_owned(),
-        }],
+        "UserPromptSubmit: hook process did not exit successfully",
     );
     assert!(transcript_message_for_display(&failure).is_some());
 }
@@ -80,22 +71,10 @@ fn paired_pre_tool_use_failure_remains_visible_as_safe_diagnostic() {
 #[test]
 fn relayed_seat_messages_show_their_sender_and_never_unsafe_text() {
     let relayed = |label: &str| {
-        Message::new(
-            MessageId::new(),
-            Role::User,
-            vec![ContentBlock::Text {
-                text: "Message from Lead on Hull:\n\nDone".to_owned(),
-            }],
-        )
-        .with_sender_label(label.to_owned())
+        Message::from_text(Role::User, "Message from Lead on Hull:\n\nDone")
+            .with_sender_label(label.to_owned())
     };
-    let typed = Message::new(
-        MessageId::new(),
-        Role::User,
-        vec![ContentBlock::Text {
-            text: "hello".to_owned(),
-        }],
-    );
+    let typed = Message::from_text(Role::User, "hello");
 
     assert_eq!(
         sender_display_label(&relayed("Lead")).as_deref(),
@@ -123,15 +102,9 @@ fn relayed_seat_messages_show_their_sender_and_never_unsafe_text() {
 #[test]
 fn relayed_seat_replies_keep_their_line_breaks() {
     let reply = "Message from Lead on Hull:\n\n**Removed:**\n- Writer\n\tScout\u{202e}";
-    let message = Message::new(
-        MessageId::new(),
-        Role::User,
-        vec![ContentBlock::Text {
-            text: reply.to_owned(),
-        }],
-    )
-    .with_sender_label("Lead".to_owned())
-    .with_display_text(reply.to_owned());
+    let message = Message::from_text(Role::User, reply.to_owned())
+        .with_sender_label("Lead".to_owned())
+        .with_display_text(reply.to_owned());
 
     assert_eq!(
         transcript_display_message(&message).map(|(_, text)| text),
@@ -141,15 +114,9 @@ fn relayed_seat_replies_keep_their_line_breaks() {
 
 #[test]
 fn relayed_display_text_omits_the_transport_envelope() {
-    let message = Message::new(
-        MessageId::new(),
-        Role::User,
-        vec![ContentBlock::Text {
-            text: "Message from Lead on Hull:\n\nDone".to_owned(),
-        }],
-    )
-    .with_sender_label("Lead".to_owned())
-    .with_display_text("Done".to_owned());
+    let message = Message::from_text(Role::User, "Message from Lead on Hull:\n\nDone")
+        .with_sender_label("Lead".to_owned())
+        .with_display_text("Done".to_owned());
 
     assert_eq!(
         transcript_display_message(&message).map(|(_, text)| text),

@@ -96,10 +96,6 @@ fn leaving_failed_answer_unblocks_other_question_and_keeps_draft() {
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Follows the real editor, failed transport, late commit, and exact-command UI retry in one scenario."
-)]
 async fn inline_unknown_answer_keeps_draft_and_retries_the_same_committed_command(
     test_cx: &mut gpui::TestAppContext,
 ) {
@@ -344,10 +340,6 @@ async fn inline_unknown_answer_keeps_draft_and_retries_the_same_committed_comman
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "The test covers cross-seat rejection and external answers while preserving the draft."
-)]
 async fn answer_elsewhere_makes_inline_question_read_only_without_losing_the_draft(
     test_cx: &mut gpui::TestAppContext,
 ) {

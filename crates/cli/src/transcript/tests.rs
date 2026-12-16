@@ -1,16 +1,10 @@
 use super::*;
-use hull_core::{ContentBlock, Message, MessageId, Role};
+use hull_core::{Message, MessageId, Role};
 
 fn transcript_block(sequence: u64) -> hull_core::TranscriptMessageBlock {
     hull_core::TranscriptMessageBlock {
         sequence,
-        message: Message::new(
-            MessageId::new(),
-            Role::Assistant,
-            vec![ContentBlock::Text {
-                text: format!("page {sequence}"),
-            }],
-        ),
+        message: Message::from_text(Role::Assistant, format!("page {sequence}")),
         committed_at: None,
     }
 }

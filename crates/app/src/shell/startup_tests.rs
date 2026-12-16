@@ -150,10 +150,6 @@ fn emit_connection_completion(
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Seeds and reopens a real host before answering from the mounted global Inbox."
-)]
 async fn global_inbox_loads_questions_without_selecting_a_project(
     test_cx: &mut gpui::TestAppContext,
 ) {
@@ -356,10 +352,6 @@ async fn wait_for_provider_notice_rendered(
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Exercises failed and successful rechecks with the same unsent draft."
-)]
 async fn invalid_provider_routes_keep_hull_chat_available_and_report_unavailable_settings(
     test_cx: &mut gpui::TestAppContext,
 ) {

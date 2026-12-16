@@ -1,6 +1,6 @@
 use hull_core::{
-    ContentBlock, ExecutionState, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId,
-    SeatModelRoute, TaskId, TodoItem, TodoItemId, TodoStatus,
+    ExecutionState, Message, ProjectId, Role, RunId, Scope, SeatId, SeatModelRoute, TaskId,
+    TodoItem, TodoItemId, TodoStatus,
 };
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
@@ -53,11 +53,7 @@ async fn send(runtime: &Runtime, target: (ProjectId, SeatId, TaskId), run: RunId
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
                 seat,
-                message: Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text { text: text.into() }],
-                ),
+                message: Message::from_text(Role::User, text),
                 execution: SeatMessageExecution {
                     run,
                     work: Some((Scope::of_project(project), task)),
@@ -73,10 +69,6 @@ async fn send(runtime: &Runtime, target: (ProjectId, SeatId, TaskId), run: RunId
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Exercises one seat's persisted state through a completed turn, Runtime reopen, and a new message."
-)]
 async fn idle_seat_wakes_after_restart_with_saved_context_and_route() {
     let root = tempfile::tempdir().unwrap();
     std::fs::create_dir(root.path().join("work")).unwrap();

@@ -4,7 +4,7 @@ use std::time::Duration;
 
 #[gpui::test]
 async fn already_open_project_seat_shows_fast_external_run(cx: &mut gpui::TestAppContext) {
-    use hull_core::{ContentBlock, Message, MessageId, Role, TaskId};
+    use hull_core::{Message, Role, TaskId};
     use hull_runtime::SeatMessageExecution;
 
     cx.executor().allow_parking();
@@ -53,13 +53,7 @@ async fn already_open_project_seat_shows_fast_external_run(cx: &mut gpui::TestAp
                 route,
                 max_output_tokens: None,
             },
-            vec![Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "Report".into(),
-                }],
-            )],
+            vec![Message::from_text(Role::User, "Report")],
             None,
         ))
         .unwrap();
@@ -112,10 +106,6 @@ async fn already_open_project_seat_shows_fast_external_run(cx: &mut gpui::TestAp
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "The mounted chat crosses descriptor success, first-page failure and retry."
-)]
 async fn first_hull_history_page_must_load_before_send_even_after_descriptors_succeed(
     cx: &mut gpui::TestAppContext,
 ) {

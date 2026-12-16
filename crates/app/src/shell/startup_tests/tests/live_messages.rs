@@ -4,10 +4,6 @@ use futures_util::FutureExt as _;
 use hull_core::{LastActivity, SeatId};
 use hull_runtime::ShutdownMode;
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "The synchronized provider follows each message in the team chain."
-)]
 fn serve_messages(
     listener: &std::net::TcpListener,
     project: hull_core::ProjectId,
@@ -208,10 +204,6 @@ async fn wait_for_clipboard(
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "The mounted journey keeps the gated response, inactive window and observed completion together."
-)]
 async fn hull_chat_updates_after_completion_while_test_window_is_inactive(
     cx: &mut gpui::TestAppContext,
 ) {
@@ -345,10 +337,6 @@ async fn hull_chat_updates_after_completion_while_test_window_is_inactive(
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Covers external generation through the mounted shell and transcript."
-)]
 async fn opening_an_active_external_seat_shows_early_output(cx: &mut gpui::TestAppContext) {
     use crate::test_wait::RealCondition as _;
     cx.executor().allow_parking();
@@ -477,10 +465,6 @@ async fn opening_an_active_external_seat_shows_early_output(cx: &mut gpui::TestA
 
 #[gpui::test]
 #[ignore = "CI-only refresh failure in run 47275029463; follow-up qitem-hull-ci-live-message-refresh-root-cause"]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Mounted live messaging covers the real seat, Hull response, and sidebar without navigation."
-)]
 async fn inbound_seat_message_refreshes_open_hull_and_sidebar(cx: &mut gpui::TestAppContext) {
     cx.executor().allow_parking();
     let (root, runtime, executor, data) = test_support::local_project_fixture();

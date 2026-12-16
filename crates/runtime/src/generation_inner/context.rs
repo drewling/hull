@@ -41,13 +41,7 @@ pub(super) fn prepare_route_context(
                 .iter()
                 .any(|prior| prior.id() == message.id())
     }) {
-        conversation.push(Message::new(
-            hull_core::MessageId::new(),
-            Role::User,
-            vec![hull_core::ContentBlock::Text {
-                text: "Recovered a teammate message from an unfinished turn. Check the previous result and tool history. Do only unfinished work. Verify uncertain side effects before retrying.".into(),
-            }],
-        ));
+        conversation.push(Message::from_text(Role::User, "Recovered a teammate message from an unfinished turn. Check the previous result and tool history. Do only unfinished work. Verify uncertain side effects before retrying."));
     }
 
     RouteContext {

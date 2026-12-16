@@ -164,10 +164,6 @@ async fn check_pagination(
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "The real shell, seat plan, and matched key pairs form one keyboard journey."
-)]
 async fn seat_work_plan_popover_opens_with_enter_and_space_without_sending_the_draft(
     cx: &mut gpui::TestAppContext,
 ) {

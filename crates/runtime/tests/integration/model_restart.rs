@@ -1,8 +1,6 @@
 use std::sync::Arc;
 
-use hull_core::{
-    ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, SeatModelRoute, TaskId,
-};
+use hull_core::{Message, ProjectId, Role, RunId, Scope, SeatId, SeatModelRoute, TaskId};
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
     DeliverSeatMessageInput, HostProviderRouteSettings, ProviderRegistration, Runtime,
@@ -49,10 +47,6 @@ async fn open_runtime(root: &std::path::Path, provider: Arc<ScriptedProvider>) -
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "The gated turn, restart and next admission form one persistence scenario."
-)]
 async fn host_lead_keeps_its_model_for_the_running_turn_and_uses_the_new_one_after_restart() {
     let root = tempfile::tempdir().unwrap();
     let started = Arc::new(Notify::new());
@@ -180,13 +174,7 @@ async fn host_lead_keeps_its_model_for_the_running_turn_and_uses_the_new_one_aft
 fn host_model_message(seat: SeatId, run: RunId) -> DeliverSeatMessageInput {
     DeliverSeatMessageInput {
         seat,
-        message: Message::new(
-            MessageId::new(),
-            Role::User,
-            vec![ContentBlock::Text {
-                text: "Hello".into(),
-            }],
-        ),
+        message: Message::from_text(Role::User, "Hello"),
         execution: SeatMessageExecution {
             run,
             work: None,
@@ -457,11 +445,7 @@ async fn generate_catalog_turn(
             task,
             Scope::of_project(project),
             seat,
-            vec![Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text { text: text.into() }],
-            )],
+            vec![Message::from_text(Role::User, text)],
             Some(32),
             None,
         )

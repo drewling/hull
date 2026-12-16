@@ -3,10 +3,6 @@ use crate::{runtime_data::StartedRun, seat_view::SeatViewTarget};
 use hull_runtime::{ContextUsageSnapshot, ContextUsageState, ProvisionalOutput};
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the real streamed turn is held before completion"
-)]
 async fn streamed_response_stays_visible_until_durable_completion(
     test_cx: &mut gpui::TestAppContext,
 ) {

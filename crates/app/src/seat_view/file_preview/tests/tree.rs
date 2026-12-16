@@ -260,10 +260,6 @@ async fn viewer_hands_off_focus_when_window_becomes_narrow(cx: &mut gpui::TestAp
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "One mounted tree journey from opener through keyboard navigation and back."
-)]
 async fn project_tree_keyboard_navigation_returns_focus_to_opener(cx: &mut gpui::TestAppContext) {
     let clock = cx.executor().clone();
     cx.executor().allow_parking();

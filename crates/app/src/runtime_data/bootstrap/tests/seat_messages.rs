@@ -75,10 +75,6 @@ fn malformed_arguments_and_invalid_template_do_not_reach_the_provider() {
         .unwrap();
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "The App shutdown regression must observe the whole active-send cancellation outcome."
-)]
 #[test]
 fn shutdown_cancels_an_admitted_active_seat_message_without_reporting_success() {
     let fixture = ComposerStartFixture::new();

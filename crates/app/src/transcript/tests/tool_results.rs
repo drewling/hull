@@ -606,16 +606,7 @@ fn calls_stay_running_only_while_the_run_can_still_be_running_them() {
     assert_eq!(cancelled(&pairs, ids[2]), None);
 
     // A saved later response, or the end of the run, settles whatever is left.
-    let next = row(
-        3,
-        Message::new(
-            MessageId::new(),
-            Role::Assistant,
-            vec![ContentBlock::Text {
-                text: "next".to_owned(),
-            }],
-        ),
-    );
+    let next = row(3, Message::from_text(Role::Assistant, "next"));
     let pairs = transcript_tool_pairs(&[calls.clone(), result(ids[0]), next], &live);
     assert_eq!(cancelled(&pairs, ids[0]), Some(false));
     assert_eq!(cancelled(&pairs, ids[1]), Some(true));

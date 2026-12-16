@@ -304,13 +304,7 @@ fn bounded_reads_remain_indexed_with_multiple_matching_decision_events() {
         hull_core::RunTarget::Project { project, task },
         requester,
     );
-    let message = hull_core::Message::new(
-        hull_core::MessageId::new(),
-        hull_core::Role::Assistant,
-        vec![hull_core::ContentBlock::Text {
-            text: "Persisted response".into(),
-        }],
-    );
+    let message = hull_core::Message::from_text(hull_core::Role::Assistant, "Persisted response");
     store
         .append_transcript(run, hull_core::AttemptId::FIRST, &message)
         .unwrap();

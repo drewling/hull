@@ -37,13 +37,7 @@ async fn saved_compaction_is_a_divider_without_summary_controls(
             .create_seat(project, seat, "Builder".into(), "worker".into())
             .await
             .unwrap();
-        let messages = vec![Message::new(
-            MessageId::new(),
-            Role::User,
-            vec![ContentBlock::Text {
-                text: "Earlier request".into(),
-            }],
-        )];
+        let messages = vec![Message::from_text(Role::User, "Earlier request")];
         runtime
             .create_work(hull_core::CreateWorkInput {
                 task,

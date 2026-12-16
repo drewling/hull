@@ -1,10 +1,6 @@
 use super::*;
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "One public disconnect/reopen acceptance journey keeps dispatch, no-replay, and fresh-work assertions together."
-)]
 async fn runtime_disconnect_after_server_receipt_never_replays_and_allows_fresh_work() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
@@ -101,10 +97,6 @@ async fn runtime_disconnect_after_server_receipt_never_replays_and_allows_fresh_
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "One public cancellation/reopen acceptance journey keeps server receipt, cancellation, and no-replay assertions together."
-)]
 async fn runtime_cancel_after_mcp_receipt_cancels_the_run_without_replay() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");

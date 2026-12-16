@@ -1,10 +1,6 @@
 use super::*;
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "The regression checks compaction, saved summary, and transcript preservation together."
-)]
 async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
     let root = tempfile::tempdir().unwrap();
     let calls = Arc::new(AtomicUsize::new(0));
@@ -32,20 +28,8 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
         .await
         .unwrap();
     let authored_input = vec![
-        Message::new(
-            MessageId::new(),
-            Role::System,
-            vec![ContentBlock::Text {
-                text: "System context from authored input".into(),
-            }],
-        ),
-        Message::new(
-            MessageId::new(),
-            Role::User,
-            vec![ContentBlock::Text {
-                text: "Authored compact intent".into(),
-            }],
-        ),
+        Message::from_text(Role::System, "System context from authored input"),
+        Message::from_text(Role::User, "Authored compact intent"),
     ];
     runtime
         .create_task_with_input(
@@ -126,27 +110,15 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
     ]
     .into_iter()
     .map(|text| {
-        Message::new(
-            MessageId::new(),
+        Message::from_text(
             Role::User,
-            vec![ContentBlock::Text {
-                text: format!("{text} {}", "historical detail ".repeat(900)),
-            }],
+            format!("{text} {}", "historical detail ".repeat(900)),
         )
     })
     .collect::<Vec<_>>();
     let mut durable_history = source_history.clone();
     let durable_warning = "Hull instruction warning: project instructions (AGENTS.md) was truncated at the combined 32 KiB instruction budget.";
-    durable_history.insert(
-        1,
-        Message::new(
-            MessageId::new(),
-            Role::System,
-            vec![ContentBlock::Text {
-                text: durable_warning.into(),
-            }],
-        ),
-    );
+    durable_history.insert(1, Message::from_text(Role::System, durable_warning));
     for message in durable_history.iter().cloned() {
         runtime
             .persist_transcript(run, attempt, message)
@@ -243,13 +215,7 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
     assert!(history[0].content().iter().any(|block| {
         matches!(block, ContentBlock::Text { text } if text == "Authored compact intent")
     }));
-    let request = Message::new(
-        MessageId::new(),
-        Role::User,
-        vec![ContentBlock::Text {
-            text: "Continue after the saved summary".into(),
-        }],
-    );
+    let request = Message::from_text(Role::User, "Continue after the saved summary");
     runtime
         .generate(
             seat,
@@ -353,13 +319,7 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
         runtime.compact_context(compact_after_clear).await,
         Err(RuntimeError::ContextCompactionUnavailable)
     ));
-    let after_clear = Message::new(
-        MessageId::new(),
-        Role::User,
-        vec![ContentBlock::Text {
-            text: "A fresh request after clearing context".into(),
-        }],
-    );
+    let after_clear = Message::from_text(Role::User, "A fresh request after clearing context");
     runtime
         .generate(
             seat,
@@ -404,10 +364,6 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "The test builds a durable history and verifies the public compaction failure and cancellation boundary."
-)]
 async fn compaction_rejects_provider_output_over_byte_limit_without_cancelling_caller() {
     let root = tempfile::tempdir().unwrap();
     let provider = Arc::new(
@@ -437,15 +393,7 @@ async fn compaction_rejects_provider_output_over_byte_limit_without_cancelling_c
         .unwrap();
     for text in ["Earlier context", "Recent context"] {
         runtime
-            .persist_transcript(
-                run,
-                AttemptId::FIRST,
-                Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text { text: text.into() }],
-                ),
-            )
+            .persist_transcript(run, AttemptId::FIRST, Message::from_text(Role::User, text))
             .await
             .unwrap();
     }

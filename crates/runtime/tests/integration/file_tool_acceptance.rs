@@ -60,13 +60,7 @@ async fn generate_project_read(
                 route,
                 max_output_tokens: Some(64),
             },
-            vec![Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "read file".into(),
-                }],
-            )],
+            vec![Message::from_text(Role::User, "read file")],
             None,
         )
         .await
@@ -306,13 +300,7 @@ async fn generate_after_root_change(
                 route: acceptance.route_id.clone(),
                 max_output_tokens: Some(64),
             },
-            vec![Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "inspect project".into(),
-                }],
-            )],
+            vec![Message::from_text(Role::User, "inspect project")],
             None,
         )
         .await
@@ -590,10 +578,6 @@ async fn create_file_project_and_task(
 
 #[cfg(unix)]
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "One Runtime turn verifies every public filesystem reader accepts the same path forms."
-)]
 async fn project_file_tools_accept_parent_absolute_and_symlink_paths() {
     use hull_runtime::testing::tool_calls_turn;
     use std::os::unix::fs::symlink;
@@ -696,13 +680,7 @@ async fn project_file_tools_accept_parent_absolute_and_symlink_paths() {
                 route,
                 max_output_tokens: Some(256),
             },
-            vec![Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "inspect sibling files".into(),
-                }],
-            )],
+            vec![Message::from_text(Role::User, "inspect sibling files")],
             None,
         )
         .await

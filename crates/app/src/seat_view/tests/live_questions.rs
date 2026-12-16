@@ -4,7 +4,7 @@ use futures_util::{
     StreamExt,
     future::{Either, select},
 };
-use hull_core::{ContentBlock, DecisionState, Message, MessageId, Role, SeatId, Timestamp};
+use hull_core::{ContentBlock, DecisionState, Message, Role, SeatId, Timestamp};
 use hull_runtime::{
     DecisionInboxFilter, DecisionReadContext, DeliverSeatMessageInput, SeatMessageExecution,
     testing::{text_turn, tool_calls_turn},
@@ -18,10 +18,6 @@ async fn question_in_open_hull_chat_can_be_answered_and_continues_automatically(
     live_question_continues(test_cx).await;
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "The live question, inline answer, and automatic continuation form one journey."
-)]
 async fn live_question_continues(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
@@ -62,13 +58,7 @@ async fn live_question_continues(test_cx: &mut gpui::TestAppContext) {
         project: None,
         seat: SeatId::HULL_LEAD,
     };
-    let original = Message::new(
-        MessageId::new(),
-        Role::User,
-        vec![ContentBlock::Text {
-            text: "Choose a direction".into(),
-        }],
-    );
+    let original = Message::from_text(Role::User, "Choose a direction");
     let data = test_support::host_without_projects(runtime.clone(), executor.handle().clone());
     let (harness, window) = test_cx.add_window_view({
         let data = data.clone();

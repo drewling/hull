@@ -568,12 +568,9 @@ async fn seed(
             outcome: "Confirm the review checklist is complete".to_owned(),
             done_condition: "The checklist has a passing review result".to_owned(),
             owner: designer,
-            input: vec![hull_core::Message::new(
-                hull_core::MessageId::new(),
+            input: vec![hull_core::Message::from_text(
                 hull_core::Role::User,
-                vec![hull_core::ContentBlock::Text {
-                    text: "Do the requested work.".into(),
-                }],
+                "Do the requested work.",
             )],
         })?;
         seed_failed_project_run(&store, designer, failed_task, scope)?;
@@ -612,12 +609,9 @@ async fn seed_completed_result(
             outcome: "Record notes and archive".into(),
             done_condition: "Both evidence references are present".into(),
             owner: seat,
-            input: vec![hull_core::Message::new(
-                hull_core::MessageId::new(),
+            input: vec![hull_core::Message::from_text(
                 hull_core::Role::User,
-                vec![hull_core::ContentBlock::Text {
-                    text: "Do the requested work.".into(),
-                }],
+                "Do the requested work.",
             )],
         })
         .await?;
@@ -626,12 +620,7 @@ async fn seed_completed_result(
         "Release review notes. {}\n\nEnd of the release review.",
         "The reviewer confirmed the saved result and recorded the checks. ".repeat(32)
     );
-    let message = Message::new(
-        MessageId::new(),
-        Role::Assistant,
-        vec![ContentBlock::Text { text }],
-    )
-    .with_sender_label("Reviewer".into());
+    let message = Message::from_text(Role::Assistant, text).with_sender_label("Reviewer".into());
     let conversation = runtime
         .write_work_evidence_artifact(project, run, &message)
         .await?;
@@ -892,11 +881,7 @@ fn seed_transcript(
             store.append_transcript(
                 earlier,
                 AttemptId::FIRST,
-                &Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text { text: text.into() }],
-                ),
+                &Message::from_text(Role::User, text),
             )?;
             store.finish_run(earlier, RunState::Completed, seat, None)?;
         }
@@ -973,11 +958,7 @@ fn seed_transcript(
             " ".repeat(160),
             "x".repeat(16 * 1024)
         );
-        commit_message(Message::new(
-            MessageId::new(),
-            Role::Assistant,
-            vec![ContentBlock::Text { text: code }],
-        ))?;
+        commit_message(Message::from_text(Role::Assistant, code))?;
     }
     if fixture == CaptureFixture::ToolRows {
         seed_tool_rows(store, run, attempt)?;
@@ -1034,13 +1015,7 @@ fn seed_transcript(
     }
     if matches!(fixture, CaptureFixture::SavedSummary) {
         let covered = last_message.ok_or("summary requires a preceding message")?;
-        let message = Message::new(
-            MessageId::new(),
-            Role::User,
-            vec![ContentBlock::Text {
-                text: "## Objective\nResume the interrupted project task.\n\n## Decisions\nKeep no session, live output, ended output and retention gaps distinct.\n\n## Next\nAdd a test for the retention gap.".into(),
-            }],
-        )
+        let message = Message::from_text(Role::User, "## Objective\nResume the interrupted project task.\n\n## Decisions\nKeep no session, live output, ended output and retention gaps distinct.\n\n## Next\nAdd a test for the retention gap.")
         .with_covered_up_to(covered);
         commit_message(message)?;
     }

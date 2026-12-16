@@ -2,8 +2,7 @@
 
 use hull_core::SeatTurnLimit;
 use hull_core::{
-    ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, SeatModelRoute,
-    TaskId, Timestamp,
+    Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, SeatModelRoute, TaskId, Timestamp,
 };
 use hull_runtime::ProviderEffort;
 use hull_runtime::{ProviderRequestDefaults, auth::AuthProvider};

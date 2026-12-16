@@ -1,7 +1,5 @@
 use super::*;
-use hull_core::{
-    CommandId, ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId,
-};
+use hull_core::{CommandId, Message, ProjectId, Role, RunId, Scope, SeatId, TaskId};
 use hull_runtime::{Runtime, ShutdownMode};
 
 #[gpui::test]
@@ -24,12 +22,8 @@ async fn completed_result_links_open_safely_and_evidence_retries_reject_stale_ou
         "Start {} end",
         "review notes ".repeat(EVIDENCE_PAGE_CHARS / 12)
     );
-    let message = Message::new(
-        MessageId::new(),
-        Role::Assistant,
-        vec![ContentBlock::Text { text: text.clone() }],
-    )
-    .with_sender_label("Reviewer\u{202e}".into());
+    let message = Message::from_text(Role::Assistant, text.clone())
+        .with_sender_label("Reviewer\u{202e}".into());
     let artifact = executor
         .block_on(runtime.write_work_evidence_artifact(project, run, &message))
         .unwrap();
@@ -87,13 +81,7 @@ async fn completed_result_links_open_safely_and_evidence_retries_reject_stale_ou
             .create_seat(project, seat, "Reviewer".into(), "worker".into())
             .await
             .unwrap();
-        let messages = vec![Message::new(
-            MessageId::new(),
-            Role::User,
-            vec![ContentBlock::Text {
-                text: "Record the review".into(),
-            }],
-        )];
+        let messages = vec![Message::from_text(Role::User, "Record the review")];
         runtime
             .create_work(hull_core::CreateWorkInput {
                 task,

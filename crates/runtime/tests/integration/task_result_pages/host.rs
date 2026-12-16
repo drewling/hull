@@ -3,10 +3,6 @@ use hull_runtime::testing::tool_turn;
 use std::sync::Mutex;
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Exercise the complete bounded multi-page Hull result retrieval path."
-)]
 async fn host_result_pages_continue_with_one_opaque_cursor() {
     let root = tempfile::tempdir().unwrap();
     let result = "worker-result-".repeat(12_000);
@@ -148,11 +144,7 @@ async fn send_host(runtime: &Runtime, run: RunId, text: &str) {
                     route: RouteId::from("fixture"),
                     max_output_tokens: None,
                 },
-                message: Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text { text: text.into() }],
-                ),
+                message: Message::from_text(Role::User, text),
             },
             tokio_util::sync::CancellationToken::new(),
         )

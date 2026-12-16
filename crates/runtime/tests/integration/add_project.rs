@@ -1,6 +1,4 @@
-use hull_core::{
-    ContentBlock, CreateWorkInput, Message, MessageId, Role, RunId, Scope, SeatId, TaskId,
-};
+use hull_core::{CreateWorkInput, Message, Role, RunId, Scope, SeatId, TaskId};
 use hull_providers::RouteId;
 use hull_runtime::{
     DeliverSeatMessageInput, HostProviderRouteSettings, Runtime, SeatMessageExecution,
@@ -128,13 +126,7 @@ async fn fresh_project_seats_receive_project_tools_without_opening_the_project()
 
     for seat in [lead, worker] {
         let task = TaskId::new();
-        let message = Message::new(
-            MessageId::new(),
-            Role::User,
-            vec![ContentBlock::Text {
-                text: "Do the work".into(),
-            }],
-        );
+        let message = Message::from_text(Role::User, "Do the work");
         runtime
             .create_work(CreateWorkInput {
                 task,

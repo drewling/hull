@@ -14,10 +14,6 @@ fn is_add_skill_button(item: &gpui_kit::base::test_support::ElementSnapshot) -> 
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Exercises repository listing and removal through the mounted Discover view."
-)]
 async fn discover_lists_registered_sources_and_removes_only_the_selected_registration(
     cx: &mut gpui::TestAppContext,
 ) {
@@ -281,10 +277,6 @@ async fn discover_lists_registered_sources_and_removes_only_the_selected_registr
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Exercises the Discover-to-Runtime no-write destination preview caller."
-)]
 async fn discover_uses_runtime_preview_before_install_confirmation(cx: &mut gpui::TestAppContext) {
     cx.executor().allow_parking();
     cx.update(|cx| {

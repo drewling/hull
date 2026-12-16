@@ -256,23 +256,11 @@ fn request(endpoint: &str, keyed: bool, tools: Vec<ToolSchema>) -> ProviderReque
         "llama3.2:latest",
         keyed.then(|| crate::CredentialRef::from("local")),
     );
-    let message = Message::new(
-        MessageId::new(),
-        Role::User,
-        vec![ContentBlock::Text {
-            text: "hi".to_owned(),
-        }],
-    );
+    let message = Message::from_text(Role::User, "hi");
     ProviderRequest::new(
         route,
         vec![
-            Message::new(
-                MessageId::new(),
-                Role::HookNote,
-                vec![ContentBlock::Text {
-                    text: "hook note must not reach provider".to_owned(),
-                }],
-            ),
+            Message::from_text(Role::HookNote, "hook note must not reach provider"),
             message,
         ],
         tools,

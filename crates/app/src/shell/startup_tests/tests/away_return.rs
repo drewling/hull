@@ -94,10 +94,6 @@ async fn away_switch_recovers_when_foreground_reads_are_busy(cx: &mut gpui::Test
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "The admitted question and pressured Away return are one mounted scenario."
-)]
 async fn returning_with_a_pending_hull_question_opens_the_briefing(cx: &mut gpui::TestAppContext) {
     cx.executor().allow_parking();
     let root = tempfile::tempdir().unwrap();

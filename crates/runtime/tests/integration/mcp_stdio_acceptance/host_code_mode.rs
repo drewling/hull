@@ -61,13 +61,7 @@ async fn run_hull_chat(root: &Path) -> Vec<Message> {
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
                 seat: runtime.hull_seat_id(),
-                message: Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "use the echo tool".into(),
-                    }],
-                ),
+                message: Message::from_text(Role::User, "use the echo tool"),
                 execution: SeatMessageExecution {
                     run,
                     work: None,

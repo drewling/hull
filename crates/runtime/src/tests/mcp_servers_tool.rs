@@ -74,13 +74,7 @@ async fn hull_chat_adds_an_mcp_server_and_a_seat_cannot_duplicate_or_remove_it_s
         .send_to_seat_with_cancellation(
             crate::DeliverSeatMessageInput {
                 seat: runtime.hull_seat_id(),
-                message: Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "find and add the figcraft mcp to hull".into(),
-                    }],
-                ),
+                message: Message::from_text(Role::User, "find and add the figcraft mcp to hull"),
                 execution: crate::SeatMessageExecution {
                     run: RunId::new(),
                     work: None,

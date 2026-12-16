@@ -368,10 +368,6 @@ async fn project_id_alone_delegates_to_the_designated_lead_even_with_duplicate_n
     });
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "Follow a delegated question and the user's answer through one wake back to Hull."
-)]
 async fn lead_question_answered(
     after_answer: Vec<hull_runtime::testing::Turn>,
 ) -> (
@@ -597,10 +593,6 @@ async fn lead_final_answer_after_inbox_answer_reaches_hull_once() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Follow one seat's request through a question, the user's answer and the reply."
-)]
 async fn seat_question_answered_in_inbox_still_replies_to_the_requesting_seat_once() {
     use hull_core::{
         Actor, AnswerOrigin, DecisionAnswer, DecisionResponsePayload, DecisionValue, SeatId,
@@ -957,10 +949,6 @@ async fn tell_hull(runtime: &Runtime, text: &str) {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Keeps the complete cross-seat conversation and shared transcript proof together."
-)]
 async fn hull_lead_delegates_to_a_project_lead_and_hears_back() {
     let root = tempfile::tempdir().unwrap();
     let Garden {
@@ -1548,13 +1536,7 @@ async fn a_failed_delegation_tells_the_requesting_seat_once() {
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
                 seat: first.owner,
-                message: Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "Retry the count".into(),
-                    }],
-                ),
+                message: Message::from_text(Role::User, "Retry the count"),
                 execution: SeatMessageExecution {
                     run: retry,
                     work: Some((hull_core::Scope::of_project(garden.project), task)),
@@ -1600,10 +1582,6 @@ async fn a_failed_delegation_tells_the_requesting_seat_once() {
     });
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "Verify sender attribution, shared transcript paging, and scope isolation together."
-)]
 async fn assert_shared_host_transcript(root: &std::path::Path, project: ProjectId, lead: SeatId) {
     let runtime = Runtime::open_local(root).await.unwrap();
     let runs = runtime

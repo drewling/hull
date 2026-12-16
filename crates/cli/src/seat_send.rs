@@ -1,7 +1,7 @@
 //! Seat-send requests and slash-command message expansion for the CLI.
 
 use super::{
-    CliError, ContentBlock, Message, MessageId, Path, PathBuf, ProjectId, ProviderEffort,
+    CliError, Message, MessageId, Path, PathBuf, ProjectId, ProviderEffort,
     ProviderRequestDefaults, ROSTER_LIMIT, Role, RunId, Runtime, Scope, SeatId, SeatModelRoute,
     TaskId, parse_id,
 };
@@ -358,13 +358,7 @@ pub(super) async fn message_for_send(
 ) -> Result<Message, CliError> {
     let trimmed_text = text.trim_start();
     if !trimmed_text.starts_with('/') {
-        return Ok(Message::new(
-            MessageId::new(),
-            Role::User,
-            vec![ContentBlock::Text {
-                text: text.to_owned(),
-            }],
-        ));
+        return Ok(Message::from_text(Role::User, text.to_owned()));
     }
     let home = env::var_os("HOME").map(PathBuf::from);
     let registry = runtime.command_registry(project, home.as_deref()).await?;
@@ -411,15 +405,7 @@ pub(super) async fn message_for_send(
     })?;
     // A skill stays as typed; the model loads it through the skill tool.
     Ok(expanded.map_or_else(
-        || {
-            Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: text.to_owned(),
-                }],
-            )
-        },
+        || Message::from_text(Role::User, text.to_owned()),
         |expanded| expanded.into_message(MessageId::new(), Vec::new()),
     ))
 }

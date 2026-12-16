@@ -69,10 +69,6 @@ async fn action_approval_submits_without_a_second_gate(test_cx: &mut gpui::TestA
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Exercises the answer-choice keyboard, draft, and submission-source behavior in one flow."
-)]
 fn answer_choice_requires_explicit_selection_and_preserves_custom_draft(
     test_cx: &mut gpui::TestAppContext,
 ) {

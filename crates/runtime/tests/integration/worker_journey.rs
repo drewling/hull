@@ -14,10 +14,6 @@ use hull_runtime::{
 };
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Exercise the complete scripted multi-seat question and answer journey."
-)]
 async fn worker_answer_continues_once_through_project_lead_to_hull() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();

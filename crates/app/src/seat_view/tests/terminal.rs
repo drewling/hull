@@ -22,12 +22,9 @@ fn move_seat(
         .block_on(runtime.send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
                 seat,
-                message: hull_core::Message::new(
-                    hull_core::MessageId::new(),
+                message: hull_core::Message::from_text(
                     hull_core::Role::User,
-                    vec![hull_core::ContentBlock::Text {
-                        text: "Move to your folder.".into(),
-                    }],
+                    "Move to your folder.",
                 ),
                 execution: SeatMessageExecution {
                     run: RunId::new(),

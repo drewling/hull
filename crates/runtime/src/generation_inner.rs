@@ -234,8 +234,7 @@ impl Runtime {
                     drop(steering);
                     if finishing {
                         // Keep the draft in model history only, before the replies that superseded it.
-                        let draft = Message::new(MessageId::new(), Role::Assistant,
-                            vec![ContentBlock::Text {text: std::mem::take(&mut final_text)}]);
+                        let draft = Message::from_text(Role::Assistant, std::mem::take(&mut final_text));
                         current_transcript_ids.insert(draft.id());
                         compaction_history.push(draft);
                         final_reasoning.clear();
@@ -595,13 +594,7 @@ impl Runtime {
                                 && !cancellation.is_cancelled()
                                 && matches!(&error, RuntimeError::Provider(ProviderError::MaxTokens { .. }))
                             {
-                                let note = Message::new(
-                                    MessageId::new(),
-                                    Role::System,
-                                    vec![ContentBlock::Text {
-                                        text: "Your last response stopped at the output limit, and no tool call in it ran. Tools are now unavailable. Using the tool results above, reply briefly: give the answer if the evidence supports it, otherwise say what finished and what is still missing.".into(),
-                                    }],
-                                );
+                                let note = Message::from_text(Role::System, "Your last response stopped at the output limit, and no tool call in it ran. Tools are now unavailable. Using the tool results above, reply briefly: give the answer if the evidence supports it, otherwise say what finished and what is still missing.");
                                 transcript_sequence = transcript_sequence.saturating_add(1);
                                 self.persist_transcript(run, attempt, note.clone()).await?;
                                 compaction_history.push(note.clone());
@@ -722,14 +715,8 @@ impl Runtime {
                 || (!final_text.is_empty()
                     && (was_cancelled || prompt_blocked || max_turns_stop_requested))
             {
-                let message = Message::new(
-                    MessageId::new(),
-                    Role::Assistant,
-                    vec![ContentBlock::Text {
-                        text: final_text.clone(),
-                    }],
-                )
-                .with_reasoning_summary(&final_reasoning);
+                let message = Message::from_text(Role::Assistant, final_text.clone())
+                    .with_reasoning_summary(&final_reasoning);
                 match self.persist_transcript(run, attempt, message.clone()).await {
                     Ok(()) => final_assistant_message = Some(message),
                     Err(error) => {

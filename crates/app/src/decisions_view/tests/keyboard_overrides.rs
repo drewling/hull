@@ -2,10 +2,6 @@ use super::*;
 use crate::keymap::{ActionId, KeymapState};
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Exercises saved Inbox bindings, row navigation, and choice focus together."
-)]
 async fn inbox_row_respects_remapped_and_unbound_shortcuts(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);

@@ -53,10 +53,6 @@ fn fixture() -> (
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Initial load, draft focus and a later refresh are one mounted scenario."
-)]
 async fn hull_composer_waits_for_initial_history_before_connect_can_be_clicked(
     cx: &mut gpui::TestAppContext,
 ) {
@@ -157,10 +153,6 @@ async fn hull_composer_waits_for_initial_history_before_connect_can_be_clicked(
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "The same mounted failure and retry must retain the composer."
-)]
 async fn failed_initial_history_shows_retry_without_guessing_an_empty_chat(
     cx: &mut gpui::TestAppContext,
 ) {
@@ -328,10 +320,6 @@ async fn failed_initial_history_shows_retry_without_guessing_an_empty_chat(
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "The keyboard send crosses a deliberately held initial history read."
-)]
 async fn keyboard_send_waits_for_initial_history_even_when_a_provider_is_ready(
     cx: &mut gpui::TestAppContext,
 ) {
@@ -433,10 +421,6 @@ fn reported_context_usage(input: u64) -> hull_runtime::ContextUsageState {
     })
 }
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "One composer scenario covers unknown, reported, narrow, model-change, and cross-chat usage."
-)]
 async fn context_meter_stays_visible_and_scoped_to_the_current_chat_and_model(
     test_cx: &mut gpui::TestAppContext,
 ) {

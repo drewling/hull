@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use hull_core::{
-    ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId, ToolOutcome,
+    ContentBlock, Message, ProjectId, Role, RunId, Scope, SeatId, TaskId, ToolOutcome,
 };
 use hull_providers::{ProviderId, ProviderSearchResult, Route, RouteId};
 use hull_runtime::{
@@ -63,10 +63,6 @@ async fn custom_host_tool_with_builtin_web_schema_still_conflicts_with_project_r
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Compare both seat kinds, routes and tool results in one shared Runtime."
-)]
 async fn hull_and_project_seat_receive_and_invoke_the_same_web_tools() {
     let scratch = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
@@ -161,13 +157,7 @@ async fn hull_and_project_seat_receive_and_invoke_the_same_web_tools() {
             .send_to_seat_with_cancellation(
                 DeliverSeatMessageInput {
                     seat: target,
-                    message: Message::new(
-                        MessageId::new(),
-                        Role::User,
-                        vec![ContentBlock::Text {
-                            text: "Fetch".into(),
-                        }],
-                    ),
+                    message: Message::from_text(Role::User, "Fetch"),
                     execution: SeatMessageExecution {
                         run: RunId::new(),
                         work,

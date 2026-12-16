@@ -1,5 +1,5 @@
 use crate::{DEFAULT_SEAT_SYSTEM_PROMPT, ProviderRegistration, Route};
-use hull_core::{AttemptId, ContentBlock, Message, MessageId, Role, RunContext, Scope};
+use hull_core::{AttemptId, ContentBlock, Message, Role, RunContext, Scope};
 use hull_providers::ProviderEffort;
 use tokio_util::sync::CancellationToken;
 
@@ -21,13 +21,7 @@ pub(super) struct GenerationActivation {
 }
 
 pub(super) fn default_system_message(prompt: &str) -> Message {
-    Message::new(
-        MessageId::new(),
-        Role::System,
-        vec![ContentBlock::Text {
-            text: prompt.to_owned(),
-        }],
-    )
+    Message::from_text(Role::System, prompt.to_owned())
 }
 
 /// Returns whether a message is Runtime's built-in seat system prompt.

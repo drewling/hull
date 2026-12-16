@@ -1,6 +1,6 @@
 //! Bounded, labelled projection of the authoritative saved todo plan into provider context.
 
-use hull_core::{ContentBlock, Message, MessageId, Role, TodoPlan, TodoStatus};
+use hull_core::{ContentBlock, Message, Role, TodoPlan, TodoStatus};
 use std::fmt::Write as _;
 
 pub(super) const SAVED_PLAN_ITEM_WINDOW: usize = 12;
@@ -55,11 +55,7 @@ pub(super) fn unfinished_plan_nudge(plan: &TodoPlan) -> Option<Message> {
         );
     }
 
-    Some(Message::new(
-        MessageId::new(),
-        Role::System,
-        vec![ContentBlock::Text { text }],
-    ))
+    Some(Message::from_text(Role::System, text))
 }
 
 pub(super) fn is_saved_plan_nudge(message: &Message) -> bool {

@@ -35,13 +35,7 @@ async fn corrupt_oversized_json_is_only_returned_as_unverified_fragments() {
         .append_transcript(
             run,
             AttemptId::FIRST,
-            &Message::new(
-                MessageId::new(),
-                Role::Assistant,
-                vec![ContentBlock::Text {
-                    text: "initial".into(),
-                }],
-            ),
+            &Message::from_text(Role::Assistant, "initial"),
         )
         .unwrap();
     let connection = rusqlite::Connection::open(&database).unwrap();

@@ -1,5 +1,5 @@
 use super::*;
-use hull_core::{AttemptId, MessageId, ProjectId, RunId, RunState, SeatId, TaskId};
+use hull_core::{AttemptId, ProjectId, RunId, RunState, SeatId, TaskId};
 
 #[tokio::test]
 async fn runtime_falls_back_when_projection_target_is_filtered_from_prompt_history() {
@@ -59,19 +59,13 @@ async fn persist_history_with_filtered_target(
         )],
     )
     .await;
-    let target = Message::new(
-        MessageId::new(),
+    let target = Message::from_text(
         Role::System,
-        vec![ContentBlock::Text {
-            text: "Hull instruction warning: test fixture warning".into(),
-        }],
+        "Hull instruction warning: test fixture warning",
     );
-    let summary = Message::new(
-        MessageId::new(),
+    let summary = Message::from_text(
         Role::System,
-        vec![ContentBlock::Text {
-            text: "Summary that cannot replace the filtered target.".into(),
-        }],
+        "Summary that cannot replace the filtered target.",
     )
     .with_covered_up_to(target.id());
     persist_completed_run(
@@ -82,26 +76,14 @@ async fn persist_history_with_filtered_target(
         vec![
             target,
             summary,
-            Message::new(
-                MessageId::new(),
-                Role::Assistant,
-                vec![ContentBlock::Text {
-                    text: "Uncovered latest-run suffix.".into(),
-                }],
-            ),
+            Message::from_text(Role::Assistant, "Uncovered latest-run suffix."),
         ],
     )
     .await;
 }
 
 fn user_message(text: &str) -> Message {
-    Message::new(
-        MessageId::new(),
-        Role::User,
-        vec![ContentBlock::Text {
-            text: text.to_owned(),
-        }],
-    )
+    Message::from_text(Role::User, text.to_owned())
 }
 
 async fn persist_completed_run(

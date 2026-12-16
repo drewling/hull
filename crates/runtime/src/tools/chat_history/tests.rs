@@ -28,13 +28,7 @@ async fn search_pages_cleared_task_inputs_and_transcripts_in_caller_scope() {
         .create_seat(project, seat, "Builder".into(), "builder".into())
         .await
         .unwrap();
-    let duplicate = Message::new(
-        MessageId::new(),
-        Role::User,
-        vec![ContentBlock::Text {
-            text: "Kelvin_100% transcript".into(),
-        }],
-    );
+    let duplicate = Message::from_text(Role::User, "Kelvin_100% transcript");
     let pinned = Message::new(
         MessageId::new(),
         Role::User,
@@ -120,10 +114,6 @@ async fn search_pages_cleared_task_inputs_and_transcripts_in_caller_scope() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "One seat history covers every recorded relationship."
-)]
 async fn recent_activity_shows_models_senders_retries_and_failed_tools() {
     let directory = tempfile::tempdir().unwrap();
     let runtime = Runtime::open_local(directory.path()).await.unwrap();
@@ -176,13 +166,7 @@ async fn recent_activity_shows_models_senders_retries_and_failed_tools() {
                 task: second_task,
                 owner: builder,
                 title: "Other".into(),
-                input: vec![Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "Fix it".into(),
-                    }],
-                )],
+                input: vec![Message::from_text(Role::User, "Fix it")],
             })?;
             let run = |id, task, model: &str| NewRun {
                 id,
@@ -197,13 +181,7 @@ async fn recent_activity_shows_models_senders_retries_and_failed_tools() {
             store.append_transcript(
                 failed,
                 AttemptId::FIRST,
-                &Message::new(
-                    MessageId::new(),
-                    Role::Assistant,
-                    vec![ContentBlock::Text {
-                        text: "Checking the file first".into(),
-                    }],
-                ),
+                &Message::from_text(Role::Assistant, "Checking the file first"),
             )?;
             let call = ToolCall::new(ToolCallId::new(), "write_file", json!({})).unwrap();
             let succeeded = ToolCall::new(ToolCallId::new(), "read_file", json!({})).unwrap();
@@ -281,10 +259,6 @@ async fn recent_activity_shows_models_senders_retries_and_failed_tools() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "One run covers pages, a failed call, its retry, paging and scope."
-)]
 async fn run_activity_shows_each_call_and_result_in_order_and_enforces_scope() {
     let directory = tempfile::tempdir().unwrap();
     let runtime = Runtime::open_local(directory.path()).await.unwrap();
@@ -360,13 +334,7 @@ async fn run_activity_shows_each_call_and_result_in_order_and_enforces_scope() {
                 task,
                 owner: seat,
                 title: "read".into(),
-                input: vec![Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "Read the file".into(),
-                    }],
-                )],
+                input: vec![Message::from_text(Role::User, "Read the file")],
             })?;
             store.begin_run(&NewRun {
                 id: run,

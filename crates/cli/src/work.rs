@@ -1,7 +1,6 @@
 use super::{CliError, ROSTER_LIMIT, parse_id};
 use hull_core::{
-    Actor, ContentBlock, Message, MessageId, ProjectId, Role, RunId, RunState, Scope, SeatId,
-    SeatViewSnapshot, TaskId,
+    Actor, Message, ProjectId, Role, RunId, RunState, Scope, SeatId, SeatViewSnapshot, TaskId,
 };
 use hull_core::{CreateWorkInput, TaskState};
 use hull_runtime::{
@@ -78,13 +77,7 @@ pub(super) async fn work_create(
     };
     let title = task_title(prompt);
     let task = TaskId::new();
-    let message = Message::new(
-        MessageId::new(),
-        Role::User,
-        vec![ContentBlock::Text {
-            text: prompt.to_owned(),
-        }],
-    );
+    let message = Message::from_text(Role::User, prompt.to_owned());
     runtime
         .create_work(CreateWorkInput {
             task,

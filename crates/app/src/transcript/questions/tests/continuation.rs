@@ -2,7 +2,7 @@ use super::*;
 use crate::runtime_data::RuntimeProjectData;
 use gpui::AppContext as _;
 use hull_core::CreateWorkInput;
-use hull_core::{DecisionState, MessageId, ProjectId, Scope, SeatId, Timestamp};
+use hull_core::{DecisionState, ProjectId, Scope, SeatId, Timestamp};
 use hull_runtime::{
     DecisionInboxFilter, DecisionReadContext, ProviderId, ProviderRegistration, Route, RouteId,
     Runtime, SeatMessageExecution, WakeDispatchInput, WakeDispatchOutcome,
@@ -44,10 +44,6 @@ enum QuestionCase {
     InterruptedInbox,
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "The mounted question and continuation are one journey."
-)]
 async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, case: QuestionCase) {
     let completed = case != QuestionCase::ActiveWork;
     let interrupted = case == QuestionCase::Interrupted;
@@ -107,13 +103,7 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, cas
     let project = ProjectId::new();
     let seat = SeatId::new();
     let task = hull_core::TaskId::new();
-    let original = Message::new(
-        MessageId::new(),
-        Role::User,
-        vec![ContentBlock::Text {
-            text: "Original task".into(),
-        }],
-    );
+    let original = Message::from_text(Role::User, "Original task");
     executor.block_on(async {
         runtime
             .create_project(project, "Inline".into(), root.path().to_owned())
@@ -445,10 +435,6 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, cas
         .unwrap();
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "The mounted Inbox answer and live stop notification form one journey."
-)]
 async fn interrupted_inbox(
     test_cx: &mut gpui::TestAppContext,
     fixture: (&Runtime, &tokio::runtime::Runtime, &RuntimeProjectData),

@@ -152,12 +152,9 @@ async fn completion_fixture(
             outcome: "An attributed recorded result".into(),
             done_condition: "Declare the result".into(),
             owner: seat,
-            input: vec![hull_core::Message::new(
-                hull_core::MessageId::new(),
+            input: vec![hull_core::Message::from_text(
                 hull_core::Role::User,
-                vec![hull_core::ContentBlock::Text {
-                    text: "Do the requested work.".into(),
-                }],
+                "Do the requested work.",
             )],
         })
         .await
@@ -216,12 +213,9 @@ async fn cancellation_tool_records_work_without_closing_assignment_or_stopping_r
             outcome: "A durable cancellation reason".into(),
             done_condition: "Declare the cancellation".into(),
             owner: seat,
-            input: vec![hull_core::Message::new(
-                hull_core::MessageId::new(),
+            input: vec![hull_core::Message::from_text(
                 hull_core::Role::User,
-                vec![hull_core::ContentBlock::Text {
-                    text: "Do the requested work.".into(),
-                }],
+                "Do the requested work.",
             )],
         })
         .await
@@ -351,10 +345,6 @@ async fn same_turn_completion_records_later_proposal_as_not_dispatched() {
         .await;
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "This acceptance helper verifies the Project Home preview and idempotent user-acceptance flow."
-)]
 async fn accept_completed_task(
     runtime: &Runtime,
     project: ProjectId,
@@ -587,12 +577,9 @@ async fn a_failed_completion_is_recoverable_in_the_same_run() {
             outcome: "Deliver the answer".into(),
             done_condition: "Handled".into(),
             owner: seat,
-            input: vec![hull_core::Message::new(
-                hull_core::MessageId::new(),
+            input: vec![hull_core::Message::from_text(
                 hull_core::Role::User,
-                vec![hull_core::ContentBlock::Text {
-                    text: "deliver".into(),
-                }],
+                "deliver",
             )],
         })
         .await

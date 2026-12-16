@@ -100,10 +100,6 @@ fn failure_notices_preserve_recovery_guidance_and_safe_provider_details() {
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "The two real provider turns and retained failed transcript form one recovery journey."
-)]
 async fn successful_later_turn_clears_old_composer_failure_but_keeps_failed_message(
     test_cx: &mut gpui::TestAppContext,
 ) {

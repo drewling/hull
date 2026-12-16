@@ -383,12 +383,9 @@ impl Runtime {
         } else {
             hook_failure_detail(handler, &outcome, "hook process did not exit successfully")
         };
-        let result = Message::new(
-            MessageId::new(),
+        let result = Message::from_text(
             Role::HookNote,
-            vec![ContentBlock::Text {
-                text: format!("{}: {detail}", handler.event.as_str()),
-            }],
+            format!("{}: {detail}", handler.event.as_str()),
         );
         self.persist_transcript(context.run, attempt, result.clone())
             .await?;
@@ -444,11 +441,7 @@ impl Runtime {
         attempt: AttemptId,
         text: String,
     ) -> Result<(), RuntimeError> {
-        let message = Message::new(
-            MessageId::new(),
-            Role::HookNote,
-            vec![ContentBlock::Text { text }],
-        );
+        let message = Message::from_text(Role::HookNote, text);
         self.persist_transcript(context.run, attempt, message)
             .await?;
         Ok(())

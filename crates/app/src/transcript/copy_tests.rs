@@ -11,10 +11,6 @@ use hull_runtime::open_project_free_host_runtime;
 use std::time::Duration;
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Exercises both rendered copy actions and their feedback lifetime."
-)]
 fn message_and_code_copy_keep_the_latest_feedback(test_cx: &mut gpui::TestAppContext) {
     test_cx.update(crate::theme::init_test_app);
     let directory = tempfile::tempdir().unwrap();
@@ -74,11 +70,7 @@ fn message_and_code_copy_keep_the_latest_feedback(test_cx: &mut gpui::TestAppCon
                 run,
                 kind: TranscriptRowKind::Block(TranscriptMessageBlock {
                     sequence: 1,
-                    message: Message::new(
-                        MessageId::new(),
-                        Role::Assistant,
-                        vec![ContentBlock::Text { text: body.into() }],
-                    ),
+                    message: Message::from_text(Role::Assistant, body),
                     committed_at: None,
                 }),
             }]

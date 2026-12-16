@@ -1,5 +1,5 @@
 use hull_core::{
-    ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId, ToolOutcome,
+    ContentBlock, Message, ProjectId, Role, RunId, Scope, SeatId, TaskId, ToolOutcome,
 };
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
@@ -228,13 +228,7 @@ async fn project_skill_overrides_host_skill_without_duplicate_tool_schemas() {
                 route: RouteId::from("route"),
                 max_output_tokens: None,
             },
-            vec![Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "Review".into(),
-                }],
-            )],
+            vec![Message::from_text(Role::User, "Review")],
             None,
         )
         .await

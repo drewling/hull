@@ -119,10 +119,6 @@ async fn away_question_waits_for_host_route_and_recovers_after_restoration() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Exercise scoped paging, recorded run state and archived-project denial through Hull tools."
-)]
 async fn hull_pages_active_work_without_exposing_archived_projects() {
     let root = tempfile::tempdir().unwrap();
     let (project, archived) = (ProjectId::new(), ProjectId::new());
@@ -238,13 +234,7 @@ async fn hull_pages_active_work_without_exposing_archived_projects() {
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
                 seat: runtime.hull_seat_id(),
-                message: Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "Inspect work".into(),
-                    }],
-                ),
+                message: Message::from_text(Role::User, "Inspect work"),
                 execution: SeatMessageExecution {
                     run: RunId::new(),
                     work: None,
@@ -296,10 +286,6 @@ async fn hull_pages_active_work_without_exposing_archived_projects() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Observe the Away commit before Drain and verify one durable triage for an existing question."
-)]
 async fn away_transition_routes_waiting_question_when_drain_starts_after_commit() {
     use hull_core::{Actor, AwayIntervalId, PresenceMode, SetPresenceInput};
     let root = tempfile::tempdir().unwrap();
@@ -325,13 +311,7 @@ async fn away_transition_routes_waiting_question_when_drain_starts_after_commit(
                 route: RouteId::from("lead-route"),
                 max_output_tokens: None,
             },
-            vec![Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "Proceed".into(),
-                }],
-            )],
+            vec![Message::from_text(Role::User, "Proceed")],
             None,
         )
         .await

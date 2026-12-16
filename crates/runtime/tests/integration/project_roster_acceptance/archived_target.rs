@@ -1,10 +1,6 @@
 use super::*;
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Exercise archived-target creation from all three seat kinds and verify durable state."
-)]
 async fn every_seat_rejects_team_creation_in_an_archived_project() {
     let root = TempDir::new().unwrap();
     let source_root = root.path().join("source");
