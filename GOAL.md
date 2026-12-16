@@ -1,6 +1,6 @@
 # Hull goal
 
-Hull is a fast, light Rust macOS app for teams of AI agents on one shared harness. It is new code, not a fork. `DECISIONS.md` holds binding decisions; `docs/alpha-audit.md` lists unfinished work.
+Hull is a fast, light Rust macOS app for teams of AI agents on one shared harness. It is new code, not a fork. `DECISIONS.md` holds binding decisions; the [roadmap board](https://github.com/orgs/drewling/projects/3) lists unfinished work.
 
 ## Beta bar
 

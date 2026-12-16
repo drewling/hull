@@ -4,7 +4,7 @@ Build the simplest thing through existing seams. CI runs formatting, workspace C
 
 ## Shape
 
-- Keep files and functions small enough to read in one sitting, but never split one to meet a number: a one-use helper or an extra file is worse than a long function. Prefer few arguments and enums over bool flags. Test-only files use `tests.rs`, `tests/*.rs` or `test_support.rs`. Split large files by feature, not technical layer; crate READMEs are at most 15 lines.
+- Keep files and functions small enough to read in one sitting. Split where a step has its own name, inputs and result, even with one caller. Do not split to meet a number, or into helpers that only pass the same state along. When you change a function that is already too long to follow, take the step you are changing out of it. Prefer few arguments and enums over bool flags. Test-only files use `tests.rs`, `tests/*.rs` or `test_support.rs`. Split large files by feature, not technical layer; crate READMEs are at most 15 lines.
 - Use `name.rs` plus `name/`, no new `mod.rs` or `#[path]`. Prefer existing files, default to `pub(crate)`, and require another production caller for a `pub fn`.
 - Full-word names say what a thing is; no `hull_` module prefixes, process codes or `legacy` paths. Put `serde(default)` on a persisted field only when stored data written before the field existed must still load, and add a migration step when the stored shape changes.
 - Borrow unless storing; clone an `Arc`, not its data. Restructure rather than clone in loops. No `Rc<RefCell<..>>` in props. Shared mutable state is `Arc<Mutex<T>>` owned by one subsystem, not a god struct field.
