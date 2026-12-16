@@ -148,7 +148,7 @@ async fn recent_activity_shows_models_senders_retries_and_failed_tools() {
             text: "Message from Lead (a teammate on this project):\n\nBuild it".into(),
         }],
     )
-    .with_sender_label("Lead".into());
+    .with_sender_label("Recent / Lead".into());
     let queued = hull_store::PendingMessage {
         id: asked,
         seat: builder,
