@@ -164,13 +164,26 @@ impl RuntimeTool for AskUserTool {
             if cancellation.is_cancelled() {
                 return Ok(ToolOutcome::Cancelled);
             }
-            let Ok(arguments) =
-                serde_json::from_value::<AskUserArguments>(call.arguments().clone())
-            else {
-                return Ok(tool_error(
-                    "invalid_arguments",
-                    "The question or its supported references are invalid.",
-                ));
+            let arguments: AskUserArguments = match serde_path_to_error::deserialize(
+                call.arguments(),
+            ) {
+                Ok(arguments) => arguments,
+                Err(error) => {
+                    let path = error.path().to_string();
+                    let message = match path.as_str() {
+                        "question" => "question must be a string.",
+                        "options" => "options must be an array of strings.",
+                        "references" => {
+                            "references must use supported URL, project-file or artifact fields."
+                        }
+                        _ if path.starts_with("options[") => "each option must be a string.",
+                        _ if path.starts_with("references[") => {
+                            "each reference must use a supported kind and fields."
+                        }
+                        _ => "ask_user arguments contain an unsupported field or value type.",
+                    };
+                    return Ok(tool_error("invalid_arguments", message));
+                }
             };
             let Some(run_artifacts) = load_referenced_run_artifacts(
                 &context.runtime,
@@ -184,14 +197,11 @@ impl RuntimeTool for AskUserTool {
                     "Could not load the references for this Inbox question.",
                 ));
             };
-            let Ok(request) =
-                build_decision_request(&context, call.id(), arguments, &run_artifacts)
-            else {
-                return Ok(tool_error(
-                    "invalid_arguments",
-                    "The question or its supported references are invalid.",
-                ));
-            };
+            let request =
+                match build_decision_request(&context, call.id(), arguments, &run_artifacts) {
+                    Ok(request) => request,
+                    Err(message) => return Ok(tool_error("invalid_arguments", message)),
+                };
             let decision_id = request.id;
             let input = CreateDecisionForRunInput {
                 source: context.decision_source(call.id()),
@@ -277,19 +287,46 @@ fn build_decision_request(
     call_id: ToolCallId,
     arguments: AskUserArguments,
     run_artifacts: &[ArtifactRef],
-) -> Result<DecisionRequest, ()> {
-    if arguments.question.trim().is_empty()
-        || arguments.question.chars().any(char::is_control)
-        || arguments.question.len() > MAX_QUESTION_BYTES
-        || !(2..=MAX_OPTIONS).contains(&arguments.options.len())
-        || arguments.options.iter().any(|option| {
-            option.trim().is_empty()
-                || option.len() > MAX_OPTION_LABEL_BYTES
-                || option.chars().any(char::is_control)
-        })
-        || arguments.references.len() > MAX_REFERENCES
+) -> Result<DecisionRequest, &'static str> {
+    if arguments.question.trim().is_empty() {
+        return Err("The question must not be blank.");
+    }
+    if arguments.question.len() > MAX_QUESTION_BYTES {
+        return Err("The question must be at most 4096 bytes.");
+    }
+    if arguments
+        .question
+        .chars()
+        .any(|character| character.is_control() && !matches!(character, '\n' | '\r'))
     {
-        return Err(());
+        return Err("Question text may contain line breaks, but no other control characters.");
+    }
+    if !(2..=MAX_OPTIONS).contains(&arguments.options.len()) {
+        return Err("Provide between 2 and 8 answer options.");
+    }
+    if arguments
+        .options
+        .iter()
+        .any(|option| option.trim().is_empty())
+    {
+        return Err("Option labels must not be blank.");
+    }
+    if arguments
+        .options
+        .iter()
+        .any(|option| option.len() > MAX_OPTION_LABEL_BYTES)
+    {
+        return Err("Option labels must be at most 256 bytes.");
+    }
+    if arguments
+        .options
+        .iter()
+        .any(|option| option.chars().any(char::is_control))
+    {
+        return Err("Option labels must not contain control characters.");
+    }
+    if arguments.references.len() > MAX_REFERENCES {
+        return Err("A question may have at most 8 references.");
     }
 
     let mut review_links = Vec::new();
@@ -303,22 +340,26 @@ fn build_decision_request(
                 review_links.push(ReviewLink::Url { target, label });
             }
             ReviewReferenceInput::ProjectFile { target, label } => {
-                let target = ProjectRelativePath::new(target).map_err(|_| ())?;
+                if context.run.project().is_none() {
+                    return Err("project_file references require a project-scoped run.");
+                }
+                let target = ProjectRelativePath::new(target)
+                    .map_err(|_| "project_file target must be a valid project-relative path.")?;
                 if !referenced_paths.insert(target.as_str().to_owned()) {
-                    return Err(());
+                    return Err("review references must not repeat a target.");
                 }
                 review_links.push(ReviewLink::ProjectFile { target, label });
             }
             ReviewReferenceInput::Artifact { label, artifact } => {
                 if !referenced_paths.insert(artifact.path.as_str().to_owned()) {
-                    return Err(());
+                    return Err("review references must not repeat a target.");
                 }
                 let source = run_artifacts
                     .iter()
                     .find(|source| {
                         source.path == artifact.path && source.content_hash == artifact.content_hash
                     })
-                    .ok_or(())?;
+                    .ok_or("artifact reference must match an image from this run.")?;
                 let trusted = ArtifactRef {
                     path: source.path.clone(),
                     content_hash: source.content_hash.clone(),
@@ -332,14 +373,18 @@ fn build_decision_request(
             }
         }
     }
-
     let call_uuid = call_id.as_uuid();
-    let created_at = Timestamp::from_uuid_v7(call_uuid).ok_or(())?;
+    let created_at = Timestamp::from_uuid_v7(call_uuid)
+        .ok_or("The ask_user call ID cannot provide a decision timestamp.")?;
     let decision = DecisionId::from_uuid(call_uuid);
     let mut response_options = Vec::with_capacity(arguments.options.len());
     for (index, label) in arguments.options.into_iter().enumerate() {
         let mut option_key = b"project.ask_user.option.v1:".to_vec();
-        option_key.extend_from_slice(&u32::try_from(index).map_err(|_| ())?.to_be_bytes());
+        option_key.extend_from_slice(
+            &u32::try_from(index)
+                .map_err(|_| "The option list is too large to record.")?
+                .to_be_bytes(),
+        );
         response_options.push(DecisionOption {
             id: DecisionOptionId::from_uuid(uuid::Uuid::new_v5(&call_uuid, &option_key)),
             response: DecisionResponseKind::Choose,
@@ -378,7 +423,9 @@ fn build_decision_request(
         proposal: None,
         review_links,
     };
-    request.validate().map_err(|_| ())?;
+    request.validate().map_err(|_| {
+        "Review references must be unique valid HTTP(S) links, project paths, or images attached to this run."
+    })?;
     Ok(request)
 }
 

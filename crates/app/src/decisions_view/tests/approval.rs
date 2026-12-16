@@ -310,3 +310,56 @@ fn answer_choice_requires_explicit_selection_and_preserves_custom_draft(
     });
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
 }
+
+#[gpui::test]
+async fn multi_paragraph_question_shows_both_paragraphs_in_inbox(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use hull_runtime::DecisionInboxFilter;
+
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+    let root = tempfile::tempdir().expect("test data directory");
+    let host = crate::runtime_data::test_support::start_test_host(root.path().to_owned())
+        .expect("test host");
+    let data = crate::runtime_data::test_support::create_host_project(&host);
+    let project = data.project();
+    let view_slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let view_for_window = view_slot.clone();
+    let (_root, window) = test_cx.add_window_view(move |window, cx| {
+        let view =
+            cx.new(|cx| DecisionsView::new(&data, DecisionInboxFilter::WaitingOnYou, window, cx));
+        *view_for_window.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    let view = view_slot.borrow().clone().expect("mounted Inbox view");
+    window.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(900.)));
+    let question = "Which version should we ship?\n\nThis changes the migration date.";
+    window.update(|window, cx| {
+        view.update(cx, |view, _cx| {
+            view.load_task = None;
+            let (mut snapshot, _) = crate::decisions::test_support::fixture();
+            snapshot.request.question = question.to_owned();
+            snapshot.request.scope = hull_core::DecisionScope::Project(
+                hull_core::Scope::new(project, None, None).expect("project scope"),
+            );
+            let decision = snapshot.request.id;
+            view.state.rows = vec![snapshot];
+            view.state.authorized_projects = vec![project];
+            view.state.status = crate::decisions::InboxStatus::Ready;
+            view.state.inbox_count = crate::decisions::InboxCountState::Ready(1);
+            assert!(view.state.select(Some(decision)));
+            view.detail_open = false;
+        });
+        window.draw(cx).clear(cx);
+        let labels: Vec<_> = gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .filter_map(|snapshot| snapshot.label().map(str::to_owned))
+            .collect();
+        assert!(
+            labels.iter().any(|label| label == question),
+            "detail keeps both paragraphs: {labels:?}"
+        );
+    });
+}

@@ -1,5 +1,6 @@
 use hull_core::{
     CommandId, ContentBlock, Message, MessageId, ProjectId, Role, RunId, SeatId, SeatModelRoute,
+    TaskId,
 };
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
@@ -117,46 +118,212 @@ async fn hull_prompt_is_sent_but_not_saved_across_restart() {
 }
 
 #[tokio::test]
-async fn project_free_question_rejects_project_file_references() {
+async fn ask_user_accepts_paragraph_breaks_and_names_validation_failures() {
     use hull_runtime::{DecisionInboxFilter, DecisionReadContext};
     let root = tempfile::tempdir().unwrap();
-    let provider = Arc::new(ScriptedProvider::new(vec![
-        tool_turn(
-            "ask",
-            "project.ask_user",
-            serde_json::json!({
-                "question": "Choose?", "options": ["A", "B"],
-                "references": [{"kind": "project_file", "target": "secret.txt", "label": "secret"}]
+    let multiline_question = "Which version should we ship?\n\nThis changes the migration date.";
+    let control_question = "Which version should we ship?\u{0007}";
+    let provider = Arc::new(
+        ScriptedProvider::new(Vec::new())
+            .with_input_tokens(1)
+            .with_responder(move |call, _| match call {
+                0 => tool_turn(
+                    "ask-linebreak",
+                    "project.ask_user",
+                    serde_json::json!({
+                        "question": multiline_question,
+                        "options": ["Keep this release", "Wait for migration notes"]
+                    }),
+                ),
+                1 => tool_turn(
+                    "ask-control",
+                    "project.ask_user",
+                    serde_json::json!({
+                        "question": control_question,
+                        "options": ["Option A", "Option B"]
+                    }),
+                ),
+                2 => text_turn("Control-character question refused"),
+                3 => tool_turn(
+                    "ask-option-control",
+                    "project.ask_user",
+                    serde_json::json!({
+                        "question": "Which option?",
+                        "options": ["One\tline", "Two"]
+                    }),
+                ),
+                4 => text_turn("Control-character option refused"),
+                5 => tool_turn(
+                    "ask-host-file",
+                    "project.ask_user",
+                    serde_json::json!({
+                        "question": "Choose?",
+                        "options": ["A", "B"],
+                        "references": [{"kind": "project_file", "target": "secret.txt", "label": "secret"}]
+                    }),
+                ),
+                6 => text_turn("Host project-file reference refused"),
+                7 => tool_turn(
+                    "ask-no-question",
+                    "project.ask_user",
+                    serde_json::json!({"options": ["A", "B"]}),
+                ),
+                8 => text_turn("Missing question refused"),
+                9 => tool_turn(
+                    "ask-no-options",
+                    "project.ask_user",
+                    serde_json::json!({"question": "Choose?"}),
+                ),
+                10 => text_turn("Missing options refused"),
+                11 => tool_turn(
+                    "ask-project-linebreak",
+                    "project.ask_user",
+                    serde_json::json!({
+                        "question": multiline_question,
+                        "options": ["Keep this release", "Wait for migration notes"]
+                    }),
+                ),
+                _ => text_turn("Unexpected ask_user call"),
             }),
-        ),
-        text_turn("The reference was rejected"),
-    ]));
-    let runtime = host_question_runtime(root.path(), provider, "host-invalid-reference").await;
-    let run = RunId::new();
-    crate::tell_seat(
-        &runtime,
-        SeatId::HULL_LEAD,
-        "host-invalid-reference",
-        run,
-        "Ask me",
-    )
-    .await;
-    let context = DecisionReadContext::for_local_user_including_host(Vec::new());
-    assert!(
-        runtime
-            .decision_inbox_page(&context, DecisionInboxFilter::WaitingOnYou, None, 10)
-            .await
-            .unwrap()
-            .decisions
-            .is_empty()
     );
-    let transcript = runtime
-        .transcript_page(None, run, None, 100, 65536)
+    let runtime = host_question_runtime(root.path(), provider.clone(), "ask-user-validation").await;
+    let runs: [RunId; 6] = std::array::from_fn(|_| RunId::new());
+    for (run, text) in runs.iter().copied().zip([
+        "Ask the multiline question",
+        "Ask the control-character question",
+        "Ask about the control-character option",
+        "Ask with a project-file reference",
+        "Ask without a question",
+        "Ask without options",
+    ]) {
+        crate::tell_seat(
+            &runtime,
+            SeatId::HULL_LEAD,
+            "ask-user-validation",
+            run,
+            text,
+        )
+        .await;
+    }
+
+    let context = DecisionReadContext::for_local_user_including_host(Vec::new());
+    let inbox = runtime
+        .decision_inbox_page(&context, DecisionInboxFilter::WaitingOnYou, None, 10)
         .await
         .unwrap();
-    assert!(transcript.blocks.iter().any(|record| record.message.content().iter().any(|block| matches!(block,
-        ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Error { code, .. } if code == "invalid_arguments")
-    ))));
+    assert_eq!(inbox.decisions.len(), 1, "only the valid question is saved");
+    assert_eq!(inbox.decisions[0].request.question, multiline_question);
+    let transcript = runtime
+        .transcript_page(None, runs[0], None, 100, 65536)
+        .await
+        .unwrap();
+    assert!(
+        transcript
+            .blocks
+            .iter()
+            .any(
+                |record| record.message.content().iter().any(|block| matches!(block,
+                    ContentBlock::ToolCall(call) if call.name() == "project.ask_user"
+                        && call.arguments()["question"].as_str() == Some(multiline_question)
+                ))
+            )
+    );
+
+    for (run, expected_reason) in [
+        (
+            runs[1],
+            "Question text may contain line breaks, but no other control characters.",
+        ),
+        (
+            runs[2],
+            "Option labels must not contain control characters.",
+        ),
+        (
+            runs[3],
+            "project_file references require a project-scoped run",
+        ),
+        (runs[4], "`question` is required"),
+        (runs[5], "`options` is required"),
+    ] {
+        let transcript = runtime
+            .transcript_page(None, run, None, 100, 65536)
+            .await
+            .unwrap();
+        let error = transcript
+            .blocks
+            .iter()
+            .flat_map(|record| record.message.content())
+            .find_map(|block| match block {
+                ContentBlock::ToolResult(result) => match result.outcome() {
+                    hull_core::ToolOutcome::Error { code, message }
+                        if code == "invalid_arguments" || code == "invalid_tool_arguments" =>
+                    {
+                        Some(message.as_str())
+                    }
+                    _ => None,
+                },
+                _ => None,
+            })
+            .expect("ask_user should record its validation reason");
+        assert!(error.contains(expected_reason), "{error}");
+    }
+    let project = ProjectId::new();
+    let project_root = root.path().join("ask-user-project");
+    std::fs::create_dir_all(&project_root).unwrap();
+    runtime
+        .create_project(project, "Ask user project".into(), project_root)
+        .await
+        .unwrap();
+    let (project_seat, project_task, project_run) = (SeatId::new(), TaskId::new(), RunId::new());
+    runtime
+        .create_seat(project, project_seat, "Reviewer".into(), "reviewer".into())
+        .await
+        .unwrap();
+    runtime
+        .create_task(project, project_task, "Review choices".into(), project_seat)
+        .await
+        .unwrap();
+    runtime
+        .send_to_seat_with_cancellation(
+            DeliverSeatMessageInput {
+                seat: project_seat,
+                message: Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "Ask the same multiline question".into(),
+                    }],
+                ),
+                execution: SeatMessageExecution {
+                    run: project_run,
+                    work: Some((hull_core::Scope::of_project(project), project_task)),
+                    route: RouteId::from("ask-user-validation"),
+                    max_output_tokens: Some(512),
+                },
+            },
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .unwrap()
+        .wait_for_completion()
+        .await
+        .unwrap();
+    let project_context = DecisionReadContext::for_local_user(vec![project]).unwrap();
+    let project_inbox = runtime
+        .decision_inbox_page(
+            &project_context,
+            DecisionInboxFilter::WaitingOnYou,
+            None,
+            10,
+        )
+        .await
+        .unwrap();
+    assert_eq!(project_inbox.decisions.len(), 1);
+    assert_eq!(
+        project_inbox.decisions[0].request.question,
+        multiline_question
+    );
+    assert_eq!(provider.request_count(), 12);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
