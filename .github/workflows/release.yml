@@ -110,10 +110,11 @@ jobs:
           # then staple so the app opens offline. The ticket sits outside the code signature.
           ditto -c -k --sequesterRsrc --keepParent "$app" "$RUNNER_TEMP/notarize.zip"
           # notarytool exits 0 for an Invalid verdict, so read the status and fail closed on anything but Accepted.
-          result=$(xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" --keychain-profile hull-notary --wait --output-format json)
-          status=$(printf '%s' "$result" | /usr/bin/plutil -extract status raw -o - -)
+          # A failed command leaves the status empty, which takes the same path and still prints Apple's log.
+          result=$(xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" --keychain-profile hull-notary --wait --output-format json) || true
+          status=$(printf '%s' "$result" | /usr/bin/plutil -extract status raw -o - -) || status="no verdict"
           if [ "$status" != Accepted ]; then
-            id=$(printf '%s' "$result" | /usr/bin/plutil -extract id raw -o - -)
+            id=$(printf '%s' "$result" | /usr/bin/plutil -extract id raw -o - -) || true
             xcrun notarytool log "$id" --keychain-profile hull-notary >&2 || true
             echo "Apple notarization returned $status for $TAG; nothing was published." >&2
             exit 1
