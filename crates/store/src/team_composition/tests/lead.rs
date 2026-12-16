@@ -720,7 +720,7 @@ fn removing_a_sender_keeps_a_queued_recipient_brief() {
             text: "Message from Sender (a teammate on this project):\n\nReview this.".into(),
         }],
     )
-    .with_sender_label("Sender".into());
+    .with_sender_label("Lead authority test / Sender".into());
     let work = hull_core::CreateWorkInput {
         task,
         scope: hull_core::Scope::of_project(project),
