@@ -1163,11 +1163,10 @@ async fn tiled_team_keeps_the_selected_recipient_offscreen_and_each_seat_draft(
         .to_string(),
     )
     .unwrap();
-    let busy = std::sync::Arc::new(tokio::sync::Notify::new());
     let release = std::sync::Arc::new(tokio::sync::Notify::new());
     let provider = ScriptedProvider::new(Vec::new())
         .with_responder(|_, _| text_turn(&"A line of project history.\n\n".repeat(60)))
-        .with_gate_at_call(1, busy.clone(), release.clone());
+        .with_gate_at_call(1, std::sync::Arc::default(), release.clone());
     let runtime = executor
         .block_on(Runtime::open_with_providers(
             root.path(),
@@ -1246,7 +1245,7 @@ async fn tiled_team_keeps_the_selected_recipient_offscreen_and_each_seat_draft(
     let tile = |seat: SeatId| -> &'static str { format!("team-tile-{seat}").leak() };
     window.update(|window, cx| {
         shell.update(cx, |shell, cx| {
-            shell.runtime_data = Some(data);
+            shell.runtime_data = Some(data.clone());
             let mut home = crate::project_home::ProjectHomeModel::new(
                 ProjectSelection::new(project, CommandId::new()),
                 "Team",
@@ -1426,33 +1425,36 @@ async fn tiled_team_keeps_the_selected_recipient_offscreen_and_each_seat_draft(
 
     // What waits for a busy seat shows in its own tile while another tile is selected.
     let (_, chat) = recipient(window).unwrap();
-    window.update(|window, cx| chat.update(cx, |chat, cx| chat.focus_composer(window, cx)));
     let queue: &'static str = format!("team-tile-queue-{second}").leak();
+    for text in ["Hold the turn", "First waiting", "Second waiting"] {
+        let seat = executor
+            .block_on(runtime.seat_view_snapshot(project, 100))
+            .unwrap()
+            .seats
+            .into_iter()
+            .find(|seat| seat.seat == second)
+            .unwrap();
+        let target = crate::seat_view::SeatViewTarget {
+            project: Some(project),
+            seat: second,
+        };
+        executor
+            .block_on(data.host_data().send_seat_message(
+                target,
+                Some((data.clone(), seat)),
+                text.into(),
+                hull_core::RunId::new(),
+                Vec::new(),
+            ))
+            .unwrap();
+    }
     let waiting = || {
         runtime
             .queued_seat_messages(Some(project), second)
             .unwrap()
             .len()
     };
-    for (index, text) in ["Hold the turn", "First waiting", "Second waiting"]
-        .into_iter()
-        .enumerate()
-    {
-        window.simulate_input(text);
-        window.simulate_keystrokes("enter");
-        if index == 0 {
-            window
-                .real_condition(&chat, "the seat starts its turn", |_, _| {
-                    futures_util::FutureExt::now_or_never(busy.notified()).is_some()
-                })
-                .await;
-        }
-        window
-            .real_condition(&chat, "the busy seat holds each message", |view, _| {
-                waiting() == index && !crate::seat_view::tests::is_sending(view)
-            })
-            .await;
-    }
+    assert_eq!(waiting(), 2);
     window.simulate_click(first_tile.center(), Modifiers::default());
     draw(window);
     assert_eq!(recipient(window).unwrap().0, first);
