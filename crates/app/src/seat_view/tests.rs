@@ -103,6 +103,10 @@ pub(crate) fn transcript(view: &SeatView) -> Entity<crate::transcript::Transcrip
     view.transcript.clone()
 }
 
+pub(crate) fn is_sending(view: &SeatView) -> bool {
+    view.composer_sending
+}
+
 pub(super) struct SeatViewFocusHarness {
     pub(super) view: Entity<SeatView>,
 }

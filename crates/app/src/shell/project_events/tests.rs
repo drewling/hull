@@ -1441,11 +1441,15 @@ async fn tiled_team_keeps_the_selected_recipient_offscreen_and_each_seat_draft(
         window.simulate_input(text);
         window.simulate_keystrokes("enter");
         if index == 0 {
-            executor.block_on(busy.notified());
+            window
+                .real_condition(&chat, "the seat starts its turn", |_, _| {
+                    futures_util::FutureExt::now_or_never(busy.notified()).is_some()
+                })
+                .await;
         }
         window
-            .real_condition(&chat, "the busy seat holds each message", |_, _| {
-                waiting() == index
+            .real_condition(&chat, "the busy seat holds each message", |view, _| {
+                waiting() == index && !crate::seat_view::tests::is_sending(view)
             })
             .await;
     }
