@@ -1,9 +1,6 @@
 use super::*;
 use crate::{HostProviderRouteSettings, ProviderRegistration, ShutdownMode};
-use hull_core::{
-    ContentBlock, Message, MessageId, Role, RunId, RunState, RunTarget, Scope, SeatId,
-    SeatModelRoute, TaskId,
-};
+use hull_core::{Message, Role, RunId, RunState, RunTarget, Scope, SeatId, SeatModelRoute, TaskId};
 use hull_providers::{ProviderId, Route, RouteId};
 use std::sync::Arc;
 
@@ -67,13 +64,7 @@ async fn scripted_generate(
             task,
             Scope::new(project, None, None).unwrap(),
             seat,
-            vec![Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: prompt.into(),
-                }],
-            )],
+            vec![Message::from_text(Role::User, prompt)],
             Some(32),
             None,
         )

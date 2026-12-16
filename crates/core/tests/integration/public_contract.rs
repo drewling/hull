@@ -9,13 +9,7 @@ fn transcript_records_serialize_the_message_directly() {
     let record = TranscriptRecord {
         run: RunId::new(),
         sequence: 3,
-        message: Message::new(
-            MessageId::new(),
-            Role::Assistant,
-            vec![ContentBlock::Text {
-                text: "answer".into(),
-            }],
-        ),
+        message: Message::from_text(Role::Assistant, "answer"),
         committed_at: None,
     };
 

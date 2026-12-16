@@ -50,13 +50,7 @@ async fn context_window_rejection_after_tool_dispatch_compacts_and_retries_witho
                 route: RouteId::from("scripted-route"),
                 max_output_tokens: Some(1024),
             },
-            vec![Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "run the requested tool".into(),
-                }],
-            )],
+            vec![Message::from_text(Role::User, "run the requested tool")],
             None,
         )
         .await;

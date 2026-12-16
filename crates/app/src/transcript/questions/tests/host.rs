@@ -1,6 +1,6 @@
 use super::*;
 use crate::runtime_data::{InboxQuery, test_support};
-use hull_core::{CommandId, DecisionScope, DecisionState, MessageId, SeatId, Timestamp};
+use hull_core::{CommandId, DecisionScope, DecisionState, SeatId, Timestamp};
 use hull_runtime::{
     DecisionInboxFilter, DecisionReadContext, DeliverSeatMessageInput, ProviderId,
     ProviderRegistration, Route, RouteId, Runtime, SeatMessageExecution,
@@ -53,13 +53,7 @@ async fn inline_host_question_retries_same_command_and_host_consumer_continues_o
         .block_on(runtime.send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
                 seat: SeatId::HULL_LEAD,
-                message: Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "Choose a direction".into(),
-                    }],
-                ),
+                message: Message::from_text(Role::User, "Choose a direction"),
                 execution: SeatMessageExecution {
                     run,
                     work: None,

@@ -42,13 +42,7 @@ fn source_fixture(completed: bool) -> SourceFixture {
         .create_seat(project, seat, "Worker", "worker")
         .unwrap();
 
-    let input = vec![Message::new(
-        MessageId::new(),
-        Role::User,
-        vec![ContentBlock::Text {
-            text: "the authored chat prompt".to_owned(),
-        }],
-    )];
+    let input = vec![Message::from_text(Role::User, "the authored chat prompt")];
     store
         .create_task_with_input(CreateTaskWithInput {
             project,
@@ -69,20 +63,8 @@ fn source_fixture(completed: bool) -> SourceFixture {
     let attempt = AttemptId::FIRST;
 
     let messages = vec![
-        Message::new(
-            MessageId::new(),
-            Role::User,
-            vec![ContentBlock::Text {
-                text: "Please explain the change.".to_owned(),
-            }],
-        ),
-        Message::new(
-            MessageId::new(),
-            Role::Assistant,
-            vec![ContentBlock::Text {
-                text: "The change updates the queue-less chat.".to_owned(),
-            }],
-        ),
+        Message::from_text(Role::User, "Please explain the change."),
+        Message::from_text(Role::Assistant, "The change updates the queue-less chat."),
     ];
     for message in &messages {
         store.append_transcript(run, attempt, message).unwrap();
@@ -194,13 +176,7 @@ fn host_history_reads_one_snapshot_during_a_concurrent_commit() {
     let store = Store::open(directory.path().join("store.sqlite3")).unwrap();
     let run = RunId::new();
     begin_run(&store, run, hull_core::RunTarget::Host, SeatId::HULL_LEAD);
-    let message = Message::new(
-        MessageId::new(),
-        Role::User,
-        vec![ContentBlock::Text {
-            text: "Before commit".to_owned(),
-        }],
-    );
+    let message = Message::from_text(Role::User, "Before commit");
     store
         .append_transcript(run, AttemptId::FIRST, &message)
         .unwrap();
@@ -222,13 +198,7 @@ fn assert_history_snapshot(
     use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
     use std::sync::mpsc;
     use std::time::Duration;
-    let replacement = Message::new(
-        MessageId::new(),
-        Role::Assistant,
-        vec![ContentBlock::Text {
-            text: "Committed concurrently".to_owned(),
-        }],
-    );
+    let replacement = Message::from_text(Role::Assistant, "Committed concurrently");
     let database = directory.join("store.sqlite3");
     let run = run.to_string();
     let encoded = serde_json::to_string(&replacement).unwrap();
@@ -352,13 +322,7 @@ fn clearing_the_hull_chat_hides_earlier_runs_and_keeps_them_stored() {
     let store = Store::open(directory.path().join("store.sqlite3")).unwrap();
     let run = RunId::new();
     begin_run(&store, run, hull_core::RunTarget::Host, SeatId::HULL_LEAD);
-    let message = Message::new(
-        MessageId::new(),
-        Role::User,
-        vec![ContentBlock::Text {
-            text: "Before the clear".to_owned(),
-        }],
-    );
+    let message = Message::from_text(Role::User, "Before the clear");
     store
         .append_transcript(run, AttemptId::FIRST, &message)
         .unwrap();

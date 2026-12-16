@@ -66,13 +66,7 @@ fn count_route() -> Route {
 }
 
 fn text_message(text: &str) -> Message {
-    Message::new(
-        MessageId::new(),
-        Role::User,
-        vec![ContentBlock::Text {
-            text: text.to_owned(),
-        }],
-    )
+    Message::from_text(Role::User, text.to_owned())
 }
 
 #[test]

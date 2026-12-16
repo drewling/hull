@@ -59,11 +59,7 @@ async fn send(runtime: &Runtime, project: ProjectId, work: (SeatId, TaskId, RunI
                     route: RouteId::from("fixture"),
                     max_output_tokens: None,
                 },
-                message: Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text { text: text.into() }],
-                ),
+                message: Message::from_text(Role::User, text),
             },
             tokio_util::sync::CancellationToken::new(),
         )

@@ -291,9 +291,7 @@ pub(crate) fn routed_question_provider() -> Arc<hull_runtime::testing::ScriptedP
     reason = "Exercises work admission and asks and reads a real routed question through Runtime."
 )]
 pub(crate) fn ask_routed_question(data: &RuntimeProjectData) -> AnswerDecisionInput {
-    use hull_core::{
-        ContentBlock, CreateWorkInput, Message, MessageId, Role, RunId, Scope, SeatId, TaskId,
-    };
+    use hull_core::{CreateWorkInput, Message, Role, RunId, Scope, SeatId, TaskId};
     use hull_runtime::{DecisionInboxFilter, DecisionReadContext, RouteId, SeatMessageExecution};
     let project = data.project();
     let runtime = data.runtime.clone();
@@ -305,13 +303,7 @@ pub(crate) fn ask_routed_question(data: &RuntimeProjectData) -> AnswerDecisionIn
             .create_seat(project, seat, "Requester".into(), "worker".into())
             .await
             .unwrap();
-        let messages = vec![Message::new(
-            MessageId::new(),
-            Role::User,
-            vec![ContentBlock::Text {
-                text: "Choose a route".into(),
-            }],
-        )];
+        let messages = vec![Message::from_text(Role::User, "Choose a route")];
         runtime
             .create_work(CreateWorkInput {
                 task,
@@ -377,17 +369,11 @@ pub(crate) async fn generate_saved_plan(
     seat: hull_core::SeatId,
     run: hull_core::RunId,
 ) {
-    use hull_core::{ContentBlock, CreateWorkInput, Message, MessageId, Role, Scope, TaskId};
+    use hull_core::{CreateWorkInput, Message, Role, Scope, TaskId};
 
     let task = TaskId::new();
     let scope = Scope::of_project(project);
-    let messages = vec![Message::new(
-        MessageId::new(),
-        Role::User,
-        vec![ContentBlock::Text {
-            text: "Save the work plan".into(),
-        }],
-    )];
+    let messages = vec![Message::from_text(Role::User, "Save the work plan")];
     runtime
         .create_work(CreateWorkInput {
             task,
@@ -548,8 +534,8 @@ impl ContinuationConflictFixture {
         task: hull_core::TaskId,
     ) -> Runtime {
         use hull_core::{
-            ArtifactRef, ContentBlock, ContentHash, CreateWorkInput, Message, MessageId,
-            ProjectRelativePath, Role, RunId, Scope, WORK_OUTCOME_EVIDENCE_PAGE_SIZE,
+            ArtifactRef, ContentHash, CreateWorkInput, Message, ProjectRelativePath, Role, RunId,
+            Scope, WORK_OUTCOME_EVIDENCE_PAGE_SIZE,
         };
         use hull_runtime::testing::{ScriptedProvider, text_turn, tool_calls_turn};
         use hull_runtime::{
@@ -614,13 +600,7 @@ impl ContinuationConflictFixture {
             .await
             .unwrap();
         let scope = Scope::of_project(project);
-        let message = Message::new(
-            MessageId::new(),
-            Role::User,
-            vec![ContentBlock::Text {
-                text: "Record the result".into(),
-            }],
-        );
+        let message = Message::from_text(Role::User, "Record the result");
         runtime
             .create_work(CreateWorkInput {
                 task,

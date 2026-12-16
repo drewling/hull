@@ -648,12 +648,9 @@ fn a_new_seat_runs_nothing_and_its_brief_leads_its_first_task_only() {
                 task,
                 title: title.into(),
                 owner: seat,
-                input: vec![hull_core::Message::new(
-                    hull_core::MessageId::new(),
+                input: vec![hull_core::Message::from_text(
                     hull_core::Role::User,
-                    vec![hull_core::ContentBlock::Text {
-                        text: request.into(),
-                    }],
+                    request,
                 )],
             })
             .unwrap();
@@ -837,12 +834,9 @@ fn finished_scope_retires_without_losing_work_on_reopen() {
         outcome: "Verified".into(),
         done_condition: "Saved".into(),
         owner: f.worker,
-        input: vec![hull_core::Message::new(
-            hull_core::MessageId::new(),
+        input: vec![hull_core::Message::from_text(
             hull_core::Role::User,
-            vec![hull_core::ContentBlock::Text {
-                text: "Check proof".into(),
-            }],
+            "Check proof",
         )],
     };
     f.store.create_work(work.clone()).unwrap();

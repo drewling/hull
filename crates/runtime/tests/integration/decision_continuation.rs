@@ -38,12 +38,9 @@ fn create_work(store: &Store, project: ProjectId, seat: SeatId) -> (TaskId, Task
             outcome: "The routed decision is answered".into(),
             done_condition: "The obligation can continue".into(),
             owner: seat,
-            input: vec![hull_core::Message::new(
-                hull_core::MessageId::new(),
+            input: vec![hull_core::Message::from_text(
                 hull_core::Role::User,
-                vec![hull_core::ContentBlock::Text {
-                    text: "Do the requested work.".into(),
-                }],
+                "Do the requested work.",
             )],
         })
         .unwrap();

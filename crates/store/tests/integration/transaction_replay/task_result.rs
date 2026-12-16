@@ -56,12 +56,7 @@ impl Fixture {
     }
 
     fn append_summary(&self, text: String) {
-        let message = Message::new(
-            MessageId::new(),
-            Role::User,
-            vec![ContentBlock::Text { text }],
-        )
-        .with_covered_up_to(self.first);
+        let message = Message::from_text(Role::User, text).with_covered_up_to(self.first);
         self.store
             .append_transcript(self.target_run, AttemptId::FIRST, &message)
             .unwrap();
@@ -153,13 +148,7 @@ fn task_result_tokens_are_bound_to_the_page_and_the_transcript() {
 fn task_result_accepts_an_admitted_transcript_starting_at_sequence_one() {
     let fixture = Fixture::new();
     let (task, run) = create_run(&fixture.store, fixture.project, SeatId::new());
-    let initial = Message::new(
-        MessageId::new(),
-        Role::User,
-        vec![ContentBlock::Text {
-            text: "Initial message".into(),
-        }],
-    );
+    let initial = Message::from_text(Role::User, "Initial message");
     fixture
         .store
         .admit_generate(

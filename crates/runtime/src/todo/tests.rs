@@ -2,9 +2,7 @@ use super::*;
 use crate::runtime_error::RuntimeStoreFailure;
 use crate::{ProviderRegistration, Runtime, SeatTurnLimit};
 use futures_util::stream;
-use hull_core::{
-    ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId, TodoStatus,
-};
+use hull_core::{ContentBlock, Message, ProjectId, Role, RunId, Scope, SeatId, TaskId, TodoStatus};
 use hull_providers::{
     Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest,
     ProviderStream, Route, RouteId,
@@ -292,13 +290,7 @@ async fn generate_todo_run_with_message(
                 route,
                 max_output_tokens: Some(32),
             },
-            vec![Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: user_message.to_owned(),
-                }],
-            )],
+            vec![Message::from_text(Role::User, user_message.to_owned())],
             None,
         )
         .await

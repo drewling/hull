@@ -2,7 +2,7 @@
 
 use super::{MAX_INSTRUCTION_BYTES, PromptContextLayer, PromptLayerKind};
 use crate::{Runtime, RuntimeError, generation_activation::GenerationActivation};
-use hull_core::{ContentBlock, Message, MessageId, Role};
+use hull_core::{ContentBlock, Message, Role};
 
 const WARNING_PREFIX: &str = "Hull instruction warning: ";
 
@@ -70,11 +70,7 @@ pub(crate) async fn prepare_generation_instructions(
         }) {
             continue;
         }
-        let message = Message::new(
-            MessageId::new(),
-            Role::System,
-            vec![ContentBlock::Text { text }],
-        );
+        let message = Message::from_text(Role::System, text);
         let sequence = activation.prior_transcript_sequence.saturating_add(1);
         runtime
             .persist_transcript(activation.context.run, activation.attempt, message.clone())

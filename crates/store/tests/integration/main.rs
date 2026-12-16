@@ -35,12 +35,9 @@ fn pending_wakes(
 }
 
 fn work_input() -> Vec<hull_core::Message> {
-    vec![hull_core::Message::new(
-        hull_core::MessageId::new(),
+    vec![hull_core::Message::from_text(
         hull_core::Role::User,
-        vec![hull_core::ContentBlock::Text {
-            text: "Do the requested work.".into(),
-        }],
+        "Do the requested work.",
     )]
 }
 

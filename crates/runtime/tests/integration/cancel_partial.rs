@@ -1,4 +1,4 @@
-use hull_core::{ContentBlock, Message, MessageId, Role, RunId, RunState, SeatId};
+use hull_core::{ContentBlock, Message, Role, RunId, RunState, SeatId};
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
     DeliverSeatMessageInput, ProviderRegistration, Runtime, SeatMessageExecution, ShutdownMode,
@@ -50,11 +50,7 @@ fn message(seat: SeatId, run: RunId) -> DeliverSeatMessageInput {
 fn message_text(seat: SeatId, run: RunId, text: &str) -> DeliverSeatMessageInput {
     DeliverSeatMessageInput {
         seat,
-        message: Message::new(
-            MessageId::new(),
-            Role::User,
-            vec![ContentBlock::Text { text: text.into() }],
-        ),
+        message: Message::from_text(Role::User, text),
         execution: SeatMessageExecution {
             run,
             work: None,
@@ -622,11 +618,7 @@ async fn cancel_active_shutdown_catches_a_run_registered_after_its_initial_snaps
         .await
         .unwrap();
     let run = RunId::new();
-    let prompt = Message::new(
-        MessageId::new(),
-        Role::User,
-        vec![ContentBlock::Text { text: "Go".into() }],
-    );
+    let prompt = Message::from_text(Role::User, "Go");
     let work = (hull_core::Scope::of_project(project), task);
     let delivery = runtime
         .generate_prepared_work_with_stream(run, work, lead, vec![prompt])

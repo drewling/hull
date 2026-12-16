@@ -656,7 +656,7 @@ async fn read_request_body(socket: &mut tokio::net::TcpStream) -> String {
 async fn killed_project_chat_wake_reopens_interrupted_without_replay() {
     use hull_core::{
         Actor, AnswerOrigin, AwayIntervalId, CommandId, DecisionAnswer, DecisionResponsePayload,
-        DecisionValue, MessageId, PresenceMode, RunId, SetPresenceInput, WakeId,
+        DecisionValue, PresenceMode, RunId, SetPresenceInput, WakeId,
     };
     use hull_runtime::testing::{ScriptedProvider, text_turn, tool_turn};
     use hull_runtime::{
@@ -727,12 +727,9 @@ async fn killed_project_chat_wake_reopens_interrupted_without_replay() {
                 outcome: "Finish earlier work".into(),
                 done_condition: "Earlier work is finished".into(),
                 owner: chat_seat,
-                input: vec![hull_core::Message::new(
-                    hull_core::MessageId::new(),
+                input: vec![hull_core::Message::from_text(
                     hull_core::Role::User,
-                    vec![hull_core::ContentBlock::Text {
-                        text: "Do the requested work.".into(),
-                    }],
+                    "Do the requested work.",
                 )],
             })
             .await
@@ -741,13 +738,7 @@ async fn killed_project_chat_wake_reopens_interrupted_without_replay() {
             .write_work_evidence_artifact(
                 project,
                 RunId::new(),
-                &Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "Earlier evidence".into(),
-                    }],
-                ),
+                &Message::from_text(Role::User, "Earlier evidence"),
             )
             .await
             .unwrap();
@@ -762,13 +753,7 @@ async fn killed_project_chat_wake_reopens_interrupted_without_replay() {
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
                 seat: chat_seat,
-                message: Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "Choose a direction".into(),
-                    }],
-                ),
+                message: Message::from_text(Role::User, "Choose a direction"),
                 execution: SeatMessageExecution {
                     run: source,
                     work,

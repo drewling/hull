@@ -1,7 +1,7 @@
 use hull_core::{
-    AttemptId, ContentBlock, CreateRoutineInput, Message, MessageId, MissedRunPolicy,
-    PinnedRoutineWork, ProjectId, Recurrence, Role, RoutineDefinition, RoutineId, RoutineRevision,
-    RunId, RunState, Scope, SeatId, Timestamp, ValidatedZone,
+    AttemptId, CreateRoutineInput, Message, MissedRunPolicy, PinnedRoutineWork, ProjectId,
+    Recurrence, Role, RoutineDefinition, RoutineId, RoutineRevision, RunId, RunState, Scope,
+    SeatId, Timestamp, ValidatedZone,
 };
 use hull_runtime::Runtime;
 use std::{fs, path::Path};
@@ -34,12 +34,8 @@ pub(super) async fn seed_result(
         .and_then(|run| run.task)
         .ok_or("routine was not admitted")?;
     let run = RunId::new();
-    let text = "The release checklist is reviewed and the summary is ready.".into();
-    let message = Message::new(
-        MessageId::new(),
-        Role::Assistant,
-        vec![ContentBlock::Text { text }],
-    );
+    let text = "The release checklist is reviewed and the summary is ready.";
+    let message = Message::from_text(Role::Assistant, text);
     let evidence = runtime
         .write_work_evidence_artifact(project, run, &message)
         .await?;

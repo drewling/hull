@@ -58,11 +58,7 @@ fn first_task_input(
         }
         Some(brief) => task_input_json(
             &[
-                &[Message::new(
-                    hull_core::MessageId::new(),
-                    hull_core::Role::User,
-                    vec![hull_core::ContentBlock::Text { text: brief }],
-                )][..],
+                &[Message::from_text(hull_core::Role::User, brief)][..],
                 messages,
             ]
             .concat(),

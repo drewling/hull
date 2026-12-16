@@ -310,13 +310,7 @@ async fn a_removed_sender_is_named_once_after_reopen() {
                 title: "Remove sender".into(),
                 outcome: "Remove sender".into(),
                 done_condition: "Removed".into(),
-                input: vec![Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "Remove sender".into(),
-                    }],
-                )],
+                input: vec![Message::from_text(Role::User, "Remove sender")],
             })?;
             store.begin_run(&hull_store::NewRun {
                 id: run,

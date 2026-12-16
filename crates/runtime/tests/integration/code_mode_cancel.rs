@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use hull_core::{
-    ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId, ToolCall,
-    ToolOutcome, ToolSchema,
+    ContentBlock, Message, ProjectId, Role, RunId, Scope, SeatId, TaskId, ToolCall, ToolOutcome,
+    ToolSchema,
 };
 use hull_providers::RouteId;
 use hull_runtime::{
@@ -95,13 +95,7 @@ async fn cancelling_code_mode_interrupts_javascript_and_drains_worker() {
                         route,
                         max_output_tokens: None,
                     },
-                    vec![Message::new(
-                        MessageId::new(),
-                        Role::User,
-                        vec![ContentBlock::Text {
-                            text: "Run code".into(),
-                        }],
-                    )],
+                    vec![Message::from_text(Role::User, "Run code")],
                     None,
                 )
                 .await
@@ -181,13 +175,7 @@ async fn code_mode_result(code: &str) -> String {
                 route,
                 max_output_tokens: None,
             },
-            vec![Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "Run code".into(),
-                }],
-            )],
+            vec![Message::from_text(Role::User, "Run code")],
             None,
         )
         .await

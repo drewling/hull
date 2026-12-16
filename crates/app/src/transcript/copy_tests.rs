@@ -70,11 +70,7 @@ fn message_and_code_copy_keep_the_latest_feedback(test_cx: &mut gpui::TestAppCon
                 run,
                 kind: TranscriptRowKind::Block(TranscriptMessageBlock {
                     sequence: 1,
-                    message: Message::new(
-                        MessageId::new(),
-                        Role::Assistant,
-                        vec![ContentBlock::Text { text: body.into() }],
-                    ),
+                    message: Message::from_text(Role::Assistant, body),
                     committed_at: None,
                 }),
             }]

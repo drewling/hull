@@ -134,7 +134,7 @@ async fn running_tool_activity_is_visible_until_the_tool_finishes(cx: &mut gpui:
 #[gpui::test]
 fn live_activity_is_inline_and_preserves_tail_follow(cx: &mut gpui::TestAppContext) {
     use crate::transcript::{TranscriptHistoryLoadState, TranscriptRow, TranscriptRowKind};
-    use hull_core::{ContentBlock, Message, MessageId, Role, TaskId};
+    use hull_core::{Message, Role, TaskId};
 
     cx.executor().allow_parking();
     cx.update(|cx| {
@@ -186,12 +186,9 @@ fn live_activity_is_inline_and_preserves_tail_follow(cx: &mut gpui::TestAppConte
                             task: TaskId::new(),
                             index,
                             started_at: hull_core::Timestamp::now(),
-                            message: Message::new(
-                                MessageId::new(),
+                            message: Message::from_text(
                                 Role::User,
-                                vec![ContentBlock::Text {
-                                    text: format!("Work message {index}"),
-                                }],
+                                format!("Work message {index}"),
                             ),
                         },
                     })

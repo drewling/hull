@@ -1,4 +1,4 @@
-use hull_core::{ContentBlock, Message, MessageId, Role, RunId, ToolOutcome};
+use hull_core::{ContentBlock, Message, Role, RunId, ToolOutcome};
 use hull_providers::RouteId;
 use hull_runtime::{
     DeliverSeatMessageInput, SeatMessageExecution, ShutdownMode, open_project_free_host_runtime,
@@ -72,13 +72,7 @@ async fn run(root: &std::path::Path, run: RunId) -> (RuntimeResult, Vec<hull_cor
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
                 seat: runtime.hull_seat_id(),
-                message: Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "List projects".into(),
-                    }],
-                ),
+                message: Message::from_text(Role::User, "List projects"),
                 execution: SeatMessageExecution {
                     run,
                     work: None,
@@ -150,13 +144,7 @@ async fn cancelling_user_pre_tool_hook_prevents_host_dispatch() {
             .send_to_seat_with_cancellation(
                 DeliverSeatMessageInput {
                     seat: sending.hull_seat_id(),
-                    message: Message::new(
-                        MessageId::new(),
-                        Role::User,
-                        vec![ContentBlock::Text {
-                            text: "List projects".into(),
-                        }],
-                    ),
+                    message: Message::from_text(Role::User, "List projects"),
                     execution: SeatMessageExecution {
                         run,
                         work: None,

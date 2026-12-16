@@ -265,6 +265,16 @@ impl Message {
         }
     }
 
+    /// A new message holding one block of text.
+    #[must_use]
+    pub fn from_text(role: Role, text: impl Into<String>) -> Self {
+        Self::new(
+            MessageId::new(),
+            role,
+            vec![ContentBlock::Text { text: text.into() }],
+        )
+    }
+
     fn notes_mut(&mut self) -> &mut MessageNotes {
         self.notes.get_or_insert_default()
     }

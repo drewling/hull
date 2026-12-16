@@ -1,4 +1,4 @@
-use hull_core::{ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId};
+use hull_core::{ContentBlock, Message, ProjectId, Role, RunId, Scope, SeatId, TaskId};
 use hull_providers::RouteId;
 use hull_runtime::{
     Runtime, SeatMessageExecution, ShutdownMode, ToolRegistration,
@@ -127,13 +127,7 @@ async fn start_turn(
                     route,
                     max_output_tokens: Some(128),
                 },
-                vec![Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "Read files".into(),
-                    }],
-                )],
+                vec![Message::from_text(Role::User, "Read files")],
                 None,
             )
             .await

@@ -1536,13 +1536,7 @@ async fn a_failed_delegation_tells_the_requesting_seat_once() {
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
                 seat: first.owner,
-                message: Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "Retry the count".into(),
-                    }],
-                ),
+                message: Message::from_text(Role::User, "Retry the count"),
                 execution: SeatMessageExecution {
                     run: retry,
                     work: Some((hull_core::Scope::of_project(garden.project), task)),

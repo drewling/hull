@@ -1,8 +1,7 @@
 //! The runtime scheduler is the desktop app's only wake dispatcher.
 use crate::runtime_data::bootstrap::test_support::scripted_host_runtime;
 use hull_core::{
-    ContentBlock, CreateWorkInput, Message, MessageId, ProjectId, Role, RunState, Scope, SeatId,
-    TaskId, Timestamp, WakeId,
+    CreateWorkInput, Message, ProjectId, Role, RunState, Scope, SeatId, TaskId, Timestamp, WakeId,
 };
 use hull_runtime::{
     HostProviderRouteSettings, ProjectRecoveryIssue, ProjectRootRecoveryOutcome,
@@ -57,13 +56,7 @@ async fn seed_project_wake(
             outcome: "Done".into(),
             done_condition: "Done".into(),
             owner: seat,
-            input: vec![Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "project work".into(),
-                }],
-            )],
+            input: vec![Message::from_text(Role::User, "project work")],
         })
         .await
         .unwrap();

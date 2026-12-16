@@ -1,6 +1,6 @@
 use hull_core::{
-    AttemptId, ContentBlock, Message, MessageId, MissionId, ProjectId, ResponseUsage, Role, RunId,
-    SeatId, TaskId, TokenUsage, TranscriptCursor, UsageBy, UsageSubject, UsageTotals,
+    AttemptId, Message, MissionId, ProjectId, ResponseUsage, Role, RunId, SeatId, TaskId,
+    TokenUsage, TranscriptCursor, UsageBy, UsageSubject, UsageTotals,
 };
 use hull_store::{Store, StoreError};
 use tempfile::TempDir;
@@ -247,15 +247,8 @@ fn transcript_pages_freeze_high_water_and_reject_cross_project_cursors() {
     create_roster(&store, directory.path(), other_project, &[SeatId::new()]);
 
     let (run, attempt) = start_usage_attempt(&store, project, seat);
-    let message = |sequence: u64| {
-        Message::new(
-            MessageId::new(),
-            Role::User,
-            vec![ContentBlock::Text {
-                text: format!("Transcript message {sequence}"),
-            }],
-        )
-    };
+    let message =
+        |sequence: u64| Message::from_text(Role::User, format!("Transcript message {sequence}"));
     for sequence in 0..=1 {
         store
             .append_transcript(run, attempt, &message(sequence))

@@ -4,7 +4,7 @@ use std::time::Duration;
 
 #[gpui::test]
 async fn already_open_project_seat_shows_fast_external_run(cx: &mut gpui::TestAppContext) {
-    use hull_core::{ContentBlock, Message, MessageId, Role, TaskId};
+    use hull_core::{Message, Role, TaskId};
     use hull_runtime::SeatMessageExecution;
 
     cx.executor().allow_parking();
@@ -53,13 +53,7 @@ async fn already_open_project_seat_shows_fast_external_run(cx: &mut gpui::TestAp
                 route,
                 max_output_tokens: None,
             },
-            vec![Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "Report".into(),
-                }],
-            )],
+            vec![Message::from_text(Role::User, "Report")],
             None,
         ))
         .unwrap();

@@ -152,11 +152,7 @@ fn run_decision_request(project: ProjectId, owner: SeatId, task: TaskId) -> Deci
 }
 
 fn authored(text: &str) -> Vec<hull_core::Message> {
-    vec![hull_core::Message::new(
-        hull_core::MessageId::new(),
-        hull_core::Role::User,
-        vec![hull_core::ContentBlock::Text { text: text.into() }],
-    )]
+    vec![hull_core::Message::from_text(hull_core::Role::User, text)]
 }
 
 #[test]

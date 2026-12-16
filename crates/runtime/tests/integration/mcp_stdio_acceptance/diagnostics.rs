@@ -43,13 +43,7 @@ async fn a_host_mcp_tool_named_like_a_hull_tool_is_prefixed_and_callable() {
                     route: RouteId::from(ROUTE),
                     max_output_tokens: Some(64),
                 },
-                message: Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "Call the fixture tool".into(),
-                    }],
-                ),
+                message: Message::from_text(Role::User, "Call the fixture tool"),
             },
             tokio_util::sync::CancellationToken::new(),
         )
@@ -109,13 +103,7 @@ async fn hull_and_project_seats_share_one_host_mcp_session() {
                     route: RouteId::from(ROUTE),
                     max_output_tokens: Some(64),
                 },
-                message: Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "Call echo".into(),
-                    }],
-                ),
+                message: Message::from_text(Role::User, "Call echo"),
             },
             tokio_util::sync::CancellationToken::new(),
         )

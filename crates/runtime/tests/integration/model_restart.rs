@@ -1,8 +1,6 @@
 use std::sync::Arc;
 
-use hull_core::{
-    ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, SeatModelRoute, TaskId,
-};
+use hull_core::{Message, ProjectId, Role, RunId, Scope, SeatId, SeatModelRoute, TaskId};
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
     DeliverSeatMessageInput, HostProviderRouteSettings, ProviderRegistration, Runtime,
@@ -176,13 +174,7 @@ async fn host_lead_keeps_its_model_for_the_running_turn_and_uses_the_new_one_aft
 fn host_model_message(seat: SeatId, run: RunId) -> DeliverSeatMessageInput {
     DeliverSeatMessageInput {
         seat,
-        message: Message::new(
-            MessageId::new(),
-            Role::User,
-            vec![ContentBlock::Text {
-                text: "Hello".into(),
-            }],
-        ),
+        message: Message::from_text(Role::User, "Hello"),
         execution: SeatMessageExecution {
             run,
             work: None,
@@ -453,11 +445,7 @@ async fn generate_catalog_turn(
             task,
             Scope::of_project(project),
             seat,
-            vec![Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text { text: text.into() }],
-            )],
+            vec![Message::from_text(Role::User, text)],
             Some(32),
             None,
         )

@@ -60,13 +60,7 @@ async fn generate_project_read(
                 route,
                 max_output_tokens: Some(64),
             },
-            vec![Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "read file".into(),
-                }],
-            )],
+            vec![Message::from_text(Role::User, "read file")],
             None,
         )
         .await
@@ -306,13 +300,7 @@ async fn generate_after_root_change(
                 route: acceptance.route_id.clone(),
                 max_output_tokens: Some(64),
             },
-            vec![Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "inspect project".into(),
-                }],
-            )],
+            vec![Message::from_text(Role::User, "inspect project")],
             None,
         )
         .await
@@ -692,13 +680,7 @@ async fn project_file_tools_accept_parent_absolute_and_symlink_paths() {
                 route,
                 max_output_tokens: Some(256),
             },
-            vec![Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "inspect sibling files".into(),
-                }],
-            )],
+            vec![Message::from_text(Role::User, "inspect sibling files")],
             None,
         )
         .await

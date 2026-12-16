@@ -4,7 +4,7 @@ use futures_util::{
     StreamExt,
     future::{Either, select},
 };
-use hull_core::{ContentBlock, DecisionState, Message, MessageId, Role, SeatId, Timestamp};
+use hull_core::{ContentBlock, DecisionState, Message, Role, SeatId, Timestamp};
 use hull_runtime::{
     DecisionInboxFilter, DecisionReadContext, DeliverSeatMessageInput, SeatMessageExecution,
     testing::{text_turn, tool_calls_turn},
@@ -58,13 +58,7 @@ async fn live_question_continues(test_cx: &mut gpui::TestAppContext) {
         project: None,
         seat: SeatId::HULL_LEAD,
     };
-    let original = Message::new(
-        MessageId::new(),
-        Role::User,
-        vec![ContentBlock::Text {
-            text: "Choose a direction".into(),
-        }],
-    );
+    let original = Message::from_text(Role::User, "Choose a direction");
     let data = test_support::host_without_projects(runtime.clone(), executor.handle().clone());
     let (harness, window) = test_cx.add_window_view({
         let data = data.clone();

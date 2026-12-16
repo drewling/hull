@@ -27,13 +27,7 @@ async fn generate_hull_response(
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
                 seat: runtime.hull_seat_id(),
-                message: hull_core::Message::new(
-                    MessageId::new(),
-                    hull_core::Role::User,
-                    vec![hull_core::ContentBlock::Text {
-                        text: text.to_owned(),
-                    }],
-                ),
+                message: hull_core::Message::from_text(hull_core::Role::User, text.to_owned()),
                 execution: SeatMessageExecution {
                     run,
                     work: None,

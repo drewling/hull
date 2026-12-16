@@ -498,13 +498,7 @@ fn build_summary_request(
             .collect::<Vec<_>>(),
     )
     .map_err(|_| RuntimeError::CommandPayloadEncoding)?;
-    let instruction = Message::new(
-        MessageId::new(),
-        Role::System,
-        vec![ContentBlock::Text {
-            text: summary_instruction(what_to_keep),
-        }],
-    );
+    let instruction = Message::from_text(Role::System, summary_instruction(what_to_keep));
     let mut content = vec![ContentBlock::Text { text: history }];
     content.extend(
         crate::transcript_artifacts::image_artifacts(older)

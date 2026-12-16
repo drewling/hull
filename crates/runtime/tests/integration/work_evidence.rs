@@ -279,13 +279,7 @@ fn start_turn_with_run(
                     route: RouteId::from("primary"),
                     max_output_tokens: Some(128),
                 },
-                vec![Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "Do work".into(),
-                    }],
-                )],
+                vec![Message::from_text(Role::User, "Do work")],
                 None,
             )
             .await
@@ -307,13 +301,7 @@ async fn changed_missing_symlinked_or_other_project_evidence_is_rejected() {
             Arc::new(ScriptedProvider::new(vec![])),
         )
         .await;
-        let message = Message::new(
-            MessageId::new(),
-            Role::Assistant,
-            vec![ContentBlock::Text {
-                text: "a".repeat(1_048_577),
-            }],
-        );
+        let message = Message::from_text(Role::Assistant, "a".repeat(1_048_577));
         let artifact_project = if failure == "wrong-project" {
             ProjectId::new()
         } else {
@@ -384,13 +372,7 @@ async fn project_file_is_not_silently_accepted_as_completion_evidence() {
                 route: RouteId::from("primary"),
                 max_output_tokens: Some(128),
             },
-            vec![Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "Create the greeting".into(),
-                }],
-            )],
+            vec![Message::from_text(Role::User, "Create the greeting")],
             None,
         )
         .await
@@ -585,13 +567,7 @@ async fn create_large_outcome_evidence(
 ) -> Vec<ArtifactRef> {
     let mut evidence = Vec::new();
     for index in 0..count {
-        let message = Message::new(
-            MessageId::new(),
-            Role::Assistant,
-            vec![ContentBlock::Text {
-                text: format!("evidence item {index}"),
-            }],
-        );
+        let message = Message::from_text(Role::Assistant, format!("evidence item {index}"));
         evidence.push(
             runtime
                 .write_work_evidence_artifact(project, RunId::new(), &message)
@@ -819,12 +795,8 @@ async fn completed_evidence_fixture_with_media(
     let artifact_slot = Arc::new(Mutex::new(None));
     let provider = completion_provider(artifact_slot.clone());
     let runtime = fixture(&root, project, seat, task, provider).await;
-    let message = Message::new(
-        MessageId::new(),
-        Role::Assistant,
-        vec![ContentBlock::Text { text }],
-    )
-    .with_sender_label("Research seat".into());
+    let message =
+        Message::from_text(Role::Assistant, text).with_sender_label("Research seat".into());
     let expected_bytes = serde_json::to_vec(&message).unwrap();
     let mut artifact = runtime
         .write_work_evidence_artifact(project, RunId::new(), &message)

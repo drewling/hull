@@ -4,7 +4,7 @@ use std::{
     time::Duration,
 };
 
-use hull_core::{ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId};
+use hull_core::{ContentBlock, Message, ProjectId, Role, RunId, Scope, SeatId, TaskId};
 use hull_providers::RouteId;
 use hull_runtime::{
     DeliverSeatMessageInput, Runtime, SeatMessageExecution, ShutdownMode, ToolRegistration,
@@ -159,13 +159,7 @@ fn project_shell_message(
 ) -> DeliverSeatMessageInput {
     DeliverSeatMessageInput {
         seat,
-        message: Message::new(
-            MessageId::new(),
-            Role::User,
-            vec![ContentBlock::Text {
-                text: "Check shell output access".into(),
-            }],
-        ),
+        message: Message::from_text(Role::User, "Check shell output access"),
         execution: SeatMessageExecution {
             run,
             work: Some((Scope::of_project(project), task)),
@@ -518,13 +512,7 @@ async fn shell_output_storage_failure_is_reported_without_replaying_the_command(
 fn shell_message(runtime: &Runtime, run: RunId, route: &str) -> DeliverSeatMessageInput {
     DeliverSeatMessageInput {
         seat: runtime.hull_seat_id(),
-        message: Message::new(
-            MessageId::new(),
-            Role::User,
-            vec![ContentBlock::Text {
-                text: "Run shell".into(),
-            }],
-        ),
+        message: Message::from_text(Role::User, "Run shell"),
         execution: SeatMessageExecution {
             run,
             work: None,
@@ -1002,11 +990,7 @@ async fn leftover_child(child: &str, cancel: bool, cleaned: bool) {
     let mut followups = Vec::new();
     for text in sent {
         let mut input = project_shell_message(seat, project, task, RunId::new());
-        input.message = Message::new(
-            MessageId::new(),
-            Role::User,
-            vec![ContentBlock::Text { text: text.into() }],
-        );
+        input.message = Message::from_text(Role::User, text);
         followups.push(
             runtime
                 .send_to_seat_with_cancellation(input, tokio_util::sync::CancellationToken::new())

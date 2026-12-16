@@ -1214,13 +1214,7 @@ mod tests {
             .unwrap();
         let tasks = [TaskId::new(), TaskId::new(), TaskId::new(), TaskId::new()];
         let replies = tasks.map(|task| {
-            let mut input = Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "check".into(),
-                }],
-            );
+            let mut input = Message::from_text(Role::User, "check");
             if tasks[2..].contains(&task) {
                 input.set_reply_group(&tasks[2..]);
             }
@@ -1304,13 +1298,7 @@ mod tests {
                 task,
                 title: "Task".into(),
                 owner: seat,
-                input: vec![Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "start".into(),
-                    }],
-                )],
+                input: vec![Message::from_text(Role::User, "start")],
             })
             .unwrap();
         let run = RunId::new();

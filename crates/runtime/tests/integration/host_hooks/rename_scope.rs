@@ -84,13 +84,7 @@ async fn rejects_redirect(change_project: bool) {
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
                 seat: runtime.hull_seat_id(),
-                message: Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "Rename the seat".into(),
-                    }],
-                ),
+                message: Message::from_text(Role::User, "Rename the seat"),
                 execution: SeatMessageExecution {
                     run,
                     work: None,

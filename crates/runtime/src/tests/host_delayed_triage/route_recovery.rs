@@ -234,13 +234,7 @@ async fn hull_pages_active_work_without_exposing_archived_projects() {
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
                 seat: runtime.hull_seat_id(),
-                message: Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "Inspect work".into(),
-                    }],
-                ),
+                message: Message::from_text(Role::User, "Inspect work"),
                 execution: SeatMessageExecution {
                     run: RunId::new(),
                     work: None,
@@ -317,13 +311,7 @@ async fn away_transition_routes_waiting_question_when_drain_starts_after_commit(
                 route: RouteId::from("lead-route"),
                 max_output_tokens: None,
             },
-            vec![Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "Proceed".into(),
-                }],
-            )],
+            vec![Message::from_text(Role::User, "Proceed")],
             None,
         )
         .await

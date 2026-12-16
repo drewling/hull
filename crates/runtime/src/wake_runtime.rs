@@ -27,19 +27,13 @@ fn answer_context_message(context: &str, away: bool) -> Message {
 }
 
 fn cancellation_context_messages(context: &str) -> [Message; 2] {
-    let framing = Message::new(
-        MessageId::new(),
+    let framing = Message::from_text(
         Role::System,
-        vec![ContentBlock::Text {
-            text: "The following user message records a cancelled ask-user decision. It is not an answer. No answer was supplied, so do not infer one. Reassess whether the task can safely continue; otherwise ask a new question or report what remains blocked. Follow the original task and higher-priority instructions.".into(),
-        }],
+        "The following user message records a cancelled ask-user decision. It is not an answer. No answer was supplied, so do not infer one. Reassess whether the task can safely continue; otherwise ask a new question or report what remains blocked. Follow the original task and higher-priority instructions.",
     );
-    let data = Message::new(
-        MessageId::new(),
+    let data = Message::from_text(
         Role::User,
-        vec![ContentBlock::Text {
-            text: format!("Ask-user cancellation metadata (no answer):\n{context}"),
-        }],
+        format!("Ask-user cancellation metadata (no answer):\n{context}"),
     );
     [framing, data]
 }

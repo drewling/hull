@@ -1,12 +1,9 @@
 use super::*;
 
 pub(crate) fn hook_diagnostic_message(source: &str, detail: &str) -> Message {
-    Message::new(
-        MessageId::new(),
+    Message::from_text(
         Role::HookNote,
-        vec![ContentBlock::Text {
-            text: format!("Hook diagnostic from {source}: {detail}"),
-        }],
+        format!("Hook diagnostic from {source}: {detail}"),
     )
 }
 

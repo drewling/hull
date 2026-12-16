@@ -1,5 +1,5 @@
 use hull_core::{
-    ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId, ToolOutcome,
+    ContentBlock, Message, ProjectId, Role, RunId, Scope, SeatId, TaskId, ToolOutcome,
 };
 use hull_providers::RouteId;
 use hull_runtime::{
@@ -89,12 +89,9 @@ async fn a_project_with_two_folders_resolves_each_path_to_the_folder_it_names() 
                 route,
                 max_output_tokens: Some(256),
             },
-            vec![Message::new(
-                MessageId::new(),
+            vec![Message::from_text(
                 Role::User,
-                vec![ContentBlock::Text {
-                    text: "Read both READMEs and note the API.".into(),
-                }],
+                "Read both READMEs and note the API.",
             )],
             None,
         )

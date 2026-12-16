@@ -117,20 +117,8 @@ async fn internal_system_messages_in_history_are_not_displayed(test_cx: &mut gpu
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
     let run = RunId::new();
-    let system = Message::new(
-        MessageId::new(),
-        Role::System,
-        vec![ContentBlock::Text {
-            text: "Internal system prompt".into(),
-        }],
-    );
-    let answer = Message::new(
-        MessageId::new(),
-        Role::Assistant,
-        vec![ContentBlock::Text {
-            text: "Visible answer".into(),
-        }],
-    );
+    let system = Message::from_text(Role::System, "Internal system prompt");
+    let answer = Message::from_text(Role::Assistant, "Visible answer");
     let (_executor, host) = open_seeded_host_history(root.path());
     let target = SeatViewTarget {
         project: None,
@@ -249,13 +237,7 @@ fn send_host_history_with_provider(
                 .send_to_seat_with_cancellation(
                     DeliverSeatMessageInput {
                         seat: runtime.hull_seat_id(),
-                        message: Message::new(
-                            MessageId::new(),
-                            Role::User,
-                            vec![ContentBlock::Text {
-                                text: prompt.into(),
-                            }],
-                        ),
+                        message: Message::from_text(Role::User, prompt),
                         execution: SeatMessageExecution {
                             run,
                             work: None,
@@ -313,13 +295,7 @@ async fn revealing_a_handoff_loads_all_older_runs_through_history_callbacks(
             .await
             .unwrap();
         for (index, task) in tasks.into_iter().enumerate() {
-            let message = Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: format!("Prompt {index}"),
-                }],
-            );
+            let message = Message::from_text(Role::User, format!("Prompt {index}"));
             runtime
                 .create_task_with_input(
                     project,
@@ -1051,13 +1027,7 @@ async fn held_descriptor_read_reloads_new_run(
                         route: RouteId::from("local"),
                         max_output_tokens: Some(32),
                     },
-                    vec![Message::new(
-                        MessageId::new(),
-                        Role::User,
-                        vec![ContentBlock::Text {
-                            text: "Earlier task".into(),
-                        }],
-                    )],
+                    vec![Message::from_text(Role::User, "Earlier task")],
                     None,
                 )
                 .await
@@ -1162,13 +1132,7 @@ async fn held_descriptor_read_reloads_new_run(
                 route: RouteId::from("local"),
                 max_output_tokens: Some(32),
             },
-            vec![Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "New task".into(),
-                }],
-            )],
+            vec![Message::from_text(Role::User, "New task")],
             None,
         ))
         .unwrap();
@@ -1413,11 +1377,7 @@ fn terminal_history_displays_failed_interrupted_and_stopped_runs(
                         high_water_sequence: Some(1),
                         blocks: vec![TranscriptMessageBlock {
                             sequence: 1,
-                            message: Message::new(
-                                MessageId::new(),
-                                Role::Assistant,
-                                vec![ContentBlock::Text { text: text.into() }],
-                            ),
+                            message: Message::from_text(Role::Assistant, text),
                             committed_at: None,
                         }],
                         fragment: None,
@@ -1631,13 +1591,7 @@ fn human_bubbles_hug_short_text_and_wrap_in_a_tile(cx: &mut gpui::TestAppContext
     cx.update(crate::theme::init_test_app);
     let run = RunId::new();
     let (_root, _executor, view, window) = mount_fragment_history(cx, run);
-    let user = |text: &str| {
-        Message::new(
-            MessageId::new(),
-            Role::User,
-            vec![ContentBlock::Text { text: text.into() }],
-        )
-    };
+    let user = |text: &str| Message::from_text(Role::User, text);
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
             view.run = Some(run);
@@ -1867,20 +1821,8 @@ fn oversized_mixed_message_is_validated_before_one_row_is_inserted(
     let large = oversized_mixed_message();
     let (first, continuation, last) = mixed_message_fragments(run, &large, false);
     let (_root, _executor, view, window) = mount_fragment_history(test_cx, run);
-    let before = Message::new(
-        MessageId::new(),
-        Role::User,
-        vec![ContentBlock::Text {
-            text: "before oversized message".into(),
-        }],
-    );
-    let after = Message::new(
-        MessageId::new(),
-        Role::Assistant,
-        vec![ContentBlock::Text {
-            text: "after oversized message".into(),
-        }],
-    );
+    let before = Message::from_text(Role::User, "before oversized message");
+    let after = Message::from_text(Role::Assistant, "after oversized message");
     let before_cursor = TranscriptCursor::new(None, run, Some(0), 2);
     let after_cursor = last.next_cursor;
     let page = |message, sequence, next_cursor| hull_core::TranscriptPage {

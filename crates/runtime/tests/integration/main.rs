@@ -73,13 +73,7 @@ pub(crate) fn chat_input(
 ) -> hull_runtime::DeliverSeatMessageInput {
     hull_runtime::DeliverSeatMessageInput {
         seat,
-        message: hull_core::Message::new(
-            hull_core::MessageId::new(),
-            hull_core::Role::User,
-            vec![hull_core::ContentBlock::Text {
-                text: text.to_owned(),
-            }],
-        ),
+        message: hull_core::Message::from_text(hull_core::Role::User, text.to_owned()),
         execution: hull_runtime::SeatMessageExecution {
             run,
             work: None,

@@ -1,8 +1,7 @@
 use crate::runtime_error::RuntimeStoreFailure;
 use crate::{Runtime, RuntimeError};
 use hull_core::{
-    ContentBlock, ContentHash, Message, MessageId, ProjectId, ProjectRelativePath, Role, SeatId,
-    SourceRevision,
+    ContentHash, Message, ProjectId, ProjectRelativePath, Role, SeatId, SourceRevision,
 };
 use hull_core::{ProjectFolders, ProjectRecord};
 use serde::{Deserialize, Serialize};
@@ -432,15 +431,7 @@ pub(crate) fn system_messages(layers: &[PromptContextLayer]) -> Vec<Message> {
     layers
         .iter()
         .filter(|item| !item.content.is_empty())
-        .map(|item| {
-            Message::new(
-                MessageId::new(),
-                Role::System,
-                vec![ContentBlock::Text {
-                    text: item.content.clone(),
-                }],
-            )
-        })
+        .map(|item| Message::from_text(Role::System, item.content.clone()))
         .collect()
 }
 

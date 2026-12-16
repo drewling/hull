@@ -71,13 +71,7 @@ async fn inline_skill_mentions_load_in_hull_chat_and_seat_turns() {
         .send_to_seat_with_cancellation(
             crate::DeliverSeatMessageInput {
                 seat: runtime.hull_seat_id(),
-                message: Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: MESSAGE.into(),
-                    }],
-                ),
+                message: Message::from_text(Role::User, MESSAGE),
                 execution: crate::SeatMessageExecution {
                     run: RunId::new(),
                     work: None,
@@ -150,24 +144,9 @@ async fn leading_skill_invocation_keeps_the_typed_message_and_loads_the_skill_on
         vec![ToolRegistration::skill(&home)],
     )
     .await;
-    let typed = Message::new(
-        MessageId::new(),
-        Role::User,
-        vec![ContentBlock::Text {
-            text: LEADING.into(),
-        }],
-    );
+    let typed = Message::from_text(Role::User, LEADING);
     let id = typed.id();
-    for message in [
-        typed,
-        Message::new(
-            MessageId::new(),
-            Role::User,
-            vec![ContentBlock::Text {
-                text: "thanks".into(),
-            }],
-        ),
-    ] {
+    for message in [typed, Message::from_text(Role::User, "thanks")] {
         runtime
             .send_to_seat_with_cancellation(
                 crate::DeliverSeatMessageInput {
@@ -265,13 +244,7 @@ async fn hull_chat_acts_on_a_named_skill_with_described_tools() {
         .send_to_seat_with_cancellation(
             crate::DeliverSeatMessageInput {
                 seat: runtime.hull_seat_id(),
-                message: Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "yo can you use /aside to setup the google drive mcp for drewl? https://developers.google.com/workspace/drive/api/guides/configure-mcp-server".into(),
-                    }],
-                ),
+                message: Message::from_text(Role::User, "yo can you use /aside to setup the google drive mcp for drewl? https://developers.google.com/workspace/drive/api/guides/configure-mcp-server"),
                 execution: crate::SeatMessageExecution {
                     run: RunId::new(),
                     work: None,
@@ -345,13 +318,7 @@ async fn mid_sentence_skill_mention_loads_before_the_first_model_call() {
         .send_to_seat_with_cancellation(
             crate::DeliverSeatMessageInput {
                 seat: runtime.hull_seat_id(),
-                message: Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "yo can you use /aside to setup the google drive mcp for drewl? https://developers.google.com/workspace/drive/api/guides/configure-mcp-server".into(),
-                    }],
-                ),
+                message: Message::from_text(Role::User, "yo can you use /aside to setup the google drive mcp for drewl? https://developers.google.com/workspace/drive/api/guides/configure-mcp-server"),
                 execution: crate::SeatMessageExecution {
                     run: RunId::new(),
                     work: None,

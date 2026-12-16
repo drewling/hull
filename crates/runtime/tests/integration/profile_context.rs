@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use hull_core::{
-    Actor, ContentBlock, Message, MessageId, PresenceMode, ProjectId, Role, RunId, Scope, SeatId,
+    Actor, ContentBlock, Message, PresenceMode, ProjectId, Role, RunId, Scope, SeatId,
     SetPresenceInput, TaskId,
 };
 use hull_runtime::{
@@ -49,15 +49,7 @@ async fn away_profile_reaches_all_seat_kinds_as_untrusted_non_system_context() {
         .seat
         .unwrap();
     crate::set_away(&runtime, Actor::User).await;
-    let message = || {
-        Message::new(
-            MessageId::new(),
-            Role::User,
-            vec![ContentBlock::Text {
-                text: "Proceed".into(),
-            }],
-        )
-    };
+    let message = || Message::from_text(Role::User, "Proceed");
     runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {

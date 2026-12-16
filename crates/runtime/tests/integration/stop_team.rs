@@ -1,9 +1,6 @@
 use std::{sync::Arc, time::Duration};
 
-use hull_core::{
-    ContentBlock, Message, MessageId, ProjectId, Role, RunId, RunState, Scope, SeatId,
-    SeatModelRoute, TaskId,
-};
+use hull_core::{Message, ProjectId, Role, RunId, RunState, Scope, SeatId, SeatModelRoute, TaskId};
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
     DeliverSeatMessageInput, ProviderRegistration, RunHandle, Runtime, SeatMessageExecution,
@@ -30,11 +27,7 @@ async fn send(
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
                 seat,
-                message: Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text { text: text.into() }],
-                ),
+                message: Message::from_text(Role::User, text),
                 execution: SeatMessageExecution {
                     run,
                     work: Some((Scope::of_project(project), task)),

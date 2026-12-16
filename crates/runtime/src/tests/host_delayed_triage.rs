@@ -25,13 +25,7 @@ fn spawn_busy_hull(
             .send_to_seat_with_cancellation(
                 DeliverSeatMessageInput {
                     seat: runtime.hull_seat_id(),
-                    message: Message::new(
-                        MessageId::new(),
-                        Role::User,
-                        vec![ContentBlock::Text {
-                            text: "Keep Hull busy".into(),
-                        }],
-                    ),
+                    message: Message::from_text(Role::User, "Keep Hull busy"),
                     execution: SeatMessageExecution {
                         run: RunId::new(),
                         work: None,
@@ -751,13 +745,7 @@ async fn ask_for_triage(runtime: &Runtime, project: ProjectId, seat: SeatId) {
                 route: RouteId::from("lead-route"),
                 max_output_tokens: None,
             },
-            vec![Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "Proceed".into(),
-                }],
-            )],
+            vec![Message::from_text(Role::User, "Proceed")],
             None,
         )
         .await

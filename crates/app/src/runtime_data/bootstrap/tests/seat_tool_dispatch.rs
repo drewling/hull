@@ -1,6 +1,6 @@
 use super::super::{RuntimeProjectData, WorkStartPlan};
 use hull_core::CreateWorkInput;
-use hull_core::{ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId};
+use hull_core::{Message, ProjectId, Role, RunId, Scope, SeatId, TaskId};
 use hull_runtime::testing::{ScriptedProvider, text_turn, tool_calls_turn};
 use hull_runtime::{
     ConfiguredRouteSummary, HostProviderRouteSettings, ProviderRegistration, Runtime, ShutdownMode,
@@ -108,11 +108,7 @@ async fn different_seats_start_while_a_long_shell_tool_is_running() {
                 outcome: text.into(),
                 done_condition: "The task completes".into(),
                 owner: seat,
-                input: vec![Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text { text: text.into() }],
-                )],
+                input: vec![Message::from_text(Role::User, text)],
             },
             explicit_seat: Some(seat),
             run: RunId::new(),
@@ -315,13 +311,7 @@ fn app_hook_work_plan(project: ProjectId, title: &str, prompt: &str) -> WorkStar
             outcome: "A configured prompt hook controls provider dispatch".into(),
             done_condition: "The applied hook result is visible in the transcript".into(),
             owner: SeatId::new(),
-            input: vec![Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: prompt.into(),
-                }],
-            )],
+            input: vec![Message::from_text(Role::User, prompt)],
         },
         explicit_seat: None,
         run: RunId::new(),

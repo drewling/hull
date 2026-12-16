@@ -485,13 +485,10 @@ async fn complete_fixture_work(
     task: hull_core::TaskId,
     owner: SeatId,
 ) {
-    use hull_core::{ContentBlock, Message, MessageId, Role, RunId};
-    let messages = vec![Message::new(
-        MessageId::new(),
+    use hull_core::{Message, Role, RunId};
+    let messages = vec![Message::from_text(
         Role::User,
-        vec![ContentBlock::Text {
-            text: "Record the completed result".into(),
-        }],
+        "Record the completed result",
     )];
     runtime
         .generate(
@@ -580,12 +577,9 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
             outcome: "A durable result".to_owned(),
             done_condition: "The result is accepted".to_owned(),
             owner,
-            input: vec![hull_core::Message::new(
-                hull_core::MessageId::new(),
+            input: vec![hull_core::Message::from_text(
                 hull_core::Role::User,
-                vec![hull_core::ContentBlock::Text {
-                    text: "Do the requested work.".into(),
-                }],
+                "Do the requested work.",
             )],
         }))
         .expect("work is created");
@@ -804,12 +798,9 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
             outcome: "A durable retry".to_owned(),
             done_condition: "The retry is accepted".to_owned(),
             owner,
-            input: vec![hull_core::Message::new(
-                hull_core::MessageId::new(),
+            input: vec![hull_core::Message::from_text(
                 hull_core::Role::User,
-                vec![hull_core::ContentBlock::Text {
-                    text: "Do the requested work.".into(),
-                }],
+                "Do the requested work.",
             )],
         }))
         .unwrap();
@@ -849,12 +840,9 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
                 outcome: "Done".into(),
                 done_condition: "Reviewed".into(),
                 owner,
-                input: vec![hull_core::Message::new(
-                    hull_core::MessageId::new(),
+                input: vec![hull_core::Message::from_text(
                     hull_core::Role::User,
-                    vec![hull_core::ContentBlock::Text {
-                        text: "Do the requested work.".into(),
-                    }],
+                    "Do the requested work.",
                 )],
             }))
             .unwrap();
@@ -1594,12 +1582,9 @@ async fn follow_up_opens_the_delivering_seat_with_the_result_as_context(
             outcome: "A checked release".to_owned(),
             done_condition: "The checks pass".to_owned(),
             owner: reviewer,
-            input: vec![hull_core::Message::new(
-                hull_core::MessageId::new(),
+            input: vec![hull_core::Message::from_text(
                 hull_core::Role::User,
-                vec![hull_core::ContentBlock::Text {
-                    text: "Run the release check.".into(),
-                }],
+                "Run the release check.",
             )],
         }))
         .expect("work is created");
@@ -1612,12 +1597,9 @@ async fn follow_up_opens_the_delivering_seat_with_the_result_as_context(
                 route: RouteId::from("team-route"),
                 max_output_tokens: None,
             },
-            vec![hull_core::Message::new(
-                hull_core::MessageId::new(),
+            vec![hull_core::Message::from_text(
                 hull_core::Role::User,
-                vec![hull_core::ContentBlock::Text {
-                    text: "Run the release check.".into(),
-                }],
+                "Run the release check.",
             )],
             None,
         ))

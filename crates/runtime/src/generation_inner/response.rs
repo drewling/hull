@@ -71,11 +71,7 @@ pub(super) async fn run(
                     turn.tool_calls.len()
                 )
             };
-            let note = Message::new(
-                MessageId::new(),
-                Role::System,
-                vec![ContentBlock::Text { text: notice }],
-            );
+            let note = Message::from_text(Role::System, notice);
             *transcript_sequence = transcript_sequence.saturating_add(1);
             runtime.persist_transcript(run, attempt, note).await?;
         }
@@ -112,15 +108,8 @@ pub(super) async fn run(
             && !cancellation.is_cancelled()
         {
             // The model must still see the rejected draft the feedback refers to.
-            let draft = (!final_text.trim().is_empty()).then(|| {
-                Message::new(
-                    MessageId::new(),
-                    Role::Assistant,
-                    vec![ContentBlock::Text {
-                        text: std::mem::take(final_text),
-                    }],
-                )
-            });
+            let draft = (!final_text.trim().is_empty())
+                .then(|| Message::from_text(Role::Assistant, std::mem::take(final_text)));
             let feedback = format!(
                 "Stop hook requested one bounded continuation. Reason: {}",
                 hooks::redact_sensitive_text(&reason)

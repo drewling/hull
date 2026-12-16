@@ -683,20 +683,8 @@ async fn anthropic_provider_sends_bearer_and_subscription_beta_for_oauth_session
     let request = crate::ProviderRequest::new(
         route,
         vec![
-            hull_core::Message::new(
-                hull_core::MessageId::new(),
-                hull_core::Role::System,
-                vec![hull_core::ContentBlock::Text {
-                    text: "Hull system instructions".to_owned(),
-                }],
-            ),
-            hull_core::Message::new(
-                hull_core::MessageId::new(),
-                hull_core::Role::User,
-                vec![hull_core::ContentBlock::Text {
-                    text: "hello".to_owned(),
-                }],
-            ),
+            hull_core::Message::from_text(hull_core::Role::System, "Hull system instructions"),
+            hull_core::Message::from_text(hull_core::Role::User, "hello"),
         ],
         Vec::new(),
         Some(64),

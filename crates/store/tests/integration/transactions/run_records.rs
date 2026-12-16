@@ -11,13 +11,8 @@ fn transcript_messages_survive_reopen_in_order() {
     let run = context.id;
     store.begin_run(&context).unwrap();
     let attempt = hull_core::AttemptId::FIRST;
-    let first = hull_core::Message::new(
-        hull_core::MessageId::new(),
-        hull_core::Role::Assistant,
-        vec![hull_core::ContentBlock::Text {
-            text: "durable assistant output".to_owned(),
-        }],
-    );
+    let first =
+        hull_core::Message::from_text(hull_core::Role::Assistant, "durable assistant output");
     let committed = store.append_transcript(run, attempt, &first).unwrap();
     assert_eq!(committed.run, run);
     assert_eq!(committed.owner, owner);
@@ -25,14 +20,9 @@ fn transcript_messages_survive_reopen_in_order() {
     store
         .finish_run(run, hull_core::RunState::Completed, owner, None)
         .unwrap();
-    let summary = hull_core::Message::new(
-        hull_core::MessageId::new(),
-        hull_core::Role::Assistant,
-        vec![hull_core::ContentBlock::Text {
-            text: "summary of completed output".to_owned(),
-        }],
-    )
-    .with_covered_up_to(first.id());
+    let summary =
+        hull_core::Message::from_text(hull_core::Role::Assistant, "summary of completed output")
+            .with_covered_up_to(first.id());
     let compacted = store.append_transcript(run, attempt, &summary).unwrap();
     assert_eq!(compacted, committed);
     drop(store);

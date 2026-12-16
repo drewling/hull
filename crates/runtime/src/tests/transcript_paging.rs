@@ -82,13 +82,7 @@ async fn check_fragment_scope_and_append(
                 .append_transcript(
                     run,
                     AttemptId::FIRST,
-                    &Message::new(
-                        MessageId::new(),
-                        Role::User,
-                        vec![ContentBlock::Text {
-                            text: "newer".into(),
-                        }],
-                    ),
+                    &Message::from_text(Role::User, "newer"),
                 )
                 .map(|_| ())
         })
@@ -191,15 +185,8 @@ async fn oversized_transcript_message_has_a_continuation_instead_of_failing_the_
 #[tokio::test]
 async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking() {
     let directory = TempDir::new().unwrap();
-    let message = |sequence| {
-        Message::new(
-            MessageId::new(),
-            Role::User,
-            vec![ContentBlock::Text {
-                text: format!("transcript message {sequence}"),
-            }],
-        )
-    };
+    let message =
+        |sequence| Message::from_text(Role::User, format!("transcript message {sequence}"));
     let (runtime, project, seat, run) =
         open_transcript_fixture(&directory, vec![message(0), message(1)]).await;
     let wakes_before_read = pending_wakes(&runtime, project).await;

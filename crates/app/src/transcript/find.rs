@@ -1053,13 +1053,7 @@ mod tests {
                             run,
                             kind: TranscriptRowKind::Block(TranscriptMessageBlock {
                                 sequence: 0,
-                                message: Message::new(
-                                    MessageId::new(),
-                                    Role::User,
-                                    vec![ContentBlock::Text {
-                                        text: "écho older".into(),
-                                    }],
-                                ),
+                                message: Message::from_text(Role::User, "écho older"),
                                 committed_at: None,
                             }),
                         },

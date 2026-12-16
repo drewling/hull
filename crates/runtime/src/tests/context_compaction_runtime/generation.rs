@@ -27,13 +27,7 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
         .create_seat(project, seat, "compaction-worker".into(), "worker".into())
         .await
         .unwrap();
-    let source_message = Message::new(
-        MessageId::new(),
-        Role::User,
-        vec![ContentBlock::Text {
-            text: "inspect the large output and finish".into(),
-        }],
-    );
+    let source_message = Message::from_text(Role::User, "inspect the large output and finish");
     let source_input = vec![source_message.clone()];
     runtime
         .create_task_with_input(
@@ -100,12 +94,9 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
     let (reopened, _, _) =
         compaction_runtime_with_tool(root.path(), calls, observed_requests.clone(), None, None);
     let followup_task = TaskId::new();
-    let followup_input = vec![Message::new(
-        MessageId::new(),
+    let followup_input = vec![Message::from_text(
         Role::System,
-        vec![ContentBlock::Text {
-            text: "Continue the accepted source work.".into(),
-        }],
+        "Continue the accepted source work.",
     )];
     reopened
         .create_task_with_input(
@@ -126,12 +117,9 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
                 route: RouteId::from("scripted-route"),
                 max_output_tokens: Some(1024),
             },
-            vec![Message::new(
-                MessageId::new(),
+            vec![Message::from_text(
                 Role::User,
-                vec![ContentBlock::Text {
-                    text: "continue the same conversation".into(),
-                }],
+                "continue the same conversation",
             )],
             None,
         )

@@ -4,8 +4,8 @@ mod timeouts;
 
 use futures_util::{StreamExt, stream};
 use hull_core::{
-    AttemptId, Message, MessageId, ProjectId, ProviderCallId, Role, RunId, Scope, SeatId, TaskId,
-    TokenUsage, ToolOutcome,
+    AttemptId, Message, ProjectId, ProviderCallId, Role, RunId, Scope, SeatId, TaskId, TokenUsage,
+    ToolOutcome,
 };
 use hull_providers::{
     Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest,
@@ -268,12 +268,9 @@ fn generate_command(
                     route,
                     max_output_tokens: Some(64),
                 },
-                vec![Message::new(
-                    MessageId::new(),
+                vec![Message::from_text(
                     Role::User,
-                    vec![hull_core::ContentBlock::Text {
-                        text: "run the registered process tool".into(),
-                    }],
+                    "run the registered process tool",
                 )],
                 None,
             )

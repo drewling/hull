@@ -9,9 +9,7 @@ use crate::{
         },
     },
 };
-use hull_core::{
-    AttemptId, ContentBlock, Message, MessageId, Role, RunContext, ToolCall, ToolOutcome,
-};
+use hull_core::{AttemptId, Message, Role, RunContext, ToolCall, ToolOutcome};
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
 
@@ -112,13 +110,7 @@ pub(crate) async fn dispatch(
                     )
                 };
             };
-            let message = Message::new(
-                MessageId::new(),
-                Role::HookNote,
-                vec![ContentBlock::Text {
-                    text: notice.clone(),
-                }],
-            );
+            let message = Message::from_text(Role::HookNote, notice.clone());
             if runtime
                 .persist_transcript(context.run, attempt, message)
                 .await

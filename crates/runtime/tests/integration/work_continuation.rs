@@ -1,5 +1,5 @@
 use hull_core::{
-    ArtifactRef, ContentBlock, ContentHash, CreateWorkInput, Message, MessageId, ProjectId,
+    ArtifactRef, ContentBlock, ContentHash, CreateWorkInput, Message, ProjectId,
     ProjectRelativePath, Role, RunId, Scope, SeatId, TaskId, TodoItem, TodoItemId, TodoStatus,
     ToolOutcome,
 };
@@ -62,11 +62,7 @@ async fn send(runtime: &Runtime, project: ProjectId, seat: SeatId, task: TaskId,
                     route: RouteId::from("fixture"),
                     max_output_tokens: None,
                 },
-                message: Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text { text: text.into() }],
-                ),
+                message: Message::from_text(Role::User, text),
             },
             tokio_util::sync::CancellationToken::new(),
         )
@@ -317,12 +313,9 @@ async fn work_outcome_tool_pages_maximum_text_and_evidence_with_run_owner_scope(
             outcome: "Persist the result".into(),
             done_condition: "Record a completion".into(),
             owner: worker,
-            input: vec![hull_core::Message::new(
-                hull_core::MessageId::new(),
+            input: vec![hull_core::Message::from_text(
                 hull_core::Role::User,
-                vec![hull_core::ContentBlock::Text {
-                    text: "Do the requested work.".into(),
-                }],
+                "Do the requested work.",
             )],
         })
         .await

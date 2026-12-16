@@ -280,12 +280,9 @@ fn tab_reveals_a_clipped_transcript_copy_action(test_cx: &mut gpui::TestAppConte
     let root = tempfile::tempdir().unwrap();
     let messages = (0..12)
         .map(|index| {
-            Message::new(
-                MessageId::new(),
+            Message::from_text(
                 Role::Assistant,
-                vec![ContentBlock::Text {
-                    text: format!("Message {index} with enough text to scroll."),
-                }],
+                format!("Message {index} with enough text to scroll."),
             )
         })
         .collect();
@@ -784,12 +781,9 @@ fn consecutive_tool_calls_share_one_row_that_opens_in_order(test_cx: &mut gpui::
         ),
     };
     messages.extend(shell_round("npm run lint", Some(failure)).1);
-    messages.push(Message::new(
-        MessageId::new(),
+    messages.push(Message::from_text(
         Role::Assistant,
-        vec![ContentBlock::Text {
-            text: "Lint found two problems.".into(),
-        }],
+        "Lint found two problems.",
     ));
     messages.extend(shell_round("npm run lint -- --fix", Some(success("fixed"))).1);
     let (_executor, _view, window) = mount_tool_history(test_cx, root.path(), messages);
@@ -923,14 +917,7 @@ fn tool_group_keeps_interleaved_thinking_in_order(test_cx: &mut gpui::TestAppCon
     }
     // Thinking before the answer ends the stretch; the answer itself stays outside it.
     messages.push(
-        Message::new(
-            MessageId::new(),
-            Role::Assistant,
-            vec![ContentBlock::Text {
-                text: "All five ran.".into(),
-            }],
-        )
-        .with_reasoning_summary("Wrapping up."),
+        Message::from_text(Role::Assistant, "All five ran.").with_reasoning_summary("Wrapping up."),
     );
     let (_executor, view, window) = mount_tool_history(test_cx, root.path(), messages);
     window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(600.)));

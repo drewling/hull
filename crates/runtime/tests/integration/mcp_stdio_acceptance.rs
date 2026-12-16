@@ -271,12 +271,9 @@ async fn generate_command(
                 route: RouteId::from(ROUTE),
                 max_output_tokens: Some(64),
             },
-            vec![Message::new(
-                MessageId::new(),
+            vec![Message::from_text(
                 Role::User,
-                vec![ContentBlock::Text {
-                    text: "call the discovered echo tool".into(),
-                }],
+                "call the discovered echo tool",
             )],
             None,
         )
