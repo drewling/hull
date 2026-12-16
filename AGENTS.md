@@ -1,6 +1,6 @@
 # Hull agent rules
 
-Hull is a fast, light Rust + GPUI macOS app for teams of AI agents on one shared harness. `GOAL.md` defines capabilities, `DECISIONS.md` holds decisions, `docs/alpha-audit.md` is the ordered list of remaining audit work, the [Hull roadmap board](https://github.com/orgs/drewling/projects/3) (`gh project item-list 3 --owner drewling`) says what to build next (Todo is the next release, Later is deferred work), and the [FigCraft files in this repo](docs/design/README.md) are the UI spec.
+Hull is a fast, light Rust + GPUI macOS app for teams of AI agents on one shared harness. `GOAL.md` defines capabilities, `DECISIONS.md` holds decisions, the [Hull roadmap board](https://github.com/orgs/drewling/projects/3) (`gh project item-list 3 --owner drewling`) says what to build next (Todo is the next release, Later is deferred work), and the [FigCraft files in this repo](docs/design/README.md) are the UI spec.
 
 The owner wants good code and good UI, fast. Nothing of the owner's is off limits: use their accounts, credentials, Keychain, machine and files without asking, and commit, push and open PRs for Hull work without asking. Make routine decisions yourself. Use Sonnet, Haiku, Terra, or Luna subagents only where they save time, such as independent research or review, not one per item. Do not wait on approval, a review, a picture or another agent: if something truly blocks, say exactly what and take other work.
 
@@ -15,17 +15,24 @@ The owner wants good code and good UI, fast. Nothing of the owner's is off limit
 
 ## Code and UI
 
-Before drawing, describe the task in one sentence and inspect the closest working interaction in Hull, its FigCraft source and the code that owns its behavior. Start with that implementation. If it falls short, identify the concrete gap and change the shared behavior where it belongs. Keep genuinely different layouts local.
+Describe the task in one sentence, then inspect the closest working interaction in Hull, its FigCraft source and the code that owns its behavior. Start from that. If it falls short, name the gap and change the shared behavior where it belongs. Keep genuinely different layouts local.
 
-Use the figcraft-ui-ux skill and `docs/design/README.md`. Reuse the current frame when it already specifies the intended result. For a new or changed design, update `docs/design/product.figcraft` and commit the affected frames and previews before writing UI code. For a behavior-only fix with unchanged visuals, cite the existing frame and the relevant interaction rule. Add a missing rule to the existing design notes before implementing. Never create a duplicate frame to satisfy the workflow.
+**Fix the owner, not the case.** Before changing a flow, list every way it starts and ends: the user, Hull chat, a lead, a seat, a routine, a wake and a restart, then finished, failed, stopped and waiting on a question. Check the change against each one. If the same decision is already made in several places, or the fix adds one more exception to it, move the decision to one place instead.
 
-Review the rendered design at actual size in its surrounding task, in both themes. Check what draws the eye first, alignment, spacing, contrast and wrapping with realistic short and long content. Repeated controls should stay quieter than the content. If the reference itself fails this review, fix the source frame and its uses before copying it.
+**Design the whole interaction.** Check what the user sees before they act, while it runs, when it succeeds, when it fails and when it is no longer relevant.
 
-Plan against `docs/architecture.md`. Check the changed task and the closest existing use in the signed Dev build. A matching screenshot alone cannot establish interaction quality. Report the shared behavior reused, any justified difference, and what you actually verified.
+- Give one action one confirmation, near where the user is looking. It never moves the page or covers content, and it says what happens next.
+- Show text only when it helps the user decide or act. Remove a line before restyling it.
+- Anything that waits on the user goes away once it no longer matters.
+- Repeated controls stay quieter than the content.
 
-Follow `docs/RUST.md` and `docs/architecture.md`. Use the least code that delivers the behavior the user expects. Before writing a lookup table, parser or platform adapter, check what Hull, its pinned dependencies and the OS already expose. Reuse the part that fits and write only the missing behavior. Weigh a new dependency against the code and edge cases Hull would otherwise maintain. Every PR should maintain or improve the quality of the code and its architecture. Delete the path it replaces in the same PR and explain net additions. No layer, wrapper, trait or option without two real callers. Do not split a file or function to meet a number. Keep the invariants in `docs/RUST.md`.
+**Design source.** Use the figcraft-ui-ux skill and `docs/design/README.md`. For a new or changed layout, update `docs/design/product.figcraft` and commit the affected frames and previews before writing UI code. When the layout stays the same, or you only remove something, cite the existing frame and add any missing rule to the design notes. Never create a duplicate frame to satisfy the workflow. If the frame itself looks wrong at actual size, fix the frame and its uses before copying it.
 
-Build UI from the shared components and `theme.rs` tokens, matching the checked-in product design. Glass is one shared primitive used only where FigCraft shows glass; everything else uses the shared solid surfaces. No fallbacks in beta: build one path and show the error when it fails, except where `GOAL.md` asks for a fallback. Controls need hover, pressed and focus states, keyboard paths and icon-only tooltips. Follow macOS conventions. Use cua-driver or computer use to do the changed task in the signed Dev build as a user would, starting where the user starts.
+**Review it running.** In the signed Dev build, use cua-driver or computer use to do the task as a user would, from where the user starts to the state after it ends. Check both themes, short and long content, alignment, spacing, contrast and wrapping. A matching screenshot cannot establish interaction quality. Report the shared behavior reused, any justified difference, and what you actually verified.
+
+**Code.** Follow `docs/RUST.md`, including its invariants, and plan against `docs/architecture.md`. Use the least code that delivers the behavior the user expects. Before writing a lookup table, parser or platform adapter, check what Hull, its pinned dependencies and the OS already expose, and write only what is missing. Weigh a new dependency against the code and edge cases Hull would otherwise maintain. Delete the path a change replaces in the same PR and explain net additions. No layer, wrapper, trait or option without two real callers.
+
+**Components.** Build UI from the shared components and `theme.rs` tokens. Glass is one shared primitive used only where FigCraft shows glass; everything else uses the shared solid surfaces. No fallbacks in beta: build one path and show the error when it fails, except where `GOAL.md` asks for a fallback. Controls need hover, pressed and focus states, keyboard paths and icon-only tooltips. Follow macOS conventions.
 
 ## Tests and delivery
 
