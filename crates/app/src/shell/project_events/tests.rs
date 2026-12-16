@@ -1163,8 +1163,10 @@ async fn tiled_team_keeps_the_selected_recipient_offscreen_and_each_seat_draft(
         .to_string(),
     )
     .unwrap();
+    let release = std::sync::Arc::new(tokio::sync::Notify::new());
     let provider = ScriptedProvider::new(Vec::new())
-        .with_responder(|_, _| text_turn(&"A line of project history.\n\n".repeat(60)));
+        .with_responder(|_, _| text_turn(&"A line of project history.\n\n".repeat(60)))
+        .with_gate_at_call(1, std::sync::Arc::default(), release.clone());
     let runtime = executor
         .block_on(Runtime::open_with_providers(
             root.path(),
@@ -1243,7 +1245,7 @@ async fn tiled_team_keeps_the_selected_recipient_offscreen_and_each_seat_draft(
     let tile = |seat: SeatId| -> &'static str { format!("team-tile-{seat}").leak() };
     window.update(|window, cx| {
         shell.update(cx, |shell, cx| {
-            shell.runtime_data = Some(data);
+            shell.runtime_data = Some(data.clone());
             let mut home = crate::project_home::ProjectHomeModel::new(
                 ProjectSelection::new(project, CommandId::new()),
                 "Team",
@@ -1420,8 +1422,58 @@ async fn tiled_team_keeps_the_selected_recipient_offscreen_and_each_seat_draft(
     window.simulate_click(second_tile.center(), Modifiers::default());
     draw(window);
     assert!(reading(window), "returning keeps the reader off the tail");
+
+    // What waits for a busy seat shows in its own tile while another tile is selected.
+    let (_, chat) = recipient(window).unwrap();
+    let queue: &'static str = format!("team-tile-queue-{second}").leak();
+    for text in ["Hold the turn", "First waiting", "Second waiting"] {
+        let seat = executor
+            .block_on(runtime.seat_view_snapshot(project, 100))
+            .unwrap()
+            .seats
+            .into_iter()
+            .find(|seat| seat.seat == second)
+            .unwrap();
+        let target = crate::seat_view::SeatViewTarget {
+            project: Some(project),
+            seat: second,
+        };
+        executor
+            .block_on(data.host_data().send_seat_message(
+                target,
+                Some((data.clone(), seat)),
+                text.into(),
+                hull_core::RunId::new(),
+                Vec::new(),
+            ))
+            .unwrap();
+    }
+    let waiting = || {
+        runtime
+            .queued_seat_messages(Some(project), second)
+            .unwrap()
+            .len()
+    };
+    assert_eq!(waiting(), 2);
     window.simulate_click(first_tile.center(), Modifiers::default());
     draw(window);
+    assert_eq!(recipient(window).unwrap().0, first);
+    let entries = window.debug_bounds(queue).expect("the messages show");
+    assert!(second_tile.contains(&entries.center()), "in their own tile");
+    release.notify_one();
+    window
+        .real_condition(&chat, "the seat reads both messages", |_, _| waiting() == 0)
+        .await;
+    draw(window);
+    assert!(
+        window.debug_bounds(queue).is_none(),
+        "nothing stale remains"
+    );
+    window.simulate_click(second_tile.center(), Modifiers::default());
+    draw(window);
+    window.simulate_click(first_tile.center(), Modifiers::default());
+    draw(window);
+    assert!(window.debug_bounds(queue).is_none());
     // The newly opened seat's header settles a frame later.
     draw(window);
     let toggle = label_center(window, "Show one chat").unwrap();

@@ -157,6 +157,7 @@ struct Tile {
     focus: FocusHandle,
     following: Option<hull_core::RunId>,
     run_task: Option<Task<()>>,
+    queued: Vec<crate::runtime_data::QueuedMessage>,
 }
 
 /// A drag on a tile's grip: which edges it moves and where the tile started, so the span
@@ -362,6 +363,7 @@ impl TeamTiles {
                     focus: cx.focus_handle().tab_stop(true),
                     following: None,
                     run_task: None,
+                    queued: self.queued(seat),
                 },
             );
         }
@@ -500,6 +502,7 @@ impl TeamTiles {
                     focus: cx.focus_handle().tab_stop(true),
                     following: None,
                     run_task: None,
+                    queued: self.queued(seat.seat),
                 },
             );
             self.follow_run(seat.seat, cx);
@@ -515,6 +518,11 @@ impl TeamTiles {
     }
 
     fn refresh_tile(&mut self, seat: SeatId, cx: &mut Context<Self>) {
+        let queued = self.queued(seat);
+        if let Some(tile) = self.tiles.get_mut(&seat) {
+            tile.queued = queued;
+            cx.notify();
+        }
         // The shared chat is refreshed and fed by its seat view.
         let Some(tile) = self.tiles.get(&seat).filter(|_| self.shared != Some(seat)) else {
             return;
@@ -523,6 +531,15 @@ impl TeamTiles {
             transcript.refresh_from_durable_event(cx)
         });
         self.follow_run(seat, cx);
+    }
+
+    /// What Runtime holds for `seat`; a failed read is the chat's to report.
+    fn queued(&self, seat: SeatId) -> Vec<crate::runtime_data::QueuedMessage> {
+        let target = SeatViewTarget {
+            project: Some(self.project),
+            seat,
+        };
+        self.data.queued_seat_messages(target).unwrap_or_default()
     }
 
     /// Streams the seat's running turn into its tile, as the single seat chat does.
@@ -812,7 +829,10 @@ impl TeamTiles {
                     .min_h_0()
                     .flex()
                     .flex_col()
-                    .children(tile.map(|tile| tile.transcript.clone())),
+                    .children(tile.map(|tile| tile.transcript.clone()))
+                    .children(
+                        tile.and_then(|tile| super::queued::tile_queue(id, &tile.queued, cx)),
+                    ),
             )
             .when(keyboard_focused && !selected, |tile| {
                 tile.child(crate::theme::focus_outline(0., 2., theme.focus))
