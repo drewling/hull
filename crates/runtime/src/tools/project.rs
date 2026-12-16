@@ -135,6 +135,23 @@ pub(super) fn rename_seat_schema() -> hull_core::ToolSchema {
     )
 }
 
+pub(super) fn seat_role_prompt_schema() -> hull_core::ToolSchema {
+    schema(
+        "project.seat_role_prompt",
+        serde_json::json!({
+            "type": "object",
+            "description": "Read or change an existing seat's role_prompt: the standing instructions it gets with every task. Returns what is stored. Keeps the seat's history and first brief and starts no turn. Save only guidance meant to last; send a one-off request with send_message.",
+            "properties": {
+                "project_id": {"type": "string", "description": "Target project; omit to use the current project."},
+                "seat": {"type": "string", "description": "Seat ID from project.list_seats."},
+                "role_prompt": {"type": "string", "description": "Full replacement text. Omit to only read. Pass an empty string to remove it."}
+            },
+            "required": ["seat"],
+            "additionalProperties": false
+        }),
+    )
+}
+
 pub(super) fn remove_seat_schema() -> hull_core::ToolSchema {
     schema(
         "project.remove_seat",
@@ -213,9 +230,9 @@ pub(super) fn create_seat_schema() -> hull_core::ToolSchema {
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
                 "name": {"type": "string"},
                 "icon": {"type": "string", "enum": hull_core::SEAT_ICON_NAMES.as_slice(), "description": "Choose a relevant icon for the seat's role."},
-                "role_prompt": {"type": "string", "description": "A persistent system prompt addendum for the seat's team role, separate from the initial instructions."},
-                "instructions": {"type": "string", "description": "The new seat's brief (role, scope, how to work), delivered once with its first assigned task. They are not stored as a reusable prompt. Provide this or instructions_path, but not both."},
-                "instructions_path": {"type": "string", "description": "File, resolved from the working folder, whose contents are sent as the new seat's brief. Provide this or instructions, but not both."},
+                "role_prompt": {"type": "string", "description": "How the seat should work on every task: its role, standards and standing rules. Give one to any seat that will get more than one task. Not for the first request itself. Change it later with project.seat_role_prompt."},
+                "instructions": {"type": "string", "description": "Brief for the first task only, delivered once with it and never again. Put anything that must last in role_prompt. Provide this or instructions_path, but not both."},
+                "instructions_path": {"type": "string", "description": "File, resolved from the working folder, whose contents are the first-task brief. Provide this or instructions, but not both."},
                 "pod": {"type": ["string", "null"], "description": "Optional pod ID, as returned by project.create_pod or listed in the project roster (not the pod name)."},
                 "model": {"type": "string", "description": "Model for the new seat, from seat_models in project.list_seats with include_models: true. Choose from the available models using seat_preference: prefer lighter models for speed, stronger models for deeper reasoning, and balance the role's needs for balanced. Omit to use your own model."},
                 "source": {"type": "string", "description": "The matching source from seat_models when that model appears more than once. Omit when the model has one source."},

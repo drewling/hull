@@ -54,6 +54,7 @@ pub(crate) fn tool_schemas() -> Vec<ToolSchema> {
         super::project::create_mission_schema(),
         super::project::create_slice_schema(),
         super::project::rename_seat_schema(),
+        super::project::seat_role_prompt_schema(),
         super::project::remove_seat_schema(),
         super::project::remove_team_object_schema(),
         schema(
@@ -130,6 +131,7 @@ fn validate_hook_input(original: &ToolCall, call: &ToolCall) -> Option<ToolOutco
             | "project.create_mission"
             | "project.create_slice"
             | "project.rename_seat"
+            | "project.seat_role_prompt"
             | "project.remove_seat"
             | "project.remove_team_object"
     ) && original.arguments().get("project_id") != call.arguments().get("project_id")
@@ -139,8 +141,10 @@ fn validate_hook_input(original: &ToolCall, call: &ToolCall) -> Option<ToolOutco
             "A hook cannot change the selected project.",
         ));
     }
-    if matches!(call.name(), "project.rename_seat" | "project.remove_seat")
-        && original.arguments().get("seat") != call.arguments().get("seat")
+    if matches!(
+        call.name(),
+        "project.rename_seat" | "project.seat_role_prompt" | "project.remove_seat"
+    ) && original.arguments().get("seat") != call.arguments().get("seat")
     {
         return Some(tool_error(
             "not_authorized",
@@ -199,6 +203,7 @@ async fn execute(
         | "project.create_mission"
         | "project.create_slice"
         | "project.rename_seat"
+        | "project.seat_role_prompt"
         | "project.remove_seat"
         | "project.remove_team_object" => {
             let target = match call.arguments().get("project_id") {
@@ -232,6 +237,16 @@ async fn execute(
                 }
                 "project.create_seat" => {
                     crate::team_composition::create_seat(
+                        runtime,
+                        project,
+                        &context.run,
+                        call,
+                        cancellation,
+                    )
+                    .await
+                }
+                "project.seat_role_prompt" => {
+                    crate::team_composition::seat_role_prompt(
                         runtime,
                         project,
                         &context.run,

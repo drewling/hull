@@ -419,6 +419,7 @@ impl Runtime {
                     "project.list_dir"
                         | "project.create_pod"
                         | "project.rename_seat"
+                        | "project.seat_role_prompt"
                         | "project.remove_seat"
                         | "project.remove_team_object"
                         | "project.create_slice"

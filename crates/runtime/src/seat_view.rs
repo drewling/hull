@@ -80,8 +80,8 @@ impl Runtime {
         seat: SeatId,
         role_prompt: Option<String>,
     ) -> Result<(), RuntimeError> {
-        self.store_change(Some(project), None, move |store| {
-            store.set_seat_role_prompt(project, seat, role_prompt)
+        self.store_change_with_team_definition(project, Some(project), None, move |store| {
+            store.set_seat_role_prompt(project, seat, role_prompt, None)
         })
         .await
     }
