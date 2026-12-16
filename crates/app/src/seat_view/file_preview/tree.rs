@@ -9,7 +9,7 @@ use gpui::{
     UniformListScrollHandle, Window, div, prelude::*, px,
 };
 use gpui_component::{
-    Icon,
+    Icon, Selectable as _,
     menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem},
 };
 use gpui_kit::assets::IconName;
@@ -48,9 +48,13 @@ pub(super) struct FileTree {
     entries: BTreeMap<PathBuf, Vec<(PathBuf, bool)>>,
     /// Git state is kept separately so existing directory reads remain the authority for files.
     statuses: BTreeMap<PathBuf, GitFileStatus>,
+    /// Shows only the changed files as one flat list, so none hides in a collapsed folder.
+    changes_only: bool,
+    changes_error: Option<String>,
+    changes_task: Option<Task<()>>,
     row_focus: BTreeMap<PathBuf, FocusHandle>,
     /// The flattened visible rows: path, is directory, depth. Rebuilt by `reindex`.
-    rows: Rc<Vec<TreeRow>>,
+    pub(super) rows: Rc<Vec<TreeRow>>,
     scroll: UniformListScrollHandle,
     /// The directory reads in flight, so one slow folder never blocks the others.
     reads: BTreeMap<PathBuf, Task<()>>,
@@ -106,35 +110,50 @@ impl FileTree {
             self.row_focus.retain(|kept, _| !kept.starts_with(&path));
         }
         for (path, _) in &entries {
-            if path
-                .to_str()
-                .is_some_and(|label| crate::format::without_control_and_bidi(label) == label)
-            {
-                self.row_focus
-                    .entry(path.clone())
-                    .or_insert_with(|| cx.focus_handle());
-            }
+            self.ensure_focus(path, cx);
         }
         self.entries.insert(directory, entries);
         self.reindex();
+    }
+
+    fn ensure_focus(&mut self, path: &std::path::Path, cx: &mut Context<FilePreview>) {
+        if path
+            .to_str()
+            .is_some_and(|label| crate::format::without_control_and_bidi(label) == label)
+        {
+            self.row_focus
+                .entry(path.to_owned())
+                .or_insert_with(|| cx.focus_handle());
+        }
     }
 
     fn update_statuses(
         &mut self,
         root: &std::path::Path,
         result: Result<Vec<GitFileChange>, String>,
+        cx: &mut Context<FilePreview>,
     ) {
         match result {
             Ok(changes) => {
                 self.statuses.retain(|path, _| !path.starts_with(root));
-                self.statuses.extend(
-                    changes
-                        .into_iter()
-                        .map(|change| (root.join(change.path), change.status)),
-                );
+                for change in changes {
+                    let path = root.join(change.path);
+                    self.ensure_focus(&path, cx);
+                    self.statuses.insert(path, change.status);
+                }
             }
-            Err(error) => tracing::warn!(%error, "could not refresh Git changes"),
+            Err(error) => {
+                tracing::warn!(%error, "could not refresh Git changes");
+                self.changes_error = Some(error);
+            }
         }
+        self.reindex();
+    }
+
+    /// Where `path` sits among the changed files, in list order, and how many there are.
+    pub(super) fn change_position(&self, path: &std::path::Path) -> (Option<usize>, usize) {
+        let index = self.statuses.keys().position(|changed| changed == path);
+        (index, self.statuses.len())
     }
 
     pub(super) fn status(&self, path: &std::path::Path) -> Option<GitFileStatus> {
@@ -194,7 +213,11 @@ impl FileTree {
     /// Flattens the expanded tree once, so a repaint or key press does not walk it again.
     fn reindex(&mut self) {
         let mut rows = Vec::new();
-        append_rows(self, &self.root, 0, &mut rows);
+        if self.changes_only {
+            rows.extend(self.statuses.keys().map(|path| (path.clone(), false, 0)));
+        } else {
+            append_rows(self, &self.root, 0, &mut rows);
+        }
         self.rows = Rc::new(rows);
     }
 
@@ -214,6 +237,9 @@ impl FileTree {
     }
 
     fn contains_visible_row(&self, path: &std::path::Path, is_directory: bool) -> bool {
+        if self.changes_only {
+            return self.statuses.contains_key(path);
+        }
         if path == self.root {
             return is_directory && self.row_focus.contains_key(path);
         }
@@ -303,6 +329,9 @@ impl FilePreview {
             expanded: BTreeSet::new(),
             entries: BTreeMap::new(),
             statuses: BTreeMap::new(),
+            changes_only: false,
+            changes_error: None,
+            changes_task: None,
             row_focus: BTreeMap::new(),
             rows: Rc::default(),
             scroll: UniformListScrollHandle::new(),
@@ -343,6 +372,7 @@ impl FilePreview {
         tree.expanded.clear();
         tree.entries.clear();
         tree.statuses.clear();
+        tree.changes_error = None;
         tree.row_focus.clear();
         tree.reads.clear();
         tree.reindex();
@@ -379,7 +409,7 @@ impl FilePreview {
                             }
                             tree.root = root.clone();
                             for (status_root, result) in changes {
-                                tree.update_statuses(&status_root, result);
+                                tree.update_statuses(&status_root, result, cx);
                             }
                             tree.insert_entries(root, entries, cx);
                             if let Some(viewer) = &mut this.file_viewer
@@ -505,6 +535,13 @@ impl FilePreview {
     }
 
     pub(super) fn refresh_file_directory(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .file_tree
+            .as_ref()
+            .is_some_and(|tree| tree.changes_only)
+        {
+            self.refresh_changes(cx);
+        }
         if let Some(folder) = self.file_viewer.as_ref().and_then(|v| v.path.parent())
             && self
                 .file_tree
@@ -534,7 +571,7 @@ impl FilePreview {
                 if let Some(tree) = &mut this.file_tree {
                     tree.reads.remove(&read_path);
                     if let Some(changes) = changes {
-                        tree.update_statuses(&read_path, changes);
+                        tree.update_statuses(&read_path, changes, cx);
                     }
                     match result {
                         Err(_) if has_deleted && !tree.entries.contains_key(&read_path) => {
@@ -552,6 +589,65 @@ impl FilePreview {
         });
         tree.reads.insert(path, task);
         cx.notify();
+    }
+
+    /// Reads every project folder's Git changes again, so the list shows the checkout as it is now.
+    fn refresh_changes(&mut self, cx: &mut Context<Self>) {
+        let (Some(folders), Some(tree)) = (&self.project_folders, &mut self.file_tree) else {
+            return;
+        };
+        tree.changes_error = None;
+        let roots: Vec<PathBuf> = folders
+            .folders()
+            .map(|folder| folder.root.clone())
+            .collect();
+        let data = self.data.clone();
+        tree.changes_task = Some(cx.spawn(async move |this, cx| {
+            for root in roots {
+                let result = data.git_file_changes(root.clone()).await;
+                this.update(cx, |this, cx| {
+                    if let Some(tree) = &mut this.file_tree {
+                        tree.update_statuses(&root, result, cx);
+                        cx.notify();
+                    }
+                })
+                .ok();
+            }
+        }));
+    }
+
+    pub(super) fn toggle_changes_only(&mut self, cx: &mut Context<Self>) {
+        let Some(tree) = &mut self.file_tree else {
+            return;
+        };
+        tree.changes_only = !tree.changes_only;
+        tree.reindex();
+        if tree.changes_only {
+            self.refresh_changes(cx);
+        }
+        cx.notify();
+    }
+
+    /// Opens the diff of the next (`1`) or previous (`-1`) changed file, keeping the tree and its
+    /// scroll in place so the user never loses where they were.
+    pub(super) fn step_change(
+        &mut self,
+        delta: isize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(tree), Some(viewer)) = (&self.file_tree, &self.file_viewer) else {
+            return;
+        };
+        let (index, _) = tree.change_position(&viewer.path);
+        let target = index.map_or(0, |index| index.saturating_add_signed(delta));
+        let Some(path) = tree.statuses.keys().nth(target).cloned() else {
+            return;
+        };
+        if tree.changes_only {
+            tree.scroll.scroll_to_item(target, ScrollStrategy::Nearest);
+        }
+        self.request_git_diff(path, window, cx);
     }
 
     fn navigate_file_tree(
@@ -651,7 +747,7 @@ impl FilePreview {
         };
         if let Some((_, label)) = status_marker {
             tooltip.push_str(" — Git status: ");
-            tooltip.push_str(label);
+            tooltip.push_str(&label.to_lowercase());
         }
         // At narrow widths, keep a label slot even for deeply nested files.
         let indent = (depth as f32 * spacing::SM)
@@ -711,6 +807,25 @@ impl FilePreview {
                             .truncate()
                             .child(label),
                     )
+                    .when(tree.changes_only, |row| {
+                        let folder = path
+                            .parent()
+                            .map(|parent| match parent.strip_prefix(&tree.root) {
+                                Ok(relative) if !tree.root.as_os_str().is_empty() => {
+                                    relative.to_string_lossy()
+                                }
+                                _ => parent.file_name().unwrap_or_default().to_string_lossy(),
+                            })
+                            .unwrap_or_default();
+                        row.child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(crate::theme::LABEL_SIZE))
+                                .text_color(theme.text_muted)
+                                .child(crate::format::without_control_and_bidi(&folder)),
+                        )
+                    })
                     .when_some(status_marker, |row, (marker, _)| {
                         row.child(
                             div()
@@ -743,7 +858,9 @@ impl FilePreview {
                         }
                         if is_directory {
                             this.toggle_directory(clicked.clone(), window, cx);
-                        } else if tree.status(&clicked) == Some(GitFileStatus::Deleted) {
+                        } else if tree.changes_only
+                            || tree.status(&clicked) == Some(GitFileStatus::Deleted)
+                        {
                             this.request_git_diff(clicked.clone(), window, cx);
                         } else {
                             this.request_file(clicked.clone(), None, window, cx);
@@ -786,9 +903,37 @@ impl FilePreview {
                     .border_color(theme.border)
                     .px(px(spacing::SM))
                     .pt(px(spacing::SM))
+                    .flex()
+                    .items_center()
+                    .justify_between()
                     .text_size(px(BODY_SIZE))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("Files"),
+                    .child("Files")
+                    .child({
+                        let count = tree.statuses.len();
+                        let label = if count == 0 {
+                            "Changes".to_owned()
+                        } else {
+                            format!("Changes {count}")
+                        };
+                        crate::components::action_button(
+                            "show-changed-files",
+                            crate::components::ActionVariant::Quiet,
+                            crate::components::ActionSize::Small,
+                        )
+                        .label(label.clone())
+                        .accessibility_label(if tree.changes_only {
+                            "Show all project files".to_owned()
+                        } else {
+                            format!("Show only changed files ({count})")
+                        })
+                        .selected(tree.changes_only)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if this.active {
+                                this.toggle_changes_only(cx);
+                            }
+                        }))
+                    }),
             );
         let mut list = div()
             .id("project-file-tree-list")
@@ -893,7 +1038,22 @@ impl FilePreview {
                         )),
                     ),
             );
-        } else if tree.is_empty() {
+        } else if tree.changes_only && tree.statuses.is_empty() {
+            list = list.child(
+                div()
+                    .id("project-file-tree-clean")
+                    .role(gpui::Role::Status)
+                    .px(px(spacing::SM))
+                    .pt(px(spacing::XS))
+                    .text_size(px(crate::theme::BODY_SIZE))
+                    .line_height(px(crate::theme::RELAXED_LINE_HEIGHT))
+                    .text_color(theme.text_muted)
+                    .child(match &tree.changes_error {
+                        Some(error) => format!("Couldn’t read Git changes. {error}"),
+                        None => "No uncommitted changes.".to_owned(),
+                    }),
+            );
+        } else if tree.is_empty() && !tree.changes_only {
             list = list.child(
                 div()
                     .px(px(spacing::SM))
@@ -920,12 +1080,12 @@ impl FilePreview {
     }
 }
 
-fn git_status(status: GitFileStatus) -> (&'static str, &'static str) {
+pub(super) fn git_status(status: GitFileStatus) -> (&'static str, &'static str) {
     match status {
-        GitFileStatus::Modified => ("M", "modified"),
-        GitFileStatus::Added => ("A", "added"),
-        GitFileStatus::Deleted => ("D", "deleted"),
-        GitFileStatus::Untracked => ("?", "untracked"),
+        GitFileStatus::Modified => ("M", "Modified"),
+        GitFileStatus::Added => ("A", "Added"),
+        GitFileStatus::Deleted => ("D", "Deleted"),
+        GitFileStatus::Untracked => ("?", "Untracked"),
     }
 }
 
@@ -946,6 +1106,9 @@ mod tests {
             expanded: BTreeSet::new(),
             entries: BTreeMap::new(),
             statuses: BTreeMap::from([(deleted, GitFileStatus::Deleted)]),
+            changes_only: false,
+            changes_error: None,
+            changes_task: None,
             row_focus: BTreeMap::new(),
             rows: Rc::default(),
             scroll: UniformListScrollHandle::new(),
@@ -996,6 +1159,9 @@ mod tests {
                     expanded: BTreeSet::from([root.clone(), branch.clone()]),
                     entries: BTreeMap::new(),
                     statuses: BTreeMap::new(),
+                    changes_only: false,
+                    changes_error: None,
+                    changes_task: None,
                     row_focus: BTreeMap::new(),
                     rows: Rc::default(),
                     scroll: UniformListScrollHandle::new(),

@@ -556,7 +556,16 @@ async fn changed_and_deleted_project_files_open_current_git_changes(cx: &mut gpu
     let deleted = root.join("deleted.txt");
     std::fs::write(&changed, "before\n").unwrap();
     std::fs::write(&deleted, "gone\n").unwrap();
+    let inner = root.join("sub/inner.txt");
+    std::fs::create_dir(root.join("sub")).unwrap();
+    std::fs::write(&inner, "old\n").unwrap();
     git(&root, &["init", "--quiet"]);
+    // The Hull fixture writes its own state beside the project; it is not part of the checkout.
+    std::fs::write(
+        root.join(".git/info/exclude"),
+        ".hull/\nhull.sqlite*\nprovider-routes.json\n",
+    )
+    .unwrap();
     git(&root, &["add", "."]);
     git(
         &root,
@@ -573,6 +582,9 @@ async fn changed_and_deleted_project_files_open_current_git_changes(cx: &mut gpu
     );
     std::fs::write(&changed, "after\n").unwrap();
     std::fs::remove_file(&deleted).unwrap();
+    std::fs::write(&inner, "new\n").unwrap();
+    let added = root.join("added.txt");
+    std::fs::write(&added, "fresh\n").unwrap();
 
     let executor = tokio::runtime::Runtime::new().unwrap();
     let provider = Arc::new(ScriptedProvider::new(vec![]));
@@ -661,6 +673,71 @@ async fn changed_and_deleted_project_files_open_current_git_changes(cx: &mut gpu
                 Some(FileContent::GitChanges(editor, _)) if editor.read(cx).value().contains("-gone\n")
             )
         })
+        .await;
+
+    // The flat list holds the modified file in the collapsed folder, the new file and the
+    // deletion together, and Next change steps through them without leaving the diff.
+    window.update(|_, cx| view.update(cx, |preview, cx| preview.toggle_changes_only(cx)));
+    let listed = |view: &FilePreview| {
+        view.file_tree.as_ref().map(|tree| {
+            tree.rows
+                .iter()
+                .map(|(path, _, _)| path.clone())
+                .collect::<Vec<_>>()
+        })
+    };
+    window
+        .condition(&view, |view, _| {
+            listed(view)
+                == Some(vec![
+                    added.clone(),
+                    changed.clone(),
+                    deleted.clone(),
+                    inner.clone(),
+                ])
+        })
+        .await;
+    window.update(|window, cx| view.update(cx, |preview, cx| preview.step_change(-1, window, cx)));
+    window
+        .condition(&view, |view, cx| {
+            matches!(
+                view.file_viewer.as_ref().map(|viewer| (&viewer.path, &viewer.content)),
+                Some((path, FileContent::GitChanges(editor, _)))
+                    if path == &changed && editor.read(cx).value().contains("+latest\n")
+            )
+        })
+        .await;
+    window.update(|window, cx| view.update(cx, |preview, cx| preview.step_change(1, window, cx)));
+    window.update(|window, cx| view.update(cx, |preview, cx| preview.step_change(1, window, cx)));
+    window
+        .condition(&view, |view, cx| {
+            matches!(
+                view.file_viewer.as_ref().map(|viewer| (&viewer.path, &viewer.content)),
+                Some((path, FileContent::GitChanges(editor, _)))
+                    if path == &inner && editor.read(cx).value().contains("+new\n")
+            )
+        })
+        .await;
+
+    // A later edit reaches the list, and a clean checkout leaves it empty.
+    git(&root, &["add", "."]);
+    git(
+        &root,
+        &[
+            "-c",
+            "user.name=Hull tests",
+            "-c",
+            "user.email=hull-tests@example.invalid",
+            "commit",
+            "--quiet",
+            "-m",
+            "everything",
+        ],
+    );
+    window
+        .update(|window, cx| view.update(cx, |preview, cx| preview.refresh_open_file(window, cx)));
+    window
+        .condition(&view, |view, _| listed(view) == Some(vec![]))
         .await;
     executor
         .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))

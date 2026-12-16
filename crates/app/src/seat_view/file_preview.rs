@@ -726,27 +726,35 @@ impl FilePreview {
         cx.notify();
     }
 
-    fn render_pdf_pager(&self, pages: &PdfPages, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The bar under a paged view: previous and next buttons around a position, with `trailing`
+    /// content on the right. `step` moves by one page or change.
+    fn render_pager(
+        &self,
+        id: &'static str,
+        noun: &'static str,
+        position: String,
+        (can_previous, can_next): (bool, bool),
+        step: impl Fn(&mut Self, isize, &mut Window, &mut Context<Self>) + Clone + 'static,
+        trailing: Option<gpui::AnyElement>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let theme = cx.hull_theme();
-        let position = format!("Page {} of {}", pages.page, pages.document.page_count());
-        let path = self.file_viewer.as_ref().map(|viewer| viewer.path.clone());
-        let page_button =
-            |id: &'static str, label: &'static str, icon, enabled: bool, step: isize| {
-                crate::components::action_button(
-                    id,
-                    crate::components::ActionVariant::Icon,
-                    crate::components::ActionSize::Small,
-                )
-                .accessibility_label(label)
-                .child(Icon::new(icon).size(px(INLINE_ICON_SIZE)))
-                .tooltip(label)
-                .disabled(!enabled)
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.turn_pdf_page(step, window, cx);
-                }))
-            };
+        let button = |direction: &'static str, icon, enabled: bool, delta: isize| {
+            let label = format!("{direction} {noun}");
+            let step = step.clone();
+            crate::components::action_button(
+                format!("{}-{id}", direction.to_lowercase()),
+                crate::components::ActionVariant::Icon,
+                crate::components::ActionSize::Small,
+            )
+            .accessibility_label(label.clone())
+            .child(Icon::new(icon).size(px(INLINE_ICON_SIZE)))
+            .tooltip(label)
+            .disabled(!enabled)
+            .on_click(cx.listener(move |this, _, window, cx| step(this, delta, window, cx)))
+        };
         div()
-            .id("pdf-pager")
+            .id(format!("{id}-pager"))
             .h(px(PDF_PAGER_HEIGHT))
             .flex_shrink_0()
             .flex()
@@ -761,50 +769,77 @@ impl FilePreview {
                     .flex()
                     .items_center()
                     .gap(px(spacing::XXS))
-                    .child(page_button(
-                        "previous-pdf-page",
-                        "Previous page",
-                        IconName::ChevronLeft,
-                        pages.page > 1,
-                        -1,
-                    ))
+                    .child(button("Previous", IconName::ChevronLeft, can_previous, -1))
                     .child(
                         div()
-                            .id("pdf-page-position")
+                            .id(format!("{id}-position"))
                             .role(gpui::Role::Status)
                             .aria_label(position.clone())
                             .text_size(px(META_SIZE))
                             .text_color(theme.text_muted)
                             .child(position),
                     )
-                    .child(page_button(
-                        "next-pdf-page",
-                        "Next page",
-                        IconName::ChevronRight,
-                        pages.page < pages.document.page_count(),
-                        1,
-                    )),
+                    .child(button("Next", IconName::ChevronRight, can_next, 1)),
             )
-            .child(
-                crate::components::action_button(
-                    "open-pdf-system",
-                    crate::components::ActionVariant::Default,
-                    crate::components::ActionSize::Small,
-                )
-                .label("Open in default app")
-                .text_size(px(BODY_SIZE))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    if let Some(path) = path.clone().filter(|path| {
-                        this.active
-                            && this
-                                .file_viewer
-                                .as_ref()
-                                .is_some_and(|viewer| &viewer.path == path)
-                    }) {
-                        crate::transcript::links::open_external_file(path, window, cx);
-                    }
-                })),
+            .children(trailing)
+    }
+
+    /// Steps through every changed file without leaving the diff, once the project tree is open.
+    fn render_change_pager(
+        &self,
+        viewer: &FileViewer,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        let tree = self.file_tree.as_ref()?;
+        let (index, total) = tree.change_position(&viewer.path);
+        let position = match index {
+            Some(index) => format!("Change {} of {total}", index + 1),
+            None => format!("{total} changes"),
+        };
+        let can_next = index.map_or(total > 0, |index| index + 1 < total);
+        Some(
+            self.render_pager(
+                "change",
+                "change",
+                position,
+                (index.is_some_and(|index| index > 0), can_next),
+                Self::step_change,
+                None,
+                cx,
             )
+            .into_any_element(),
+        )
+    }
+
+    fn render_pdf_pager(&self, pages: &PdfPages, cx: &mut Context<Self>) -> impl IntoElement {
+        let path = self.file_viewer.as_ref().map(|viewer| viewer.path.clone());
+        let open = crate::components::action_button(
+            "open-pdf-system",
+            crate::components::ActionVariant::Default,
+            crate::components::ActionSize::Small,
+        )
+        .label("Open in default app")
+        .text_size(px(BODY_SIZE))
+        .on_click(cx.listener(move |this, _, window, cx| {
+            if let Some(path) = path.clone().filter(|path| {
+                this.active
+                    && this
+                        .file_viewer
+                        .as_ref()
+                        .is_some_and(|viewer| &viewer.path == path)
+            }) {
+                crate::transcript::links::open_external_file(path, window, cx);
+            }
+        }));
+        self.render_pager(
+            "pdf-page",
+            "page",
+            format!("Page {} of {}", pages.page, pages.document.page_count()),
+            (pages.page > 1, pages.page < pages.document.page_count()),
+            Self::turn_pdf_page,
+            Some(open.into_any_element()),
+            cx,
+        )
     }
 
     /// The muted line under the viewer title: the file's folder within the project, named by its
@@ -832,11 +867,18 @@ impl FilePreview {
             crate::format::without_control_and_bidi(&folder)
         });
         if let FileContent::GitChanges(_, truncated) = &viewer.content {
-            subtitle.push_str(if *truncated {
-                " · Changes (truncated)"
-            } else {
-                " · Changes"
-            });
+            subtitle.push_str(" · Changes");
+            if let Some(status) = self
+                .file_tree
+                .as_ref()
+                .and_then(|tree| tree.status(&viewer.path))
+            {
+                subtitle.push_str(" · ");
+                subtitle.push_str(tree::git_status(status).1);
+            }
+            if *truncated {
+                subtitle.push_str(" (truncated)");
+            }
         }
         subtitle
     }
@@ -1183,7 +1225,10 @@ impl FilePreview {
             )
             .when_some(
                 match &viewer.content {
-                    FileContent::Pdf(pages) => Some(self.render_pdf_pager(pages, cx)),
+                    FileContent::Pdf(pages) => {
+                        Some(self.render_pdf_pager(pages, cx).into_any_element())
+                    }
+                    FileContent::GitChanges(_, _) => self.render_change_pager(viewer, cx),
                     _ => None,
                 },
                 ParentElement::child,
