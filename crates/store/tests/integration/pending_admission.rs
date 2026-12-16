@@ -515,7 +515,10 @@ fn waiting_hull_admits_both_final_answers_once_after_reopen() {
             && text.contains(r#"Slow on Group for "Read Slow.csv""#)
             && text.contains(&format!("final=true from run_id {sender}"))
             && text.matches("Same").count() == 2));
-    assert_eq!(combined.display_text(), Some("Quick: Same\n\nSlow: Same"));
+    assert_eq!(
+        combined.display_text(),
+        Some("Group / Quick: Same\n\nGroup / Slow: Same")
+    );
     let next = NewRun {
         id: RunId::new(),
         ..run
