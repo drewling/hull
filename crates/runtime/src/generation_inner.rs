@@ -200,26 +200,23 @@ impl Runtime {
                     if cancellation.is_cancelled() {
                         break;
                     }
-                    // A checked handoff may finish during a later call, including the final draft.
-                    let checked = if project.is_some() {
-                        self.queued_teammate_tasks((project, owner))?
-                    } else {
-                        handoff.checked_results.clone()
-                    };
-                    let incoming = match self.store_call(move |store| store.claim_run_replies(run,attempt,&checked)).await {
-                        Ok(replies) => replies,
+                    // A finished answer goes out as it is. Anything waiting gets the next turn at once.
+                    if finishing
+                        && task.is_some()
+                        && !self.store_call(move |store| store.open_requests(run, owner)).await?.is_empty()
+                    {
+                        *steering = false;
+                        break;
+                    }
+                    let incoming = match self.store_call(move |store| store.claim_waiting_messages(run, attempt)).await {
+                        Ok(incoming) => incoming,
                         Err(error) => {
                             provider_error = Some(error);
                             break;
                         }
                     };
-                    let automatic: &[Message] = if project.is_some() {
-                        claimed_updates.extend(incoming.iter().map(Message::id));
-                        incoming.as_slice()
-                    } else {
-                        &[]
-                    };
-                    let steered = match self.claim_steered_messages(run, (project, owner), task, automatic).await {
+                    claimed_updates.extend(incoming.iter().map(Message::id));
+                    let steered = match self.claim_steered_messages(run, (project, owner), &incoming).await {
                         Ok(steered) => steered,
                         Err(error) => {
                             provider_error = Some(error);
@@ -776,7 +773,7 @@ impl Runtime {
             // A cancellation may arrive while the last assistant message or evidence is saved.
             let was_cancelled = was_cancelled || cancellation.is_cancelled();
             let mut terminal_state = None;
-            let mut claimed_tasks = Vec::new();
+            let mut joined_tasks = Vec::new();
             if max_turns_stop_requested
                 && !awaiting_user_answer
                 && !was_cancelled
@@ -818,11 +815,8 @@ impl Runtime {
                     RunState::Failed
                 };
                 if state == RunState::Completed && !claimed_updates.is_empty() {
-                    match self
-                        .store_call(move |store| store.claimed_project_tasks(run, owner))
-                        .await
-                    {
-                        Ok(tasks) => claimed_tasks = tasks,
+                    match self.store_call(move |store| store.joined_tasks(run)).await {
+                        Ok(tasks) => joined_tasks = tasks,
                         Err(error) => {
                             state = RunState::Failed;
                             finalization_error.get_or_insert(error);
@@ -865,13 +859,9 @@ impl Runtime {
                 }
             }
             *terminal = terminal_state;
-            if matches!(
-                terminal_state,
-                Some(RunState::Cancelled | RunState::Failed | RunState::Interrupted)
-            ) && !claimed_updates.is_empty()
-            {
-                // Terminal cleanup releases claims. Stop-seat deletes them, so only requeue
-                // surviving messages as their own tasks. Never restart the interrupted run.
+            if !claimed_updates.is_empty() {
+                // Only a finished answer uses up what it read. Stop-seat deletes the rest, so
+                // requeue surviving messages as their own tasks. Never restart the interrupted run.
                 let pending = self
                     .store_call(move |store| store.pending_messages(project))
                     .await?;
@@ -884,7 +874,7 @@ impl Runtime {
             if terminal_state == Some(RunState::Completed)
                 && let Some(project) = project
             {
-                for task in claimed_tasks {
+                for task in joined_tasks {
                     self.send_final_answer(crate::tools::messaging::FinalAnswer {
                         run,
                         project,

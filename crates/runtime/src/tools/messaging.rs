@@ -14,7 +14,6 @@ use serde::Deserialize;
 
 #[derive(Default)]
 pub(crate) struct Handoff {
-    pub(crate) checked_results: Vec<TaskId>,
     assignments: Vec<(TaskId, Option<TaskId>)>,
 }
 
@@ -96,9 +95,6 @@ pub(crate) struct SendSeatMessageInput<'a> {
     pub name_project: Option<ProjectId>,
     pub content: (String, Option<String>),
     pub run: Option<RunId>,
-    /// A task and the seat whose open request it names, so the answer this message brings back
-    /// continues that request (see `Runtime::queue_seat_message`).
-    pub origin: Option<(TaskId, SeatId)>,
     /// An existing mission, or slice of it, the recipient's task belongs to.
     pub mission: Option<MissionId>,
     pub slice: Option<SliceId>,
@@ -298,7 +294,6 @@ pub(crate) async fn send_message(
             name_project,
             content: (arguments.text, None),
             run: Some(context.run.run),
-            origin: context.run.task().map(|task| (task, context.run.owner)),
             mission: arguments.mission_id,
             slice: arguments.slice_id,
             settles: if arguments.interrupt {
@@ -314,7 +309,18 @@ pub(crate) async fn send_message(
         .await
     {
         Ok(Some((seat, work))) => {
-            let wait_for_reply = arguments.wait_for_reply && work.is_some();
+            // Waiting ends the turn without an answer, so a turn that other requests joined goes on
+            // until it has answered them.
+            let (run, owner) = (context.run.run, context.run.owner);
+            let answers_first = arguments.wait_for_reply
+                && runtime
+                    .store_call(move |store| store.open_requests(run, owner))
+                    .await
+                    .inspect_err(|error| tracing::warn!(%error, "owed answers could not be read"))
+                    .map_or(true, |owed| {
+                        owed.iter().any(|(task, ..)| *task != owed[0].0)
+                    });
+            let wait_for_reply = arguments.wait_for_reply && work.is_some() && !answers_first;
             if let Some((_, task)) = work {
                 context.effect.get_or_init(|| super::TurnEffect::Assigned {
                     task,
@@ -338,6 +344,8 @@ pub(crate) async fn send_message(
             };
             let reply = if project.is_none() {
                 format!("{recipient} can reply in this chat. ")
+            } else if answers_first {
+                "Other requests joined this turn. Answer those now in your final answer; this one is answered when the reply returns. ".to_owned()
             } else {
                 String::new()
             };
@@ -432,7 +440,6 @@ impl Runtime {
             name_project,
             content: (text, display_text),
             run,
-            origin,
             mission,
             slice,
             settles,
@@ -488,7 +495,6 @@ impl Runtime {
                 from_seat,
                 (text, display_text),
                 sender_run,
-                origin,
                 scope,
                 settles,
             )
@@ -499,17 +505,15 @@ impl Runtime {
     /// Saves a message for a seat, in a project or Hull chat, and starts its delivery. A
     /// `sender_run` makes the save fail unless that run still owns the sender's project.
     ///
-    /// The message's task serves the open request `origin` names: the sender's own for a
-    /// message it sends, so a delegated request stays open until its result comes back, and the
-    /// requester's for an automatic reply, so the result continues the request it answers. A
-    /// message a seat sends its requester itself, such as a question, stays its own request.
+    /// The message's task serves the sender's oldest open request, so a delegated request stays
+    /// open until its result comes back. An answer's task continues the request its reader had
+    /// made it for.
     pub(crate) async fn queue_seat_message(
         &self,
         (project, seat): (Option<ProjectId>, SeatId),
         from_seat: SeatId,
         (text, display_text): (String, Option<String>),
         sender_run: Option<(RunId, Option<String>)>,
-        origin: Option<(TaskId, SeatId)>,
         scope: Option<(MissionId, Option<SliceId>)>,
         settles: Settle,
     ) -> Result<Option<(ProjectId, TaskId)>, SendMessageFailure> {
@@ -581,20 +585,23 @@ impl Runtime {
         let stored = message;
         let message = self
             .store_change(project, None, move |store| {
-                let own = match origin {
-                    Some((task, owner)) => store.open_request(task, owner)?,
-                    None => None,
+                let owed = match &sender_run {
+                    Some((run, _)) => store.open_requests(*run, from_seat)?,
+                    None => Vec::new(),
                 };
+                let asked_by_recipient = owed
+                    .iter()
+                    .find(|(_, requester, _)| *requester == seat)
+                    .map(|(task, _, _)| *task);
                 if project.is_none()
                     && matches!(settles, Settle::Progress)
                     && let Some((run, expected_name)) = &sender_run
-                    && let Some((request, requester, _)) = &own
-                    && *requester == seat
+                    && let Some(request) = asked_by_recipient
                 {
                     store.insert_deferred_hull_progress_for_run(
                         &stored,
                         (*run, expected_name.as_deref()),
-                        *request,
+                        request,
                     )?;
                     return Ok(None);
                 }
@@ -603,20 +610,15 @@ impl Runtime {
                     Settle::Request { task, .. } => Some(*task),
                     // A seat may question another seat, but a final answer to the seat that
                     // asked settles the request.
-                    Settle::Final(_) => own
-                        .as_ref()
-                        .filter(|(_, requester, _)| *requester == seat)
-                        .map(|(task, _, _)| *task),
+                    Settle::Final(_) => asked_by_recipient,
                 };
                 // A final answer continues the request its recipient was asked, as the
                 // automatic one does.
                 // A routine can deliver to Hull directly without a requesting seat.
-                let direct_to_hull = project.is_none() && own.is_none();
-                let origin = match (&settles, origin) {
-                    (Settle::Final(_), Some((task, _))) if settles_request.is_some() => {
-                        store.open_request(task, seat)?.map(|request| request.0)
-                    }
-                    _ => own.map(|request| request.0),
+                let direct_to_hull = project.is_none() && owed.is_empty();
+                let origin = match settles_request {
+                    Some(request) => store.request_origin(request)?,
+                    None => owed.first().map(|(task, _, _)| *task),
                 };
                 let work = work.as_ref().map(|work| (work, origin));
                 let inserted = if let (Some((run, expected_name)), Some(request)) =
@@ -972,7 +974,6 @@ impl Runtime {
                 name_project: None,
                 content: (reply_text(task, &request, &answer), Some(answer)),
                 run: None,
-                origin: Some((task, to)),
                 mission: None,
                 slice: None,
                 settles: Settle::Request {

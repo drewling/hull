@@ -2,6 +2,16 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.12 (2026-12-16)
+
+### Fixed
+
+- Messages no longer sit in Queued until a busy seat finishes its whole turn. Your messages, requests from Hull and teammates, and results coming back all reach the seat at its next model call, after the current tool finishes. Hull chat works the same way.
+- A message you steer just as a turn ends now joins the next turn instead of waiting behind it.
+- Follow-ups and scheduled requests you send to a busy seat steer by default too.
+- When several requests share one turn, everyone who sent one still gets an answer.
+- The microphone button's tooltip sits above the button like the others, instead of covering the buttons beside it.
+
 ## v0.1.1-beta.11 (2026-12-16)
 
 ### New

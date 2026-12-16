@@ -371,7 +371,6 @@ fn concurrent_final_replies_settle_a_request_once() {
     let pending = store.pending_messages(None).unwrap();
     assert_eq!(pending.len(), 1);
     assert!(replies.iter().any(|reply| reply.id == pending[0].id));
-    assert!(store.open_request(request, owner).unwrap().is_none());
 }
 
 #[test]

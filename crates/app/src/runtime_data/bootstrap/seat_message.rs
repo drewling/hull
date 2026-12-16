@@ -197,9 +197,9 @@ impl super::RuntimeHostData {
         }
     }
 
-    pub(crate) async fn steer_if_queued(&self, result: &Result<SeatMessageResult, String>) {
+    pub(crate) fn steer_if_queued(&self, result: &Result<SeatMessageResult, String>) {
         if let Ok(SeatMessageResult::Queued(queued)) = result
-            && let Err(error) = self.steer_queued_seat_message(queued.run).await
+            && let Err(error) = self.steer_queued_seat_message(queued.run)
         {
             // The message is already saved. Reporting a failed send would invite a duplicate.
             tracing::warn!(%error, "Message queued but steering failed");
@@ -229,12 +229,9 @@ impl super::RuntimeHostData {
             .collect())
     }
 
-    pub(crate) async fn steer_queued_seat_message(&self, run: RunId) -> Result<bool, String> {
-        let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move { runtime.steer_queued_seat_message(run).await })
-            .await
-            .map_err(|_| "Hull stopped before the correction could be confirmed.".to_owned())?
+    pub(crate) fn steer_queued_seat_message(&self, run: RunId) -> Result<bool, String> {
+        self.runtime
+            .steer_queued_seat_message(run)
             .map_err(|error| error.to_string())
     }
 
