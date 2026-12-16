@@ -195,7 +195,7 @@ fn begin_triage(
         )
         .unwrap();
     let triage = RunId::new();
-    crate::begin_run(&store, triage, RunTarget::Host, decision.owner);
+    crate::begin_run(store, triage, RunTarget::Host, decision.owner);
     append_answer_call(store, triage, call, input)
 }
 

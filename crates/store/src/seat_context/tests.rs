@@ -416,7 +416,7 @@ fn text(role: Role, text: &str) -> Message {
 /// Completes one Hull chat run holding `messages`.
 fn host_run(store: &Store, messages: &[&Message]) {
     let run = RunId::new();
-    begin_run(&store, run, hull_core::RunTarget::Host, SeatId::HULL_LEAD);
+    begin_run(store, run, hull_core::RunTarget::Host, SeatId::HULL_LEAD);
     for message in messages {
         store
             .append_transcript(run, AttemptId::FIRST, message)

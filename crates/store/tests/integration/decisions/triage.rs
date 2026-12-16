@@ -14,7 +14,7 @@ fn ready_question() -> (TempDir, Store, ProjectId, DecisionId) {
 fn make_ready(store: &Store, project: ProjectId, requester: SeatId, task: TaskId) -> DecisionId {
     let run = hull_core::RunId::new();
     crate::begin_run(
-        &store,
+        store,
         run,
         hull_core::RunTarget::Project { project, task },
         requester,

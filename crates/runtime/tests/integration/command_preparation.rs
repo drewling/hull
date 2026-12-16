@@ -8,10 +8,6 @@ use hull_runtime::{
 use std::sync::Arc;
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Verifies both literal host sends through one real Runtime and provider."
-)]
 async fn host_sends_path_like_and_malformed_builtin_text_literally() {
     let root = tempfile::tempdir().unwrap();
     let provider = Arc::new(ScriptedProvider::new(vec![

@@ -28,7 +28,7 @@ fn start_usage_attempt(store: &Store, project: ProjectId, seat: SeatId) -> (RunI
         .unwrap();
     let run = RunId::new();
     crate::begin_run(
-        &store,
+        store,
         run,
         hull_core::RunTarget::Project { project, task },
         seat,

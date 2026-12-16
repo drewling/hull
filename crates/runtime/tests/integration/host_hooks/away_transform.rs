@@ -75,10 +75,6 @@ fn prepare_transform(
     (decision, serve_tool(root, arguments, "answer_decision"))
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "The test verifies one transformed answer cannot persist, resume, or bypass hook failure handling."
-)]
 #[tokio::test]
 async fn transformed_host_answer_fails_closed_when_effective_input_is_not_durable() {
     let root = tempfile::tempdir().unwrap();

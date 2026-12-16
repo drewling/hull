@@ -349,7 +349,7 @@ async fn hull_lead_and_worker_load_the_same_user_skill() {
 
 async fn send_host(runtime: &Runtime, route: &RouteId) {
     crate::tell_seat(
-        &runtime,
+        runtime,
         runtime.hull_seat_id(),
         route.clone(),
         RunId::new(),

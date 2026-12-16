@@ -43,7 +43,7 @@ async fn configured_with_default(
 }
 
 async fn send_host_message(runtime: &Runtime, run: RunId, text: &str) {
-    crate::tell_seat(&runtime, runtime.hull_seat_id(), "host-away", run, text).await;
+    crate::tell_seat(runtime, runtime.hull_seat_id(), "host-away", run, text).await;
 }
 
 pub(super) async fn ask_while_present(root: &std::path::Path) -> hull_core::DecisionSnapshot {

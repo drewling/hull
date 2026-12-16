@@ -22,7 +22,7 @@ fn setup(store: &Store) -> (ProjectId, RunId, SeatId) {
         .unwrap();
     store.create_task(project, task, "Work", seat).unwrap();
     let run = RunId::new();
-    crate::begin_run(&store, run, RunTarget::Project { project, task }, seat);
+    crate::begin_run(store, run, RunTarget::Project { project, task }, seat);
     (project, run, seat)
 }
 

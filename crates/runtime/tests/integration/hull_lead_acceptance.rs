@@ -298,7 +298,7 @@ async fn garden_with_extra_route(
 
 async fn ask_hull_to_contact_project(runtime: &Runtime) {
     crate::tell_seat(
-        &runtime,
+        runtime,
         runtime.hull_seat_id(),
         "hull-route",
         RunId::new(),
@@ -947,7 +947,7 @@ async fn project_scoped_message_names_do_not_cross_projects_or_guess() {
 /// Sends one user message to the Hull chat and waits for its turn to finish.
 async fn tell_hull(runtime: &Runtime, text: &str) {
     crate::tell_seat(
-        &runtime,
+        runtime,
         runtime.hull_seat_id(),
         "hull-route",
         RunId::new(),

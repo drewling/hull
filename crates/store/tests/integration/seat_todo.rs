@@ -8,7 +8,7 @@ fn active_run(store: &Store, project: ProjectId, seat: SeatId) -> RunId {
     store.create_task(project, task, "Work", seat).unwrap();
     let run = RunId::new();
     crate::begin_run(
-        &store,
+        store,
         run,
         hull_core::RunTarget::Project { project, task },
         seat,

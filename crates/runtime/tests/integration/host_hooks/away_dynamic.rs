@@ -73,7 +73,7 @@ fn dynamic_server(root: &std::path::Path, requests: usize) -> std::thread::JoinH
 
 async fn ask_while_away(runtime: &hull_runtime::Runtime) -> DecisionId {
     let source = RunId::new();
-    crate::tell_seat(&runtime, runtime.hull_seat_id(), "local", source, "Choose").await;
+    crate::tell_seat(runtime, runtime.hull_seat_id(), "local", source, "Choose").await;
     let transcript = runtime
         .transcript_page(None, source, None, 100, 65536)
         .await
