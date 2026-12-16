@@ -241,7 +241,13 @@ fn render_title(
             |title| title.truncate(),
         )
         .text_size(px(BODY_SIZE))
-        .child(text)
+        .child(
+            if item.title_truncated && !detail.is_some_and(|detail| detail.loaded) {
+                cut_text(&text)
+            } else {
+                text
+            },
+        )
         .test_support();
     let mut content = div()
         .w_full()
@@ -253,6 +259,26 @@ fn render_title(
         content = content.child(render_title_action(item, detail, model, shell));
     }
     content.into_any_element()
+}
+
+/// Text cut by the store: back to the last whole word, then an ellipsis.
+fn cut_text(text: &str) -> String {
+    let text = text.trim_end();
+    let whole = text
+        .rsplit_once(char::is_whitespace)
+        .map_or(text, |(head, _)| head);
+    format!("{}…", whole.trim_end())
+}
+
+/// A collapsed result preview as plain text: no fences or emphasis marks, and an ellipsis when cut.
+fn plain_preview(preview: &str, cut: bool) -> String {
+    let plain = preview
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("```"))
+        .map(|line| line.trim_start_matches(['#', ' ']).replace(['*', '`'], ""))
+        .collect::<Vec<_>>()
+        .join("\n");
+    if cut { cut_text(&plain) } else { plain }
 }
 
 fn continuation_button(
@@ -400,7 +426,10 @@ fn render_result(
         .text_color(theme.text_muted)
         .map(|summary| {
             if collapsed {
-                summary.line_clamp(3).child(preview.to_owned())
+                summary
+                    .line_clamp(3)
+                    .text_ellipsis()
+                    .child(plain_preview(preview, item.result_preview_has_more))
             } else {
                 summary.child(markdown)
             }
@@ -678,4 +707,22 @@ fn completed_work_status(
         .text_size(px(META_SIZE))
         .child(status),
     )
+}
+
+#[cfg(test)]
+mod preview_tests {
+    use super::*;
+
+    #[test]
+    fn previews_are_plain_text_and_cut_text_ends_on_a_word_with_an_ellipsis() {
+        assert_eq!(
+            plain_preview(
+                "**Yes**\n```rust\nlet x = `1`;\n```\nand the rest of th",
+                true
+            ),
+            "Yes\nlet x = 1;\nand the rest of…"
+        );
+        assert_eq!(plain_preview("## **Yes**", false), "Yes");
+        assert_eq!(cut_text("a long ti"), "a long…");
+    }
 }
