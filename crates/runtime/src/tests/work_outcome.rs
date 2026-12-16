@@ -351,10 +351,6 @@ async fn same_turn_completion_records_later_proposal_as_not_dispatched() {
         .await;
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "This acceptance helper verifies the Project Home preview and idempotent user-acceptance flow."
-)]
 async fn accept_completed_task(
     runtime: &Runtime,
     project: ProjectId,

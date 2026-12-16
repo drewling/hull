@@ -13,10 +13,6 @@ fn send_text(window: &mut gpui::VisualTestContext, view: &gpui::Entity<SeatView>
 /// A message sent to a busy seat waits in line and can be taken back: the text returns to the
 /// composer ahead of a newer draft, and the seat never reads it.
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one gated run, one queued message and its take back form the scenario"
-)]
 async fn a_queued_message_can_be_taken_back_before_the_seat_reads_it(
     test_cx: &mut gpui::TestAppContext,
 ) {

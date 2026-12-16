@@ -63,10 +63,6 @@ async fn custom_host_tool_with_builtin_web_schema_still_conflicts_with_project_r
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Compare both seat kinds, routes and tool results in one shared Runtime."
-)]
 async fn hull_and_project_seat_receive_and_invoke_the_same_web_tools() {
     let scratch = tempfile::tempdir().unwrap();
     let project = ProjectId::new();

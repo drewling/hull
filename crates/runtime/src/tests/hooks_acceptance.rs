@@ -4,10 +4,6 @@ use tokio::{io::AsyncReadExt, time::timeout};
 
 #[cfg(unix)]
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Exercise pre- and post-tool hooks around an in-flight root replacement."
-)]
 async fn replaced_project_root_cannot_execute_pre_or_post_tool_hooks() {
     use std::os::unix::fs::symlink;
 
@@ -363,10 +359,6 @@ async fn cancelling_prompt_hook_cancels_the_run_without_provider_dispatch() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "This end-to-end hook test binds two project roots and checks the actual write was vetoed."
-)]
 async fn source_project_hook_vetoes_a_write_to_an_explicit_target_project() {
     let root = tempfile::tempdir().unwrap();
     let source_root = root.path().join("source");
@@ -432,10 +424,6 @@ async fn source_project_hook_vetoes_a_write_to_an_explicit_target_project() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Exercise a real hook changing the selected target before any write occurs."
-)]
 async fn pre_tool_hook_cannot_redirect_an_explicit_project_target() {
     let root = tempfile::tempdir().unwrap();
     let source_root = root.path().join("source");
@@ -686,10 +674,6 @@ async fn timed_out_prompt_hook_is_recorded_and_prevents_provider_dispatch() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Keep cancellation, paired-result, and no-effect checks in one end-to-end regression."
-)]
 async fn cancelling_pre_tool_use_hook_pairs_outer_call_with_cancelled_result() {
     let (root, project_root, user_data_dir) = hook_roots();
     let started = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

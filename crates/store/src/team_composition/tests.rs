@@ -48,10 +48,6 @@ fn create_test_mission(
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "One Store lifecycle test protects membership transitions, scope rejection, and reopen persistence as a connected contract."
-)]
 fn pod_membership_commands_persist_project_local_assignments() {
     let directory = tempfile::tempdir().unwrap();
     let database = directory.path().join("team-composition.sqlite3");

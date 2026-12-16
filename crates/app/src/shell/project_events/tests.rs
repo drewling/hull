@@ -106,10 +106,6 @@ fn runtime_data(
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Exercises startup, membership refresh and scope changes in one mounted workspace."
-)]
 async fn global_inbox_count_refreshes_full_membership_on_startup_and_navigation(
     test_cx: &mut gpui::TestAppContext,
 ) {
@@ -295,10 +291,6 @@ fn completed_results_fixture(
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Exercises failed and successful Retry on the same mounted project."
-)]
 async fn unavailable_project_folder_keeps_one_retry_and_restores_work(
     test_cx: &mut gpui::TestAppContext,
 ) {
@@ -1134,10 +1126,6 @@ async fn failed_deferred_lead_read_stops_without_an_automatic_retry(
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "One tiled-team journey: per-seat drafts, an offscreen recipient and lazy columns."
-)]
 async fn tiled_team_keeps_the_selected_recipient_offscreen_and_each_seat_draft(
     test_cx: &mut gpui::TestAppContext,
 ) {
@@ -1512,10 +1500,6 @@ async fn tiled_team_keeps_the_selected_recipient_offscreen_and_each_seat_draft(
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "One follow-up journey: draft, Follow up, focused composer, send with context."
-)]
 async fn follow_up_opens_the_delivering_seat_with_the_result_as_context(
     test_cx: &mut gpui::TestAppContext,
 ) {

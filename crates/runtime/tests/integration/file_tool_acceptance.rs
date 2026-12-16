@@ -590,10 +590,6 @@ async fn create_file_project_and_task(
 
 #[cfg(unix)]
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "One Runtime turn verifies every public filesystem reader accepts the same path forms."
-)]
 async fn project_file_tools_accept_parent_absolute_and_symlink_paths() {
     use hull_runtime::testing::tool_calls_turn;
     use std::os::unix::fs::symlink;

@@ -16,10 +16,6 @@ fn create_project(store: &Store, root_parent: &std::path::Path, name: &str) -> P
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "The integration test follows public presence revisioning through durable reopen behavior."
-)]
 fn public_store_presence_is_revisioned_and_durable() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("away.sqlite3");

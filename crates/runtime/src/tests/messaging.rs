@@ -560,10 +560,6 @@ fn saved_input(id: MessageId, (sender, label, text): (&str, &str, &str)) -> Mess
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Verify the durable message handoff and provider turn through the public Runtime lifecycle."
-)]
 async fn admitted_pending_message_is_consumed_before_provider_turn() {
     let root = tempfile::tempdir().unwrap();
     let started = Arc::new(tokio::sync::Notify::new());

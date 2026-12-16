@@ -1,10 +1,6 @@
 use super::*;
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "One HTTP error scenario checks status mapping, source classification, and redaction together."
-)]
 async fn authenticated_http_errors_preserve_status_without_provider_text() {
     for (status_line, status_code, wire_error_type, retry_after, expected) in [
         (

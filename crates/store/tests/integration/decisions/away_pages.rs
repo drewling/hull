@@ -84,10 +84,6 @@ fn cancellation_activity_after_away_start_preserves_the_carry_in_blocker() {
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "The continuation scenario verifies scope rejection, cursor integrity and high-water behavior together."
-)]
 fn continuation_freezes_activity_membership_and_authorization_scope() {
     let (directory, store, project, _requester, _task, _item, owner) = setup();
     let mut carry_tasks = Vec::new();

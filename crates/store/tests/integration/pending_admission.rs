@@ -20,10 +20,6 @@ fn framed(store: &Store, pending: &PendingMessage) -> Message {
     .with_sender_label(label)
 }
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Keep mismatched admission, duplicate racing, and restart guarantees in one transaction journey."
-)]
 fn pending_message_is_consumed_with_run_admission_and_cannot_be_replayed_after_restart() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);

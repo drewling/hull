@@ -189,10 +189,6 @@ async fn removal_keeps_a_seat_branch_and_removes_a_clean_merged_worktree() {
     check_worktree_cleanup(true).await;
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "One journey: create, edit in parallel, hand off and clean up two worktree seats."
-)]
 async fn check_worktree_cleanup(change_branches: bool) {
     let data = tempfile::tempdir().unwrap();
     let checkout = tempfile::tempdir().unwrap();

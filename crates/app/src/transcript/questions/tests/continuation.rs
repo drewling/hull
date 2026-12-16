@@ -44,10 +44,6 @@ enum QuestionCase {
     InterruptedInbox,
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "The mounted question and continuation are one journey."
-)]
 async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, case: QuestionCase) {
     let completed = case != QuestionCase::ActiveWork;
     let interrupted = case == QuestionCase::Interrupted;
@@ -445,10 +441,6 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, cas
         .unwrap();
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "The mounted Inbox answer and live stop notification form one journey."
-)]
 async fn interrupted_inbox(
     test_cx: &mut gpui::TestAppContext,
     fixture: (&Runtime, &tokio::runtime::Runtime, &RuntimeProjectData),

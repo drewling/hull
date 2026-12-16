@@ -81,10 +81,6 @@ fn palette_command_preserves_draft_without_sending(test_cx: &mut gpui::TestAppCo
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "a subprocess protects the owner HOME while exercising public view actions"
-)]
 async fn explicit_data_dir_never_reads_or_writes_home_drafts(test_cx: &mut gpui::TestAppContext) {
     const CHILD: &str = "HULL_TEST_ISOLATED_DRAFT_DATA";
     let Some(data_dir) = std::env::var_os(CHILD) else {
@@ -248,10 +244,6 @@ async fn explicit_data_dir_never_reads_or_writes_home_drafts(test_cx: &mut gpui:
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Covers typing, seat isolation, relaunch, and the failed history path together."
-)]
 async fn seat_composer_draft_survives_relaunch_when_transcript_history_fails(
     test_cx: &mut gpui::TestAppContext,
 ) {
@@ -497,10 +489,6 @@ fn seat_composer_retries_draft_persistence_without_sending(test_cx: &mut gpui::T
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "This verifies that scratch stores with shared IDs do not share composer drafts."
-)]
 fn seat_composer_drafts_do_not_cross_data_directories(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
@@ -607,10 +595,6 @@ fn seat_composer_drafts_do_not_cross_data_directories(test_cx: &mut gpui::TestAp
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Exercises attachment-only Schedule through remount, clear and host changes."
-)]
 async fn attachment_only_schedule_stays_selected_on_remount_but_not_new_host(
     test_cx: &mut gpui::TestAppContext,
 ) {
@@ -838,10 +822,6 @@ async fn attachment_only_schedule_stays_selected_on_remount_but_not_new_host(
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Exercises scheduling draft persistence through the mounted composer and remount."
-)]
 async fn scheduled_draft_keeps_intent_across_remount_and_clears_with_text(
     test_cx: &mut gpui::TestAppContext,
 ) {

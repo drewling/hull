@@ -16,10 +16,6 @@ use hull_store::AnswerDecisionInput;
 use tempfile::TempDir;
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "The binary acceptance test verifies queued creation and the resulting status through one CLI journey."
-)]
 async fn work_commands_report_queued_creation_and_status_from_binary() {
     let directory = TempDir::new().unwrap();
     let (runtime, project) = cli::open_runtime(directory.path()).await.unwrap();

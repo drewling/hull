@@ -9,10 +9,6 @@ use hull_runtime::{
 use std::{sync::Arc, time::Duration};
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Exercises a failed inline answer, exact-command retry, and the production Host wake consumer together."
-)]
 async fn inline_host_question_retries_same_command_and_host_consumer_continues_once(
     test_cx: &mut gpui::TestAppContext,
 ) {

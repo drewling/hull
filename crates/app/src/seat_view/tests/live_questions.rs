@@ -18,10 +18,6 @@ async fn question_in_open_hull_chat_can_be_answered_and_continues_automatically(
     live_question_continues(test_cx).await;
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "The live question, inline answer, and automatic continuation form one journey."
-)]
 async fn live_question_continues(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);

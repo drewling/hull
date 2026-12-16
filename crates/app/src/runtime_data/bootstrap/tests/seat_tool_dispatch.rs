@@ -12,10 +12,6 @@ use std::{fs, path::PathBuf, sync::Arc};
 use tokio::io::AsyncWriteExt;
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "One regression scenario exercises cross-seat admission while a loopback-gated shell task is held open."
-)]
 async fn different_seats_start_while_a_long_shell_tool_is_running() {
     let temp = tempfile::tempdir().unwrap();
     let project_root = temp.path().join("project");

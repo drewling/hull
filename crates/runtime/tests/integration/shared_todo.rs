@@ -12,10 +12,6 @@ use hull_runtime::{
 use hull_store::Store;
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "One journey exercises shared plans across all three agent contexts."
-)]
 async fn hull_lead_and_worker_share_ordered_plans_with_revision_conflicts() {
     let scratch = tempfile::tempdir().unwrap();
     let project = ProjectId::new();

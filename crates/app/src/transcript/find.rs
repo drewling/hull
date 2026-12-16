@@ -790,10 +790,6 @@ mod tests {
     use hull_core::{ContentBlock, Message, MessageId, Role, RunId};
 
     #[gpui::test]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "Exercises pending, canceled and no-hit parse paths."
-    )]
     async fn pending_markdown_find_reveals_only_the_live_query(test_cx: &mut gpui::TestAppContext) {
         test_cx.executor().allow_parking();
         test_cx.update(|cx| {

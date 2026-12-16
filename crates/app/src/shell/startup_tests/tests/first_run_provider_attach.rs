@@ -20,10 +20,6 @@ const SECOND_PROMPT: &str = "Continue the same conversation";
 const SECOND_REPLY: &str = "Second local response";
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Mounts one complete seat-to-Settings round trip."
-)]
 async fn seat_connect_opens_providers_and_returns_to_the_unsent_draft(
     test_cx: &mut gpui::TestAppContext,
 ) {
@@ -181,10 +177,6 @@ async fn disconnected_no_project_hull_chat_attaches_and_continues_for_local_rout
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "The first-run action, held descriptor and exact Runtime completion are one journey."
-)]
 async fn first_reply_settles_after_a_held_host_descriptor_is_released(
     test_cx: &mut gpui::TestAppContext,
 ) {

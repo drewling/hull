@@ -49,10 +49,6 @@ async fn open_runtime(root: &std::path::Path, provider: Arc<ScriptedProvider>) -
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "The gated turn, restart and next admission form one persistence scenario."
-)]
 async fn host_lead_keeps_its_model_for_the_running_turn_and_uses_the_new_one_after_restart() {
     let root = tempfile::tempdir().unwrap();
     let started = Arc::new(Notify::new());

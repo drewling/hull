@@ -112,10 +112,6 @@ async fn already_open_project_seat_shows_fast_external_run(cx: &mut gpui::TestAp
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "The mounted chat crosses descriptor success, first-page failure and retry."
-)]
 async fn first_hull_history_page_must_load_before_send_even_after_descriptors_succeed(
     cx: &mut gpui::TestAppContext,
 ) {

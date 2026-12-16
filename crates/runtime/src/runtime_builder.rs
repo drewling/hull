@@ -361,10 +361,6 @@ impl Runtime {
         }
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "Runtime construction validates and installs one cohesive set of registries and shared services."
-    )]
     fn build_with_sessions(
         store: Store,
         artifact_root: impl Into<PathBuf>,

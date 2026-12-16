@@ -9,10 +9,6 @@ use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "One persisted correction is checked across reopen, Forget, exact retry and paused learning."
-)]
 async fn correction_is_bound_to_automatic_answer_and_stale_retry_cannot_restore_forgotten_evidence()
 {
     let root = tempfile::tempdir().unwrap();

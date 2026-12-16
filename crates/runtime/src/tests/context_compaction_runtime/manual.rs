@@ -1,10 +1,6 @@
 use super::*;
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "The regression checks compaction, saved summary, and transcript preservation together."
-)]
 async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
     let root = tempfile::tempdir().unwrap();
     let calls = Arc::new(AtomicUsize::new(0));
@@ -404,10 +400,6 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "The test builds a durable history and verifies the public compaction failure and cancellation boundary."
-)]
 async fn compaction_rejects_provider_output_over_byte_limit_without_cancelling_caller() {
     let root = tempfile::tempdir().unwrap();
     let provider = Arc::new(

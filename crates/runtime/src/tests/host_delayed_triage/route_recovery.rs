@@ -119,10 +119,6 @@ async fn away_question_waits_for_host_route_and_recovers_after_restoration() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Exercise scoped paging, recorded run state and archived-project denial through Hull tools."
-)]
 async fn hull_pages_active_work_without_exposing_archived_projects() {
     let root = tempfile::tempdir().unwrap();
     let (project, archived) = (ProjectId::new(), ProjectId::new());
@@ -296,10 +292,6 @@ async fn hull_pages_active_work_without_exposing_archived_projects() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Observe the Away commit before Drain and verify one durable triage for an existing question."
-)]
 async fn away_transition_routes_waiting_question_when_drain_starts_after_commit() {
     use hull_core::{Actor, AwayIntervalId, PresenceMode, SetPresenceInput};
     let root = tempfile::tempdir().unwrap();

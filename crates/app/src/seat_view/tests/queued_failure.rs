@@ -4,10 +4,6 @@ use std::net::TcpListener;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one real gated run and queued follow-up form the scenario"
-)]
 async fn queued_followup_does_not_hide_first_run_failure(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);

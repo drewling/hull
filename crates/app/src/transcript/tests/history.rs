@@ -983,10 +983,6 @@ enum DescriptorCase {
     Completion,
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "The real Runtime runs, held descriptor snapshot, and visible reload form one regression journey."
-)]
 async fn held_descriptor_read_reloads_new_run(
     test_cx: &mut gpui::TestAppContext,
     case: DescriptorCase,
@@ -1237,10 +1233,6 @@ async fn held_descriptor_read_reloads_new_run(
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "The real transcript, blocked reads and rapid switches form one cancellation journey."
-)]
 async fn rapid_seat_switch_keeps_the_final_transcript(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
@@ -1309,10 +1301,6 @@ async fn rapid_seat_switch_keeps_the_final_transcript(test_cx: &mut gpui::TestAp
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the loopback failure must be saved and reopened"
-)]
 async fn failed_host_turn_is_visible_after_scratch_host_reopens(
     test_cx: &mut gpui::TestAppContext,
 ) {
@@ -1481,10 +1469,6 @@ fn terminal_history_displays_failed_interrupted_and_stopped_runs(
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "real persisted runs and scroll dispatch are one scenario"
-)]
 async fn scrolling_up_loads_older_runs_after_reopening(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
@@ -2528,10 +2512,6 @@ fn settled(view: &TranscriptView) -> bool {
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Pages back, returns to the newest reply, then finds the first message."
-)]
 async fn browsing_and_finding_a_long_chat_keeps_a_bounded_set_of_rows(
     test_cx: &mut gpui::TestAppContext,
 ) {
@@ -2772,10 +2752,6 @@ fn long_run(
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Reads a long run to its end, returns to its start, then finds the last reply."
-)]
 async fn reading_one_long_run_keeps_a_bounded_set_of_rows(test_cx: &mut gpui::TestAppContext) {
     use super::super::history::MAX_LOADED_ROWS;
     test_cx.executor().allow_parking();

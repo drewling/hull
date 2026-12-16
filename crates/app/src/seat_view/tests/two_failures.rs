@@ -4,10 +4,6 @@ use std::net::TcpListener;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "nine actual failures verify bounded recovery and durable fallback"
-)]
 async fn recovery_limit_keeps_oldest_message_in_transcript(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
@@ -135,10 +131,6 @@ async fn recovery_limit_keeps_oldest_message_in_transcript(test_cx: &mut gpui::T
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one real gated run and queued follow-up form the scenario"
-)]
 async fn two_failed_runs_keep_both_recovery_actions_without_resending(
     test_cx: &mut gpui::TestAppContext,
 ) {

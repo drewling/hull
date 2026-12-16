@@ -157,10 +157,6 @@ fn send_test_fixture(
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "This verifies cleanup and preservation across sequential send outcomes and newer composer work."
-)]
 fn seat_send_clears_only_after_completed_run_and_preserves_newer_draft(
     test_cx: &mut gpui::TestAppContext,
 ) {
@@ -1222,10 +1218,6 @@ async fn pasting_an_image_attaches_it_and_pasting_text_does_not(
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Follows several files from the picker through removal, a seat switch and one send."
-)]
 async fn several_files_stay_with_their_chat_and_send_together(test_cx: &mut gpui::TestAppContext) {
     crate::theme::prepare_test_app_context(test_cx);
     let fixture = HullChatResponseFixture::with_provider_input_tokens(Some(65_536));
@@ -1367,10 +1359,6 @@ async fn several_files_stay_with_their_chat_and_send_together(test_cx: &mut gpui
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Verifies file selection preservation and explicit-send persistence through the shared Hull composer."
-)]
 async fn hull_chat_text_file_stays_draft_until_send_and_reaches_the_run(
     test_cx: &mut gpui::TestAppContext,
 ) {
@@ -1782,10 +1770,6 @@ async fn binary_file_reaches_provider_with_original_name_and_bytes(
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "The mounted journey distinguishes a failed file selection from a rejected send and checks recovery without dispatch."
-)]
 async fn image_open_failure_and_provider_rejection_preserve_the_composer_draft(
     test_cx: &mut gpui::TestAppContext,
 ) {
@@ -2129,10 +2113,6 @@ fn select_attachment_path(
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "This verifies the Stop control cancels an in-flight provider stream and clears the active run."
-)]
 async fn stop_button_cancels_an_externally_started_run_in_an_open_seat(
     test_cx: &mut gpui::TestAppContext,
 ) {

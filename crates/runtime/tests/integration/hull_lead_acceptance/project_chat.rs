@@ -199,10 +199,6 @@ async fn unpinned_completed_project_chat_question_resumes_once_after_answer() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "The Away answer and single project-chat continuation form one public Runtime journey."
-)]
 async fn project_chat_question_is_answered_and_continued_once_while_away() {
     let root = tempfile::tempdir().unwrap();
     let answer_ids = Arc::new(std::sync::Mutex::new(None));

@@ -1,10 +1,6 @@
 use super::*;
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "The regression compares prompt compaction with the durable transcript."
-)]
 async fn public_generation_compacts_prompt_without_rewriting_durable_transcript() {
     let root = tempfile::tempdir().unwrap();
     let calls = Arc::new(AtomicUsize::new(0));

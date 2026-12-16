@@ -1,10 +1,6 @@
 use super::*;
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Both host and project sends share the same missing-default scenario."
-)]
 async fn explicit_host_and_project_seats_send_without_a_working_default(
     test_cx: &mut gpui::TestAppContext,
 ) {
@@ -96,10 +92,6 @@ async fn explicit_host_and_project_seats_send_without_a_working_default(
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Covers failure, explicit Retry, and target switch through the mounted picker."
-)]
 async fn failed_model_save_toast_retries_without_changing_the_selected_model(
     test_cx: &mut gpui::TestAppContext,
 ) {

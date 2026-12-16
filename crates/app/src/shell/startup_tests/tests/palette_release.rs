@@ -3,10 +3,6 @@ use hull_core::{Actor, AnswerOrigin, AwayIntervalId, PresenceMode, SetPresenceIn
 use hull_runtime::ShutdownMode;
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Exercises palette navigation and the subsequent correction through the real shell."
-)]
 async fn palette_selection_release_does_not_consume_a_later_correction_enter(
     cx: &mut gpui::TestAppContext,
 ) {

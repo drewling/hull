@@ -422,10 +422,6 @@ async fn shutdown_drains_turn_after_caller_drops() {
         RunState::Completed
     );
 }
-#[expect(
-    clippy::too_many_lines,
-    reason = "The integration case keeps admission, first output, and completion ordering observable together."
-)]
 #[tokio::test]
 async fn submitted_message_receipt_precedes_completion_and_keeps_its_first_delta() {
     let root = tempfile::tempdir().unwrap();

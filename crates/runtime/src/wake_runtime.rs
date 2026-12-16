@@ -295,10 +295,6 @@ impl Runtime {
         }
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "Wake preflight and durable admission share one no-replay path."
-    )]
     async fn dispatch_wake_internal(
         &self,
         input: WakeDispatchInput,

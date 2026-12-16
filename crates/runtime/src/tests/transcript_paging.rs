@@ -189,10 +189,6 @@ async fn oversized_transcript_message_has_a_continuation_instead_of_failing_the_
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "This exercises coherent transcript paging, reopen, and no-wake behavior through the public Runtime and SQLite Store."
-)]
 async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking() {
     let directory = TempDir::new().unwrap();
     let message = |sequence| {

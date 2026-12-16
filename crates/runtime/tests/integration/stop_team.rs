@@ -50,10 +50,6 @@ async fn send(
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "One journey: two busy seats with waiting messages, one stop, nothing after it."
-)]
 async fn stopping_a_team_cancels_its_runs_and_drops_every_waiting_message() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();

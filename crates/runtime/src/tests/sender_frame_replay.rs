@@ -177,10 +177,6 @@ async fn create_lead(runtime: &Runtime, root: &Path, project: ProjectId) -> (Pro
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Follow a pinned pending message through a sender rename and delivery."
-)]
 async fn pending_message_delivers_its_original_sender_label_after_rename() {
     let root = tempfile::tempdir().unwrap();
     let started = Arc::new(tokio::sync::Notify::new());

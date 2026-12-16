@@ -201,10 +201,6 @@ fn unsupported_file_open_does_not_prompt(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Exercises one mounted narrow viewer journey."
-)]
 async fn invalid_image_shows_the_file_error_and_retry(cx: &mut gpui::TestAppContext) {
     use crate::test_wait::RealCondition as _;
     let clock = cx.executor().clone();
@@ -364,10 +360,6 @@ async fn closing_the_wide_viewer_keeps_the_file_drawn_until_the_split_has_shut(
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "The retry and close preserve one mounted draft journey."
-)]
 async fn file_viewer_retries_and_restores_the_draft_after_narrow_close(
     cx: &mut gpui::TestAppContext,
 ) {
@@ -868,10 +860,6 @@ async fn refresh_replaces_an_initial_pdf_error_with_the_saved_document(
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "One mounted journey from the PDF link through paging and back to the composer."
-)]
 async fn pdf_link_pages_beside_the_conversation(cx: &mut gpui::TestAppContext) {
     use crate::test_wait::RealCondition as _;
     use gpui::Focusable as _;

@@ -1,10 +1,6 @@
 use super::*;
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "One end-to-end multi-seat path keeps read-before-edit ordering and target effects together."
-)]
 async fn every_seat_can_use_common_tools_in_an_explicit_project() {
     let root = TempDir::new().unwrap();
     let source_root = root.path().join("source");

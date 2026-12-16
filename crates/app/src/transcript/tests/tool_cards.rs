@@ -325,10 +325,6 @@ fn tab_reveals_a_clipped_transcript_copy_action(test_cx: &mut gpui::TestAppConte
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "One mounted transcript exercises all three outcomes and verifies unchanged message data."
-)]
 fn tool_card_labels_mask_credentials_and_announce_terminal_status_once(
     test_cx: &mut gpui::TestAppContext,
 ) {

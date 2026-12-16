@@ -2,10 +2,6 @@ use super::{RunId, SeatViewTarget, ToolActivityPhase, ToolActivitySnapshot, Tran
 use hull_core::{AttemptId, SeatId};
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Exercises a real held tool call through the mounted transcript."
-)]
 async fn running_tool_activity_is_visible_until_the_tool_finishes(cx: &mut gpui::TestAppContext) {
     use std::io::{Read, Write};
 
@@ -136,10 +132,6 @@ async fn running_tool_activity_is_visible_until_the_tool_finishes(cx: &mut gpui:
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "A mounted transcript follows activity through its terminal transition."
-)]
 fn live_activity_is_inline_and_preserves_tail_follow(cx: &mut gpui::TestAppContext) {
     use crate::transcript::{TranscriptHistoryLoadState, TranscriptRow, TranscriptRowKind};
     use hull_core::{ContentBlock, Message, MessageId, Role, TaskId};

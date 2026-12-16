@@ -3,10 +3,6 @@ use crate::runtime_data::test_support::generate_saved_plan;
 use hull_core::RunId;
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "The real plans and blocked target switches form one cancellation journey."
-)]
 async fn rapid_seat_switch_loads_the_final_seat_plan(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
@@ -267,10 +263,6 @@ async fn failed_work_plan_page_waits_for_explicit_toast_retry(test_cx: &mut gpui
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Runs two real plan revisions around the mounted cursor read."
-)]
 async fn stale_todo_plan_cursor_clears_old_steps_until_refresh(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);

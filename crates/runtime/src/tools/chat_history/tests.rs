@@ -120,10 +120,6 @@ async fn search_pages_cleared_task_inputs_and_transcripts_in_caller_scope() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "One seat history covers every recorded relationship."
-)]
 async fn recent_activity_shows_models_senders_retries_and_failed_tools() {
     let directory = tempfile::tempdir().unwrap();
     let runtime = Runtime::open_local(directory.path()).await.unwrap();
@@ -281,10 +277,6 @@ async fn recent_activity_shows_models_senders_retries_and_failed_tools() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "One run covers pages, a failed call, its retry, paging and scope."
-)]
 async fn run_activity_shows_each_call_and_result_in_order_and_enforces_scope() {
     let directory = tempfile::tempdir().unwrap();
     let runtime = Runtime::open_local(directory.path()).await.unwrap();

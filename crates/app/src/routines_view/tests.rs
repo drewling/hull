@@ -133,10 +133,6 @@ async fn failed_routine_save_allows_editing_but_does_not_survive_a_project_switc
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Mounts two projects and observes one submitted save across a switch."
-)]
 async fn submitted_routine_create_stays_in_its_original_project(
     test_cx: &mut gpui::TestAppContext,
 ) {
@@ -278,10 +274,6 @@ fn run_now_is_blocked_while_a_command_or_accepted_run_is_pending() {
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Exercises a create and subsequent edit through the mounted editor."
-)]
 async fn changing_instruction_during_create_can_be_saved_to_the_same_routine(
     test_cx: &mut gpui::TestAppContext,
 ) {
@@ -494,10 +486,6 @@ async fn editing_existing_routine_shows_and_saves_its_instruction(
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Exercises the real mounted Routines edit conflict through refresh and draft review."
-)]
 async fn mounted_stale_edit_refreshes_and_preserves_the_draft(test_cx: &mut gpui::TestAppContext) {
     use gpui::AppContext as _;
     use std::{cell::RefCell, collections::HashMap, rc::Rc};

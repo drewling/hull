@@ -404,10 +404,6 @@ async fn project_patch_requires_a_prior_read_for_an_existing_file() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Drive the read, external change, patch, and transcript through public Runtime calls."
-)]
 async fn project_patch_rejects_file_changed_after_paged_read() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");

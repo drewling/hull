@@ -3,10 +3,6 @@ use hull_runtime::testing::tool_turn;
 use std::sync::Mutex;
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Exercise the complete bounded multi-page Hull result retrieval path."
-)]
 async fn host_result_pages_continue_with_one_opaque_cursor() {
     let root = tempfile::tempdir().unwrap();
     let result = "worker-result-".repeat(12_000);

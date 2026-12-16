@@ -461,10 +461,6 @@ fn focus_and_activate_control(window: &mut VisualTestContext, label: &str) {
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Exercises the provider Add journey through the mounted Settings view and a local model endpoint."
-)]
 async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_preview_models(
     test_cx: &mut TestAppContext,
 ) {

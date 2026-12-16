@@ -14,10 +14,6 @@ mod task_scope;
 mod team_management;
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Exercise an admitted tool through Drain and inspect its durable pending message."
-)]
 async fn admitted_message_to_named_teammate_is_saved_during_drain() {
     let root = TempDir::new().unwrap();
     let started = Arc::new(tokio::sync::Notify::new());
@@ -92,10 +88,6 @@ async fn admitted_message_to_named_teammate_is_saved_during_drain() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Exercise seat creation, pod assignment and first instructions through Drain and Store reopen."
-)]
 async fn admitted_seat_creation_assigns_pod_and_holds_first_instructions_during_drain() {
     let root = TempDir::new().unwrap();
     let (project, seat, task, pod) = (
