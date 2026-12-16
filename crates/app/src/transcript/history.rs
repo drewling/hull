@@ -81,7 +81,8 @@ impl TranscriptView {
                             this.initial_history = InitialHistory::Loaded;
                         }
                         this.history_load_state = TranscriptHistoryLoadState::Loaded;
-                        if let Some(run) = this.pending_run_refresh.take() {
+                        if !this.pending_run_refreshes.is_empty() {
+                            let run = this.pending_run_refreshes.remove(0);
                             let page_is_loading = this
                                 .loaded_runs
                                 .iter()
@@ -871,7 +872,7 @@ impl TranscriptView {
                     }
                 }
                 if this.error.is_none()
-                    && (this.pending_run_refresh.is_some() || this.history_reload_pending)
+                    && (!this.pending_run_refreshes.is_empty() || this.history_reload_pending)
                     && !this
                         .loaded_runs
                         .iter()
@@ -899,7 +900,7 @@ impl TranscriptView {
 
     pub(crate) fn refresh_from_durable_event(&mut self, cx: &mut Context<Self>) {
         if let Some(run) = self.run {
-            self.pending_run_refresh = Some(run);
+            self.queue_run_refresh(run);
         }
         if self.history_load_state == TranscriptHistoryLoadState::Loading {
             self.history_reload_pending = true;
@@ -912,6 +913,19 @@ impl TranscriptView {
         }
         self.rebuild_find(cx);
         cx.notify();
+    }
+
+    /// Refreshes after `run` changed. Its stream may belong to another observer, such as
+    /// `hull seat send`, so it need not be the run this view follows.
+    pub(crate) fn refresh_changed_run(&mut self, run: RunId, cx: &mut Context<Self>) {
+        self.queue_run_refresh(run);
+        self.refresh_from_durable_event(cx);
+    }
+
+    fn queue_run_refresh(&mut self, run: RunId) {
+        if !self.pending_run_refreshes.contains(&run) {
+            self.pending_run_refreshes.push(run);
+        }
     }
 
     pub(super) fn advance_tail(&mut self, run: RunId, cx: &mut Context<Self>) {
@@ -950,7 +964,7 @@ impl TranscriptView {
                 .iter()
                 .any(|loaded| loaded.page_load_state.is_loading())
         {
-            self.pending_run_refresh = Some(run);
+            self.queue_run_refresh(run);
             return;
         }
         self.provisional_drop_armed = std::mem::take(&mut self.provisional_drop_requested);

@@ -81,7 +81,8 @@ pub(crate) struct TranscriptView {
     // Reloads reuse history_load_state, but must not withdraw an already available composer.
     initial_history: InitialHistory,
     older_run_load_state: OlderRunLoadState,
-    pending_run_refresh: Option<RunId>,
+    /// Runs with saved messages this view has not read yet, oldest change first.
+    pending_run_refreshes: Vec<RunId>,
     /// A durable update arrived while the reader followed the tail, which may need more pages.
     follow_tail_run: Option<RunId>,
     /// Drop the live reply once the refresh that carries its saved copy lands.
@@ -743,7 +744,7 @@ impl TranscriptView {
             history_load_state: TranscriptHistoryLoadState::NotLoaded,
             initial_history: InitialHistory::Pending,
             older_run_load_state: OlderRunLoadState::Idle,
-            pending_run_refresh: None,
+            pending_run_refreshes: Vec::new(),
             follow_tail_run: None,
             provisional_drop_requested: None,
             provisional_drop_armed: None,
@@ -844,6 +845,7 @@ impl TranscriptView {
 
         if self.target != target {
             self.initial_history = InitialHistory::Pending;
+            self.set_context_usage(hull_runtime::ContextUsageState::Unknown, cx);
         }
         self.data = data;
         self.target = target;
@@ -858,6 +860,7 @@ impl TranscriptView {
     /// Drops what is shown and reloads, so a cleared chat starts empty.
     pub(crate) fn clear_history(&mut self, cx: &mut Context<Self>) {
         self.run = None;
+        self.set_context_usage(hull_runtime::ContextUsageState::Unknown, cx);
         self.reset_history(cx);
     }
 
@@ -873,7 +876,6 @@ impl TranscriptView {
         self.expanded_tool_calls.clear();
         self.expanded_tool_groups.clear();
         self.question_answers.clear();
-        self.set_context_usage(hull_runtime::ContextUsageState::Unknown, cx);
         self.run_descriptors.clear();
         self.live_failure = None;
         self.loaded_runs.clear();
@@ -885,7 +887,7 @@ impl TranscriptView {
         self.next_older_run_index = 0;
         self.history_load_state = TranscriptHistoryLoadState::NotLoaded;
         self.older_run_load_state = OlderRunLoadState::Idle;
-        self.pending_run_refresh = None;
+        self.pending_run_refreshes.clear();
         self.follow_tail_run = None;
         self.provisional_drop_requested = None;
         self.provisional_drop_armed = None;
@@ -965,12 +967,13 @@ impl TranscriptView {
         for loaded in &mut self.loaded_runs {
             if loaded.page_load_state == TranscriptPageLoadState::LoadingNextPage {
                 loaded.page_load_state = TranscriptPageLoadState::Loaded;
+                self.pending_run_refreshes.push(loaded.metadata.run);
             }
         }
         self.run = Some(started.run);
         self.set_context_usage(hull_runtime::ContextUsageState::Unknown, cx);
         self.older_run_load_state = OlderRunLoadState::Idle;
-        self.pending_run_refresh = None;
+        self.pending_run_refreshes.retain(|run| *run != started.run);
         self.follow_tail_run = None;
         self.provisional_drop_requested = None;
         self.provisional_drop_armed = None;
@@ -1281,11 +1284,20 @@ impl TranscriptView {
         self.skill_install_presentation_task = None;
         self.live_shell = Rc::default();
         self.provisional_drop_requested = Some(self.provisional_sequence);
+        self.settle_context_usage(run, cx);
         self.refresh_run_content(run, cx);
     }
 
     pub(crate) fn context_usage(&self) -> hull_runtime::ContextUsageState {
         self.context_usage
+    }
+
+    /// Shows a finished run's last reading. A short run can end before this view follows its stream.
+    pub(crate) fn settle_context_usage(&mut self, run: RunId, cx: &mut Context<Self>) {
+        let usage = self.data.runtime.context_usage(self.target.seat, run);
+        if usage != hull_runtime::ContextUsageState::Unknown {
+            self.set_context_usage(usage, cx);
+        }
     }
 
     fn set_context_usage(

@@ -1097,7 +1097,12 @@ impl SeatView {
                         }) {
                             return;
                         }
-                        view.refresh_transcript_for(target, cx);
+                        match change {
+                            Some(change) => view.transcript.update(cx, |transcript, cx| {
+                                transcript.refresh_changed_run(change.run, cx);
+                            }),
+                            None => view.refresh_transcript_for(target, cx),
+                        }
                         view.refresh_run_state(cx);
                         view.refresh_queued_messages(cx);
                         if let Some(change) = change
@@ -1105,6 +1110,9 @@ impl SeatView {
                         {
                             view.apply_run_transition(target, change.run, state, cx);
                             if state != RunState::Running {
+                                view.transcript.update(cx, |transcript, cx| {
+                                    transcript.settle_context_usage(change.run, cx);
+                                });
                                 view.look_up_pull_request(cx);
                             }
                         }

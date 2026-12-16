@@ -113,6 +113,12 @@ async fn context_usage_resets_at_response_boundaries_and_stays_unknown_when_usag
             }),
         ]
     );
+    let hull = runtime.hull_seat_id();
+    assert_eq!(
+        runtime.context_usage(hull, first_run),
+        *context_updates(&first_events).last().unwrap(),
+        "a view that missed the stream can still read the finished run's usage"
+    );
 
     let second_run = RunId::new();
     let (result, second_events) =
@@ -122,6 +128,13 @@ async fn context_usage_resets_at_response_boundaries_and_stays_unknown_when_usag
         context_updates(&second_events),
         vec![ContextUsageState::Unknown, ContextUsageState::Unknown]
     );
+    for run in [first_run, second_run] {
+        assert_eq!(
+            runtime.context_usage(hull, run),
+            ContextUsageState::Unknown,
+            "an earlier run's reading is never reused"
+        );
+    }
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 

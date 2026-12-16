@@ -21,13 +21,13 @@ fn context_usage_states_what_is_known_and_never_reads_unknown_as_zero() {
             ContextUsageState::Unknown,
             None,
             None,
-            "Context usage unknown\nNo response has reported usage yet.",
+            "Context usage unknown\nShown after the next response that reports it.",
         ),
         (
             ContextUsageState::Unknown,
             Some(200_000),
             None,
-            "Context usage unknown\nNo response has reported usage yet.\nWindow: 200,000 tokens",
+            "Context usage unknown\nShown after the next response that reports it.\nWindow: 200,000 tokens",
         ),
         (
             reported(80, None, Some(200)),

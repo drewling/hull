@@ -27,7 +27,6 @@ pub(super) struct ProviderTurn {
 pub(super) struct StreamPublication {
     pub(super) run: RunId,
     pub(super) attempt: AttemptId,
-    pub(super) context_usage: bool,
     pub(super) provisional_events: Option<mpsc::Sender<ProvisionalOutput>>,
     active: Option<Arc<crate::ActiveRun>>,
     snapshot: Arc<Mutex<Option<ProvisionalOutput>>>,
@@ -76,10 +75,6 @@ impl Runtime {
         max_text_bytes: Option<usize>,
         loaded_images: &[(hull_core::ArtifactRef, Arc<[u8]>)],
     ) -> Result<ProviderTurn, (RuntimeError, Box<ProviderTurn>)> {
-        // Internal compaction calls suppress provisional text and must not replace chat usage.
-        let publish_context_usage = publish_provisional
-            && dispatch_context.0.is_none()
-            && dispatch_context.1 == self.hull_seat_id();
         let messages = match crate::provider_dispatch::prepare_dispatch(
             self,
             messages,
@@ -108,7 +103,6 @@ impl Runtime {
         let publication = publish_provisional.then(|| StreamPublication {
             run,
             attempt,
-            context_usage: publish_context_usage,
             provisional_events: active
                 .as_ref()
                 .and_then(|run| run.provisional_events.clone()),
@@ -245,9 +239,7 @@ impl Runtime {
         let route = request.route().clone();
         let mut sequence = 0_u64;
         let mut first = true;
-        if let Some(publication) = &publication
-            && publication.context_usage
-        {
+        if let Some(publication) = &publication {
             sequence = publication
                 .sequence
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
@@ -539,9 +531,7 @@ impl Runtime {
                 }
                 turn.tool_calls.push(call);
             }
-            if let Some(publication) = &publication
-                && publication.context_usage
-            {
+            if let Some(publication) = &publication {
                 sequence = publication
                     .sequence
                     .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
@@ -562,6 +552,11 @@ impl Runtime {
                             .map(|(window, _)| window),
                     }),
                 };
+                if let Some(active) = &publication.active
+                    && let Ok(mut readings) = self.inner.context_usage.lock()
+                {
+                    readings.insert(active.owner, (publication.run, context_usage));
+                }
                 self.publish_provisional(
                     publication,
                     &cancellation,

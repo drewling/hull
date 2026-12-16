@@ -11,9 +11,15 @@ async fn already_open_project_seat_shows_fast_external_run(cx: &mut gpui::TestAp
     cx.update(crate::theme::init_test_app);
     let root = TempDir::new().unwrap();
     let executor = tokio::runtime::Runtime::new().unwrap();
-    let provider = Arc::new(ScriptedProvider::new(vec![text_turn(
-        "Fast external reply",
-    )]));
+    let mut turn = text_turn("Fast external reply");
+    turn.insert(
+        1,
+        Ok(hull_runtime::ProviderEvent::Usage(hull_core::TokenUsage {
+            input: 10_000,
+            ..hull_core::TokenUsage::default()
+        })),
+    );
+    let provider = Arc::new(ScriptedProvider::new(vec![turn]));
     let (runtime, data, target, seat, route) =
         super::catalog::scripted_model_fixture(root.path(), &executor, provider);
     let project = target.project.unwrap();
@@ -22,6 +28,7 @@ async fn already_open_project_seat_shows_fast_external_run(cx: &mut gpui::TestAp
         .block_on(runtime.create_task(project, task, "External work".into(), target.seat))
         .unwrap();
     let host = data.host_data();
+    let refreshed_data = data.clone();
     let (harness, window) = cx.add_window_view(|window, cx| SeatViewFocusHarness {
         view: SeatView::new(host, target, Some((data, seat)), window, cx).unwrap(),
     });
@@ -61,6 +68,44 @@ async fn already_open_project_seat_shows_fast_external_run(cx: &mut gpui::TestAp
             crate::transcript::tests::settled_copy_target(view, "Fast external reply").is_some()
         })
         .await;
+    let chat = window.update(|_, cx| harness.read(cx).view.clone());
+    window
+        .condition(&chat, |chat, _| {
+            matches!(
+                chat.context_usage,
+                hull_runtime::ContextUsageState::Reported(usage) if usage.tokens.input == 10_000
+            )
+        })
+        .await;
+
+    // The finished run leaves the seat with no active run, which refreshes the same chat.
+    let finished = executor
+        .block_on(runtime.seat_view_snapshot(project, 10))
+        .unwrap()
+        .seats
+        .into_iter()
+        .find(|seat| seat.seat == target.seat)
+        .unwrap();
+    window.update(|window, cx| {
+        chat.update(cx, |chat, cx| {
+            chat.set_target(
+                refreshed_data.host_data(),
+                target,
+                Some((refreshed_data.clone(), finished)),
+                window,
+                cx,
+            )
+            .unwrap();
+        });
+    });
+    window.run_until_parked();
+    assert!(
+        chat.read_with(window, |chat, _| matches!(
+            chat.context_usage,
+            hull_runtime::ContextUsageState::Reported(_)
+        )),
+        "refreshing the same chat keeps its latest reading"
+    );
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))
         .unwrap();

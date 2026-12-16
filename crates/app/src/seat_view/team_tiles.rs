@@ -236,12 +236,12 @@ impl TeamTiles {
                 };
                 let updated = this.update(cx, |tiles, cx| match change {
                     Some(change) if change.project == Some(tiles.project) => {
-                        tiles.refresh_tile(change.owner, cx);
+                        tiles.refresh_tile(change.owner, Some(change.run), cx);
                     }
                     Some(_) => {}
                     None => {
                         for seat in tiles.tiles.keys().copied().collect::<Vec<_>>() {
-                            tiles.refresh_tile(seat, cx);
+                            tiles.refresh_tile(seat, None, cx);
                         }
                     }
                 });
@@ -517,7 +517,12 @@ impl TeamTiles {
         cx.notify();
     }
 
-    fn refresh_tile(&mut self, seat: SeatId, cx: &mut Context<Self>) {
+    fn refresh_tile(
+        &mut self,
+        seat: SeatId,
+        changed: Option<hull_core::RunId>,
+        cx: &mut Context<Self>,
+    ) {
         let queued = self.queued(seat);
         if let Some(tile) = self.tiles.get_mut(&seat) {
             tile.queued = queued;
@@ -527,8 +532,9 @@ impl TeamTiles {
         let Some(tile) = self.tiles.get(&seat).filter(|_| self.shared != Some(seat)) else {
             return;
         };
-        tile.transcript.update(cx, |transcript, cx| {
-            transcript.refresh_from_durable_event(cx)
+        tile.transcript.update(cx, |transcript, cx| match changed {
+            Some(run) => transcript.refresh_changed_run(run, cx),
+            None => transcript.refresh_from_durable_event(cx),
         });
         self.follow_run(seat, cx);
     }

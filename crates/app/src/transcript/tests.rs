@@ -79,7 +79,7 @@ pub(crate) fn diagnostic(view: &TranscriptView, expected: Option<&str>) -> Strin
                 TranscriptPageLoadState::LoadingFirstPage
                     | TranscriptPageLoadState::LoadingNextPage
             )),
-            view.pending_run_refresh.is_some(),
+            !view.pending_run_refreshes.is_empty(),
             view.history_reload_pending,
             view.load_task.is_some(),
             view.stream_task.is_some(),
@@ -99,7 +99,7 @@ pub(crate) fn diagnostic(view: &TranscriptView, expected: Option<&str>) -> Strin
             .map(|item| item.page_load_state)
             .collect::<Vec<_>>(),
         view.history_load_state,
-        view.pending_run_refresh.is_some(),
+        !view.pending_run_refreshes.is_empty(),
         view.history_reload_pending,
         view.copied.get().is_some(),
         view.rows
@@ -111,7 +111,7 @@ pub(crate) fn diagnostic(view: &TranscriptView, expected: Option<&str>) -> Strin
 
 pub(crate) fn settled_copy_target(view: &TranscriptView, expected: &str) -> Option<String> {
     if view.history_load_state != TranscriptHistoryLoadState::Loaded
-        || view.pending_run_refresh.is_some()
+        || !view.pending_run_refreshes.is_empty()
         || view.history_reload_pending
     {
         return None;

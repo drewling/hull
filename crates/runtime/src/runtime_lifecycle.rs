@@ -52,6 +52,19 @@ impl Runtime {
         active.live_response.lock().ok()?.clone()
     }
 
+    /// The run's latest usage reading, kept after the run ends until the seat's next reading.
+    #[must_use]
+    pub fn context_usage(&self, seat: SeatId, run: RunId) -> crate::ContextUsageState {
+        self.inner
+            .context_usage
+            .lock()
+            .ok()
+            .and_then(|readings| readings.get(&seat).copied())
+            .filter(|(reported, _)| *reported == run)
+            .map(|(_, usage)| usage)
+            .unwrap_or_default()
+    }
+
     /// Subscribes one observer to changes in an active run's live response.
     /// Read `live_response` after subscribing and on each wake; wakes can be coalesced.
     ///
