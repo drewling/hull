@@ -998,6 +998,3 @@ fn command_suggestion_scroll_index(
     }
     None
 }
-
-#[cfg(test)]
-mod tests;

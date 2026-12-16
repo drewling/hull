@@ -363,45 +363,6 @@ pub(crate) fn ask_routed_question(data: &RuntimeProjectData) -> AnswerDecisionIn
     super::tests::block_on_without_tokio(setup).unwrap()
 }
 
-pub(crate) async fn generate_saved_plan(
-    runtime: &Runtime,
-    project: ProjectId,
-    seat: hull_core::SeatId,
-    run: hull_core::RunId,
-) {
-    use hull_core::{CreateWorkInput, Message, Role, Scope, TaskId};
-
-    let task = TaskId::new();
-    let scope = Scope::of_project(project);
-    let messages = vec![Message::from_text(Role::User, "Save the work plan")];
-    runtime
-        .create_work(CreateWorkInput {
-            task,
-            scope,
-            title: "Saved plan".into(),
-            outcome: "Update plan".into(),
-            done_condition: "Plan persisted".into(),
-            owner: seat,
-            input: messages.clone(),
-        })
-        .await
-        .unwrap();
-    runtime
-        .generate(
-            seat,
-            hull_runtime::SeatMessageExecution {
-                run,
-                work: Some((scope, task)),
-                route: hull_runtime::RouteId::from("host-wake-test"),
-                max_output_tokens: None,
-            },
-            messages,
-            None,
-        )
-        .await
-        .unwrap();
-}
-
 pub(crate) fn local_project_fixture() -> (
     tempfile::TempDir,
     Runtime,

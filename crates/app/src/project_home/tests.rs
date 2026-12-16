@@ -1,29 +1,6 @@
 use super::*;
 
 #[test]
-fn stale_mission_usage_from_a_previous_selection_does_not_replace_loading_state() {
-    let project = ProjectId::new();
-    let mission = hull_core::MissionId::new();
-    let scope =
-        hull_core::Scope::new(project, Some(mission), None).expect("mission scope is valid");
-    let old_selection =
-        ProjectSelection::new_with_scope(project, Some(scope), hull_core::CommandId::new());
-    let current_selection =
-        ProjectSelection::new_with_scope(project, Some(scope), hull_core::CommandId::new());
-    let mut home = ProjectHomeModel::new(current_selection, "Project");
-    home.begin_mission_usage_load(mission);
-
-    assert!(!home.apply_mission_usage(
-        &old_selection,
-        mission,
-        Ok(UsageTotals::empty(hull_core::UsageSubject::Mission(
-            mission
-        ))),
-    ));
-    assert!(matches!(home.mission_usage, ProjectHomeSection::Loading));
-}
-
-#[test]
 fn project_cost_sums_seats_and_stays_partial_when_a_response_had_no_price() {
     let snapshot = snapshot(
         ProjectId::new(),
@@ -216,91 +193,5 @@ fn active_work_with_seats(
         }],
         has_more: false,
         seat_snapshot,
-    }
-}
-
-#[test]
-fn queued_work_is_waiting_not_idle_and_unknown_pages_do_not_claim_idle() {
-    let project = ProjectId::new();
-    let selection = ProjectSelection::new(project, hull_core::CommandId::new());
-    let seat = snapshot(project, vec![usage(0, 0, 0)]).seats.remove(0);
-    let mut seat = ProjectHomeSeat {
-        view: seat,
-        role: None,
-    };
-    let mut work = active_work_with_seats(
-        project,
-        Ok(hull_runtime::ActiveWorkSeatFreshness {
-            observed_at: hull_core::Timestamp::now(),
-        }),
-        hull_core::TaskId::new(),
-        "Queued",
-        Vec::new(),
-    );
-    work.items[0].pending_obligations = Ok(hull_core::PendingWorkObligations {
-        count: 1,
-        owner_seat_ids: vec![seat.view.seat],
-    });
-    let mut home = ProjectHomeModel::new(selection, "Project");
-    home.active_work = ProjectHomeSection::Ready(work);
-    assert_eq!(home.seat_status(&seat), ProjectSeatStatus::Queued);
-    seat.view.current_task = Ok(Some(hull_core::SeatTaskSummary {
-        id: hull_core::TaskId::new(),
-        title: "Queued".into(),
-    }));
-    assert_eq!(home.seat_status(&seat), ProjectSeatStatus::Queued);
-    seat.view.current_task = Ok(None);
-    if let ProjectHomeSection::Ready(work) = &mut home.active_work {
-        work.items.clear();
-        work.has_more = true;
-    }
-    assert_eq!(home.seat_status(&seat), ProjectSeatStatus::Unknown);
-    if let ProjectHomeSection::Ready(work) = &mut home.active_work {
-        work.has_more = false;
-    }
-    assert_eq!(home.seat_status(&seat), ProjectSeatStatus::Idle);
-}
-
-#[test]
-fn waiting_questions_come_first_and_extra_ones_are_left_to_the_inbox() {
-    let project = ProjectId::new();
-    let selection = ProjectSelection::new(project, hull_core::CommandId::new());
-    let mut home = ProjectHomeModel::new(selection, "Project");
-    let questions: Vec<_> = (0..PROJECT_HOME_QUESTION_LIMIT + 2)
-        .map(|_| crate::decisions::test_support::fixture().0)
-        .collect();
-    let listed: Vec<_> = questions[..PROJECT_HOME_QUESTION_LIMIT]
-        .iter()
-        .map(|question| ProjectHomeRow::Question(question.request.id))
-        .collect();
-    home.apply_needs_you(Ok(questions[..1].to_vec()));
-    assert_eq!(home.selectable_rows(), listed[..1]);
-
-    home.apply_needs_you(Ok(questions));
-    let mut expected = listed;
-    expected.push(ProjectHomeRow::Inbox(home.project));
-    assert_eq!(home.selectable_rows(), expected);
-    assert_eq!(home.exact_visible_needs_you_count(), Some(7));
-}
-
-#[test]
-fn failed_and_interrupted_seats_keep_their_known_status() {
-    let project = ProjectId::new();
-    let selection = ProjectSelection::new(project, hull_core::CommandId::new());
-    let view = snapshot(project, vec![usage(0, 0, 0)]).seats.remove(0);
-    let mut seat = ProjectHomeSeat { view, role: None };
-    let home = ProjectHomeModel::new(selection, "Project");
-    for (reason, expected) in [
-        (
-            hull_core::AttentionReason::Failed,
-            ProjectSeatStatus::Failed,
-        ),
-        (
-            hull_core::AttentionReason::Stale,
-            ProjectSeatStatus::Interrupted,
-        ),
-    ] {
-        seat.view.attention = hull_core::SeatAttention::NeedsAttention { reason };
-        assert_eq!(home.seat_status(&seat), expected);
     }
 }

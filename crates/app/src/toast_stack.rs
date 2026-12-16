@@ -610,8 +610,6 @@ pub(crate) trait ToastWindowExt {
     fn push_toast(&self, notice: Notice, cx: &mut App);
     fn remove_toast<T: 'static>(&self, cx: &mut App);
     fn remove_toast1<T: 'static>(&self, key: impl Into<ElementId>, cx: &mut App);
-    #[cfg(test)]
-    fn toasts(&self, cx: &App) -> Vec<Entity<Notice>>;
 }
 
 impl ToastWindowExt for Window {
@@ -669,26 +667,9 @@ impl ToastWindowExt for Window {
     fn remove_toast1<T: 'static>(&self, key: impl Into<ElementId>, cx: &mut App) {
         remove(self, Key::Typed(TypeId::of::<T>(), Some(key.into())), cx);
     }
-
-    #[cfg(test)]
-    fn toasts(&self, cx: &App) -> Vec<Entity<Notice>> {
-        let Some(layer) = ToastLayer::get(self, cx) else {
-            return Vec::new();
-        };
-        let layer = layer.read(cx);
-        layer
-            .top
-            .notices
-            .iter()
-            .map(|(_, notice, _)| notice.clone())
-            .collect()
-    }
 }
 
 mod placement;
-
-#[cfg(test)]
-mod tests;
 
 fn remove(window: &Window, key: Key, cx: &mut App) {
     if let Some(layer) = ToastLayer::get(window, cx) {

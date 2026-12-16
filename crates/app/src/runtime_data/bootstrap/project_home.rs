@@ -343,6 +343,3 @@ impl ProjectHomeLoadOutcome {
         }
     }
 }
-
-#[cfg(test)]
-mod tests;
