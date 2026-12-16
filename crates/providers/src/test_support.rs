@@ -107,7 +107,7 @@ pub struct ScriptedProvider {
     turns: Vec<Turn>,
     responder: Option<Box<TurnResponder>>,
     input_tokens: Option<u32>,
-    gate: Option<Gate>,
+    gates: Vec<Gate>,
     requests: Mutex<Vec<RecordedRequest>>,
     native_results: Option<Result<Vec<ProviderSearchResult>, ProviderError>>,
     model_list: Result<ProviderModelList, ProviderError>,
@@ -121,7 +121,7 @@ impl ScriptedProvider {
             turns,
             responder: None,
             input_tokens: None,
-            gate: None,
+            gates: Vec::new(),
             requests: Mutex::new(Vec::new()),
             native_results: None,
             model_list: Ok(ProviderModelList {
@@ -161,7 +161,7 @@ impl ScriptedProvider {
     /// Notifies `started` when the stream reaches its held final event, then waits for `release`.
     #[must_use]
     pub fn with_gate(mut self, started: Arc<Notify>, release: Arc<Notify>) -> Self {
-        self.gate = Some(Gate {
+        self.gates.push(Gate {
             started,
             release,
             dropped: None,
@@ -179,7 +179,7 @@ impl ScriptedProvider {
         started: Arc<Notify>,
         release: Arc<Notify>,
     ) -> Self {
-        self.gate = Some(Gate {
+        self.gates.push(Gate {
             started,
             release,
             dropped: None,
@@ -192,7 +192,7 @@ impl ScriptedProvider {
     /// Notifies when the gated final-event future is dropped, including on cancellation.
     #[must_use]
     pub fn with_gate_drop_observation(mut self, dropped: Arc<Notify>) -> Self {
-        if let Some(gate) = &mut self.gate {
+        if let Some(gate) = self.gates.last_mut() {
             gate.dropped = Some(dropped);
         }
         self
@@ -324,9 +324,9 @@ impl Provider for ScriptedProvider {
             |responder| responder(call_number, request.messages()),
         );
         let gate = self
-            .gate
-            .as_ref()
-            .filter(|gate| gate.call_number.is_none_or(|gated| gated == call_number))
+            .gates
+            .iter()
+            .find(|gate| gate.call_number.is_none_or(|gated| gated == call_number))
             .map(|gate| {
                 (
                     gate.started.clone(),

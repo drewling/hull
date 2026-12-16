@@ -1768,6 +1768,8 @@ async fn identical_replies_arriving_during_a_draft_continue_one_hull_run() {
     let drafting = Arc::new(Notify::new());
     let finish = Arc::new(Notify::new());
     let answer = Arc::new(Notify::new());
+    // The lead has started on the first request, so the second gets its own turn and reply.
+    let first_started = Arc::new(Notify::new());
     let hull = Arc::new(
         ScriptedProvider::new(vec![
             tell("first", "Garden lead", "Count red beds"),
@@ -1775,11 +1777,12 @@ async fn identical_replies_arriving_during_a_draft_continue_one_hull_run() {
             text_turn("Unpublished draft"),
             text_turn("Two beds of each colour"),
         ])
+        .with_gate_at_call(1, Arc::new(Notify::new()), first_started.clone())
         .with_gate_at_call(2, drafting.clone(), finish.clone()),
     );
     let lead = Arc::new(
         ScriptedProvider::new(vec![text_turn("Two beds"), text_turn("Two beds")])
-            .with_gate_at_call(0, Arc::new(Notify::new()), answer.clone()),
+            .with_gate_at_call(0, first_started, answer.clone()),
     );
     let garden = garden_with_providers(root.path(), hull.clone(), lead).await;
     let runtime = &garden.runtime;

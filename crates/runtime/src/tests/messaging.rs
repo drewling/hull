@@ -2093,3 +2093,97 @@ async fn an_urgent_instruction_runs_before_waiting_work_without_dropping_it() {
         );
     });
 }
+
+/// A sender with several requests in one turn hears back once, and that reply settles them all.
+#[tokio::test]
+async fn several_requests_from_one_seat_in_one_turn_get_one_reply() {
+    for from_hull in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let (started, release) = (
+            Arc::new(tokio::sync::Notify::new()),
+            Arc::new(tokio::sync::Notify::new()),
+        );
+        let provider = Arc::new(
+            ScriptedProvider::new(vec![
+                // A second request joins only while the turn is still working.
+                tool_turn(
+                    "read",
+                    "project.read_file",
+                    serde_json::json!({"path":"missing.txt"}),
+                ),
+                text_turn("both are done"),
+                text_turn("thanks"),
+            ])
+            .with_gate_at_call(0, started.clone(), release.clone()),
+        );
+        let ids = BusySeat {
+            project: ProjectId::new(),
+            alpha: SeatId::new(),
+            bravo: SeatId::new(),
+            task: TaskId::new(),
+        };
+        let runtime = busy_seat_runtime_with_tools(
+            root.path(),
+            provider.clone(),
+            ids,
+            vec![ToolRegistration::project_file_read(
+                ids.project,
+                root.path().to_path_buf(),
+            )],
+        )
+        .await;
+        let sender = if from_hull {
+            runtime.hull_seat_id()
+        } else {
+            ids.alpha
+        };
+        let ask = async |text: &str| {
+            runtime
+                .queue_seat_message(
+                    (Some(ids.project), ids.bravo),
+                    sender,
+                    (text.into(), None),
+                    None,
+                    None,
+                    Settle::No,
+                )
+                .await
+                .unwrap();
+        };
+        ask("check the logs").await;
+        started.notified().await;
+        ask("update the notes").await;
+        until_queued(&runtime, Some(ids.project), ids.bravo, 1).await;
+        release.notify_one();
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while provider.request_count() < 3 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+        assert_eq!(provider.request_count(), 3, "one reply starts one turn");
+        provider.requests(|requests| {
+            let reply = format!("{:?}", requests[2].messages);
+            assert_eq!(
+                reply.matches("Reply to your messages (").count(),
+                1,
+                "{reply}"
+            );
+            assert!(
+                reply.contains("check the logs") && reply.contains("update the notes"),
+                "{reply}"
+            );
+        });
+        let store = hull_store::Store::open(root.path().join("hull.sqlite")).unwrap();
+        assert!(store.unanswered_requests().unwrap().is_empty());
+        assert!(store.pending_messages(None).unwrap().is_empty());
+        assert!(
+            store
+                .pending_messages(Some(ids.project))
+                .unwrap()
+                .is_empty()
+        );
+    }
+}

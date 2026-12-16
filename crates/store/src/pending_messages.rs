@@ -261,22 +261,32 @@ fn hull_group_ready(
     )?)
 }
 
-/// Whether a message waiting for Hull can be read now: only an answer in a grouped handoff waits,
-/// until the rest of its group has arrived.
-fn hull_reply_ready(connection: &rusqlite::Connection, id: MessageId) -> Result<bool, StoreError> {
-    let input: Option<String> = connection
-        .query_row(
-            "SELECT input_json FROM tasks WHERE reply_message_id=?1 AND requester_seat=?2",
+/// Whether a message waiting for Hull can be read now, and the assignments whose answers are read
+/// with it. Only an answer in a grouped handoff waits, until the rest of its group has arrived.
+/// One answer can settle several assignments, so any group it completes lets it through.
+fn ready_hull_group(
+    connection: &rusqlite::Connection,
+    id: MessageId,
+) -> Result<Option<Vec<TaskId>>, StoreError> {
+    let mut statement = connection
+        .prepare("SELECT input_json FROM tasks WHERE reply_message_id=?1 AND requester_seat=?2")?;
+    let inputs = statement
+        .query_map(
             params![id.to_string(), SeatId::HULL_LEAD.to_string()],
-            |row| row.get(0),
-        )
-        .optional()?
-        .flatten();
-    let input: Vec<Message> = serde_json::from_str(input.as_deref().unwrap_or("[]"))?;
-    input
-        .first()
-        .and_then(Message::reply_group)
-        .map_or(Ok(true), |group| hull_group_ready(connection, group))
+            |row| row.get::<_, Option<String>>(0),
+        )?
+        .collect::<Result<Vec<_>, _>>()?;
+    let alone = inputs.is_empty();
+    for input in inputs {
+        let input: Vec<Message> = serde_json::from_str(input.as_deref().unwrap_or("[]"))?;
+        let Some(group) = input.first().and_then(Message::reply_group) else {
+            return Ok(Some(Vec::new()));
+        };
+        if hull_group_ready(connection, group)? {
+            return Ok(Some(group.to_vec()));
+        }
+    }
+    Ok(alone.then(Vec::new))
 }
 
 /// A wait belongs to the accepted assignments in one Hull tool turn. Only final replies
@@ -287,37 +297,32 @@ pub(super) fn hull_reply(
     original: &Message,
 ) -> Result<Option<(Message, Vec<String>)>, StoreError> {
     let hull = SeatId::HULL_LEAD.to_string();
-    let Some(input): Option<Option<String>> = connection
-        .query_row(
-            "SELECT t.input_json FROM pending_messages p
-         LEFT JOIN tasks t ON t.reply_message_id=p.id AND t.requester_seat=p.seat_id
-         WHERE p.id=?1 AND p.seat_id=?2",
-            params![id.to_string(), hull],
-            |row| row.get(0),
-        )
-        .optional()?
-    else {
-        return Ok(None);
-    };
-    let input: Vec<Message> = serde_json::from_str(input.as_deref().unwrap_or("[]"))?;
-    let Some(tasks) = input.first().and_then(Message::reply_group) else {
-        return Ok(Some((original.clone(), vec![])));
-    };
-    if !hull_group_ready(connection, tasks)? {
+    let pending: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pending_messages WHERE id=?1 AND seat_id=?2)",
+        params![id.to_string(), hull],
+        |row| row.get(0),
+    )?;
+    if !pending {
         return Ok(None);
     }
+    let Some(tasks) = ready_hull_group(connection, id)? else {
+        return Ok(None);
+    };
     let mut statement = connection.prepare(
         "SELECT p.id,p.from_seat,p.text,p.display_text,t.title
          FROM tasks t JOIN pending_messages p ON p.id=t.reply_message_id AND p.seat_id=t.requester_seat
          WHERE t.requester_seat=?1 AND t.id=?2",
     )?;
-    let mut ids = Vec::new();
+    let mut read = Vec::new();
     let mut content = Vec::new();
     let mut display = Vec::new();
     for task in tasks {
         let mut rows = statement.query(params![hull, task.to_string()])?;
         let Some(row) = rows.next()? else { continue };
         let reply: String = row.get(0)?;
+        if read.contains(&reply) {
+            continue;
+        }
         let from: String = row.get(1)?;
         let pending = parse_id(&reply)?;
         let (sender, label) = sender_label(connection, None, parse_id(&from)?, Some(pending))?;
@@ -330,10 +335,12 @@ pub(super) fn hull_reply(
             "Final reply from {sender} for {title:?}:\n\n{text}"
         ));
         display.push(format!("{label}: {summary}"));
-        if reply != id.to_string() {
-            ids.push(reply);
-        }
+        read.push(reply);
     }
+    let ids: Vec<_> = read
+        .into_iter()
+        .filter(|reply| *reply != id.to_string())
+        .collect();
     if ids.is_empty() {
         return Ok(Some((original.clone(), ids)));
     }
@@ -409,7 +416,7 @@ impl Store {
     ) -> Result<bool, StoreError> {
         self.with_connection(|connection| {
             for row in Self::read_pending(connection, project, Some(seat))? {
-                if project.is_some() || hull_reply_ready(connection, row.id)? {
+                if project.is_some() || ready_hull_group(connection, row.id)?.is_some() {
                     return Ok(true);
                 }
             }
@@ -438,7 +445,8 @@ impl Store {
             let pending = Self::read_pending(&transaction, context.project(), Some(context.owner))?;
             let mut claimed = Vec::with_capacity(pending.len());
             for row in pending {
-                if context.project().is_none() && !hull_reply_ready(&transaction, row.id)? {
+                if context.project().is_none() && ready_hull_group(&transaction, row.id)?.is_none()
+                {
                     continue;
                 }
                 let (mut text, sender) = framed_pending_text(&transaction, &row)?;
@@ -673,7 +681,7 @@ impl Store {
         message: &PendingMessage,
         work: Option<(&CreateWorkInput, Option<TaskId>)>,
     ) -> Result<(), StoreError> {
-        self.insert_pending_message_inner(message, work, None, None, None)
+        self.insert_pending_message_inner(message, work, None, &[], None)
             .map(|_| ())
     }
 
@@ -688,31 +696,31 @@ impl Store {
         work: Option<(&CreateWorkInput, Option<TaskId>)>,
         authority: (RunId, Option<&str>),
     ) -> Result<(), StoreError> {
-        self.insert_pending_message_inner(message, work, Some(authority), None, None)
+        self.insert_pending_message_inner(message, work, Some(authority), &[], None)
             .map(|_| ())
     }
 
-    /// Records the sole automatic reply which settles `request`, together with its delivery.
-    /// Returns false when another completed branch already settled that request.
+    /// Records the one automatic reply which settles `requests`, together with its delivery.
+    /// Returns false when other completed branches already settled all of them.
     pub fn insert_final_reply_message(
         &self,
         message: &PendingMessage,
         work: Option<(&CreateWorkInput, Option<TaskId>)>,
-        request: TaskId,
+        requests: &[TaskId],
     ) -> Result<bool, StoreError> {
-        self.insert_pending_message_inner(message, work, None, Some(request), None)
+        self.insert_pending_message_inner(message, work, None, requests, None)
     }
 
     /// Records an explicit final reply while its sender’s run still owns its project.
-    /// Returns false when another completed branch already settled that request.
+    /// Returns false when other completed branches already settled all its requests.
     pub fn insert_final_reply_message_for_run(
         &self,
         message: &PendingMessage,
         work: Option<(&CreateWorkInput, Option<TaskId>)>,
         authority: (RunId, Option<&str>),
-        request: TaskId,
+        requests: &[TaskId],
     ) -> Result<bool, StoreError> {
-        self.insert_pending_message_inner(message, work, Some(authority), Some(request), None)
+        self.insert_pending_message_inner(message, work, Some(authority), requests, None)
     }
 
     /// Retains a status update for Hull until the final reply to the same request arrives.
@@ -725,7 +733,7 @@ impl Store {
         authority: (RunId, Option<&str>),
         request: TaskId,
     ) -> Result<(), StoreError> {
-        self.insert_pending_message_inner(message, None, Some(authority), None, Some(request))
+        self.insert_pending_message_inner(message, None, Some(authority), &[], Some(request))
             .map(|_| ())
     }
 
@@ -734,7 +742,7 @@ impl Store {
         message: &PendingMessage,
         work: Option<(&CreateWorkInput, Option<TaskId>)>,
         authority: Option<(RunId, Option<&str>)>,
-        settles_request: Option<TaskId>,
+        settles: &[TaskId],
         deferred_progress_for: Option<TaskId>,
     ) -> Result<bool, StoreError> {
         self.with_connection(|connection| {
@@ -761,21 +769,29 @@ impl Store {
                 }
             }
             let mut message = std::borrow::Cow::Borrowed(message);
-            if let Some(request) = settles_request {
-                let settled = transaction.execute(
-                    "UPDATE tasks SET reply_message_id=?2 WHERE id=?1 AND reply_message_id IS NULL",
-                    params![request.to_string(), message.id.to_string()],
-                )?;
-                if settled == 0 {
+            if !settles.is_empty() {
+                let mut settled = Vec::new();
+                for request in settles {
+                    if transaction.execute(
+                        "UPDATE tasks SET reply_message_id=?2 WHERE id=?1 AND reply_message_id IS NULL",
+                        params![request.to_string(), message.id.to_string()],
+                    )? > 0 {
+                        crate::runs::close_ended_task(&transaction, *request)?;
+                        settled.push(*request);
+                    }
+                }
+                if settled.is_empty() {
                     transaction.commit()?;
                     return Ok(false);
                 }
                 if message.seat == SeatId::HULL_LEAD {
+                    let settled = serde_json::to_string(&settled)?;
                     let mut statement = transaction.prepare(
-                        "SELECT text FROM pending_messages WHERE seat_id=?1 AND task_id=?2 ORDER BY created_at, rowid",
+                        "SELECT text FROM pending_messages WHERE seat_id=?1
+                         AND task_id IN (SELECT value FROM json_each(?2)) ORDER BY created_at, rowid",
                     )?;
                     let updates = statement
-                        .query_map(params![SeatId::HULL_LEAD.to_string(), request.to_string()], |row| {
+                        .query_map(params![SeatId::HULL_LEAD.to_string(), settled], |row| {
                             row.get::<_, String>(0)
                         })?
                         .collect::<Result<Vec<_>, _>>()?;
@@ -786,8 +802,9 @@ impl Store {
                             message.text
                         );
                         transaction.execute(
-                            "DELETE FROM pending_messages WHERE seat_id=?1 AND task_id=?2",
-                            params![SeatId::HULL_LEAD.to_string(), request.to_string()],
+                            "DELETE FROM pending_messages WHERE seat_id=?1
+                             AND task_id IN (SELECT value FROM json_each(?2))",
+                            params![SeatId::HULL_LEAD.to_string(), settled],
                         )?;
                     }
                     if let Some((run, _)) = authority {
@@ -840,7 +857,7 @@ impl Store {
                         message.from_seat.to_string(),
                         authority.map(|(run, _)| run.to_string()),
                         origin.map(|task| task.to_string()),
-                        settles_request.map(|_| message.id.to_string())
+                        (!settles.is_empty()).then(|| message.id.to_string())
                     ],
                 )?;
             }
@@ -1048,7 +1065,8 @@ impl Store {
                     EXISTS(SELECT 1 FROM tasks sent
                         JOIN tasks request ON request.id=?3 JOIN runs run ON run.id=?1
                         WHERE sent.origin_task=request.id AND sent.requester_seat=run.seat_id
-                            AND sent.owner<>request.requester_seat AND sent.state<>'cancelled'
+                            AND sent.owner<>request.requester_seat
+                            AND (sent.state<>'cancelled' OR sent.reply_message_id IS NOT NULL)
                             AND (sent.reply_message_id IS NULL OR EXISTS(
                                 SELECT 1 FROM pending_messages WHERE id=sent.reply_message_id)
                                 OR EXISTS(SELECT 1 FROM transcripts JOIN runs later ON later.id=run_id
@@ -1292,7 +1310,7 @@ mod tests {
         for i in [0, 1, 3] {
             assert!(
                 store
-                    .insert_final_reply_message(&replies[i], None, tasks[i])
+                    .insert_final_reply_message(&replies[i], None, &[tasks[i]])
                     .unwrap()
             );
         }
@@ -1308,7 +1326,7 @@ mod tests {
         assert!(claim().is_empty());
         assert!(
             store
-                .insert_final_reply_message(&replies[2], None, tasks[2])
+                .insert_final_reply_message(&replies[2], None, &[tasks[2]])
                 .unwrap()
         );
         let received = claim();
@@ -1375,7 +1393,7 @@ mod tests {
                     &pending,
                     Some((&work, origin)),
                     authority,
-                    settles,
+                    settles.as_slice(),
                     None,
                 )
                 .unwrap();

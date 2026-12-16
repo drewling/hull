@@ -38,6 +38,12 @@ impl Runtime {
         if active_run.cancellation.is_cancelled() {
             return Err(RuntimeError::Provider(ProviderError::Cancelled));
         }
+        // The user's own turn, or one nobody asked for, has no requester to answer.
+        let answers_own_task = input.wake_admission.is_some()
+            || input
+                .pending_message
+                .as_ref()
+                .is_some_and(|message| message.user_message.is_none());
         let mut activation = *super::generation_admission::prepare(self, input, active_run).await?;
         let (prompt_messages, prompt_error) = if activation.cancellation.is_cancelled() {
             (
@@ -874,11 +880,13 @@ impl Runtime {
             if terminal_state == Some(RunState::Completed)
                 && let Some(project) = project
             {
-                for task in joined_tasks {
+                if !joined_tasks.is_empty() {
+                    // Answered together, so a sender with several requests here hears back once.
+                    let own = task.filter(|_| answers_own_task);
                     self.send_final_answer(crate::tools::messaging::FinalAnswer {
                         run,
                         project,
-                        task,
+                        tasks: own.into_iter().chain(joined_tasks).collect(),
                         seat: owner,
                     })
                     .await;

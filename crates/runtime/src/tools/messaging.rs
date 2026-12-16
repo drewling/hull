@@ -112,8 +112,8 @@ pub(crate) enum Settle {
     Progress,
     /// The sender's own final answer to the request it was asked, which stops the automatic one.
     Final(std::sync::Arc<std::sync::OnceLock<super::TurnEffect>>),
-    /// The automatic answer to this request, whose task takes the request's title.
-    Request { task: TaskId, title: String },
+    /// The automatic answer to these requests, whose task takes the first one's title.
+    Request { tasks: Vec<TaskId>, title: String },
 }
 
 pub(crate) fn tool_schema() -> ToolSchema {
@@ -394,19 +394,37 @@ pub(crate) struct StartedDelivery {
 pub(crate) struct FinalAnswer {
     pub run: RunId,
     pub project: ProjectId,
-    pub task: TaskId,
+    /// The run's own task, the tasks that joined it, or both.
+    pub tasks: Vec<TaskId>,
     pub seat: SeatId,
 }
 
-/// Names the request an automatic reply answers, so a sender with several outstanding
+/// One answer to one sender, and the requests it settles. A stopped run has no answer.
+struct FinalReply {
+    to: SeatId,
+    origin: Option<TaskId>,
+    answer: Option<String>,
+    requests: Vec<(TaskId, String)>,
+}
+
+/// Names the requests an automatic reply answers, so a sender with several outstanding
 /// delegations can tell which one came back.
-fn reply_text(task: TaskId, request: &str, answer: &str) -> String {
-    let mut excerpt: String = request.trim().chars().take(80).collect();
-    if excerpt.len() < request.trim().len() {
-        excerpt.push_str("...");
-    }
+fn reply_text(requests: &[(TaskId, String)], answer: &str) -> String {
+    let names = requests
+        .iter()
+        .map(|(task, request)| {
+            let request = request.trim();
+            let mut excerpt: String = request.chars().take(80).collect();
+            if excerpt.len() < request.len() {
+                excerpt.push_str("...");
+            }
+            format!("work {task}, {excerpt:?}")
+        })
+        .collect::<Vec<_>>();
+    let plural = if names.len() == 1 { "" } else { "s" };
     format!(
-        "Reply to your message (work {task}, {excerpt:?}):\n\n{answer}\n\nThis is the completed result of your request. Do not acknowledge it with another message; use it to continue the requested work or report it to the user."
+        "Reply to your message{plural} ({}):\n\n{answer}\n\nThis is the completed result of your request{plural}. Do not acknowledge it with another message; use it to continue the requested work or report it to the user.",
+        names.join("; ")
     )
 }
 
@@ -589,46 +607,61 @@ impl Runtime {
                     Some((run, _)) => store.open_requests(*run, from_seat)?,
                     None => Vec::new(),
                 };
-                let asked_by_recipient = owed
-                    .iter()
-                    .find(|(_, requester, _)| *requester == seat)
-                    .map(|(task, _, _)| *task);
+                let mut asked_by_recipient = Vec::new();
+                for (task, requester, _) in &owed {
+                    if *requester == seat {
+                        asked_by_recipient.push(*task);
+                    }
+                }
                 if project.is_none()
                     && matches!(settles, Settle::Progress)
                     && let Some((run, expected_name)) = &sender_run
-                    && let Some(request) = asked_by_recipient
+                    && let Some(request) = asked_by_recipient.first()
                 {
                     store.insert_deferred_hull_progress_for_run(
                         &stored,
                         (*run, expected_name.as_deref()),
-                        request,
+                        *request,
                     )?;
                     return Ok(None);
                 }
-                let settles_request = match &settles {
-                    Settle::No | Settle::Progress | Settle::Interrupt => None,
-                    Settle::Request { task, .. } => Some(*task),
+                let mut settles_requests = match &settles {
+                    Settle::No | Settle::Progress | Settle::Interrupt => Vec::new(),
+                    Settle::Request { tasks, .. } => tasks.clone(),
                     // A seat may question another seat, but a final answer to the seat that
-                    // asked settles the request.
+                    // asked settles what it asked.
                     Settle::Final(_) => asked_by_recipient,
                 };
                 // A final answer continues the request its recipient was asked, as the
                 // automatic one does.
                 // A routine can deliver to Hull directly without a requesting seat.
                 let direct_to_hull = project.is_none() && owed.is_empty();
-                let origin = match settles_request {
-                    Some(request) => store.request_origin(request)?,
+                let origin = match settles_requests.first() {
+                    Some(request) => store.request_origin(*request)?,
                     None => owed.first().map(|(task, _, _)| *task),
                 };
+                if let (Settle::Final(_), Some((run, _))) = (&settles, &sender_run) {
+                    let first = settles_requests.first().copied();
+                    let mut together = Vec::new();
+                    for request in settles_requests {
+                        if Some(request) == first
+                            || (store.request_origin(request)? == origin
+                                && !store.run_outcome(*run, request, request)?.handed_off)
+                        {
+                            together.push(request);
+                        }
+                    }
+                    settles_requests = together;
+                }
                 let work = work.as_ref().map(|work| (work, origin));
-                let inserted = if let (Some((run, expected_name)), Some(request)) =
-                    (&sender_run, settles_request)
+                let inserted = if let Some((run, expected_name)) = &sender_run
+                    && !settles_requests.is_empty()
                 {
                     store.insert_final_reply_message_for_run(
                         &stored,
                         work,
                         (*run, expected_name.as_deref()),
-                        request,
+                        &settles_requests,
                     )
                 } else if let Some((run, expected_name)) = &sender_run {
                     store
@@ -638,13 +671,13 @@ impl Runtime {
                             (*run, expected_name.as_deref()),
                         )
                         .map(|_| true)
-                } else if let Some(request) = settles_request {
-                    store.insert_final_reply_message(&stored, work, request)
-                } else {
+                } else if settles_requests.is_empty() {
                     store.insert_pending_message(&stored, work).map(|_| true)
+                } else {
+                    store.insert_final_reply_message(&stored, work, &settles_requests)
                 }?;
                 if inserted
-                    && (settles_request.is_some() || direct_to_hull)
+                    && (!settles_requests.is_empty() || direct_to_hull)
                     && let Settle::Final(effect) = settles
                 {
                     effect.get_or_init(|| {
@@ -723,15 +756,20 @@ impl Runtime {
         tokio::spawn(async move {
             runtime.deliver_saved_messages(None).await;
             // A run that finished before its answer was saved gets the answer it would have had.
+            let mut answers: Vec<FinalAnswer> = Vec::new();
             for (run, project, task, seat) in owed {
-                runtime
-                    .send_final_answer(FinalAnswer {
+                match answers.iter_mut().find(|answer| answer.run == run) {
+                    Some(answer) => answer.tasks.push(task),
+                    None => answers.push(FinalAnswer {
                         run,
                         project,
-                        task,
+                        tasks: vec![task],
                         seat,
-                    })
-                    .await;
+                    }),
+                }
+            }
+            for answer in answers {
+                runtime.send_final_answer(answer).await;
             }
             crate::ask_user::route_waiting_away_questions(&runtime).await;
         });
@@ -856,7 +894,7 @@ impl Runtime {
                 .map(|(project, task)| FinalAnswer {
                     run,
                     project,
-                    task,
+                    tasks: vec![task],
                     seat,
                 });
             let handle = self
@@ -897,59 +935,96 @@ impl Runtime {
         }
     }
 
-    /// Sends a finished run's final answer, or the reason it failed, to whoever sent the request
+    /// Sends a finished run's final answer, or the reason it failed, to whoever sent the requests
     /// it serves, so the sender hears back even when the seat did not call `send_message`. A
-    /// reply to work the seat passed on answers the request the seat was asked, once.
+    /// reply to work the seat passed on answers the request the seat was asked, once. A sender
+    /// with several requests in the turn gets one reply for all of them.
     pub(crate) async fn send_final_answer(&self, answer: FinalAnswer) {
         let FinalAnswer {
             run,
             project,
-            task,
+            tasks,
             seat,
         } = answer;
+        let hull = self.hull_seat_id();
         let read = self
             .store_call(move |store| {
                 let Some(record) = store.run_record(Some(project), run)? else {
-                    return Ok(None);
+                    return Ok(Vec::new());
                 };
-                let Some((request_task, to, request)) = store.open_request(task, seat)? else {
-                    return Ok(None);
-                };
-                let outcome = store.run_outcome(run, task, request_task)?;
-                Ok(Some((record, (request_task, to, request), outcome)))
+                let mut replies: Vec<FinalReply> = Vec::new();
+                for task in tasks {
+                    let Some((request, to, text)) = store.open_request(task, seat)? else {
+                        continue;
+                    };
+                    let outcome = store.run_outcome(run, task, request)?;
+                    // A seat's own wake has no one to answer. A seat that passed the work on keeps
+                    // the request open until that result comes back, and one that asked the user
+                    // waits for the answer. Interrupted and cancelled runs stay stopped: the user
+                    // or a restart ended them.
+                    let answer = match record.state {
+                        _ if to == seat => continue,
+                        RunState::Completed
+                            if !outcome.handed_off && !outcome.asked && outcome.reply.is_some() =>
+                        {
+                            outcome.reply
+                        }
+                        RunState::Failed => Some(failure_text(record.error.as_deref())),
+                        RunState::Cancelled | RunState::Interrupted if to == hull => None,
+                        _ => continue,
+                    };
+                    // A result continues the one request it was made for, so requests made for
+                    // different ones are answered separately.
+                    let origin = store.request_origin(request)?;
+                    match replies.iter_mut().find(|reply| {
+                        reply.to == to && reply.origin == origin && reply.answer == answer
+                    }) {
+                        Some(reply) if reply.requests.iter().any(|(id, _)| *id == request) => {}
+                        Some(reply) => reply.requests.push((request, text)),
+                        None => replies.push(FinalReply {
+                            to,
+                            origin,
+                            answer,
+                            requests: vec![(request, text)],
+                        }),
+                    }
+                }
+                Ok(replies)
             })
             .await;
-        let (record, (task, to, request), outcome) = match read {
-            Ok(Some(read)) => read,
-            Ok(None) => return,
-            Err(error) => {
-                tracing::warn!(%error, "final answer could not be read");
-                return;
-            }
-        };
-        // A seat's own wake has no one to answer. A seat that passed the work on keeps the
-        // request open until that result comes back, and one that asked the user waits for the
-        // answer. Interrupted and cancelled runs stay stopped: the user or a restart ended them.
-        if to == seat {
-            return;
-        }
-        let answer = match record.state {
-            RunState::Completed if !outcome.handed_off && !outcome.asked => outcome.reply,
-            RunState::Failed => Some(failure_text(record.error.as_deref())),
-            RunState::Cancelled | RunState::Interrupted if to == self.hull_seat_id() => {
-                match self
-                    .store_call(move |store| store.waiting_hull_reply(project, task))
-                    .await
-                {
-                    Ok(Some(pending)) => self.spawn_delivery(pending),
-                    Ok(None) => (),
-                    Err(error) => tracing::warn!(%error, "waiting reply could not be read"),
+        match read {
+            Ok(replies) => {
+                for reply in replies {
+                    self.send_final_reply(project, seat, reply).await;
                 }
-                return;
             }
-            _ => None,
+            Err(error) => tracing::warn!(%error, "final answer could not be read"),
+        }
+    }
+
+    async fn send_final_reply(&self, project: ProjectId, seat: SeatId, reply: FinalReply) {
+        let FinalReply {
+            to,
+            requests,
+            answer,
+            ..
+        } = reply;
+        let Some((first, request)) = requests.first() else {
+            return;
         };
-        let Some(answer) = answer else { return };
+        let Some(answer) = answer else {
+            // A stopped assignment no longer holds back the other answers in its group.
+            let task = *first;
+            match self
+                .store_call(move |store| store.waiting_hull_reply(project, task))
+                .await
+            {
+                Ok(Some(pending)) => self.spawn_delivery(pending),
+                Ok(None) => (),
+                Err(error) => tracing::warn!(%error, "waiting reply could not be read"),
+            }
+            return;
+        };
         let target = if to == self.hull_seat_id() {
             None
         } else {
@@ -972,13 +1047,13 @@ impl Runtime {
                 to: "hull",
                 target,
                 name_project: None,
-                content: (reply_text(task, &request, &answer), Some(answer)),
+                content: (reply_text(&requests, &answer), Some(answer)),
                 run: None,
                 mission: None,
                 slice: None,
                 settles: Settle::Request {
-                    task,
-                    title: hull_core::work::work_title(&request),
+                    tasks: requests.iter().map(|(task, _)| *task).collect(),
+                    title: hull_core::work::work_title(request),
                 },
             })
             .await;

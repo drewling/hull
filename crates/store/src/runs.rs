@@ -169,6 +169,31 @@ pub(crate) fn begin_run_in_transaction(
     Ok(context)
 }
 
+/// Closes a task once nothing can continue it: its last run was stopped, or has ended and its
+/// request is answered. A task that only delivered a reply is answered from the start. One with a
+/// question, wake or message still waiting stays open, as does a failed or interrupted run that
+/// owes an answer.
+pub(crate) fn close_ended_task(
+    transaction: &Transaction<'_>,
+    task: TaskId,
+) -> Result<(), StoreError> {
+    transaction.execute(
+        "UPDATE tasks SET revision=revision+1,
+         state=CASE (SELECT state FROM runs WHERE task_id=tasks.id ORDER BY started_at DESC,rowid DESC LIMIT 1)
+             WHEN 'completed' THEN 'completed' ELSE 'cancelled' END
+     WHERE id=?1 AND state='pending' AND blocked_reason IS NULL
+         AND CASE (SELECT state FROM runs WHERE task_id=tasks.id ORDER BY started_at DESC,rowid DESC LIMIT 1)
+             WHEN 'cancelled' THEN 1 WHEN 'running' THEN 0 ELSE reply_message_id IS NOT NULL END
+         AND EXISTS(SELECT 1 FROM runs WHERE task_id=tasks.id)
+         AND NOT EXISTS(SELECT 1 FROM pending_messages WHERE task_id=tasks.id AND claimed_run IS NULL)
+         AND NOT EXISTS(SELECT 1 FROM wake_intents WHERE task_id=tasks.id AND state='pending' AND stop_reason IS NULL)
+         AND NOT EXISTS(SELECT 1 FROM decisions JOIN runs ON runs.id=source_run_id
+             WHERE runs.task_id=tasks.id AND decisions.state='open')",
+        [task.to_string()],
+    )?;
+    Ok(())
+}
+
 /// Moves a running run to a terminal state, or an interrupted one on restart.
 pub(crate) fn end_run(
     transaction: &Transaction<'_>,
@@ -218,6 +243,9 @@ pub(crate) fn end_run(
             "DELETE FROM pending_messages WHERE seat_id=?1 AND task_id=?2",
             params![SeatId::HULL_LEAD.to_string(), task.to_string()],
         )?;
+    }
+    if let Some(task) = context.task() {
+        close_ended_task(transaction, task)?;
     }
     if state == RunState::Completed && context.task().is_some() {
         crate::seat_view::capture_final_reply(transaction, context.run)?;

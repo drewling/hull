@@ -427,7 +427,7 @@ impl Runtime {
         let reply = Some(FinalAnswer {
             run,
             project,
-            task,
+            tasks: vec![task],
             seat,
         });
         let request = crate::generation_payload::GenerateInnerInput {
