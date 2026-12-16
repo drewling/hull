@@ -188,6 +188,13 @@ pub(crate) fn end_run(
     )?;
     // A reply remains recoverable until its reader finishes, including across a crash.
     if state == RunState::Completed {
+        // A turn that stopped to ask the user has no answer for requests that joined it, so they
+        // get their own.
+        transaction.execute(
+            "UPDATE pending_messages SET claimed_run=NULL WHERE claimed_run=?1
+             AND task_id IS NOT NULL AND EXISTS(SELECT 1 FROM decisions WHERE source_run_id=?1)",
+            [context.run.to_string()],
+        )?;
         transaction.execute(
             "UPDATE tasks SET state='completed', revision=revision+1
              WHERE state='pending' AND id IN (SELECT task_id FROM pending_messages WHERE claimed_run=?1)",

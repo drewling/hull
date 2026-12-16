@@ -576,12 +576,10 @@ impl Runtime {
                     Some((run, _)) => store.open_requests(*run, from_seat)?,
                     None => Vec::new(),
                 };
-                // Prefer a request whose answer is ready over one still waiting for passed-on work.
                 let asked_by_recipient = owed
                     .iter()
-                    .filter(|request| request.requester == seat)
-                    .min_by_key(|request| request.handed_off)
-                    .map(|request| request.task);
+                    .find(|(_, requester, _)| *requester == seat)
+                    .map(|(task, _, _)| *task);
                 if project.is_none()
                     && matches!(settles, Settle::Progress)
                     && let Some((run, expected_name)) = &sender_run
@@ -607,7 +605,7 @@ impl Runtime {
                 let direct_to_hull = project.is_none() && owed.is_empty();
                 let origin = match settles_request {
                     Some(request) => store.request_origin(request)?,
-                    None => owed.first().map(|request| request.task),
+                    None => owed.first().map(|(task, _, _)| *task),
                 };
                 let work = work.as_ref().map(|work| (work, origin));
                 let inserted = if let (Some((run, expected_name)), Some(request)) =
@@ -886,8 +884,8 @@ impl Runtime {
         }
     }
 
-    /// Sends a finished run's final answer, or the reason it failed, to everyone whose request it
-    /// serves, so each sender hears back even when the seat did not call `send_message`. A
+    /// Sends a finished run's final answer, or the reason it failed, to whoever sent the request
+    /// it serves, so the sender hears back even when the seat did not call `send_message`. A
     /// reply to work the seat passed on answers the request the seat was asked, once.
     pub(crate) async fn send_final_answer(&self, answer: FinalAnswer) {
         let FinalAnswer {
@@ -901,14 +899,14 @@ impl Runtime {
                 let Some(record) = store.run_record(Some(project), run)? else {
                     return Ok(None);
                 };
-                Ok(Some((
-                    record,
-                    store.open_requests(run, seat)?,
-                    store.run_outcome(run, task)?,
-                )))
+                let Some((request_task, to, request)) = store.open_request(task, seat)? else {
+                    return Ok(None);
+                };
+                let outcome = store.run_outcome(run, task, request_task)?;
+                Ok(Some((record, (request_task, to, request), outcome)))
             })
             .await;
-        let (record, requests, outcome) = match read {
+        let (record, (task, to, request), outcome) = match read {
             Ok(Some(read)) => read,
             Ok(None) => return,
             Err(error) => {
@@ -916,43 +914,28 @@ impl Runtime {
                 return;
             }
         };
-        for request in requests {
-            let answer = match record.state {
-                RunState::Completed if !request.handed_off && !outcome.asked => {
-                    outcome.reply.clone()
-                }
-                RunState::Failed => Some(failure_text(record.error.as_deref())),
-                _ => None,
-            };
-            self.answer_request((project, seat), record.state, request, answer)
-                .await;
-        }
-    }
-
-    /// Sends `answer` to one requester, when the finished run has one for it.
-    async fn answer_request(
-        &self,
-        (project, seat): (ProjectId, SeatId),
-        state: RunState,
-        request: hull_store::OpenRequest,
-        answer: Option<String>,
-    ) {
-        let (task, to, request) = (request.task, request.requester, request.text);
-        // A seat that passed the work on keeps the
+        // A seat's own wake has no one to answer. A seat that passed the work on keeps the
         // request open until that result comes back, and one that asked the user waits for the
         // answer. Interrupted and cancelled runs stay stopped: the user or a restart ended them.
-        if matches!(state, RunState::Cancelled | RunState::Interrupted) && to == self.hull_seat_id()
-        {
-            match self
-                .store_call(move |store| store.waiting_hull_reply(project, task))
-                .await
-            {
-                Ok(Some(pending)) => self.spawn_delivery(pending),
-                Ok(None) => (),
-                Err(error) => tracing::warn!(%error, "waiting reply could not be read"),
-            }
+        if to == seat {
             return;
         }
+        let answer = match record.state {
+            RunState::Completed if !outcome.handed_off && !outcome.asked => outcome.reply,
+            RunState::Failed => Some(failure_text(record.error.as_deref())),
+            RunState::Cancelled | RunState::Interrupted if to == self.hull_seat_id() => {
+                match self
+                    .store_call(move |store| store.waiting_hull_reply(project, task))
+                    .await
+                {
+                    Ok(Some(pending)) => self.spawn_delivery(pending),
+                    Ok(None) => (),
+                    Err(error) => tracing::warn!(%error, "waiting reply could not be read"),
+                }
+                return;
+            }
+            _ => None,
+        };
         let Some(answer) = answer else { return };
         let target = if to == self.hull_seat_id() {
             None

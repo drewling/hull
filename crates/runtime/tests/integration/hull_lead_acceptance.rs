@@ -1339,10 +1339,10 @@ async fn a_status_message_to_hull_does_not_swallow_the_answer() {
     });
 }
 
-/// A second request joins the turn already working on the first, which then passes work on. Neither
-/// is answered early, and both get the verified result once.
+/// A second request joins the turn already working on the first, which passes that work on. The
+/// second is answered when the turn ends and the first when its result returns, each once.
 #[tokio::test]
-async fn requests_that_share_a_turn_each_get_the_verified_result_once() {
+async fn requests_that_share_a_turn_are_each_answered_once() {
     let root = tempfile::tempdir().unwrap();
     let (started, release) = (
         Arc::new(tokio::sync::Notify::new()),
@@ -1359,8 +1359,8 @@ async fn requests_that_share_a_turn_each_get_the_verified_result_once() {
         ScriptedProvider::new(vec![
             tell("update", "hull", "Counting started"),
             tell("delegate", "Counter", "Count the beds"),
-            text_turn("I've asked the Counter"),
-            text_turn("Verified: 2 beds, no weeds"),
+            text_turn("Weeds pulled. The Counter is counting."),
+            text_turn("Verified: 2 beds"),
         ])
         .with_gate_at_call(0, started.clone(), release.clone()),
     );
@@ -1371,11 +1371,19 @@ async fn requests_that_share_a_turn_each_get_the_verified_result_once() {
         Arc::new(ScriptedProvider::new(vec![text_turn("2 beds")])),
     )
     .await;
-    let mut admitted = hull_runtime::testing::run_starts(&garden.runtime);
     tell_hull(&garden.runtime, "Count the beds and pull the weeds").await;
     started.notified().await;
     release.notify_one();
-    wait_for_runs(&mut admitted, garden.runtime.hull_seat_id(), 2).await;
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while !hull_provider.requests(|requests| {
+            let heard = user_texts(&requests.last().unwrap().messages).join("\n");
+            heard.contains("Verified: 2 beds") && heard.contains("Weeds pulled")
+        }) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("Hull should hear both answers");
     garden.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     lead_provider.requests(|requests| {
         let heard = user_texts(&requests[1].messages).join("\n");
@@ -1383,15 +1391,11 @@ async fn requests_that_share_a_turn_each_get_the_verified_result_once() {
     });
     hull_provider.requests(|requests| {
         let heard = user_texts(&requests.last().unwrap().messages).join("\n");
-        assert!(!heard.contains("I've asked the Counter"), "{heard}");
-        assert_eq!(
-            heard.matches("Verified: 2 beds, no weeds").count(),
-            2,
-            "{heard}"
-        );
         for once in [
             "\"Count the beds\"",
             "\"Pull the weeds\"",
+            "Weeds pulled. The Counter is counting.",
+            "Verified: 2 beds",
             "Counting started",
         ] {
             assert_eq!(heard.matches(once).count(), 1, "{once}: {heard}");
@@ -1798,7 +1802,12 @@ async fn identical_replies_arriving_during_a_draft_continue_one_hull_run() {
         );
         let replies = user_texts(tail);
         assert_eq!(replies.len(), 2);
-        assert!(replies[0].contains("Count red beds") && replies[1].contains("Count blue beds"));
+        for request in ["Count red beds", "Count blue beds"] {
+            assert_eq!(
+                replies.iter().filter(|text| text.contains(request)).count(),
+                1
+            );
+        }
         assert!(replies.iter().all(|text| text.contains("Two beds")));
     });
     let store = Store::open(root.path().join("hull.sqlite")).unwrap();

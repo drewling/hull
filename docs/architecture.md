@@ -38,11 +38,11 @@ Send and Return steer by default. Settings > Input can switch them to Queue, whi
 separate turn. Command-Return reverses the choice once. A steered message belongs to the seat,
 not to one run, so if the turn ends first the next turn reads it at its first request.
 
-A turn ends with one answer, which goes to everyone whose request joined it. If the seat
-passed work on, requests made before that wait until the result returns, whichever turn reads
-it (`Store::open_requests`). Later requests never wait for it, so two seats cannot block each
-other. A finished answer goes out before anything new is read, so a late message cannot
-replace it.
+A turn ends with one answer, which goes to everyone whose request joined it. Work passed on
+keeps the turn's first request open until the result returns, and the turn that reads the
+result answers it. A turn that ends by asking the user answers nothing: requests that joined
+it get their own turn. A finished answer to a request goes out before anything new is read,
+so a late message cannot replace it.
 If a reader fails, its saved messages from other seats return to delivery. Stop Seat
 removes pending work before cancelling the reader.
 

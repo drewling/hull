@@ -64,17 +64,8 @@ pub struct PendingMessage {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RunOutcome {
     pub asked: bool,
-    pub reply: Option<String>,
-}
-
-/// A request a seat still owes an answer; see [`Store::open_requests`].
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct OpenRequest {
-    pub task: TaskId,
-    pub requester: SeatId,
-    pub text: String,
-    /// Work passed on after the request arrived has not returned, so its answer is not ready.
     pub handed_off: bool,
+    pub reply: Option<String>,
 }
 
 pub(super) fn insert_pending_in_transaction(
@@ -368,65 +359,6 @@ fn hull_assignment_input(
         )
         .optional()?;
     Ok(serde_json::from_str(json.as_deref().unwrap_or("[]"))?)
-}
-
-/// The unanswered requests behind `run`, each with its row ID, before checking passed-on work.
-fn owed_requests(
-    connection: &rusqlite::Connection,
-    run: &str,
-    owner: SeatId,
-) -> Result<Vec<(i64, OpenRequest)>, StoreError> {
-    let mut statement = connection.prepare(
-        // A turn leads to the others on its task, and through each result it read to the turn that
-        // passed that work on. A failed turn read only its own task: whatever joined it is
-        // delivered again.
-        "WITH RECURSIVE mine(run,task,done) AS MATERIALIZED (
-            SELECT id,task_id,state IN ('running','completed') FROM runs
-            WHERE seat_id=?2 AND (id=?1 OR state IN ('running','completed'))),
-         came_back(reader,sender) AS MATERIALIZED (
-            SELECT mine.run,sent.requester_run FROM tasks sent
-            JOIN transcripts ON transcripts.message_id=sent.reply_message_id
-            JOIN mine ON mine.run=transcripts.run_id
-            WHERE sent.requester_seat=?2 AND (mine.done OR sent.reply_message_id=(
-                SELECT json_extract(input_json,'$[0].id') FROM tasks WHERE id=mine.task))),
-         turns(run,task,done) AS (
-            SELECT run,task,done FROM mine WHERE run=?1
-            UNION SELECT mine.run,mine.task,mine.done FROM turns JOIN mine ON mine.task=turns.task
-            UNION SELECT mine.run,mine.task,mine.done FROM turns
-                JOIN came_back ON came_back.reader=turns.run JOIN mine ON mine.run=came_back.sender),
-         served(id) AS (
-            SELECT CASE WHEN origin.owner=?2 THEN origin.id ELSE task.id END
-            FROM tasks task LEFT JOIN tasks origin ON origin.id=task.origin_task
-            WHERE task.owner=?2 AND (task.id IN (SELECT task FROM turns)
-                OR EXISTS(SELECT 1 FROM transcripts
-                    WHERE message_id=json_extract(task.input_json,'$[0].id')
-                        AND run_id IN (SELECT run FROM turns WHERE done))))
-         SELECT rowid,id,requester_seat,outcome FROM tasks
-         WHERE id IN (SELECT id FROM served) AND requester_seat<>?2 AND state<>'cancelled'
-            AND reply_message_id IS NULL AND outcome IS NOT NULL
-         ORDER BY rowid",
-    )?;
-    let rows = statement.query_map(params![run, owner.to_string()], |row| {
-        Ok((
-            row.get::<_, i64>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, String>(2)?,
-            row.get::<_, String>(3)?,
-        ))
-    })?;
-    rows.map(|row| {
-        let (made, task, requester, text) = row?;
-        Ok((
-            made,
-            OpenRequest {
-                task: parse_id(&task)?,
-                requester: parse_id(&requester)?,
-                text,
-                handed_off: false,
-            },
-        ))
-    })
-    .collect()
 }
 
 impl Store {
@@ -979,51 +911,69 @@ impl Store {
         })
     }
 
-    /// The requests `owner` owes an answer to when `run` finishes, oldest first: the one its task
-    /// serves, those that joined it, and those of the turns whose passed-on work came back to it.
-    ///
-    /// A request waits only for work passed on after it was made. Every wait therefore points at a
-    /// newer request, so two seats can never wait for each other.
+    /// The message request `owner` owes an answer to when `task` finishes: the request `task`
+    /// serves when `owner` owns that request, so a result coming back continues it, or else `task`
+    /// itself when `owner` owns it. Returns the request's task, its requester and its text.
     ///
     /// # Errors
     /// Returns an error if the read fails or a stored ID is malformed.
-    pub fn open_requests(&self, run: RunId, owner: SeatId) -> Result<Vec<OpenRequest>, StoreError> {
+    pub fn open_request(
+        &self,
+        task: TaskId,
+        owner: SeatId,
+    ) -> Result<Option<(TaskId, SeatId, String)>, StoreError> {
         self.with_connection(|connection| {
-            let owed = owed_requests(connection, &run.to_string(), owner)?;
-            let Some((oldest, _)) = owed.first() else {
-                return Ok(Vec::new());
-            };
+            let row: Option<(String, String, String)> = connection
+                .query_row(
+                    "SELECT request.id,request.requester_seat,request.outcome
+                     FROM tasks task LEFT JOIN tasks origin ON origin.id=task.origin_task
+                     JOIN tasks request ON request.id=CASE
+                         WHEN origin.owner=?2 THEN origin.id WHEN task.owner=?2 THEN task.id END
+                     WHERE task.id=?1 AND request.requester_seat IS NOT NULL
+                         AND request.reply_message_id IS NULL
+                         AND request.outcome IS NOT NULL",
+                    params![task.to_string(), owner.to_string()],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .optional()?;
+            row.map(|(task, requester, text)| Ok((parse_id(&task)?, parse_id(&requester)?, text)))
+                .transpose()
+        })
+    }
+
+    /// The requests a running turn owes an answer to: the one its own task serves, then those that
+    /// joined it.
+    ///
+    /// # Errors
+    /// Returns an error if the read fails or a stored ID is malformed.
+    pub fn open_requests(
+        &self,
+        run: RunId,
+        owner: SeatId,
+    ) -> Result<Vec<(TaskId, SeatId, String)>, StoreError> {
+        let own = self.with_connection(|connection| {
+            Ok(crate::runs::load_run(connection, run)?.context.task())
+        })?;
+        let mut requests = Vec::new();
+        for task in own.into_iter().chain(self.joined_tasks(run)?) {
+            requests.extend(self.open_request(task, owner)?);
+        }
+        requests.retain(|(_, requester, _)| *requester != owner);
+        Ok(requests)
+    }
+
+    /// The tasks of the messages that joined this running turn.
+    ///
+    /// # Errors
+    /// Returns an error if the read fails or a stored ID is malformed.
+    pub fn joined_tasks(&self, run: RunId) -> Result<Vec<TaskId>, StoreError> {
+        self.with_connection(|connection| {
             let mut statement = connection.prepare(
-                "SELECT sent.requester_run,sent.owner,MAX(sent.rowid) FROM tasks sent
-                 WHERE sent.requester_seat=?1 AND sent.rowid>?2 AND sent.requester_run IS NOT NULL
-                    AND sent.state<>'cancelled'
-                    -- An answer this seat gave is a task for its reader, not work passed on.
-                    AND sent.reply_message_id IS NOT json_extract(sent.input_json,'$[0].id')
-                    AND (sent.reply_message_id IS NULL OR EXISTS(SELECT 1 FROM pending_messages
-                        WHERE id=sent.reply_message_id AND claimed_run IS NOT ?3))
-                 GROUP BY sent.requester_run,sent.owner",
+                "SELECT task_id FROM pending_messages WHERE claimed_run=?1 AND task_id IS NOT NULL
+                 ORDER BY created_at,rowid",
             )?;
-            let passed_on = statement
-                .query_map(params![owner.to_string(), oldest, run.to_string()], |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, i64>(2)?,
-                    ))
-                })?
-                .collect::<Result<Vec<_>, _>>()?;
-            let mut owed = owed;
-            for (sender, worker, sent) in passed_on {
-                // The same read that answers these requests when the work comes back.
-                let waiting = owed_requests(connection, &sender, owner)?;
-                for (made, request) in &mut owed {
-                    // A question back to the requester is not work passed on.
-                    request.handed_off |= *made < sent
-                        && request.requester.to_string() != worker
-                        && waiting.iter().any(|(id, _)| id == made);
-                }
-            }
-            Ok(owed.into_iter().map(|(_, request)| request).collect())
+            let rows = statement.query_map([run.to_string()], |row| row.get::<_, String>(0))?;
+            rows.map(|row| parse_id(&row?)).collect()
         })
     }
 
@@ -1047,13 +997,8 @@ impl Store {
     ///
     /// # Errors
     /// Returns an error if the read fails or a stored ID is malformed.
-    pub fn reply_needs_no_answer(
-        &self,
-        run: RunId,
-        task: TaskId,
-        owner: SeatId,
-    ) -> Result<bool, StoreError> {
-        if !self.open_requests(run, owner)?.is_empty() {
+    pub fn reply_needs_no_answer(&self, task: TaskId, owner: SeatId) -> Result<bool, StoreError> {
+        if self.open_request(task, owner)?.is_some() {
             return Ok(false);
         }
         self.with_connection(|connection| {
@@ -1066,25 +1011,39 @@ impl Store {
         })
     }
 
-    /// What `run`'s answer depends on, read without its transcript: whether it asked the user a
-    /// question, and its final reply, or else the result it declared for `task`.
+    /// What `run`'s answer to `request` depends on, read without its transcript: whether it asked
+    /// the user a question, whether it handed work to another seat whose reply had not
+    /// reached it, so a later turn answers, and its final reply, or else the result it declared for `task`.
     ///
     /// # Errors
     /// Returns an error if the read fails.
-    pub fn run_outcome(&self, run: RunId, task: TaskId) -> Result<RunOutcome, StoreError> {
+    pub fn run_outcome(
+        &self,
+        run: RunId,
+        task: TaskId,
+        request: TaskId,
+    ) -> Result<RunOutcome, StoreError> {
         self.with_connection(|connection| {
-            Ok(connection.query_row(
+            let (asked, handed_off, reply) = connection.query_row(
                 "SELECT EXISTS(SELECT 1 FROM decisions WHERE source_run_id=?1),
+                    EXISTS(SELECT 1 FROM tasks sent
+                        JOIN tasks request ON request.id=?3 JOIN runs run ON run.id=?1
+                        WHERE sent.origin_task=request.id AND sent.requester_seat=run.seat_id
+                            AND sent.owner<>request.requester_seat AND sent.state<>'cancelled'
+                            AND (sent.reply_message_id IS NULL OR EXISTS(
+                                SELECT 1 FROM pending_messages WHERE id=sent.reply_message_id)
+                                OR EXISTS(SELECT 1 FROM transcripts JOIN runs later ON later.id=run_id
+                                    WHERE message_id=sent.reply_message_id AND later.rowid>run.rowid))),
                     COALESCE((SELECT text FROM run_final_replies WHERE run_id=?1),
                         (SELECT outcome_result FROM tasks WHERE id=?2))",
-                params![run.to_string(), task.to_string()],
-                |row| {
-                    Ok(RunOutcome {
-                        asked: row.get(0)?,
-                        reply: row.get(1)?,
-                    })
-                },
-            )?)
+                params![run.to_string(), task.to_string(), request.to_string()],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )?;
+            Ok(RunOutcome {
+                asked,
+                handed_off,
+                reply,
+            })
         })
     }
 
@@ -1114,10 +1073,11 @@ impl Store {
         })
     }
 
-    /// Finished runs that may still owe an answer, newest first, as the run, its project and task,
-    /// and the seat that owes it: the latest run on each open request, and each seat's latest run
-    /// when it has any, because a request that joined a turn has none of its own. Finishing
+    /// The seat's latest finished run on each request nobody has answered yet, as the run, its
+    /// project and task, and the seat that owes the answer. A request whose requester is its own
+    /// seat, or that is itself a reply, never gets an automatic answer. Finishing
     /// a run and saving its answer are separate writes, so a restart between them leaves one here.
+    /// Same request rules as [`Store::open_request`].
     ///
     /// # Errors
     /// Returns an error if the read fails or a stored ID is malformed.
@@ -1128,16 +1088,24 @@ impl Store {
             let mut statement = connection.prepare(
                 "SELECT run.id,run.project_id,run.task_id,run.seat_id
                  FROM runs run JOIN tasks task ON task.id=run.task_id
+                 LEFT JOIN tasks origin ON origin.id=task.origin_task
+                 JOIN tasks request ON request.id=CASE
+                     WHEN origin.owner=run.seat_id THEN origin.id WHEN task.owner=run.seat_id THEN task.id END
                  WHERE run.state IN ('completed','failed') AND run.rewound=0
-                     AND EXISTS(SELECT 1 FROM tasks request WHERE request.owner=run.seat_id
-                         AND request.requester_seat<>run.seat_id
-                         AND request.reply_message_id IS NULL AND request.outcome IS NOT NULL
-                         AND (request.id IN (task.id,task.origin_task)
-                             AND run.rowid=(SELECT latest.rowid FROM runs latest WHERE latest.task_id=run.task_id
-                                 AND latest.seat_id=run.seat_id ORDER BY latest.started_at DESC, latest.rowid DESC LIMIT 1)
-                             OR run.rowid=(SELECT latest.rowid FROM runs latest
-                                 WHERE latest.seat_id=run.seat_id ORDER BY latest.started_at DESC, latest.rowid DESC LIMIT 1)))
-                 ORDER BY run.started_at DESC,run.rowid DESC",
+                     AND run.rowid=(SELECT latest.rowid FROM runs latest WHERE latest.task_id=run.task_id
+                         AND latest.seat_id=run.seat_id ORDER BY latest.started_at DESC, latest.rowid DESC LIMIT 1)
+                     AND request.requester_seat IS NOT NULL AND request.requester_seat<>run.seat_id
+                     AND request.reply_message_id IS NULL AND request.outcome IS NOT NULL
+                 UNION ALL
+                 -- A request that joined a turn has no run of its own.
+                 SELECT run.id,run.project_id,request.id,run.seat_id
+                 FROM tasks request
+                 JOIN transcripts ON message_id=json_extract(request.input_json,'$[0].id')
+                 JOIN runs run ON run.id=transcripts.run_id AND run.seat_id=request.owner
+                 WHERE run.state='completed' AND run.rewound=0 AND request.state='completed'
+                     AND request.requester_seat<>run.seat_id
+                     AND request.reply_message_id IS NULL AND request.outcome IS NOT NULL
+                     AND NOT EXISTS(SELECT 1 FROM runs WHERE task_id=request.id)",
             )?;
             let rows = statement.query_map([], |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, row.get::<_, String>(3)?))
@@ -1332,10 +1300,10 @@ mod tests {
         assert_eq!(store.pending_messages(None).unwrap(), replies);
     }
 
-    /// One turn owes a teammate and Hull, passes work on, and is then asked a question by the worker.
-    /// The result comes back during a chat with the user, and still answers both requests.
+    /// A teammate's request and Hull's join one turn, which passes work on for the first. The result
+    /// comes back during a later chat with the user and still answers it.
     #[test]
-    fn passed_on_work_holds_only_earlier_requests_and_answers_them_wherever_it_returns() {
+    fn requests_that_join_a_turn_are_owed_by_it_and_a_returning_result_by_the_turn_that_reads_it() {
         let (_directory, store) = open_store();
         let project = ProjectId::new();
         let [lead, teammate, worker] = [SeatId::new(), SeatId::new(), SeatId::new()];
@@ -1345,7 +1313,10 @@ mod tests {
         for (seat, name) in [(lead, "Lead"), (teammate, "Teammate"), (worker, "Worker")] {
             store.create_seat(project, seat, name, "role").unwrap();
         }
-        let ask = |from: SeatId, to: SeatId, sender: Option<RunId>, settles: Option<TaskId>| {
+        let ask = |from: SeatId,
+                   to: SeatId,
+                   sender: Option<RunId>,
+                   (origin, settles): (Option<TaskId>, Option<TaskId>)| {
             let task = TaskId::new();
             let pending = PendingMessage {
                 id: MessageId::new(),
@@ -1378,7 +1349,7 @@ mod tests {
             store
                 .insert_pending_message_inner(
                     &pending,
-                    Some((&work, None)),
+                    Some((&work, origin)),
                     authority,
                     settles,
                     None,
@@ -1409,15 +1380,11 @@ mod tests {
                 .open_requests(run, lead)
                 .unwrap()
                 .into_iter()
-                .map(|request| (request.task, request.handed_off))
+                .map(|(task, _, _)| task)
                 .collect::<Vec<_>>()
         };
-        let finish = |run| {
-            store
-                .finish_run(run, hull_core::RunState::Completed, lead, None)
-                .unwrap();
-        };
-        let chat = |text: &str| {
+        let finish = |run, state| store.finish_run(run, state, lead, None).unwrap();
+        let chat = || {
             let task = TaskId::new();
             store
                 .create_task_with_input(crate::CreateTaskWithInput {
@@ -1425,38 +1392,36 @@ mod tests {
                     task,
                     title: "Chat".into(),
                     owner: lead,
-                    input: vec![Message::from_text(Role::User, text)],
+                    input: vec![Message::from_text(Role::User, "start")],
                 })
                 .unwrap();
             start(task)
         };
 
-        let first = chat("start");
-        let from_teammate = ask(teammate, lead, None, None);
-        let from_hull = ask(SeatId::HULL_LEAD, lead, None, None);
+        let first = chat();
+        let from_teammate = ask(teammate, lead, None, (None, None));
+        let from_hull = ask(SeatId::HULL_LEAD, lead, None, (None, None));
         assert_eq!(claim(first).len(), 2);
-        let passed_on = ask(lead, worker, Some(first), None);
-        let question = ask(worker, lead, None, None);
-        assert_eq!(claim(first).len(), 1);
-        let waiting = [(from_teammate, true), (from_hull, true), (question, false)];
-        assert_eq!(owed(first), waiting);
-        finish(first);
-        assert_eq!(owed(first), waiting);
+        assert_eq!(owed(first), [from_teammate, from_hull]);
+        let passed_on = ask(lead, worker, Some(first), (Some(from_teammate), None));
+        finish(first, RunState::Completed);
+        let outcome = |run, request| store.run_outcome(run, request, request).unwrap();
+        assert!(outcome(first, from_teammate).handed_off);
+        assert!(!outcome(first, from_hull).handed_off);
+        // A restart before the answers were saved still finds both.
+        let unanswered = store.unanswered_requests().unwrap();
+        for request in [from_teammate, from_hull] {
+            assert!(unanswered.contains(&(first, project, request, lead)));
+        }
 
-        let second = chat("how is it going?");
-        assert!(owed(second).is_empty());
-        ask(worker, lead, None, Some(passed_on));
+        let second = chat();
+        ask(worker, lead, None, (Some(from_teammate), Some(passed_on)));
         assert_eq!(claim(second).len(), 1);
-        let ready = [
-            (from_teammate, false),
-            (from_hull, false),
-            (question, false),
-        ];
-        assert_eq!(owed(second), ready);
-        finish(second);
-        assert_eq!(owed(second), ready);
-        // A restart before the answers were saved finds the turn that has them first.
-        assert_eq!(store.unanswered_requests().unwrap()[0].0, second);
+        assert_eq!(owed(second), [from_teammate]);
+        finish(second, RunState::Completed);
+        assert!(!outcome(second, from_teammate).handed_off);
+        // The turn that passed the work on must not answer once a later one has the result.
+        assert!(outcome(first, from_teammate).handed_off);
     }
 
     #[test]

@@ -743,7 +743,7 @@ impl Runtime {
                         if final_text.trim().is_empty()
                             && !matches!(
                                 self.store_call(move |store| {
-                                    store.reply_needs_no_answer(run, task, owner)
+                                    store.reply_needs_no_answer(task, owner)
                                 })
                                 .await,
                                 Ok(true)
@@ -773,6 +773,7 @@ impl Runtime {
             // A cancellation may arrive while the last assistant message or evidence is saved.
             let was_cancelled = was_cancelled || cancellation.is_cancelled();
             let mut terminal_state = None;
+            let mut joined_tasks = Vec::new();
             if max_turns_stop_requested
                 && !awaiting_user_answer
                 && !was_cancelled
@@ -806,13 +807,22 @@ impl Runtime {
                     }
                 }
             } else {
-                let state = if was_cancelled {
+                let mut state = if was_cancelled {
                     RunState::Cancelled
                 } else if completed && finalization_error.is_none() {
                     RunState::Completed
                 } else {
                     RunState::Failed
                 };
+                if state == RunState::Completed && !claimed_updates.is_empty() {
+                    match self.store_call(move |store| store.joined_tasks(run)).await {
+                        Ok(tasks) => joined_tasks = tasks,
+                        Err(error) => {
+                            state = RunState::Failed;
+                            finalization_error.get_or_insert(error);
+                        }
+                    }
+                }
                 let error = (state == RunState::Failed)
                     .then(|| {
                         generation_finalization::failure_detail(
@@ -849,13 +859,9 @@ impl Runtime {
                 }
             }
             *terminal = terminal_state;
-            if matches!(
-                terminal_state,
-                Some(RunState::Cancelled | RunState::Failed | RunState::Interrupted)
-            ) && !claimed_updates.is_empty()
-            {
-                // Terminal cleanup releases claims. Stop-seat deletes them, so only requeue
-                // surviving messages as their own tasks. Never restart the interrupted run.
+            if !claimed_updates.is_empty() {
+                // Only a finished answer uses up what it read. Stop-seat deletes the rest, so
+                // requeue surviving messages as their own tasks. Never restart the interrupted run.
                 let pending = self
                     .store_call(move |store| store.pending_messages(project))
                     .await?;
@@ -866,16 +872,17 @@ impl Runtime {
                 }
             }
             if terminal_state == Some(RunState::Completed)
-                && !claimed_updates.is_empty()
-                && let (Some(project), Some(task)) = (project, task)
+                && let Some(project) = project
             {
-                self.send_final_answer(crate::tools::messaging::FinalAnswer {
-                    run,
-                    project,
-                    task,
-                    seat: owner,
-                })
-                .await;
+                for task in joined_tasks {
+                    self.send_final_answer(crate::tools::messaging::FinalAnswer {
+                        run,
+                        project,
+                        task,
+                        seat: owner,
+                    })
+                    .await;
+                }
             }
             if let Some(error) = finalization_error {
                 return Err(error);
