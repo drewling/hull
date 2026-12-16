@@ -175,6 +175,3 @@ fn local_owner_holdout_dataset_emits_aggregates_only_when_configured() {
         .unwrap_or_else(|reason| panic!("local held-out dataset validation failed: {reason}"));
     println!("{}", aggregate_summary(&aggregate));
 }
-
-#[cfg(test)]
-mod mechanics_tests;

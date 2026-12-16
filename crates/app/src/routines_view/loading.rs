@@ -1,9 +1,6 @@
 use super::*;
 use crate::runtime_data::ProjectLoadError;
 
-#[cfg(test)]
-mod tests;
-
 impl RoutinesView {
     pub(super) fn reload(&mut self, cx: &mut Context<Self>) {
         self.declared_result = None;

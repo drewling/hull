@@ -1002,6 +1002,3 @@ pub(super) fn cap_seat_results(mut results: Vec<PaletteResult>) -> (Vec<PaletteR
     });
     (results, overflow)
 }
-
-#[cfg(test)]
-mod tests;

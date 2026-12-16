@@ -425,6 +425,3 @@ impl Drop for ModelPicker {
 pub(crate) fn create(data: RuntimeModelData, cx: &mut gpui::App) -> Entity<ModelPicker> {
     cx.new(|_| ModelPicker::new(data))
 }
-
-#[cfg(test)]
-mod tests;

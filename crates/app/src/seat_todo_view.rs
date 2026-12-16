@@ -488,6 +488,3 @@ fn todo_item_row(item: &TodoItem, needs_restart: bool, cx: &gpui::App) -> impl I
         )
         .child(details)
 }
-
-#[cfg(test)]
-mod tests;

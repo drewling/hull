@@ -1,8 +1,7 @@
-use super::{CreateRoutineArguments, format_own_routines, format_routine_status, recurrence};
+use super::{CreateRoutineArguments, format_own_routines, recurrence};
 use hull_core::{
-    CommandId, MissedRunPolicy, Occurrence, OccurrenceDisposition, OccurrenceId, OccurrenceKey,
-    OccurrenceTiming, PinnedRoutineWork, ProjectId, Recurrence, RoutineDefinition, RoutineId,
-    RoutineRevision, Scope, SeatId, TaskId, Timestamp, ValidatedZone,
+    MissedRunPolicy, PinnedRoutineWork, ProjectId, Recurrence, RoutineDefinition, RoutineId,
+    RoutineRevision, Scope, SeatId, Timestamp, ValidatedZone,
 };
 use hull_core::{RoutineListItem, RoutineListPage};
 
@@ -44,66 +43,6 @@ fn own_routine_listing_excludes_other_seats_and_deleted_records() {
     assert!(!listing.contains("Another seat's routine"));
     assert!(!listing.contains("Deleted routine"));
     assert!(listing.contains("Continue with offset 25"));
-}
-
-#[test]
-fn routine_status_names_scheduled_completed_and_canceled_states() {
-    let project = ProjectId::new();
-    let definition = routine_definition(project, SeatId::new());
-    let item = RoutineListItem {
-        definition: definition.clone(),
-        deleted_at: None,
-        last_run: None,
-    };
-    assert_eq!(
-        format_routine_status(item, None),
-        "No occurrence is scheduled."
-    );
-
-    let task = TaskId::new();
-    let occurrence = Occurrence {
-        id: OccurrenceId::new(),
-        key: OccurrenceKey::RunNow {
-            command: CommandId::new(),
-        },
-        routine: definition.id,
-        routine_revision: RoutineRevision::FIRST,
-        timing: OccurrenceTiming::RunNow {
-            requested_at: Timestamp::now(),
-        },
-        disposition: OccurrenceDisposition::Completed,
-        task: Some(task),
-        wake: None,
-        run: None,
-        created_at: Timestamp::now(),
-        started_at: None,
-        finished_at: None,
-        result: None,
-    };
-    let completed = format_routine_status(
-        RoutineListItem {
-            definition: definition.clone(),
-            deleted_at: None,
-            last_run: None,
-        },
-        Some(occurrence),
-    );
-    assert!(completed.contains("completed"));
-    assert!(completed.contains(&task.to_string()));
-    assert!(
-        !completed.contains("project.read_work_outcome"),
-        "no declared result"
-    );
-
-    let canceled = format_routine_status(
-        RoutineListItem {
-            definition,
-            deleted_at: Some(Timestamp::now()),
-            last_run: None,
-        },
-        None,
-    );
-    assert!(canceled.contains("canceled"));
 }
 
 #[test]

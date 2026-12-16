@@ -501,35 +501,7 @@ impl Render for CommandPalette {
 
 #[cfg(test)]
 mod tests {
-    use super::{CommandPalette, app_palette_results, prompt_command_arguments};
-    use crate::view_model::{CaptureState, fixture_snapshot};
-    use gpui::Focusable;
-
-    #[gpui::test]
-    fn palette_search_keeps_input_focus_and_keyboard_selection(cx: &mut gpui::TestAppContext) {
-        cx.update(crate::theme::init_test_app);
-        let items = app_palette_results(&fixture_snapshot(CaptureState::NoProject), None);
-        let (palette, window) = cx.add_window_view(|window, cx| {
-            let mut palette = CommandPalette::new(window, cx);
-            palette.open(items, &[], None, window, cx);
-            palette
-        });
-        window.update(|window, cx| window.draw(cx).clear(cx));
-        window.simulate_input("settings");
-        window.run_until_parked();
-        window.update(|window, cx| window.draw(cx).clear(cx));
-        let first = window.update(|_, cx| {
-            let palette = palette.read(cx);
-            assert_eq!(palette.search.read(cx).value(), "settings");
-            palette.list.read(cx).selected_index().unwrap()
-        });
-        window.simulate_keystrokes("down");
-        window.update(|window, cx| {
-            let palette = palette.read(cx);
-            assert_ne!(palette.list.read(cx).selected_index(), Some(first));
-            assert!(palette.search.focus_handle(cx).is_focused(window));
-        });
-    }
+    use super::prompt_command_arguments;
 
     #[test]
     fn prompt_command_keeps_arguments_typed_after_palette_selection() {

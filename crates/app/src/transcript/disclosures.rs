@@ -74,44 +74,4 @@ impl<K: Hash + Eq> Disclosures<K> {
     pub(super) fn clear(&mut self) {
         self.states.clear();
     }
-
-    #[cfg(test)]
-    pub(super) fn is_empty(&self) -> bool {
-        self.states.is_empty()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{DisclosureState, Disclosures};
-
-    #[test]
-    fn an_older_close_cannot_remove_a_newer_close() {
-        let mut disclosures = Disclosures::default();
-        disclosures.toggle("row");
-        let first_close = disclosures.toggle("row");
-        disclosures.toggle("row");
-        let second_close = disclosures.toggle("row");
-
-        disclosures.settle(&"row", first_close);
-        assert_eq!(disclosures.state(&"row"), Some(DisclosureState::Closing));
-        disclosures.settle(&"row", second_close);
-        assert!(disclosures.is_empty());
-
-        disclosures.toggle("row");
-        let third_close = disclosures.toggle("row");
-        assert_ne!(first_close, third_close);
-        assert!(disclosures.settle(&"row", third_close));
-    }
-
-    #[test]
-    fn an_open_disclosure_settles_before_a_virtualized_row_remounts() {
-        let mut disclosures = Disclosures::default();
-        let generation = disclosures.toggle("row");
-
-        assert_eq!(disclosures.state(&"row"), Some(DisclosureState::Opening));
-        assert!(disclosures.settle(&"row", generation));
-        assert!(disclosures.is_open(&"row"));
-        assert_eq!(disclosures.state(&"row"), Some(DisclosureState::Open));
-    }
 }

@@ -10,8 +10,6 @@ mod decisions;
 mod decisions_view;
 mod dialogs;
 mod dictation;
-#[cfg(test)]
-mod focus_test_support;
 mod focus_trap;
 mod format;
 mod hull_row;

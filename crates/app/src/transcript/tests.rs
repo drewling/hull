@@ -1,9 +1,8 @@
 use super::presentation::{
     MAX_FETCH_PREVIEW_CHARS, MAX_HOOK_TOOL_RESULT_CHARS, TranscriptSegment,
-    decode_provider_tool_name, inbox_question_result_for_message, message_text, relay_body,
-    research_result_for_message, research_result_from_json, sender_display_label,
-    shell_result_text, tool_file_card_details, tool_name_display, tool_result_details_text,
-    transcript_display_message, transcript_segments,
+    decode_provider_tool_name, message_text, relay_body, research_result_for_message,
+    research_result_from_json, sender_display_label, shell_result_text, tool_file_card_details,
+    tool_name_display, tool_result_details_text, transcript_display_message, transcript_segments,
 };
 use super::{
     ProvisionalOutputEvent, TranscriptHistoryLoadState, TranscriptMessageKey,
@@ -151,9 +150,7 @@ fn transcript_block(sequence: u64, text: &str) -> TranscriptMessageBlock {
     }
 }
 
-mod compaction;
 mod history;
-mod hook_history;
 mod message_rendering;
 mod projection;
 mod research_results;

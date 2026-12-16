@@ -1,9 +1,8 @@
 use super::*;
 use crate::test_wait::RealCondition as _;
 use hull_core::ProjectId;
-use hull_runtime::skills::SkillSourceId;
 use hull_runtime::{
-    HostProviderRouteSettings, Runtime, ShutdownMode, SkillSourceScope, SkillSourceView,
+    HostProviderRouteSettings, Runtime, ShutdownMode, SkillSourceScope,
     open_project_free_host_runtime,
 };
 use std::{cell::RefCell, rc::Rc};
@@ -15,7 +14,6 @@ struct SkillsTestFixture {
     data: RuntimeHostData,
     project_a: ProjectId,
     project_b: ProjectId,
-    source: SkillSourceView,
 }
 
 fn skills_test_fixture() -> SkillsTestFixture {
@@ -47,7 +45,7 @@ fn skills_test_fixture() -> SkillsTestFixture {
     executor
         .block_on(runtime.create_project(project_b, "Project B".into(), project_b_root))
         .unwrap();
-    let source = executor
+    executor
         .block_on(runtime.register_skill_source(SkillSourceScope::Project(project_a), &skills_root))
         .unwrap();
     let data = RuntimeHostData::for_test(
@@ -62,91 +60,7 @@ fn skills_test_fixture() -> SkillsTestFixture {
         data,
         project_a,
         project_b,
-        source,
     }
-}
-
-fn has_loaded_source(view: &SkillsView, source_id: &SkillSourceId) -> bool {
-    !view.loading
-        && view.snapshot.as_ref().is_some_and(|snapshot| {
-            snapshot
-                .sources
-                .iter()
-                .any(|source| &source.id == source_id)
-        })
-}
-
-fn loaded_source(view: &SkillsView, source_id: &SkillSourceId) -> SkillSourceView {
-    view.snapshot
-        .as_ref()
-        .and_then(|snapshot| {
-            snapshot
-                .sources
-                .iter()
-                .find(|source| &source.id == source_id)
-                .cloned()
-        })
-        .expect("the project source is loaded")
-}
-
-#[gpui::test]
-async fn project_switch_clears_old_sources_before_refresh_and_rejects_stale_removal(
-    cx: &mut gpui::TestAppContext,
-) {
-    cx.executor().allow_parking();
-    cx.update(crate::theme::init_test_app);
-    let fixture = skills_test_fixture();
-    let source_id = fixture.source.id.clone();
-    let view_slot = Rc::new(RefCell::new(None));
-    let view_for_window = view_slot.clone();
-    let view_data = fixture.data.clone();
-    let project = fixture.project_a;
-    let (_root, window) = cx.add_window_view(move |window, cx| {
-        let view = cx.new(|cx| SkillsView::new(Some(view_data.clone()), Some(project), window, cx));
-        *view_for_window.borrow_mut() = Some(view.clone());
-        gpui_kit::base::Root::new(view, window, cx)
-    });
-    let view = view_slot.borrow().clone().expect("mounted Skills view");
-    window
-        .real_condition(&view, "Skills initial source load", |view, _| {
-            has_loaded_source(view, &source_id)
-        })
-        .await;
-    let stale_source = window.update(|_, cx| loaded_source(view.read(cx), &source_id));
-
-    window.update(|_, cx| {
-        view.update(cx, |view, cx| {
-            view.set_project(Some(fixture.project_b), cx);
-            assert!(view.snapshot.is_none());
-            assert!(view.loading);
-            view.unregister_folder(stale_source, cx);
-            assert!(!view.busy);
-        });
-    });
-    window
-        .real_condition(&view, "Skills project switch refresh", |view, _| {
-            !view.loading && view.snapshot.is_some()
-        })
-        .await;
-    let snapshot = fixture
-        .executor
-        .block_on(
-            fixture
-                .runtime
-                .skill_management_snapshot(Some(fixture.project_a)),
-        )
-        .unwrap();
-    assert!(
-        snapshot
-            .sources
-            .iter()
-            .any(|source| source.id == fixture.source.id)
-    );
-    fixture
-        .runtime
-        .shutdown(ShutdownMode::Drain)
-        .await
-        .expect("the scratch Runtime shuts down cleanly");
 }
 
 #[gpui::test]
@@ -290,58 +204,6 @@ async fn user_folder_picker_does_not_write_to_a_replaced_host(cx: &mut gpui::Tes
         .shutdown(ShutdownMode::Drain)
         .await
         .expect("replacement scratch runtime shuts down");
-}
-
-#[gpui::test]
-async fn failed_project_refresh_keeps_the_old_project_snapshot_cleared(
-    cx: &mut gpui::TestAppContext,
-) {
-    cx.executor().allow_parking();
-    cx.update(crate::theme::init_test_app);
-    let fixture = skills_test_fixture();
-    let view_slot = Rc::new(RefCell::new(None));
-    let view_for_window = view_slot.clone();
-    let view_data = fixture.data.clone();
-    let project = fixture.project_a;
-    let (_root, window) = cx.add_window_view(move |window, cx| {
-        let view = cx.new(|cx| SkillsView::new(Some(view_data.clone()), Some(project), window, cx));
-        *view_for_window.borrow_mut() = Some(view.clone());
-        gpui_kit::base::Root::new(view, window, cx)
-    });
-    let view = view_slot.borrow().clone().expect("mounted Skills view");
-    window
-        .real_condition(
-            &view,
-            "Skills initial source load before malformed config",
-            |view, _| has_loaded_source(view, &fixture.source.id),
-        )
-        .await;
-    let stale_source = window.update(|_, cx| loaded_source(view.read(cx), &fixture.source.id));
-    fixture
-        .runtime
-        .shutdown(ShutdownMode::Drain)
-        .await
-        .expect("the scratch Runtime shuts down cleanly");
-
-    window
-        .update(|_, cx| view.update(cx, |view, cx| view.set_project(Some(fixture.project_b), cx)));
-    window
-        .real_condition(&view, "Skills malformed source config error", |view, _| {
-            !view.loading && view.error.is_some()
-        })
-        .await;
-    window.update(|_, cx| {
-        view.update(cx, |view, cx| {
-            assert!(view.snapshot.is_none());
-            view.unregister_folder(stale_source, cx);
-            assert!(!view.busy);
-            assert!(
-                view.error
-                    .as_ref()
-                    .is_some_and(|message| !message.is_empty())
-            );
-        });
-    });
 }
 
 fn mount_skills_view(

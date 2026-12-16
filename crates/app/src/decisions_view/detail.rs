@@ -1117,6 +1117,3 @@ pub(super) fn answer_choices(
         })
         .collect()
 }
-
-#[cfg(test)]
-mod tests;

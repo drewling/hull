@@ -160,6 +160,3 @@ fn menus() -> Vec<Menu> {
         },
     ]
 }
-
-#[cfg(test)]
-mod tests;

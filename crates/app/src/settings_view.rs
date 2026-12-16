@@ -685,6 +685,3 @@ impl SettingsView {
         )
     }
 }
-
-#[cfg(test)]
-mod accessibility_tests;

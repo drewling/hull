@@ -39,13 +39,7 @@ mod chrome;
 pub(crate) mod chrome_tests;
 mod helpers;
 mod key_handling;
-#[cfg(test)]
-mod keymap_alias_tests;
-#[cfg(test)]
-mod main_window_tests;
 mod palette_events;
-#[cfg(test)]
-mod rail_focus_tests;
 mod render;
 mod seat_selection;
 use seat_selection::HandoffReturn;

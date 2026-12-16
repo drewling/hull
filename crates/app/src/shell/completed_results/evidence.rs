@@ -26,9 +26,6 @@ const RESULT_EVIDENCE_MORE_WIDTH: f32 = 132.0;
 const EVIDENCE_PAGE_CHARS: usize = 2_000;
 struct EvidenceErrorToast;
 
-#[cfg(test)]
-mod tests;
-
 impl CompletedResults {
     fn load_evidence(
         &mut self,

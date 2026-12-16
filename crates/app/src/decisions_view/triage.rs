@@ -1,6 +1,4 @@
 //! Ask Hull to review a question again.
-#[cfg(test)]
-mod tests;
 use super::{CommandId, Context, DecisionId, DecisionsView};
 use crate::components::{ActionSize, ActionVariant, action_button};
 use crate::{

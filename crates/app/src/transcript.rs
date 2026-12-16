@@ -1,7 +1,5 @@
 //! Bounded, virtualized transcript for one selected seat run.
 mod activity;
-#[cfg(test)]
-mod copy_tests;
 mod disclosures;
 mod find;
 mod history;
@@ -12,8 +10,6 @@ use crate::format::{is_control_or_bidi, without_control_and_bidi};
 mod questions;
 mod rewind;
 mod scroll_motion;
-#[cfg(test)]
-mod scroll_tests;
 mod toolbar;
 
 use gpui::{

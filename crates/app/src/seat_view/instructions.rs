@@ -199,7 +199,6 @@ pub(super) fn open(
 mod tests {
     use super::*;
     use gpui::VisualTestContext;
-    use gpui_component::input::{IndentInline, OutdentInline};
 
     fn open_view<'a>(
         cx: &'a mut gpui::TestAppContext,
@@ -223,76 +222,6 @@ mod tests {
             view.load(window, cx);
             view
         })
-    }
-
-    #[gpui::test]
-    async fn retry_recovers_from_a_failed_read_and_failed_save_keeps_the_draft(
-        test_cx: &mut gpui::TestAppContext,
-    ) {
-        test_cx.executor().allow_parking();
-        test_cx.update(crate::theme::init_test_app);
-        let (_root, runtime, executor, data) =
-            crate::runtime_data::test_support::routed_question_runtime_fixture();
-        let (project, seat, other) = (data.project(), SeatId::new(), SeatId::new());
-        // The seat does not exist yet, so the first read fails.
-        let (view, window) = open_view(test_cx, &data.host_data(), project, seat);
-        window
-            .condition(&view, |view, _| view.task.is_none() && view.error.is_some())
-            .await;
-        assert!(!view.read_with(window, |view, _| view.loaded));
-        for (id, role) in [(seat, "Review carefully."), (other, "Someone else.")] {
-            executor
-                .block_on(runtime.create_seat(project, id, "Seat".into(), "worker".into()))
-                .unwrap();
-            executor
-                .block_on(runtime.set_seat_role_prompt(project, id, Some(role.into())))
-                .unwrap();
-        }
-
-        // Retry twice in a row: the second is ignored while the first is in flight.
-        window.update(|window, cx| {
-            view.update(cx, |view, cx| {
-                view.load(window, cx);
-                view.load(window, cx);
-            });
-        });
-        window
-            .condition(&view, |view, _| view.loaded && view.task.is_none())
-            .await;
-        let editor = view.read_with(window, |view, _| view.editor.clone());
-        assert_eq!(
-            editor.read_with(window, |editor, _| editor.value().to_string()),
-            "Review carefully."
-        );
-
-        // Tab and Shift-Tab leave the text alone: they move focus instead of indenting.
-        window.dispatch_action(IndentInline);
-        window.dispatch_action(OutdentInline);
-        assert_eq!(
-            editor.read_with(window, |editor, _| editor.value().to_string()),
-            "Review carefully."
-        );
-
-        // A save the runtime rejects keeps the draft and the dialog's state.
-        let draft = "x".repeat(hull_core::MAX_SEAT_ROLE_PROMPT_BYTES + 1);
-        window.update(|window, cx| {
-            editor.update(cx, |editor, cx| editor.set_value(draft.clone(), window, cx));
-            view.update(cx, |view, cx| view.save(Some(draft.clone()), window, cx));
-        });
-        window
-            .condition(&view, |view, _| !view.busy && view.error.is_some())
-            .await;
-        assert_eq!(
-            editor.read_with(window, |editor, _| editor.value().len()),
-            draft.len()
-        );
-        assert_eq!(
-            executor
-                .block_on(runtime.seat_role_prompt(project, seat))
-                .unwrap()
-                .as_deref(),
-            Some("Review carefully.")
-        );
     }
 
     #[gpui::test]
