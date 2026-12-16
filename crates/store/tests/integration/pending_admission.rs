@@ -1,5 +1,5 @@
 use super::*;
-use hull_core::CreateWorkInput;
+use hull_core::{Actor, CreateWorkInput};
 use hull_core::{
     ContentBlock, Message, MessageId, Role, RunId, RunState, RunTarget, TaskId, Timestamp,
 };
