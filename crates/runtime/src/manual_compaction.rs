@@ -3,7 +3,8 @@
 use crate::{
     Runtime, RuntimeError,
     context_compaction::{
-        CompactionLimits, CountRequest, SplitRequest, SummaryRequest, split_for_compaction,
+        CompactionLimits, CountRequest, SplitRequest, SummaryRequest, covered_through,
+        split_for_compaction,
     },
     provider_usage::ResponseSource,
 };
@@ -77,11 +78,8 @@ impl Runtime {
         ensure_not_cancelled(&input.cancellation)?;
 
         let covered_message_count = prepared.older.len();
-        let covered_through = prepared
-            .older
-            .last()
-            .map(Message::id)
-            .ok_or(RuntimeError::ContextCompactionUnavailable)?;
+        let covered_through =
+            covered_through(&prepared.older).ok_or(RuntimeError::ContextCompactionUnavailable)?;
         let summary = summary.with_covered_up_to(covered_through);
         self.persist_transcript(prepared.target.run, prepared.target.attempt, summary)
             .await?;
@@ -114,17 +112,17 @@ impl Runtime {
             attempt: record.attempt,
             model: record.model,
         };
-        let mut entries = self
-            .store_call(move |store| store.completed_chat_history(project, seat))
+        // As a turn sends it, so an earlier summary goes into the new one.
+        let mut history = self
+            .load_generation_chat_history(Some(project), seat)
             .await?;
-        if entries.is_empty() {
+        if history.is_empty() {
             let run = target.run;
             let records = self
                 .store_call(move |store| store.context_transcripts(seat, run))
                 .await?;
-            entries.push((None, records));
+            history = Self::chat_history_messages(vec![(None, records)]);
         }
-        let history = Self::chat_history_messages(entries);
         if history.is_empty() {
             return Err(RuntimeError::ContextCompactionUnavailable);
         }

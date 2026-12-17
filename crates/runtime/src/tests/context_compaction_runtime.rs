@@ -185,7 +185,7 @@ impl Provider for ManualSummaryProvider {
             })
         });
         Box::pin(async move {
-            if is_summary {
+            if is_summary && calls.load(Ordering::SeqCst) == 0 {
                 assert!(messages.iter().all(|message| {
                     message.content().iter().all(|block| {
                         !matches!(block, ContentBlock::Text { text } if text.contains("Hull instruction warning:"))

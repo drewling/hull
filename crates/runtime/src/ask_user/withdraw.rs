@@ -30,7 +30,7 @@ struct WithdrawQuestionTool {
 pub(crate) fn tool_registration() -> Result<ToolRegistration, RuntimeError> {
     let schema_value = json!({
         "type": "object",
-        "description": "Withdraw your own open Inbox question that no longer needs an answer. The user sees the reason. Does not start a turn.",
+        "description": "Withdraw your own open Inbox question that no longer needs an answer. The user sees the reason. Does not start a turn of yours.",
         "properties": {
             "decision_id": {"type": "string", "description": "The decision_id project.ask_user returned."},
             "reason": {"type": "string", "minLength": 1, "maxLength": MAX_REASON_BYTES, "description": "Why the question is no longer needed, in one or two plain sentences."}
