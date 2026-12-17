@@ -818,10 +818,12 @@ impl TranscriptView {
         else {
             return;
         };
+        // Once the first page is loaded, a load from the start is only the page just above the
+        // ones in memory. Any other would append the first page again after the last.
         if loaded.page_load_state.is_loading()
             || (loaded.page_load_state.first_page_loaded()
                 && cursor.is_none()
-                && loaded.resident.start == 0)
+                && loaded.resident.start != 1)
         {
             return;
         }

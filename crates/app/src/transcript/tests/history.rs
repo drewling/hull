@@ -140,7 +140,7 @@ async fn a_long_folded_run_settles_at_its_latest_message(test_cx: &mut gpui::Tes
     // Three long runs, as a busy seat has; each durable event below reloads the latest page.
     let mut turns = Vec::new();
     for _ in 0..3 {
-        turns.extend((0..6).flat_map(|_| paged_history_turns().into_iter().take(1)));
+        turns.extend((0..12).flat_map(|_| paged_history_turns().into_iter().take(1)));
         turns.push(text_turn("end of reply"));
     }
     let (_executor, host) = send_host_history_with_provider(
@@ -166,6 +166,7 @@ async fn a_long_folded_run_settles_at_its_latest_message(test_cx: &mut gpui::Tes
             .condition(&view, |view, _| {
                 view.rows.len() > 100
                     && view.follow_tail_run.is_none()
+                    && view.load_tasks.is_empty()
                     && !view
                         .loaded_runs
                         .iter()
@@ -176,6 +177,11 @@ async fn a_long_folded_run_settles_at_its_latest_message(test_cx: &mut gpui::Tes
     view.read_with(window, |view, _| {
         let keys: std::collections::HashSet<_> = view.rows.iter().map(TranscriptRow::key).collect();
         assert_eq!(keys.len(), view.rows.len(), "no row is held twice");
+        for loaded in &view.loaded_runs {
+            let starts: std::collections::HashSet<_> =
+                loaded.pages.iter().map(|page| page.and_then(TranscriptCursor::after_sequence)).collect();
+            assert_eq!(starts.len(), loaded.pages.len(), "no page is listed twice");
+        }
         assert!(
             view.rows.len() <= super::super::history::MAX_LOADED_ROWS,
             "{} rows: {:?}",
