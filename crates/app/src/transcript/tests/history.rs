@@ -128,6 +128,54 @@ fn paged_history_turns() -> Vec<hull_runtime::testing::Turn> {
     vec![tool_calls_turn(&calls), text_turn("end of reply")]
 }
 
+/// Finished tool calls fold into one line, so the top visible row of a chat that follows its
+/// latest message can be hundreds of rows above it.
+#[gpui::test]
+async fn a_long_folded_run_settles_at_its_latest_message(test_cx: &mut gpui::TestAppContext) {
+    use hull_runtime::testing::{ScriptedProvider, text_turn};
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let mut turns: Vec<_> = (0..6)
+        .flat_map(|_| paged_history_turns().into_iter().take(1))
+        .collect();
+    turns.push(text_turn("end of reply"));
+    let (_executor, host) = send_host_history_with_provider(
+        root.path(),
+        &[(RunId::new(), "Read everything")],
+        ScriptedProvider::new(turns),
+    );
+    let target = SeatViewTarget {
+        project: None,
+        seat: SeatId::HULL_LEAD,
+    };
+    let (view, window) = mount_host_history(test_cx, host, target);
+    window
+        .condition(&view, |view, _| !view.rows.is_empty())
+        .await;
+    view.update(window, |view, cx| view.refresh_from_durable_event(cx));
+    window
+        .condition(&view, |view, _| {
+            view.rows.len() > 100
+                && view.follow_tail_run.is_none()
+                && !view
+                    .loaded_runs
+                    .iter()
+                    .any(|loaded| loaded.page_load_state.is_loading())
+        })
+        .await;
+    view.read_with(window, |view, _| {
+        assert!(view.rows.len() <= super::super::history::MAX_LOADED_ROWS);
+        assert!(
+            view.rows.last().is_some_and(|row| matches!(
+                row.message().content(),
+                [hull_core::ContentBlock::Text { text }] if text == "end of reply"
+            )),
+            "the latest message stays loaded"
+        );
+    });
+}
+
 fn send_host_history(
     root: &std::path::Path,
     turns: &[(RunId, &str)],
