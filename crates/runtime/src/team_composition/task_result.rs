@@ -136,7 +136,7 @@ async fn read_task_result_page(
     let page = match result {
         Ok(Some(page)) => page,
         Ok(None) if cursor_supplied => return invalid_cursor(),
-        Ok(None) => return unavailable(),
+        Ok(None) => return not_started(),
         Err(RuntimeError::Store(RuntimeStoreFailure(StoreError::Read(
             hull_store::ReadErrorKind::CursorSigningUnavailable,
         )))) => {
@@ -237,10 +237,17 @@ fn invalid_cursor() -> ToolOutcome {
     }
 }
 
-fn unavailable() -> ToolOutcome {
+fn not_started() -> ToolOutcome {
     ToolOutcome::Error {
         code: "task_result_unavailable".into(),
         message: "No seat has started this task yet, so it has no result. Read it again after its seat has worked on it.".into(),
+    }
+}
+
+fn unavailable() -> ToolOutcome {
+    ToolOutcome::Error {
+        code: "task_result_unavailable".into(),
+        message: "the task result could not be read".into(),
     }
 }
 
