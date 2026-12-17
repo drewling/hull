@@ -142,6 +142,7 @@ impl Runtime {
             let mut last_context_tokens: Option<u64> = None;
             let mut stop_continuation: Option<(MessageId, Vec<Message>)> = None;
             let mut awaiting_user_answer = false;
+            let mut answer_requested = false;
             let generation_result: Result<(), RuntimeError> = if let Some(error) =
                 pre_dispatch_error.take()
             {
@@ -613,6 +614,26 @@ impl Runtime {
                         && turn.tool_calls.is_empty() && turn.text.trim().is_empty()
                     {
                         turn.text = answer;
+                    }
+                    // A blank close that would fail the work gets one chance to answer whoever is waiting.
+                    if call_kind == turn_loop::CallKind::ToolEnabled
+                        && turn.tool_calls.is_empty() && turn.text.trim().is_empty()
+                        && !answer_requested
+                        && !cancellation.is_cancelled()
+                        && turn_loop.can_reserve_continuation_round()
+                        && let (Some(project), Some(task)) = (project, task)
+                        && let Some(request) = generation_finalization::missing_answer(
+                            self, project, task, run, attempt, owner,
+                        ).await?
+                    {
+                        answer_requested = true;
+                        let note = Message::from_text(Role::System, request);
+                        transcript_sequence = transcript_sequence.saturating_add(1);
+                        self.persist_transcript(run, attempt, note.clone()).await?;
+                        current_transcript_ids.insert(note.id());
+                        compaction_history.push(note);
+                        turn_loop.record_tool_round();
+                        continue 'generation_turns;
                     }
                     if call_kind == turn_loop::CallKind::Landing || turn.tool_calls.is_empty() {
                         match response::run(

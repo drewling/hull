@@ -439,7 +439,9 @@ fn framed_text(sender: &str, text: &str) -> String {
 /// Tells the requester that the work it asked for failed, so it can report the blocker or act on
 /// the saved progress.
 fn failure_text(error: Option<&str>) -> String {
-    let reason = error.unwrap_or("no reason was recorded");
+    let reason = error
+        .unwrap_or("no reason was recorded")
+        .trim_end_matches('.');
     format!(
         "The work failed before it finished: {reason}. Its completed actions are kept and it will not retry by itself."
     )

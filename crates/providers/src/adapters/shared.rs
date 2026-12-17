@@ -481,7 +481,8 @@ pub(crate) async fn response_json_with_budget(
 }
 
 pub(crate) fn map_transport_error(error: reqwest::Error) -> ProviderError {
-    let kind = if error.is_timeout() || error.is_connect() || error.is_body() {
+    // A connection cut part-way through a reply arrives as a decode error.
+    let kind = if error.is_timeout() || error.is_connect() || error.is_body() || error.is_decode() {
         FailureKind::Transient
     } else {
         FailureKind::Other
@@ -694,6 +695,33 @@ mod tests {
         assert_eq!(
             error.to_string(),
             "The provider returned an unexpected response. Try again in a moment."
+        );
+    }
+
+    #[tokio::test]
+    async fn a_reply_cut_part_way_through_is_a_transient_failure() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let read = socket.read(&mut [0; 4096]).unwrap();
+            assert_ne!(read, 0);
+            socket
+                .write_all(b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n5\r\ndata:\r\n")
+                .unwrap();
+        });
+        let mut response = reqwest::Client::new().get(url).send().await.unwrap();
+        let cut = loop {
+            match response.chunk().await {
+                Ok(chunk) => assert!(chunk.is_some(), "the cut reply ended cleanly"),
+                Err(error) => break error,
+            }
+        };
+        server.join().unwrap();
+        assert_eq!(
+            map_transport_error(cut).failure_kind(),
+            crate::FailureKind::Transient
         );
     }
 

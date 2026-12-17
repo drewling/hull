@@ -92,5 +92,40 @@ pub(super) async fn source_work_to_complete(
     Ok(source_task.filter(|source_task| *source_task == task))
 }
 
+/// What to tell a model that ended without an answer its work still needs, or `None` when a blank
+/// ending is fine.
+pub(super) async fn missing_answer(
+    runtime: &Runtime,
+    project: ProjectId,
+    task: TaskId,
+    run: RunId,
+    attempt: AttemptId,
+    owner: SeatId,
+) -> Result<Option<String>, RuntimeError> {
+    if source_work_to_complete(runtime, project, task, run, attempt, owner)
+        .await?
+        .is_none()
+    {
+        return Ok(None);
+    }
+    runtime
+        .store_call(move |store| {
+            if store.reply_needs_no_answer(task, owner)? {
+                return Ok(None);
+            }
+            let waiting = match store.open_request(task, owner)? {
+                Some((_, requester, _)) if requester != owner => {
+                    store.seat_label(requester)?.map(|(name, _)| name)
+                }
+                _ => None,
+            };
+            Ok(Some(format!(
+                "Your last response was empty, and {} still waiting for your answer to this work. Reply now with the result, or with what is done and what you are still waiting for. An empty reply ends this work as failed.",
+                waiting.map_or_else(|| "someone is".to_owned(), |name| format!("{name} is")),
+            )))
+        })
+        .await
+}
+
 #[cfg(test)]
 mod tests;

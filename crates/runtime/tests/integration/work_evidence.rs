@@ -65,12 +65,13 @@ async fn a_blank_final_answer_leaves_the_assignment_open_with_a_reason() {
         let root = tempfile::tempdir().unwrap();
         let (project, seat, task, run) =
             (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
-        let provider = Arc::new(ScriptedProvider::new(vec![script]));
-        let runtime = fixture(&root, project, seat, task, provider).await;
+        let provider = Arc::new(ScriptedProvider::new(vec![script, text_turn(" ")]));
+        let runtime = fixture(&root, project, seat, task, provider.clone()).await;
         let result = start_turn_with_run(runtime.clone(), project, seat, task, run)
             .await
             .unwrap();
         assert!(matches!(result, Err(RuntimeError::EmptyResponse)));
+        assert_eq!(provider.request_count(), 2, "asks once, then gives up");
         let record = runtime
             .run_record(Some(project), run)
             .await

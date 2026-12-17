@@ -1507,13 +1507,14 @@ async fn answer_lost_between_finishing_and_saving(request_text: &str) {
 /// response is blank: no automatic answer repeats it, and the answer it sent is not answered back.
 #[tokio::test]
 async fn an_explicit_final_answer_is_delivered_once_and_never_echoed() {
-    // Alpha may say nothing at all about the answer it got: that settles its turn too.
-    for acknowledgement in ["Thanks", " "] {
-        explicit_final_answer_settles_both_seats(acknowledgement).await;
+    // Alpha may say nothing at all about the answer it got: that settles its turn too. A seat that
+    // says nothing while Alpha waits is asked once, in the same turn, before its work fails.
+    for (acknowledgement, blank_first) in [("Thanks", false), (" ", false), ("Thanks", true)] {
+        explicit_final_answer_settles_both_seats(acknowledgement, blank_first).await;
     }
 }
 
-async fn explicit_final_answer_settles_both_seats(acknowledgement: &str) {
+async fn explicit_final_answer_settles_both_seats(acknowledgement: &str, blank_first: bool) {
     let root = tempfile::tempdir().unwrap();
     let ids = BusySeat {
         project: ProjectId::new(),
@@ -1521,7 +1522,7 @@ async fn explicit_final_answer_settles_both_seats(acknowledgement: &str) {
         bravo: SeatId::new(),
         task: TaskId::new(),
     };
-    let provider = Arc::new(ScriptedProvider::new(vec![
+    let mut script = vec![
         tool_turn(
             "answer",
             "send_message",
@@ -1529,7 +1530,12 @@ async fn explicit_final_answer_settles_both_seats(acknowledgement: &str) {
         ),
         text_turn(" "),
         text_turn(acknowledgement),
-    ]));
+    ];
+    if blank_first {
+        script.insert(0, text_turn(" "));
+    }
+    let calls = script.len();
+    let provider = Arc::new(ScriptedProvider::new(script));
     let runtime = busy_seat_runtime_with_tools(
         root.path(),
         provider.clone(),
@@ -1573,7 +1579,7 @@ async fn explicit_final_answer_settles_both_seats(acknowledgement: &str) {
         .unwrap();
     runtime.spawn_delivery(pending);
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
-        while provider.request_count() < 3 {
+        while provider.request_count() < calls {
             tokio::task::yield_now().await;
         }
     })
@@ -1596,8 +1602,12 @@ async fn explicit_final_answer_settles_both_seats(acknowledgement: &str) {
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     // Bravo's call and closing text, then Alpha's one turn; nothing answers Alpha or Bravo again.
-    assert_eq!(provider.request_count(), 3);
-    let heard = provider.requests(|requests| format!("{:?}", requests[2].messages));
+    assert_eq!(provider.request_count(), calls);
+    if blank_first {
+        let asked = provider.requests(|requests| format!("{:?}", requests[1].messages));
+        assert!(asked.contains("Alpha is still waiting"), "{asked}");
+    }
+    let heard = provider.requests(|requests| format!("{:?}", requests[calls - 1].messages));
     assert_eq!(heard.matches("Message from Bravo").count(), 1, "{heard}");
     let open: i64 = rusqlite::Connection::open(root.path().join("store.sqlite"))
         .unwrap()
