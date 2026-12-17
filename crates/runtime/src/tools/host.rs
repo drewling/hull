@@ -119,7 +119,10 @@ pub(crate) async fn dispatch(
     if let Some(outcome) = validate_hook_input(&original, &call) {
         return Ok((call, outcome));
     }
-    let outcome = execute(runtime, context, &call, cancellation, native_search).await;
+    let outcome = crate::tool_dispatch::run_tool(call.name(), cancellation, |cancellation| async {
+        Ok(execute(runtime, context, &call, cancellation, native_search).await)
+    })
+    .await?;
     Ok((call, outcome))
 }
 

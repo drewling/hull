@@ -1,17 +1,19 @@
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     rc::Rc,
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicUsize, Ordering},
     },
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 use hull_core::{ContentBlock, ProviderCallId, ToolCall, ToolCallId, ToolOutcome, ToolSchema};
 use rquickjs::{CatchResultExt, Context, Function, Promise, Runtime as JsRuntime};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
+
+use crate::tool_dispatch::{TOOL_RESULT_LIMIT, TOOL_TIMED_OUT};
 
 use super::{
     NativeSearchContext, ToolExecutionContext, schema as tool_schema, tool_error, tool_success,
@@ -21,8 +23,6 @@ const MAX_OUTPUT_BYTES: usize = 64 * 1024;
 const MAX_SCRIPT_BYTES: usize = 64 * 1024;
 const MAX_CALLS: usize = 32;
 const MEMORY_LIMIT: usize = 32 * 1024 * 1024;
-/// Longer than Hull's five-minute MCP deadline, so its error reaches the model.
-const TIMEOUT: Duration = Duration::from_secs(330);
 
 /// Tools the model must call directly, never from code.
 const DIRECT_ONLY: [&str; 5] = [
@@ -33,7 +33,7 @@ const DIRECT_ONLY: [&str; 5] = [
     "send_message",
 ];
 
-const DESCRIPTION: &str = "Run JavaScript (an async function body; await and return work) to call tools as tools[\"tool.name\"](arguments). Chain calls and filter results in code, then return or text(value) only what you need: intermediate results never enter the conversation. A call never throws when the tool fails; it returns {status, detail}: status \"success\" (detail.content has the result), \"error\" (detail.code, detail.message), \"denied\" or \"cancelled\". Check it, for example `const r = await tools[\"x\"](a); if (r.status !== \"success\") return r.detail; return r.detail.content.filter(b => b.type === \"text\").map(b => b.value.text);`. Images arrive separately. Only text blocks have value.text. Parse only a complete JSON text block, never a substring of a stringified response. For computer use, refresh window state after each change and use only tokens from the latest read of that window. tools[name] is undefined for a name not listed here. Calls use the same authorization and hooks as direct calls. Ask, complete, answer decisions and send messages must be called directly. Browser timers such as setTimeout are unavailable.";
+const DESCRIPTION: &str = "Run JavaScript (an async function body; await and return work) to call tools as tools[\"tool.name\"](arguments). Chain calls and filter results in code, then return or text(value) only what you need: intermediate results never enter the conversation. A call never throws when the tool fails; it returns {status, detail}: status \"success\" (detail.content has the result), \"error\" (detail.code, detail.message), \"denied\" or \"cancelled\". Check it, for example `const r = await tools[\"x\"](a); if (r.status !== \"success\") return r.detail; return r.detail.content.filter(b => b.type === \"text\").map(b => b.value.text);`. Images arrive separately. Only text blocks have value.text. Parse only a complete JSON text block, never a substring of a stringified response. For computer use, refresh window state after each change and use only tokens from the latest read of that window. tools[name] is undefined for a name not listed here. Calls use the same authorization and hooks as direct calls. Ask, complete, answer decisions and send messages must be called directly. A call that runs out of time ends the script with its outcome unknown. Browser timers such as setTimeout are unavailable.";
 
 /// The `code_mode` schema. Tools in `code_only` are not offered directly, so each gets a
 /// one-line signature here. Types repeated across tools are named once and a field nearly
@@ -280,8 +280,9 @@ pub(super) async fn execute(
     let names = state.available_tools.clone();
     let child = cancellation.child_token();
     let _cancel_on_drop = child.clone().drop_guard();
+    let stopped = child.clone();
     let workers = context.runtime.inner.store_workers.clone();
-    // Shared so a timeout still reports the calls the lost worker made.
+    // Shared so a lost worker still reports the calls it made.
     let calls = Arc::new(Mutex::new(Vec::new()));
     let worker = workers.spawn_blocking({
         let calls = calls.clone();
@@ -297,18 +298,18 @@ pub(super) async fn execute(
     });
     let result = tokio::select! {
         () = cancellation.cancelled() => return ToolOutcome::Cancelled,
-        result = tokio::time::timeout(TIMEOUT, worker) => result,
+        result = worker => result,
     };
     match result {
-        Ok(Ok((Ok(output), image))) if !cancellation.is_cancelled() => {
+        _ if cancellation.is_cancelled() => ToolOutcome::Cancelled,
+        Ok((Ok(output), image)) if !stopped.is_cancelled() => {
             let mut outcome = tool_success(format!("{output}{}", call_summary(&calls)));
             if let (ToolOutcome::Success { content }, Some(image)) = (&mut outcome, image) {
                 content.push(image);
             }
             outcome
         }
-        _ if cancellation.is_cancelled() => ToolOutcome::Cancelled,
-        Ok(Ok((Err(error), _))) => {
+        Ok((Err(error), _)) if !stopped.is_cancelled() => {
             let detail: String = error.chars().take(512).collect();
             tool_error(
                 "code_mode_failed",
@@ -321,7 +322,7 @@ pub(super) async fn execute(
         _ => tool_error(
             "code_mode_failed",
             format!(
-                "Code execution timed out or its worker failed. A call marked unknown may or may not have finished. Check tool effects before retrying.{}",
+                "A call ended without a result or the worker failed, so the script was stopped. Its remaining steps did not run. A call marked unknown may or may not have finished. Check tool effects before retrying.{}",
                 call_summary(&calls)
             ),
         ),
@@ -360,14 +361,20 @@ fn run_worker(
     let available = names.clone();
     let handle = tokio::runtime::Handle::current();
     let count = AtomicUsize::new(0);
+    let deadline = Rc::new(Cell::new(Instant::now() + TOOL_RESULT_LIMIT));
+    let script_deadline = deadline.clone();
     // ponytail: only the latest nested image reaches the model; keep all if scripts need several.
     let image = Rc::new(RefCell::new(None));
     let latest_image = image.clone();
     let result = run(
         &code,
         &names,
-        cancellation.clone(),
+        (cancellation.clone(), deadline),
         move |name, arguments| {
+            // A script that catches a stopped call's error must not start another.
+            if cancellation.is_cancelled() {
+                return Err("the script was stopped".into());
+            }
             if count.fetch_add(1, Ordering::Relaxed) >= MAX_CALLS {
                 return serde_json::to_string(&tool_error(
                     "tool_limit",
@@ -410,6 +417,8 @@ fn run_worker(
                     None
                 },
             ));
+            // Only the script's own time counts; each call has its own limit.
+            script_deadline.set(Instant::now() + TOOL_RESULT_LIMIT);
             let status = result.as_ref().map_or("unknown", |(_, status, _)| *status);
             if let Some(entry) = calls
                 .lock()
@@ -458,7 +467,7 @@ async fn invoke(
     let outcome = result.outcome();
     if matches!(outcome, ToolOutcome::Cancelled) {
         // Stop the script only: a cancelled run already ends through the parent's token, and
-        // code mode's own timeout must reach the model as an error, not end the run.
+        // a stopped script must reach the model as an error, not end the run.
         cancellation.cancel();
         return Err("tool was cancelled".into());
     }
@@ -484,6 +493,11 @@ async fn invoke(
                 return Err(detail);
             }
         }
+    }
+    if matches!(outcome, ToolOutcome::Error { code, .. } if code == TOOL_TIMED_OUT) {
+        // Stop here, so the script cannot retry a call that may have acted.
+        cancellation.cancel();
+        return Err("tool timed out".into());
     }
     let status = match outcome {
         ToolOutcome::Success { .. } => "success",
@@ -522,7 +536,7 @@ fn truncate_output(mut output: String) -> String {
 fn run(
     code: &str,
     tools: &[String],
-    cancellation: CancellationToken,
+    (cancellation, deadline): (CancellationToken, Rc<Cell<Instant>>),
     invoke: impl Fn(String, String) -> Result<String, String> + 'static,
 ) -> Result<String, String> {
     if code.len() > MAX_SCRIPT_BYTES {
@@ -531,9 +545,8 @@ fn run(
     let runtime = JsRuntime::new().map_err(|error| error.to_string())?;
     runtime.set_memory_limit(MEMORY_LIMIT);
     runtime.set_max_stack_size(1024 * 1024);
-    let deadline = Instant::now() + TIMEOUT;
     runtime.set_interrupt_handler(Some(Box::new(move || {
-        cancellation.is_cancelled() || Instant::now() >= deadline
+        cancellation.is_cancelled() || Instant::now() >= deadline.get()
     })));
     let context = Context::full(&runtime).map_err(|error| error.to_string())?;
     context.with(|ctx| {

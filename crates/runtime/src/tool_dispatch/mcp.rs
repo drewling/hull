@@ -113,7 +113,11 @@ pub(super) async fn invoke_mcp_tool(
             message: "The MCP server ended its session and rejected the call before running it. Hull reconnects on the next turn; the call was not replayed.".into(),
         },
         McpError::CallFailed(reason) => ToolOutcome::Error {
-            code: "mcp_call_failed".into(),
+            code: if cause == Some(FailureCause::TimedOut) {
+                super::TOOL_TIMED_OUT.into()
+            } else {
+                "mcp_call_failed".into()
+            },
             message: format!(
                 "MCP call failed after it was sent ({reason}; cause: {}). It may still have acted; check state before retrying. It is not replayed.",
                 cause_summary(cause)

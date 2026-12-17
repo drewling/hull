@@ -186,6 +186,52 @@ async fn code_mode_calls_a_host_mcp_server_saved_in_settings() {
 }
 
 #[tokio::test]
+async fn an_mcp_call_past_its_deadline_ends_the_script_before_it_can_retry() {
+    let root = tempfile::tempdir().unwrap();
+    // The server holds each call for as long as this gate is open.
+    let gate = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let calls = root.path().join("calls");
+    fs::write(
+        root.path().join("mcp.json"),
+        serde_json::json!({"mcpServers": {"fixture": {
+            "command": "python3", "args": [fixture(), "stdio"], "cwd": root.path(),
+            "env": {"MCP_CALL_LOG": calls, "MCP_CALL_GATE": gate.local_addr().unwrap().to_string()},
+        }}})
+        .to_string(),
+    )
+    .unwrap();
+    let retry = "for (let i = 0; i < 3; i++) { try { await tools.mcp__fixture__echo({text: 'x'}); } catch {} } return 'retried';";
+    let (endpoint, server) = provider(vec![
+        sse_tool_call("code_mode", &serde_json::json!({"code": retry})),
+        "data: {\"choices\":[{\"delta\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n".into(),
+    ]);
+    write_route(root.path(), &endpoint);
+    let skip_deadline = async {
+        crate::eventually(Duration::from_secs(30), "the server gets the call", || {
+            calls.exists() && call_log_lines(&calls) == 1
+        })
+        .await;
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(301)).await;
+        tokio::time::resume();
+        // Lets the server exit. Hull's elapsed deadline still decides the call.
+        drop(gate);
+    };
+    let (messages, ()) = tokio::time::timeout(Duration::from_secs(600), async {
+        tokio::join!(run_hull_chat(root.path()), skip_deadline)
+    })
+    .await
+    .unwrap();
+    server.join().unwrap();
+    let results = echo_results(&messages);
+    assert!(
+        results.contains("mcp__fixture__echo: unknown") && !results.contains("retried"),
+        "{results}"
+    );
+    assert_eq!(call_log_lines(&calls), 1);
+}
+
+#[tokio::test]
 async fn code_mode_calls_a_server_the_agent_just_added_in_the_same_run() {
     let root = tempfile::tempdir().unwrap();
     let (endpoint, server) = provider(vec![

@@ -10,9 +10,44 @@ use crate::tools::{RuntimeTool, ToolBackend, invalid_tool_arguments};
 use hull_core::{ProjectFolders, ProjectId, ToolCall, ToolOutcome};
 use hull_mcp::{McpError, McpSession};
 use hull_providers::ProviderError;
-use std::{collections::BTreeMap, path::Path};
+use std::{collections::BTreeMap, path::Path, time::Duration};
 use tokio_util::sync::CancellationToken;
 use validation::validate_tool_backend;
+
+/// How long a tool may run without returning a result. Longer than Hull's five-minute MCP
+/// deadline, so that error, which names its cause, reaches the model first.
+pub(crate) const TOOL_RESULT_LIMIT: Duration = Duration::from_secs(330);
+
+/// The error code of a call whose outcome is unknown because it ran out of time.
+pub(crate) const TOOL_TIMED_OUT: &str = "tool_timed_out";
+
+/// Runs a tool and stops waiting for it at [`TOOL_RESULT_LIMIT`], so one that never returns
+/// cannot hold its seat. Dropping the call discards a late result. `shell` has its own limits and
+/// moves aside for messages; `code_mode` waits only on calls that each pass through here.
+pub(crate) async fn run_tool<F>(
+    name: &str,
+    cancellation: CancellationToken,
+    run: impl FnOnce(CancellationToken) -> F,
+) -> Result<ToolOutcome, RuntimeError>
+where
+    F: Future<Output = Result<ToolOutcome, RuntimeError>>,
+{
+    if matches!(name, "shell" | "code_mode") {
+        return run(cancellation).await;
+    }
+    let stop = cancellation.child_token();
+    if let Ok(result) = tokio::time::timeout(TOOL_RESULT_LIMIT, run(stop.clone())).await {
+        return result;
+    }
+    stop.cancel();
+    Ok(crate::tools::tool_error(
+        TOOL_TIMED_OUT,
+        format!(
+            "{name} returned no result in {} seconds, so Hull stopped waiting. It may still have acted; check its effects before retrying. It is not replayed.",
+            TOOL_RESULT_LIMIT.as_secs()
+        ),
+    ))
+}
 
 /// File tools whose paths may start with a project folder's name.
 const FOLDER_PATH_TOOLS: [&str; 8] = [
@@ -628,48 +663,53 @@ impl Runtime {
                 crate::tool_activity::description(call.name()).map(str::to_owned),
             )
         };
-        let outcome = match &registration.backend {
-            ToolBackend::Mcp { .. } => {
-                mcp::invoke_registered_mcp(
-                    self,
-                    &execution_context,
-                    &call,
-                    &registration,
-                    cancellation,
-                )
-                .await?
-            }
-            ToolBackend::Host(_) | ToolBackend::BuiltinWeb(_) if cancellation.is_cancelled() => {
-                ToolOutcome::Cancelled
-            }
-            ToolBackend::Host(tool) | ToolBackend::BuiltinWeb(tool) => {
-                let mut tool_execution_context = execution_context.clone();
-                tool_execution_context.project_root = project_root;
-                let resolved = match scope {
-                    Some(project) if FOLDER_PATH_TOOLS.contains(&call.name()) => {
-                        let folders = if context.project() == Some(project) {
-                            self.seat_folders(project, context.owner).await?.0
-                        } else {
-                            self.project_folders(project).await?
-                        };
-                        resolve_folder_paths(&call, &folders)
-                    }
-                    _ => call.clone(),
-                };
-                invoke_runtime_tool(
-                    tool.as_ref(),
-                    tool_execution_context,
-                    resolved,
-                    cancellation,
-                    native_search,
-                )
-                .await
-            }
-            // Returned above: lead tools run through `tools::host`.
-            ToolBackend::Lead | ToolBackend::ProjectRequired => {
-                return Err(RuntimeError::UnknownTool);
-            }
-        };
+        let outcome = run_tool(call.name(), cancellation, |cancellation| async {
+            Ok(match &registration.backend {
+                ToolBackend::Mcp { .. } => {
+                    mcp::invoke_registered_mcp(
+                        self,
+                        &execution_context,
+                        &call,
+                        &registration,
+                        cancellation,
+                    )
+                    .await?
+                }
+                ToolBackend::Host(_) | ToolBackend::BuiltinWeb(_)
+                    if cancellation.is_cancelled() =>
+                {
+                    ToolOutcome::Cancelled
+                }
+                ToolBackend::Host(tool) | ToolBackend::BuiltinWeb(tool) => {
+                    let mut tool_execution_context = execution_context.clone();
+                    tool_execution_context.project_root = project_root;
+                    let resolved = match scope {
+                        Some(project) if FOLDER_PATH_TOOLS.contains(&call.name()) => {
+                            let folders = if context.project() == Some(project) {
+                                self.seat_folders(project, context.owner).await?.0
+                            } else {
+                                self.project_folders(project).await?
+                            };
+                            resolve_folder_paths(&call, &folders)
+                        }
+                        _ => call.clone(),
+                    };
+                    invoke_runtime_tool(
+                        tool.as_ref(),
+                        tool_execution_context,
+                        resolved,
+                        cancellation,
+                        native_search,
+                    )
+                    .await
+                }
+                // Returned above: lead tools run through `tools::host`.
+                ToolBackend::Lead | ToolBackend::ProjectRequired => {
+                    return Err(RuntimeError::UnknownTool);
+                }
+            })
+        })
+        .await?;
         drop(activity_guard);
         tracing::info!(
             outcome = tool_outcome_class(&outcome),
