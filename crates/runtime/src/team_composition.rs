@@ -780,7 +780,13 @@ pub(super) async fn rename_project(
     else {
         return invalid_arguments();
     };
-    match runtime.rename_project(project, name.to_owned()).await {
+    let new_name = name.to_owned();
+    match runtime
+        .store_change_with_team_definition(project, None, None, move |store| {
+            store.rename_project(project, &new_name)
+        })
+        .await
+    {
         Ok(()) => success(format!("Renamed the project to {}.", name.trim())),
         Err(error) => command_failure(error),
     }
