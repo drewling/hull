@@ -206,6 +206,55 @@ impl RuntimeHostData {
             .map_err(|error| error.to_string())
     }
 
+    /// Where a path a seat wrote points: absolute and `~/` paths as they are, anything else
+    /// under the seat's project root. Returns the seat's folders when it has a project.
+    pub(crate) async fn resolve_seat_path(
+        &self,
+        origin: Option<(ProjectId, SeatId)>,
+        path: PathBuf,
+    ) -> (Result<PathBuf, String>, Option<hull_core::ProjectFolders>) {
+        let Some(origin) = origin else {
+            return (self.resolve_user_file_path(None, path).await, None);
+        };
+        let folders = self.seat_folders(origin).await;
+        let result = if path.is_absolute() || path.starts_with("~") {
+            self.resolve_user_file_path(None, path).await
+        } else {
+            folders
+                .as_ref()
+                .map(|folders| folders.resolve(folders.root(), &path))
+                .map_err(Clone::clone)
+        };
+        (result, folders.ok())
+    }
+
+    /// The bytes of a local image a seat named, refused past `max_bytes`.
+    pub(crate) async fn seat_image_file(
+        &self,
+        origin: Option<(ProjectId, SeatId)>,
+        path: PathBuf,
+        max_bytes: u64,
+    ) -> Result<Arc<[u8]>, String> {
+        let path = self.resolve_seat_path(origin, path).await.0?;
+        self.executor
+            .spawn_blocking(move || {
+                let metadata = std::fs::metadata(&path)
+                    .map_err(|_| format!("Nothing is at {}.", path.display()))?;
+                // Devices and pipes report no length and may never end.
+                if !metadata.is_file() {
+                    return Err(format!("{} is not an image file.", path.display()));
+                }
+                if metadata.len() > max_bytes {
+                    return Err(format!("{} is too large to show.", path.display()));
+                }
+                std::fs::read(&path)
+                    .map(Arc::from)
+                    .map_err(|_| format!("{} could not be read.", path.display()))
+            })
+            .await
+            .map_err(|_| "Hull stopped before the image could be read.".to_owned())?
+    }
+
     pub(crate) async fn seat_folders(
         &self,
         (project, seat): (ProjectId, SeatId),

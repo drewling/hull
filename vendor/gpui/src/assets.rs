@@ -68,6 +68,12 @@ impl RenderImage {
         }
     }
 
+    /// Lays the image out at its pixel size divided by `scale_factor`, as an @2x asset is.
+    pub fn with_scale_factor(mut self, scale_factor: f32) -> Self {
+        self.scale_factor = scale_factor;
+        self
+    }
+
     /// Convert this image into a byte slice.
     pub fn as_bytes(&self, frame_index: usize) -> Option<&[u8]> {
         self.data

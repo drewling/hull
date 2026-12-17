@@ -288,21 +288,7 @@ impl FilePreview {
         let focus = window.focused(cx);
         drop(self.file_request_task.take());
         self.file_request_task = Some(cx.spawn_in(window, async move |this, cx| {
-            let (result, folders) = match origin {
-                Some(origin) => {
-                    let folders = data.seat_folders(origin).await;
-                    let result = if path.is_absolute() || path.starts_with("~") {
-                        data.resolve_user_file_path(None, path.clone()).await
-                    } else {
-                        folders
-                            .as_ref()
-                            .map(|folders| folders.resolve(folders.root(), &path))
-                            .map_err(Clone::clone)
-                    };
-                    (result, folders.ok())
-                }
-                None => (data.resolve_user_file_path(None, path.clone()).await, None),
-            };
+            let (result, folders) = data.resolve_seat_path(origin, path.clone()).await;
             // The seat or window can close while the project root is loading.
             this.update_in(cx, |this, window, cx| {
                 this.project_folders = folders;

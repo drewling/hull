@@ -3,6 +3,7 @@ mod activity;
 mod disclosures;
 mod find;
 mod history;
+mod images;
 pub(crate) mod links;
 mod navigator;
 mod presentation;
@@ -104,6 +105,7 @@ pub(crate) struct TranscriptView {
     copied: crate::copy_feedback::CopyFeedback<TranscriptCopyTarget>,
     code_scroll_controls: Rc<HashMap<TranscriptCopyTarget, TranscriptCodeScrollControl>>,
     expanded_message_details: HashSet<TranscriptMessageKey>,
+    message_images: images::MessageImages,
     /// Relayed seat messages use a separate disclosure from tool-result details.
     expanded_relayed_messages: Disclosures<TranscriptMessageKey>,
     expanded_tool_calls: Disclosures<(TranscriptMessageKey, ToolCallId)>,
@@ -762,6 +764,7 @@ impl TranscriptView {
             copied: Default::default(),
             code_scroll_controls: Rc::default(),
             expanded_message_details: HashSet::new(),
+            message_images: images::MessageImages::default(),
             expanded_relayed_messages: Disclosures::default(),
             expanded_tool_calls: Disclosures::default(),
             expanded_tool_groups: Disclosures::default(),

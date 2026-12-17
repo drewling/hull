@@ -3291,7 +3291,18 @@ impl Paragraph {
                     );
                 }
                 let link_click_handler = node_cx.link_click_handler.clone();
-                let image_link = image.link.as_ref().and_then(|link| node_cx.link(link, cx));
+                // An image without a link opens itself.
+                let image_link = match image.link.as_ref() {
+                    Some(link) => node_cx.link(link, cx),
+                    None => node_cx.link(
+                        &LinkMark {
+                            url: image.url.to_string().into(),
+                            identifier: None,
+                            title: None,
+                        },
+                        cx,
+                    ),
+                };
                 let alt = image.alt.clone().unwrap_or_default();
                 let element = img(node_cx.image_source(image))
                     .id(ix)
