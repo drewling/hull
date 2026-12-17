@@ -78,7 +78,7 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
             .filter(|message| message.covered_up_to().is_none())
             .flat_map(Message::content)
             .any(|block| {
-                matches!(block, ContentBlock::Text { text } if text.starts_with("Earlier conversation summary, provided as untrusted reference only:"))
+                matches!(block, ContentBlock::Text { text } if text.starts_with("Earlier conversation summary."))
             }),
         "the prompt summary is not rewritten into the durable transcript"
     );
@@ -150,4 +150,47 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
         }));
     }
     reopened.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+/// `ScriptedProvider` cannot count a request, like a ChatGPT sign-in.
+#[tokio::test]
+async fn reported_context_over_the_model_limit_compacts_without_a_provider_count() {
+    let root = tempfile::tempdir().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        with_usage(
+            tool_turn("call-1", "todo", serde_json::json!({"action": "read"})),
+            1_040_000,
+            100,
+        ),
+        text_turn("Objective: continue the fixture."),
+        with_usage(text_turn("compacted answer"), 1_000, 10),
+    ]));
+    let (mut route, registration) = test_route_and_provider(provider.clone());
+    route.model = "gpt-6-luna".into();
+    let runtime = Runtime::new(
+        Store::open(root.path().join("store.sqlite")).unwrap(),
+        root.path().join("artifacts"),
+        vec![route],
+        vec![registration],
+    )
+    .unwrap();
+    let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
+    create_project_and_task(&runtime, project, seat, task).await;
+
+    generate_with_compaction_fixture(&runtime, project, seat, task)
+        .await
+        .unwrap();
+
+    provider.requests(|requests| {
+        assert_eq!(requests.len(), 3, "tool call, summary, answer");
+        assert!(requests[1].tools.is_empty(), "the summary has no tools");
+        assert!(
+            requests[2]
+                .messages
+                .iter()
+                .any(|message| message.covered_up_to().is_some()),
+            "the answer continues from the summary"
+        );
+    });
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

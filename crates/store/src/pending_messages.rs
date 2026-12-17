@@ -64,6 +64,8 @@ pub struct PendingMessage {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RunOutcome {
     pub asked: bool,
+    /// Why the seat withdrew, after the run ended, a question it asked.
+    pub withdrawn: Option<String>,
     pub handed_off: bool,
     pub reply: Option<String>,
 }
@@ -681,7 +683,7 @@ impl Store {
         message: &PendingMessage,
         work: Option<(&CreateWorkInput, Option<TaskId>)>,
     ) -> Result<(), StoreError> {
-        self.insert_pending_message_inner(message, work, None, &[], None)
+        self.insert_pending_message_inner(message, work, None, &[], None, false)
             .map(|_| ())
     }
 
@@ -695,9 +697,17 @@ impl Store {
         message: &PendingMessage,
         work: Option<(&CreateWorkInput, Option<TaskId>)>,
         authority: (RunId, Option<&str>),
+        needs_no_answer: bool,
     ) -> Result<(), StoreError> {
-        self.insert_pending_message_inner(message, work, Some(authority), &[], None)
-            .map(|_| ())
+        self.insert_pending_message_inner(
+            message,
+            work,
+            Some(authority),
+            &[],
+            None,
+            needs_no_answer,
+        )
+        .map(|_| ())
     }
 
     /// Records the one automatic reply which settles `requests`, together with its delivery.
@@ -708,7 +718,7 @@ impl Store {
         work: Option<(&CreateWorkInput, Option<TaskId>)>,
         requests: &[TaskId],
     ) -> Result<bool, StoreError> {
-        self.insert_pending_message_inner(message, work, None, requests, None)
+        self.insert_pending_message_inner(message, work, None, requests, None, true)
     }
 
     /// Records an explicit final reply while its sender’s run still owns its project.
@@ -720,7 +730,7 @@ impl Store {
         authority: (RunId, Option<&str>),
         requests: &[TaskId],
     ) -> Result<bool, StoreError> {
-        self.insert_pending_message_inner(message, work, Some(authority), requests, None)
+        self.insert_pending_message_inner(message, work, Some(authority), requests, None, true)
     }
 
     /// Retains a status update for Hull until the final reply to the same request arrives.
@@ -733,7 +743,7 @@ impl Store {
         authority: (RunId, Option<&str>),
         request: TaskId,
     ) -> Result<(), StoreError> {
-        self.insert_pending_message_inner(message, None, Some(authority), &[], Some(request))
+        self.insert_pending_message_inner(message, None, Some(authority), &[], Some(request), false)
             .map(|_| ())
     }
 
@@ -744,6 +754,7 @@ impl Store {
         authority: Option<(RunId, Option<&str>)>,
         settles: &[TaskId],
         deferred_progress_for: Option<TaskId>,
+        needs_no_answer: bool,
     ) -> Result<bool, StoreError> {
         self.with_connection(|connection| {
             let transaction =
@@ -849,7 +860,7 @@ impl Store {
                     ));
                 }
                 persist_create_work(&transaction, work)?;
-                // A reply is born settled: it answers a request, so nothing is owed back for it.
+                // A reply or a notice is born settled: nothing is owed back for it.
                 transaction.execute(
                     "UPDATE tasks SET requester_seat=?2,requester_run=?3,origin_task=?4,reply_message_id=?5 WHERE id=?1",
                     params![
@@ -857,7 +868,7 @@ impl Store {
                         message.from_seat.to_string(),
                         authority.map(|(run, _)| run.to_string()),
                         origin.map(|task| task.to_string()),
-                        (!settles.is_empty()).then(|| message.id.to_string())
+                        needs_no_answer.then(|| message.id.to_string())
                     ],
                 )?;
             }
@@ -1029,12 +1040,18 @@ impl Store {
     }
 
     /// Whether `task` only delivered a reply to `owner` and no request is waiting on what `owner`
-    /// does with it, so a turn that has nothing to add finishes it.
+    /// does with it, nor did one join `run`, so a turn that has nothing to add finishes it.
     ///
     /// # Errors
     /// Returns an error if the read fails or a stored ID is malformed.
-    pub fn reply_needs_no_answer(&self, task: TaskId, owner: SeatId) -> Result<bool, StoreError> {
-        if self.open_request(task, owner)?.is_some() {
+    pub fn reply_needs_no_answer(
+        &self,
+        run: RunId,
+        task: TaskId,
+        owner: SeatId,
+    ) -> Result<bool, StoreError> {
+        if self.open_request(task, owner)?.is_some() || !self.open_requests(run, owner)?.is_empty()
+        {
             return Ok(false);
         }
         self.with_connection(|connection| {
@@ -1048,7 +1065,7 @@ impl Store {
     }
 
     /// What `run`'s answer to `request` depends on, read without its transcript: whether it asked
-    /// the user a question, whether it handed work to another seat whose reply had not
+    /// the user a question that was not withdrawn, the reason it later withdrew one, whether it handed work to another seat whose reply had not
     /// reached it, so a later turn answers, and its final reply, or else the result it declared for `task`.
     /// A message the seat sent itself, such as a command's result, counts while it is pending,
     /// unless it is `run`'s own task.
@@ -1062,8 +1079,12 @@ impl Store {
         request: TaskId,
     ) -> Result<RunOutcome, StoreError> {
         self.with_connection(|connection| {
-            let (asked, handed_off, reply) = connection.query_row(
-                "SELECT EXISTS(SELECT 1 FROM decisions WHERE source_run_id=?1),
+            let (asked, withdrawn, handed_off, reply) = connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM decisions WHERE source_run_id=?1 AND state<>'cancelled'),
+                    (SELECT json_extract(summary_json,'$.reason') FROM activity
+                        JOIN decisions ON decision_id=ref_id JOIN runs ON runs.id=source_run_id
+                        WHERE runs.id=?1 AND kind='decision_cancelled' AND at>=ended_at
+                        ORDER BY activity.id DESC LIMIT 1),
                     EXISTS(SELECT 1 FROM tasks sent
                         JOIN tasks request ON request.id=?3 JOIN runs run ON run.id=?1
                         WHERE sent.origin_task=request.id AND sent.requester_seat=run.seat_id
@@ -1077,10 +1098,11 @@ impl Store {
                     COALESCE((SELECT text FROM run_final_replies WHERE run_id=?1),
                         (SELECT outcome_result FROM tasks WHERE id=?2))",
                 params![run.to_string(), task.to_string(), request.to_string()],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )?;
             Ok(RunOutcome {
                 asked,
+                withdrawn,
                 handed_off,
                 reply,
             })
@@ -1398,6 +1420,7 @@ mod tests {
                     authority,
                     settles.as_slice(),
                     None,
+                    settles.is_some(),
                 )
                 .unwrap();
             task

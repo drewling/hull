@@ -50,7 +50,7 @@ async fn cli_send_reports_output_limit_without_publishing_partial_answer() {
     .unwrap();
     let error = cli::execute(
         &runtime,
-        project,
+        Some(project),
         &directory.path().join("artifacts"),
         &request.command,
     )

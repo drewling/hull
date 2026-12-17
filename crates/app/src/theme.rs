@@ -364,7 +364,7 @@ impl Theme {
             AppSeatStatus::Running => self.status_running,
             AppSeatStatus::Waiting | AppSeatStatus::Stale => self.status_waiting,
             AppSeatStatus::Idle | AppSeatStatus::Unknown => self.text_faint,
-            AppSeatStatus::Failed => self.status_error,
+            AppSeatStatus::Failed | AppSeatStatus::ModelUnavailable => self.status_error,
         }
     }
 

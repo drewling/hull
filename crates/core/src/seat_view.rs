@@ -22,6 +22,8 @@ pub enum AttentionReason {
     Failed,
     Stale,
     Blocked,
+    /// A saved message cannot start because the seat's model is missing here.
+    ModelUnavailable,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

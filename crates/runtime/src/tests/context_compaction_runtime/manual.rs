@@ -290,6 +290,22 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
             }
         }
     }
+    let again = CompactContextInput {
+        project,
+        seat,
+        route: RouteId::from("scripted-route"),
+        what_to_keep: None,
+        effort: None,
+        max_output_tokens: None,
+        cancellation: CancellationToken::new(),
+    };
+    runtime.compact_context(again).await.unwrap();
+    let second_summary = format!("{:?}", observed_requests.lock().unwrap()[2]);
+    assert!(
+        second_summary.contains(&transcript_summary.id().to_string())
+            && !second_summary.contains(&history[0].id().to_string()),
+        "compacting again takes in the earlier summary instead of what it covered"
+    );
     let durable_transcript = runtime.load_transcript_history(run).await.unwrap();
     runtime
         .clear_transcript_context(Some(project), seat)
@@ -337,10 +353,10 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
     let requests = observed_requests.lock().unwrap().clone();
     assert_eq!(
         requests.len(),
-        3,
+        4,
         "compaction after clear does not call provider"
     );
-    let after_clear_request = &requests[2];
+    let after_clear_request = &requests[3];
     assert!(after_clear_request.iter().any(|message| {
         message.content().iter().any(|block| {
             matches!(block, ContentBlock::Text { text } if text.contains("A fresh request after clearing context"))

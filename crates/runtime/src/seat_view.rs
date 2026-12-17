@@ -33,6 +33,8 @@ pub struct SeatTranscriptRun {
     pub user_messages: Vec<Message>,
     /// When the run started; the saved time of its task input.
     pub started_at: hull_core::Timestamp,
+    /// Who asked for the fresh start this run began with, and why.
+    pub fresh_start: Option<String>,
 }
 
 impl Runtime {
@@ -197,6 +199,7 @@ impl Runtime {
                 task: source.task,
                 user_messages,
                 started_at: source.started_at,
+                fresh_start: source.fresh_start,
             });
         }
         runs.reverse();
@@ -268,7 +271,34 @@ impl Runtime {
         project: ProjectId,
         limit: usize,
     ) -> Result<SeatViewSnapshot, RuntimeError> {
-        self.store_call(move |store| store.seat_view_snapshot(project, limit))
-            .await
+        let registry = self.route_registry_snapshot()?;
+        self.store_call(move |store| {
+            let mut snapshot = store.seat_view_snapshot(project, limit)?;
+            let waiting: std::collections::HashSet<_> = store
+                .pending_messages(Some(project))?
+                .iter()
+                .map(|message| message.seat)
+                .collect();
+            for seat in &mut snapshot.seats {
+                if registry.host_settings.is_some()
+                    && seat.execution == hull_core::ExecutionState::Idle
+                    && waiting.contains(&seat.seat)
+                    && crate::seat_model::resolve_target_route(
+                        &registry,
+                        store
+                            .seat_model_selection(Some(project), seat.seat)?
+                            .current
+                            .as_ref(),
+                    )
+                    .is_err()
+                {
+                    seat.attention = hull_core::SeatAttention::NeedsAttention {
+                        reason: hull_core::AttentionReason::ModelUnavailable,
+                    };
+                }
+            }
+            Ok(snapshot)
+        })
+        .await
     }
 }

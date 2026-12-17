@@ -32,6 +32,7 @@ impl Store {
             if seat_has_active_run(&transaction, project, seat)? {
                 return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
             }
+            crate::chat_reset::drop_waiting_reset(&transaction, seat)?;
             transaction.execute(
                 "UPDATE seats SET context_start_id=-(SELECT COALESCE(MAX(rowid),0)+1 FROM runs)
                   WHERE id=?1",
@@ -67,6 +68,17 @@ impl Store {
                 .filter(|found| matches!(found.message.role(), Role::User | Role::Assistant))
                 .ok_or(StoreError::Run(crate::RunErrorKind::NotFound))?;
             let is_user = found.message.role() == Role::User;
+            // Going back past a fresh start gives the seat that earlier chat again.
+            let start = context_start(&transaction, seat)?;
+            if start < 0 && found.run_rowid < -start {
+                transaction.execute(
+                    "UPDATE seats SET context_start_id=?2 WHERE id=?1",
+                    params![
+                        seat.to_string(),
+                        crate::chat_reset::start_before(&transaction, seat, found.run_rowid)?
+                    ],
+                )?;
+            }
             transaction.execute(
                 "UPDATE transcripts SET rewound=1 WHERE run_id=?1 AND sequence>?2",
                 params![found.run, found.sequence - i64::from(is_user)],
@@ -281,7 +293,7 @@ fn find_rewind_target(
     message: MessageId,
 ) -> Result<Option<RewindTarget>, StoreError> {
     let project = project.map(|project| project.to_string());
-    let start = context_start(transaction, seat)?;
+    let start = crate::chat_reset::shown_from(transaction, seat)?;
     let (seat, message_text) = (seat.to_string(), message.to_string());
     let in_transcript = transaction
         .query_row(

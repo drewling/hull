@@ -14,7 +14,9 @@ use std::{
     sync::Arc,
 };
 
-type LoadedAttachment = (ArtifactRef, Arc<[u8]>);
+pub(crate) const MAX_ATTACHMENT_BYTES: usize = 5 * 1024 * 1024;
+
+pub(crate) type LoadedAttachment = (ArtifactRef, Arc<[u8]>);
 
 impl Runtime {
     /// Stores a PNG or JPEG attachment for a user message. The bytes are borrowed from the caller's
@@ -32,7 +34,7 @@ impl Runtime {
             "image/jpeg" => bytes.as_ref().starts_with(&[0xff, 0xd8, 0xff]),
             _ => false,
         };
-        if !valid || bytes.as_ref().len() > 5 * 1024 * 1024 {
+        if !valid || bytes.as_ref().len() > MAX_ATTACHMENT_BYTES {
             return Err(RuntimeError::ArtifactWrite);
         }
         let mut artifact = self.write_file_attachment(bytes).await?;
@@ -48,7 +50,7 @@ impl Runtime {
         &self,
         bytes: impl AsRef<[u8]> + Send + 'static,
     ) -> Result<ArtifactRef, RuntimeError> {
-        if bytes.as_ref().len() > 5 * 1024 * 1024 {
+        if bytes.as_ref().len() > MAX_ATTACHMENT_BYTES {
             return Err(RuntimeError::FileTooLarge);
         }
         let path = ProjectRelativePath::new(format!("attachments/{}", uuid::Uuid::now_v7()))
@@ -377,10 +379,10 @@ fn read_attachment(root: &Path, artifact: &ArtifactRef) -> Option<Arc<[u8]>> {
     }
     let file = crate::workflows::open_artifact_file(root, artifact).ok()?;
     let mut bytes = Vec::new();
-    file.take((5 * 1024 * 1024 + 1) as u64)
+    file.take((MAX_ATTACHMENT_BYTES + 1) as u64)
         .read_to_end(&mut bytes)
         .ok()?;
-    if bytes.len() > 5 * 1024 * 1024 || ContentHash::sha256(&bytes) != artifact.content_hash {
+    if bytes.len() > MAX_ATTACHMENT_BYTES || ContentHash::sha256(&bytes) != artifact.content_hash {
         return None;
     }
     Some(Arc::from(bytes))

@@ -2,7 +2,7 @@
 
 use hull_cli as cli;
 use hull_core::{ProjectId, SeatId};
-use hull_runtime::ShutdownMode;
+use hull_runtime::{Runtime, ShutdownMode};
 use serde_json::Value;
 use std::{
     fs,
@@ -59,6 +59,18 @@ pub(super) fn fixture() -> TempDir {
     )
     .unwrap();
     root
+}
+
+/// Saves a project rooted at `folder` without making it the CLI's own.
+pub(super) async fn add_project(root: &Path, folder: &str) -> ProjectId {
+    let project = ProjectId::new();
+    let runtime = Runtime::open_local(&root.join("data")).await.unwrap();
+    runtime
+        .create_project(project, folder.into(), root.join(folder))
+        .await
+        .unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    project
 }
 
 pub(super) fn succeeded(output: &Output) -> &str {
@@ -118,9 +130,10 @@ pub(super) fn assert_unique_host_lead(root: &Path) {
     assert_eq!(count, 1, "fresh store contains exactly one Hull seat");
 }
 
-#[test]
-fn slash_help_pipe_is_local_with_truthful_discovery_and_no_work_creation() {
+#[tokio::test]
+async fn slash_help_pipe_is_local_with_truthful_discovery_and_no_work_creation() {
     let root = fixture();
+    add_project(root.path(), "project").await;
     let output = command(root.path())
         .args(["-p", "/help", "--output-format", "stream-json"])
         .output()
@@ -153,7 +166,7 @@ fn slash_help_pipe_is_local_with_truthful_discovery_and_no_work_creation() {
     assert_ne!(value["diagnostics"].as_array().unwrap().len(), 0);
     assert!(!succeeded(&output).contains("SECRET BODY NOT HELP"));
     let before = durable_counts(root.path());
-    // The Hull seat plus the workspace project's lead.
+    // The Hull seat plus the project's lead.
     assert_eq!((before.0, before.1, before.2), (2, 0, 0));
     assert_unique_host_lead(root.path());
     let plain = command(root.path()).args(["-p", "/help"]).output().unwrap();
@@ -202,9 +215,8 @@ fn slash_help_rejects_corrupt_project_identity_without_fallback() {
 #[tokio::test]
 async fn slash_help_seat_requires_project_ownership_without_model_configuration() {
     let root = fixture();
-    // Bootstrap through the real binary so the durable project root is the fixture, not test cwd.
-    succeeded(&command(root.path()).args(["-p", "/help"]).output().unwrap());
-    let (runtime, project) = cli::open_help_runtime(&root.path().join("data"))
+    let project = add_project(root.path(), "project").await;
+    let runtime = Runtime::open_local(&root.path().join("data"))
         .await
         .unwrap();
     let foreign_project = ProjectId::new();

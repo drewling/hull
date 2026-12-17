@@ -300,3 +300,34 @@ fn anthropic_pins_the_stable_prefix_within_the_breakpoint_limit() {
     assert_eq!(body["tools"][1]["cache_control"], pinned);
     assert!(body.to_string().matches("cache_control").count() <= 4);
 }
+
+#[test]
+fn routes_limit_images_as_their_provider_does() {
+    let base = "http://127.0.0.1:1";
+    let anthropic = AnthropicAdapter::new(
+        ProviderId::from("anthropic"),
+        base,
+        Arc::new(FixtureCredentials),
+    );
+    let openrouter = super::ChatCompletionsAdapter::new(
+        ProviderId::from("openrouter"),
+        base,
+        None,
+        Duration::from_secs(1),
+        None,
+    );
+    let longest = |adapter: &dyn Provider, model: &str, images| {
+        let mut route = route(base.to_owned());
+        route.model = model.to_owned();
+        let limits = adapter.image_limits(&route, images);
+        limits.map(|limits| limits.max_side)
+    };
+    assert_eq!(longest(&anthropic, "claude-opus-5-5", 20), Some(8_000));
+    assert_eq!(longest(&anthropic, "claude-opus-5-5", 21), Some(3_000));
+    assert_eq!(
+        longest(&openrouter, "anthropic/claude-opus-5.5", 21),
+        Some(3_000)
+    );
+    assert_eq!(longest(&openrouter, "openai/gpt-5.5", 21), Some(5_500));
+    assert_eq!(longest(&openrouter, "google/gemini", 21), None);
+}

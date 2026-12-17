@@ -396,7 +396,7 @@ impl Runtime {
     ) -> Result<SeatModelSelection, RuntimeError> {
         let registry = self.route_registry_snapshot()?;
         resolve_target_route(&registry, Some(&target))?;
-        match project {
+        let selection = match project {
             Some(project_id) => {
                 self.store_change_with_team_definition(
                     project_id,
@@ -412,7 +412,10 @@ impl Runtime {
                 })
                 .await
             }
-        }
+        }?;
+        // Messages the old model could not start go out now.
+        self.deliver_saved_messages(project).await;
+        Ok(selection)
     }
 }
 

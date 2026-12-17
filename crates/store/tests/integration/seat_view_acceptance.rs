@@ -126,8 +126,39 @@ fn seat_execution_is_derived_from_its_runs() -> Result<(), StoreError> {
     assert_eq!(running.execution, ExecutionState::Running);
     assert!(matches!(running.last_activity, LastActivity::At(_)));
 
+    // A later tool result advances Last active on the same run; reading the roster does not.
+    let result = Message::new(
+        hull_core::MessageId::new(),
+        Role::Tool,
+        vec![hull_core::ContentBlock::ToolResult(
+            hull_core::ToolResult::new(
+                hull_core::ToolCallId::new(),
+                hull_core::ToolOutcome::Success { content: vec![] },
+            ),
+        )],
+    );
+    store.append_transcript(run, AttemptId::FIRST, &result)?;
+    let saved_at = store
+        .transcript_page(Some(project), run, None, 10, 4096)?
+        .blocks
+        .last()
+        .and_then(|block| block.committed_at)
+        .map(LastActivity::At);
+    let progressed = view(&store)?;
+    assert_eq!(Some(progressed.last_activity), saved_at);
+    assert_ne!(progressed.last_activity, running.last_activity);
+    assert_eq!(view(&store)?.last_activity, progressed.last_activity);
+
     store.finish_run(run, RunState::Completed, seat, None)?;
-    assert_eq!(view(&store)?.execution, ExecutionState::Idle);
+    let finished = view(&store)?;
+    assert_eq!(finished.execution, ExecutionState::Idle);
+    let (LastActivity::At(progressed_at), LastActivity::At(ended_at)) =
+        (progressed.last_activity, finished.last_activity)
+    else {
+        panic!("a run that progressed and ended has an activity time");
+    };
+    assert!(ended_at > progressed_at);
+    assert_eq!(view(&store)?.last_activity, finished.last_activity);
 
     let run = begin_seat_run(&store, project, seat)?;
     store.finish_run(run, RunState::Interrupted, seat, None)?;

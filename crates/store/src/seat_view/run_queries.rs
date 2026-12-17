@@ -31,20 +31,25 @@ impl Store {
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
             validate_seat_scope(&transaction, project, seat)?;
             let mut statement = transaction.prepare(
-                "SELECT r.id,r.task_id,wi.input_json,r.state,r.started_at
-                   FROM runs r JOIN seats s ON s.id=r.seat_id
+                "SELECT r.id,r.task_id,wi.input_json,r.state,r.started_at,
+                        (SELECT requester_name || ': ' || reason FROM chat_resets WHERE seat_id=?2 AND first_run=r.id)
+                   FROM runs r
                    LEFT JOIN tasks wi
                      ON wi.id=r.task_id AND wi.project_id=r.project_id
                   WHERE r.project_id IS ?1 AND r.seat_id=?2 AND NOT r.rewound
                     -- Positive markers are transcript cutoffs. Negative markers are run
                     -- boundaries, so a clear also excludes completed runs with no transcript.
                     AND NOT EXISTS(SELECT 1 FROM transcripts t
-                                    WHERE t.run_id=r.id AND t.id<s.context_start_id)
-                    AND (s.context_start_id >= 0 OR r.rowid >= -s.context_start_id)
+                                    WHERE t.run_id=r.id AND t.id<?3)
+                    AND (?3 >= 0 OR r.rowid >= -?3)
                   ORDER BY r.rowid",
             )?;
             let rows = statement.query_map(
-                params![project.map(|project| project.to_string()), seat.to_string()],
+                params![
+                    project.map(|project| project.to_string()),
+                    seat.to_string(),
+                    crate::chat_reset::shown_from(&transaction, seat)?
+                ],
                 |row| {
                     Ok((
                         row.get::<_, String>(0)?,
@@ -52,12 +57,13 @@ impl Store {
                         row.get::<_, Option<String>>(2)?,
                         row.get::<_, String>(3)?,
                         row.get::<_, String>(4)?,
+                        row.get::<_, Option<String>>(5)?,
                     ))
                 },
             )?;
             let mut sources = Vec::new();
             for row in rows {
-                let (run, task, input, state, started_at) = row?;
+                let (run, task, input, state, started_at, fresh_start) = row?;
                 if project.is_some() != task.is_some() {
                     return Err(StoreError::Persistence(
                         crate::PersistenceError::MalformedRecord,
@@ -71,6 +77,7 @@ impl Store {
                         .map(|input| serde_json::from_str(&input).map_err(StoreError::from))
                         .transpose()?,
                     started_at: crate::parse_timestamp(&started_at)?,
+                    fresh_start,
                 });
             }
             drop(statement);

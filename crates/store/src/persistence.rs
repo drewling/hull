@@ -389,6 +389,20 @@ pub(crate) const MIGRATIONS: &[&str] = &[
          AND NOT EXISTS(SELECT 1 FROM wake_intents WHERE task_id=tasks.id AND state='pending' AND stop_reason IS NULL)
          AND NOT EXISTS(SELECT 1 FROM decisions JOIN runs ON runs.id=source_run_id
              WHERE runs.task_id=tasks.id AND decisions.state='open')",
+    "CREATE TABLE chat_resets(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    seat_id TEXT NOT NULL REFERENCES seats(id) ON DELETE CASCADE,
+    requested_by TEXT NOT NULL,
+    requester_name TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    requested_at TEXT NOT NULL,
+    -- Set when the request takes effect: the run that started fresh, where the seat's context now
+    -- begins, and where the chat the user sees still begins.
+    first_run TEXT,
+    context_start INTEGER,
+    shown_from INTEGER
+);
+CREATE INDEX chat_resets_by_seat ON chat_resets(seat_id,id);",
 ];
 
 fn initialize_schema(connection: &mut Connection, path: &Path) -> Result<(), StoreError> {

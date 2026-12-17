@@ -381,6 +381,7 @@ impl Runtime {
         store_workers.close();
         let (changes, _) = broadcast::channel(super::PROVISIONAL_CAPACITY);
         tools.push(ask_user::tool_registration()?);
+        tools.push(ask_user::withdraw::tool_registration()?);
         tools.push(todo::tool_registration()?);
         let mut route_map = HashMap::new();
         for route in routes {
@@ -418,6 +419,7 @@ impl Runtime {
                         | "project.create_pod"
                         | "project.rename_seat"
                         | "project.seat_role_prompt"
+                        | "project.start_seat_fresh"
                         | "project.remove_seat"
                         | "project.remove_team_object"
                         | "project.create_slice"

@@ -547,6 +547,93 @@ pub(crate) fn action_button(
     style_action_button(Button::new(id), variant, size)
 }
 
+/// Agent text for a preview or a question: no fences, headings, code marks or bold marks. Code keeps
+/// its exact characters, and a mark that could be literal, such as a path's `**`, stays.
+pub(crate) fn plain_text(text: &str) -> String {
+    let mut fenced = false;
+    let mut lines = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed
+            .strip_prefix("```")
+            .is_some_and(|language| !language.contains(|c: char| c == '`' || c.is_whitespace()))
+        {
+            fenced = !fenced;
+        } else if fenced {
+            lines.push(line.to_owned());
+        } else {
+            let heading = trimmed.trim_start_matches('#');
+            lines.push(plain_line(
+                if heading.len() < trimmed.len() && heading.starts_with(' ') {
+                    heading.trim_start()
+                } else {
+                    line
+                },
+            ));
+        }
+    }
+    lines.join("\n")
+}
+
+fn plain_line(mut rest: &str) -> String {
+    // Code is settled first, so nothing inside it can be taken for a bold mark.
+    let mut chars: Vec<(char, bool)> = Vec::new();
+    while let Some(start) = rest.find('`') {
+        let (text, code) = rest.split_at(start);
+        if let Some(text) = text.strip_suffix('\\') {
+            // An escaped backtick is only a character.
+            chars.extend(text.chars().chain(['`']).map(|c| (c, false)));
+            rest = &code[1..];
+            continue;
+        }
+        chars.extend(text.chars().map(|c| (c, false)));
+        let (marks, after) = code.split_at(code.len() - code.trim_start_matches('`').len());
+        let end = after.match_indices(marks).map(|(end, _)| end).find(|&end| {
+            !after[..end].ends_with('`') && !after[end + marks.len()..].starts_with('`')
+        });
+        let (literal, next) = end.map_or((marks, after), |end| {
+            (&after[..end], &after[end + marks.len()..])
+        });
+        chars.extend(literal.chars().map(|c| (c, true)));
+        rest = next;
+    }
+    chars.extend(rest.chars().map(|c| (c, false)));
+
+    let at = |index: usize| chars.get(index).map(|(c, _)| *c);
+    let star = |index: usize| chars.get(index) == Some(&('*', false));
+    let mut bold = Vec::new();
+    let mut open = None;
+    for index in 0..chars.len() {
+        let before = index.checked_sub(1);
+        if !(star(index) && star(index + 1)) || star(index + 2) || before.is_some_and(star) {
+            continue;
+        }
+        let (before, after) = (before.and_then(at), at(index + 2));
+        if let Some(start) = open {
+            if before.is_some_and(|c| !c.is_whitespace() && c != '/')
+                && after.is_none_or(|c| {
+                    c.is_whitespace() || matches!(c, '.' | ',' | ':' | ';' | '!' | '?' | ')')
+                })
+            {
+                bold.extend([start, start + 1, index, index + 1]);
+                open = None;
+            }
+        } else if before.is_none_or(|c| c.is_whitespace() || c == '(')
+            && chars
+                .get(index + 2)
+                .is_some_and(|(c, code)| *code || c.is_alphanumeric())
+        {
+            open = Some(index);
+        }
+    }
+    chars
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| !bold.contains(index))
+        .map(|(_, (c, _))| c)
+        .collect()
+}
+
 pub(crate) fn needs_message_preview(body: &str) -> bool {
     body.lines().nth(3).is_some() || body.chars().nth(180).is_some()
 }

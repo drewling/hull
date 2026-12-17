@@ -39,6 +39,12 @@ has two seconds to finish, then moves to the background and wakes the seat when 
 Stopping the run that was waiting for it still stops it. A request that run was serving stays open
 until the turn the exit wakes answers it.
 
+Any other tool gets 330 seconds to return a result, so a tool that hangs holds messages back for
+at most that long. The model is then told the outcome is unknown, the call is never replayed and a
+late result is dropped. In `code_mode` each call has its own 330 seconds (an MCP call five minutes),
+and one that runs out ends the script with the list of calls that finished, so a script whose slow
+calls keep returning can finish. The limit lives in `run_tool` in `tool_dispatch.rs`.
+
 Send and Return steer by default. Settings > Input can switch them to Queue, which saves a
 separate turn. Command-Return reverses the choice once. A steered message belongs to the seat,
 not to one run, so if the turn ends first the next turn reads it at its first request.

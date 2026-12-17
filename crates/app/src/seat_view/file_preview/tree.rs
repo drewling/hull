@@ -8,14 +8,14 @@ use gpui::{
     Context, FocusHandle, IntoElement, ParentElement, ScrollStrategy, Styled, Task,
     UniformListScrollHandle, Window, div, prelude::*, px,
 };
-use gpui_component::{
-    Icon, Selectable as _,
-    menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem},
-};
+use gpui_component::{Icon, Selectable as _, menu::ContextMenuExt as _};
 use gpui_kit::assets::IconName;
 use hull_runtime::{GitFileChange, GitFileStatus};
 
-use super::{FileContent, FilePreview, FilePreviewEvent, FileViewer};
+use super::{
+    FileContent, FilePreview, FilePreviewEvent, FileViewer,
+    file_menu::{MenuTarget, file_menu},
+};
 use crate::theme::{ActiveHullTheme as _, BODY_SIZE, ICON_SIZE_SM, INLINE_ICON_SIZE, spacing};
 
 const FILE_TREE_HEADER_HEIGHT: f32 = 44.0;
@@ -432,45 +432,44 @@ impl FilePreview {
         cx.notify();
     }
 
-    /// A project folder row's context menu: Reveal in Finder, and Remove from Project for a folder
-    /// added beside the registered root.
-    fn folder_menu(
+    /// What a row's menu acts on. A file that only Git still knows has none.
+    fn menu_target(
         &self,
-        root: &std::path::Path,
+        tree: &FileTree,
         path: &std::path::Path,
-        cx: &Context<Self>,
-    ) -> Option<impl Fn(PopupMenu) -> PopupMenu + 'static> {
-        let folders = self.project_folders.as_ref()?;
-        let folder = folders
-            .folders()
-            .find(|folder| root.as_os_str().is_empty() && folder.root == path)?;
-        let removable = folder.root != folders.root();
-        let (name, reveal) = (folder.name.clone(), folder.root.clone());
-        let weak = cx.entity().downgrade();
-        Some(move |popup: PopupMenu| {
-            let reveal = reveal.clone();
-            let popup = popup.item(
-                PopupMenuItem::new("Reveal in Finder")
-                    .on_click(move |_, _, cx| cx.reveal_path(&reveal)),
-            );
-            if !removable {
-                return popup;
-            }
-            let (weak, name) = (weak.clone(), name.clone());
-            popup.item(
-                PopupMenuItem::new("Remove from Project").on_click(move |_, window, cx| {
-                    let window = window.window_handle();
-                    // The view may already be closed.
-                    weak.update(cx, |this, cx| {
-                        this.remove_project_folder(name.clone(), window, cx);
-                    })
-                    .ok();
-                }),
-            )
+        is_directory: bool,
+    ) -> Option<MenuTarget> {
+        if tree.status(path) == Some(GitFileStatus::Deleted) {
+            return None;
+        }
+        if let Some(folders) = &self.project_folders
+            && let Some(folder) = folders.folders().find(|folder| folder.root == path)
+        {
+            let added = folder.root != folders.root();
+            return Some(MenuTarget::Root(added.then(|| folder.name.clone())));
+        }
+        Some(if is_directory {
+            MenuTarget::Folder
+        } else {
+            MenuTarget::File
         })
     }
 
-    fn remove_project_folder(
+    /// Reads the folder that holds `path` again, if the tree shows it.
+    pub(super) fn refresh_folder_of(
+        &mut self,
+        path: &std::path::Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let (Some(folder), Some(tree)) = (path.parent(), &self.file_tree)
+            && tree.entries.contains_key(folder)
+        {
+            self.read_directory(folder.to_owned(), window, cx);
+        }
+    }
+
+    pub(super) fn remove_project_folder(
         &mut self,
         name: String,
         window: gpui::AnyWindowHandle,
@@ -542,13 +541,8 @@ impl FilePreview {
         {
             self.refresh_changes(cx);
         }
-        if let Some(folder) = self.file_viewer.as_ref().and_then(|v| v.path.parent())
-            && self
-                .file_tree
-                .as_ref()
-                .is_some_and(|tree| tree.entries.contains_key(folder))
-        {
-            self.read_directory(folder.to_owned(), window, cx);
+        if let Some(path) = self.file_viewer.as_ref().map(|viewer| viewer.path.clone()) {
+            self.refresh_folder_of(&path, window, cx);
         }
     }
 
@@ -752,7 +746,7 @@ impl FilePreview {
         // At narrow widths, keep a label slot even for deeply nested files.
         let indent = (depth as f32 * spacing::SM)
             .min((tree_width - ICON_SIZE_SM - INLINE_ICON_SIZE - 4. * spacing::SM).max(0.));
-        let folder_menu = self.folder_menu(&tree.root, &path, cx);
+        let menu_target = self.menu_target(tree, &path, is_directory);
         let row = crate::hull_row::HullRow::new(format!("project-file-{}", path.display()))
             .selected(selected)
             .interaction_feedback(focus.is_some())
@@ -880,14 +874,19 @@ impl FilePreview {
                         }
                     }))
             });
-        match folder_menu {
-            Some(menu) => div()
-                .id(format!("project-folder-menu-{}", path.display()))
+        match menu_target {
+            Some(target) => div()
+                .id(format!("project-file-menu-{}", path.display()))
                 .w_full()
                 .flex()
                 .flex_col()
                 .child(row)
-                .context_menu(move |popup, _, _| menu(popup))
+                .context_menu({
+                    let weak = cx.weak_entity();
+                    move |menu, window, cx| {
+                        file_menu(menu, &path, target.clone(), &weak, window, cx)
+                    }
+                })
                 .into_any_element(),
             None => div()
                 .w_full()

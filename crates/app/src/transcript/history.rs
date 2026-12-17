@@ -266,6 +266,16 @@ impl TranscriptView {
         }));
     }
 
+    /// The row being read. A chat that follows its latest message is read at its end: folded tool
+    /// calls have no height, so its top visible row can be hundreds of rows above that.
+    fn reading_row(&self) -> usize {
+        if self.list.is_following_tail() {
+            self.rows.len().saturating_sub(1)
+        } else {
+            self.list.logical_scroll_top().item_ix
+        }
+    }
+
     fn settle_within(&mut self, limit: usize, keep: Option<RunId>, cx: &mut Context<Self>) {
         if self.history_load_state != TranscriptHistoryLoadState::Loaded
             || self.scroll_motion.is_active()
@@ -277,7 +287,7 @@ impl TranscriptView {
             return;
         }
         if self.rows.len() > limit {
-            let top = self.list.logical_scroll_top().item_ix;
+            let top = self.reading_row();
             let near = top.saturating_sub(NEARBY_ROWS)..top.saturating_add(NEARBY_ROWS);
             let mut far: Vec<_> = self
                 .loaded_runs
@@ -322,7 +332,7 @@ impl TranscriptView {
             return;
         }
         // Dropping shifts the rows above the reading position, so read it again.
-        let top = self.list.logical_scroll_top().item_ix;
+        let top = self.reading_row();
         let reload = self.loaded_runs.iter().find_map(|loaded| {
             let first = self.page_rows(loaded, loaded.resident.start)?.start;
             let last = self
@@ -530,6 +540,9 @@ impl TranscriptView {
                     index,
                     message: message.clone(),
                     started_at,
+                    fresh_start: (index == 0)
+                        .then(|| loaded.metadata.fresh_start.clone())
+                        .flatten(),
                 },
             })
             .collect()
@@ -659,7 +672,7 @@ impl TranscriptView {
     fn drop_far_pages(&mut self, limit: usize, cx: &mut Context<Self>) -> bool {
         let mut dropped = false;
         while self.rows.len() > limit {
-            let top = self.list.logical_scroll_top().item_ix;
+            let top = self.reading_row();
             let near = top.saturating_sub(NEARBY_ROWS)..top.saturating_add(NEARBY_ROWS);
             let shown = self.find.as_ref().and_then(|find| {
                 let results = &find.results;

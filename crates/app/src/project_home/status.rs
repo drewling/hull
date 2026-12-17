@@ -19,7 +19,9 @@ impl ProjectHomeModel {
         match status {
             AppSeatStatus::Running => return ProjectSeatStatus::Running,
             AppSeatStatus::Waiting => return ProjectSeatStatus::Waiting,
-            AppSeatStatus::Failed => return ProjectSeatStatus::Failed,
+            AppSeatStatus::Failed | AppSeatStatus::ModelUnavailable => {
+                return ProjectSeatStatus::Failed;
+            }
             AppSeatStatus::Stale => return ProjectSeatStatus::Interrupted,
             AppSeatStatus::Idle | AppSeatStatus::Unknown => {}
         }

@@ -4,7 +4,7 @@ use super::{HostProviderRoutes, OpenHostRuntime, OpenHostRuntimeError, load_host
 use crate::{Runtime, RuntimeError, ToolRegistration};
 use hull_core::ProjectId;
 use hull_store::Store;
-use std::{fs, path::Path};
+use std::path::Path;
 
 /// Opens the host Store and configured provider routes without selecting a project.
 ///
@@ -110,10 +110,9 @@ pub async fn open_project_free_host_runtime(
 
 /// Opens the shared host Store and registers project-bound tools, hooks and MCP alongside providers.
 ///
-/// The caller owns project identity and project creation. The data directory must already exist.
-/// Missing, malformed or unreadable route configuration starts without providers and remains
-/// available for repair in Settings. Existing project-scoped CLI startup retains its fallback-root
-/// behavior. Store, project configuration or root, and Runtime failures are returned.
+/// The project must already be saved and the data directory must exist. Missing, malformed or
+/// unreadable route configuration starts without providers and remains available for repair in
+/// Settings. Store, project configuration or root, and Runtime failures are returned.
 ///
 /// # Errors
 /// Returns an error if the Store cannot be opened, project configuration or root is invalid, or
@@ -121,50 +120,34 @@ pub async fn open_project_free_host_runtime(
 pub async fn open_host_runtime(
     data_dir: &Path,
     project: ProjectId,
-    fallback_project_root: &Path,
     shell_environment: crate::ShellEnvironment,
 ) -> Result<OpenHostRuntime, OpenHostRuntimeError> {
     let store_path = data_dir.join("hull.sqlite");
-    let fallback_project_root = fallback_project_root.to_path_buf();
     // A started blocking task cannot be aborted when this future is dropped. Since Runtime has
     // not been constructed yet, there is no Runtime worker drain tracking this Store open. A
     // cancelled startup may therefore finish opening/querying in the background. A retry may wait
     // on the Store's exclusive coordinator lock and, if opening has progressed far enough, SQLite.
     let (store, project_root) = tokio::task::spawn_blocking(move || {
         let store = Store::open(store_path).map_err(OpenHostRuntimeError::from_store_open)?;
-        let project_root = match store.project_roster(project, 1) {
-            Ok(roster) => Ok((roster.project.root, true)),
-            Err(hull_store::StoreError::Project(hull_store::ProjectErrorKind::NotFound)) => {
-                Ok((fallback_project_root, false))
-            }
-            Err(error) => Err(OpenHostRuntimeError::data_open(error)),
-        };
+        let project_root = store
+            .project_root(project)
+            .map_err(OpenHostRuntimeError::data_open);
         Ok::<_, OpenHostRuntimeError>((store, project_root))
     })
     .await
     .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::StoreWorkerFailed))??;
     let data_reset = store.moved_aside_as().map(str::to_owned);
     let result = async {
-        let (project_root, registered) = project_root?;
+        let project_root = project_root?;
         let runtime_data_dir = data_dir.to_path_buf();
         let config_data_dir = runtime_data_dir.clone();
         // This startup read is not cancellable once the blocking task starts. It has no side effects,
         // and the Store coordinator lock remains governed by the existing Store::open lifecycle.
         let (project_root, host_routes, provider_config_unavailable) =
             tokio::task::spawn_blocking(move || {
-                let project_root = if registered {
-                    hull_store::validate_project_root(&project_root).map_err(|error| {
-                        OpenHostRuntimeError::ProjectRoot(std::io::Error::other(error))
-                    })?;
-                    project_root
-                } else {
-                    fs::canonicalize(project_root).map_err(OpenHostRuntimeError::ProjectRoot)?
-                };
-                if !project_root.is_dir() {
-                    return Err(OpenHostRuntimeError::ProjectRoot(std::io::Error::other(
-                        "not a directory",
-                    )));
-                }
+                hull_store::validate_project_root(&project_root).map_err(|error| {
+                    OpenHostRuntimeError::ProjectRoot(std::io::Error::other(error))
+                })?;
                 let (host_routes, config_unavailable) = load_routes_for_startup(&config_data_dir);
                 Ok::<_, OpenHostRuntimeError>((project_root, host_routes, config_unavailable))
             })

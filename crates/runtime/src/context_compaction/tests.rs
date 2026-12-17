@@ -1,6 +1,7 @@
 use super::{
-    CountRequest, SplitRequest, count_request_input, covered_summary_projection,
-    include_complete_tool_groups, prune_old_tool_outputs, split_for_compaction,
+    CompactionLimits, CountRequest, ModelLimits, SplitRequest, count_request_input,
+    covered_summary_projection, covered_through, include_complete_tool_groups,
+    shorten_tool_outputs, split_for_compaction,
 };
 use crate::RuntimeError;
 use futures_util::stream;
@@ -87,6 +88,59 @@ fn covered_summary_replaces_only_a_prefix_with_a_known_boundary() {
     assert_eq!(covered_summary_projection(&history), history);
 }
 
+#[test]
+fn summarizing_a_summary_again_keeps_the_messages_it_left_out() {
+    let (covered, recent) = (text_message("covered"), text_message("recent"));
+    let first = text_message("summary").with_covered_up_to(covered.id());
+    let boundary = covered_through(std::slice::from_ref(&first)).unwrap();
+    let second = text_message("second summary").with_covered_up_to(boundary);
+    let projected = [covered, recent.clone(), first, second.clone()];
+    assert_eq!(
+        covered_summary_projection(&projected).into_owned(),
+        [second.clone(), recent.clone()]
+    );
+    // A reload starts at the newest boundary, so the first summary's own marker is missing.
+    assert_eq!(
+        covered_summary_projection(&projected[1..]).len(),
+        3,
+        "a summary without its marker changes nothing"
+    );
+    let boundary = text_message("later");
+    let newest = text_message("newest").with_covered_up_to(boundary.id());
+    let reloaded = [
+        boundary,
+        projected[2].clone(),
+        recent.clone(),
+        newest.clone(),
+    ];
+    assert_eq!(
+        covered_summary_projection(&reloaded).into_owned(),
+        [newest, recent]
+    );
+}
+
+#[test]
+fn a_small_model_keeps_room_for_input() {
+    for (window, output) in [(16_384, 8_192), (16_384, 16_384), (8_192, 4_096)] {
+        let limits = CompactionLimits::new(
+            Some(ModelLimits {
+                context_window: window,
+                largest_window: window,
+                max_output: Some(output),
+            }),
+            None,
+        );
+        assert!(limits.input_limit() >= window / 4, "{window} {output}");
+        assert!(limits.recent_target <= window / 4, "{window} {output}");
+        let summary = limits.summary_input_limit();
+        assert!(summary >= limits.input_limit(), "{window} {output}");
+        assert!(
+            summary + limits.summary_output <= window,
+            "{window} {output}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn split_uses_provider_count_and_keeps_recent_history_under_target() {
     let history = (0..8)
@@ -104,16 +158,16 @@ async fn split_uses_provider_count_and_keeps_recent_history_under_target() {
                 effort: None,
                 images: Vec::new(),
             },
-            protected_context: vec![text_message("system")],
-            history: history.clone(),
-            prompt_history: history,
+            // Larger than the target: the fixed prompt must not use up the room for recent messages.
+            protected_context: vec![text_message(&"system".repeat(20))],
+            history,
             recent_token_target: 24,
+            max_tokens: 1_000,
         },
         CancellationToken::new(),
     )
     .await
-    .expect("count succeeds")
-    .expect("provider count is supported");
+    .expect("count succeeds");
 
     assert_eq!(split.1.len(), 2);
     assert_eq!(split.0.len(), 6);
@@ -186,7 +240,7 @@ fn pruning_changes_only_prompt_copy_and_preserves_call_ids() {
             },
         ))],
     )];
-    prune_old_tool_outputs(&mut messages);
+    shorten_tool_outputs(&mut messages);
     let ContentBlock::ToolResult(result) = &messages[0].content()[0] else {
         panic!("tool result retained")
     };

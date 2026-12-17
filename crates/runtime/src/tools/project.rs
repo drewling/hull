@@ -16,7 +16,7 @@ pub(super) fn seat_listing_schema() -> hull_core::ToolSchema {
         "project.list_seats",
         serde_json::json!({
             "type": "object",
-            "description": "List a project's seats (ID, name, role, pod, and the model and effort each runs on; model is null when its route is unavailable) and the user's seat_preference (speed, balanced, or deeper_reasoning). Pass include_models: true only when choosing a model other than your own for a new seat: it adds seat_models, configured models first, each with its efforts, the effort Hull would pick for seat_preference, and its context window when known.",
+            "description": "List a project's seats (ID, name, role, pod, and the model and effort each runs on; model is null when its route is unavailable; has_role_prompt is false when it has no standing instructions) and the user's seat_preference (speed, balanced, or deeper_reasoning). Pass include_models: true only when choosing a model other than your own for a new seat: it adds seat_models, configured models first, each with its efforts, the effort Hull would pick for seat_preference, and its context window when known.",
             "properties": {
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
                 "include_models": {"type": "boolean", "description": "Add seat_models: status configured means a signed-in route uses the model. catalog_only means the provider lists it. Both can be selected. Neither guarantees a successful call. Omit for ordinary roster lookups."},
@@ -54,7 +54,7 @@ fn hull_chat_read(base: &hull_core::ToolSchema, description: &str) -> hull_core:
 pub(super) fn host_seat_listing_schema() -> hull_core::ToolSchema {
     hull_chat_read(
         &seat_listing_schema(),
-        "List a project's seats (ID, name, role, pod, and the model and effort each runs on; model is null when its route is unavailable) and the user's seat_preference (speed, balanced, or deeper_reasoning). Pass include_models: true only when choosing a model other than your own for a new seat: it adds seat_models, configured models first, each with its efforts, the effort Hull would pick for seat_preference, and its context window when known. Pass next_cursor as cursor, unchanged, to continue.",
+        "List a project's seats (ID, name, role, pod, and the model and effort each runs on; model is null when its route is unavailable; has_role_prompt is false when it has no standing instructions) and the user's seat_preference (speed, balanced, or deeper_reasoning). Pass include_models: true only when choosing a model other than your own for a new seat: it adds seat_models, configured models first, each with its efforts, the effort Hull would pick for seat_preference, and its context window when known. Pass next_cursor as cursor, unchanged, to continue.",
     )
 }
 
@@ -147,6 +147,23 @@ pub(super) fn seat_role_prompt_schema() -> hull_core::ToolSchema {
                 "role_prompt": {"type": "string", "description": "Full replacement text. Omit to only read. Pass an empty string to remove it."}
             },
             "required": ["seat"],
+            "additionalProperties": false
+        }),
+    )
+}
+
+pub(super) fn fresh_start_schema() -> hull_core::ToolSchema {
+    schema(
+        "project.start_seat_fresh",
+        serde_json::json!({
+            "type": "object",
+            "description": "Have a seat start its next separate task without its earlier conversation. Use it when finished work would only distract or fill the context. It waits until current work, answers it owes and replies it waits for are done, then applies once. Saved history stays visible and searchable; standing instructions, todo and waiting messages are kept. Any seat can ask for itself; the lead and Hull chat can ask for any seat in the project.",
+            "properties": {
+                "project_id": {"type": "string", "description": "Target project; omit to use the current project."},
+                "seat": {"type": "string", "description": "Seat ID from project.list_seats. Omit for yourself."},
+                "reason": {"type": "string", "minLength": 1, "maxLength": 200, "description": "Why, in a few words. Shown in the seat's chat."}
+            },
+            "required": ["reason"],
             "additionalProperties": false
         }),
     )
@@ -461,7 +478,7 @@ pub(crate) fn project_file_read_schema() -> hull_core::ToolSchema {
         "project.read_file",
         serde_json::json!({
             "type": "object",
-            "description": "Read UTF-8 project text. Path-only returns the full read for small files and the first bounded page for oversized files. Continue a page by passing its next_offset (max_bytes is optional, up to 65536). Offsets are bytes at UTF-8 boundaries; page ends round down to a boundary. Paged responses include exact coverage and a full observed-content hash, not an atomic snapshot: a hash does not make unread bytes safe to replace. A page authorizes one project.edit of text inside it in a later tool round of the same run; replace_all needs the whole file.",
+            "description": "Read UTF-8 project text, or see a PNG or JPEG as an image. Path-only returns the full read for small files and the first bounded page for oversized files. Continue a page by passing its next_offset (max_bytes is optional, up to 65536). Offsets are bytes at UTF-8 boundaries; page ends round down to a boundary. Paged responses include exact coverage and a full observed-content hash, not an atomic snapshot: a hash does not make unread bytes safe to replace. A page authorizes one project.edit of text inside it in a later tool round of the same run; replace_all needs the whole file.",
             "properties": {
                 "path": {"type": "string", "description": "Path relative to your working folder unless absolute. Parent components and symlinks are followed."},
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},

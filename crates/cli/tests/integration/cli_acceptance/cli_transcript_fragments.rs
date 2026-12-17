@@ -41,7 +41,7 @@ async fn cli_transcript_exposes_resumable_unverified_fragments() {
     loop {
         let response = cli::execute(
             &runtime,
-            project,
+            Some(project),
             &artifacts,
             &cli::CliCommand::SeatTranscript {
                 seat: seat.to_string(),

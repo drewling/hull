@@ -89,7 +89,7 @@ pub(super) fn project_home_needs_you(
             (
                 ProjectHomeRow::Question(question.request.id),
                 format!("project-home-question-{}", question.request.id).into(),
-                question.request.question.clone(),
+                crate::components::plain_text(&question.request.question),
                 requester,
             )
         })

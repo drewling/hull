@@ -10,7 +10,7 @@ use super::{
     },
 };
 use crate::{
-    FailureKind, Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId,
+    FailureKind, ImageLimits, Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId,
     ProviderRequest, ProviderStream,
 };
 use base64::Engine as _;
@@ -107,6 +107,15 @@ impl ChatCompletionsAdapter {
 }
 
 impl Provider for ChatCompletionsAdapter {
+    fn image_limits(&self, route: &crate::Route, image_count: usize) -> Option<ImageLimits> {
+        // OpenRouter names models after their maker and passes their images on unchanged.
+        match route.model.trim_start_matches('~').split_once('/')?.0 {
+            "anthropic" => Some(ImageLimits::claude(image_count)),
+            "openai" => Some(ImageLimits::OPENAI),
+            _ => None,
+        }
+    }
+
     fn list_models(
         &self,
         route: &crate::Route,

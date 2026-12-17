@@ -1,5 +1,4 @@
 use super::{AnswerDecisionInput, ProjectId, Runtime, RuntimeError, TaskId};
-use crate::runtime_error::RuntimeStoreFailure;
 use hull_core::{Message, SeatId};
 use std::path::PathBuf;
 
@@ -96,28 +95,6 @@ impl Runtime {
             })
         })
         .await
-    }
-
-    /// Reuses a saved workspace project, or creates one for the supplied root.
-    ///
-    /// # Errors
-    /// Returns an error if the saved project cannot be read or a new project cannot be created.
-    pub async fn ensure_workspace_project(
-        &self,
-        project: ProjectId,
-        name: &str,
-        root: PathBuf,
-    ) -> Result<ProjectId, RuntimeError> {
-        match self.project_roster(project, 1).await {
-            Ok(_) => Ok(project),
-            Err(RuntimeError::Store(RuntimeStoreFailure(hull_store::StoreError::Project(
-                hull_store::ProjectErrorKind::NotFound,
-            )))) => match self.create_project(project, name.to_owned(), root).await? {
-                hull_core::ProjectCreationOutcome::Created(project)
-                | hull_core::ProjectCreationOutcome::AlreadyExists(project) => Ok(project),
-            },
-            Err(error) => Err(error),
-        }
     }
 
     /// Creates a project rooted at an existing directory.

@@ -12,7 +12,7 @@ percent-encoding = "2"
 gpui = "=0.3.0"
 futures-util.workspace = true
 # Holds rendered PDF pages as the BGRA frames gpui draws.
-image = { version = "=0.25.10", default-features = false }
+image.workspace = true
 # Only for the shared offscreen UI-capture build, which needs the platform's renderer readback.
 gpui-platform = { package = "gpui_platform", version = "=0.3.0", optional = true }
 # GPUI Kit still calls its official-GPUI engine feature `gpui-pre`.
@@ -59,7 +59,7 @@ raw-window-handle = "=0.6.2"
 core-foundation = "=0.10.1"
 objc2 = { version = "=0.6.5", default-features = false, features = ["std"] }
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSButton", "NSControl", "NSMenu", "NSMenuItem", "NSImage", "NSCell", "NSRunningApplication", "NSWorkspace", "NSAccessibility", "NSApplication", "NSOpenPanel", "NSPanel", "NSResponder", "NSSavePanel", "NSWindow"] }
-objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSProcessInfo", "NSString"] }
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSArray", "NSError", "NSFileManager", "NSProcessInfo", "NSString", "NSURL"] }
 # Renders PDF pages for the file viewer.
 objc2-core-foundation = { version = "=0.3.2", default-features = false, features = ["std", "CFCGTypes", "CFData"] }
 objc2-core-graphics = { version = "=0.3.2", default-features = false, features = ["std", "CGBitmapContext", "CGColorSpace", "CGContext", "CGDataProvider", "CGImage", "CGPDFDocument", "CGPDFPage"] }

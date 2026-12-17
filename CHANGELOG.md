@@ -2,6 +2,35 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.14 (2026-12-16)
+
+### New
+
+- Right-click a file in Project files, or the file you have open, to open it, open it with another app, duplicate it, move it to the Trash, show it in Finder or copy its path. Folders have the actions that fit them.
+- A seat can start its next task without its old conversation. Seats can ask for this themselves, and Hull chat or the lead can ask for any seat. It waits until current work is finished, keeps the seat's instructions, and the chat shows who asked and why. Earlier messages stay visible and searchable.
+- Seats and Hull chat can look at a PNG or JPEG on your Mac directly, without a screen capture.
+- A seat can withdraw a question it no longer needs answered, so it leaves your Inbox with the reason.
+
+### Improved
+
+- Hull uses about 650 MB less memory once you have not dictated for three minutes. The next dictation loads the model again.
+- Tiled chats use much less of your Mac while a seat is working.
+- Long chats on OpenAI models are summarized as they near the model's limit. The summary keeps the task and what was already found, so the seat carries on instead of starting over.
+- A seat whose model is missing now says Model unavailable. Its waiting messages start as soon as you choose a model, without a restart.
+- A seat that finishes without answering is usually asked once for its answer before its work is marked as failed.
+- Seats can tell each other something without the thank-you starting another turn.
+- When a team is being set up, Hull points out every seat that has no lasting instructions, including the lead.
+- Last active shows a seat's latest progress, not when its current turn started.
+- Questions and Project home previews show plain text without Markdown marks, and previews end with an ellipsis when cut. Set aside sits next to Answer.
+
+### Fixed
+
+- A long chat with many tool calls no longer reloads forever and hides its newest messages.
+- A tool that never returns no longer blocks a seat. The seat is told it timed out and then gets its waiting messages.
+- Very large images no longer stop Claude or OpenAI models from replying.
+- When the connection drops in the middle of a reply, Hull says so instead of reporting an unexpected response.
+- `hull status`, `hull seats` and other commands that only read no longer create a project. Commands now use the project that contains the folder you run them in.
+
 ## v0.1.1-beta.13 (2026-12-16)
 
 ### Improved

@@ -33,7 +33,7 @@ async fn work_list_continues_beyond_one_run_lookup_batch() {
     let mut actual = std::collections::BTreeSet::new();
     let mut count = 0;
     loop {
-        let result = super::work_list(&runtime, project, None, after.as_deref())
+        let result = super::work_list(&runtime, project, after.as_deref())
             .await
             .expect("list tasks beyond one batch");
         let works = result["works"].as_array().expect("work list");
@@ -81,7 +81,7 @@ async fn work_accept_requires_completion_and_reports_acceptance() {
     let command = crate::parse_args(&arguments).expect("parse acceptance action");
     let artifacts = directory.path().join("artifacts");
     assert!(
-        crate::execute(&runtime, project, &artifacts, &command.command)
+        crate::execute(&runtime, Some(project), &artifacts, &command.command)
             .await
             .is_err()
     );
@@ -91,7 +91,7 @@ async fn work_accept_requires_completion_and_reports_acceptance() {
             [task.to_string()],
         )
         .expect("seed completed result");
-    let accepted = crate::execute(&runtime, project, &artifacts, &command.command)
+    let accepted = crate::execute(&runtime, Some(project), &artifacts, &command.command)
         .await
         .expect("accept completed work");
     assert_eq!(accepted["status"], "completed");
@@ -114,7 +114,6 @@ async fn detached_work_without_a_route_reports_why_it_cannot_start() {
     let created = super::work_create(
         &runtime,
         project,
-        None,
         Some(&seat.to_string()),
         "Review",
         true,
@@ -123,7 +122,7 @@ async fn detached_work_without_a_route_reports_why_it_cannot_start() {
     .await
     .unwrap();
     assert_eq!(created["status"], "blocked");
-    let status = super::work_status(&runtime, project, None, created["task"].as_str().unwrap())
+    let status = super::work_status(&runtime, project, created["task"].as_str().unwrap())
         .await
         .unwrap();
     assert_eq!(status["status"], "blocked");

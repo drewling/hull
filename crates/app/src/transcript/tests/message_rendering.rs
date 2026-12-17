@@ -12,6 +12,7 @@ fn loaded_work_prompt_survives_an_empty_history_refresh() {
         task: Some(task),
         user_messages: vec![prompt],
         started_at,
+        fresh_start: None,
     };
 
     let refreshed = SeatTranscriptRun {
@@ -20,6 +21,7 @@ fn loaded_work_prompt_survives_an_empty_history_refresh() {
         task: Some(task),
         user_messages: Vec::new(),
         started_at,
+        fresh_start: None,
     };
     assert_eq!(merge_run_descriptor(&loaded, &refreshed), loaded);
 }

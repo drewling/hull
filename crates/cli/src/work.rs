@@ -14,14 +14,12 @@ mod tests;
 
 pub(super) async fn work_create(
     runtime: &Runtime,
-    default_project: ProjectId,
-    project: Option<&str>,
+    project: ProjectId,
     seat: Option<&str>,
     prompt: &str,
     detach: bool,
     artifact_root: &Path,
 ) -> Result<Value, CliError> {
-    let project = selected_project(runtime, default_project, project).await?;
     let scope = Scope::new(project, None, None).map_err(|error| CliError(error.to_string()))?;
     let prompt = prompt.trim();
     if prompt.is_empty() {
@@ -150,11 +148,9 @@ pub(super) async fn work_create(
 
 pub(super) async fn work_list(
     runtime: &Runtime,
-    default_project: ProjectId,
-    project: Option<&str>,
+    project: ProjectId,
     after: Option<&str>,
 ) -> Result<Value, CliError> {
-    let project = selected_project(runtime, default_project, project).await?;
     let after = after
         .map(|value| parse_id::<TaskId>(value, "task"))
         .transpose()?;
@@ -200,11 +196,9 @@ pub(super) async fn work_list(
 
 pub(super) async fn work_status(
     runtime: &Runtime,
-    default_project: ProjectId,
-    project: Option<&str>,
+    project: ProjectId,
     task: &str,
 ) -> Result<Value, CliError> {
-    let project = selected_project(runtime, default_project, project).await?;
     let task = parse_id::<TaskId>(task, "task")?;
     let work = match runtime.work_snapshot(project, task, 500).await {
         Ok(work) => work,
@@ -267,28 +261,13 @@ pub(super) async fn work_status(
 
 pub(super) async fn work_accept(
     runtime: &Runtime,
-    default_project: ProjectId,
-    project: Option<&str>,
+    project: ProjectId,
     task: &str,
 ) -> Result<Value, CliError> {
-    let project = selected_project(runtime, default_project, project).await?;
     let task_id = parse_id::<TaskId>(task, "task")?;
     runtime.work_snapshot(project, task_id, 32).await?;
     runtime.accept_task(task_id, Actor::User).await?;
-    work_status(runtime, project, None, task).await
-}
-
-async fn selected_project(
-    runtime: &Runtime,
-    default_project: ProjectId,
-    project: Option<&str>,
-) -> Result<ProjectId, CliError> {
-    let project = project
-        .map(|id| parse_id::<ProjectId>(id, "project"))
-        .transpose()?
-        .unwrap_or(default_project);
-    runtime.project_roster(project, 1).await?;
-    Ok(project)
+    work_status(runtime, project, task).await
 }
 
 fn queue_work_owner(

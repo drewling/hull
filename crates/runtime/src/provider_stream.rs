@@ -86,7 +86,10 @@ impl Runtime {
             Ok(messages) => messages,
             Err(error) => return Err((error, Box::new(empty_turn()))),
         };
-        let images = match self.load_image_attachments(&messages, loaded_images).await {
+        let images = match self
+            .load_request_attachments(&*adapter, &route, &messages, loaded_images)
+            .await
+        {
             Ok(images) => images,
             Err(error) => return Err((error, Box::new(empty_turn()))),
         };
@@ -549,7 +552,7 @@ impl Runtime {
                         context_window_tokens: self
                             .route_model_limits(&route)
                             .await
-                            .map(|(window, _)| window),
+                            .map(|limits| limits.context_window),
                     }),
                 };
                 if let Some(active) = &publication.active

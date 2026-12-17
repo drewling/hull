@@ -1,0 +1,114 @@
+//! Fits the images of one provider request to that provider's limits. Only the outbound copy
+//! changes; stored attachments keep their original bytes.
+
+use crate::{Runtime, RuntimeError, transcript_artifacts::LoadedAttachment};
+use futures_util::{StreamExt, TryStreamExt};
+use hull_core::{ContentBlock, Message, ToolOutcome};
+use hull_providers::{ImageLimits, Provider, Route};
+use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, ImageResult, Limits};
+use std::{io::Cursor, sync::Arc};
+
+/// Images resized at once. A decoded screenshot can take 60 MB.
+const PARALLEL_RESIZES: usize = 4;
+
+impl Runtime {
+    /// Loads what the messages cite, as this route's provider accepts it. Every request and token
+    /// count goes through here. Passing the result back as `loaded` reuses resized copies.
+    pub(super) async fn load_request_attachments(
+        &self,
+        adapter: &dyn Provider,
+        route: &Route,
+        messages: &[Message],
+        loaded: &[LoadedAttachment],
+    ) -> Result<Vec<LoadedAttachment>, RuntimeError> {
+        let attachments = self.load_image_attachments(messages, loaded).await?;
+        let Some(limits) = adapter.image_limits(route, image_count(messages)) else {
+            return Ok(attachments);
+        };
+        futures_util::stream::iter(attachments)
+            .map(|(artifact, bytes)| {
+                let model = route.model.clone();
+                self.blocking_call(move || {
+                    let Some(format) = image_format(artifact.media_type.as_deref()) else {
+                        return Ok((artifact, bytes));
+                    };
+                    let resized = fit(&bytes, format, limits).map_err(|error| {
+                        RuntimeError::ImagePreparation {
+                            model,
+                            reason: error.to_string(),
+                        }
+                    })?;
+                    Ok((artifact, resized.unwrap_or(bytes)))
+                })
+            })
+            .buffered(PARALLEL_RESIZES)
+            .try_collect()
+            .await
+    }
+}
+
+/// Image blocks the request sends, counting an image cited twice twice.
+fn image_count(messages: &[Message]) -> usize {
+    fn count(blocks: &[ContentBlock]) -> usize {
+        blocks
+            .iter()
+            .map(|block| match block {
+                ContentBlock::Image { .. } => 1,
+                ContentBlock::ToolResult(result) => match result.outcome() {
+                    ToolOutcome::Success { content } => count(content),
+                    _ => 0,
+                },
+                _ => 0,
+            })
+            .sum()
+    }
+    messages
+        .iter()
+        .map(|message| count(message.content()))
+        .sum()
+}
+
+fn image_format(media_type: Option<&str>) -> Option<ImageFormat> {
+    match media_type? {
+        "image/png" => Some(ImageFormat::Png),
+        "image/jpeg" => Some(ImageFormat::Jpeg),
+        _ => None,
+    }
+}
+
+/// Decodes the whole image to prove a provider can, and returns its width and height.
+pub(crate) fn decoded_size(bytes: &[u8], format: ImageFormat) -> ImageResult<(u32, u32)> {
+    let image = decode(ImageReader::with_format(Cursor::new(bytes), format).into_decoder()?)?;
+    Ok((image.width(), image.height()))
+}
+
+/// A copy within the limits, or `None` when the image already fits, which reads only its header.
+fn fit(bytes: &[u8], format: ImageFormat, limits: ImageLimits) -> ImageResult<Option<Arc<[u8]>>> {
+    let decoder = ImageReader::with_format(Cursor::new(bytes), format).into_decoder()?;
+    let (width, height) = decoder.dimensions();
+    if width.max(height) <= limits.max_side && bytes.len() <= limits.max_bytes {
+        return Ok(None);
+    }
+    let image = decode(decoder)?;
+    let mut side = width.max(height).min(limits.max_side);
+    loop {
+        let mut resized = Vec::new();
+        image
+            .resize(side, side, image::imageops::FilterType::Triangle)
+            .write_to(&mut Cursor::new(&mut resized), format)?;
+        if resized.len() <= limits.max_bytes {
+            return Ok(Some(resized.into()));
+        }
+        // A resized PNG can take more bytes than its source.
+        side = side * 3 / 4;
+    }
+}
+
+/// Decodes the pixels the way up a viewer shows them, refusing images too large for memory.
+fn decode(mut decoder: impl ImageDecoder) -> ImageResult<DynamicImage> {
+    Limits::default().reserve(decoder.total_bytes())?;
+    let orientation = decoder.orientation()?;
+    let mut image = DynamicImage::from_decoder(decoder)?;
+    image.apply_orientation(orientation);
+    Ok(image)
+}

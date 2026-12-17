@@ -9,11 +9,17 @@ With Hull open, status, seat, work, inbox and project commands run inside the ap
 
 `hull -p` sends its prompt (stdin included) to the app's CLI seat and prints the answer in the terminal. Once the app has it, a lost connection never resubmits it, and Ctrl-C stops that run only. `hull run`, `auth` and `voice install` always run in the terminal and need Hull closed or another `HULL_DATA_DIR`.
 
+## Which project a command uses
+
+A command uses the project whose folder you run it in, including folders added to that project. In any other folder it uses the project `hull -p` started, if there is one. `--project ID` on the work commands overrides both.
+
+Only `hull -p PROMPT` starts a project: with none to use, it creates "My workspace" in the current folder. `hull projects` needs no project. Every other command that needs one says so and creates nothing.
+
 ## Commands
 
 - `hull auth login openai|anthropic [--route ID]`, `hull auth logout PROVIDER`, `hull auth status [--check]`: the check reads the saved session and sends no model request.
 - `hull -p PROMPT` runs and saves a prompt. `-v` shows tools and `--output-format stream-json` streams JSON. `hull run` starts the headless runtime; Ctrl-C stops it, or use `--idle-after-seconds N`.
-- `hull status`, `hull seats` and `hull projects` list state; add `--json`. Seat projection fields use `{"Ok": value}` or `{"Err": "unknown"|"unavailable"|"unsupported"}`.
+- `hull status`, `hull seats` and `hull projects` list state; add `--json`. A seat's `last_activity` is its newest saved message or tool result, or when its last run ended. Seat projection fields use `{"Ok": value}` or `{"Err": "unknown"|"unavailable"|"unsupported"}`.
 - `hull seat SEAT_ID transcript` reads one page; pass `next_cursor` to `--cursor`. `hull seat SEAT_ID send TEXT [--route ID] [--effort LEVEL] [--max-output-tokens N]` sends.
 - `hull work create [--seat ID] [--project ID] [--detach] PROMPT`, `hull work list [--project ID] [--after TASK_ID]`, `hull work status TASK_ID` and `hull work accept TASK_ID` manage work. The list is paged. `--detach` returns the task ID once work starts and needs Hull open.
 - `hull inbox` lists decisions; `hull inbox answer DECISION OPTION [RESPONSE]` answers.

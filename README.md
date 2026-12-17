@@ -131,8 +131,8 @@ Build the CLI separately. The commands below use the default app data directory.
 ```sh
 cargo build --release -p hull-cli
 ./target/release/hull auth status  # show local credential-reference metadata
+./target/release/hull -p "hi"    # starts a project here if this folder has none
 ./target/release/hull status
-./target/release/hull -p "hi"
 ```
 
 `hull -p` runs one prompt through the CLI seat and saves its run and transcript in Hull's data. See [CLI guide](https://drewling.github.io/hull/docs/cli/) for the other commands and their effects.

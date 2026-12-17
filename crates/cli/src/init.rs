@@ -55,21 +55,20 @@ pub(super) async fn dispatch(
         "Starter proposal based only on the registered project name"
     };
     let answer = format!(
-        "Instruction preview only\nTarget: {}\n{state}.\nNo instruction files were written. Fresh workspace bootstrap may create Hull identity/project metadata. Review and save manually if desired; apply is not implemented.\n\n{proposed}",
+        "Instruction preview only\nTarget: {}\n{state}.\nNo instruction files were written. Review and save manually if desired; apply is not implemented.\n\n{proposed}",
         target.display(),
     );
     let mut value = json!({
         "operation": "init_preview", "project": project, "seat": seat,
         "target": target, "target_exists": exists,
         "existing_hash": if exists { Some(ContentHash::sha256(proposed.as_bytes())) } else { None },
-        "proposed_content": proposed, "instruction_written": false,
-        "bootstrap_notice": "Fresh workspace bootstrap may create Hull identity/project metadata", "answer": answer,
+        "proposed_content": proposed, "instruction_written": false, "answer": answer,
     });
     value["events"] = json!([{
         "type": "command.init_preview", "project": project, "seat": seat,
         "target": value["target"], "target_exists": exists,
         "proposed_content": value["proposed_content"], "instruction_written": false,
-        "bootstrap_notice": value["bootstrap_notice"], "answer": answer,
+        "answer": answer,
     }]);
     Ok(value)
 }

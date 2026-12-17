@@ -420,6 +420,15 @@ impl Runtime {
             .await
     }
 
+    /// File name an older database was moved to when Hull started with empty data.
+    ///
+    /// # Errors
+    /// Returns an error if the Store worker is unavailable.
+    pub async fn data_reset(&self) -> Result<Option<String>, RuntimeError> {
+        self.store_call(|store| Ok(store.moved_aside_as().map(str::to_owned)))
+            .await
+    }
+
     /// Reads a bounded page of projects, ordered by active status and explicit order.
     ///
     /// # Errors

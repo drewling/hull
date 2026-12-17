@@ -262,9 +262,6 @@ impl DecisionsView {
                 .get(&project)
                 .map_or("Unknown project", String::as_str)
         });
-        let id = request.id;
-        let aside = self.state.set_aside.contains(&id);
-        let optional = crate::decisions::InboxState::can_set_aside(request);
         let project_id = request.scope.project();
         let requester_id = request.origin.requester;
         let answered = request.state == hull_core::DecisionState::Answered;
@@ -353,7 +350,9 @@ impl DecisionsView {
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                         }
                     })
-                    .child(join_question_punctuation(request.question.clone())),
+                    .child(join_question_punctuation(crate::components::plain_text(
+                        &request.question,
+                    ))),
             )
             .when(
                 self.inline || !request.blocked.items.is_empty(),
@@ -372,39 +371,7 @@ impl DecisionsView {
                             .child(parts.join(" · ")),
                     )
                 },
-            )
-            .when(optional && !self.inline, |content| {
-                content.child(
-                    action_button("set-aside", ActionVariant::Quiet, ActionSize::Small)
-                        .label(if aside { "Restore" } else { "Set aside" })
-                        .disabled(
-                            self.state.answer_in_flight || self.state.selected_has_pending_answer(),
-                        )
-                        .on_click(cx.listener(move |view, _, window, cx| {
-                            if !view.state.selected().is_some_and(|row| {
-                                row.request.id == id
-                                    && crate::decisions::InboxState::can_set_aside(&row.request)
-                            }) {
-                                return;
-                            }
-                            let prefs =
-                                cx.global_mut::<crate::voice_preferences::VoicePreferences>();
-                            let mut ids = prefs.set_aside.clone();
-                            if aside {
-                                ids.remove(&id);
-                            } else {
-                                ids.insert(id);
-                            }
-                            if let Err(error) = prefs.save_set_aside(ids) {
-                                view.state.answer_status = Some(error);
-                                cx.notify();
-                                return;
-                            }
-                            view.state.set_aside = prefs.set_aside.clone();
-                            view.sync_aside_selection(window, cx);
-                        })),
-                )
-            });
+            );
         if self.retained_load_failure().is_some() && self.state.answerable_selected() {
             content = content.child(
                 div()
@@ -808,6 +775,39 @@ impl DecisionsView {
         cx.notify();
     }
 
+    fn render_set_aside(&self, cx: &mut Context<Self>) -> Option<gpui_component::button::Button> {
+        let request = &self.state.selected()?.request;
+        let id = request.id;
+        let aside = self.state.set_aside.contains(&id);
+        (crate::decisions::InboxState::can_set_aside(request) && !self.inline).then(|| {
+            action_button("set-aside", ActionVariant::Quiet, ActionSize::Small)
+                .label(if aside { "Restore" } else { "Set aside" })
+                .disabled(self.state.answer_in_flight || self.state.selected_has_pending_answer())
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    if !view.state.selected().is_some_and(|row| {
+                        row.request.id == id
+                            && crate::decisions::InboxState::can_set_aside(&row.request)
+                    }) {
+                        return;
+                    }
+                    let prefs = cx.global_mut::<crate::voice_preferences::VoicePreferences>();
+                    let mut ids = prefs.set_aside.clone();
+                    if aside {
+                        ids.remove(&id);
+                    } else {
+                        ids.insert(id);
+                    }
+                    if let Err(error) = prefs.save_set_aside(ids) {
+                        view.state.answer_status = Some(error);
+                        cx.notify();
+                        return;
+                    }
+                    view.state.set_aside = prefs.set_aside.clone();
+                    view.sync_aside_selection(window, cx);
+                }))
+        })
+    }
+
     fn render_answer_footer(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = cx.hull_theme();
         let choice_selected = self.selected_answer_choice().is_some();
@@ -827,20 +827,25 @@ impl DecisionsView {
             .justify_end()
             .gap_3()
             .child(
-                div().flex().items_center().gap_2().child(
-                    action_button(
-                        "answer-decision-footer",
-                        ActionVariant::Primary,
-                        ActionSize::Small,
-                    )
-                    .debug_selector(|| "answer-decision-footer".to_owned())
-                    .label("Answer")
-                    .w(px(INBOX_RETRY_BUTTON_WIDTH))
-                    .h(px(CONTROL_HEIGHT_SM))
-                    .rounded(px(CONTROL_RADIUS))
-                    .disabled(answer_disabled)
-                    .on_click(cx.listener(|this, _, _, cx| this.answer_footer(cx))),
-                ),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .children(self.render_set_aside(cx))
+                    .child(
+                        action_button(
+                            "answer-decision-footer",
+                            ActionVariant::Primary,
+                            ActionSize::Small,
+                        )
+                        .debug_selector(|| "answer-decision-footer".to_owned())
+                        .label("Answer")
+                        .w(px(INBOX_RETRY_BUTTON_WIDTH))
+                        .h(px(CONTROL_HEIGHT_SM))
+                        .rounded(px(CONTROL_RADIUS))
+                        .disabled(answer_disabled)
+                        .on_click(cx.listener(|this, _, _, cx| this.answer_footer(cx))),
+                    ),
             );
         div()
             .w_full()

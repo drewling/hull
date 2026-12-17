@@ -566,6 +566,22 @@ impl Runtime {
         {
             return Err(RuntimeError::RunSteered);
         }
+        if let Some(pending) = &pending_message
+            && self
+                .inner
+                .queued_seat_messages
+                .lock()
+                .map_err(|_| RuntimeError::StoreWorkerFailed)?
+                .get(&(input.project(), input.seat))
+                .is_some_and(|queue| {
+                    queue
+                        .messages
+                        .iter()
+                        .any(|queued| queued.input.message.id() == pending.id)
+                })
+        {
+            return Err(RuntimeError::RunSteered);
+        }
         // A message that must wait is saved first, so a crash leaves it for the next launch.
         let mut pending_message = match pending_message {
             None if self.seat_is_busy((input.project(), input.seat))? => {

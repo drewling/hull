@@ -55,6 +55,7 @@ pub(crate) fn tool_schemas() -> Vec<ToolSchema> {
         super::project::create_slice_schema(),
         super::project::rename_seat_schema(),
         super::project::seat_role_prompt_schema(),
+        super::project::fresh_start_schema(),
         super::project::remove_seat_schema(),
         super::project::remove_team_object_schema(),
         schema(
@@ -119,7 +120,10 @@ pub(crate) async fn dispatch(
     if let Some(outcome) = validate_hook_input(&original, &call) {
         return Ok((call, outcome));
     }
-    let outcome = execute(runtime, context, &call, cancellation, native_search).await;
+    let outcome = crate::tool_dispatch::run_tool(call.name(), cancellation, |cancellation| async {
+        Ok(execute(runtime, context, &call, cancellation, native_search).await)
+    })
+    .await?;
     Ok((call, outcome))
 }
 
@@ -132,6 +136,7 @@ fn validate_hook_input(original: &ToolCall, call: &ToolCall) -> Option<ToolOutco
             | "project.create_slice"
             | "project.rename_seat"
             | "project.seat_role_prompt"
+            | "project.start_seat_fresh"
             | "project.remove_seat"
             | "project.remove_team_object"
     ) && original.arguments().get("project_id") != call.arguments().get("project_id")
@@ -143,7 +148,10 @@ fn validate_hook_input(original: &ToolCall, call: &ToolCall) -> Option<ToolOutco
     }
     if matches!(
         call.name(),
-        "project.rename_seat" | "project.seat_role_prompt" | "project.remove_seat"
+        "project.rename_seat"
+            | "project.seat_role_prompt"
+            | "project.start_seat_fresh"
+            | "project.remove_seat"
     ) && original.arguments().get("seat") != call.arguments().get("seat")
     {
         return Some(tool_error(
@@ -204,6 +212,7 @@ async fn execute(
         | "project.create_slice"
         | "project.rename_seat"
         | "project.seat_role_prompt"
+        | "project.start_seat_fresh"
         | "project.remove_seat"
         | "project.remove_team_object" => {
             let target = match call.arguments().get("project_id") {
@@ -254,6 +263,10 @@ async fn execute(
                         cancellation,
                     )
                     .await
+                }
+                "project.start_seat_fresh" => {
+                    crate::team_composition::start_seat_fresh(runtime, project, &context.run, call)
+                        .await
                 }
                 "project.remove_seat" => {
                     crate::team_composition::remove_seat(

@@ -17,21 +17,24 @@ use gpui_component::speech::{
     RecognitionSession, SpeechError, SpeechRecognizer, SpeechSink, SpeechState,
 };
 use hull_voice::{ParakeetTranscriber, VoiceError, transcribe};
-use tokio::{
-    runtime::Handle,
-    sync::{Mutex as AsyncMutex, OnceCell},
-};
+use tokio::{runtime::Handle, sync::Mutex as AsyncMutex, time::Instant};
 
 /// Transcribing a full minute can take a while, and the default wait would cut it off.
 const TRANSCRIPTION_WAIT: Duration = Duration::from_secs(120);
 const SAMPLE_RATE: u32 = 16_000;
+/// The loaded model holds about 650 MB, so it goes once dictation stops for this long.
+const IDLE_UNLOAD: Duration = Duration::from_secs(180);
 
 /// One loaded model per installed model directory, shared by every composer. Recordings stay in
 /// each session; only recognition goes through here, one decode at a time.
 #[derive(Default)]
 struct SharedModel {
-    transcriber: OnceCell<ParakeetTranscriber>,
-    decoding: AsyncMutex<()>,
+    loaded: AsyncMutex<Option<Loaded>>,
+}
+
+struct Loaded {
+    transcriber: ParakeetTranscriber,
+    last_used: Instant,
 }
 
 impl SharedModel {
@@ -44,15 +47,39 @@ impl SharedModel {
         Arc::clone(models.entry(root.to_owned()).or_default())
     }
 
-    /// Loads the model on first use; a failed load is retried by the next recording.
-    async fn transcribe(&self, root: &Path, samples: Vec<i16>) -> Result<String, VoiceError> {
-        let transcriber = self
-            .transcriber
-            .get_or_try_init(|| ParakeetTranscriber::load(root))
-            .await?;
-        let _decoding = self.decoding.lock().await;
-        let text = transcribe(transcriber, samples, SAMPLE_RATE).await?;
-        Ok(text.as_str().to_owned())
+    /// Loads the model unless it is still in memory; a failed load is retried by the next
+    /// recording. Holding the lock throughout keeps a decode from losing its model.
+    async fn transcribe(
+        self: Arc<Self>,
+        root: &Path,
+        samples: Vec<i16>,
+    ) -> Result<String, VoiceError> {
+        let mut loaded = self.loaded.lock().await;
+        let transcriber = match loaded.take() {
+            Some(loaded) => loaded.transcriber,
+            None => ParakeetTranscriber::load(root).await?,
+        };
+        let text = transcribe(&transcriber, samples, SAMPLE_RATE).await;
+        let last_used = Instant::now();
+        *loaded = Some(Loaded {
+            transcriber,
+            last_used,
+        });
+        drop(loaded);
+        tokio::spawn(self.unload_when_idle(last_used + IDLE_UNLOAD));
+        Ok(text?.as_str().to_owned())
+    }
+
+    /// Drops the model at `deadline` unless a later recording used it.
+    async fn unload_when_idle(self: Arc<Self>, deadline: Instant) {
+        tokio::time::sleep_until(deadline).await;
+        let mut loaded = self.loaded.lock().await;
+        if loaded
+            .as_ref()
+            .is_some_and(|loaded| loaded.last_used + IDLE_UNLOAD <= deadline)
+        {
+            *loaded = None;
+        }
     }
 }
 

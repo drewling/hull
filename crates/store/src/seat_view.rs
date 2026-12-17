@@ -27,6 +27,8 @@ pub struct SeatTranscriptRunSource {
     pub task: Option<TaskId>,
     pub input: Option<Vec<hull_core::Message>>,
     pub started_at: hull_core::Timestamp,
+    /// Who asked for the fresh start this run began with, and why.
+    pub fresh_start: Option<String>,
 }
 
 const MAX_SEAT_VIEW_LIMIT: usize = 500;
@@ -283,10 +285,19 @@ type RunProjection = (
     LastActivity,
 );
 
-/// Last activity is when the newest run began: run IDs are UUIDv7 and carry their creation time.
-fn run_started_at(run: &str) -> Result<LastActivity, StoreError> {
-    Ok(Timestamp::from_uuid_v7(parse_id::<RunId>(run)?.as_uuid())
-        .map_or(LastActivity::Unknown, LastActivity::At))
+/// When the run last made saved progress: its end, else its newest transcript row, else its start.
+/// `rewound=0` is spelled as `transcripts_visible_sequence` declares it, so this reads one index
+/// entry however long the transcript is.
+fn run_last_activity(transaction: &Transaction<'_>, run: &str) -> Result<LastActivity, StoreError> {
+    let at: String = transaction.query_row(
+        "SELECT COALESCE(ended_at,
+            (SELECT created_at FROM transcripts WHERE run_id=runs.id AND rewound=0
+             ORDER BY sequence DESC LIMIT 1),
+            started_at) FROM runs WHERE id=?1",
+        [run],
+        |row| row.get(0),
+    )?;
+    crate::parse_timestamp(&at).map(LastActivity::At)
 }
 
 fn run_projection(
@@ -325,7 +336,7 @@ fn run_projection(
             Err(ViewError::Unknown),
             Err(ViewError::Unknown),
             execution,
-            run_started_at(&runs[0].0)?,
+            run_last_activity(transaction, &runs[0].0)?,
         ));
     }
     if let Some((run_text, task_text, _)) = runs.first() {
@@ -348,7 +359,7 @@ fn run_projection(
             Ok(Some(SeatTaskSummary { id: task, title })),
             route_label.map_or(Err(ViewError::Unknown), |label| Ok(Some(label))),
             execution,
-            run_started_at(run_text)?,
+            run_last_activity(transaction, run_text)?,
         ));
     }
     idle_projection(transaction, project, seat)
@@ -387,7 +398,7 @@ fn idle_projection(
             _ => SeatAttention::None,
         });
     let last_activity = match &latest {
-        Some((run, _, _)) => run_started_at(run)?,
+        Some((run, _, _)) => run_last_activity(transaction, run)?,
         None => LastActivity::NeverActive,
     };
     Ok((

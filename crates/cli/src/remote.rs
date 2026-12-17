@@ -6,8 +6,10 @@
 //! normal Runtime events. With no reachable socket the CLI runs standalone.
 
 use super::{
-    CliCommand, CliError, ParseError, Runtime, execute_with_cancellation,
-    load_or_create_project_id, parse_args, run_pipe_prompt,
+    CliCommand, CliError, ParseError, Runtime,
+    command_project::{ProjectUse, command_project},
+    execute_with_cancellation, parse_args, require_project, run_pipe_prompt,
+    runtime_setup::{saved_project_id, with_data_dir},
 };
 use hull_runtime::ProjectRuntimeContexts;
 use serde::{Deserialize, Serialize};
@@ -240,7 +242,7 @@ async fn respond(
 ) -> Result<Value, CliError> {
     let request: Request =
         serde_json::from_str(line).map_err(|_| CliError("invalid CLI request".into()))?;
-    let command = match parse_args(&request.args) {
+    let mut command = match parse_args(&request.args) {
         Ok(parsed) => parsed.command,
         Err(ParseError::Usage(message) | ParseError::Display(message)) => {
             return Err(CliError(message));
@@ -252,19 +254,13 @@ async fn respond(
             "this command runs in the terminal, not the app".into(),
         ));
     }
-    let identity_dir = data_dir.to_path_buf();
-    let project = tokio::task::spawn_blocking(move || load_or_create_project_id(&identity_dir))
-        .await
-        .map_err(|_| CliError("read workspace identity: blocking worker failed".into()))??;
-    let project = runtime
-        .ensure_workspace_project(project, "My workspace", request.cwd)
-        .await?;
-    let local_pipe = matches!(command, CliCommand::Pipe { .. })
-        && request
-            .prompt
-            .as_deref()
-            .is_some_and(|prompt| super::is_help_request(prompt) || super::is_init_request(prompt));
-    if !local_pipe {
+    if let CliCommand::Pipe { prompt, .. } = &mut command {
+        *prompt = request.prompt;
+    }
+    let saved = with_data_dir(data_dir, saved_project_id).await?;
+    let project = command_project(runtime, data_dir, saved, &command, request.cwd).await?;
+    if ProjectUse::of(&command) != ProjectUse::Read {
+        let project = require_project(project)?;
         contexts.ensure(project).await.map_err(CliError)?;
         if let Err(error) = runtime.ensure_default_project_lead(project).await {
             tracing::warn!(%error, "lead team management is unavailable for a CLI request");
@@ -283,8 +279,12 @@ async fn respond(
         })
     });
     let artifact_root = data_dir.join("artifacts");
-    let result = match (&command, &request.prompt) {
-        (CliCommand::Pipe { .. }, Some(prompt)) => {
+    let result = match &command {
+        CliCommand::Pipe {
+            prompt: Some(prompt),
+            ..
+        } => {
+            let project = require_project(project)?;
             run_pipe_prompt(runtime, project, data_dir, &artifact_root, prompt, &gone).await
         }
         _ => execute_with_cancellation(runtime, project, &artifact_root, &command, gone).await,

@@ -345,8 +345,23 @@ pub(super) async fn create_seat(
         }
         _ => " Model: none selected yet.".to_owned(),
     };
+    let unguided = reads::seats_without_role_prompt(runtime, project)
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(id, _)| *id != seat)
+        .map(|(id, name)| format!("{name} ({id})"))
+        .collect::<Vec<_>>();
+    let unguided = if unguided.is_empty() {
+        String::new()
+    } else {
+        format!(
+            " Existing seats with no role_prompt: {}. Give each one that keeps working here lasting instructions with project.seat_role_prompt.",
+            unguided.join(", ")
+        )
+    };
     success(format!(
-        "Created seat {name} ({seat}). No work was started. Its brief goes with its first task only. Use send_message to assign work.{role}{model}{checkout}"
+        "Created seat {name} ({seat}). No work was started. Its brief goes with its first task only. Use send_message to assign work.{role}{model}{checkout}{unguided}"
     ))
 }
 
@@ -561,6 +576,60 @@ pub(super) async fn seat_role_prompt(
     {
         Ok(role_prompt) => success(
             serde_json::json!({"seat": seat, "role_prompt": role_prompt, "applies": "from the seat's next turn"})
+                .to_string(),
+        ),
+        Err(error) => command_failure(error),
+    }
+}
+
+/// Saves a request for a seat to start its next separate task without its earlier conversation.
+pub(super) async fn start_seat_fresh(
+    runtime: &Runtime,
+    project: ProjectId,
+    context: &RunContext,
+    call: &ToolCall,
+) -> ToolOutcome {
+    #[derive(Deserialize)]
+    struct Arguments {
+        seat: Option<SeatId>,
+        reason: String,
+    }
+    let Ok(arguments) = serde_json::from_value::<Arguments>(call.arguments().clone()) else {
+        return invalid_arguments();
+    };
+    let reason = hull_core::work::work_title(&arguments.reason);
+    if reason.is_empty() {
+        return invalid_arguments();
+    }
+    let (caller, run) = (context.owner, context.run);
+    let hull = runtime.hull_seat_id();
+    let seat = arguments.seat.unwrap_or(caller);
+    if seat == hull {
+        return tool_error(
+            "seat_required",
+            "Name a project seat. The user clears Hull chat with /clear.",
+        );
+    }
+    if seat != caller && caller != hull {
+        match runtime.project_lead_designation(project).await {
+            Ok(lead) if lead.seat == Some(caller) => {}
+            Ok(_) => {
+                return tool_error(
+                    "not_authorized",
+                    "Only the project lead or Hull chat can ask for another seat. Omit seat to ask for yourself.",
+                );
+            }
+            Err(error) => return command_failure(error),
+        }
+    }
+    match runtime
+        .store_change(Some(project), None, move |store| {
+            store.request_chat_reset(project, seat, (run, caller), &reason)
+        })
+        .await
+    {
+        Ok(()) => success(
+            serde_json::json!({"seat": seat, "applies": "when its next separate task starts; current work continues unchanged"})
                 .to_string(),
         ),
         Err(error) => command_failure(error),

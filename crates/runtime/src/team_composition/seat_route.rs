@@ -118,6 +118,7 @@ impl Runtime {
             let unlisted;
             if !own_listed {
                 unlisted = hull_providers::ProviderModel {
+                    accepts_images: None,
                     id: route.model.clone(),
                     display_name: None,
                     context_window_tokens: None,

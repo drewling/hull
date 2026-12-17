@@ -4,7 +4,7 @@ use super::{
     completed_results::{CompletedResults, CompletedResultsPage},
     spacing,
 };
-use crate::components::{ActionSize, ActionVariant, action_button, section_heading};
+use crate::components::{ActionSize, ActionVariant, action_button, plain_text, section_heading};
 use crate::theme::ActiveHullTheme as _;
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -241,7 +241,13 @@ fn render_title(
             |title| title.truncate(),
         )
         .text_size(px(BODY_SIZE))
-        .child(text)
+        .child(
+            if item.title_truncated && !detail.is_some_and(|detail| detail.loaded) {
+                cut_text(&text)
+            } else {
+                text
+            },
+        )
         .test_support();
     let mut content = div()
         .w_full()
@@ -253,6 +259,15 @@ fn render_title(
         content = content.child(render_title_action(item, detail, model, shell));
     }
     content.into_any_element()
+}
+
+/// Text cut by the store: back to the last whole word, then an ellipsis.
+fn cut_text(text: &str) -> String {
+    let text = text.trim_end();
+    let whole = text
+        .rsplit_once(char::is_whitespace)
+        .map_or(text, |(head, _)| head);
+    format!("{}…", whole.trim_end())
 }
 
 fn continuation_button(
@@ -400,7 +415,14 @@ fn render_result(
         .text_color(theme.text_muted)
         .map(|summary| {
             if collapsed {
-                summary.line_clamp(3).child(preview.to_owned())
+                summary
+                    .line_clamp(3)
+                    .text_ellipsis()
+                    .child(if item.result_preview_has_more {
+                        cut_text(&plain_text(preview))
+                    } else {
+                        plain_text(preview)
+                    })
             } else {
                 summary.child(markdown)
             }
@@ -678,4 +700,52 @@ fn completed_work_status(
         .text_size(px(META_SIZE))
         .child(status),
     )
+}
+
+#[cfg(test)]
+mod preview_tests {
+    use super::*;
+
+    #[test]
+    fn previews_are_plain_text_and_cut_text_ends_on_a_word_with_an_ellipsis() {
+        assert_eq!(
+            cut_text(&plain_text(
+                "**Yes**\n```rust\nlet x = `1`;\n```\nand the rest of th"
+            )),
+            "Yes\nlet x = `1`;\nand the rest of…"
+        );
+        assert_eq!(
+            plain_text("## **Yes**, `*.rs`\n#12 is 2 * 3"),
+            "Yes, *.rs\n#12 is 2 * 3"
+        );
+        // What the user approves is what the seat asked, character for character.
+        for (asked, shown) in [
+            (
+                "Delete build/**/*.json and **/tmp/**?",
+                "Delete build/**/*.json and **/tmp/**?",
+            ),
+            (
+                "Run ```rm a``` or ``echo `b` `` (**now**)?",
+                "Run rm a or echo `b`  (now)?",
+            ),
+            ("```\n# **all**\n```", "# **all**"),
+            (
+                "**Run `rm -rf build/** dist/**`?**",
+                "Run rm -rf build/** dist/**?",
+            ),
+            (
+                "**Check ``a`b``** then run `rm build/** dist/**`",
+                "Check a`b then run rm build/** dist/**",
+            ),
+            (
+                "Use \\` to quote `**bold** text`.",
+                "Use ` to quote **bold** text.",
+            ),
+            ("**Delete build/** now?**", "Delete build/** now?"),
+            ("**Keep `a/**/b` only.** 2**3", "Keep a/**/b only. 2**3"),
+        ] {
+            assert_eq!(plain_text(asked), shown);
+        }
+        assert_eq!(cut_text("a long ti"), "a long…");
+    }
 }

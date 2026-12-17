@@ -290,6 +290,7 @@ impl Runtime {
         self.inner.routine_scheduler_changed.notify_one();
         if settings.default_route.is_some() && tokio::runtime::Handle::try_current().is_ok() {
             self.resume_away_triage();
+            self.deliver_messages_waiting_for_a_model();
         }
         Ok(settings)
     }

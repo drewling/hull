@@ -177,6 +177,11 @@ const TOOL_GROUPS: [(&str, &[ToolEntry]); 5] = [
                 "Ask you a question and wait for your answer.",
             ),
             (
+                "withdraw_question",
+                "Withdraw question",
+                "Take back its own question when it no longer needs an answer.",
+            ),
+            (
                 "answer_decision",
                 "Answer for you",
                 "Make an ordinary decision for you while you’re Away.",
@@ -210,6 +215,11 @@ const TOOL_GROUPS: [(&str, &[ToolEntry]); 5] = [
                 "project.seat_role_prompt",
                 "Seat instructions",
                 "Read or change how a seat always works.",
+            ),
+            (
+                "project.start_seat_fresh",
+                "Fresh start",
+                "Begin a seat's next task without its earlier conversation.",
             ),
             (
                 "project.remove_seat",

@@ -81,6 +81,7 @@ use message_helpers::{
     close_mcp_sessions, hook_diagnostic_message, latest_user_prompt, tool_outcome_class,
 };
 mod read_admission;
+mod request_images;
 mod runtime_read;
 pub use project_git::{GitFileChange, GitFileDiff, GitFileStatus};
 pub use pull_request::{

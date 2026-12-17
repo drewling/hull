@@ -1,8 +1,9 @@
 //! The one fake provider: replays scripted turns and records every request it receives.
 
 use crate::{
-    ModelListCompleteness, Provider, ProviderEffort, ProviderError, ProviderEvent, ProviderFuture,
-    ProviderModelList, ProviderRequest, ProviderSearchResult, ProviderStream, Route, RouteId,
+    ImageLimits, ModelListCompleteness, Provider, ProviderEffort, ProviderError, ProviderEvent,
+    ProviderFuture, ProviderModelList, ProviderRequest, ProviderSearchResult, ProviderStream,
+    Route, RouteId,
 };
 use futures_util::{StreamExt, stream};
 use hull_core::{Message, ProviderCallId, TokenUsage, ToolSchema};
@@ -82,6 +83,7 @@ pub struct RecordedRequest {
     pub tools: Vec<ToolSchema>,
     pub effort: Option<ProviderEffort>,
     pub max_output_tokens: Option<u32>,
+    pub images: Vec<(hull_core::ArtifactRef, Arc<[u8]>)>,
 }
 
 struct Gate {
@@ -107,6 +109,7 @@ pub struct ScriptedProvider {
     turns: Vec<Turn>,
     responder: Option<Box<TurnResponder>>,
     input_tokens: Option<u32>,
+    claude_image_limits: bool,
     gates: Vec<Gate>,
     requests: Mutex<Vec<RecordedRequest>>,
     native_results: Option<Result<Vec<ProviderSearchResult>, ProviderError>>,
@@ -121,11 +124,13 @@ impl ScriptedProvider {
             turns,
             responder: None,
             input_tokens: None,
+            claude_image_limits: false,
             gates: Vec::new(),
             requests: Mutex::new(Vec::new()),
             native_results: None,
             model_list: Ok(ProviderModelList {
                 models: vec![crate::ProviderModel {
+                    accepts_images: None,
                     supported_efforts: Vec::new(),
                     id: "scripted-model".to_owned(),
                     display_name: None,
@@ -145,6 +150,13 @@ impl ScriptedProvider {
     #[must_use]
     pub const fn with_input_tokens(mut self, tokens: u32) -> Self {
         self.input_tokens = Some(tokens);
+        self
+    }
+
+    /// Accepts only images within Claude's limits, as the Anthropic adapter does.
+    #[must_use]
+    pub const fn with_claude_image_limits(mut self) -> Self {
+        self.claude_image_limits = true;
         self
     }
 
@@ -223,6 +235,7 @@ impl ScriptedProvider {
             models: model_ids
                 .into_iter()
                 .map(|id| crate::ProviderModel {
+                    accepts_images: None,
                     supported_efforts: Vec::new(),
                     id,
                     display_name: None,
@@ -266,6 +279,11 @@ impl ScriptedProvider {
 }
 
 impl Provider for ScriptedProvider {
+    fn image_limits(&self, _route: &Route, image_count: usize) -> Option<ImageLimits> {
+        self.claude_image_limits
+            .then(|| ImageLimits::claude(image_count))
+    }
+
     fn native_web_search_provider(&self, _route: &Route) -> Option<&'static str> {
         self.native_results.as_ref().map(|_| "scripted-native")
     }
@@ -317,6 +335,7 @@ impl Provider for ScriptedProvider {
             tools: request.tools().to_vec(),
             effort: request.effort(),
             max_output_tokens: request.max_output_tokens(),
+            images: request.images().to_vec(),
         });
         drop(requests);
         let mut events = self.responder.as_ref().map_or_else(

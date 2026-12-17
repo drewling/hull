@@ -509,6 +509,7 @@ fn palette_project_actions(
                     app_seat_status_for_view(seat),
                     crate::view_model::AppSeatStatus::Waiting
                         | crate::view_model::AppSeatStatus::Failed
+                        | crate::view_model::AppSeatStatus::ModelUnavailable
                 )
             }) {
                 Availability::Available

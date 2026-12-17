@@ -51,7 +51,7 @@ async fn cli_seat_turn_limit_updates_and_clears_durable_setting() {
         async move {
             execute(
                 &runtime,
-                project,
+                Some(project),
                 &artifact_root,
                 &CliCommand::SeatTurnLimit {
                     seat,

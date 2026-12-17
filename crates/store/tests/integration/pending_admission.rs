@@ -412,7 +412,7 @@ fn waiting_hull_admits_both_final_answers_once_after_reopen() {
             input: vec![framed(&store, &request)],
         };
         store
-            .insert_pending_message_for_run(&request, Some((&work, None)), (run_id, None))
+            .insert_pending_message_for_run(&request, Some((&work, None)), (run_id, None), false)
             .unwrap();
         (
             task,
@@ -720,7 +720,7 @@ fn ended_work_stays_pending_only_while_something_can_continue_it() {
     let connection = rusqlite::Connection::open(&database).unwrap();
     connection
         .execute_batch(&format!(
-            "PRAGMA foreign_keys=OFF; UPDATE tasks SET state='pending'; PRAGMA user_version=114;
+            "PRAGMA foreign_keys=OFF; DROP TABLE chat_resets; UPDATE tasks SET state='pending'; PRAGMA user_version=114;
              INSERT INTO routine_occurrences(project_id,occurrence_id,routine_id,revision,occurrence_key_json,disposition,command_id,occurrence_json,created_at)
                  VALUES('{project}','o','r',1,'k','running','c','{{\"task\":\"{routine_task}\"}}','2026-01-01T00:00:00Z');
              INSERT INTO wake_intents(id,project_id,task_id,target_seat,decision_id,state,attempts,last_failure,stop_reason)

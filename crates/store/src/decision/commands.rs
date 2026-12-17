@@ -4,7 +4,7 @@ use hull_core::{
     Actor, AnswerOrigin, DecisionQuestionKind, DecisionRevision, DecisionScope, DecisionSnapshot,
     DecisionSource, DecisionState, RunState, Scope,
 };
-use rusqlite::{TransactionBehavior, params};
+use rusqlite::{OptionalExtension as _, TransactionBehavior, params};
 
 #[derive(Clone, Copy)]
 enum AutomaticAnswerTarget {
@@ -132,6 +132,114 @@ impl Store {
         owner: hull_core::SeatId,
     ) -> Result<(), StoreError> {
         self.answer_decision_inner(input, Some((source, owner, AutomaticAnswerTarget::Project)))
+    }
+
+    /// Withdraws an open question on behalf of the seat that asked it. No wake is queued. Returns
+    /// the run and task that asked when nothing else is left to continue that task.
+    ///
+    /// # Errors
+    /// Returns an error when the decision is missing, answered, withdrawn already, asked by
+    /// another seat, or outside the run's scope.
+    pub fn withdraw_decision(
+        &self,
+        decision: hull_core::DecisionId,
+        owner: hull_core::SeatId,
+        project: Option<hull_core::ProjectId>,
+        reason: &str,
+    ) -> Result<Option<(hull_core::RunId, hull_core::TaskId)>, StoreError> {
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let snapshot = {
+                let mut statement =
+                    transaction.prepare("SELECT * FROM decisions WHERE decision_id=?1")?;
+                let mut rows = statement.query([decision.to_string()])?;
+                let row = rows
+                    .next()?
+                    .ok_or(StoreError::Decision(crate::DecisionErrorKind::NotFound))?;
+                super::read_decision_snapshot(row)?
+            };
+            let request = &snapshot.request;
+            if request.scope.project() != project || request.origin.requester != owner {
+                return Err(StoreError::Decision(
+                    crate::DecisionErrorKind::NotAuthorized,
+                ));
+            }
+            if request.state != DecisionState::Open {
+                return Err(StoreError::Decision(crate::DecisionErrorKind::InvalidState));
+            }
+            let next_revision = request
+                .revision
+                .next()
+                .ok_or(StoreError::Read(crate::ReadErrorKind::LimitExceeded))?;
+            if let Some(hull_core::AwayTriage::Claimed {
+                message,
+                message_fingerprint,
+                ..
+            }) = snapshot.away_triage
+            {
+                crate::pending_messages::remove_claimed_triage(
+                    &transaction,
+                    self.hull_seat_id(),
+                    message,
+                    message_fingerprint,
+                )?;
+            }
+            transaction.execute(
+                "UPDATE decisions SET state='cancelled', revision=?2 WHERE decision_id=?1",
+                params![
+                    decision.to_string(),
+                    i64::try_from(next_revision.get())
+                        .map_err(|_| StoreError::Read(crate::ReadErrorKind::LimitExceeded))?,
+                ],
+            )?;
+            super::append_decision_activity(
+                &transaction,
+                &snapshot,
+                Actor::Seat(owner),
+                super::DecisionActivity::Withdrawn { reason },
+            )?;
+            if let Some(pin) = snapshot.blocker_pin {
+                let changed = transaction.execute(
+                    "UPDATE tasks SET blocked_reason=NULL
+                     WHERE id=?1 AND state='pending' AND blocked_reason IS NOT NULL AND owner=?2",
+                    params![pin.task.to_string(), pin.owner.to_string()],
+                )?;
+                if changed == 1 {
+                    crate::work_activity::append_work_activity(
+                        &transaction,
+                        pin.task,
+                        Actor::Seat(owner),
+                        crate::work_activity::WorkActivity::Unblocked,
+                    )?;
+                }
+            }
+            let asked: Option<(String, String)> = transaction
+                .query_row(
+                    "SELECT asked.id,asked.task_id FROM decisions
+                     JOIN runs asked ON asked.id=source_run_id
+                     WHERE decision_id=?1 AND asked.task_id IS NOT NULL
+                         AND NOT EXISTS(SELECT 1 FROM runs
+                             LEFT JOIN decisions other ON other.source_run_id=runs.id AND other.state='open'
+                             WHERE runs.task_id=asked.task_id
+                                 AND (runs.state='running' OR other.decision_id IS NOT NULL))
+                         AND NOT EXISTS(SELECT 1 FROM wake_intents
+                             WHERE task_id=asked.task_id AND state='pending' AND stop_reason IS NULL)
+                         AND NOT EXISTS(SELECT 1 FROM pending_messages
+                             WHERE task_id=asked.task_id AND claimed_run IS NULL)",
+                    [decision.to_string()],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            let asked = asked
+                .map(|(run, task)| Ok::<_, StoreError>((crate::parse_id(&run)?, crate::parse_id(&task)?)))
+                .transpose()?;
+            if let Some((_, task)) = asked {
+                crate::runs::close_ended_task(&transaction, task)?;
+            }
+            transaction.commit()?;
+            Ok(asked)
+        })
     }
 
     #[expect(

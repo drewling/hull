@@ -26,8 +26,7 @@ impl DecisionsView {
                 .map_or("Unknown project", String::as_str)
         });
         let question = join_question_punctuation(
-            request
-                .question
+            crate::components::plain_text(&request.question)
                 .replace("\r\n", " ")
                 .replace(['\r', '\n'], " "),
         );
@@ -96,6 +95,7 @@ impl DecisionsView {
                     .mt(px(spacing::XXS))
                     .pl(px(ICON_SIZE + spacing::XS))
                     .line_clamp(2)
+                    .text_ellipsis()
                     .text_size(px(BODY_SIZE))
                     .line_height(px(INBOX_ROW_QUESTION_LINE_HEIGHT))
                     .font_weight(gpui::FontWeight::MEDIUM)

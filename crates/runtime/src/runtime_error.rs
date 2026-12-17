@@ -193,6 +193,10 @@ pub enum RuntimeError {
     EmptyResponse,
     #[error("An attached file is missing, changed or unreadable. Attach it again.")]
     AttachmentUnavailable,
+    #[error(
+        "Hull couldn't prepare an image in this chat for {model} ({reason}). Choose a model from another provider, or rewind to before the image, then try again."
+    )]
+    ImagePreparation { model: String, reason: String },
     #[error("tool registration is invalid or duplicated")]
     InvalidToolRegistration,
     #[error("provider usage snapshot is unavailable")]

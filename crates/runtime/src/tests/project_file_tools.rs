@@ -732,3 +732,211 @@ async fn a_page_edit_needs_an_offset_only_to_choose_between_matches() {
     assert!(absent.contains("does not occur"), "{absent}");
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
+
+/// Sends every route's requests to `provider`. Storing a model list reloads the real adapters.
+fn route_all_to(runtime: &Runtime, provider: &Arc<ScriptedProvider>) {
+    let mut registry = runtime.inner.route_registry.write().unwrap();
+    for registered in registry.providers.values_mut() {
+        registered.adapter = provider.clone();
+    }
+}
+
+/// Runs one turn and returns what its file read gave the model, with the images it was sent.
+async fn read_image_turn(
+    runtime: &Runtime,
+    provider: &ScriptedProvider,
+    (project, seat): (Option<ProjectId>, SeatId),
+    content: Vec<ContentBlock>,
+) -> (RunId, ToolOutcome, Vec<(hull_core::ArtifactRef, Arc<[u8]>)>) {
+    let run = RunId::new();
+    let mut work = None;
+    if let Some(project) = project {
+        let task = TaskId::new();
+        runtime
+            .create_task(project, task, "look".into(), seat)
+            .await
+            .unwrap();
+        work = Some((Scope::of_project(project), task));
+    }
+    runtime
+        .send_to_seat_with_cancellation(
+            crate::DeliverSeatMessageInput {
+                seat,
+                message: Message::new(MessageId::new(), Role::User, content),
+                execution: crate::SeatMessageExecution {
+                    run,
+                    work,
+                    route: RouteId::from("local"),
+                    max_output_tokens: None,
+                },
+            },
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap()
+        .wait_for_completion()
+        .await
+        .unwrap();
+    provider.requests(|requests| {
+        let request = requests.last().unwrap();
+        let outcome = request
+            .messages
+            .iter()
+            .rev()
+            .flat_map(Message::content)
+            .find_map(|block| match block {
+                ContentBlock::ToolResult(result) => Some(result.outcome().clone()),
+                _ => None,
+            });
+        (run, outcome.unwrap(), request.images.clone())
+    })
+}
+
+#[tokio::test]
+async fn hull_chat_and_seats_see_a_local_image_by_path() {
+    let scratch = canonical_tempfile::tempdir().unwrap();
+    let (data, root) = (scratch.path().join("data"), scratch.path().join("project"));
+    fs::create_dir_all(&data).unwrap();
+    fs::create_dir_all(&root).unwrap();
+    // A white block on black, with no text to describe it.
+    let sheet = image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(3_200, 400, |x, y| {
+        image::Rgb([if x < 800 && y < 200 { 255 } else { 0 }; 3])
+    }));
+    let path = root.join("sheet.png");
+    sheet.save(&path).unwrap();
+    let original = fs::read(&path).unwrap();
+    fs::write(root.join("broken.png"), &original[..original.len() / 2]).unwrap();
+
+    let routes = serde_json::json!({
+        "default_route": "local", "routes": [{
+            "id": "local", "provider_id": "local", "provider": "chat_completions",
+            "endpoint": "http://127.0.0.1:9/v1", "model": "test"
+        }]
+    });
+    fs::write(data.join("provider-routes.json"), routes.to_string()).unwrap();
+    let runtime = Runtime::open_local(&data).await.unwrap();
+    runtime.refresh_host_provider_routes(&data).unwrap();
+    let project = ProjectId::new();
+    let (seat, teammate) = (SeatId::new(), SeatId::new());
+    runtime
+        .create_project(project, "fixture".into(), root.clone())
+        .await
+        .unwrap();
+    create_test_seat(&runtime, project, seat).await;
+    runtime
+        .create_seat(project, teammate, "second seat".into(), "worker".into())
+        .await
+        .unwrap();
+    let read = |id: &str, arguments| tool_turn(id, "project.read_file", arguments);
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![
+            read("seat", serde_json::json!({"path": "sheet.png"})),
+            text_turn("seen"),
+            read("teammate", serde_json::json!({"path": path})),
+            text_turn("seen"),
+            read(
+                "chat",
+                serde_json::json!({"path": path, "project_id": project}),
+            ),
+            text_turn("seen"),
+            read("broken", serde_json::json!({"path": "broken.png"})),
+            text_turn("told"),
+            read("text-only", serde_json::json!({"path": "sheet.png"})),
+            text_turn("told"),
+        ])
+        .with_claude_image_limits(),
+    );
+    route_all_to(&runtime, &provider);
+    let look = || {
+        vec![ContentBlock::Text {
+            text: "Look".into(),
+        }]
+    };
+
+    let mut seat_run = None;
+    for (reader, name) in [
+        ((Some(project), seat), "sheet.png"),
+        ((Some(project), teammate), path.to_str().unwrap()),
+        ((None, runtime.hull_seat_id()), path.to_str().unwrap()),
+    ] {
+        let (run, outcome, images) = read_image_turn(&runtime, &provider, reader, look()).await;
+        seat_run.get_or_insert(run);
+        let ToolOutcome::Success { content } = outcome else {
+            panic!("{outcome:?}")
+        };
+        let [
+            ContentBlock::Text { text },
+            ContentBlock::Image { artifact },
+        ] = content.as_slice()
+        else {
+            panic!("{content:?}")
+        };
+        assert_eq!(*text, format!("{name}: 3200 x 400 pixel image, attached."));
+        let [(sent, bytes)] = images.as_slice() else {
+            panic!("expected one image")
+        };
+        assert_eq!(sent, artifact);
+        assert!(**bytes == original);
+    }
+
+    // The image the tool returned counts toward the many-image limit with twenty from the user.
+    let mut small = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgb8(8, 8)
+        .write_to(&mut small, image::ImageFormat::Png)
+        .unwrap();
+    let small = runtime
+        .write_image_attachment(small.into_inner(), "image/png".into())
+        .await
+        .unwrap();
+    let twenty = vec![ContentBlock::Image { artifact: small }; 20];
+    let (_, outcome, images) =
+        read_image_turn(&runtime, &provider, (Some(project), seat), twenty).await;
+    assert!(
+        matches!(&outcome, ToolOutcome::Error { code, .. } if code == "image_read_failed"),
+        "{outcome:?}"
+    );
+    let widths = images.iter().map(|(_, bytes)| {
+        let image = image::load_from_memory_with_format(bytes, image::ImageFormat::Png);
+        image.unwrap().width()
+    });
+    assert_eq!(widths.max(), Some(3_000));
+    assert!(fs::read(&path).unwrap() == original);
+
+    // A model listed as text-only is told so, and its history gains no image.
+    let run = runtime
+        .run_record(Some(project), seat_run.unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    let route = RouteId::from(run.route_id.as_str());
+    let discovered = crate::RouteModels {
+        outcome: crate::RouteModelDiscovery::Complete {
+            models: vec![hull_providers::ProviderModel {
+                accepts_images: Some(false),
+                id: run.model.clone(),
+                display_name: None,
+                context_window_tokens: None,
+                max_output_tokens: None,
+                pricing: None,
+                supported_efforts: Vec::new(),
+            }],
+        },
+        cached: false,
+        authentication_required: false,
+        refused: false,
+    };
+    runtime
+        .store_route_models(&route, &discovered)
+        .await
+        .unwrap();
+    route_all_to(&runtime, &provider);
+    let (_, outcome, images) =
+        read_image_turn(&runtime, &provider, (Some(project), teammate), look()).await;
+    let ToolOutcome::Error { code, message } = outcome else {
+        panic!("{outcome:?}")
+    };
+    assert_eq!(code, "images_unsupported");
+    assert!(message.contains(&run.model), "{message}");
+    assert_eq!(images.len(), 1, "only the image read before");
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}

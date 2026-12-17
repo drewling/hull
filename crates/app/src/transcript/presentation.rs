@@ -549,16 +549,32 @@ impl TranscriptView {
                                     let display_message = display_message.as_ref();
                                     let rendered = match &row.kind {
                                         TranscriptRowKind::Prompt {
-                                            index, started_at, ..
-                                        } => render_message_row(
-                                            display_message,
-                                            row.key(),
-                                            (*index + 1) as u64,
-                                            Some(*started_at),
-                                            CompactionDivider::First,
-                                            &render_context,
-                                        )
-                                        .into_any(),
+                                            index,
+                                            started_at,
+                                            fresh_start,
+                                            ..
+                                        } => {
+                                            let prompt = render_message_row(
+                                                display_message,
+                                                row.key(),
+                                                (*index + 1) as u64,
+                                                Some(*started_at),
+                                                CompactionDivider::First,
+                                                &render_context,
+                                            );
+                                            match fresh_start {
+                                                Some(request) => div()
+                                                    .w_full()
+                                                    .child(render_context_divider(
+                                                        row.key(),
+                                                        format!("Started fresh · {request}"),
+                                                        render_context.cx,
+                                                    ))
+                                                    .child(prompt)
+                                                    .into_any(),
+                                                None => prompt.into_any(),
+                                            }
+                                        }
                                         TranscriptRowKind::Block(block) => render_message_row(
                                             display_message,
                                             row.key(),
@@ -840,7 +856,7 @@ impl Render for TranscriptView {
         div()
             .id("transcript-view")
             .debug_selector(|| "transcript-view".to_owned())
-            .w_full()
+            .size_full()
             .flex_1()
             .min_h_0()
             .flex()
@@ -1007,7 +1023,7 @@ fn render_plain_message_row(
         return if compaction_divider == CompactionDivider::Hidden {
             div()
         } else {
-            render_compaction_divider(
+            render_context_divider(
                 key,
                 compaction_divider_text(
                     committed_at,
@@ -1363,15 +1379,11 @@ pub(super) fn compaction_divider_text(
     )
 }
 
-fn render_compaction_divider(
-    key: TranscriptMessageKey,
-    label: String,
-    cx: &gpui::App,
-) -> gpui::Div {
+fn render_context_divider(key: TranscriptMessageKey, label: String, cx: &gpui::App) -> gpui::Div {
     let theme = cx.hull_theme();
     div().w_full().child(
         div()
-            .id(format!("transcript-compaction-divider-{}", key.suffix()))
+            .id(format!("transcript-context-divider-{}", key.suffix()))
             .role(gpui::Role::Label)
             .aria_label(label.clone())
             .test_support()
@@ -1485,11 +1497,7 @@ pub(super) fn transcript_display_message(message: &Message) -> Option<(&'static 
     if message.role() == Role::HookNote {
         return Some(("Hook", text));
     }
-    if message.role() == Role::Tool
-        && let [ContentBlock::ToolResult(result)] = message.content()
-        && let hull_core::ToolOutcome::Error { code, message } = result.outcome()
-        && let Some(summary) = pre_tool_use_error_summary(code, message)
-    {
+    if let Some(summary) = failed_hook_summary(message) {
         return Some(("Hook", summary.to_owned()));
     }
     if message.role() == Role::Tool
@@ -1508,6 +1516,19 @@ pub(super) fn hook_diagnostic_summary(text: &str) -> Option<String> {
     (detail == "hook process output was not valid JSON"
         || detail.ends_with("; hook process output was not valid JSON"))
     .then(|| "Invalid JSON output".to_owned())
+}
+
+/// What a tool result says when a hook, not the tool, failed.
+pub(super) fn failed_hook_summary(message: &Message) -> Option<&'static str> {
+    let [ContentBlock::ToolResult(result)] = message.content() else {
+        return None;
+    };
+    match result.outcome() {
+        hull_core::ToolOutcome::Error { code, message } => {
+            pre_tool_use_error_summary(code, message)
+        }
+        _ => None,
+    }
 }
 
 fn pre_tool_use_error_summary(code: &str, message: &str) -> Option<&'static str> {
