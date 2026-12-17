@@ -107,7 +107,8 @@ fn open_with_menu(menu: PopupMenu, file: &Path, weak: &WeakEntity<FilePreview>) 
         }))
     });
     let (weak, file) = (weak.clone(), file.to_path_buf());
-    menu.when(listed, PopupMenu::separator)
+    menu.scrollable(true)
+        .when(listed, PopupMenu::separator)
         .item(
             PopupMenuItem::new("Choose…").on_click(move |_, window, cx| {
                 let chosen = cx.prompt_for_paths(gpui::PathPromptOptions {
