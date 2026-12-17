@@ -172,12 +172,19 @@ async fn seat_page_outcome(
             "the model settings are unavailable",
         );
     };
+    let Ok(unguided) = seats_without_role_prompt(runtime, project).await else {
+        return crate::tools::tool_error(
+            "project_roster_unavailable",
+            "the current project roster is unavailable",
+        );
+    };
     let seats = page
         .seats
         .into_iter()
         .map(|(seat, saved)| {
+            let has_role_prompt = !unguided.iter().any(|(id, _)| *id == seat.id);
             let (model, effort) = seat_model_and_effort(&registry, saved.as_ref());
-            serde_json::json!({"id": seat.id, "name": seat.name, "role": seat.role, "pod_id": seat.pod, "model": model, "effort": effort})
+            serde_json::json!({"id": seat.id, "name": seat.name, "role": seat.role, "pod_id": seat.pod, "model": model, "effort": effort, "has_role_prompt": has_role_prompt})
         })
         .collect::<Vec<_>>();
     let mut result = serde_json::json!({
@@ -217,6 +224,29 @@ async fn seat_page_outcome(
             text: result.to_string(),
         }],
     }
+}
+
+/// The seats with no standing instructions, the lead included, so staffing can fill the gaps.
+pub(super) async fn seats_without_role_prompt(
+    runtime: &Runtime,
+    project: ProjectId,
+) -> Result<Vec<(SeatId, String)>, RuntimeError> {
+    runtime
+        .store_call(move |store| {
+            Ok(store
+                .project_team_definition(project)?
+                .definition
+                .seats
+                .into_iter()
+                .filter(|seat| {
+                    seat.role_prompt
+                        .as_deref()
+                        .is_none_or(|prompt| prompt.trim().is_empty())
+                })
+                .map(|seat| (seat.id, seat.name))
+                .collect())
+        })
+        .await
 }
 
 pub(crate) fn seat_model_and_effort(
