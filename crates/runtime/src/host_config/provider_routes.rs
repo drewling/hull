@@ -32,6 +32,9 @@ pub use crate::tools::host_tool_registrations;
 use crate::{ProviderRegistration, Runtime, RuntimeError};
 
 const CONFIG_FILE: &str = "provider-routes.json";
+/// The output cap older Hull wrote into every sign-in route.
+const LEGACY_SEEDED_OUTPUT_CAP: u32 = 8192;
+
 const DEFAULT_OAUTH_ROUTES: &str = r#"{
   "default_route": "openai_siwc",
   "routes": [
@@ -450,8 +453,10 @@ fn load_host_provider_routes_with_sources(
             route_id,
             ProviderRequestDefaults {
                 effort,
-                // Sign-in routes were once saved with an 8192 cap no one chose.
-                max_output_tokens: entry.max_output_tokens.filter(|_| oauth_provider.is_none()),
+                // Sign-in routes were once seeded with an 8192 cap no one chose.
+                max_output_tokens: entry
+                    .max_output_tokens
+                    .filter(|cap| oauth_provider.is_none() || *cap != LEGACY_SEEDED_OUTPUT_CAP),
             },
         ));
         routes.push(route);

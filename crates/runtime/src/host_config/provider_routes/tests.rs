@@ -417,7 +417,7 @@ fn shared_oauth_route_uses_base_profile_and_follows_its_sign_out() {
     let directory = tempfile::tempdir().unwrap();
     fs::write(
         host_provider_routes_path(directory.path()),
-        r#"{"default_route":"main","routes":[{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6","auth":"openai_siwc","max_output_tokens":8192},{"id":"other","provider_id":"openai-other","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6.1-sol","auth":"openai_siwc","credential_route":"main"}]}"#,
+        r#"{"default_route":"main","routes":[{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6","auth":"openai_siwc","max_output_tokens":8192},{"id":"other","provider_id":"openai-other","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6.1-sol","auth":"openai_siwc","credential_route":"main","max_output_tokens":32768}]}"#,
     ).unwrap();
     let auth = directory.path().join("provider-auth.json");
     fs::write(
@@ -427,13 +427,13 @@ fn shared_oauth_route_uses_base_profile_and_follows_its_sign_out() {
     .unwrap();
     let routes = load_host_provider_routes(directory.path()).unwrap();
     assert_eq!(routes.route_summaries.len(), 2);
-    // A cap saved on a sign-in route is the old seed's, not the user's choice.
-    assert!(
-        routes
-            .request_defaults
-            .iter()
-            .all(|(_, defaults)| defaults.max_output_tokens.is_none())
-    );
+    // The old seed's cap on a sign-in route is dropped; a cap the user chose stays.
+    let caps: Vec<_> = routes
+        .request_defaults
+        .iter()
+        .map(|(_, defaults)| defaults.max_output_tokens)
+        .collect();
+    assert_eq!(caps, [None, Some(32768)]);
     assert!(
         routes
             .route_summaries
