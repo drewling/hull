@@ -2,6 +2,21 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.16 (2026-12-17)
+
+### New
+
+- Images show in chat. A picture you send, or a local image a seat shows in its reply, appears in the message; click it to see it full size, and press Escape or click outside to go back to the same place.
+- Ask Hull chat or a project's lead to rename a project. The folder on your Mac keeps its name.
+
+### Fixed
+
+- Long chats on ChatGPT sign-in models are summarized before they pass the account's limit, instead of failing with "Your input exceeds the context window".
+- Claude seats signed in with a subscription no longer stop at 8,192 tokens partway through a long reply.
+- A file link to something outside the seat's folder says where Hull looked, and seats now write such files as full paths so their links open. Seats can also read and edit files given as `~/` paths.
+- Asking for a task's result before any seat has started it says so plainly, instead of that the result could not be read.
+- Chats with long hidden stretches stay within their memory budget.
+
 ## v0.1.1-beta.15 (2026-12-17)
 
 ### Improved

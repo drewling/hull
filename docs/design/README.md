@@ -28,6 +28,7 @@ When a state changes only timing, focus or a transition, describe it in [the int
 | Project > Delete from Hull confirmation | [Light mode](previews/project-delete-confirm-light.png) · [Dark mode](previews/project-delete-confirm-dark.png) |
 | Composer > Context meter (between Dictate and Send in Hull chat and seat chats: unknown, known, confirmed zero, warning, narrow) | [Light](previews/context-meter-light.png) · [Dark](previews/context-meter-dark.png) |
 | Composer > Pasted image | [Light mode](previews/composer-pasted-image-light.png) · [Dark mode](previews/composer-pasted-image-dark.png) |
+| Transcript > Image in a message, and its lightbox | Inline: [Light](previews/chat-image-inline-light.png) · [Dark](previews/chat-image-inline-dark.png) · Lightbox: [Light](previews/chat-image-lightbox-light.png) · [Dark](previews/chat-image-lightbox-dark.png) |
 | Transcript > Message time on hover | [Light mode](previews/message-hover-timestamp-light.png) · [Dark mode](previews/message-hover-timestamp-dark.png) |
 | Seat chat > Queued message with Take back | [Light mode](previews/seat-queued-take-back-light.png) · [Dark mode](previews/seat-queued-take-back-dark.png) |
 | Seat chat > Message taken back, draft kept | [Light mode](previews/seat-take-back-draft-light.png) · [Dark mode](previews/seat-take-back-draft-dark.png) |

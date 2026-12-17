@@ -33,11 +33,9 @@ pub(super) struct EffectiveBudget {
 /// What a route's model accepts.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct ModelLimits {
-    /// The smaller of Hull's built-in window and the one the signed-in account reports.
+    /// The smaller of Hull's built-in window and the one the signed-in account reports. The
+    /// provider refuses requests well past the account's window, summaries included.
     pub context_window: u32,
-    /// The larger of the two: a one-off summary of a conversation that has already outgrown
-    /// `context_window` may use it.
-    pub largest_window: u32,
     pub max_output: Option<u32>,
 }
 
@@ -46,7 +44,6 @@ pub(super) struct CompactionLimits {
     /// The route's model limits are known, rather than the conservative defaults.
     pub known: bool,
     pub context_window: u32,
-    pub largest_window: u32,
     /// Conservative threshold reserve. When the request leaves its output unspecified, this is
     /// the model's published maximum, not a claim about the adapter's selected default.
     pub output_reserve: u32,
@@ -68,7 +65,6 @@ impl Runtime {
         ];
         Some(ModelLimits {
             context_window: windows.into_iter().flatten().min()?,
-            largest_window: windows.into_iter().flatten().max()?,
             max_output: built_in
                 .map(|model| model.max_output_tokens)
                 .or_else(|| listed.and_then(|model| model.max_output_tokens)),
@@ -92,7 +88,6 @@ impl CompactionLimits {
         Self {
             known: known.is_some(),
             context_window,
-            largest_window: known.map_or(context_window, |known| known.largest_window),
             output_reserve: configured_output.map_or(max_output, |tokens| tokens.min(max_output)),
             max_output,
             recent_target: (context_window / 10).max(TARGET_RECENT_TOKENS.min(context_window / 4)),
@@ -106,8 +101,6 @@ impl CompactionLimits {
         last_context_tokens <= u64::from(self.input_limit() / 2)
     }
 
-    /// The account's smaller window is the input it recommends, so the output only has to fit
-    /// in the model's full window.
     pub(super) fn input_limit(self) -> u32 {
         self.context_window
             .saturating_sub(headroom(self.context_window))
@@ -122,15 +115,15 @@ impl CompactionLimits {
     /// Most a summary request may send. It asks for far less output than a normal turn.
     fn summary_input_limit(self) -> u32 {
         let output = self.summary_output.min(self.max_output);
-        (self.largest_window / 8 * 7)
+        (self.context_window / 8 * 7)
             .saturating_sub(output)
             .max(self.full_window_input())
     }
 
     fn full_window_input(self) -> u32 {
-        let reserve = self.output_reserve.max(headroom(self.largest_window));
+        let reserve = self.output_reserve.max(headroom(self.context_window));
         // However much output is configured, a small model keeps some room for input.
-        (self.largest_window.saturating_sub(reserve)).max(self.largest_window / 4)
+        (self.context_window.saturating_sub(reserve)).max(self.context_window / 4)
     }
 
     pub(super) fn budget(self, prompt_tokens: u32) -> EffectiveBudget {

@@ -288,21 +288,7 @@ impl FilePreview {
         let focus = window.focused(cx);
         drop(self.file_request_task.take());
         self.file_request_task = Some(cx.spawn_in(window, async move |this, cx| {
-            let (result, folders) = match origin {
-                Some(origin) => {
-                    let folders = data.seat_folders(origin).await;
-                    let result = if path.is_absolute() || path.starts_with("~") {
-                        data.resolve_user_file_path(None, path.clone()).await
-                    } else {
-                        folders
-                            .as_ref()
-                            .map(|folders| folders.resolve(folders.root(), &path))
-                            .map_err(Clone::clone)
-                    };
-                    (result, folders.ok())
-                }
-                None => (data.resolve_user_file_path(None, path.clone()).await, None),
-            };
+            let (result, folders) = data.resolve_seat_path(origin, path.clone()).await;
             // The seat or window can close while the project root is loading.
             this.update_in(cx, |this, window, cx| {
                 this.project_folders = folders;
@@ -399,6 +385,27 @@ impl FilePreview {
         self.file_viewer_task = Some(cx.spawn_in(window, async move |this, cx| {
             let result = data.read_user_confirmed_file(path.clone()).await;
             let hash = result.as_ref().ok().map(|bytes| bytes_hash(bytes));
+            // A bare name an agent wrote may sit outside the folder it was joined to.
+            let result = match result {
+                Err(reason) => {
+                    let missing = path.clone();
+                    let missing = cx
+                        .background_spawn(async move {
+                            std::fs::symlink_metadata(&missing)
+                                .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+                        })
+                        .await;
+                    Err(if missing {
+                        format!(
+                            "Nothing is at {}. If an agent named this file, ask it for the full path.",
+                            path.display()
+                        )
+                    } else {
+                        reason
+                    })
+                }
+                ok => ok,
+            };
             // A PDF is parsed once here; an unreadable one fails the whole file.
             let (result, pdf) = match result {
                 Ok(bytes) if is_pdf(&path) => {
@@ -1682,13 +1689,7 @@ fn file_content(
     };
     if let Some(format) = image {
         // A closing split still draws its image. Release the decoded asset with its last viewer.
-        return FileContent::Image(cx.new(|cx: &mut Context<Arc<Image>>| {
-            let image = Arc::new(Image::from_bytes(format, bytes));
-            image.claim_asset(cx);
-            cx.on_release(|image, cx| image.clone().release_asset(cx))
-                .detach();
-            image
-        }));
+        return FileContent::Image(crate::transcript::images::claimed(format, bytes, cx));
     }
     // Any UTF-8 file without NUL bytes is text, whatever its extension.
     let Ok(text) = String::from_utf8(bytes) else {

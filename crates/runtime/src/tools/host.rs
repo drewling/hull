@@ -54,6 +54,19 @@ pub(crate) fn tool_schemas() -> Vec<ToolSchema> {
         super::project::create_mission_schema(),
         super::project::create_slice_schema(),
         super::project::rename_seat_schema(),
+        schema(
+            "project.rename",
+            serde_json::json!({
+                "type": "object",
+                "description": "Rename a project as the user sees it. Its folder keeps its name. Hull chat renames any project; a lead only its own.",
+                "properties": {
+                    "project_id": {"type": "string", "description": "Target project; omit to use the current project."},
+                    "name": {"type": "string", "minLength": 1}
+                },
+                "required": ["name"],
+                "additionalProperties": false
+            }),
+        ),
         super::project::seat_role_prompt_schema(),
         super::project::fresh_start_schema(),
         super::project::remove_seat_schema(),
@@ -134,6 +147,7 @@ fn validate_hook_input(original: &ToolCall, call: &ToolCall) -> Option<ToolOutco
             | "project.create_seat"
             | "project.create_mission"
             | "project.create_slice"
+            | "project.rename"
             | "project.rename_seat"
             | "project.seat_role_prompt"
             | "project.start_seat_fresh"
@@ -210,6 +224,7 @@ async fn execute(
         | "project.create_seat"
         | "project.create_mission"
         | "project.create_slice"
+        | "project.rename"
         | "project.rename_seat"
         | "project.seat_role_prompt"
         | "project.start_seat_fresh"
@@ -232,6 +247,10 @@ async fn execute(
                 );
             }
             match call.name() {
+                "project.rename" => {
+                    crate::team_composition::rename_project(runtime, project, &context.run, call)
+                        .await
+                }
                 "project.rename_seat" => {
                     crate::team_composition::rename_seat(
                         runtime,

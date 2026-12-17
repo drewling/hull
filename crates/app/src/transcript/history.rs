@@ -675,7 +675,7 @@ impl TranscriptView {
     /// While more than `limit` rows are loaded, drops a run's first or last page in memory when
     /// that page is the farthest from the reading position. Pages beside the reading position and
     /// the page holding the shown Find match stay, as does one page of every run.
-    fn drop_far_pages(&mut self, limit: usize, cx: &mut Context<Self>) -> bool {
+    pub(super) fn drop_far_pages(&mut self, limit: usize, cx: &mut Context<Self>) -> bool {
         let mut dropped = false;
         while self.rows.len() > limit {
             let top = self.reading_row();
@@ -693,7 +693,25 @@ impl TranscriptView {
                     [(loaded, first, true), (loaded, last, false)]
                 })
                 .filter_map(|(loaded, page, first)| {
-                    let rows = self.page_rows(loaded, page)?;
+                    // A page of only hidden messages has no rows. It sits at the edge of the nearest
+                    // page inside it with rows, so one beside the reading position is not dropped
+                    // and reloaded.
+                    let rows = match self.page_rows(loaded, page) {
+                        Some(rows) => rows,
+                        None => {
+                            let rows = |page| self.page_rows(loaded, page);
+                            let inner = if first {
+                                (page + 1..loaded.resident.end).find_map(rows)
+                            } else {
+                                (loaded.resident.start..page).rev().find_map(rows)
+                            };
+                            let Some(inner) = inner else {
+                                return Some((usize::MAX, loaded.metadata.run, first, 0..0));
+                            };
+                            let edge = if first { inner.start } else { inner.end };
+                            edge..edge
+                        }
+                    };
                     let distance = if rows.end <= near.start {
                         near.start - rows.end
                     } else if rows.start >= near.end {

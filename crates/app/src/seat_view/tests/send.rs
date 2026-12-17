@@ -880,8 +880,8 @@ async fn image_attachment_is_persisted_and_sent_only_after_explicit_send(
         })
         .await;
     let path = fixture.root.path().join("image.png");
-    let bytes = b"\x89PNG\r\n\x1a\nimage";
-    std::fs::write(&path, bytes).unwrap();
+    image::RgbaImage::new(800, 500).save(&path).unwrap();
+    let bytes = std::fs::read(&path).unwrap();
     select_attachment_path(window, Some(path));
     window
         .condition(&view, |view, _| {
@@ -927,6 +927,40 @@ async fn image_attachment_is_persisted_and_sent_only_after_explicit_send(
         .unwrap(),
         bytes
     );
+    // The sent image shows in its message, scaled to fit, and opens over the window.
+    let mut thumbnail = None;
+    for _ in 0..120 {
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        thumbnail = window.debug_bounds("transcript-image-0");
+        if thumbnail.is_some() {
+            break;
+        }
+        window.run_until_parked();
+        window
+            .executor()
+            .timer(std::time::Duration::from_millis(16))
+            .await;
+    }
+    let thumbnail = thumbnail.expect("the sent image shows in its message");
+    // 800 × 500 fits 320 × 240 at 320 × 200, inside a 1 pt border.
+    assert_eq!(
+        (thumbnail.size.width, thumbnail.size.height),
+        (gpui::px(318.), gpui::px(198.))
+    );
+    window.simulate_click(thumbnail.center(), Modifiers::default());
+    let mut opened = false;
+    for _ in 0..120 {
+        window.run_until_parked();
+        opened = window.update(gpui_component::WindowExt::has_active_dialog);
+        if opened {
+            break;
+        }
+        window
+            .executor()
+            .timer(std::time::Duration::from_millis(16))
+            .await;
+    }
+    assert!(opened, "clicking the image opens it");
     assert_eq!(
         fixture
             .executor

@@ -85,6 +85,28 @@ impl RuntimeProjectData {
 }
 
 impl super::RuntimeHostData {
+    /// The saved bytes of an image a message cites, to show it in chat.
+    pub(crate) async fn message_image(
+        &self,
+        message: MessageId,
+        artifact: hull_core::ArtifactRef,
+    ) -> Result<std::sync::Arc<[u8]>, String> {
+        let runtime = self.runtime.clone();
+        let one = Message::new(
+            message,
+            Role::User,
+            vec![hull_core::ContentBlock::Image { artifact }],
+        );
+        self.executor
+            .spawn(async move { runtime.load_image_attachments(&[one], &[]).await })
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .and_then(|files| files.into_iter().next())
+            .map(|(_, bytes)| bytes)
+            .ok_or_else(|| "This image is no longer saved.".to_owned())
+    }
+
     async fn write_image_attachment(
         &self,
         bytes: impl AsRef<[u8]> + Send + 'static,

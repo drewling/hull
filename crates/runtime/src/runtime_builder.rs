@@ -417,6 +417,7 @@ impl Runtime {
                     name.as_str(),
                     "project.list_dir"
                         | "project.create_pod"
+                        | "project.rename"
                         | "project.rename_seat"
                         | "project.seat_role_prompt"
                         | "project.start_seat_fresh"

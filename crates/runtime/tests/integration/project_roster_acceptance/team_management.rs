@@ -126,13 +126,25 @@ async fn seats_get_unique_names_and_only_idle_teammates_can_be_removed() {
                 "project.remove_seat",
                 serde_json::json!({"seat":scout}),
             ),
+            (
+                "rename-as-worker",
+                "project.rename",
+                serde_json::json!({"name":"Mine"}),
+            ),
         ]),
         text_turn("asked"),
-        tool_calls_turn(&[(
-            "remove",
-            "project.remove_seat",
-            serde_json::json!({"seat":scout}),
-        )]),
+        tool_calls_turn(&[
+            (
+                "remove",
+                "project.remove_seat",
+                serde_json::json!({"seat":scout}),
+            ),
+            (
+                "rename",
+                "project.rename",
+                serde_json::json!({"name":" Testbed "}),
+            ),
+        ]),
         text_turn("done"),
     ]));
     let runtime = team_fixture(&root, provider.clone(), (project, lead, scout)).await;
@@ -144,13 +156,23 @@ async fn seats_get_unique_names_and_only_idle_teammates_can_be_removed() {
         let removal = Some("lead_seat_removal".to_owned());
         assert_eq!(
             tool_errors(&requests[1]),
-            vec![Some("seat_name_taken".to_owned()), removal.clone(), removal]
+            vec![
+                Some("seat_name_taken".to_owned()),
+                removal.clone(),
+                removal,
+                Some("not_authorized".to_owned())
+            ]
         );
-        assert_eq!(tool_errors(&requests[3]), vec![None]);
+        assert_eq!(tool_errors(&requests[3]), vec![None, None]);
     });
     let roster = runtime.project_roster(project, 500).await.unwrap();
     let names: Vec<_> = roster.seats.iter().map(|seat| seat.name.as_str()).collect();
     assert_eq!(names, ["Lead", "Offline"]);
+    let page = runtime.list_projects(0, 10).await.unwrap();
+    assert_eq!(
+        page.projects[0].name, "Testbed",
+        "only the lead's rename applies"
+    );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 

@@ -427,6 +427,7 @@ impl TranscriptView {
         let code_scroll_controls = self.code_scroll_controls.clone();
         let list_state = self.list.clone();
         let expanded_message_details = self.expanded_message_details.clone();
+        let message_images = self.message_images.clone();
         let expanded_relayed_messages = self.expanded_relayed_messages.clone();
         let expanded_tool_calls = self.expanded_tool_calls.clone();
         let tool_pairs = self.tool_pairs.clone();
@@ -523,6 +524,7 @@ impl TranscriptView {
                                 copy_was_focused: &copy_was_focused,
                                 code_scroll_controls: &code_scroll_controls,
                                 expanded_message_details: &expanded_message_details,
+                                message_images: &message_images,
                                 expanded_relayed_messages: &expanded_relayed_messages,
                                 expanded_tool_calls: &expanded_tool_calls,
                                 tool_pairs: &tool_pairs,
@@ -814,6 +816,7 @@ impl TranscriptView {
 
 impl Render for TranscriptView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_message_images(cx);
         if self.history_load_state == TranscriptHistoryLoadState::Loaded
             && self.older_run_load_state == OlderRunLoadState::Idle
             && self.next_older_run_index < self.run_descriptors.len()
@@ -1172,17 +1175,23 @@ fn render_plain_message_row(
                 .children(rewind),
             ),
     )
-    .child(rendered_message.when(is_human, |bubble| {
-        bubble
-            .debug_selector(move || format!("human-message-{suffix}"))
-            .self_end()
-            .w_auto()
-            .max_w(px(crate::theme::HUMAN_MESSAGE_MAX_WIDTH))
-            .px(px(crate::theme::spacing::SM))
-            .py(px(crate::theme::spacing::XXS))
-            .rounded(px(crate::theme::SURFACE_RADIUS))
-            .bg(cx.hull_theme().surface)
-    }))
+    .when(!body.is_empty(), |row| {
+        row.child(rendered_message.when(is_human, |bubble| {
+            bubble
+                .debug_selector(move || format!("human-message-{suffix}"))
+                .self_end()
+                .w_auto()
+                .max_w(px(crate::theme::HUMAN_MESSAGE_MAX_WIDTH))
+                .px(px(crate::theme::spacing::SM))
+                .py(px(crate::theme::spacing::XXS))
+                .rounded(px(crate::theme::SURFACE_RADIUS))
+                .bg(cx.hull_theme().surface)
+        }))
+    })
+    .children(
+        super::images::render_message_images(message, render_context.message_images, weak, cx)
+            .map(|images| images.when(is_human, |images| images.self_end().justify_end())),
+    )
 }
 
 /// Removes only Hull's own leading relay envelope from rows written before display text existed.
@@ -1587,7 +1596,7 @@ fn sha256_span(text: &str) -> Option<(usize, usize)> {
 pub(super) fn message_text(message: &Message) -> String {
     let mut parts = Vec::new();
     append_content(&mut parts, message.content());
-    let text = if parts.is_empty() {
+    let text = if parts.is_empty() && super::images::message_images(message).next().is_none() {
         "No text content".to_owned()
     } else {
         parts.join("\n")
@@ -1621,7 +1630,8 @@ fn append_content(parts: &mut Vec<String>, content: &[ContentBlock]) {
     for block in content {
         match block {
             ContentBlock::Text { text } => parts.push(text.clone()),
-            ContentBlock::Image { .. } => parts.push("Image attachment".to_owned()),
+            // Shown as the image itself.
+            ContentBlock::Image { .. } => {}
             ContentBlock::File { name, .. } => parts.push(without_control_and_bidi(name)),
             ContentBlock::ToolCall(call) => parts.push(tool_call_label(call)),
             ContentBlock::ToolResult(result) => match result.outcome() {

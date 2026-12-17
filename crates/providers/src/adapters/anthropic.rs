@@ -45,7 +45,6 @@ enum AnthropicCredentials {
 
 const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(600);
-const DEFAULT_CANONICAL_MAX_OUTPUT_TOKENS: u32 = 16_384;
 const OAUTH_BETA_HEADERS: &str = "oauth-2025-04-20,interleaved-thinking-2025-05-14,context-management-2025-06-27,prompt-caching-scope-2026-01-05,effort-2025-11-24";
 /// Request shape learned from jcode (crates/jcode-provider-anthropic/src/lib.rs).
 const SUBSCRIPTION_BILLING_HEADER: &str =
@@ -663,10 +662,7 @@ fn shares_thinking_summary(model: &str) -> bool {
 
 fn effective_max_output_tokens(request: &ProviderRequest) -> u32 {
     request.max_output_tokens().unwrap_or_else(|| {
-        crate::model_info(&request.route().model).map_or(4096, |info| {
-            info.max_output_tokens
-                .min(DEFAULT_CANONICAL_MAX_OUTPUT_TOKENS)
-        })
+        crate::model_info(&request.route().model).map_or(4096, |info| info.max_output_tokens)
     })
 }
 

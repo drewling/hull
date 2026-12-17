@@ -138,6 +138,8 @@ pub(super) struct TranscriptRenderContext<'a> {
     pub(super) copy_was_focused: &'a std::rc::Rc<std::cell::Cell<bool>>,
     pub(super) code_scroll_controls: &'a HashMap<TranscriptCopyTarget, TranscriptCodeScrollControl>,
     pub(super) expanded_message_details: &'a HashSet<TranscriptMessageKey>,
+    pub(super) message_images:
+        &'a HashMap<gpui::SharedString, crate::transcript::images::Thumbnail>,
     pub(super) expanded_relayed_messages: &'a Disclosures<TranscriptMessageKey>,
     pub(super) expanded_tool_calls: &'a Disclosures<(TranscriptMessageKey, ToolCallId)>,
     pub(super) tool_pairs: &'a TranscriptToolPairs,
@@ -519,9 +521,11 @@ fn assistant_text(
     cx: &gpui::App,
 ) -> gpui::AnyElement {
     let weak = weak.clone();
-    view.image_source(crate::transcript::links::suppress_image)
+    view.image_source(crate::transcript::images::markdown_image(weak.clone()))
         .on_link_click(move |url, _, window, cx| {
-            crate::transcript::links::open_link(&weak, url, None, window, cx);
+            if !crate::transcript::images::open_markdown_image(&weak, url, window, cx) {
+                crate::transcript::links::open_link(&weak, url, None, window, cx);
+            }
         })
         .selectable(true)
         .text_size(px(crate::theme::BODY_SIZE))

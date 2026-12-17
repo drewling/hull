@@ -37,7 +37,12 @@ pub(crate) fn resolve_project_mutation_target(
     if raw_path.is_empty() || raw_path.as_bytes().contains(&0) {
         return Err(ProjectFileWriteError::InvalidPath);
     }
-    let requested = Path::new(raw_path);
+    let home = Path::new(raw_path)
+        .strip_prefix("~")
+        .ok()
+        .zip(std::env::home_dir())
+        .map(|(rest, home)| home.join(rest));
+    let requested = home.as_deref().unwrap_or(Path::new(raw_path));
     let candidate = if requested.is_absolute() {
         requested.to_path_buf()
     } else {

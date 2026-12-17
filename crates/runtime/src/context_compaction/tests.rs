@@ -125,7 +125,6 @@ fn a_small_model_keeps_room_for_input() {
         let limits = CompactionLimits::new(
             Some(ModelLimits {
                 context_window: window,
-                largest_window: window,
                 max_output: Some(output),
             }),
             None,
