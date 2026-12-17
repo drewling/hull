@@ -178,8 +178,11 @@ async fn a_long_folded_run_settles_at_its_latest_message(test_cx: &mut gpui::Tes
         let keys: std::collections::HashSet<_> = view.rows.iter().map(TranscriptRow::key).collect();
         assert_eq!(keys.len(), view.rows.len(), "no row is held twice");
         for loaded in &view.loaded_runs {
-            let starts: std::collections::HashSet<_> =
-                loaded.pages.iter().map(|page| page.and_then(TranscriptCursor::after_sequence)).collect();
+            let starts: std::collections::HashSet<_> = loaded
+                .pages
+                .iter()
+                .map(|page| page.and_then(TranscriptCursor::after_sequence))
+                .collect();
             assert_eq!(starts.len(), loaded.pages.len(), "no page is listed twice");
         }
         assert!(
@@ -188,7 +191,11 @@ async fn a_long_folded_run_settles_at_its_latest_message(test_cx: &mut gpui::Tes
             view.rows.len(),
             view.loaded_runs
                 .iter()
-                .map(|loaded| (loaded.descriptor_index, loaded.resident.clone(), loaded.pages.len()))
+                .map(|loaded| (
+                    loaded.descriptor_index,
+                    loaded.resident.clone(),
+                    loaded.pages.len()
+                ))
                 .collect::<Vec<_>>()
         );
         assert!(
