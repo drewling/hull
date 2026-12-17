@@ -4,7 +4,7 @@ use super::{
     completed_results::{CompletedResults, CompletedResultsPage},
     spacing,
 };
-use crate::components::{ActionSize, ActionVariant, action_button, section_heading};
+use crate::components::{ActionSize, ActionVariant, action_button, plain_text, section_heading};
 use crate::theme::ActiveHullTheme as _;
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -270,25 +270,6 @@ fn cut_text(text: &str) -> String {
     format!("{}…", whole.trim_end())
 }
 
-/// A collapsed result preview as plain text: no fences or emphasis marks, and an ellipsis when cut.
-fn plain_preview(preview: &str, cut: bool) -> String {
-    let plain = preview
-        .lines()
-        .filter(|line| !line.trim_start().starts_with("```"))
-        .map(|line| {
-            let heading = line.trim_start().trim_start_matches('#');
-            let text = if heading.starts_with(' ') {
-                heading.trim_start()
-            } else {
-                line
-            };
-            text.replace("**", "").replace('`', "")
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    if cut { cut_text(&plain) } else { plain }
-}
-
 fn continuation_button(
     selector: &'static str,
     task: hull_core::TaskId,
@@ -437,7 +418,11 @@ fn render_result(
                 summary
                     .line_clamp(3)
                     .text_ellipsis()
-                    .child(plain_preview(preview, item.result_preview_has_more))
+                    .child(if item.result_preview_has_more {
+                        cut_text(&plain_text(preview))
+                    } else {
+                        plain_text(preview)
+                    })
             } else {
                 summary.child(markdown)
             }
@@ -724,14 +709,13 @@ mod preview_tests {
     #[test]
     fn previews_are_plain_text_and_cut_text_ends_on_a_word_with_an_ellipsis() {
         assert_eq!(
-            plain_preview(
-                "**Yes**\n```rust\nlet x = `1`;\n```\nand the rest of th",
-                true
-            ),
+            cut_text(&plain_text(
+                "**Yes**\n```rust\nlet x = `1`;\n```\nand the rest of th"
+            )),
             "Yes\nlet x = 1;\nand the rest of…"
         );
         assert_eq!(
-            plain_preview("## **Yes**, `*.rs`\n#12 is 2 * 3", false),
+            plain_text("## **Yes**, `*.rs`\n#12 is 2 * 3"),
             "Yes, *.rs\n#12 is 2 * 3"
         );
         assert_eq!(cut_text("a long ti"), "a long…");

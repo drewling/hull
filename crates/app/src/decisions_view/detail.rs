@@ -350,7 +350,9 @@ impl DecisionsView {
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                         }
                     })
-                    .child(join_question_punctuation(request.question.clone())),
+                    .child(join_question_punctuation(crate::components::plain_text(
+                        &request.question,
+                    ))),
             )
             .when(
                 self.inline || !request.blocked.items.is_empty(),

@@ -21,7 +21,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 - Seats can tell each other something without the thank-you starting another turn.
 - When a team is being set up, Hull points out every seat that has no lasting instructions, including the lead.
 - Last active shows a seat's latest progress, not when its current turn started.
-- Inbox and Project home previews show plain text and end with an ellipsis when cut. Set aside sits next to Answer.
+- Questions and Project home previews show plain text without Markdown marks, and previews end with an ellipsis when cut. Set aside sits next to Answer.
 
 ### Fixed
 

@@ -547,6 +547,23 @@ pub(crate) fn action_button(
     style_action_button(Button::new(id), variant, size)
 }
 
+/// Agent text for a preview or a question: no fences, headings or emphasis marks.
+pub(crate) fn plain_text(text: &str) -> String {
+    text.lines()
+        .filter(|line| !line.trim_start().starts_with("```"))
+        .map(|line| {
+            let heading = line.trim_start().trim_start_matches('#');
+            let text = if heading.starts_with(' ') {
+                heading.trim_start()
+            } else {
+                line
+            };
+            text.replace("**", "").replace('`', "")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 pub(crate) fn needs_message_preview(body: &str) -> bool {
     body.lines().nth(3).is_some() || body.chars().nth(180).is_some()
 }

@@ -26,8 +26,7 @@ impl DecisionsView {
                 .map_or("Unknown project", String::as_str)
         });
         let question = join_question_punctuation(
-            request
-                .question
+            crate::components::plain_text(&request.question)
                 .replace("\r\n", " ")
                 .replace(['\r', '\n'], " "),
         );
