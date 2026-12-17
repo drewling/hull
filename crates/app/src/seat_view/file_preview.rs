@@ -399,6 +399,14 @@ impl FilePreview {
         self.file_viewer_task = Some(cx.spawn_in(window, async move |this, cx| {
             let result = data.read_user_confirmed_file(path.clone()).await;
             let hash = result.as_ref().ok().map(|bytes| bytes_hash(bytes));
+            // A bare name an agent wrote may sit outside the folder it was joined to.
+            let result = result.map_err(|reason| match std::fs::symlink_metadata(&path) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => format!(
+                    "Nothing is at {}. If an agent named this file, ask it for the full path.",
+                    path.display()
+                ),
+                _ => reason,
+            });
             // A PDF is parsed once here; an unreadable one fails the whole file.
             let (result, pdf) = match result {
                 Ok(bytes) if is_pdf(&path) => {

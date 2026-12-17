@@ -135,7 +135,9 @@ async fn file_viewer_retries_and_restores_the_draft_after_narrow_close(
                     .file_viewer
                     .as_ref()
                     .is_some_and(|viewer| {
-                        viewer.path == path && matches!(viewer.content, FileContent::Error(_))
+                        viewer.path == path
+                            && matches!(&viewer.content, FileContent::Error(reason)
+                                if reason.contains("ask it for the full path"))
                     })
             },
         )
