@@ -1143,7 +1143,7 @@ fn oversized_mixed_message_is_validated_before_one_row_is_inserted(
             view.accept_content_page(run, Some(before_cursor), first, cx)
                 .unwrap();
             assert_eq!(view.loaded_runs[0].next_cursor, Some(before_cursor));
-            assert_eq!(view.current_cursor(), Some(continuation));
+            assert_eq!(view.loaded_runs[0].next_page(), Some(continuation));
             assert!(view.fragment_progress().is_some());
             assert!(!view.rows.iter().any(|row| row.message().id() == large.id()));
             assert!(
@@ -1174,7 +1174,7 @@ fn malformed_oversized_message_stays_hidden_and_keeps_its_cursor(
         for page in [last.clone(), last] {
             let error = view.accept_content_page(run, Some(cursor), page, cx).unwrap_err();
             assert_eq!(error, "This transcript message is incomplete or invalid and remains hidden. Retry to reload it.");
-            assert_eq!(view.current_cursor(), Some(cursor));
+            assert_eq!(view.loaded_runs[0].next_page(), Some(cursor));
             assert_eq!(view.fragment_progress().map(|(offset, _)| offset), cursor.fragment().map(|fragment| fragment.offset));
             assert!(view.rows.iter().all(|row| row.message().id() != large.id()));
         }
@@ -1210,7 +1210,7 @@ async fn cancelling_fragment_page_on_seat_switch_never_publishes_partial_message
     };
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
-            view.load_next_page(cx);
+            // The next part loads as soon as the first arrives.
             assert_eq!(
                 view.current_page_state(),
                 TranscriptPageLoadState::LoadingNextPage

@@ -84,14 +84,11 @@ impl TranscriptView {
                         let loading = |this: &Self| {
                             this.loaded_runs
                                 .iter()
-                                .find(|loaded| loaded.page_load_state.is_loading())
-                                .map(|loaded| loaded.metadata.run)
+                                .any(|loaded| loaded.page_load_state.is_loading())
                         };
-                        let current = loading(this);
-                        this.pending_run_refreshes
-                            .retain(|run| Some(*run) != current);
-                        // A run with nothing saved yet starts no load, so go on to the next.
-                        while loading(this).is_none() && !this.pending_run_refreshes.is_empty() {
+                        // Refreshes wait for a page already loading, which may be an earlier
+                        // one. A run with nothing saved yet starts no load, so go on to the next.
+                        while !loading(this) && !this.pending_run_refreshes.is_empty() {
                             let run = this.pending_run_refreshes.remove(0);
                             this.refresh_run_content(run, cx);
                         }
@@ -1074,21 +1071,6 @@ impl TranscriptView {
         }
     }
 
-    pub(super) fn load_next_page(&mut self, cx: &mut Context<Self>) {
-        if self.error.is_some() {
-            return;
-        }
-        let Some(loaded) = self.pageable_run() else {
-            self.load_history(cx);
-            return;
-        };
-        let run = loaded.metadata.run;
-        let cursor = loaded.next_page();
-        if cursor.is_some() {
-            self.load_run_page(run, cursor, cx);
-        }
-    }
-
     pub(super) fn load_next_reveal_page(&mut self, cx: &mut Context<Self>) {
         let page = self.pageable_run().and_then(|loaded| {
             loaded
@@ -1258,10 +1240,6 @@ impl TranscriptView {
             .map_or(TranscriptPageLoadState::NotLoaded, |loaded| {
                 loaded.page_load_state
             })
-    }
-
-    pub(super) fn current_cursor(&self) -> Option<TranscriptCursor> {
-        self.pageable_run().and_then(LoadedTranscriptRun::next_page)
     }
 
     pub(super) fn follow_latest(&mut self, cx: &mut Context<Self>) {
