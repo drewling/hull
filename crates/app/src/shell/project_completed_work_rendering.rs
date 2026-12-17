@@ -729,6 +729,10 @@ mod preview_tests {
                 "Run rm a or echo `b`  (now)?",
             ),
             ("```\n# **all**\n```", "# **all**"),
+            (
+                "**Run `rm -rf build/** dist/**`?**",
+                "Run rm -rf build/** dist/**?",
+            ),
             ("**Keep `a/**/b` only.** 2**3", "Keep a/**/b only. 2**3"),
         ] {
             assert_eq!(plain_text(asked), shown);

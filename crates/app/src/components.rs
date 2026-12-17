@@ -596,7 +596,8 @@ fn plain_line(mut rest: &str) -> String {
                 && !inner.ends_with(mark)
                 && !next.starts_with(mark)
                 && (code
-                    || (!inner.ends_with(char::is_whitespace)
+                    // A `**` inside code is part of the code, not the end of the bold text.
+ || (inner.matches('`').count() % 2 == 0 && !inner.ends_with(char::is_whitespace)
                         && next.chars().next().is_none_or(|c| {
                             c.is_whitespace()
                                 || matches!(c, '.' | ',' | ':' | ';' | '!' | '?' | ')')
