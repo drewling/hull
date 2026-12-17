@@ -2,6 +2,14 @@ use super::*;
 
 #[tokio::test]
 async fn context_window_rejection_after_tool_dispatch_compacts_and_retries_without_replaying() {
+    const COUNTS: usize = 0;
+    const CANNOT_COUNT: usize = 2;
+    for count_mode in [COUNTS, CANNOT_COUNT] {
+        assert_rejection_compacts_and_retries(count_mode).await;
+    }
+}
+
+async fn assert_rejection_compacts_and_retries(count_mode: usize) {
     let root = tempfile::tempdir().unwrap();
     let calls = Arc::new(AtomicUsize::new(0));
     let observed_requests = Arc::new(Mutex::new(Vec::new()));
@@ -16,7 +24,7 @@ async fn context_window_rejection_after_tool_dispatch_compacts_and_retries_witho
         root.path(),
         Arc::new(CountingCompactionProvider {
             calls: calls.clone(),
-            count_mode: Arc::new(AtomicUsize::new(0)),
+            count_mode: Arc::new(AtomicUsize::new(count_mode)),
             observed_requests: observed_requests.clone(),
             options: CompactionProviderOptions {
                 context_window_call: Some(1),

@@ -12,6 +12,9 @@ use tokio_util::sync::CancellationToken;
 const UNKNOWN_MODEL_CONTEXT_TOKENS: u32 = 32_000;
 const UNKNOWN_MODEL_OUTPUT_RESERVE_TOKENS: u32 = 20_000;
 const TARGET_RECENT_TOKENS: u32 = 8_000;
+/// Used only when the provider cannot count a request.
+const ESTIMATED_BYTES_PER_TOKEN: usize = 4;
+const ESTIMATED_IMAGE_TOKENS: usize = 1_500;
 const TOOL_OUTPUT_HEAD_CHARS: usize = 3_000;
 const TOOL_OUTPUT_TAIL_CHARS: usize = 3_000;
 
@@ -23,9 +26,23 @@ pub(super) struct EffectiveBudget {
     pub needs_compaction: bool,
 }
 
+/// What a route's model accepts.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct ModelLimits {
+    /// The smaller of Hull's built-in window and the one the signed-in account reports.
+    pub context_window: u32,
+    /// The larger of the two: a one-off summary of a conversation that has already outgrown
+    /// `context_window` may use it.
+    pub largest_window: u32,
+    pub max_output: Option<u32>,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct CompactionLimits {
+    /// The route's model limits are known, rather than the conservative defaults.
+    pub known: bool,
     pub context_window: u32,
+    pub largest_window: u32,
     /// Conservative threshold reserve. When the request leaves its output unspecified, this is
     /// the model's published maximum, not a claim about the adapter's selected default.
     pub output_reserve: u32,
@@ -35,40 +52,45 @@ pub(super) struct CompactionLimits {
 }
 
 impl Runtime {
-    /// The route model's context window and, when known, its output ceiling: Hull's built-in
-    /// entry for this model id, else the saved provider catalogue.
-    pub(super) async fn route_model_limits(&self, route: &Route) -> Option<(u32, Option<u32>)> {
-        if let Some(info) = model_info(&route.model) {
-            return Some((info.context_window_tokens, Some(info.max_output_tokens)));
-        }
-        let cached = self.cached_route_models(route.id.clone()).await.ok()??;
-        let crate::RouteModelDiscovery::Complete { models } = cached.outcome else {
-            return None;
+    /// The route model's limits from Hull's built-in entry and the saved provider catalogue.
+    pub(super) async fn route_model_limits(&self, route: &Route) -> Option<ModelLimits> {
+        let built_in = model_info(&route.model);
+        let listed = match self.cached_route_models(route.id.clone()).await {
+            Ok(Some(crate::RouteModels {
+                outcome: crate::RouteModelDiscovery::Complete { models },
+                ..
+            })) => models.into_iter().find(|model| model.id == route.model),
+            _ => None,
         };
-        let model = models.into_iter().find(|model| model.id == route.model)?;
-        Some((model.context_window_tokens?, model.max_output_tokens))
+        let windows = [
+            built_in.map(|model| model.context_window_tokens),
+            listed
+                .as_ref()
+                .and_then(|model| model.context_window_tokens),
+        ];
+        Some(ModelLimits {
+            context_window: windows.into_iter().flatten().min()?,
+            largest_window: windows.into_iter().flatten().max()?,
+            max_output: built_in
+                .map(|model| model.max_output_tokens)
+                .or_else(|| listed.and_then(|model| model.max_output_tokens)),
+        })
     }
 }
 
 impl CompactionLimits {
     /// `known` is the route model's limits; absent limits keep the conservative defaults.
-    pub(super) fn new(known: Option<(u32, Option<u32>)>, configured_output: Option<u32>) -> Self {
-        let (context_window, max_output) = known.map_or(
-            (
-                UNKNOWN_MODEL_CONTEXT_TOKENS,
-                UNKNOWN_MODEL_OUTPUT_RESERVE_TOKENS,
-            ),
-            |(window, output)| {
-                (
-                    window,
-                    output.unwrap_or(UNKNOWN_MODEL_OUTPUT_RESERVE_TOKENS),
-                )
-            },
-        );
-        let output_reserve = configured_output.map_or(max_output, |tokens| tokens.min(max_output));
+    pub(super) fn new(known: Option<ModelLimits>, configured_output: Option<u32>) -> Self {
+        let context_window =
+            known.map_or(UNKNOWN_MODEL_CONTEXT_TOKENS, |known| known.context_window);
+        let max_output = known
+            .and_then(|known| known.max_output)
+            .unwrap_or(UNKNOWN_MODEL_OUTPUT_RESERVE_TOKENS);
         Self {
+            known: known.is_some(),
             context_window,
-            output_reserve,
+            largest_window: known.map_or(context_window, |known| known.largest_window),
+            output_reserve: configured_output.map_or(max_output, |tokens| tokens.min(max_output)),
             max_output,
             recent_target: (context_window / 10).max(TARGET_RECENT_TOKENS),
             summary_output: 4_000,
@@ -81,8 +103,16 @@ impl CompactionLimits {
         last_context_tokens <= u64::from(self.input_limit() / 2)
     }
 
+    /// The account's smaller window is the input it recommends, so the output only has to fit
+    /// in the model's full window.
     pub(super) fn input_limit(self) -> u32 {
         self.context_window
+            .saturating_sub(20_000)
+            .min(self.summary_input_limit())
+    }
+
+    fn summary_input_limit(self) -> u32 {
+        self.largest_window
             .saturating_sub(self.output_reserve.max(20_000))
     }
 
@@ -108,13 +138,24 @@ pub(super) struct CountRequest {
     pub images: Vec<(hull_core::ArtifactRef, Arc<[u8]>)>,
 }
 
-/// Uses the adapter's provider-side counter for the exact submitted request shape. Unsupported or
-/// transient counters are unavailable, not permission to estimate from bytes or characters.
+/// A request's input size.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct InputSize {
+    pub tokens: u32,
+    /// The provider counted it. Otherwise it is an estimate, which may start a compaction but
+    /// never fails a request on its own.
+    pub counted: bool,
+}
+
+/// Uses the adapter's provider-side counter for the exact submitted request shape, else an
+/// estimate from the request's size: ChatGPT sign-in, for one, cannot count at all, and its
+/// conversations still have to be summarized before the provider refuses them.
 pub(super) async fn count_request_input(
     count: CountRequest,
     cancellation: CancellationToken,
-) -> Result<Option<u32>, RuntimeError> {
+) -> Result<InputSize, RuntimeError> {
     ensure_not_cancelled(&cancellation)?;
+    let estimate = estimated_tokens(&count)?;
     let request = ProviderRequest::new(
         count.route,
         count.messages,
@@ -128,34 +169,52 @@ pub(super) async fn count_request_input(
         result = count.adapter.count_input_tokens(request, cancellation.clone()) => result,
     };
     match result {
-        Ok(tokens) => Ok(Some(tokens)),
+        Ok(tokens) => Ok(InputSize {
+            tokens,
+            counted: true,
+        }),
         Err(error) if error.failure_kind() == hull_providers::FailureKind::Cancelled => {
             Err(RuntimeError::Provider(ProviderError::Cancelled))
         }
         Err(error) => {
-            tracing::debug!(kind = ?error.failure_kind(), "input token count unavailable");
-            Ok(None)
+            tracing::debug!(kind = ?error.failure_kind(), estimate, "input token count unavailable");
+            Ok(InputSize {
+                tokens: estimate,
+                counted: false,
+            })
         }
     }
+}
+
+fn estimated_tokens(count: &CountRequest) -> Result<u32, RuntimeError> {
+    let mut bytes = 0;
+    for message in &count.messages {
+        bytes += serde_json::to_string(message.content())
+            .map_err(|_| RuntimeError::CommandPayloadEncoding)?
+            .len();
+    }
+    for tool in count.tools.iter() {
+        bytes += tool.schema.to_string().len();
+    }
+    let tokens = bytes / ESTIMATED_BYTES_PER_TOKEN + count.images.len() * ESTIMATED_IMAGE_TOKENS;
+    Ok(u32::try_from(tokens).unwrap_or(u32::MAX))
 }
 
 pub(super) struct SplitRequest {
     pub count: CountRequest,
     pub protected_context: Vec<Message>,
+    /// History as it is sent to the provider, so an earlier summary stands in for what it covers.
     pub history: Vec<Message>,
-    /// History as it is actually sent to the provider. The source history may also contain
-    /// redacted hook-audit messages that are available to summarization but not ordinary turns.
-    pub prompt_history: Vec<Message>,
     pub recent_token_target: u32,
 }
 
 pub(super) async fn split_for_compaction(
     request: SplitRequest,
     cancellation: CancellationToken,
-) -> Result<Option<(Vec<Message>, Vec<Message>)>, RuntimeError> {
-    let prompt_history = request.prompt_history;
-    let split_points = (0..=prompt_history.len())
-        .map(|split| include_complete_tool_groups(&prompt_history, split))
+) -> Result<(Vec<Message>, Vec<Message>), RuntimeError> {
+    let mut history = request.history;
+    let split_points = (0..=history.len())
+        .map(|split| include_complete_tool_groups(&history, split))
         .collect::<std::collections::BTreeSet<_>>()
         .into_iter()
         .collect::<Vec<_>>();
@@ -170,13 +229,9 @@ pub(super) async fn split_for_compaction(
             messages: request.protected_context.clone(),
             ..request.count.clone()
         };
-        count
-            .messages
-            .extend(prompt_history[split..].iter().cloned());
-        let Some(count) = count_request_input(count, cancellation.clone()).await? else {
-            return Ok(None);
-        };
-        if count <= request.recent_token_target {
+        count.messages.extend(history[split..].iter().cloned());
+        let size = count_request_input(count, cancellation.clone()).await?;
+        if size.tokens <= request.recent_token_target {
             selected = Some(split);
             right = index;
         } else {
@@ -184,27 +239,16 @@ pub(super) async fn split_for_compaction(
         }
     }
     let split = match selected {
-        Some(0) if !prompt_history.is_empty() => split_points
+        Some(0) if !history.is_empty() => split_points
             .iter()
             .copied()
             .find(|split| *split > 0)
-            .unwrap_or(prompt_history.len()),
+            .unwrap_or(history.len()),
         Some(split) => split,
-        None => prompt_history.len(),
+        None => history.len(),
     };
-    let source_split = prompt_history
-        .get(split)
-        .and_then(|message| {
-            request
-                .history
-                .iter()
-                .position(|source| source.id() == message.id())
-        })
-        .unwrap_or(request.history.len());
-    Ok(Some((
-        request.history[..source_split].to_vec(),
-        prompt_history[split..].to_vec(),
-    )))
+    let recent = history.split_off(split);
+    Ok((history, recent))
 }
 
 pub(super) fn complete_projection(
@@ -391,47 +435,52 @@ impl Runtime {
             attempt,
             route,
             adapter,
-            older,
+            mut older,
             limits,
             effort,
             what_to_keep,
             cancellation,
             dispatch_context,
         } = request;
-        let request_messages = build_summary_request(&older, what_to_keep.as_deref())
-            .map_err(|error| Box::new(SummaryFailure { error, usage: None }))?;
-        let images = self
-            .load_image_attachments(&request_messages, &[])
+        let summary_output_limit = limits.summary_output.min(limits.max_output);
+        let (request_messages, images) = loop {
+            let messages = build_summary_request(&older, what_to_keep.as_deref())
+                .map_err(|error| Box::new(SummaryFailure { error, usage: None }))?;
+            let images = self
+                .load_image_attachments(&messages, &[])
+                .await
+                .map_err(|error| Box::new(SummaryFailure { error, usage: None }))?;
+            let size = count_request_input(
+                CountRequest {
+                    adapter: adapter.clone(),
+                    route: route.clone(),
+                    messages: messages.clone(),
+                    tools: Arc::default(),
+                    max_output_tokens: Some(summary_output_limit),
+                    effort: effort.clone(),
+                    images: images.clone(),
+                },
+                cancellation.clone(),
+            )
             .await
             .map_err(|error| Box::new(SummaryFailure { error, usage: None }))?;
-        let Some(request_tokens) = count_request_input(
-            CountRequest {
-                adapter: adapter.clone(),
-                route: route.clone(),
-                messages: request_messages.clone(),
-                tools: Arc::default(),
-                max_output_tokens: Some(limits.summary_output.min(limits.max_output)),
-                effort: effort.clone(),
-                images: images.clone(),
-            },
-            cancellation.clone(),
-        )
-        .await
-        .map_err(|error| Box::new(SummaryFailure { error, usage: None }))?
-        else {
-            return Err(Box::new(SummaryFailure {
-                error: RuntimeError::ContextCompactionUnavailable,
-                usage: None,
-            }));
+            if size.tokens <= limits.summary_input_limit() {
+                break (messages, images);
+            }
+            if older.len() < 2 {
+                return Err(Box::new(SummaryFailure {
+                    error: RuntimeError::ContextWindowExceeded,
+                    usage: None,
+                }));
+            }
+            // Too long to summarize in one request: leave out the oldest quarter. The saved
+            // transcript keeps it, and a partial summary beats a seat that cannot run again.
+            tracing::warn!(
+                messages = older.len(),
+                "summary leaves out the oldest messages"
+            );
+            older.drain(..older.len().div_ceil(4));
         };
-        let request_budget = limits.budget(request_tokens);
-        if request_budget.needs_compaction {
-            return Err(Box::new(SummaryFailure {
-                error: RuntimeError::ContextWindowExceeded,
-                usage: None,
-            }));
-        }
-        let summary_output_limit = limits.summary_output.min(limits.max_output);
         let turn = self
             .run_provider(
                 run,

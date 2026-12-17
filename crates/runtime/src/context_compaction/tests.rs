@@ -105,15 +105,13 @@ async fn split_uses_provider_count_and_keeps_recent_history_under_target() {
                 images: Vec::new(),
             },
             protected_context: vec![text_message("system")],
-            history: history.clone(),
-            prompt_history: history,
+            history,
             recent_token_target: 24,
         },
         CancellationToken::new(),
     )
     .await
-    .expect("count succeeds")
-    .expect("provider count is supported");
+    .expect("count succeeds");
 
     assert_eq!(split.1.len(), 2);
     assert_eq!(split.0.len(), 6);

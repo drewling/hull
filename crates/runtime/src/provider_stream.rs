@@ -549,7 +549,7 @@ impl Runtime {
                         context_window_tokens: self
                             .route_model_limits(&route)
                             .await
-                            .map(|(window, _)| window),
+                            .map(|limits| limits.context_window),
                     }),
                 };
                 if let Some(active) = &publication.active

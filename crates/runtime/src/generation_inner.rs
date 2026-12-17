@@ -323,39 +323,41 @@ impl Runtime {
                         .iter()
                         .any(|message| message.covered_up_to().is_some());
                     // A recent provider-reported size far below the limit makes the count request
-                    // pure latency; a context-window failure still forces a count and compaction.
-                    let request_count = if !context_window_retry_pending
+                    // pure latency; a context-window failure still forces a compaction.
+                    if !context_window_retry_pending
                         && last_context_tokens
                             .is_some_and(|tokens| compaction_limits.clearly_fits(tokens))
                     {
-                        None
-                    } else {
-                        context_compaction::count_request_input(
-                            context_compaction::CountRequest {
-                                adapter: provider.adapter.clone(),
-                                route: route.clone(),
-                                messages: conversation.clone(),
-                                tools: call_tools.clone(),
-                                max_output_tokens,
-                                effort: effort.clone(),
-                                images: images.clone(),
-                            },
-                            cancellation.clone(),
-                        )
-                        .await?
-                    };
-                    let Some(prompt_tokens) = request_count else {
-                        // No complete provider count is available for this exact request shape.
-                        // Preserve history and let the ordinary request report its own outcome.
                         break 'prepare_compaction;
-                    };
+                    }
+                    let size = context_compaction::count_request_input(
+                        context_compaction::CountRequest {
+                            adapter: provider.adapter.clone(),
+                            route: route.clone(),
+                            messages: conversation.clone(),
+                            tools: call_tools.clone(),
+                            max_output_tokens,
+                            effort: effort.clone(),
+                            images: images.clone(),
+                        },
+                        cancellation.clone(),
+                    )
+                    .await?;
+                    if !size.counted && !compaction_limits.known && !context_window_retry_pending {
+                        // Neither the size nor the limit is known: let the request report its outcome.
+                        break 'prepare_compaction;
+                    }
+                    // What the provider reported for the last response beats an estimate.
+                    let prompt_tokens = last_context_tokens
+                        .filter(|_| !size.counted)
+                        .map_or(size.tokens, |tokens| u32::try_from(tokens).unwrap_or(u32::MAX));
+                    let over_limit = compaction_limits.budget(prompt_tokens).needs_compaction;
+                    // An estimate cannot show that a refused request now fits.
                     compaction_applied = has_existing_summary
-                        && !compaction_limits.budget(prompt_tokens).needs_compaction;
-                    if (compaction_limits.budget(prompt_tokens).needs_compaction
-                        || context_window_retry_pending)
-                        && !compaction_applied
-                    {
-                            let split = context_compaction::split_for_compaction(
+                        && !over_limit
+                        && (size.counted || !context_window_retry_pending);
+                    if (over_limit || context_window_retry_pending) && !compaction_applied {
+                            let (source_prefix, recent) = context_compaction::split_for_compaction(
                                 context_compaction::SplitRequest {
                                     count: context_compaction::CountRequest {
                                         adapter: provider.adapter.clone(),
@@ -370,17 +372,16 @@ impl Runtime {
                                         .chain(stop_continuation.iter().flat_map(|(_, pair)| pair))
                                         .cloned()
                                         .collect(),
-                                    history: compaction_history.clone(),
-                                    prompt_history: prompt_history.to_vec(),
+                                    history: prompt_history.to_vec(),
                                     recent_token_target: compaction_limits.recent_target,
                                 },
                                 cancellation.clone(),
                             )
                             .await?;
-                            let Some((source_prefix, recent)) = split else {
-                                break 'prepare_compaction;
-                            };
                             if source_prefix.is_empty() {
+                                if !size.counted {
+                                    break 'prepare_compaction;
+                                }
                                 provider_error = Some(RuntimeError::PromptExceedsBudget {
                                     prompt_tokens,
                                     budget_tokens: compaction_limits.input_limit(),
@@ -422,9 +423,6 @@ impl Runtime {
                                     }
                                     let retry_original = matches!(
                                         &error,
-                                        RuntimeError::ContextCompactionUnavailable
-                                    ) || matches!(
-                                        &error,
                                         RuntimeError::Provider(provider_error)
                                             if matches!(provider_error.failure_kind(),
                                                 hull_providers::FailureKind::UnsupportedCapability
@@ -455,7 +453,7 @@ impl Runtime {
                                 todo_nudge.as_ref().map(|(nudge, anchor)| (nudge, *anchor)),
                                 stop_continuation.as_ref(),
                             );
-                            let compacted_count = context_compaction::count_request_input(
+                            let compacted_size = context_compaction::count_request_input(
                                 context_compaction::CountRequest {
                                     adapter: provider.adapter.clone(),
                                     route: route.clone(),
@@ -468,12 +466,11 @@ impl Runtime {
                                 cancellation.clone(),
                             )
                             .await?;
-                            let Some(compacted_count) = compacted_count else {
-                                break 'prepare_compaction;
-                            };
-                            if compaction_limits.budget(compacted_count).needs_compaction {
+                            if compacted_size.counted
+                                && compaction_limits.budget(compacted_size.tokens).needs_compaction
+                            {
                                 provider_error = Some(RuntimeError::PromptExceedsBudget {
-                                    prompt_tokens: compacted_count,
+                                    prompt_tokens: compacted_size.tokens,
                                     budget_tokens: compaction_limits.input_limit(),
                                 });
                                 break 'generation_turns;
@@ -497,6 +494,7 @@ impl Runtime {
                             transcript_sequence = transcript_sequence.saturating_add(1);
                             compaction_history.push(summary_message.clone());
                             conversation = compacted;
+                            last_context_tokens = None;
                             compaction_applied = true;
                     }
                     }

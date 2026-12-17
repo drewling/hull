@@ -171,14 +171,12 @@ impl Runtime {
                     images,
                 },
                 protected_context: Vec::new(),
-                history: input.history.clone(),
-                prompt_history: input.history,
+                history: input.history,
                 recent_token_target: input.limits.recent_target,
             },
             input.cancellation.clone(),
         )
-        .await?
-        .ok_or(RuntimeError::ContextCompactionUnavailable)?;
+        .await?;
         if older.is_empty() {
             return Err(RuntimeError::ContextCompactionUnavailable);
         }
