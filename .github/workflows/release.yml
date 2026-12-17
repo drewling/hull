@@ -21,7 +21,10 @@ permissions:
 jobs:
   release:
     name: Build and publish macOS app
-    runs-on: [self-hosted, macOS, ARM64, hull-integrate]
+    runs-on: xcode-27
+    # The Developer ID certificate and notary key are secrets of this environment, which only
+    # main can deploy to. Pull request code never runs here.
+    environment: release
     timeout-minutes: 90
     steps:
       - name: Check out source
@@ -29,9 +32,6 @@ jobs:
         with:
           ref: ${{ github.event.inputs.tag }}
           fetch-depth: 0
-
-      - name: Add cargo and homebrew to PATH
-        run: echo "$HOME/.cargo/bin:/opt/homebrew/bin" >> "$GITHUB_PATH"
 
       - name: Advisories
         run: |
@@ -67,12 +67,35 @@ jobs:
           digest=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts" --jq '.artifacts[] | select(.name == "release-app") | .digest')
           printf 'Published from [Rust CI run %s](%s/%s/actions/runs/%s), artifact `release-app` digest `%s`.\n' "$run" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$run" "$digest" >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Load the Developer ID certificate and notary key
+        env:
+          DEVELOPER_ID_P12: ${{ secrets.DEVELOPER_ID_P12 }}
+          DEVELOPER_ID_P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+          NOTARY_API_KEY: ${{ secrets.NOTARY_API_KEY }}
+        run: |
+          set -euo pipefail
+          [ -n "$DEVELOPER_ID_P12" ] && [ -n "$NOTARY_API_KEY" ] || { echo "The release environment is missing its signing secrets; see CONTRIBUTING.md." >&2; exit 1; }
+          keychain="$RUNNER_TEMP/release.keychain-db"
+          password=$(openssl rand -hex 16)
+          printf '%s' "$DEVELOPER_ID_P12" | base64 -D > "$RUNNER_TEMP/id.p12"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/id.p12" -k "$keychain" -P "$DEVELOPER_ID_P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" "$HOME/Library/Keychains/login.keychain-db"
+          rm "$RUNNER_TEMP/id.p12"
+          printf '%s' "$NOTARY_API_KEY" > "$RUNNER_TEMP/notary.p8"
+
       - name: Sign and package app
         env:
           HULL_RELEASE_TEAM: WD745N3YA9
           TAG: ${{ github.event.inputs.tag }}
+          NOTARY_API_KEY_ID: ${{ secrets.NOTARY_API_KEY_ID }}
+          NOTARY_API_ISSUER: ${{ secrets.NOTARY_API_ISSUER }}
         run: |
           set -euo pipefail
+          notary=(--key "$RUNNER_TEMP/notary.p8" --key-id "$NOTARY_API_KEY_ID" --issuer "$NOTARY_API_ISSUER")
           app="$RUNNER_TEMP/Hull.app"
           archive="$RUNNER_TEMP/Hull-$TAG-macos-arm64.zip"
           tag_version="${TAG#v}"
@@ -106,16 +129,15 @@ jobs:
             printf '%s\n' "$details" | grep -q '^Runtime Version='
           done
           codesign --verify --deep --strict "$app"
-          # Notarize with the runner's hull-notary Keychain profile (xcrun notarytool store-credentials),
-          # then staple so the app opens offline. The ticket sits outside the code signature.
+          # Notarize with the App Store Connect API key, then staple so the app opens offline. The ticket sits outside the code signature.
           ditto -c -k --sequesterRsrc --keepParent "$app" "$RUNNER_TEMP/notarize.zip"
           # notarytool exits 0 for an Invalid verdict, so read the status and fail closed on anything but Accepted.
           # A failed command leaves the status empty, which takes the same path and still prints Apple's log.
-          result=$(xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" --keychain-profile hull-notary --wait --output-format json) || true
+          result=$(xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" "${notary[@]}" --wait --output-format json) || true
           status=$(printf '%s' "$result" | /usr/bin/plutil -extract status raw -o - -) || status="no verdict"
           if [ "$status" != Accepted ]; then
             id=$(printf '%s' "$result" | /usr/bin/plutil -extract id raw -o - -) || true
-            xcrun notarytool log "$id" --keychain-profile hull-notary >&2 || true
+            xcrun notarytool log "$id" "${notary[@]}" >&2 || true
             echo "Apple notarization returned $status for $TAG; nothing was published." >&2
             exit 1
           fi

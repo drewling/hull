@@ -41,7 +41,7 @@ Follow [docs/RUST.md](docs/RUST.md) for code and the shared components and `them
 
 Aim for at most one test line per two production lines across the workspace. The optional local report helps track progress. Share fixtures and combine scenarios that protect the same behavior. Preserve distinct failure paths. The count covers tracked Rust in `crates/`, including test helpers, evals and inline test items. It excludes examples, blank lines and comments. Stage new files before comparing.
 
-Every pull request and every push to `main` runs lint and the full test suite on GitHub's Macs, signed with a certificate made for that job. Release and Dev builds run on a self-hosted Mac, only after changes land on `main`.
+Every pull request and every push to `main` runs lint and the full test suite on GitHub's Macs, signed with a certificate made for that job. Release builds also run on GitHub's Macs. Only the Release workflow can read the `release` environment's secrets, and only `main` can deploy to it: `DEVELOPER_ID_P12` (the Developer ID Application certificate as base64 .p12), `DEVELOPER_ID_P12_PASSWORD`, and an App Store Connect API key for notarization as `NOTARY_API_KEY` (the .p8 contents), `NOTARY_API_KEY_ID` and `NOTARY_API_ISSUER`. Dev builds run on a self-hosted Mac, only after changes land on `main`.
 
 ## Releases
 
