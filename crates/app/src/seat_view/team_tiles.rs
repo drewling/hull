@@ -741,7 +741,9 @@ impl TeamTiles {
         let (label, color) = match status {
             AppSeatStatus::Running => ("Working", theme.status_running),
             AppSeatStatus::Waiting | AppSeatStatus::Stale => (status.label(), theme.status_waiting),
-            AppSeatStatus::Failed => (status.label(), theme.status_error),
+            AppSeatStatus::Failed | AppSeatStatus::ModelUnavailable => {
+                (status.label(), theme.status_error)
+            }
             AppSeatStatus::Idle | AppSeatStatus::Unknown => (status.label(), theme.text_muted),
         };
         let tile = self.tiles.get(&id);

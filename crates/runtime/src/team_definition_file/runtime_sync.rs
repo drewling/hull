@@ -546,7 +546,10 @@ impl Runtime {
             })
             .await
         {
-            Ok(_) => Ok(true),
+            Ok(_) => {
+                self.deliver_messages_waiting_for_a_model();
+                Ok(true)
+            }
             Err(RuntimeError::Store(RuntimeStoreFailure(error)))
                 if is_invalid_team_definition(&error) =>
             {

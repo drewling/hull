@@ -1620,6 +1620,143 @@ async fn explicit_final_answer_settles_both_seats(acknowledgement: &str, blank_f
     assert_eq!(open, 0, "nothing stays open after {acknowledgement:?}");
 }
 
+/// A seat whose saved model is missing keeps its messages and says so; choosing a working model
+/// starts them in order, once each, without a restart.
+#[tokio::test]
+async fn messages_wait_for_a_missing_model_and_start_once_one_is_chosen() {
+    let root = tempfile::tempdir().unwrap();
+    let ids = BusySeat {
+        project: ProjectId::new(),
+        alpha: SeatId::new(),
+        bravo: SeatId::new(),
+        task: TaskId::new(),
+    };
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        text_turn("done"),
+        text_turn("done"),
+        text_turn("done"),
+        text_turn("done"),
+    ]));
+    let runtime = busy_seat_runtime(root.path(), provider.clone(), ids).await;
+    runtime
+        .store_call(move |store| {
+            store.set_seat_model(
+                Some(ids.project),
+                ids.bravo,
+                hull_core::SeatModelRoute {
+                    route_id: "gone".into(),
+                },
+            )
+        })
+        .await
+        .unwrap();
+    for text in ["first request", "second request"] {
+        let (id, task) = (MessageId::new(), TaskId::new());
+        let row = hull_store::PendingMessage {
+            id,
+            seat: ids.bravo,
+            work: Some((ids.project, task)),
+            from_seat: ids.alpha,
+            text: text.into(),
+            display_text: None,
+            created_at: Timestamp::now(),
+            user_message: None,
+        };
+        let work = hull_core::CreateWorkInput {
+            task,
+            scope: Scope::of_project(ids.project),
+            title: text.into(),
+            outcome: text.into(),
+            done_condition: "Replied".into(),
+            owner: ids.bravo,
+            input: vec![saved_input(
+                id,
+                ("Alpha (a teammate on this project)", "Queue / Alpha", text),
+            )],
+        };
+        let saved = row.clone();
+        runtime
+            .store_call(move |store| store.insert_pending_message(&saved, Some((&work, None))))
+            .await
+            .unwrap();
+        runtime.spawn_delivery(row);
+    }
+    let settled = || async {
+        while !runtime.inner.seat_deliveries.lock().unwrap().is_empty()
+            || !runtime.working_seats().is_empty()
+        {
+            tokio::task::yield_now().await;
+        }
+    };
+    let limit = std::time::Duration::from_secs(10);
+    tokio::time::timeout(limit, settled()).await.unwrap();
+    assert_eq!(provider.request_count(), 0);
+    let attention = |snapshot: hull_core::SeatViewSnapshot| {
+        snapshot
+            .seats
+            .into_iter()
+            .find(|seat| seat.seat == ids.bravo)
+            .unwrap()
+            .attention
+    };
+    assert_eq!(
+        attention(runtime.seat_view_snapshot(ids.project, 10).await.unwrap()),
+        hull_core::SeatAttention::NeedsAttention {
+            reason: hull_core::AttentionReason::ModelUnavailable
+        }
+    );
+    runtime
+        .request_seat_model_change(
+            ids.project,
+            ids.bravo,
+            hull_core::SeatModelRoute {
+                route_id: "scripted-route".into(),
+            },
+        )
+        .await
+        .unwrap();
+    tokio::time::timeout(limit, async {
+        loop {
+            let waiting = runtime
+                .store_call(move |store| store.pending_messages(Some(ids.project)))
+                .await
+                .unwrap();
+            if waiting.is_empty() {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        settled().await;
+    })
+    .await
+    .expect("both messages start without a restart");
+    let heard = provider.requests(|requests| {
+        requests
+            .iter()
+            .filter(|request| request.cache_key.as_deref() == Some(&ids.bravo.to_string()))
+            .map(|request| {
+                request
+                    .messages
+                    .iter()
+                    .flat_map(Message::content)
+                    .map(|block| format!("{block:?}"))
+                    .collect::<String>()
+            })
+            .next_back()
+            .unwrap()
+    });
+    let at = |text: &str| {
+        assert_eq!(heard.matches(text).count(), 1, "{text}: {heard}");
+        heard.find(text).unwrap()
+    };
+    assert!(at("first request") < at("second request"));
+    assert_eq!(
+        attention(runtime.seat_view_snapshot(ids.project, 10).await.unwrap()),
+        hull_core::SeatAttention::None
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
 /// Reopens the runtime on an existing data directory.
 async fn busy_seat_runtime_again(
     root: &std::path::Path,

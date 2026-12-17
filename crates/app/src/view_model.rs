@@ -16,6 +16,7 @@ pub enum AppSeatStatus {
     Waiting,
     Idle,
     Failed,
+    ModelUnavailable,
     Stale,
     Unknown,
 }
@@ -27,6 +28,7 @@ impl AppSeatStatus {
             Self::Waiting => "Waiting",
             Self::Idle => "Idle",
             Self::Failed => "Failed",
+            Self::ModelUnavailable => "Model unavailable",
             Self::Stale => "Interrupted",
             Self::Unknown => "Unknown",
         }
@@ -90,6 +92,9 @@ pub(crate) fn app_seat_status_for_view(seat: &SeatView) -> AppSeatStatus {
         SeatAttention::NeedsAttention {
             reason: AttentionReason::Failed,
         } => AppSeatStatus::Failed,
+        SeatAttention::NeedsAttention {
+            reason: AttentionReason::ModelUnavailable,
+        } => AppSeatStatus::ModelUnavailable,
         SeatAttention::NeedsAttention {
             reason: AttentionReason::Stale,
         } => AppSeatStatus::Stale,

@@ -792,8 +792,8 @@ impl Runtime {
     }
 
     /// Hands saved messages to their seats oldest first, so a seat reads them in the order they
-    /// were sent.
-    async fn deliver_saved_messages(&self, project: Option<ProjectId>) {
+    /// were sent. One already waiting in its seat's queue stays where it is.
+    pub(crate) async fn deliver_saved_messages(&self, project: Option<ProjectId>) {
         let messages = match self
             .store_call(move |store| store.pending_messages(project))
             .await
@@ -807,6 +807,24 @@ impl Runtime {
         for message in messages {
             self.spawn_delivery(message);
         }
+    }
+
+    /// Starts saved messages that were waiting for a usable model, in every open project and
+    /// Hull chat.
+    pub(crate) fn deliver_messages_waiting_for_a_model(&self) {
+        let projects: Vec<_> = self
+            .inner
+            .project_host_contexts
+            .read()
+            .map(|contexts| contexts.keys().copied().collect())
+            .unwrap_or_default();
+        let runtime = self.clone();
+        tokio::spawn(async move {
+            runtime.deliver_saved_messages(None).await;
+            for project in projects {
+                runtime.deliver_saved_messages(Some(project)).await;
+            }
+        });
     }
 
     /// Delivers a saved message in the background. A seat's messages start one at a time in the

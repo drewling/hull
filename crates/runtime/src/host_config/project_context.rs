@@ -116,13 +116,16 @@ impl Runtime {
                 scope: crate::hooks::HookScope::Project { root },
             },
         };
-        let mut contexts =
-            self.inner.project_host_contexts.write().map_err(|_| {
-                OpenHostRuntimeError::Runtime(RuntimeError::InvalidToolRegistration)
-            })?;
-        contexts.insert(project, context);
-        drop(contexts);
+        self.inner
+            .project_host_contexts
+            .write()
+            .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::InvalidToolRegistration))?
+            .insert(project, context);
         self.inner.routine_scheduler_changed.notify_one();
+        // A team file changed while the project was closed may name other models, so apply it first.
+        if let Err(error) = self.prepare_project_team_definition(project).await {
+            tracing::warn!(%project, %error, "team file could not be applied");
+        }
         self.deliver_pending_messages(project);
         Ok(())
     }

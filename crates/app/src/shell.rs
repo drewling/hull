@@ -830,6 +830,7 @@ impl AppShell {
                 crate::view_model::app_seat_status_for_view(&self.snapshot.seats[index]),
                 crate::view_model::AppSeatStatus::Waiting
                     | crate::view_model::AppSeatStatus::Failed
+                    | crate::view_model::AppSeatStatus::ModelUnavailable
             )
         }) {
             let index = (self.rail_index + offset) % count;
