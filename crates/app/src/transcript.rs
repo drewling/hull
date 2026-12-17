@@ -497,10 +497,7 @@ fn transcript_message_without_paired_results<'a>(
     pairs: &TranscriptToolPairs,
 ) -> Option<Cow<'a, Message>> {
     let paired = |block: &ContentBlock| matches!(block, ContentBlock::ToolResult(result) if pairs.is_paired(run, result.call_id()));
-    if message.role() == Role::Tool
-        && let [block] = message.content()
-        && paired(block)
-        && presentation::transcript_display_message(message).is_some_and(|(role, _)| role == "Hook")
+    if message.content().iter().any(paired) && presentation::failed_hook_summary(message).is_some()
     {
         return Some(Cow::Borrowed(message));
     }

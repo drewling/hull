@@ -494,7 +494,6 @@ impl TeamTiles {
                 transcript.set_turn_navigator_hidden(true);
                 transcript
             });
-            cx.observe(&transcript, |_, _, cx| cx.notify()).detach();
             self.tiles.insert(
                 seat.seat,
                 Tile {
@@ -835,7 +834,12 @@ impl TeamTiles {
                     .min_h_0()
                     .flex()
                     .flex_col()
-                    .children(tile.map(|tile| tile.transcript.clone()))
+                    // Cached, so a working tile's redraws leave its neighbours' drawings alone.
+                    .children(tile.map(|tile| {
+                        tile.transcript
+                            .clone()
+                            .cached(gpui::StyleRefinement::default().w_full().flex_1().min_h_0())
+                    }))
                     .children(
                         tile.and_then(|tile| super::queued::tile_queue(id, &tile.queued, cx)),
                     ),

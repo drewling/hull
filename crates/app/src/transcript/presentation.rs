@@ -840,7 +840,7 @@ impl Render for TranscriptView {
         div()
             .id("transcript-view")
             .debug_selector(|| "transcript-view".to_owned())
-            .w_full()
+            .size_full()
             .flex_1()
             .min_h_0()
             .flex()
@@ -1485,11 +1485,7 @@ pub(super) fn transcript_display_message(message: &Message) -> Option<(&'static 
     if message.role() == Role::HookNote {
         return Some(("Hook", text));
     }
-    if message.role() == Role::Tool
-        && let [ContentBlock::ToolResult(result)] = message.content()
-        && let hull_core::ToolOutcome::Error { code, message } = result.outcome()
-        && let Some(summary) = pre_tool_use_error_summary(code, message)
-    {
+    if let Some(summary) = failed_hook_summary(message) {
         return Some(("Hook", summary.to_owned()));
     }
     if message.role() == Role::Tool
@@ -1508,6 +1504,19 @@ pub(super) fn hook_diagnostic_summary(text: &str) -> Option<String> {
     (detail == "hook process output was not valid JSON"
         || detail.ends_with("; hook process output was not valid JSON"))
     .then(|| "Invalid JSON output".to_owned())
+}
+
+/// What a tool result says when a hook, not the tool, failed.
+pub(super) fn failed_hook_summary(message: &Message) -> Option<&'static str> {
+    let [ContentBlock::ToolResult(result)] = message.content() else {
+        return None;
+    };
+    match result.outcome() {
+        hull_core::ToolOutcome::Error { code, message } => {
+            pre_tool_use_error_summary(code, message)
+        }
+        _ => None,
+    }
 }
 
 fn pre_tool_use_error_summary(code: &str, message: &str) -> Option<&'static str> {
