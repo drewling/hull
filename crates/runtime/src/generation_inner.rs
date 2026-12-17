@@ -377,6 +377,7 @@ impl Runtime {
                                         .collect(),
                                     history: prompt_history.to_vec(),
                                     recent_token_target: compaction_limits.recent_target,
+                                    max_tokens: compaction_limits.kept_limit(),
                                 },
                                 cancellation.clone(),
                             )
@@ -391,8 +392,6 @@ impl Runtime {
                                 });
                                 break 'generation_turns;
                             }
-                            let mut summary_source = source_prefix.clone();
-                            context_compaction::prune_old_tool_outputs(&mut summary_source);
                             let what_to_keep = compaction_hooks
                                 .prepare(
                                     self,
@@ -408,7 +407,8 @@ impl Runtime {
                                     attempt,
                                     route: route.clone(),
                                     adapter: provider.adapter.clone(),
-                                    older: summary_source,
+                                    older: source_prefix.clone(),
+                                    request: messages.clone(),
                                     limits: compaction_limits,
                                     effort: effort.clone(),
                                     what_to_keep,

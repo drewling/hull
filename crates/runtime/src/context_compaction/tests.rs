@@ -1,7 +1,7 @@
 use super::{
     CompactionLimits, CountRequest, ModelLimits, SplitRequest, count_request_input,
     covered_summary_projection, covered_through, include_complete_tool_groups,
-    prune_old_tool_outputs, split_for_compaction,
+    shorten_tool_outputs, split_for_compaction,
 };
 use crate::RuntimeError;
 use futures_util::stream;
@@ -134,9 +134,11 @@ async fn split_uses_provider_count_and_keeps_recent_history_under_target() {
                 effort: None,
                 images: Vec::new(),
             },
-            protected_context: vec![text_message("system")],
+            // Larger than the target: the fixed prompt must not use up the room for recent messages.
+            protected_context: vec![text_message(&"system".repeat(20))],
             history,
             recent_token_target: 24,
+            max_tokens: 1_000,
         },
         CancellationToken::new(),
     )
@@ -214,7 +216,7 @@ fn pruning_changes_only_prompt_copy_and_preserves_call_ids() {
             },
         ))],
     )];
-    prune_old_tool_outputs(&mut messages);
+    shorten_tool_outputs(&mut messages);
     let ContentBlock::ToolResult(result) = &messages[0].content()[0] else {
         panic!("tool result retained")
     };

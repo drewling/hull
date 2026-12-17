@@ -435,6 +435,14 @@ fn assert_public_compaction_requests(
         }),
         "the summarizer sees the fact at the end of a long tool result"
     );
+    assert!(
+        requests[1].iter().any(|message| {
+            message.content().iter().any(|block| {
+                matches!(block, ContentBlock::Text { text } if text == "Current request:\ninspect the large output and finish")
+            })
+        }),
+        "the summarizer knows what the seat is working on"
+    );
     let user_position = requests[2]
         .iter()
         .position(|message| message.id() == source_id)

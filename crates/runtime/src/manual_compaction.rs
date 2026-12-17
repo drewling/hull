@@ -65,6 +65,7 @@ impl Runtime {
                 route: prepared.route.clone(),
                 adapter: prepared.adapter,
                 older: prepared.older.clone(),
+                request: Vec::new(),
                 limits: prepared.limits,
                 effort: input.effort,
                 what_to_keep: input.what_to_keep,
@@ -176,6 +177,7 @@ impl Runtime {
                 protected_context: Vec::new(),
                 history: input.history,
                 recent_token_target: input.limits.recent_target,
+                max_tokens: input.limits.kept_limit(),
             },
             input.cancellation.clone(),
         )
