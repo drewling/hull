@@ -576,46 +576,56 @@ pub(crate) fn plain_text(text: &str) -> String {
 }
 
 fn plain_line(mut rest: &str) -> String {
-    let mut plain = String::new();
-    while let Some(start) = rest.find(['`', '*']) {
-        plain.push_str(&rest[..start]);
-        rest = &rest[start..];
-        let code = rest.starts_with('`');
-        let mark = if code { '`' } else { '*' };
-        let (marks, after) = rest.split_at(rest.len() - rest.trim_start_matches(mark).len());
-        let opens = code
-            || (marks.len() == 2
-                && plain
-                    .chars()
-                    .last()
-                    .is_none_or(|c| c.is_whitespace() || c == '(')
-                && after.starts_with(|c: char| c.is_alphanumeric() || c == '`'));
+    // Code is settled first, so nothing inside it can be taken for a bold mark.
+    let mut chars: Vec<(char, bool)> = Vec::new();
+    while let Some(start) = rest.find('`') {
+        let (text, code) = rest.split_at(start);
+        chars.extend(text.chars().map(|c| (c, false)));
+        let (marks, after) = code.split_at(code.len() - code.trim_start_matches('`').len());
         let end = after.match_indices(marks).map(|(end, _)| end).find(|&end| {
-            let (inner, next) = (&after[..end], &after[end + marks.len()..]);
-            opens
-                && !inner.ends_with(mark)
-                && !next.starts_with(mark)
-                && (code
-                    // A `**` inside code is part of the code, not the end of the bold text.
- || (inner.matches('`').count() % 2 == 0 && !inner.ends_with(char::is_whitespace)
-                        && next.chars().next().is_none_or(|c| {
-                            c.is_whitespace()
-                                || matches!(c, '.' | ',' | ':' | ';' | '!' | '?' | ')')
-                        })))
+            !after[..end].ends_with('`') && !after[end + marks.len()..].starts_with('`')
         });
-        if let Some(end) = end {
-            if code {
-                plain.push_str(&after[..end]);
-            } else {
-                plain.push_str(&plain_line(&after[..end]));
+        let (literal, next) = end.map_or((marks, after), |end| {
+            (&after[..end], &after[end + marks.len()..])
+        });
+        chars.extend(literal.chars().map(|c| (c, true)));
+        rest = next;
+    }
+    chars.extend(rest.chars().map(|c| (c, false)));
+
+    let at = |index: usize| chars.get(index).map(|(c, _)| *c);
+    let star = |index: usize| chars.get(index) == Some(&('*', false));
+    let mut bold = Vec::new();
+    let mut open = None;
+    for index in 0..chars.len() {
+        let before = index.checked_sub(1);
+        if !(star(index) && star(index + 1)) || star(index + 2) || before.is_some_and(star) {
+            continue;
+        }
+        let (before, after) = (before.and_then(at), at(index + 2));
+        if let Some(start) = open {
+            if before.is_some_and(|c| !c.is_whitespace() && c != '/')
+                && after.is_none_or(|c| {
+                    c.is_whitespace() || matches!(c, '.' | ',' | ':' | ';' | '!' | '?' | ')')
+                })
+            {
+                bold.extend([start, start + 1, index, index + 1]);
+                open = None;
             }
-            rest = &after[end + marks.len()..];
-        } else {
-            plain.push_str(marks);
-            rest = after;
+        } else if before.is_none_or(|c| c.is_whitespace() || c == '(')
+            && chars
+                .get(index + 2)
+                .is_some_and(|(c, code)| *code || c.is_alphanumeric())
+        {
+            open = Some(index);
         }
     }
-    plain + rest
+    chars
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| !bold.contains(index))
+        .map(|(_, (c, _))| c)
+        .collect()
 }
 
 pub(crate) fn needs_message_preview(body: &str) -> bool {

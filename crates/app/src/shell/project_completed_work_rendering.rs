@@ -733,6 +733,11 @@ mod preview_tests {
                 "**Run `rm -rf build/** dist/**`?**",
                 "Run rm -rf build/** dist/**?",
             ),
+            (
+                "**Check ``a`b``** then run `rm build/** dist/**`",
+                "Check a`b then run rm build/** dist/**",
+            ),
+            ("**Delete build/** now?**", "Delete build/** now?"),
             ("**Keep `a/**/b` only.** 2**3", "Keep a/**/b only. 2**3"),
         ] {
             assert_eq!(plain_text(asked), shown);
