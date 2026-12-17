@@ -1,7 +1,6 @@
 name: Rust CI
 
-# No pull_request trigger: fork code must never reach the self-hosted runner. Pull requests run
-# checks.yml on its own.
+# Pull requests run checks.yml on its own.
 on:
   push:
     branches: [main]
@@ -31,25 +30,21 @@ jobs:
   release-build:
     name: Build release app and CLI
     if: github.repository == 'drewling/hull' && startsWith(github.event.head_commit.message, 'chore(release):')
-    runs-on: [self-hosted, macOS, ARM64, hull-integrate]
+    runs-on: xcode-27
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build
         env:
-          CARGO_BUILD_JOBS: "4"
           CARGO_TARGET_DIR: ${{ runner.temp }}/hull-release-target
-          RUSTC_WRAPPER: ""
-          RUSTC_WORKSPACE_WRAPPER: ""
           MESSAGE: ${{ github.event.head_commit.message }}
         run: |
           set -euo pipefail
-          export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
           subject=$(head -n1 <<< "$MESSAGE")
           [[ "$subject" =~ ^chore\(release\):\ (v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?)(\ \(#[0-9]+\))?$ ]] || { echo "Not a release merge subject: $subject" >&2; exit 1; }
           # The app reads this to know which release it is; the Cargo version has no -alpha.N.
           export HULL_VERSION="${BASH_REMATCH[1]}"
-          cargo build -j4 --locked --release -p hull-app -p hull-cli
+          cargo build --locked --release -p hull-app -p hull-cli
           out="$RUNNER_TEMP/release-app"
           mkdir -p "$out"
           cp "$CARGO_TARGET_DIR/release/hull-app" "$CARGO_TARGET_DIR/release/hull" "$out/"
