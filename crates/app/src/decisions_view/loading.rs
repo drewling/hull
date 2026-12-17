@@ -606,7 +606,10 @@ fn format_history_activity(
                 .or(activity.answer_label.as_deref())
                 .unwrap_or("Answer")
         ),
-        hull_core::DecisionActivityKind::Cancelled => "Question cancelled".to_owned(),
+        hull_core::DecisionActivityKind::Cancelled => match activity.reason.as_deref() {
+            Some(reason) => format!("Question withdrawn: {reason}"),
+            None => "Question cancelled".to_owned(),
+        },
     };
     format!(
         "{label} · {}",

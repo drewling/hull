@@ -176,6 +176,7 @@ pub(crate) fn description(name: &str) -> Option<&'static str> {
         "project.read_work_outcome" => Some("Reading a work outcome"),
         "send_message" => Some("Sending a message"),
         "project.ask_user" => Some("Asking a question"),
+        "withdraw_question" => Some("Withdrawing a question"),
         "answer_decision" => Some("Answering a question"),
         "project.read_file" => Some("Reading a file"),
         "project.write_file" | "project.edit" | "project.apply_patch" => Some("Updating files"),

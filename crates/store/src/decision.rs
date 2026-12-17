@@ -163,6 +163,9 @@ enum DecisionActivity<'a> {
         label: &'a str,
         reason: Option<&'a str>,
     },
+    Withdrawn {
+        reason: &'a str,
+    },
 }
 
 fn append_decision_activity(
@@ -178,6 +181,7 @@ fn append_decision_activity(
     let (kind, label, reason) = match action {
         DecisionActivity::Opened => ("decision_opened", None, None),
         DecisionActivity::Answered { label, reason } => ("decision_answered", Some(label), reason),
+        DecisionActivity::Withdrawn { reason } => ("decision_cancelled", None, Some(reason)),
     };
     let label = label.map(|text| text.chars().take(512).collect::<String>());
     let reason = reason.map(|text| text.chars().take(512).collect::<String>());
