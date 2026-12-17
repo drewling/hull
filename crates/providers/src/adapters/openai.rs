@@ -215,6 +215,10 @@ async fn list_openai_models(
 }
 
 impl Provider for OpenAiAdapter {
+    fn image_limits(&self, _route: &Route, _image_count: usize) -> Option<crate::ImageLimits> {
+        Some(crate::ImageLimits::OPENAI)
+    }
+
     fn list_models(
         &self,
         route: &Route,

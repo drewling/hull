@@ -302,7 +302,7 @@ fn anthropic_pins_the_stable_prefix_within_the_breakpoint_limit() {
 }
 
 #[test]
-fn only_routes_to_claude_limit_images() {
+fn routes_limit_images_as_their_provider_does() {
     let base = "http://127.0.0.1:1";
     let anthropic = AnthropicAdapter::new(
         ProviderId::from("anthropic"),
@@ -328,5 +328,6 @@ fn only_routes_to_claude_limit_images() {
         longest(&openrouter, "anthropic/claude-opus-5.5", 21),
         Some(3_000)
     );
-    assert_eq!(longest(&openrouter, "openai/gpt-5.5", 21), None);
+    assert_eq!(longest(&openrouter, "openai/gpt-5.5", 21), Some(5_500));
+    assert_eq!(longest(&openrouter, "google/gemini", 21), None);
 }

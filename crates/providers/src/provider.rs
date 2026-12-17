@@ -107,7 +107,17 @@ pub struct ImageLimits {
     pub max_bytes: usize,
 }
 
+// The largest square OpenAI gets is inside its limit, so every other shape is too.
+const _: () = assert!(ImageLimits::OPENAI.max_side.div_ceil(32).pow(2) <= 30_000);
+
 impl ImageLimits {
+    /// `OpenAI` refuses an image of more than 30,000 patches of 32 by 32 pixels.
+    /// <https://developers.openai.com/api/docs/guides/images-vision>
+    pub const OPENAI: Self = Self {
+        max_side: 5_500,
+        max_bytes: usize::MAX,
+    };
+
     /// Claude's limits for each image in a request that sends `image_count` of them. Images from
     /// history and tool results count too.
     /// <https://platform.claude.com/docs/en/build-with-claude/vision#request-limits>
