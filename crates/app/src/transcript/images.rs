@@ -294,7 +294,7 @@ fn open_lightbox(image: Entity<Arc<Image>>, size: (u32, u32), window: &mut Windo
                     .child(
                         div()
                             .text_size(px(crate::theme::META_SIZE))
-                            .text_color(gpui::white().opacity(0.8))
+                            .text_color(gpui::white())
                             .child(format!("{} × {}", size.0, size.1)),
                     ),
             )
