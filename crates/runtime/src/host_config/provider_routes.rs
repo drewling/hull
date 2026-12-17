@@ -43,7 +43,6 @@ const DEFAULT_OAUTH_ROUTES: &str = r#"{
       "model": "OPENAI_DEFAULT_MODEL",
       "auth": "openai_siwc",
       "effort": "low",
-      "max_output_tokens": 8192,
       "connect_timeout_seconds": 10,
       "stream_idle_timeout_seconds": 600
     },
@@ -55,7 +54,6 @@ const DEFAULT_OAUTH_ROUTES: &str = r#"{
       "model": "ANTHROPIC_DEFAULT_MODEL",
       "auth": "anthropic_subscription_oauth",
       "effort": "low",
-      "max_output_tokens": 8192,
       "connect_timeout_seconds": 10,
       "stream_idle_timeout_seconds": 600
     }
@@ -452,7 +450,8 @@ fn load_host_provider_routes_with_sources(
             route_id,
             ProviderRequestDefaults {
                 effort,
-                max_output_tokens: entry.max_output_tokens,
+                // Sign-in routes were once saved with an 8192 cap no one chose.
+                max_output_tokens: entry.max_output_tokens.filter(|_| oauth_provider.is_none()),
             },
         ));
         routes.push(route);
