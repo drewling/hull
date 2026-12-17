@@ -2,6 +2,16 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.15 (2026-12-17)
+
+### Improved
+
+- Long chats load their newest messages as you read to the end, without a Load next page bar.
+
+### Fixed
+
+- Hull's memory no longer climbs while many seats are busy. With 14 seats working in tiled chats it now stays around 250 MB instead of growing past 3 GB, and Hull goes quiet between turns.
+
 ## v0.1.1-beta.14 (2026-12-16)
 
 ### New
