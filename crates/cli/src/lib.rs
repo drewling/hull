@@ -128,15 +128,16 @@ pub enum CliCommand {
 
 mod args;
 pub use args::{ParseError, parse_args};
+mod command_project;
+pub use command_project::require_project;
 mod compact;
 mod help;
-pub use help::{is_help_request, open_help_runtime};
+pub use help::is_help_request;
 mod init;
 pub use init::is_init_request;
 mod inbox;
 mod runtime_setup;
-use runtime_setup::load_or_create_project_id;
-pub use runtime_setup::{default_data_dir, open_runtime};
+pub use runtime_setup::{default_data_dir, open_command_runtime, open_runtime};
 mod install;
 pub use install::{CliInstall, install_cli};
 mod mcp_server;
@@ -159,13 +160,14 @@ use seat_send::send;
 mod transcript;
 mod work;
 
-/// Executes a request against the same Runtime methods available to the desktop app.
+/// Executes a request in the project its opener found, over the same Runtime methods available to
+/// the desktop app.
 ///
 /// # Errors
 /// Returns an error when Runtime cannot load or submit the requested operation.
 pub async fn execute(
     runtime: &Runtime,
-    project: ProjectId,
+    project: Option<ProjectId>,
     artifact_root: &Path,
     command: &CliCommand,
 ) -> Result<Value, CliError> {
@@ -185,11 +187,13 @@ pub async fn execute(
 /// Returns an error when Runtime cannot load or submit the requested operation.
 pub async fn execute_with_cancellation(
     runtime: &Runtime,
-    project: ProjectId,
+    project: Option<ProjectId>,
     artifact_root: &Path,
     command: &CliCommand,
     cancellation: CancellationToken,
 ) -> Result<Value, CliError> {
+    // Only `projects` works without one, so every other arm takes the project or its error.
+    let project = require_project(project);
     match command {
         CliCommand::VoiceInstall | CliCommand::Auth(_) => Err(CliError(
             "voice install and auth must run through the standalone CLI entrypoint".into(),
@@ -200,18 +204,18 @@ pub async fn execute_with_cancellation(
         CliCommand::Run { .. } | CliCommand::Mcp => Err(CliError(
             "run and mcp require the foreground command runner".into(),
         )),
-        CliCommand::Status => status(runtime, project).await,
+        CliCommand::Status => status(runtime, project?).await,
         CliCommand::Seats => {
-            let snapshot = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
+            let snapshot = runtime.seat_view_snapshot(project?, ROSTER_LIMIT).await?;
             serde_json::to_value(snapshot).map_err(|error| json_error(&error))
         }
         CliCommand::SeatTranscript { seat, cursor } => {
-            transcript::transcript(runtime, project, seat, *cursor, cancellation).await
+            transcript::transcript(runtime, project?, seat, *cursor, cancellation).await
         }
         CliCommand::SeatSend { .. } => {
             Box::pin(send(
                 runtime,
-                project,
+                project?,
                 artifact_root,
                 command,
                 &CancellationToken::new(),
@@ -219,7 +223,7 @@ pub async fn execute_with_cancellation(
             .await
         }
         CliCommand::SeatTurnLimit { seat, limit } => {
-            set_seat_turn_limit(runtime, project, seat, *limit).await
+            set_seat_turn_limit(runtime, project?, seat, *limit).await
         }
         CliCommand::Projects => {
             let page = runtime.list_projects(0, PROJECT_LIST_LIMIT).await?;
@@ -227,14 +231,13 @@ pub async fn execute_with_cancellation(
         }
         CliCommand::WorkCreate {
             seat,
-            project: selected,
             detach,
             prompt,
+            ..
         } => {
             Box::pin(work::work_create(
                 runtime,
-                project,
-                selected.as_deref(),
+                project?,
                 seat.as_deref(),
                 prompt,
                 *detach,
@@ -242,19 +245,12 @@ pub async fn execute_with_cancellation(
             ))
             .await
         }
-        CliCommand::WorkList {
-            project: selected,
-            after,
-        } => work::work_list(runtime, project, selected.as_deref(), after.as_deref()).await,
-        CliCommand::WorkAccept {
-            task,
-            project: selected,
-        } => work::work_accept(runtime, project, selected.as_deref(), task).await,
-        CliCommand::WorkStatus {
-            task,
-            project: selected,
-        } => work::work_status(runtime, project, selected.as_deref(), task).await,
-        CliCommand::Inbox => inbox::inbox(runtime, project).await,
+        CliCommand::WorkList { after, .. } => {
+            work::work_list(runtime, project?, after.as_deref()).await
+        }
+        CliCommand::WorkAccept { task, .. } => work::work_accept(runtime, project?, task).await,
+        CliCommand::WorkStatus { task, .. } => work::work_status(runtime, project?, task).await,
+        CliCommand::Inbox => inbox::inbox(runtime, project?).await,
         CliCommand::InboxAnswer {
             decision,
             option,
@@ -262,7 +258,7 @@ pub async fn execute_with_cancellation(
         } => {
             Box::pin(inbox::answer_inbox(
                 runtime,
-                project,
+                project?,
                 decision,
                 option,
                 response.as_deref(),

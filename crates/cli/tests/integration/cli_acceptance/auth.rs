@@ -21,8 +21,8 @@ fn auth_status_fails_instead_of_reporting_signed_out_when_credential_metadata_is
     assert!(!stderr.contains("not json"));
 }
 
-#[test]
-fn passive_cli_commands_do_not_read_the_openai_siwc_session() {
+#[tokio::test]
+async fn passive_cli_commands_do_not_read_the_openai_siwc_session() {
     let scratch = TempDir::new().unwrap();
     let data_dir = scratch.path().join("hull-data");
     hull_runtime::initialize_host_provider_routes(&data_dir).unwrap();
@@ -31,6 +31,11 @@ fn passive_cli_commands_do_not_read_the_openai_siwc_session() {
         r#"{"version":1,"revision":0,"profiles":{"openai_siwc":{"provider":"openai","credential_ref":"opaque-test-reference"}}}"#,
     )
     .unwrap();
+    let (runtime, _) = cli::open_runtime(&data_dir).await.unwrap();
+    runtime
+        .shutdown(hull_runtime::ShutdownMode::Drain)
+        .await
+        .unwrap();
 
     for args in [
         &["status"][..],

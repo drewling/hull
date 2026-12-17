@@ -1,4 +1,8 @@
-use super::{CliError, ProjectId, Runtime, STORE_COORDINATOR_BUSY_MESSAGE};
+use super::{
+    CliCommand, CliError, PipeOutputFormat, ProjectId, Runtime, STORE_COORDINATOR_BUSY_MESSAGE,
+    ShutdownMode,
+    command_project::{ProjectUse, command_project, require_project},
+};
 use std::{
     env, fs,
     path::{Path, PathBuf},
@@ -19,28 +23,59 @@ pub(super) fn data_directory_creation_error() -> CliError {
     )
 }
 
-/// Opens the app-compatible Store and Runtime for one CLI process.
+/// Opens Hull's data for one command and finds its project.
+///
+/// A reading command opens local data only: no shell environment, provider, MCP server or tool.
+///
+/// # Errors
+/// Returns an error when the data cannot be opened, or a command that changes a project has none.
+pub async fn open_command_runtime(
+    data_dir: &Path,
+    command: &CliCommand,
+) -> Result<(Runtime, Option<ProjectId>), CliError> {
+    let saved = with_data_dir(data_dir, |data_dir| {
+        fs::create_dir_all(data_dir).map_err(|_| data_directory_creation_error())?;
+        saved_project_id(data_dir)
+    })
+    .await?;
+    let folder =
+        env::current_dir().map_err(|error| CliError(format!("read current directory: {error}")))?;
+    let runtime = Runtime::open_local(data_dir).await.map_err(|error| {
+        if error.store_error_kind() == Some(hull_runtime::RuntimeStoreErrorKind::CoordinatorBusy) {
+            CliError(STORE_COORDINATOR_BUSY_MESSAGE.into())
+        } else {
+            CliError(format!("open local Hull Store: {error}"))
+        }
+    })?;
+    if let Some(backup) = runtime.data_reset().await? {
+        eprintln!("Hull started with fresh data. Old data is kept in the data folder as {backup}.");
+    }
+    let project = command_project(&runtime, data_dir, saved, command, folder).await?;
+    if ProjectUse::of(command) == ProjectUse::Read {
+        return Ok((runtime, project));
+    }
+    // The host Runtime binds its tools and hooks to a known project, so it opens second.
+    let project = require_project(project)?;
+    runtime.shutdown(ShutdownMode::Drain).await?;
+    let runtime = Box::pin(open_project_host(data_dir, project)).await?;
+    Ok((runtime, Some(project)))
+}
+
+/// Opens Hull's data as `hull -p` does in the current folder.
 ///
 /// # Errors
 /// Returns an error when the data directory, Store, or Runtime cannot be opened.
 pub async fn open_runtime(data_dir: &Path) -> Result<(Runtime, ProjectId), CliError> {
-    Box::pin(open_runtime_inner(data_dir)).await
+    let prompt = CliCommand::Pipe {
+        prompt: None,
+        output_format: PipeOutputFormat::Text,
+        verbose: false,
+    };
+    let (runtime, project) = open_command_runtime(data_dir, &prompt).await?;
+    Ok((runtime, require_project(project)?))
 }
 
-async fn open_runtime_inner(data_dir: &Path) -> Result<(Runtime, ProjectId), CliError> {
-    let runtime_data_dir = data_dir.to_path_buf();
-    let setup_data_dir = runtime_data_dir.clone();
-    // Dropping this future does not stop an already-started blocking task. Workspace setup may
-    // therefore finish in the background; Store acquisition remains the subsequent coordinator-gated step.
-    let (project, launch_root) = tokio::task::spawn_blocking(move || {
-        fs::create_dir_all(&setup_data_dir).map_err(|_| data_directory_creation_error())?;
-        let project = load_or_create_project_id(&setup_data_dir)?;
-        let launch_root = env::current_dir()
-            .map_err(|error| CliError(format!("read current directory: {error}")))?;
-        Ok::<_, CliError>((project, launch_root))
-    })
-    .await
-    .map_err(|_| CliError("initialize CLI workspace: blocking worker failed".into()))??;
+async fn open_project_host(data_dir: &Path, project: ProjectId) -> Result<Runtime, CliError> {
     let inherited: Vec<_> = env::vars_os().collect();
     let shell = inherited
         .iter()
@@ -54,58 +89,62 @@ async fn open_runtime_inner(data_dir: &Path) -> Result<(Runtime, ProjectId), Cli
     )
     .await
     .map_err(|_| CliError("Login shell environment is unavailable.".into()))?;
-    let opened = match hull_runtime::open_host_runtime(
-        &runtime_data_dir,
-        project,
-        &launch_root,
-        shell_environment,
-    )
-    .await
+    let runtime = match hull_runtime::open_host_runtime(data_dir, project, shell_environment).await
     {
-        Ok(opened) => opened,
+        Ok(opened) => opened.runtime,
         Err(hull_runtime::OpenHostRuntimeError::CoordinatorBusy { direct: true, .. }) => {
             return Err(CliError(STORE_COORDINATOR_BUSY_MESSAGE.to_owned()));
         }
         Err(error) => return Err(CliError(format!("open Hull Runtime: {error}"))),
     };
-    if let Some(backup) = &opened.data_reset {
-        eprintln!("Hull started with fresh data. Old data is kept in the data folder as {backup}.");
-    }
-    let runtime = opened.runtime;
-    let project = runtime
-        .ensure_workspace_project(project, "My workspace", launch_root)
-        .await?;
     if let Err(_error) = runtime.ensure_default_project_lead(project).await {
         eprintln!("Lead team management is unavailable. Ordinary project work can continue.");
     }
-    Ok((runtime, project))
+    Ok(runtime)
+}
+
+/// Runs file work on the data directory off the async threads.
+pub(super) async fn with_data_dir<T: Send + 'static>(
+    data_dir: &Path,
+    work: fn(&Path) -> Result<T, CliError>,
+) -> Result<T, CliError> {
+    let data_dir = data_dir.to_path_buf();
+    tokio::task::spawn_blocking(move || work(&data_dir))
+        .await
+        .map_err(|_| CliError("read workspace identity: blocking worker failed".into()))?
+}
+
+/// The project an earlier prompt started, if any.
+pub(super) fn saved_project_id(data_dir: &Path) -> Result<Option<ProjectId>, CliError> {
+    match fs::read_to_string(data_dir.join("project-id")) {
+        Ok(value) => parse_project_id(&value).map(Some),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(CliError(format!("read workspace identity: {error}"))),
+    }
 }
 
 pub(super) fn load_or_create_project_id(data_dir: &Path) -> Result<ProjectId, CliError> {
+    if let Some(project) = saved_project_id(data_dir)? {
+        return Ok(project);
+    }
     let path = data_dir.join("project-id");
-    match fs::read_to_string(&path) {
-        Ok(value) => parse_project_id(&value),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            let project = ProjectId::new();
-            let temporary_path = data_dir.join(format!(".project-id-{}.tmp", project.as_uuid()));
-            let create_result = fs::write(&temporary_path, project.as_uuid().to_string())
-                .and_then(|()| fs::hard_link(&temporary_path, &path));
-            if let Err(error) = fs::remove_file(&temporary_path)
-                && error.kind() != std::io::ErrorKind::NotFound
-            {
-                tracing::warn!(%error, path = %temporary_path.display(), "could not remove temporary workspace identity");
-            }
-            match create_result {
-                Ok(()) => Ok(project),
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                    let value = fs::read_to_string(&path)
-                        .map_err(|error| CliError(format!("read workspace identity: {error}")))?;
-                    parse_project_id(&value)
-                }
-                Err(error) => Err(CliError(format!("write workspace identity: {error}"))),
-            }
+    let project = ProjectId::new();
+    let temporary_path = data_dir.join(format!(".project-id-{}.tmp", project.as_uuid()));
+    let create_result = fs::write(&temporary_path, project.as_uuid().to_string())
+        .and_then(|()| fs::hard_link(&temporary_path, &path));
+    if let Err(error) = fs::remove_file(&temporary_path)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!(%error, path = %temporary_path.display(), "could not remove temporary workspace identity");
+    }
+    match create_result {
+        Ok(()) => Ok(project),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            let value = fs::read_to_string(&path)
+                .map_err(|error| CliError(format!("read workspace identity: {error}")))?;
+            parse_project_id(&value)
         }
-        Err(error) => Err(CliError(format!("read workspace identity: {error}"))),
+        Err(error) => Err(CliError(format!("write workspace identity: {error}"))),
     }
 }
 

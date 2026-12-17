@@ -44,7 +44,7 @@ pub(super) async fn run_pipe(
     if !local_help && verbose {
         eprintln!("Running one task on the Hull CLI seat...");
     }
-    let result = run_prompt(data_dir, &prompt, local_help).await?;
+    let result = run_prompt(data_dir, &prompt).await?;
     if output_format == cli::PipeOutputFormat::StreamJson {
         for event in result["events"].as_array().into_iter().flatten() {
             println!(
@@ -71,11 +71,7 @@ pub(super) async fn run_pipe(
 }
 
 /// Runs the prompt in the Hull app when it owns the workspace, otherwise in this process.
-async fn run_prompt(
-    data_dir: &Path,
-    prompt: &str,
-    local_help: bool,
-) -> Result<serde_json::Value, (String, bool)> {
+async fn run_prompt(data_dir: &Path, prompt: &str) -> Result<serde_json::Value, (String, bool)> {
     let fail = |error: cli::CliError| (error.to_string(), false);
     if let Some(result) = cli::execute_pipe_in_app(data_dir, prompt)
         .await
@@ -83,12 +79,15 @@ async fn run_prompt(
     {
         return Ok(result);
     }
-    let opened = if local_help {
-        cli::open_help_runtime(data_dir).await
-    } else {
-        cli::open_runtime(data_dir).await
+    let command = cli::CliCommand::Pipe {
+        prompt: Some(prompt.to_owned()),
+        output_format: cli::PipeOutputFormat::Text,
+        verbose: false,
     };
-    let (runtime, project) = opened.map_err(fail)?;
+    let (runtime, project) = cli::open_command_runtime(data_dir, &command)
+        .await
+        .map_err(fail)?;
+    let project = cli::require_project(project).map_err(fail)?;
     let artifact_root = data_dir.join("artifacts");
     let result = cli::run_pipe_prompt(
         &runtime,

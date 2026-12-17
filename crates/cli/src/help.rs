@@ -1,9 +1,9 @@
 //! Local slash-help dispatch. Discovery never expands or executes a command.
 
-use super::{CliError, Path, ProjectId, Runtime, SeatId};
+use super::{CliError, ProjectId, Runtime, SeatId};
 use hull_runtime::commands::{CommandKind, CommandRegistry, CommandScope};
 use serde_json::{Value, json};
-use std::{env, fs};
+use std::env;
 
 /// Recognizes the reserved help operation, not similarly named custom commands.
 #[must_use]
@@ -11,37 +11,6 @@ pub fn is_help_request(text: &str) -> bool {
     text.trim_start()
         .strip_prefix("/help")
         .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
-}
-
-/// Opens local command discovery without provider, credential, MCP or tool initialization.
-/// A fresh workspace may gain its project record, but no seat, task or run is created.
-///
-/// # Errors
-/// Returns an error if local workspace identity, Store ownership or project data is unavailable.
-pub async fn open_help_runtime(data_dir: &Path) -> Result<(Runtime, ProjectId), CliError> {
-    let setup_dir = data_dir.to_path_buf();
-    let (project, root) = tokio::task::spawn_blocking(move || {
-        fs::create_dir_all(&setup_dir)
-            .map_err(|_| super::runtime_setup::data_directory_creation_error())?;
-        let project = super::load_or_create_project_id(&setup_dir)?;
-        let root = env::current_dir()
-            .map_err(|error| CliError(format!("read current directory: {error}")))?;
-        Ok::<_, CliError>((project, root))
-    })
-    .await
-    .map_err(|_| CliError("open local help: blocking worker failed".into()))??;
-    let runtime = Runtime::open_local(data_dir).await.map_err(|error| {
-        if error.store_error_kind() == Some(hull_runtime::RuntimeStoreErrorKind::CoordinatorBusy) {
-            CliError(super::STORE_COORDINATOR_BUSY_MESSAGE.into())
-        } else {
-            CliError(format!("open local Hull Store: {error}"))
-        }
-    })?;
-    runtime.pin_project_roots().await?;
-    let project = runtime
-        .ensure_workspace_project(project, "My workspace", root)
-        .await?;
-    Ok((runtime, project))
 }
 
 pub(super) async fn dispatch(

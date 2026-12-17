@@ -9,6 +9,12 @@ With Hull open, status, seat, work, inbox and project commands run inside the ap
 
 `hull -p` sends its prompt (stdin included) to the app's CLI seat and prints the answer in the terminal. Once the app has it, a lost connection never resubmits it, and Ctrl-C stops that run only. `hull run`, `auth` and `voice install` always run in the terminal and need Hull closed or another `HULL_DATA_DIR`.
 
+## Which project a command uses
+
+A command uses the project whose folder you run it in, including folders added to that project. In any other folder it uses the project `hull -p` started, if there is one. `--project ID` on the work commands overrides both.
+
+Only `hull -p PROMPT` starts a project: with none to use, it creates "My workspace" in the current folder. `hull projects` needs no project. Every other command that needs one says so and creates nothing.
+
 ## Commands
 
 - `hull auth login openai|anthropic [--route ID]`, `hull auth logout PROVIDER`, `hull auth status [--check]`: the check reads the saved session and sends no model request.

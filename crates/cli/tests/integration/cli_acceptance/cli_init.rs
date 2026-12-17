@@ -1,11 +1,14 @@
 //! Actual CLI preview checks share the isolated provider-free help fixture.
-use super::cli_help::{assert_unique_host_lead, command, durable_counts, fixture, succeeded};
+use super::cli_help::{
+    add_project, assert_unique_host_lead, command, durable_counts, fixture, succeeded,
+};
 use serde_json::Value;
 use std::fs;
 
-#[test]
-fn init_previews_missing_and_existing_instructions_without_rewriting() {
+#[tokio::test]
+async fn init_previews_missing_and_existing_instructions_without_rewriting() {
     let root = fixture();
+    add_project(root.path(), "project").await;
     let target = root.path().join("project/AGENTS.md");
     let first = command(root.path())
         .args(["-p", "/init", "--output-format", "stream-json"])
@@ -21,15 +24,9 @@ fn init_previews_missing_and_existing_instructions_without_rewriting() {
             .unwrap()
             .contains("Starter proposal")
     );
-    assert!(
-        value["bootstrap_notice"]
-            .as_str()
-            .unwrap()
-            .contains("identity/project")
-    );
     assert!(!target.exists());
     let before = durable_counts(root.path());
-    // The Hull seat plus the workspace project's lead.
+    // The Hull seat plus the project's lead.
     assert_eq!((before.0, before.1, before.2), (2, 0, 0));
     assert_unique_host_lead(root.path());
     let original = "# Human instructions\r\n\nKeep café exactly.\n";
@@ -54,11 +51,11 @@ fn init_previews_missing_and_existing_instructions_without_rewriting() {
 }
 
 #[cfg(unix)]
-#[test]
-fn init_rejects_unsafe_or_unreadable_instruction_targets_without_work() {
+#[tokio::test]
+async fn init_rejects_unsafe_or_unreadable_instruction_targets_without_work() {
     use std::os::unix::{ffi::OsStrExt, fs::symlink};
     let root = fixture();
-    succeeded(&command(root.path()).args(["-p", "/help"]).output().unwrap());
+    add_project(root.path(), "project").await;
     let before = durable_counts(root.path());
     let target = root.path().join("project/AGENTS.md");
     let outside = root.path().join("outside.md");

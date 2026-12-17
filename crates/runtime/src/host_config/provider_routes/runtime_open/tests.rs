@@ -2,7 +2,7 @@ use super::*;
 use crate::{HostProviderRouteSettings, ProviderRegistration, ShutdownMode};
 use hull_core::{Message, Role, RunId, RunState, RunTarget, Scope, SeatId, SeatModelRoute, TaskId};
 use hull_providers::{ProviderId, Route, RouteId};
-use std::sync::Arc;
+use std::{fs, sync::Arc};
 
 fn scripted_routes_runtime(data_dir: &Path, turns: Vec<crate::testing::Turn>) -> (Runtime, Store) {
     let store = Store::open(data_dir.join("hull.sqlite")).unwrap();
@@ -127,7 +127,7 @@ async fn environment(root: &Path) -> crate::ShellEnvironment {
 
 async fn open_invalid_runtime(root: &Path, project: ProjectId) -> OpenHostRuntime {
     fs::write(root.join("provider-routes.json"), b"{").unwrap();
-    open_host_runtime(root, project, root, environment(root).await)
+    open_host_runtime(root, project, environment(root).await)
         .await
         .unwrap()
 }
@@ -256,12 +256,11 @@ async fn startup_failure_reports_the_moved_database() {
     let result = open_host_runtime(
         directory.path(),
         ProjectId::new(),
-        &directory.path().join("missing"),
         environment(directory.path()).await,
     )
     .await;
     let Err(error) = result else {
-        panic!("missing project root must fail")
+        panic!("a project missing from fresh data must fail")
     };
     assert!(
         matches!(error, OpenHostRuntimeError::DataReset { ref backup, .. } if backup == "hull.sqlite.v77.bak")
@@ -312,14 +311,9 @@ async fn broken_project_mcp_does_not_block_host_and_explicit_import_fails() {
         .await
         .unwrap();
     drop(reopened);
-    let project_host = open_host_runtime(
-        &data_dir,
-        project,
-        &project_root,
-        environment(directory.path()).await,
-    )
-    .await
-    .unwrap();
+    let project_host = open_host_runtime(&data_dir, project, environment(directory.path()).await)
+        .await
+        .unwrap();
     project_host
         .runtime
         .shutdown(ShutdownMode::Drain)
