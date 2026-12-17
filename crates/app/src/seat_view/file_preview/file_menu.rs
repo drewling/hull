@@ -253,12 +253,15 @@ fn trash(path: &Path) -> Result<Option<String>, String> {
 }
 
 fn open_with(file: &Path, app: &Path) -> Result<Option<String>, String> {
-    let opened = std::process::Command::new("/usr/bin/open")
-        .arg("-a")
-        .args([app, file])
-        .output();
+    // The file may have changed while the menu or picker was open.
+    let opened = links::safe_external_file(file).map(|file| {
+        std::process::Command::new("/usr/bin/open")
+            .arg("-a")
+            .args([app, &file])
+            .output()
+    });
     match opened {
-        Ok(output) if output.status.success() => Ok(None),
+        Some(Ok(output)) if output.status.success() => Ok(None),
         _ => Err(format!(
             "Couldn’t open {} with {}",
             item_name(file),

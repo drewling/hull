@@ -280,11 +280,11 @@ async fn a_fresh_start_waits_for_open_work_then_applies_once() {
         let seen = |request: usize| format!("{:?}", requests[request].messages);
         // The unanswered question keeps the chat; then one task starts without it.
         assert!(seen(2).contains("first answer"));
-        assert!(seen(3).contains("requested by Scout: Docs are done"));
+        assert!(seen(3).contains("starts fresh") && !seen(3).contains("Docs are done"));
         assert!(!seen(3).contains("first answer") && !seen(3).contains("second answer"));
         assert!(seen(4).contains("third answer") && !seen(4).contains("second answer"));
         assert!(!seen(4).contains("starts fresh"));
-        assert!(seen(7).contains("requested by Lead: New area"));
+        assert!(seen(7).contains("starts fresh") && !seen(7).contains("New area"));
         assert!(!seen(7).contains("fourth answer"));
         assert!(
             [3, 7]

@@ -1038,12 +1038,18 @@ impl Store {
     }
 
     /// Whether `task` only delivered a reply to `owner` and no request is waiting on what `owner`
-    /// does with it, so a turn that has nothing to add finishes it.
+    /// does with it, nor did one join `run`, so a turn that has nothing to add finishes it.
     ///
     /// # Errors
     /// Returns an error if the read fails or a stored ID is malformed.
-    pub fn reply_needs_no_answer(&self, task: TaskId, owner: SeatId) -> Result<bool, StoreError> {
-        if self.open_request(task, owner)?.is_some() {
+    pub fn reply_needs_no_answer(
+        &self,
+        run: RunId,
+        task: TaskId,
+        owner: SeatId,
+    ) -> Result<bool, StoreError> {
+        if self.open_request(task, owner)?.is_some() || !self.open_requests(run, owner)?.is_empty()
+        {
             return Ok(false);
         }
         self.with_connection(|connection| {

@@ -110,18 +110,24 @@ pub(super) async fn missing_answer(
     }
     runtime
         .store_call(move |store| {
-            if store.reply_needs_no_answer(task, owner)? {
+            if store.reply_needs_no_answer(run, task, owner)? {
                 return Ok(None);
             }
-            let waiting = match store.open_request(task, owner)? {
-                Some((_, requester, _)) if requester != owner => {
-                    store.seat_label(requester)?.map(|(name, _)| name)
+            let mut waiting = Vec::new();
+            for (_, requester, _) in store.open_requests(run, owner)? {
+                if let Some((name, _)) = store.seat_label(requester)?
+                    && !waiting.contains(&name)
+                {
+                    waiting.push(name);
                 }
-                _ => None,
+            }
+            let waiting = match waiting.as_slice() {
+                [] => "someone is".to_owned(),
+                [name] => format!("{name} is"),
+                names => format!("{} are", names.join(" and ")),
             };
             Ok(Some(format!(
-                "Your last response was empty, and {} still waiting for your answer to this work. Reply now with the result, or with what is done and what you are still waiting for. An empty reply ends this work as failed.",
-                waiting.map_or_else(|| "someone is".to_owned(), |name| format!("{name} is")),
+                "Your last response was empty, and {waiting} still waiting for your answer. Reply now with the result, or with what is done and what you are still waiting for. An empty reply ends this work as failed.",
             )))
         })
         .await

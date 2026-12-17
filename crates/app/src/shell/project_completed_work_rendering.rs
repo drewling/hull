@@ -275,7 +275,15 @@ fn plain_preview(preview: &str, cut: bool) -> String {
     let plain = preview
         .lines()
         .filter(|line| !line.trim_start().starts_with("```"))
-        .map(|line| line.trim_start_matches(['#', ' ']).replace(['*', '`'], ""))
+        .map(|line| {
+            let heading = line.trim_start().trim_start_matches('#');
+            let text = if heading.starts_with(' ') {
+                heading.trim_start()
+            } else {
+                line
+            };
+            text.replace("**", "").replace('`', "")
+        })
         .collect::<Vec<_>>()
         .join("\n");
     if cut { cut_text(&plain) } else { plain }
@@ -722,7 +730,10 @@ mod preview_tests {
             ),
             "Yes\nlet x = 1;\nand the rest of…"
         );
-        assert_eq!(plain_preview("## **Yes**", false), "Yes");
+        assert_eq!(
+            plain_preview("## **Yes**, `*.rs`\n#12 is 2 * 3", false),
+            "Yes, *.rs\n#12 is 2 * 3"
+        );
         assert_eq!(cut_text("a long ti"), "a long…");
     }
 }

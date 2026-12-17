@@ -440,9 +440,7 @@ impl Runtime {
                             };
                             self.record_response_usage(usage_source, summary_usage).await;
 
-                            let covered_through = source_prefix
-                                .last()
-                                .map(Message::id)
+                            let covered_through = context_compaction::covered_through(&source_prefix)
                                 .ok_or(RuntimeError::ContextWindowExceeded)?;
                             let summary_message = summary.with_covered_up_to(covered_through);
                             let compacted_history = std::iter::once(summary_message.clone())
@@ -772,7 +770,7 @@ impl Runtime {
                         if final_text.trim().is_empty()
                             && !matches!(
                                 self.store_call(move |store| {
-                                    store.reply_needs_no_answer(task, owner)
+                                    store.reply_needs_no_answer(run, task, owner)
                                 })
                                 .await,
                                 Ok(true)

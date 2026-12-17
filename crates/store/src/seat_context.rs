@@ -75,7 +75,7 @@ impl Store {
                     "UPDATE seats SET context_start_id=?2 WHERE id=?1",
                     params![
                         seat.to_string(),
-                        crate::chat_reset::shown_from(&transaction, seat)?
+                        crate::chat_reset::start_before(&transaction, seat, found.run_rowid)?
                     ],
                 )?;
             }

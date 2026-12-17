@@ -280,7 +280,8 @@ impl Runtime {
                 .map(|message| message.seat)
                 .collect();
             for seat in &mut snapshot.seats {
-                if seat.execution == hull_core::ExecutionState::Idle
+                if registry.host_settings.is_some()
+                    && seat.execution == hull_core::ExecutionState::Idle
                     && waiting.contains(&seat.seat)
                     && crate::seat_model::resolve_target_route(
                         &registry,

@@ -53,15 +53,15 @@ impl Runtime {
             .as_ref()
             .map(|target| target.absolute_path.clone())
             .unwrap_or_else(|| root.join(&path));
-        if let Some(outcome) = self.read_image(context, &path, &resolved_path).await? {
+        let paged = ["offset", "max_bytes", "version"]
+            .iter()
+            .any(|field| call.arguments().get(field).is_some());
+        if !paged && let Some(outcome) = self.read_image(context, &path, &resolved_path).await? {
             return Ok(outcome);
         }
         let identity = target.map(|target| target.identity);
         let owner = context.owner;
         let key = (project, owner, context.run, tool_round, path.clone());
-        let paged = ["offset", "max_bytes", "version"]
-            .iter()
-            .any(|field| call.arguments().get(field).is_some());
         let result = if paged {
             let request = match paging::Request::parse(call.arguments()) {
                 Ok(request) => request,

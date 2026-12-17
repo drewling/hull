@@ -2412,7 +2412,7 @@ async fn several_requests_from_one_seat_in_one_turn_get_one_reply() {
                 "{reply}"
             );
         });
-        let store = hull_store::Store::open(root.path().join("hull.sqlite")).unwrap();
+        let store = hull_store::Store::open(root.path().join("store.sqlite")).unwrap();
         assert!(store.unanswered_requests().unwrap().is_empty());
         assert!(store.pending_messages(None).unwrap().is_empty());
         assert!(
@@ -2421,6 +2421,142 @@ async fn several_requests_from_one_seat_in_one_turn_get_one_reply() {
                 .unwrap()
                 .is_empty()
         );
+    }
+}
+
+/// A turn that needs no answer of its own still owes one to a request that joined it, so a blank
+/// ending is asked about once. A question the seat withdraws later leaves nothing to resume the
+/// work that asked it, so whoever wanted that work hears why.
+#[tokio::test]
+async fn joined_requests_and_withdrawn_questions_are_still_answered() {
+    for withdraws in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let (started, release) = (
+            Arc::new(tokio::sync::Notify::new()),
+            Arc::new(tokio::sync::Notify::new()),
+        );
+        let decision = Arc::new(std::sync::Mutex::new(String::new()));
+        let id = decision.clone();
+        let mut provider = ScriptedProvider::new(Vec::new()).with_responder(move |call, _| {
+            match (withdraws, call) {
+                (true, 0) => tool_turn(
+                    "ask",
+                    "project.ask_user",
+                    serde_json::json!({"question": "Which logs?", "options": ["Old", "New"]}),
+                ),
+                (true, 1) => tool_turn(
+                    "withdraw",
+                    "withdraw_question",
+                    serde_json::json!({"decision_id": *id.lock().unwrap(), "reason": "The logs are gone."}),
+                ),
+                (false, 0) => tool_turn(
+                    "read",
+                    "project.read_file",
+                    serde_json::json!({"path":"missing.txt"}),
+                ),
+                (false, 1) => text_turn(" "),
+                _ => text_turn("The logs are fine."),
+            }
+        });
+        if !withdraws {
+            provider = provider.with_gate_at_call(0, started.clone(), release.clone());
+        }
+        let provider = Arc::new(provider);
+        let ids = BusySeat {
+            project: ProjectId::new(),
+            alpha: SeatId::new(),
+            bravo: SeatId::new(),
+            task: TaskId::new(),
+        };
+        let runtime = busy_seat_runtime_with_tools(
+            root.path(),
+            provider.clone(),
+            ids,
+            vec![ToolRegistration::project_file_read(
+                ids.project,
+                root.path().to_path_buf(),
+            )],
+        )
+        .await;
+        let tell = async |text: &str, settles: Settle| {
+            runtime
+                .queue_seat_message(
+                    (Some(ids.project), ids.bravo),
+                    ids.alpha,
+                    (text.into(), None),
+                    None,
+                    None,
+                    settles,
+                )
+                .await
+                .unwrap();
+        };
+        // Bravo asked Alpha this earlier, so Alpha's answer needs none back.
+        let asked = TaskId::new();
+        rusqlite::Connection::open(root.path().join("store.sqlite"))
+            .unwrap()
+            .execute(
+                "INSERT INTO tasks(id,project_id,title,owner,requester_seat) VALUES(?1,?2,'Server',?3,?4)",
+                [
+                    asked.to_string(),
+                    ids.project.to_string(),
+                    ids.alpha.to_string(),
+                    ids.bravo.to_string(),
+                ],
+            )
+            .unwrap();
+        let answer = || Settle::Request {
+            tasks: vec![asked],
+            title: "Server".into(),
+        };
+        let idle = async |calls: usize| {
+            tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                while provider.request_count() < calls || !runtime.working_seats().is_empty() {
+                    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .expect("the seats finish");
+        };
+        if withdraws {
+            tell("check the logs", Settle::No).await;
+            idle(1).await;
+            let context =
+                crate::DecisionReadContext::for_local_user_including_host(vec![ids.project]);
+            let waiting = runtime
+                .decision_inbox_page(&context, crate::DecisionInboxFilter::WaitingOnYou, None, 10)
+                .await
+                .unwrap();
+            *decision.lock().unwrap() = waiting.decisions[0].request.id.to_string();
+            tell("the logs were deleted", answer()).await;
+        } else {
+            tell("the server moved", answer()).await;
+            started.notified().await;
+            tell("check the logs", Settle::No).await;
+            until_queued(&runtime, Some(ids.project), ids.bravo, 1).await;
+            release.notify_one();
+        }
+        idle(4).await;
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+        assert_eq!(provider.request_count(), 4, "one answer starts one turn");
+        let heard = provider.requests(|requests| {
+            requests
+                .iter()
+                .map(|request| format!("{:?}", request.messages))
+                .filter(|messages| messages.contains("Message from Bravo"))
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(heard.len(), 1, "{heard:?}");
+        assert!(
+            heard[0].contains(if withdraws {
+                "The logs are gone."
+            } else {
+                "The logs are fine."
+            }),
+            "{heard:?}"
+        );
+        let store = hull_store::Store::open(root.path().join("store.sqlite")).unwrap();
+        assert!(store.unanswered_requests().unwrap().is_empty());
     }
 }
 

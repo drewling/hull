@@ -177,6 +177,11 @@ const TOOL_GROUPS: [(&str, &[ToolEntry]); 5] = [
                 "Ask you a question and wait for your answer.",
             ),
             (
+                "withdraw_question",
+                "Withdraw question",
+                "Take back its own question when it no longer needs an answer.",
+            ),
+            (
                 "answer_decision",
                 "Answer for you",
                 "Make an ordinary decision for you while you’re Away.",

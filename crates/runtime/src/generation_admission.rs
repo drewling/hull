@@ -130,30 +130,25 @@ pub(super) async fn prepare(
         Some((scope, _)) => (Some(scope.project()), input.owner),
         None => (None, hull_core::SeatId::HULL_LEAD),
     };
-    if let Some((_, task)) = input.work {
-        let (owner, run) = (input.owner, input.run);
-        if let Some(request) = runtime
-            .store_call(move |store| store.apply_chat_reset(owner, run, task))
-            .await?
-        {
-            input.messages.insert(
-                0,
-                Message::new(
-                    stable_synthetic_message_id("fresh-start", &format!("{owner}:{run}")),
-                    Role::System,
-                    vec![ContentBlock::Text {
-                        text: format!("This chat starts fresh with this task, as requested by {request}\nUse search_chat_history if the task refers to earlier messages."),
-                    }],
-                ),
-            );
-        }
-    }
-    let prior_chat_history = runtime
+    let mut prior_chat_history = runtime
         .load_generation_chat_history(history_project, history_seat)
         .await?;
 
-    let (admission, transcript_history, prior_transcript_sequence) =
+    let ((admission, fresh), transcript_history, prior_transcript_sequence) =
         prepare_first_admission(runtime, &input, &routes, wake_admission).await?;
+    if fresh {
+        prior_chat_history.clear();
+        input.messages.insert(
+            0,
+            Message::new(
+                stable_synthetic_message_id("fresh-start", &format!("{}:{}", input.owner, input.run)),
+                Role::System,
+                vec![ContentBlock::Text {
+                    text: "This chat starts fresh with this task. Use search_chat_history if the task refers to earlier messages.".into(),
+                }],
+            ),
+        );
+    }
 
     let GenerateInnerInput {
         work,
@@ -266,7 +261,7 @@ async fn prepare_first_admission(
     input: &GenerateInnerInput,
     routes: &PreparedGenerationRoutes,
     wake_admission: Option<(hull_core::WakeId, Option<String>)>,
-) -> Result<(hull_core::RunContext, Vec<Message>, u64), RuntimeError> {
+) -> Result<((hull_core::RunContext, bool), Vec<Message>, u64), RuntimeError> {
     let initial_user_turn = if input.persist_user_turn {
         input
             .messages
@@ -298,6 +293,7 @@ async fn prepare_first_admission(
                     pending_message: pending_message.as_ref(),
                 },
             )?;
+            let fresh = store.starts_fresh(admitted.run)?;
             // Admission is durable even if its asynchronous waiter is dropped.
             drop(changes.send(crate::RuntimeChange::Run(crate::RunChange {
                 project: admitted.project(),
@@ -305,7 +301,7 @@ async fn prepare_first_admission(
                 run: admitted.run,
                 state: Some(hull_core::RunState::Running),
             })));
-            Ok((admitted, initial_user_turn))
+            Ok(((admitted, fresh), initial_user_turn))
         })
         .await?;
 

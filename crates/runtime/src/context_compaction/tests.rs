@@ -1,6 +1,7 @@
 use super::{
-    CountRequest, SplitRequest, count_request_input, covered_summary_projection,
-    include_complete_tool_groups, prune_old_tool_outputs, split_for_compaction,
+    CompactionLimits, CountRequest, ModelLimits, SplitRequest, count_request_input,
+    covered_summary_projection, covered_through, include_complete_tool_groups,
+    prune_old_tool_outputs, split_for_compaction,
 };
 use crate::RuntimeError;
 use futures_util::stream;
@@ -85,6 +86,35 @@ fn covered_summary_replaces_only_a_prefix_with_a_known_boundary() {
     let stale = text_message("stale summary").with_covered_up_to(MessageId::new());
     let history = vec![recent, stale];
     assert_eq!(covered_summary_projection(&history), history);
+}
+
+#[test]
+fn summarizing_a_summary_again_keeps_the_messages_it_left_out() {
+    let (covered, recent) = (text_message("covered"), text_message("recent"));
+    let first = text_message("summary").with_covered_up_to(covered.id());
+    let boundary = covered_through(std::slice::from_ref(&first)).unwrap();
+    let second = text_message("second summary").with_covered_up_to(boundary);
+    let projected = [covered, recent.clone(), first, second.clone()];
+    assert_eq!(
+        covered_summary_projection(&projected).into_owned(),
+        [second, recent]
+    );
+}
+
+#[test]
+fn a_small_model_keeps_room_for_input() {
+    for (window, output) in [(16_384, 8_192), (16_384, 16_384), (8_192, 4_096)] {
+        let limits = CompactionLimits::new(
+            Some(ModelLimits {
+                context_window: window,
+                largest_window: window,
+                max_output: Some(output),
+            }),
+            None,
+        );
+        assert!(limits.input_limit() >= window / 4, "{window} {output}");
+        assert!(limits.recent_target <= window / 4, "{window} {output}");
+    }
 }
 
 #[tokio::test]

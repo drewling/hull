@@ -37,57 +37,65 @@ impl Store {
         })
     }
 
-    /// Applies a saved request as `run` starts `task`, and returns who asked and why. It keeps
-    /// waiting while the seat still needs its chat: `task` was started before or brings back an
-    /// answer, the seat is waiting on the user or a teammate, or it owes an answer to earlier work.
+    /// Whether `run` started its seat's chat fresh.
     ///
     /// # Errors
-    /// Returns an error if the read or write fails.
-    pub fn apply_chat_reset(
-        &self,
-        seat: SeatId,
-        run: RunId,
-        task: hull_core::TaskId,
-    ) -> Result<Option<String>, StoreError> {
+    /// Returns an error if the read fails.
+    pub fn starts_fresh(&self, run: RunId) -> Result<bool, StoreError> {
         self.with_connection(|connection| {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let waiting: Option<(i64, String)> = transaction
-                .query_row(
-                    "SELECT id, requester_name || ': ' || reason FROM chat_resets
-                     WHERE seat_id=?1 AND first_run IS NULL
-                         AND NOT EXISTS(SELECT 1 FROM runs WHERE task_id=?2)
-                         AND NOT EXISTS(SELECT 1 FROM tasks WHERE id=?2
-                             AND (reply_message_id IS NOT NULL OR requester_run IS NULL AND requester_seat=?1))
-                         AND NOT EXISTS(SELECT 1 FROM decisions WHERE requester_seat_id=?1 AND state='open')
-                         AND NOT EXISTS(SELECT 1 FROM wake_intents
-                             WHERE target_seat=?1 AND state='pending' AND stop_reason IS NULL)
-                         AND NOT EXISTS(SELECT 1 FROM tasks WHERE state='pending' AND reply_message_id IS NULL
-                             AND id<>?2 AND requester_seat IS NOT NULL AND requester_seat<>owner
-                             AND (requester_seat=?1 OR owner=?1 AND EXISTS(
-                                 SELECT 1 FROM runs WHERE task_id=tasks.id AND state='completed')))",
-                    params![seat.to_string(), task.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
-                .optional()?;
-            let Some((reset, summary)) = waiting else {
-                return Ok(None);
-            };
-            let shown_from = shown_from(&transaction, seat)?;
-            transaction.execute(
-                "UPDATE seats SET context_start_id=-(SELECT COALESCE(MAX(rowid),0)+1 FROM runs)
-                  WHERE id=?1",
-                [seat.to_string()],
-            )?;
-            transaction.execute(
-                "UPDATE chat_resets SET first_run=?2,shown_from=?3,
-                     context_start=(SELECT context_start_id FROM seats WHERE id=seat_id) WHERE id=?1",
-                params![reset, run.to_string(), shown_from],
-            )?;
-            transaction.commit()?;
-            Ok(Some(summary))
+            Ok(connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM chat_resets WHERE first_run=?1)",
+                [run.to_string()],
+                |row| row.get(0),
+            )?)
         })
     }
+}
+
+/// Applies a saved request as `run` is about to start `task`. It keeps
+/// waiting while the seat still needs its chat: `task` was started before or brings back an
+/// answer, the seat is waiting on the user or a teammate, or it owes an answer to earlier work.
+pub(crate) fn apply_chat_reset(
+    connection: &Connection,
+    seat: SeatId,
+    run: RunId,
+    task: hull_core::TaskId,
+) -> Result<(), StoreError> {
+    let reset: Option<i64> = connection
+        .query_row(
+            "SELECT id FROM chat_resets
+             WHERE seat_id=?1 AND first_run IS NULL
+                 AND NOT EXISTS(SELECT 1 FROM runs WHERE task_id=?2)
+                 AND NOT EXISTS(SELECT 1 FROM tasks WHERE id=?2
+                     AND (reply_message_id IS NOT NULL OR requester_run IS NULL AND requester_seat=?1))
+                 AND NOT EXISTS(SELECT 1 FROM decisions WHERE requester_seat_id=?1 AND state='open')
+                 AND NOT EXISTS(SELECT 1 FROM wake_intents
+                     WHERE target_seat=?1 AND state='pending' AND stop_reason IS NULL)
+                 AND NOT EXISTS(SELECT 1 FROM tasks WHERE state='pending' AND reply_message_id IS NULL
+                     AND id<>?2 AND requester_seat IS NOT NULL AND requester_seat<>owner
+                     AND COALESCE((SELECT state FROM runs WHERE task_id=tasks.id
+                         ORDER BY started_at DESC,rowid DESC LIMIT 1),'') NOT IN ('cancelled','interrupted')
+                     AND (requester_seat=?1 OR owner=?1 AND EXISTS(
+                         SELECT 1 FROM runs WHERE task_id=tasks.id AND state='completed')))",
+            params![seat.to_string(), task.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(reset) = reset else {
+        return Ok(());
+    };
+    let shown_from = shown_from(connection, seat)?;
+    connection.execute(
+        "UPDATE seats SET context_start_id=-(SELECT COALESCE(MAX(rowid),0)+1 FROM runs)
+          WHERE id=?1",
+        [seat.to_string()],
+    )?;
+    connection.execute(
+        "UPDATE chat_resets SET first_run=?2,shown_from=?3,
+             context_start=(SELECT context_start_id FROM seats WHERE id=seat_id) WHERE id=?1",
+        params![reset, run.to_string(), shown_from],
+    )?;
+    Ok(())
 }
 
 /// A chat the user clears is already fresh, so a request that was still waiting goes with it.
@@ -109,4 +117,24 @@ pub(crate) fn shown_from(connection: &Connection, seat: SeatId) -> Result<i64, S
         [seat.to_string()],
         |row| row.get(0),
     )?)
+}
+
+/// Where the seat's chat begins again when it goes back to `run_rowid`, before its newest fresh
+/// start: the fresh start before that run, or else where the visible chat begins.
+pub(crate) fn start_before(
+    connection: &Connection,
+    seat: SeatId,
+    run_rowid: i64,
+) -> Result<i64, StoreError> {
+    let shown_from = shown_from(connection, seat)?;
+    Ok(connection
+        .query_row(
+            "SELECT context_start FROM chat_resets
+             WHERE seat_id=?1 AND shown_from=?2 AND -context_start<=?3
+             ORDER BY id DESC LIMIT 1",
+            params![seat.to_string(), shown_from, run_rowid],
+            |row| row.get(0),
+        )
+        .optional()?
+        .unwrap_or(shown_from))
 }

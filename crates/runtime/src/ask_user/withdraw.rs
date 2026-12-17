@@ -78,26 +78,35 @@ impl RuntimeTool for WithdrawQuestionTool {
             }
             let (owner, project) = (context.run.owner, context.run.project());
             let decision = arguments.decision_id;
+            let answer = format!("I withdrew the question this work was waiting on: {reason}");
             let changes = context.runtime.inner.changes.clone();
             let result = context
                 .runtime
                 .cancellable_store_call(&cancellation, move |store| {
-                    store.withdraw_decision(decision, owner, project, &reason)?;
+                    let asked = store.withdraw_decision(decision, owner, project, &reason)?;
                     drop(changes.send(crate::RuntimeChange::Data {
                         project,
                         decision: Some(decision),
                     }));
-                    Ok(())
+                    Ok(asked)
                 })
                 .await;
             match result {
                 Ok(None) => Ok(ToolOutcome::Cancelled),
-                Ok(Some(())) => Ok(crate::tools::tool_success(
-                    serde_json::to_string(
-                        &json!({"decision_id": decision, "outcome": "withdrawn"}),
-                    )
-                    .map_err(|_| ToolFailure)?,
-                )),
+                Ok(Some(asked)) => {
+                    if let (Some(asked), Some(project)) = (asked, project) {
+                        context
+                            .runtime
+                            .answer_withdrawn_work(project, owner, context.run.run, asked, answer)
+                            .await;
+                    }
+                    Ok(crate::tools::tool_success(
+                        serde_json::to_string(
+                            &json!({"decision_id": decision, "outcome": "withdrawn"}),
+                        )
+                        .map_err(|_| ToolFailure)?,
+                    ))
+                }
                 Err(RuntimeError::Store(RuntimeStoreFailure(error))) => Ok(store_error(&error)),
                 Err(_) => Ok(tool_error(
                     "inbox_unavailable",

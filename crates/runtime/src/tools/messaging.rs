@@ -137,7 +137,7 @@ pub(crate) fn tool_schema() -> ToolSchema {
                 "slice_id": {"type": "string", "description": "An existing slice of that mission; its mission is implied. Omit for ordinary work."},
                 "text": {"type": "string", "description": "Give the worker their task directly. Omit the instruction to contact that worker. Preserve their exact procedure and reply instructions. Exclude your own checks and other workers’ instructions. For updates or answers, give the message itself."},
                 "interrupt": {"type": "boolean", "description": "Project seats normally read messages at the next model call, after current tools finish. Set true only for a time-critical change that cannot wait, such as an instruction to stop obsolete work. This cancels the recipient’s active turn and runs this message next. Do not use for routine updates or final answers."},
-                "no_reply": {"type": "boolean", "description": "Set true when the recipient only needs to know this: an FYI, a status or a stop notice. Its answer is not sent back to you. Leave unset for a question or an assignment whose result you need."},
+                "no_reply": {"type": "boolean", "description": "Set true when the recipient only needs to know this: an FYI or a status. Its answer is not sent back to you. Leave unset for a question or an assignment whose result you need."},
                 "final": {"type": "boolean", "description": "True only when this message is your complete final answer to the sender's request, so no automatic answer follows. Leave unset for updates and questions."},
                 "wait_for_reply": {"type": "boolean", "description": "For project work, set true on the last assignment only when waiting is all that remains. When replying to Hull, set true for a question needing an immediate answer. Omit for progress, which arrives with the final result."},
                 "continue_task_id": {"type": "string", "description": "In Hull chat, when a follow-up extends the same handoff, pass the earlier assignment task ID on the last new request with wait_for_reply=true. Omit for unrelated work."}
@@ -1049,6 +1049,46 @@ impl Runtime {
                 }
             }
             Err(error) => tracing::warn!(%error, "final answer could not be read"),
+        }
+    }
+
+    /// Answers whoever asked for the work that stopped on a question `seat` has withdrawn, since no
+    /// later turn will. Says nothing when the turn that withdrew it, or work the seat passed on,
+    /// still answers that request.
+    pub(crate) async fn answer_withdrawn_work(
+        &self,
+        project: ProjectId,
+        seat: SeatId,
+        withdrawing: RunId,
+        (run, task): (RunId, TaskId),
+        answer: String,
+    ) {
+        if self.inner.shell_tasks.waiting_for(run) {
+            return;
+        }
+        let reply = self
+            .store_call(move |store| {
+                let Some((request, to, text)) = store.open_request(task, seat)? else {
+                    return Ok(None);
+                };
+                let answered_later = to == seat
+                    || store.run_outcome(run, task, request)?.handed_off
+                    || store
+                        .open_requests(withdrawing, seat)?
+                        .iter()
+                        .any(|(open, ..)| *open == request);
+                Ok((!answered_later).then(|| FinalReply {
+                    to,
+                    origin: None,
+                    answer: Some(answer),
+                    requests: vec![(request, text)],
+                }))
+            })
+            .await;
+        match reply {
+            Ok(Some(reply)) => self.send_final_reply(project, seat, reply).await,
+            Ok(None) => {}
+            Err(error) => tracing::warn!(%error, "withdrawn work could not be read"),
         }
     }
 

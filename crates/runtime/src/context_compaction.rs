@@ -72,6 +72,11 @@ impl Runtime {
     }
 }
 
+/// Room kept free beside the input, scaled down for models smaller than 32,000 tokens.
+fn headroom(window: u32) -> u32 {
+    (window / 8 * 5).min(20_000)
+}
+
 impl CompactionLimits {
     /// `known` is the route model's limits; absent limits keep the conservative defaults.
     pub(super) fn new(known: Option<ModelLimits>, configured_output: Option<u32>) -> Self {
@@ -86,7 +91,7 @@ impl CompactionLimits {
             largest_window: known.map_or(context_window, |known| known.largest_window),
             output_reserve: configured_output.map_or(max_output, |tokens| tokens.min(max_output)),
             max_output,
-            recent_target: (context_window / 10).max(TARGET_RECENT_TOKENS),
+            recent_target: (context_window / 10).max(TARGET_RECENT_TOKENS.min(context_window / 4)),
             summary_output: 4_000,
         }
     }
@@ -101,13 +106,14 @@ impl CompactionLimits {
     /// in the model's full window.
     pub(super) fn input_limit(self) -> u32 {
         self.context_window
-            .saturating_sub(20_000)
+            .saturating_sub(headroom(self.context_window))
             .min(self.summary_input_limit())
     }
 
     fn summary_input_limit(self) -> u32 {
-        self.largest_window
-            .saturating_sub(self.output_reserve.max(20_000))
+        let reserve = self.output_reserve.max(headroom(self.largest_window));
+        // However much output is configured, a small model keeps some room for input.
+        (self.largest_window.saturating_sub(reserve)).max(self.largest_window / 4)
     }
 
     pub(super) fn budget(self, prompt_tokens: u32) -> EffectiveBudget {
@@ -297,6 +303,13 @@ pub(super) fn complete_projection(
         insert_after(*anchor, pair);
     }
     messages
+}
+
+/// The last stored message a summary of `prefix` covers. An earlier summary is saved after recent
+/// messages it left out, so it stands for the boundary it covers and not for its own position.
+pub(super) fn covered_through(prefix: &[Message]) -> Option<MessageId> {
+    let last = prefix.last()?;
+    Some(last.covered_up_to().unwrap_or(last.id()))
 }
 
 /// Replaces the covered prefix with the newest summary that still points into this history.

@@ -33,6 +33,9 @@ impl Store {
             if let Some(pending) = pending_message {
                 consume_pending_message(&transaction, run, pending, initial_user_turn)?;
             }
+            if let RunTarget::Project { task, .. } = run.target {
+                crate::chat_reset::apply_chat_reset(&transaction, run.seat, run.id, task)?;
+            }
             let context = super::runs::begin_run_in_transaction(&transaction, run)?;
             if let Some((wake, context)) = wake {
                 let delivered = transaction.execute(

@@ -4,7 +4,7 @@ use hull_core::{
     Actor, AnswerOrigin, DecisionQuestionKind, DecisionRevision, DecisionScope, DecisionSnapshot,
     DecisionSource, DecisionState, RunState, Scope,
 };
-use rusqlite::{TransactionBehavior, params};
+use rusqlite::{OptionalExtension as _, TransactionBehavior, params};
 
 #[derive(Clone, Copy)]
 enum AutomaticAnswerTarget {
@@ -134,7 +134,8 @@ impl Store {
         self.answer_decision_inner(input, Some((source, owner, AutomaticAnswerTarget::Project)))
     }
 
-    /// Withdraws an open question on behalf of the seat that asked it. No wake is queued.
+    /// Withdraws an open question on behalf of the seat that asked it. No wake is queued. Returns
+    /// the run and task that asked when nothing else is left to continue that task.
     ///
     /// # Errors
     /// Returns an error when the decision is missing, answered, withdrawn already, asked by
@@ -145,7 +146,7 @@ impl Store {
         owner: hull_core::SeatId,
         project: Option<hull_core::ProjectId>,
         reason: &str,
-    ) -> Result<(), StoreError> {
+    ) -> Result<Option<(hull_core::RunId, hull_core::TaskId)>, StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -213,8 +214,31 @@ impl Store {
                     )?;
                 }
             }
+            let asked: Option<(String, String)> = transaction
+                .query_row(
+                    "SELECT asked.id,asked.task_id FROM decisions
+                     JOIN runs asked ON asked.id=source_run_id
+                     WHERE decision_id=?1 AND asked.task_id IS NOT NULL
+                         AND NOT EXISTS(SELECT 1 FROM runs
+                             LEFT JOIN decisions other ON other.source_run_id=runs.id AND other.state='open'
+                             WHERE runs.task_id=asked.task_id
+                                 AND (runs.state='running' OR other.decision_id IS NOT NULL))
+                         AND NOT EXISTS(SELECT 1 FROM wake_intents
+                             WHERE task_id=asked.task_id AND state='pending' AND stop_reason IS NULL)
+                         AND NOT EXISTS(SELECT 1 FROM pending_messages
+                             WHERE task_id=asked.task_id AND claimed_run IS NULL)",
+                    [decision.to_string()],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            let asked = asked
+                .map(|(run, task)| Ok::<_, StoreError>((crate::parse_id(&run)?, crate::parse_id(&task)?)))
+                .transpose()?;
+            if let Some((_, task)) = asked {
+                crate::runs::close_ended_task(&transaction, task)?;
+            }
             transaction.commit()?;
-            Ok(())
+            Ok(asked)
         })
     }
 

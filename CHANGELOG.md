@@ -28,7 +28,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 - A long chat with many tool calls no longer reloads forever and hides its newest messages.
 - A tool that never returns no longer blocks a seat. The seat is told it timed out and then gets its waiting messages.
 - Large images earlier in a chat no longer stop Claude from replying.
-- A dropped connection in the middle of a reply is retried, not shown as an unexpected response.
+- When the connection drops in the middle of a reply, Hull says so instead of reporting an unexpected response.
 - `hull status`, `hull seats` and other commands that only read no longer create a project. Commands now use the project that contains the folder you run them in.
 
 ## v0.1.1-beta.13 (2026-12-16)
