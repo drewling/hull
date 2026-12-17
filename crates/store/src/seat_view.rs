@@ -27,6 +27,8 @@ pub struct SeatTranscriptRunSource {
     pub task: Option<TaskId>,
     pub input: Option<Vec<hull_core::Message>>,
     pub started_at: hull_core::Timestamp,
+    /// Who asked for the fresh start this run began with, and why.
+    pub fresh_start: Option<String>,
 }
 
 const MAX_SEAT_VIEW_LIMIT: usize = 500;

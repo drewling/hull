@@ -212,6 +212,11 @@ const TOOL_GROUPS: [(&str, &[ToolEntry]); 5] = [
                 "Read or change how a seat always works.",
             ),
             (
+                "project.start_seat_fresh",
+                "Fresh start",
+                "Begin a seat's next task without its earlier conversation.",
+            ),
+            (
                 "project.remove_seat",
                 "Remove seat",
                 "Take an idle seat off the team.",

@@ -33,6 +33,8 @@ pub struct SeatTranscriptRun {
     pub user_messages: Vec<Message>,
     /// When the run started; the saved time of its task input.
     pub started_at: hull_core::Timestamp,
+    /// Who asked for the fresh start this run began with, and why.
+    pub fresh_start: Option<String>,
 }
 
 impl Runtime {
@@ -197,6 +199,7 @@ impl Runtime {
                 task: source.task,
                 user_messages,
                 started_at: source.started_at,
+                fresh_start: source.fresh_start,
             });
         }
         runs.reverse();

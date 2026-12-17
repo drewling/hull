@@ -540,6 +540,9 @@ impl TranscriptView {
                     index,
                     message: message.clone(),
                     started_at,
+                    fresh_start: (index == 0)
+                        .then(|| loaded.metadata.fresh_start.clone())
+                        .flatten(),
                 },
             })
             .collect()

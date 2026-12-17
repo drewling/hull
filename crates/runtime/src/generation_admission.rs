@@ -130,6 +130,24 @@ pub(super) async fn prepare(
         Some((scope, _)) => (Some(scope.project()), input.owner),
         None => (None, hull_core::SeatId::HULL_LEAD),
     };
+    if let Some((_, task)) = input.work {
+        let (owner, run) = (input.owner, input.run);
+        if let Some(request) = runtime
+            .store_call(move |store| store.apply_chat_reset(owner, run, task))
+            .await?
+        {
+            input.messages.insert(
+                0,
+                Message::new(
+                    stable_synthetic_message_id("fresh-start", &format!("{owner}:{run}")),
+                    Role::System,
+                    vec![ContentBlock::Text {
+                        text: format!("This chat starts fresh with this task, as requested by {request}\nUse search_chat_history if the task refers to earlier messages."),
+                    }],
+                ),
+            );
+        }
+    }
     let prior_chat_history = runtime
         .load_generation_chat_history(history_project, history_seat)
         .await?;

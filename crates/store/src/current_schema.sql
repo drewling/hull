@@ -188,6 +188,20 @@ CREATE TABLE seats(
     todo_items_json TEXT NOT NULL DEFAULT '[]'
 );
 CREATE UNIQUE INDEX one_hull_lead ON seats(role) WHERE project_id IS NULL AND role='lead';
+CREATE TABLE chat_resets(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    seat_id TEXT NOT NULL REFERENCES seats(id) ON DELETE CASCADE,
+    requested_by TEXT NOT NULL,
+    requester_name TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    requested_at TEXT NOT NULL,
+    -- Set when the request takes effect: the run that started fresh, where the seat's context now
+    -- begins, and where the chat the user sees still begins.
+    first_run TEXT,
+    context_start INTEGER,
+    shown_from INTEGER
+);
+CREATE INDEX chat_resets_by_seat ON chat_resets(seat_id,id);
 CREATE TABLE slices(
     retired INTEGER NOT NULL DEFAULT 0 CHECK(retired IN (0,1)),
     id TEXT PRIMARY KEY,

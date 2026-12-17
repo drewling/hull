@@ -681,7 +681,7 @@ impl Store {
         message: &PendingMessage,
         work: Option<(&CreateWorkInput, Option<TaskId>)>,
     ) -> Result<(), StoreError> {
-        self.insert_pending_message_inner(message, work, None, &[], None)
+        self.insert_pending_message_inner(message, work, None, &[], None, false)
             .map(|_| ())
     }
 
@@ -695,9 +695,17 @@ impl Store {
         message: &PendingMessage,
         work: Option<(&CreateWorkInput, Option<TaskId>)>,
         authority: (RunId, Option<&str>),
+        needs_no_answer: bool,
     ) -> Result<(), StoreError> {
-        self.insert_pending_message_inner(message, work, Some(authority), &[], None)
-            .map(|_| ())
+        self.insert_pending_message_inner(
+            message,
+            work,
+            Some(authority),
+            &[],
+            None,
+            needs_no_answer,
+        )
+        .map(|_| ())
     }
 
     /// Records the one automatic reply which settles `requests`, together with its delivery.
@@ -708,7 +716,7 @@ impl Store {
         work: Option<(&CreateWorkInput, Option<TaskId>)>,
         requests: &[TaskId],
     ) -> Result<bool, StoreError> {
-        self.insert_pending_message_inner(message, work, None, requests, None)
+        self.insert_pending_message_inner(message, work, None, requests, None, true)
     }
 
     /// Records an explicit final reply while its sender’s run still owns its project.
@@ -720,7 +728,7 @@ impl Store {
         authority: (RunId, Option<&str>),
         requests: &[TaskId],
     ) -> Result<bool, StoreError> {
-        self.insert_pending_message_inner(message, work, Some(authority), requests, None)
+        self.insert_pending_message_inner(message, work, Some(authority), requests, None, true)
     }
 
     /// Retains a status update for Hull until the final reply to the same request arrives.
@@ -733,7 +741,7 @@ impl Store {
         authority: (RunId, Option<&str>),
         request: TaskId,
     ) -> Result<(), StoreError> {
-        self.insert_pending_message_inner(message, None, Some(authority), &[], Some(request))
+        self.insert_pending_message_inner(message, None, Some(authority), &[], Some(request), false)
             .map(|_| ())
     }
 
@@ -744,6 +752,7 @@ impl Store {
         authority: Option<(RunId, Option<&str>)>,
         settles: &[TaskId],
         deferred_progress_for: Option<TaskId>,
+        needs_no_answer: bool,
     ) -> Result<bool, StoreError> {
         self.with_connection(|connection| {
             let transaction =
@@ -849,7 +858,7 @@ impl Store {
                     ));
                 }
                 persist_create_work(&transaction, work)?;
-                // A reply is born settled: it answers a request, so nothing is owed back for it.
+                // A reply or a notice is born settled: nothing is owed back for it.
                 transaction.execute(
                     "UPDATE tasks SET requester_seat=?2,requester_run=?3,origin_task=?4,reply_message_id=?5 WHERE id=?1",
                     params![
@@ -857,7 +866,7 @@ impl Store {
                         message.from_seat.to_string(),
                         authority.map(|(run, _)| run.to_string()),
                         origin.map(|task| task.to_string()),
-                        (!settles.is_empty()).then(|| message.id.to_string())
+                        needs_no_answer.then(|| message.id.to_string())
                     ],
                 )?;
             }
@@ -1398,6 +1407,7 @@ mod tests {
                     authority,
                     settles.as_slice(),
                     None,
+                    settles.is_some(),
                 )
                 .unwrap();
             task

@@ -61,6 +61,7 @@ async fn internal_system_messages_in_history_are_not_displayed(test_cx: &mut gpu
                     task: None,
                     user_messages: vec![],
                     started_at: hull_core::Timestamp::now(),
+                    fresh_start: None,
                 },
                 0,
             );
@@ -971,6 +972,7 @@ fn terminal_history_displays_failed_interrupted_and_stopped_runs(
                         task: None,
                         user_messages: Vec::new(),
                         started_at: hull_core::Timestamp::now(),
+                        fresh_start: None,
                     },
                     index,
                     cx,
@@ -1102,6 +1104,7 @@ fn mount_fragment_history(
                 task: None,
                 user_messages: vec![],
                 started_at: hull_core::Timestamp::now(),
+                fresh_start: None,
             },
             0,
             cx,

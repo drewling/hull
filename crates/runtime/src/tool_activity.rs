@@ -169,6 +169,7 @@ pub(crate) fn description(name: &str) -> Option<&'static str> {
         "add_project" => Some("Adding a project"),
         "search_chat_history" => Some("Searching chat history"),
         "project.list_seats" => Some("Listing seats"),
+        "project.start_seat_fresh" => Some("Asking for a fresh start"),
         "project.remove_team_object" => Some("Removing a team object"),
         "project.list_active_work" => Some("Checking active work"),
         "project.list_retained_worktrees" => Some("Checking retained worktrees"),

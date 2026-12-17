@@ -152,6 +152,23 @@ pub(super) fn seat_role_prompt_schema() -> hull_core::ToolSchema {
     )
 }
 
+pub(super) fn fresh_start_schema() -> hull_core::ToolSchema {
+    schema(
+        "project.start_seat_fresh",
+        serde_json::json!({
+            "type": "object",
+            "description": "Have a seat start its next separate task without its earlier conversation. Use it when finished work would only distract or fill the context. It waits until current work, answers it owes and replies it waits for are done, then applies once. Saved history stays visible and searchable; standing instructions, todo and waiting messages are kept. Any seat can ask for itself; the lead and Hull chat can ask for any seat in the project.",
+            "properties": {
+                "project_id": {"type": "string", "description": "Target project; omit to use the current project."},
+                "seat": {"type": "string", "description": "Seat ID from project.list_seats. Omit for yourself."},
+                "reason": {"type": "string", "minLength": 1, "maxLength": 200, "description": "Why, in a few words. Shown in the seat's chat."}
+            },
+            "required": ["reason"],
+            "additionalProperties": false
+        }),
+    )
+}
+
 pub(super) fn remove_seat_schema() -> hull_core::ToolSchema {
     schema(
         "project.remove_seat",

@@ -209,3 +209,103 @@ async fn staffing_flags_existing_seats_without_standing_instructions() {
     });
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
+
+/// A seat's fresh start waits for the reply it needs, then drops the earlier chat for its next
+/// task once, keeps its standing instructions and leaves the history and the reason on show.
+#[tokio::test]
+async fn a_fresh_start_waits_for_open_work_then_applies_once() {
+    let root = TempDir::new().unwrap();
+    let (project, lead, scout) = (ProjectId::new(), SeatId::new(), SeatId::new());
+    let fresh = |seat: Option<SeatId>, reason: &'static str| {
+        (
+            reason,
+            "project.start_seat_fresh",
+            seat.map_or_else(
+                || serde_json::json!({"reason":reason}),
+                |seat| serde_json::json!({"seat":seat,"reason":reason}),
+            ),
+        )
+    };
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_calls_turn(&[
+            fresh(Some(lead), "Not mine to ask"),
+            fresh(None, "Docs are done"),
+        ]),
+        text_turn("first answer"),
+        text_turn("second answer"),
+        text_turn("third answer"),
+        text_turn("fourth answer"),
+        tool_calls_turn(&[fresh(Some(scout), "New area")]),
+        text_turn("asked"),
+        text_turn("fifth answer"),
+    ]));
+    let runtime = team_fixture(&root, provider.clone(), (project, lead, scout)).await;
+    runtime
+        .set_seat_role_prompt(project, scout, Some("Standing rule".into()))
+        .await
+        .unwrap();
+    let database = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
+    database
+        .execute(
+            "INSERT INTO tasks(id,project_id,title,owner,requester_seat) VALUES(?1,?2,'Notes',?3,?4)",
+            [
+                TaskId::new().to_string(),
+                project.to_string(),
+                lead.to_string(),
+                scout.to_string(),
+            ],
+        )
+        .unwrap();
+    let cheap = RouteId::from("cheap");
+    for _ in 0..2 {
+        run_team_request(&runtime, project, scout, &cheap).await;
+    }
+    database
+        .execute(
+            "UPDATE tasks SET state='cancelled' WHERE requester_seat=?1",
+            [scout.to_string()],
+        )
+        .unwrap();
+    for _ in 0..2 {
+        run_team_request(&runtime, project, scout, &cheap).await;
+    }
+    run_team_request(&runtime, project, lead, &cheap).await;
+    run_team_request(&runtime, project, scout, &cheap).await;
+
+    provider.requests(|requests| {
+        assert_eq!(
+            tool_errors(&requests[1]),
+            [Some("not_authorized".to_owned()), None]
+        );
+        let seen = |request: usize| format!("{:?}", requests[request].messages);
+        // The unanswered question keeps the chat; then one task starts without it.
+        assert!(seen(2).contains("first answer"));
+        assert!(seen(3).contains("requested by Scout: Docs are done"));
+        assert!(!seen(3).contains("first answer") && !seen(3).contains("second answer"));
+        assert!(seen(4).contains("third answer") && !seen(4).contains("second answer"));
+        assert!(!seen(4).contains("starts fresh"));
+        assert!(seen(7).contains("requested by Lead: New area"));
+        assert!(!seen(7).contains("fourth answer"));
+        assert!(
+            [3, 7]
+                .iter()
+                .all(|run| seen(*run).contains("Standing rule"))
+        );
+    });
+    let runs = runtime
+        .seat_transcript_runs(Some(project), scout)
+        .await
+        .unwrap();
+    let shown: Vec<_> = runs.iter().map(|run| run.fresh_start.as_deref()).collect();
+    assert_eq!(
+        shown,
+        [
+            Some("Lead: New area"),
+            None,
+            Some("Scout: Docs are done"),
+            None,
+            None
+        ]
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}

@@ -1620,6 +1620,95 @@ async fn explicit_final_answer_settles_both_seats(acknowledgement: &str, blank_f
     assert_eq!(open, 0, "nothing stays open after {acknowledgement:?}");
 }
 
+/// A notice is read but its reader's answer goes nowhere, and the sender's own answer does not
+/// wait for it.
+#[tokio::test]
+async fn a_notice_that_needs_no_reply_never_wakes_its_sender() {
+    let root = tempfile::tempdir().unwrap();
+    let ids = BusySeat {
+        project: ProjectId::new(),
+        alpha: SeatId::new(),
+        bravo: SeatId::new(),
+        task: TaskId::new(),
+    };
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "notice",
+            "send_message",
+            serde_json::json!({"to": "Alpha", "text": "The beds moved", "no_reply": true}),
+        ),
+        text_turn("Forty beds"),
+        text_turn("Forty beds"),
+        text_turn("Forty beds"),
+        text_turn("Forty beds"),
+    ]));
+    let runtime = busy_seat_runtime_with_tools(
+        root.path(),
+        provider.clone(),
+        ids,
+        vec![ToolRegistration::project_send_message(ids.project)],
+    )
+    .await;
+    let (request, id) = (TaskId::new(), MessageId::new());
+    let pending = hull_store::PendingMessage {
+        id,
+        seat: ids.bravo,
+        work: Some((ids.project, request)),
+        from_seat: ids.alpha,
+        text: "Count the beds".into(),
+        display_text: None,
+        created_at: Timestamp::now(),
+        user_message: None,
+    };
+    let work = hull_core::CreateWorkInput {
+        task: request,
+        scope: Scope::of_project(ids.project),
+        title: "Count the beds".into(),
+        outcome: "Count the beds".into(),
+        done_condition: "Replied".into(),
+        owner: ids.bravo,
+        input: vec![saved_input(
+            id,
+            (
+                "Alpha (a teammate on this project)",
+                "Queue / Alpha",
+                "Count the beds",
+            ),
+        )],
+    };
+    let row = pending.clone();
+    runtime
+        .store_call(move |store| store.insert_pending_message(&row, Some((&work, None))))
+        .await
+        .unwrap();
+    runtime.spawn_delivery(pending);
+    let database = rusqlite::Connection::open(root.path().join("store.sqlite")).unwrap();
+    let count = |sql: &str, seat: SeatId| -> i64 {
+        database
+            .query_row(sql, [seat.to_string()], |row| row.get(0))
+            .unwrap()
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        // Alpha read both the notice and the answer, and nothing is left to deliver.
+        while count(
+            "SELECT COUNT(*) FROM tasks WHERE owner=?1 AND reply_message_id IS NOT NULL AND state='completed'",
+            ids.alpha,
+        ) < 2
+            || !runtime.working_seats().is_empty()
+            || !runtime.inner.seat_deliveries.lock().unwrap().is_empty()
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("Alpha hears the notice and the answer");
+    assert_eq!(
+        count("SELECT COUNT(*) FROM runs WHERE seat_id=?1", ids.bravo),
+        1
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
 /// A seat whose saved model is missing keeps its messages and says so; choosing a working model
 /// starts them in order, once each, without a restart.
 #[tokio::test]

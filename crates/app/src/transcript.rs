@@ -309,6 +309,8 @@ enum TranscriptRowKind {
         message: Message,
         /// When the run began, the saved time of its task input.
         started_at: hull_core::Timestamp,
+        /// Who asked for the fresh start this run began with, and why.
+        fresh_start: Option<String>,
     },
     Block(TranscriptMessageBlock),
 }
@@ -978,6 +980,7 @@ impl TranscriptView {
             task: started.task,
             user_messages: Vec::new(),
             started_at: hull_core::Timestamp::now(),
+            fresh_start: None,
         };
         self.run_descriptors
             .retain(|descriptor| descriptor.run != started.run);
