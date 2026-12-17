@@ -712,12 +712,27 @@ mod preview_tests {
             cut_text(&plain_text(
                 "**Yes**\n```rust\nlet x = `1`;\n```\nand the rest of th"
             )),
-            "Yes\nlet x = 1;\nand the rest of…"
+            "Yes\nlet x = `1`;\nand the rest of…"
         );
         assert_eq!(
             plain_text("## **Yes**, `*.rs`\n#12 is 2 * 3"),
             "Yes, *.rs\n#12 is 2 * 3"
         );
+        // What the user approves is what the seat asked, character for character.
+        for (asked, shown) in [
+            (
+                "Delete build/**/*.json and **/tmp/**?",
+                "Delete build/**/*.json and **/tmp/**?",
+            ),
+            (
+                "Run ```rm a``` or ``echo `b` `` (**now**)?",
+                "Run rm a or echo `b`  (now)?",
+            ),
+            ("```\n# **all**\n```", "# **all**"),
+            ("**Keep `a/**/b` only.** 2**3", "Keep a/**/b only. 2**3"),
+        ] {
+            assert_eq!(plain_text(asked), shown);
+        }
         assert_eq!(cut_text("a long ti"), "a long…");
     }
 }

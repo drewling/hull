@@ -547,21 +547,74 @@ pub(crate) fn action_button(
     style_action_button(Button::new(id), variant, size)
 }
 
-/// Agent text for a preview or a question: no fences, headings or emphasis marks.
+/// Agent text for a preview or a question: no fences, headings, code marks or bold marks. Code keeps
+/// its exact characters, and a mark that could be literal, such as a path's `**`, stays.
 pub(crate) fn plain_text(text: &str) -> String {
-    text.lines()
-        .filter(|line| !line.trim_start().starts_with("```"))
-        .map(|line| {
-            let heading = line.trim_start().trim_start_matches('#');
-            let text = if heading.starts_with(' ') {
-                heading.trim_start()
+    let mut fenced = false;
+    let mut lines = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed
+            .strip_prefix("```")
+            .is_some_and(|language| !language.contains(|c: char| c == '`' || c.is_whitespace()))
+        {
+            fenced = !fenced;
+        } else if fenced {
+            lines.push(line.to_owned());
+        } else {
+            let heading = trimmed.trim_start_matches('#');
+            lines.push(plain_line(
+                if heading.len() < trimmed.len() && heading.starts_with(' ') {
+                    heading.trim_start()
+                } else {
+                    line
+                },
+            ));
+        }
+    }
+    lines.join("\n")
+}
+
+fn plain_line(mut rest: &str) -> String {
+    let mut plain = String::new();
+    while let Some(start) = rest.find(['`', '*']) {
+        plain.push_str(&rest[..start]);
+        rest = &rest[start..];
+        let code = rest.starts_with('`');
+        let mark = if code { '`' } else { '*' };
+        let (marks, after) = rest.split_at(rest.len() - rest.trim_start_matches(mark).len());
+        let opens = code
+            || (marks.len() == 2
+                && plain
+                    .chars()
+                    .last()
+                    .is_none_or(|c| c.is_whitespace() || c == '(')
+                && after.starts_with(|c: char| c.is_alphanumeric() || c == '`'));
+        let end = after.match_indices(marks).map(|(end, _)| end).find(|&end| {
+            let (inner, next) = (&after[..end], &after[end + marks.len()..]);
+            opens
+                && !inner.ends_with(mark)
+                && !next.starts_with(mark)
+                && (code
+                    || (!inner.ends_with(char::is_whitespace)
+                        && next.chars().next().is_none_or(|c| {
+                            c.is_whitespace()
+                                || matches!(c, '.' | ',' | ':' | ';' | '!' | '?' | ')')
+                        })))
+        });
+        if let Some(end) = end {
+            if code {
+                plain.push_str(&after[..end]);
             } else {
-                line
-            };
-            text.replace("**", "").replace('`', "")
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+                plain.push_str(&plain_line(&after[..end]));
+            }
+            rest = &after[end + marks.len()..];
+        } else {
+            plain.push_str(marks);
+            rest = after;
+        }
+    }
+    plain + rest
 }
 
 pub(crate) fn needs_message_preview(body: &str) -> bool {
