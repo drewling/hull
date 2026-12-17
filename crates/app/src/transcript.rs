@@ -3,7 +3,7 @@ mod activity;
 mod disclosures;
 mod find;
 mod history;
-mod images;
+pub(crate) mod images;
 pub(crate) mod links;
 mod navigator;
 mod presentation;
@@ -106,6 +106,10 @@ pub(crate) struct TranscriptView {
     code_scroll_controls: Rc<HashMap<TranscriptCopyTarget, TranscriptCodeScrollControl>>,
     expanded_message_details: HashSet<TranscriptMessageKey>,
     message_images: images::MessageImages,
+    /// Rows and streaming text the thumbnails were last matched against.
+    images_synced: Option<(u64, usize)>,
+    /// Counts row edits, so work keyed to the rows can tell they changed.
+    rows_version: u64,
     /// Relayed seat messages use a separate disclosure from tool-result details.
     expanded_relayed_messages: Disclosures<TranscriptMessageKey>,
     expanded_tool_calls: Disclosures<(TranscriptMessageKey, ToolCallId)>,
@@ -765,6 +769,8 @@ impl TranscriptView {
             code_scroll_controls: Rc::default(),
             expanded_message_details: HashSet::new(),
             message_images: images::MessageImages::default(),
+            images_synced: None,
+            rows_version: 0,
             expanded_relayed_messages: Disclosures::default(),
             expanded_tool_calls: Disclosures::default(),
             expanded_tool_groups: Disclosures::default(),
@@ -1317,6 +1323,7 @@ impl TranscriptView {
     /// Copies the rows only if a frame still holds them, then re-pairs tool calls with results.
     fn edit_rows<R>(&mut self, edit: impl FnOnce(&mut Vec<TranscriptRow>) -> R) -> R {
         let edited = edit(Rc::make_mut(&mut self.rows));
+        self.rows_version += 1;
         self.navigation_turns = navigator::turns(&self.rows);
         let ended = self
             .loaded_runs

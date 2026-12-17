@@ -21,6 +21,10 @@ const LIGHTBOX_MARGIN: f32 = 64.;
 const CAPTION_HEIGHT: f32 = 28.;
 /// Larger local files are left as links rather than read into memory.
 const MAX_IMAGE_BYTES: u64 = 32 * 1024 * 1024;
+/// Images with more pixels than this are not decoded: 8K by 5K.
+const MAX_IMAGE_PIXELS: u64 = 40_000_000;
+/// The only local files a Markdown image may name; others stay links.
+const SHOWN_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp"];
 
 #[derive(Clone)]
 pub(super) enum Thumbnail {
@@ -34,15 +38,15 @@ pub(super) enum Thumbnail {
 #[derive(Clone)]
 enum ImageOrigin {
     Sent(MessageId, ArtifactRef),
-    /// A local path an assistant wrote, as it appears in the message.
-    Shown(String),
+    /// A local path an assistant wrote, as it appears in the message, under its cache key.
+    Shown(SharedString, String),
 }
 
 impl ImageOrigin {
     fn key(&self) -> SharedString {
         match self {
             Self::Sent(_, artifact) => artifact.content_hash.to_string().into(),
-            Self::Shown(url) => url.clone().into(),
+            Self::Shown(key, _) => key.clone(),
         }
     }
 }
@@ -61,6 +65,11 @@ pub(super) fn message_images(message: &Message) -> impl Iterator<Item = &Artifac
 impl TranscriptView {
     /// Drops thumbnails no loaded row shows and starts those for newly sent images.
     pub(super) fn sync_message_images(&mut self, cx: &mut Context<Self>) {
+        let state = (self.rows_version, self.provisional_text.len());
+        if self.images_synced == Some(state) {
+            return;
+        }
+        self.images_synced = Some(state);
         let sent: HashMap<SharedString, ImageOrigin> = self
             .rows
             .iter()
@@ -72,10 +81,21 @@ impl TranscriptView {
                 })
             })
             .collect();
-        let rows = self.rows.clone();
+        // ponytail: a substring scan per cached Markdown image, only when rows change.
+        let texts: Vec<&str> = self
+            .rows
+            .iter()
+            .flat_map(|row| row.message().content())
+            .filter_map(|block| match block {
+                ContentBlock::Text { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .chain([self.provisional_text.as_str()])
+            .collect();
+        let prefix = self.shown_key("");
         let shown = |key: &SharedString| {
-            rows.iter()
-                .any(|row| super::presentation::message_text(row.message()).contains(key.as_ref()))
+            key.strip_prefix(prefix.as_ref())
+                .is_some_and(|url| texts.iter().any(|text| text.contains(url)))
         };
         let stale: Vec<SharedString> = self
             .message_images
@@ -90,6 +110,7 @@ impl TranscriptView {
                 cx.drop_image(image, None);
             }
         }
+        drop(texts);
         for origin in sent.into_values() {
             self.load_thumbnail(origin, cx);
         }
@@ -125,6 +146,11 @@ impl TranscriptView {
         .detach();
     }
 
+    /// A Markdown image's cache key: the same path means a different file in another seat.
+    fn shown_key(&self, url: &str) -> SharedString {
+        format!("{}/{url}", self.target.seat).into()
+    }
+
     /// Reads an image's saved bytes, or the local file a Markdown image names.
     fn image_bytes(
         &self,
@@ -138,7 +164,7 @@ impl TranscriptView {
         async move {
             match origin {
                 ImageOrigin::Sent(message, artifact) => data.message_image(message, artifact).await,
-                ImageOrigin::Shown(url) => {
+                ImageOrigin::Shown(_, url) => {
                     let Some(super::links::OpenLink::File(path, _)) =
                         super::links::resolve_link(&url, None)
                     else {
@@ -167,6 +193,12 @@ impl TranscriptView {
                         .ok()
                         .and_then(|reader| reader.into_dimensions().ok())
                         .ok_or_else(unreadable)?;
+                    // GPUI decodes every frame of an animation, so only still images open.
+                    if format == ImageFormat::Gif
+                        || u64::from(size.0) * u64::from(size.1) > MAX_IMAGE_PIXELS
+                    {
+                        return Err("This image is too large to open.".to_owned());
+                    }
                     Ok((claimed(format, bytes.to_vec(), cx), size))
                 });
                 match opened {
@@ -183,8 +215,8 @@ impl TranscriptView {
     }
 }
 
-/// An image whose decoded pixels are freed when the entity is.
-fn claimed(format: ImageFormat, bytes: Vec<u8>, cx: &mut App) -> Entity<Arc<Image>> {
+/// An image whose decoded pixels are freed with its last viewer.
+pub(crate) fn claimed(format: ImageFormat, bytes: Vec<u8>, cx: &mut App) -> Entity<Arc<Image>> {
     cx.new(|cx: &mut Context<Arc<Image>>| {
         let image = Arc::new(Image::from_bytes(format, bytes));
         image.claim_asset(cx);
@@ -197,7 +229,13 @@ fn claimed(format: ImageFormat, bytes: Vec<u8>, cx: &mut App) -> Entity<Arc<Imag
 /// A copy at up to twice the thumbnail size that lays out at the thumbnail size, and the
 /// original's pixel size.
 fn thumbnail(bytes: &[u8]) -> Option<(Arc<RenderImage>, (u32, u32))> {
-    let image = image::load_from_memory(bytes).ok()?;
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(MAX_IMAGE_PIXELS * 4);
+    reader.limits(limits);
+    let image = reader.decode().ok()?;
     let size = (image.width(), image.height());
     let shown = fit(size, (THUMBNAIL_WIDTH, THUMBNAIL_HEIGHT));
     let mut pixels = image
@@ -341,7 +379,10 @@ pub(super) fn markdown_image(
         let url = url.to_string();
         let local = matches!(
             super::links::resolve_link(&url, None),
-            Some(super::links::OpenLink::File(..))
+            Some(super::links::OpenLink::File(path, _)) if path
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .is_some_and(|extension| SHOWN_EXTENSIONS.contains(&extension.to_ascii_lowercase().as_str()))
         );
         let weak = weak.clone();
         ImageSource::Custom(Arc::new(move |_, cx| {
@@ -349,11 +390,12 @@ pub(super) fn markdown_image(
                 return None;
             }
             let view = weak.upgrade()?;
-            match view.read(cx).message_images.get(url.as_str()) {
+            let key = view.read(cx).shown_key(&url);
+            match view.read(cx).message_images.get(&key) {
                 Some(Thumbnail::Ready(image, _)) => Some(Ok(image.clone())),
                 Some(_) => None,
                 None => {
-                    let origin = ImageOrigin::Shown(url.clone());
+                    let origin = ImageOrigin::Shown(key, url.clone());
                     // Drawing cannot update the view, so the load starts after this frame.
                     cx.defer(move |cx| {
                         view.update(cx, |this, cx| this.load_thumbnail(origin, cx));
@@ -375,13 +417,14 @@ pub(super) fn open_markdown_image(
     let Some(view) = weak.upgrade() else {
         return false;
     };
+    let key = view.read(cx).shown_key(url);
     if !matches!(
-        view.read(cx).message_images.get(url),
+        view.read(cx).message_images.get(&key),
         Some(Thumbnail::Ready(..))
     ) {
         return false;
     }
-    let origin = ImageOrigin::Shown(url.to_owned());
+    let origin = ImageOrigin::Shown(key, url.to_owned());
     view.update(cx, |this, cx| this.open_image(origin, window, cx));
     true
 }

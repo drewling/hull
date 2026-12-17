@@ -247,9 +247,21 @@ impl RuntimeHostData {
                 if metadata.len() > max_bytes {
                     return Err(format!("{} is too large to show.", path.display()));
                 }
-                std::fs::read(&path)
-                    .map(Arc::from)
-                    .map_err(|_| format!("{} could not be read.", path.display()))
+                // The file can change after the check above, so the read is capped too.
+                let unreadable = || format!("{} could not be read.", path.display());
+                let mut bytes = Vec::new();
+                std::io::Read::read_to_end(
+                    &mut std::io::Read::take(
+                        std::fs::File::open(&path).map_err(|_| unreadable())?,
+                        max_bytes + 1,
+                    ),
+                    &mut bytes,
+                )
+                .map_err(|_| unreadable())?;
+                if bytes.len() as u64 > max_bytes {
+                    return Err(format!("{} is too large to show.", path.display()));
+                }
+                Ok(Arc::from(bytes))
             })
             .await
             .map_err(|_| "Hull stopped before the image could be read.".to_owned())?
