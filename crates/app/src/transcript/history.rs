@@ -24,7 +24,7 @@ impl TranscriptView {
         self.error = None;
         self.failed_page = None;
         self.sync_error_toast(cx);
-        self.load_task = Some(cx.spawn(async move |this, cx| {
+        let task = cx.spawn(async move |this, cx| {
             let result = data.load_seat_transcript_runs(target).await;
             #[cfg(test)]
             super::tests::wait_descriptor_read((target.project, target.seat)).await;
@@ -33,7 +33,7 @@ impl TranscriptView {
                 if this.target != target {
                     return;
                 }
-                this.load_task = None;
+                this.load_tasks.remove(&None);
                 match result {
                     Ok(descriptors) => {
                         this.apply_run_descriptors(descriptors, cx);
@@ -120,7 +120,8 @@ impl TranscriptView {
                 cx.notify();
             })
             .ok();
-        }));
+        });
+        self.load_tasks.insert(None, task);
         self.rebuild_find(cx);
         cx.notify();
     }
@@ -832,7 +833,7 @@ impl TranscriptView {
         self.error = None;
         self.failed_page = None;
         self.sync_error_toast(cx);
-        self.load_task = Some(cx.spawn(async move |this, cx| {
+        let task = cx.spawn(async move |this, cx| {
             let result = async {
                 let cursor = if let Some(cursor) = cursor.filter(|_| refreshing) {
                     let first = data.load_transcript_page(target, run, None).await?;
@@ -863,7 +864,7 @@ impl TranscriptView {
                 if this.target != target {
                     return;
                 }
-                this.load_task = None;
+                this.load_tasks.remove(&Some(run));
                 match result {
                     Ok((requested_cursor, page)) => {
                         if let Err(error) =
@@ -904,12 +905,15 @@ impl TranscriptView {
                     this.settle_working_set(Some(run), cx);
                     if this.follow_tail_run == Some(run) {
                         this.advance_tail(run, cx);
+                    } else {
+                        this.load_more_at_end(cx);
                     }
                 }
                 cx.notify();
             })
             .ok();
-        }));
+        });
+        self.load_tasks.insert(Some(run), task);
         self.rebuild_find(cx);
         cx.notify();
     }
@@ -1024,6 +1028,18 @@ impl TranscriptView {
             self.provisional_text.clear();
             self.provisional_reasoning.clear();
             self.remeasure_provisional_row();
+        }
+    }
+
+    /// A chat read at its newest rows loads the page after them, so its latest messages
+    /// always arrive without a button.
+    pub(super) fn load_more_at_end(&mut self, cx: &mut Context<Self>) {
+        if self.error.is_none()
+            && self.current_cursor().is_some()
+            && !self.current_page_state().is_loading()
+            && (self.list.is_following_tail() || self.list.is_scrolled_to_end() == Some(true))
+        {
+            self.load_next_page(cx);
         }
     }
 
@@ -1239,9 +1255,6 @@ impl TranscriptView {
         if self.current_page_state().is_loading() && self.rows.is_empty() {
             return Some("Loading transcript".to_owned());
         }
-        if self.rows.is_empty() {
-            return None;
-        }
-        transcript_truncation_notice(self.current_cursor().is_some()).map(str::to_owned)
+        None
     }
 }

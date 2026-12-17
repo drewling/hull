@@ -1584,10 +1584,6 @@ fn sha256_span(text: &str) -> Option<(usize, usize)> {
     })
 }
 
-pub(super) fn transcript_truncation_notice(has_more: bool) -> Option<&'static str> {
-    has_more.then_some("More transcript entries are available.")
-}
-
 pub(super) fn message_text(message: &Message) -> String {
     let mut parts = Vec::new();
     append_content(&mut parts, message.content());

@@ -33,7 +33,6 @@ use std::{
 use self::disclosures::Disclosures;
 pub(crate) use self::navigator::navigator_bindings;
 pub(crate) use self::presentation::code_scroll_bindings;
-use self::presentation::transcript_truncation_notice;
 use crate::components::CHAT_COLUMN_MAX_WIDTH;
 use crate::{
     runtime_data::{
@@ -91,7 +90,9 @@ pub(crate) struct TranscriptView {
     follow_latest_focus: FocusHandle,
     scroll_motion: scroll_motion::ScrollMotion,
     navigator: navigator::NavigatorState,
-    load_task: Option<Task<()>>,
+    /// One task per load, the run list under `None` and each run's page under its id, so starting
+    /// one load never drops another and leaves it marked as loading.
+    load_tasks: HashMap<Option<RunId>, Task<()>>,
     /// When the chat last loaded rows or was scrolled, and the wait that releases idle rows.
     last_used: std::time::Instant,
     idle_release: Option<Task<()>>,
@@ -221,7 +222,7 @@ enum OlderRunLoadState {
 struct LoadedTranscriptRun {
     metadata: SeatTranscriptRun,
     descriptor_index: usize,
-    /// Cursor past the last page ever loaded; the page after it needs the Load next page button.
+    /// Cursor past the last page ever loaded; it loads when the chat is read at its end.
     next_cursor: Option<TranscriptCursor>,
     fragment_cursor: Option<TranscriptCursor>,
     fragment_assembly: Option<TranscriptFragmentAssembly>,
@@ -750,7 +751,7 @@ impl TranscriptView {
             follow_latest_focus: cx.focus_handle(),
             scroll_motion: scroll_motion::ScrollMotion::default(),
             navigator: navigator::NavigatorState::new(cx),
-            load_task: None,
+            load_tasks: HashMap::new(),
             last_used: cx.background_executor().now(),
             idle_release: None,
             error: (!selection_matches)
@@ -806,6 +807,7 @@ impl TranscriptView {
                     if view.list.logical_scroll_top().item_ix == 0 {
                         view.request_older_run(cx);
                     }
+                    view.load_more_at_end(cx);
                     if view.error.is_none() {
                         view.settle_working_set(None, cx);
                     }
@@ -863,7 +865,7 @@ impl TranscriptView {
         self.scroll_motion.cancel();
         self.pending_reveal = None;
         self.rewind = None;
-        self.load_task = None;
+        self.load_tasks.clear();
         self.copied.clear();
         self.code_scroll_controls = Rc::default();
         self.expanded_message_details.clear();
@@ -949,7 +951,7 @@ impl TranscriptView {
         cx: &mut Context<Self>,
     ) {
         self.scroll_motion.cancel();
-        self.load_task = None;
+        self.load_tasks.clear();
         let canceled_first_pages: Vec<_> = self
             .loaded_runs
             .iter()

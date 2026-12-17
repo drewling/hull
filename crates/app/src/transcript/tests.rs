@@ -80,7 +80,7 @@ pub(crate) fn diagnostic(view: &TranscriptView, expected: Option<&str>) -> Strin
             )),
             !view.pending_run_refreshes.is_empty(),
             view.history_reload_pending,
-            view.load_task.is_some(),
+            !view.load_tasks.is_empty(),
             view.stream_task.is_some(),
             view.error.is_some(),
             view.provisional_text == expected,
