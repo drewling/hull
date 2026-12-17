@@ -335,10 +335,19 @@ impl TranscriptView {
         // Dropping shifts the rows above the reading position, so read it again.
         let top = self.reading_row();
         let reload = self.loaded_runs.iter().find_map(|loaded| {
-            let first = self.page_rows(loaded, loaded.resident.start)?.start;
-            let last = self
-                .page_rows(loaded, loaded.resident.end.checked_sub(1)?)?
-                .end;
+            // A page of only hidden messages has no rows; the run's own rows stand in for it.
+            let run = loaded.metadata.run;
+            let first = self
+                .page_rows(loaded, loaded.resident.start)
+                .map(|rows| rows.start)
+                .or_else(|| self.rows.iter().position(|row| row.run == run))?;
+            let last = loaded
+                .resident
+                .end
+                .checked_sub(1)
+                .and_then(|page| self.page_rows(loaded, page))
+                .map(|rows| rows.end)
+                .or_else(|| Some(self.rows.iter().rposition(|row| row.run == run)? + 1))?;
             let earlier = loaded
                 .earlier_page()
                 .filter(|_| first.abs_diff(top) < NEARBY_ROWS);
