@@ -186,6 +186,66 @@ async fn a_grown_run_takes_its_first_page_back_above(test_cx: &mut gpui::TestApp
     });
 }
 
+/// A page of only hidden messages adds no rows, yet still leaves memory when the chat is over
+/// its row budget.
+#[gpui::test]
+async fn a_page_of_hidden_messages_still_leaves_memory(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let run = RunId::new();
+    let (_executor, host) = open_seeded_host_history(root.path());
+    let target = SeatViewTarget {
+        project: None,
+        seat: SeatId::HULL_LEAD,
+    };
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        TranscriptView::new(host, target, "Hull".into(), None, window, cx)
+    });
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            let mut loaded = super::super::LoadedTranscriptRun::new(
+                hull_runtime::SeatTranscriptRun {
+                    run,
+                    state: None,
+                    task: None,
+                    user_messages: vec![],
+                    started_at: hull_core::Timestamp::now(),
+                    fresh_start: None,
+                },
+                0,
+            );
+            let second = TranscriptCursor::new(None, run, Some(1), 2);
+            loaded.pages = vec![None, Some(second)];
+            loaded.resident = 1..2;
+            loaded.page_load_state = TranscriptPageLoadState::LoadingNextPage;
+            view.loaded_runs.push(loaded);
+            let page = |sequence, message, next_cursor| hull_core::TranscriptPage {
+                project: None,
+                run,
+                high_water_sequence: Some(2),
+                blocks: vec![TranscriptMessageBlock {
+                    sequence,
+                    message,
+                    committed_at: None,
+                }],
+                fragment: None,
+                next_cursor,
+            };
+            let hidden = Message::from_text(Role::System, "Internal system prompt");
+            view.accept_content_page(run, None, page(1, hidden, Some(second)), cx)
+                .unwrap();
+            view.loaded_runs[0].page_load_state = TranscriptPageLoadState::LoadingNextPage;
+            let shown = Message::from_text(Role::Assistant, "shown");
+            view.accept_content_page(run, Some(second), page(2, shown, None), cx)
+                .unwrap();
+            assert_eq!((view.rows.len(), view.loaded_runs[0].resident.clone()), (1, 0..2));
+            view.drop_far_pages(0, cx);
+            assert_eq!(view.loaded_runs[0].resident, 1..2);
+        });
+    });
+}
+
 /// Finished tool calls fold into one line, so the top visible row of a chat that follows its
 /// latest message can be hundreds of rows above it.
 #[gpui::test]
