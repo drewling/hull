@@ -215,33 +215,46 @@ async fn a_page_of_hidden_messages_still_leaves_memory(test_cx: &mut gpui::TestA
                 },
                 0,
             );
-            let second = TranscriptCursor::new(None, run, Some(1), 2);
+            let second = TranscriptCursor::new(None, run, Some(1), 200);
             loaded.pages = vec![None, Some(second)];
             loaded.resident = 1..2;
             loaded.page_load_state = TranscriptPageLoadState::LoadingNextPage;
             view.loaded_runs.push(loaded);
-            let page = |sequence, message, next_cursor| hull_core::TranscriptPage {
+            let page = |blocks: Vec<(u64, Message)>, next_cursor| hull_core::TranscriptPage {
                 project: None,
                 run,
-                high_water_sequence: Some(2),
-                blocks: vec![TranscriptMessageBlock {
-                    sequence,
-                    message,
-                    committed_at: None,
-                }],
+                high_water_sequence: Some(200),
+                blocks: blocks
+                    .into_iter()
+                    .map(|(sequence, message)| TranscriptMessageBlock {
+                        sequence,
+                        message,
+                        committed_at: None,
+                    })
+                    .collect(),
                 fragment: None,
                 next_cursor,
             };
+            // The chat follows its newest message, far from the hidden page at the start.
             let hidden = Message::from_text(Role::System, "Internal system prompt");
-            view.accept_content_page(run, None, page(1, hidden, Some(second)), cx)
+            view.accept_content_page(run, None, page(vec![(1, hidden)], Some(second)), cx)
                 .unwrap();
             view.loaded_runs[0].page_load_state = TranscriptPageLoadState::LoadingNextPage;
-            let shown = Message::from_text(Role::Assistant, "shown");
-            view.accept_content_page(run, Some(second), page(2, shown, None), cx)
+            let shown = (2..=121)
+                .map(|sequence| {
+                    let role = if sequence % 2 == 0 {
+                        Role::Assistant
+                    } else {
+                        Role::User
+                    };
+                    (sequence, Message::from_text(role, "shown"))
+                })
+                .collect();
+            view.accept_content_page(run, Some(second), page(shown, None), cx)
                 .unwrap();
             assert_eq!(
                 (view.rows.len(), view.loaded_runs[0].resident.clone()),
-                (1, 0..2)
+                (120, 0..2)
             );
             view.drop_far_pages(0, cx);
             assert_eq!(view.loaded_runs[0].resident, 1..2);

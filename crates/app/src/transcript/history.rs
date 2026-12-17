@@ -693,9 +693,18 @@ impl TranscriptView {
                     [(loaded, first, true), (loaded, last, false)]
                 })
                 .filter_map(|(loaded, page, first)| {
-                    // A page of only hidden messages has no rows and goes first, at no cost.
-                    let Some(rows) = self.page_rows(loaded, page) else {
-                        return Some((usize::MAX, loaded.metadata.run, first, 0..0));
+                    // A page of only hidden messages has no rows. It sits at the edge of the page
+                    // inside it, so one beside the reading position is not dropped and reloaded.
+                    let rows = match self.page_rows(loaded, page) {
+                        Some(rows) => rows,
+                        None => {
+                            let inner = if first { page + 1 } else { page - 1 };
+                            let Some(inner) = self.page_rows(loaded, inner) else {
+                                return Some((usize::MAX, loaded.metadata.run, first, 0..0));
+                            };
+                            let edge = if first { inner.start } else { inner.end };
+                            edge..edge
+                        }
                     };
                     let distance = if rows.end <= near.start {
                         near.start - rows.end
