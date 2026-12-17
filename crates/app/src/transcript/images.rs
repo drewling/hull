@@ -4,9 +4,9 @@
 use std::{collections::HashMap, rc::Rc, sync::Arc};
 
 use gpui::{
-    App, AppContext as _, Context, Entity, Image, ImageFormat, ImageSource, InteractiveElement as _,
-    IntoElement, ObjectFit, ParentElement, RenderImage, SharedString, Styled, StyledImage as _,
-    Window, div, img, px,
+    App, AppContext as _, Context, Entity, Image, ImageFormat, ImageSource,
+    InteractiveElement as _, IntoElement, ObjectFit, ParentElement, RenderImage, SharedString,
+    Styled, StyledImage as _, Window, div, img, px,
 };
 use gpui_component::{button::Button, button::ButtonVariants as _};
 use hull_core::{ArtifactRef, ContentBlock, Message, MessageId};
@@ -74,9 +74,8 @@ impl TranscriptView {
             .collect();
         let rows = self.rows.clone();
         let shown = |key: &SharedString| {
-            rows.iter().any(|row| {
-                super::presentation::message_text(row.message()).contains(key.as_ref())
-            })
+            rows.iter()
+                .any(|row| super::presentation::message_text(row.message()).contains(key.as_ref()))
         };
         let stale: Vec<SharedString> = self
             .message_images
@@ -138,9 +137,7 @@ impl TranscriptView {
             .map(|project| (project, self.target.seat));
         async move {
             match origin {
-                ImageOrigin::Sent(message, artifact) => {
-                    data.message_image(message, artifact).await
-                }
+                ImageOrigin::Sent(message, artifact) => data.message_image(message, artifact).await,
                 ImageOrigin::Shown(url) => {
                     let Some(super::links::OpenLink::File(path, _)) =
                         super::links::resolve_link(&url, None)

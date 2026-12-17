@@ -936,7 +936,10 @@ async fn image_attachment_is_persisted_and_sent_only_after_explicit_send(
             break;
         }
         window.run_until_parked();
-        window.executor().timer(std::time::Duration::from_millis(16)).await;
+        window
+            .executor()
+            .timer(std::time::Duration::from_millis(16))
+            .await;
     }
     let thumbnail = thumbnail.expect("the sent image shows in its message");
     // 800 × 500 fits 320 × 240 at 320 × 200, inside a 1 pt border.
@@ -952,7 +955,10 @@ async fn image_attachment_is_persisted_and_sent_only_after_explicit_send(
         if opened {
             break;
         }
-        window.executor().timer(std::time::Duration::from_millis(16)).await;
+        window
+            .executor()
+            .timer(std::time::Duration::from_millis(16))
+            .await;
     }
     assert!(opened, "clicking the image opens it");
     assert_eq!(

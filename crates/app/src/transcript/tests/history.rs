@@ -239,7 +239,10 @@ async fn a_page_of_hidden_messages_still_leaves_memory(test_cx: &mut gpui::TestA
             let shown = Message::from_text(Role::Assistant, "shown");
             view.accept_content_page(run, Some(second), page(2, shown, None), cx)
                 .unwrap();
-            assert_eq!((view.rows.len(), view.loaded_runs[0].resident.clone()), (1, 0..2));
+            assert_eq!(
+                (view.rows.len(), view.loaded_runs[0].resident.clone()),
+                (1, 0..2)
+            );
             view.drop_far_pages(0, cx);
             assert_eq!(view.loaded_runs[0].resident, 1..2);
         });

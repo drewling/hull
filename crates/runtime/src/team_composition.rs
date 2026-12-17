@@ -773,7 +773,11 @@ pub(super) async fn rename_project(
             );
         }
     }
-    let Some(name) = call.arguments().get("name").and_then(serde_json::Value::as_str) else {
+    let Some(name) = call
+        .arguments()
+        .get("name")
+        .and_then(serde_json::Value::as_str)
+    else {
         return invalid_arguments();
     };
     match runtime.rename_project(project, name.to_owned()).await {

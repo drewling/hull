@@ -138,7 +138,8 @@ pub(super) struct TranscriptRenderContext<'a> {
     pub(super) copy_was_focused: &'a std::rc::Rc<std::cell::Cell<bool>>,
     pub(super) code_scroll_controls: &'a HashMap<TranscriptCopyTarget, TranscriptCodeScrollControl>,
     pub(super) expanded_message_details: &'a HashSet<TranscriptMessageKey>,
-    pub(super) message_images: &'a HashMap<gpui::SharedString, crate::transcript::images::Thumbnail>,
+    pub(super) message_images:
+        &'a HashMap<gpui::SharedString, crate::transcript::images::Thumbnail>,
     pub(super) expanded_relayed_messages: &'a Disclosures<TranscriptMessageKey>,
     pub(super) expanded_tool_calls: &'a Disclosures<(TranscriptMessageKey, ToolCallId)>,
     pub(super) tool_pairs: &'a TranscriptToolPairs,

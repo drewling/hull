@@ -169,7 +169,10 @@ async fn seats_get_unique_names_and_only_idle_teammates_can_be_removed() {
     let names: Vec<_> = roster.seats.iter().map(|seat| seat.name.as_str()).collect();
     assert_eq!(names, ["Lead", "Offline"]);
     let page = runtime.list_projects(0, 10).await.unwrap();
-    assert_eq!(page.projects[0].name, "Testbed", "only the lead's rename applies");
+    assert_eq!(
+        page.projects[0].name, "Testbed",
+        "only the lead's rename applies"
+    );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 

@@ -1175,17 +1175,19 @@ fn render_plain_message_row(
                 .children(rewind),
             ),
     )
-    .when(!body.is_empty(), |row| row.child(rendered_message.when(is_human, |bubble| {
-        bubble
-            .debug_selector(move || format!("human-message-{suffix}"))
-            .self_end()
-            .w_auto()
-            .max_w(px(crate::theme::HUMAN_MESSAGE_MAX_WIDTH))
-            .px(px(crate::theme::spacing::SM))
-            .py(px(crate::theme::spacing::XXS))
-            .rounded(px(crate::theme::SURFACE_RADIUS))
-            .bg(cx.hull_theme().surface)
-    })))
+    .when(!body.is_empty(), |row| {
+        row.child(rendered_message.when(is_human, |bubble| {
+            bubble
+                .debug_selector(move || format!("human-message-{suffix}"))
+                .self_end()
+                .w_auto()
+                .max_w(px(crate::theme::HUMAN_MESSAGE_MAX_WIDTH))
+                .px(px(crate::theme::spacing::SM))
+                .py(px(crate::theme::spacing::XXS))
+                .rounded(px(crate::theme::SURFACE_RADIUS))
+                .bg(cx.hull_theme().surface)
+        }))
+    })
     .children(
         super::images::render_message_images(message, render_context.message_images, weak, cx)
             .map(|images| images.when(is_human, |images| images.self_end().justify_end())),
