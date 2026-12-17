@@ -753,6 +753,35 @@ pub(super) async fn rename_pod(
     }
 }
 
+/// Hull chat renames any project; a lead only the one it leads. The folder keeps its name.
+pub(super) async fn rename_project(
+    runtime: &Runtime,
+    project: ProjectId,
+    context: &RunContext,
+    call: &ToolCall,
+) -> ToolOutcome {
+    if context.project().is_some() {
+        let lead = runtime
+            .project_lead_designation(project)
+            .await
+            .ok()
+            .and_then(|designation| designation.seat);
+        if context.project() != Some(project) || lead != Some(context.owner) {
+            return tool_error(
+                "not_authorized",
+                "Only Hull chat or this project's lead can rename it; ask the lead.",
+            );
+        }
+    }
+    let Some(name) = call.arguments().get("name").and_then(serde_json::Value::as_str) else {
+        return invalid_arguments();
+    };
+    match runtime.rename_project(project, name.to_owned()).await {
+        Ok(()) => success(format!("Renamed the project to {}.", name.trim())),
+        Err(error) => command_failure(error),
+    }
+}
+
 pub(super) async fn rename_seat(
     runtime: &Runtime,
     project: ProjectId,
