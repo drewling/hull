@@ -1007,10 +1007,16 @@ impl Runtime {
                         continue;
                     };
                     let mut outcome = store.run_outcome(run, task, request)?;
+                    // The run ended on its question, so why that went away is its answer.
+                    if let Some(reason) = outcome.withdrawn.take() {
+                        outcome.reply = Some(format!(
+                            "I withdrew the question this work was waiting on: {reason}"
+                        ));
+                    }
                     outcome.handed_off |= waiting && record.context.task() == Some(task);
                     // A seat's own wake has no one to answer. A seat that passed the work on, or
                     // is waiting for its command, keeps the request open until that result comes
-                    // back, and one that asked the user waits for the answer. Interrupted and
+                    // back, and one that asked the user waits for the answer or the withdrawal. Interrupted and
                     // cancelled runs stay stopped: the user or a restart ended them.
                     let answer = match record.state {
                         _ if to == seat => continue,
@@ -1052,42 +1058,26 @@ impl Runtime {
         }
     }
 
-    /// Answers whoever asked for the work that stopped on a question `seat` has withdrawn, since no
-    /// later turn will. Says nothing when the turn that withdrew it, or work the seat passed on,
-    /// still answers that request.
-    pub(crate) async fn answer_withdrawn_work(
-        &self,
-        project: ProjectId,
-        seat: SeatId,
-        withdrawing: RunId,
-        (run, task): (RunId, TaskId),
-        answer: String,
-    ) {
-        if self.inner.shell_tasks.waiting_for(run) {
-            return;
-        }
-        let reply = self
+    /// Answers whoever asked for the work that stopped on a question its seat has withdrawn, since no
+    /// later turn will. Says nothing when the turn that withdrew it still answers that request.
+    pub(crate) async fn answer_withdrawn_work(&self, withdrawing: RunId, answer: FinalAnswer) {
+        let (seat, tasks) = (answer.seat, answer.tasks.clone());
+        let answered_later = self
             .store_call(move |store| {
-                let Some((request, to, text)) = store.open_request(task, seat)? else {
-                    return Ok(None);
-                };
-                let answered_later = to == seat
-                    || store.run_outcome(run, task, request)?.handed_off
-                    || store
-                        .open_requests(withdrawing, seat)?
-                        .iter()
-                        .any(|(open, ..)| *open == request);
-                Ok((!answered_later).then(|| FinalReply {
-                    to,
-                    origin: None,
-                    answer: Some(answer),
-                    requests: vec![(request, text)],
-                }))
+                let open = store.open_requests(withdrawing, seat)?;
+                for task in tasks {
+                    if let Some((request, ..)) = store.open_request(task, seat)?
+                        && open.iter().any(|(open, ..)| *open == request)
+                    {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
             })
             .await;
-        match reply {
-            Ok(Some(reply)) => self.send_final_reply(project, seat, reply).await,
-            Ok(None) => {}
+        match answered_later {
+            Ok(true) => {}
+            Ok(false) => self.send_final_answer(answer).await,
             Err(error) => tracing::warn!(%error, "withdrawn work could not be read"),
         }
     }

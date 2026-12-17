@@ -111,7 +111,7 @@ impl CompactionLimits {
     pub(super) fn input_limit(self) -> u32 {
         self.context_window
             .saturating_sub(headroom(self.context_window))
-            .min(self.summary_input_limit())
+            .min(self.full_window_input())
     }
 
     /// Room for the prompt, tools and recent messages once the summary is in place.
@@ -119,7 +119,15 @@ impl CompactionLimits {
         self.input_limit().saturating_sub(self.summary_output)
     }
 
+    /// Most a summary request may send. It asks for far less output than a normal turn.
     fn summary_input_limit(self) -> u32 {
+        let output = self.summary_output.min(self.max_output);
+        (self.largest_window / 8 * 7)
+            .saturating_sub(output)
+            .max(self.full_window_input())
+    }
+
+    fn full_window_input(self) -> u32 {
         let reserve = self.output_reserve.max(headroom(self.largest_window));
         // However much output is configured, a small model keeps some room for input.
         (self.largest_window.saturating_sub(reserve)).max(self.largest_window / 4)
@@ -362,11 +370,9 @@ pub(super) fn covered_summary_projection(history: &[Message]) -> std::borrow::Co
             .iter()
             .enumerate()
             .skip(covered_index + 1)
-            .filter(|(index, _)| {
-                *index != summary_index
-                    && !valid_summaries
-                        .iter()
-                        .any(|(valid_index, _, _)| valid_index == index)
+            .filter(|(index, message)| {
+                // The newest summary took in every earlier one, even one whose marker was not loaded.
+                *index > summary_index || message.covered_up_to().is_none()
             })
             .map(|(_, message)| message.clone()),
     );
@@ -480,6 +486,12 @@ impl Runtime {
         let newer = older.len() / 2;
         shorten_tool_outputs(&mut older[..newer]);
         let mut newer_whole = true;
+        let earlier_summary = usize::from(
+            older
+                .first()
+                .is_some_and(|message| message.covered_up_to().is_some()),
+        );
+        let mut left_out = 0;
         let (request_messages, images) = loop {
             let messages = build_summary_request(&older, &request, what_to_keep.as_deref())
                 .map_err(|error| Box::new(SummaryFailure { error, usage: None }))?;
@@ -508,19 +520,22 @@ impl Runtime {
                 shorten_tool_outputs(&mut older[newer..]);
                 continue;
             }
-            if older.len() < 2 {
+            if older.len() < earlier_summary + 2 {
                 return Err(Box::new(SummaryFailure {
                     error: RuntimeError::ContextWindowExceeded,
                     usage: None,
                 }));
             }
-            // Too long to summarize in one request: leave out the oldest quarter. The saved
-            // transcript keeps it, and a partial summary beats a seat that cannot run again.
+            // Too long to summarize in one request: leave out the oldest quarter, but never what an
+            // earlier summary recorded. The saved transcript keeps it, the summary says so, and a
+            // partial summary beats a seat that cannot run again.
             tracing::warn!(
                 messages = older.len(),
                 "summary leaves out the oldest messages"
             );
-            older.drain(..older.len().div_ceil(4));
+            let oldest = (older.len() - earlier_summary).div_ceil(4);
+            older.drain(earlier_summary..earlier_summary + oldest);
+            left_out += oldest;
         };
         let turn = self
             .run_provider(
@@ -561,12 +576,19 @@ impl Runtime {
                 usage: turn.tokens,
             }));
         }
+        let gap = if left_out == 0 {
+            String::new()
+        } else {
+            format!(
+                "\n\n{left_out} older messages did not fit and are not covered here. Use search_chat_history if you need them."
+            )
+        };
         Ok((
             Message::new(
                 MessageId::new(),
                 Role::User,
                 vec![ContentBlock::Text {
-                    text: format!("{SUMMARY_INTRODUCTION}\n{}", turn.text),
+                    text: format!("{SUMMARY_INTRODUCTION}\n{}{gap}", turn.text),
                 }],
             ),
             turn.tokens,

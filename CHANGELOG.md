@@ -15,9 +15,9 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 
 - Hull uses about 650 MB less memory once you have not dictated for three minutes. The next dictation loads the model again.
 - Tiled chats use much less of your Mac while a seat is working.
-- Long chats on OpenAI models are summarized before they reach the model's limit.
+- Long chats on OpenAI models are summarized as they near the model's limit. The summary keeps the task and what was already found, so the seat carries on instead of starting over.
 - A seat whose model is missing now says Model unavailable. Its waiting messages start as soon as you choose a model, without a restart.
-- A seat that finishes without answering is asked once for its answer before its work is marked as failed.
+- A seat that finishes without answering is usually asked once for its answer before its work is marked as failed.
 - Seats can tell each other something without the thank-you starting another turn.
 - When a team is being set up, Hull points out every seat that has no lasting instructions, including the lead.
 - Last active shows a seat's latest progress, not when its current turn started.
@@ -27,7 +27,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 
 - A long chat with many tool calls no longer reloads forever and hides its newest messages.
 - A tool that never returns no longer blocks a seat. The seat is told it timed out and then gets its waiting messages.
-- Large images earlier in a chat no longer stop Claude from replying.
+- Very large images no longer stop Claude or OpenAI models from replying.
 - When the connection drops in the middle of a reply, Hull says so instead of reporting an unexpected response.
 - `hull status`, `hull seats` and other commands that only read no longer create a project. Commands now use the project that contains the folder you run them in.
 

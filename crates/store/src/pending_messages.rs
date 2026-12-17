@@ -64,6 +64,8 @@ pub struct PendingMessage {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RunOutcome {
     pub asked: bool,
+    /// Why the seat withdrew, after the run ended, a question it asked.
+    pub withdrawn: Option<String>,
     pub handed_off: bool,
     pub reply: Option<String>,
 }
@@ -1063,7 +1065,7 @@ impl Store {
     }
 
     /// What `run`'s answer to `request` depends on, read without its transcript: whether it asked
-    /// the user a question, whether it handed work to another seat whose reply had not
+    /// the user a question that was not withdrawn, the reason it later withdrew one, whether it handed work to another seat whose reply had not
     /// reached it, so a later turn answers, and its final reply, or else the result it declared for `task`.
     /// A message the seat sent itself, such as a command's result, counts while it is pending,
     /// unless it is `run`'s own task.
@@ -1077,8 +1079,12 @@ impl Store {
         request: TaskId,
     ) -> Result<RunOutcome, StoreError> {
         self.with_connection(|connection| {
-            let (asked, handed_off, reply) = connection.query_row(
-                "SELECT EXISTS(SELECT 1 FROM decisions WHERE source_run_id=?1),
+            let (asked, withdrawn, handed_off, reply) = connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM decisions WHERE source_run_id=?1 AND state<>'cancelled'),
+                    (SELECT json_extract(summary_json,'$.reason') FROM activity
+                        JOIN decisions ON decision_id=ref_id JOIN runs ON runs.id=source_run_id
+                        WHERE runs.id=?1 AND kind='decision_cancelled' AND at>=ended_at
+                        ORDER BY activity.id DESC LIMIT 1),
                     EXISTS(SELECT 1 FROM tasks sent
                         JOIN tasks request ON request.id=?3 JOIN runs run ON run.id=?1
                         WHERE sent.origin_task=request.id AND sent.requester_seat=run.seat_id
@@ -1092,10 +1098,11 @@ impl Store {
                     COALESCE((SELECT text FROM run_final_replies WHERE run_id=?1),
                         (SELECT outcome_result FROM tasks WHERE id=?2))",
                 params![run.to_string(), task.to_string(), request.to_string()],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )?;
             Ok(RunOutcome {
                 asked,
+                withdrawn,
                 handed_off,
                 reply,
             })

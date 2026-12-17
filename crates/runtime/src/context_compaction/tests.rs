@@ -97,7 +97,25 @@ fn summarizing_a_summary_again_keeps_the_messages_it_left_out() {
     let projected = [covered, recent.clone(), first, second.clone()];
     assert_eq!(
         covered_summary_projection(&projected).into_owned(),
-        [second, recent]
+        [second.clone(), recent.clone()]
+    );
+    // A reload starts at the newest boundary, so the first summary's own marker is missing.
+    assert_eq!(
+        covered_summary_projection(&projected[1..]).len(),
+        3,
+        "a summary without its marker changes nothing"
+    );
+    let boundary = text_message("later");
+    let newest = text_message("newest").with_covered_up_to(boundary.id());
+    let reloaded = [
+        boundary,
+        projected[2].clone(),
+        recent.clone(),
+        newest.clone(),
+    ];
+    assert_eq!(
+        covered_summary_projection(&reloaded).into_owned(),
+        [newest, recent]
     );
 }
 
@@ -114,6 +132,12 @@ fn a_small_model_keeps_room_for_input() {
         );
         assert!(limits.input_limit() >= window / 4, "{window} {output}");
         assert!(limits.recent_target <= window / 4, "{window} {output}");
+        let summary = limits.summary_input_limit();
+        assert!(summary >= limits.input_limit(), "{window} {output}");
+        assert!(
+            summary + limits.summary_output <= window,
+            "{window} {output}"
+        );
     }
 }
 

@@ -9,7 +9,8 @@ use crate::{
     RuntimeError,
     runtime_error::RuntimeStoreFailure,
     tools::{
-        RuntimeTool, ToolExecutionContext, ToolFailure, ToolFuture, ToolRegistration, tool_error,
+        RuntimeTool, ToolExecutionContext, ToolFailure, ToolFuture, ToolRegistration,
+        messaging::FinalAnswer, tool_error,
     },
 };
 
@@ -78,11 +79,14 @@ impl RuntimeTool for WithdrawQuestionTool {
             }
             let (owner, project) = (context.run.owner, context.run.project());
             let decision = arguments.decision_id;
-            let answer = format!("I withdrew the question this work was waiting on: {reason}");
             let changes = context.runtime.inner.changes.clone();
+            if cancellation.is_cancelled() {
+                return Ok(ToolOutcome::Cancelled);
+            }
+            // Once withdrawn, the work it held up is answered even if this turn is stopped.
             let result = context
                 .runtime
-                .cancellable_store_call(&cancellation, move |store| {
+                .store_call(move |store| {
                     let asked = store.withdraw_decision(decision, owner, project, &reason)?;
                     drop(changes.send(crate::RuntimeChange::Data {
                         project,
@@ -92,12 +96,19 @@ impl RuntimeTool for WithdrawQuestionTool {
                 })
                 .await;
             match result {
-                Ok(None) => Ok(ToolOutcome::Cancelled),
-                Ok(Some(asked)) => {
-                    if let (Some(asked), Some(project)) = (asked, project) {
+                Ok(asked) => {
+                    if let (Some((run, task)), Some(project)) = (asked, project) {
                         context
                             .runtime
-                            .answer_withdrawn_work(project, owner, context.run.run, asked, answer)
+                            .answer_withdrawn_work(
+                                context.run.run,
+                                FinalAnswer {
+                                    run,
+                                    project,
+                                    tasks: vec![task],
+                                    seat: owner,
+                                },
+                            )
                             .await;
                     }
                     Ok(crate::tools::tool_success(

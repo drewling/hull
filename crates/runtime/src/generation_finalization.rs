@@ -101,7 +101,7 @@ pub(super) async fn missing_answer(
     run: RunId,
     attempt: AttemptId,
     owner: SeatId,
-) -> Result<Option<String>, RuntimeError> {
+) -> Result<Option<&'static str>, RuntimeError> {
     if source_work_to_complete(runtime, project, task, run, attempt, owner)
         .await?
         .is_none()
@@ -113,22 +113,7 @@ pub(super) async fn missing_answer(
             if store.reply_needs_no_answer(run, task, owner)? {
                 return Ok(None);
             }
-            let mut waiting = Vec::new();
-            for (_, requester, _) in store.open_requests(run, owner)? {
-                if let Some((name, _)) = store.seat_label(requester)?
-                    && !waiting.contains(&name)
-                {
-                    waiting.push(name);
-                }
-            }
-            let waiting = match waiting.as_slice() {
-                [] => "someone is".to_owned(),
-                [name] => format!("{name} is"),
-                names => format!("{} are", names.join(" and ")),
-            };
-            Ok(Some(format!(
-                "Your last response was empty, and {waiting} still waiting for your answer. Reply now with the result, or with what is done and what you are still waiting for. An empty reply ends this work as failed.",
-            )))
+            Ok(Some("Your last response was empty, and someone is still waiting for your answer. Reply now with the result, or with what is done and what you are still waiting for. An empty reply ends this work as failed."))
         })
         .await
 }
