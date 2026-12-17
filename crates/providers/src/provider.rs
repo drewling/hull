@@ -95,6 +95,29 @@ pub struct ProviderSearchResult {
     pub snippet: String,
 }
 
+/// What a provider accepts for each image in one request.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ImageLimits {
+    /// Longest side in pixels.
+    pub max_side: u32,
+    /// Image size in bytes, before base64.
+    pub max_bytes: usize,
+}
+
+impl ImageLimits {
+    /// Claude's limits for each image in a request that sends `image_count` of them. Images from
+    /// history and tool results count too.
+    /// <https://platform.claude.com/docs/en/build-with-claude/vision#request-limits>
+    #[must_use]
+    pub const fn claude(image_count: usize) -> Self {
+        Self {
+            max_side: if image_count > 20 { 3_000 } else { 8_000 },
+            // 10 MB as base64.
+            max_bytes: 7_500_000,
+        }
+    }
+}
+
 /// Immutable, attempt-scoped input for one generation request.
 ///
 /// This type deliberately does not implement `Debug`: message content and tool schemas may be
@@ -148,6 +171,11 @@ impl ProviderRequest {
     pub fn with_images(mut self, images: Vec<(hull_core::ArtifactRef, Arc<[u8]>)>) -> Self {
         self.images = images;
         self
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn images(&self) -> &[(hull_core::ArtifactRef, Arc<[u8]>)] {
+        &self.images
     }
 
     pub(crate) fn image(
@@ -445,6 +473,12 @@ pub trait Provider: Send + Sync {
         _cancellation: CancellationToken,
     ) -> ProviderFuture<'_, Result<Vec<ProviderSearchResult>, ProviderError>> {
         Box::pin(async { Err(ProviderError::UnsupportedCapability) })
+    }
+
+    /// Limits on each image in a request that sends `image_count` of them. `None` means the
+    /// provider resizes oversized images itself or its limits are unknown, so they go unchanged.
+    fn image_limits(&self, _route: &Route, _image_count: usize) -> Option<ImageLimits> {
+        None
     }
 
     /// Validates route-local readiness without sending a provider request or reading credentials.

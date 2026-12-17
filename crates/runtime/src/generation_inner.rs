@@ -319,7 +319,9 @@ impl Runtime {
                         stop_continuation.as_ref(),
                     );
                     conversation = full_projection;
-                    images = self.load_image_attachments(&conversation, &images).await?;
+                    images = self
+                        .load_request_attachments(&*provider.adapter, &route, &conversation, &images)
+                        .await?;
                     let has_existing_summary = prompt_history
                         .iter()
                         .any(|message| message.covered_up_to().is_some());
@@ -582,6 +584,8 @@ impl Runtime {
                                 transcript_sequence = transcript_sequence.saturating_add(1);
                                 route = next_route;
                                 provider = next_provider;
+                                // The next provider gets the originals, not copies made for this one.
+                                images.clear();
                                 context_window_retry_used = false;
                                 context_window_retry_pending = false;
                                 context_window_retry_original = None;

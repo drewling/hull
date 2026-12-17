@@ -447,7 +447,7 @@ impl Runtime {
             let messages = build_summary_request(&older, what_to_keep.as_deref())
                 .map_err(|error| Box::new(SummaryFailure { error, usage: None }))?;
             let images = self
-                .load_image_attachments(&messages, &[])
+                .load_request_attachments(&*adapter, &route, &messages, &[])
                 .await
                 .map_err(|error| Box::new(SummaryFailure { error, usage: None }))?;
             let size = count_request_input(

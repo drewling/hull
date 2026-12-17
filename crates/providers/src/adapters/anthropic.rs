@@ -6,7 +6,7 @@ use super::{
     },
 };
 use crate::{
-    CredentialRef, FailureKind, Provider, ProviderError, ProviderFuture, ProviderId,
+    CredentialRef, FailureKind, ImageLimits, Provider, ProviderError, ProviderFuture, ProviderId,
     ProviderRequest, ProviderSearchResult, ProviderStream, RateLimitWindowKind, Route,
 };
 use base64::Engine as _;
@@ -221,6 +221,10 @@ impl AnthropicAdapter {
 }
 
 impl Provider for AnthropicAdapter {
+    fn image_limits(&self, _route: &Route, image_count: usize) -> Option<ImageLimits> {
+        Some(ImageLimits::claude(image_count))
+    }
+
     fn list_models(
         &self,
         route: &Route,

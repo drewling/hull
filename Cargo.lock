@@ -3890,6 +3890,7 @@ dependencies = [
  "hull-runtime",
  "hull-store",
  "ignore",
+ "image",
  "jiff 0.2.38",
  "libc",
  "regex",

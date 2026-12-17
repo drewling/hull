@@ -29,6 +29,9 @@ pub(super) fn turn_failure_message(
         Ok(Err(hull_runtime::RuntimeError::AttachmentUnavailable)) => {
             Some("File unavailable. Attach it again.".to_owned())
         }
+        Ok(Err(error @ hull_runtime::RuntimeError::ImagePreparation { .. })) => {
+            Some(error.to_string())
+        }
         Ok(Err(hull_runtime::RuntimeError::ProjectRootChanged)) => Some(
             "Project folder changed or is unavailable. Reopen it before trying again.".to_owned(),
         ),

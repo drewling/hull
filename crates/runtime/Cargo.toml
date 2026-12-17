@@ -20,6 +20,8 @@ grep-matcher.workspace = true
 semver.workspace = true
 grep-searcher.workspace = true
 ignore.workspace = true
+# Resizes outbound images past a provider's limits; gpui already links it.
+image = { workspace = true, features = ["jpeg", "png"] }
 jiff.workspace = true
 serde.workspace = true
 thiserror.workspace = true

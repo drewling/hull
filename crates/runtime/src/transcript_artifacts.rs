@@ -14,7 +14,7 @@ use std::{
     sync::Arc,
 };
 
-type LoadedAttachment = (ArtifactRef, Arc<[u8]>);
+pub(crate) type LoadedAttachment = (ArtifactRef, Arc<[u8]>);
 
 impl Runtime {
     /// Stores a PNG or JPEG attachment for a user message. The bytes are borrowed from the caller's

@@ -157,6 +157,9 @@ impl Runtime {
         mut input: CompactionPrefixInput<'_>,
     ) -> Result<Vec<Message>, RuntimeError> {
         let images = self.load_history_attachments(&mut input.history).await?;
+        let images = self
+            .load_request_attachments(&*input.adapter, input.route, &input.history, &images)
+            .await?;
         let (older, _) = split_for_compaction(
             SplitRequest {
                 count: CountRequest {
