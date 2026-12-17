@@ -275,13 +275,11 @@ impl LoadedTranscriptRun {
             .is_some_and(|start| start.and_then(TranscriptCursor::after_sequence) == after)
     }
 
-    /// The page that ends where the pages in memory begin.
-    fn is_earlier_page(&self, ends_at: Option<TranscriptCursor>) -> bool {
-        ends_at.is_some()
-            && self
-                .pages
-                .get(self.resident.start)
-                .is_some_and(|start| self.resident.start > 0 && *start == ends_at)
+    /// Whether a page starting after `after` is the page just before the ones in memory. Pages
+    /// match by where they start, since a cursor's high-water mark moves as the run grows.
+    fn is_earlier_page(&self, after: Option<u64>) -> bool {
+        self.earlier_page()
+            .is_some_and(|start| start.and_then(TranscriptCursor::after_sequence) == after)
     }
 
     /// A page before the ones in memory; its cursor is None for the run's first page.

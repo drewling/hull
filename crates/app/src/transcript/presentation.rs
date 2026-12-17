@@ -314,7 +314,7 @@ impl TranscriptView {
         } else if let Some(error) = self.error {
             error
         } else if self.fragment_progress().is_some() {
-            "A large transcript message is incomplete. Use Load next chunk to continue."
+            "Loading a large message…"
         } else if self.target.project.is_none() {
             "Start a conversation with Hull."
         } else {

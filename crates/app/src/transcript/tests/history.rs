@@ -129,6 +129,63 @@ fn paged_history_turns() -> Vec<hull_runtime::testing::Turn> {
     vec![tool_calls_turn(&calls), text_turn("end of reply")]
 }
 
+/// A run that grew since its pages were read still takes its first page back as the page above
+/// the ones in memory, though that page's cursor now carries a later high-water mark.
+#[gpui::test]
+async fn a_grown_run_takes_its_first_page_back_above(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let run = RunId::new();
+    let (_executor, host) = open_seeded_host_history(root.path());
+    let target = SeatViewTarget {
+        project: None,
+        seat: SeatId::HULL_LEAD,
+    };
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        TranscriptView::new(host, target, "Hull".into(), None, window, cx)
+    });
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            let mut loaded = super::super::LoadedTranscriptRun::new(
+                hull_runtime::SeatTranscriptRun {
+                    run,
+                    state: None,
+                    task: None,
+                    user_messages: vec![],
+                    started_at: hull_core::Timestamp::now(),
+                    fresh_start: None,
+                },
+                0,
+            );
+            loaded.pages = vec![None, Some(TranscriptCursor::new(None, run, Some(1), 2))];
+            loaded.resident = 1..2;
+            loaded.page_load_state = TranscriptPageLoadState::LoadingNextPage;
+            view.loaded_runs.push(loaded);
+            view.accept_content_page(
+                run,
+                None,
+                hull_core::TranscriptPage {
+                    project: None,
+                    run,
+                    high_water_sequence: Some(3),
+                    blocks: vec![TranscriptMessageBlock {
+                        sequence: 1,
+                        message: Message::from_text(Role::Assistant, "first"),
+                        committed_at: None,
+                    }],
+                    fragment: None,
+                    next_cursor: Some(TranscriptCursor::new(None, run, Some(1), 3)),
+                },
+                cx,
+            )
+            .unwrap();
+            let loaded = &view.loaded_runs[0];
+            assert_eq!((loaded.pages.len(), loaded.resident.clone()), (2, 0..2));
+        });
+    });
+}
+
 /// Finished tool calls fold into one line, so the top visible row of a chat that follows its
 /// latest message can be hundreds of rows above it.
 #[gpui::test]

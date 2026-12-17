@@ -1035,13 +1035,26 @@ impl TranscriptView {
 
     /// A chat read at its newest rows loads the page after them, so its latest messages
     /// always arrive without a button.
+    /// Only the run that ends the chat pages on, and not while the run list reloads: that reload
+    /// queues the newest rows itself.
     pub(super) fn load_more_at_end(&mut self, cx: &mut Context<Self>) {
-        if self.error.is_none()
-            && self.current_cursor().is_some()
-            && !self.current_page_state().is_loading()
+        let last = self.rows.last().map(|row| row.run);
+        // A chat with no rows yet is still assembling its first message.
+        let Some(run) = last.or_else(|| self.pageable_run().map(|loaded| loaded.metadata.run))
+        else {
+            return;
+        };
+        let next = self
+            .loaded_runs
+            .iter()
+            .find(|loaded| loaded.metadata.run == run && !loaded.page_load_state.is_loading())
+            .and_then(LoadedTranscriptRun::next_page);
+        if next.is_some()
+            && self.error.is_none()
+            && !self.load_tasks.contains_key(&None)
             && (self.list.is_following_tail() || self.list.is_scrolled_to_end() == Some(true))
         {
-            self.load_next_page(cx);
+            self.load_run_page(run, next, cx);
         }
     }
 
@@ -1119,7 +1132,7 @@ impl TranscriptView {
             return false;
         };
         let next_cursor = page.next_cursor;
-        let earlier = loaded.is_earlier_page(next_cursor);
+        let earlier = loaded.is_earlier_page(after);
         // A page that starts where the last page in memory starts is that page again, saved with more.
         let reload = loaded.reloads_last_page(after);
         let reloaded_rows = reload
