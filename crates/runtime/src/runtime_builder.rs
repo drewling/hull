@@ -381,6 +381,7 @@ impl Runtime {
         store_workers.close();
         let (changes, _) = broadcast::channel(super::PROVISIONAL_CAPACITY);
         tools.push(ask_user::tool_registration()?);
+        tools.push(ask_user::withdraw::tool_registration()?);
         tools.push(todo::tool_registration()?);
         let mut route_map = HashMap::new();
         for route in routes {

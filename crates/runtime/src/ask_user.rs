@@ -20,6 +20,7 @@ use crate::{
 };
 
 mod triage;
+pub(crate) mod withdraw;
 pub(crate) use triage::{route_away_question, route_waiting_away_questions};
 
 const TOOL_NAME: &str = "project.ask_user";
@@ -68,7 +69,7 @@ struct AskUserTool {
 pub(super) fn tool_registration() -> Result<ToolRegistration, RuntimeError> {
     let schema_value = json!({
         "type": "object",
-        "description": "Ask the user for a decision needed to continue this work. Creates an Inbox question and ends this turn; an answer can resume the work. Provide at least two distinct options and optional inert review references. This does not open a reference, deliver externally, or imply an answer.",
+        "description": "Ask the user for a decision needed to continue this work. Creates an Inbox question and ends this turn; an answer can resume the work. If you settle it another way, withdraw it with withdraw_question. Provide at least two distinct options and optional inert review references. This does not open a reference, deliver externally, or imply an answer.",
         "properties": {
             "question": {
                 "type": "string",

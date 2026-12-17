@@ -1890,3 +1890,104 @@ async fn a_follow_up_keeps_the_checked_assignment_through_its_final_draft() {
     assert!(text.contains("Two beds") && text.contains("Garden: two beds"));
     assert!(!text.contains("Still counting"));
 }
+
+#[tokio::test]
+async fn asking_seat_withdraws_its_open_question_with_a_reason() {
+    use hull_runtime::{DecisionInboxFilter, DecisionReadContext};
+    let root = tempfile::tempdir().unwrap();
+    let decision = Arc::new(std::sync::Mutex::new(String::new()));
+    let seen = decision.clone();
+    let provider = Arc::new(ScriptedProvider::new(Vec::new()).with_input_tokens(1).with_responder(
+        move |call, _| {
+            let id = seen.lock().unwrap().clone();
+            match call {
+                0 => tool_turn(
+                    "ask",
+                    "project.ask_user",
+                    serde_json::json!({"question": "Ship it?", "options": ["Yes", "No"]}),
+                ),
+                1 => tool_turn(
+                    "withdraw",
+                    "withdraw_question",
+                    serde_json::json!({"decision_id": id, "reason": "Settled in the issue thread."}),
+                ),
+                2 => text_turn("Withdrawn"),
+                3 => tool_turn(
+                    "withdraw-again",
+                    "withdraw_question",
+                    serde_json::json!({"decision_id": id, "reason": "Again."}),
+                ),
+                _ => text_turn("Refused"),
+            }
+        },
+    ));
+    let runtime = host_question_runtime(root.path(), provider, "withdraw-question").await;
+    let (ask_run, withdraw_run, again_run) = (RunId::new(), RunId::new(), RunId::new());
+    crate::tell_seat(
+        &runtime,
+        SeatId::HULL_LEAD,
+        "withdraw-question",
+        ask_run,
+        "Ask",
+    )
+    .await;
+    let context = DecisionReadContext::for_local_user_including_host(Vec::new());
+    let waiting = runtime
+        .decision_inbox_page(&context, DecisionInboxFilter::WaitingOnYou, None, 10)
+        .await
+        .unwrap();
+    let id = waiting.decisions[0].request.id;
+    *decision.lock().unwrap() = id.to_string();
+
+    crate::tell_seat(
+        &runtime,
+        SeatId::HULL_LEAD,
+        "withdraw-question",
+        withdraw_run,
+        "Settled",
+    )
+    .await;
+    assert!(
+        runtime
+            .decision_inbox_page(&context, DecisionInboxFilter::WaitingOnYou, None, 10)
+            .await
+            .unwrap()
+            .decisions
+            .is_empty()
+    );
+    let history = runtime
+        .decision_history_page(&context, None, id, None)
+        .await
+        .unwrap();
+    let withdrawn = history.items.last().unwrap();
+    assert_eq!(withdrawn.kind, hull_core::DecisionActivityKind::Cancelled);
+    assert_eq!(
+        withdrawn.reason.as_deref(),
+        Some("Settled in the issue thread.")
+    );
+
+    crate::tell_seat(
+        &runtime,
+        SeatId::HULL_LEAD,
+        "withdraw-question",
+        again_run,
+        "Again",
+    )
+    .await;
+    let transcript = runtime
+        .transcript_page(None, again_run, None, 100, 65536)
+        .await
+        .unwrap();
+    assert!(
+        transcript
+            .blocks
+            .iter()
+            .flat_map(|record| record.message.content())
+            .any(|block| matches!(
+                block,
+                ContentBlock::ToolResult(result) if matches!(result.outcome(),
+                    hull_core::ToolOutcome::Error { code, .. } if code == "not_open")
+            ))
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
