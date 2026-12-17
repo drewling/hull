@@ -194,9 +194,11 @@ impl TranscriptView {
                         .and_then(|reader| reader.into_dimensions().ok())
                         .ok_or_else(unreadable)?;
                     // GPUI decodes every frame of an animation, so only still images open.
-                    if format == ImageFormat::Gif
-                        || u64::from(size.0) * u64::from(size.1) > MAX_IMAGE_PIXELS
-                    {
+                    let animated = format == ImageFormat::Gif
+                        || (format == ImageFormat::Webp
+                            && image::codecs::webp::WebPDecoder::new(std::io::Cursor::new(&bytes))
+                                .is_ok_and(|decoder| decoder.has_animation()));
+                    if animated || u64::from(size.0) * u64::from(size.1) > MAX_IMAGE_PIXELS {
                         return Err("This image is too large to open.".to_owned());
                     }
                     Ok((claimed(format, bytes.to_vec(), cx), size))
@@ -234,6 +236,8 @@ fn thumbnail(bytes: &[u8]) -> Option<(Arc<RenderImage>, (u32, u32))> {
         .ok()?;
     let mut limits = image::Limits::default();
     limits.max_alloc = Some(MAX_IMAGE_PIXELS * 4);
+    limits.max_image_width = Some(8192);
+    limits.max_image_height = Some(8192);
     reader.limits(limits);
     let image = reader.decode().ok()?;
     let size = (image.width(), image.height());
