@@ -1,13 +1,17 @@
 use std::{path::PathBuf, rc::Rc, sync::Arc};
 
 use gpui::{
-    Context, Entity, FocusHandle, Image, ImageFormat, IntoElement, RenderImage, Styled,
-    StyledImage, Task, Window, div, img, prelude::*, px,
+    Context, Entity, FocusHandle, Focusable as _, Image, ImageFormat, IntoElement, RenderImage,
+    Styled, StyledImage, Task, Window, div, img, prelude::*, px,
 };
 use gpui_component::{
     Disableable as _, Icon, Selectable as _,
     button::Button,
-    input::{Editor, EditorState, GutterDecoration, LineDecoration, LineDecorationProvider},
+    input::{
+        Copy, Editor, EditorState, GutterDecoration, LineDecoration, LineDecorationProvider,
+        SelectAll,
+    },
+    menu::{ContextMenuExt as _, PopupMenu},
     tooltip::Tooltip,
 };
 use gpui_kit::{
@@ -22,9 +26,11 @@ use hull_runtime::GitFileStatus;
 
 use crate::runtime_data::RuntimeHostData;
 use crate::transcript::links::CitedLines;
+use file_menu::{MenuTarget, file_menu};
 use resize::FileDivider;
 pub(crate) use tree::file_tree_bindings;
 
+mod file_menu;
 mod pdf;
 mod resize;
 #[cfg(test)]
@@ -915,6 +921,15 @@ impl FilePreview {
             .as_ref()
             .and_then(|tree| tree.status(&viewer.path));
         let showing_changes = matches!(viewer.content, FileContent::GitChanges(_, _));
+        let open_file_menu =
+            (!close_browse && git_status != Some(GitFileStatus::Deleted)).then(|| {
+                let (path, weak) = (path.clone(), cx.weak_entity());
+                std::rc::Rc::new(
+                    move |menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>| {
+                        file_menu(menu, &path, MenuTarget::File, &weak, window, cx)
+                    },
+                )
+            });
         div()
             .id("file-viewer")
             .debug_selector(|| "file-viewer".into())
@@ -997,7 +1012,13 @@ impl FilePreview {
                                     .text_color(theme.text_muted)
                                     .truncate()
                                     .child(subtitle),
-                            ),
+                            )
+                            .map(|path| match open_file_menu.clone() {
+                                Some(menu) => path
+                                    .context_menu(move |popup, window, cx| menu(popup, window, cx))
+                                    .into_any_element(),
+                                None => path.into_any_element(),
+                            }),
                     )
                     .when_some(git_status, |header, status| {
                         let file_path = viewer.path.clone();
@@ -1217,7 +1238,37 @@ impl FilePreview {
                                 ),
                                 |body| body.flex().flex_col(),
                             )
-                            .child(self.render_file_content(viewer, cx)),
+                            .child(self.render_file_content(viewer, cx))
+                            // Rendered Markdown has its own menu for selected text.
+                            .map(|content| match open_file_menu {
+                                Some(menu)
+                                    if !matches!(viewer.content, FileContent::Markdown(_)) =>
+                                {
+                                    let editor = match &viewer.content {
+                                        FileContent::Source(editor)
+                                        | FileContent::GitChanges(editor, _) => {
+                                            Some(editor.clone())
+                                        }
+                                        _ => None,
+                                    };
+                                    content
+                                        .context_menu(move |popup, window, cx| {
+                                            let popup = match &editor {
+                                                Some(editor) => popup
+                                                    .action_context(
+                                                        editor.read(cx).focus_handle(cx),
+                                                    )
+                                                    .menu("Copy", Box::new(Copy))
+                                                    .menu("Select All", Box::new(SelectAll))
+                                                    .separator(),
+                                                None => popup,
+                                            };
+                                            menu(popup, window, cx)
+                                        })
+                                        .into_any_element()
+                                }
+                                _ => content.into_any_element(),
+                            }),
                     )
                     .when(tree_visible && tree_progress >= 1., |body| {
                         body.child(self.file_resize_handle(FileDivider::Tree, window, cx))
@@ -1684,6 +1735,8 @@ fn file_content(
         let editor = EditorState::new(window, cx)
             .soft_wrap(false)
             .folding(false)
+            // The file menu carries Copy and Select All.
+            .context_menu(false)
             .default_value(text);
         if let Some(language) = language {
             editor.language(language)

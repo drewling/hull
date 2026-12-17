@@ -414,7 +414,7 @@ pub(crate) fn notify_file_unavailable(window: &mut Window, cx: &mut App) {
     );
 }
 
-fn safe_external_file(path: &Path) -> Option<PathBuf> {
+pub(crate) fn safe_external_file(path: &Path) -> Option<PathBuf> {
     use std::os::unix::fs::PermissionsExt as _;
 
     let canonical = path.canonicalize().ok()?;
