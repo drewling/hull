@@ -162,6 +162,10 @@ fn target_identity_resolves_aliases_but_distinguishes_hard_links() {
     .unwrap();
     assert_eq!(direct.identity, symlinked.identity);
     assert_ne!(direct.identity, hard_link.identity);
+    let home = fs::canonicalize(std::env::home_dir().unwrap()).unwrap();
+    let in_home =
+        resolve_project_mutation_target(root.path(), "~/hull-never-created", false).unwrap();
+    assert_eq!(in_home.absolute_path, home.join("hull-never-created"));
 }
 
 #[test]
