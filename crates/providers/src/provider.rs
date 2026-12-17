@@ -27,6 +27,9 @@ pub struct ProviderModel {
     pub pricing: Option<ProviderModelPricing>,
     #[serde(default)]
     pub supported_efforts: Vec<String>,
+    /// Whether the model takes image input, when the provider lists its input types.
+    #[serde(default)]
+    pub accepts_images: Option<bool>,
 }
 
 /// Exact provider-reported USD per-token prices, when available.

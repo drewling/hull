@@ -76,6 +76,12 @@ fn image_format(media_type: Option<&str>) -> Option<ImageFormat> {
     }
 }
 
+/// Decodes the whole image to prove a provider can, and returns its width and height.
+pub(crate) fn decoded_size(bytes: &[u8], format: ImageFormat) -> ImageResult<(u32, u32)> {
+    let image = decode(ImageReader::with_format(Cursor::new(bytes), format).into_decoder()?)?;
+    Ok((image.width(), image.height()))
+}
+
 /// A copy within the limits, or `None` when the image already fits, which reads only its header.
 fn fit(bytes: &[u8], format: ImageFormat, limits: ImageLimits) -> ImageResult<Option<Arc<[u8]>>> {
     let decoder = ImageReader::with_format(Cursor::new(bytes), format).into_decoder()?;

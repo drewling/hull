@@ -189,6 +189,21 @@ impl Runtime {
         }))
     }
 
+    /// The model's entry in the route's saved list, if there is one.
+    pub(crate) async fn listed_model(
+        &self,
+        route: &RouteId,
+        model: &str,
+    ) -> Option<hull_providers::ProviderModel> {
+        match self.cached_route_models(route.clone()).await {
+            Ok(Some(RouteModels {
+                outcome: RouteModelDiscovery::Complete { models },
+                ..
+            })) => models.into_iter().find(|listed| listed.id == model),
+            _ => None,
+        }
+    }
+
     /// Deletes the saved model list for one route, e.g. after signing in as a different account.
     ///
     /// # Errors
@@ -340,6 +355,7 @@ mod tests {
             let discovered = RouteModels {
                 outcome: RouteModelDiscovery::Complete {
                     models: vec![hull_providers::ProviderModel {
+                        accepts_images: None,
                         id: model.to_owned(),
                         display_name: None,
                         context_window_tokens: None,

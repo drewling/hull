@@ -43,7 +43,7 @@ async fn codex_catalog_uses_account_and_excludes_hidden_models() {
         assert!(request.starts_with("get /codex/models?client_version=0.166.0 "));
         assert!(request.contains("chatgpt-account-id: fixture-account\r\n"));
         assert!(request.contains("authorization: bearer "));
-        let body = r#"{"models":[{"slug":"gpt-new","display_name":"New","context_window":128000,"supported_reasoning_levels":[{"effort":"minimal"},{"effort":"xhigh"}]},{"id":"gpt-other"},{"slug":"gpt-hidden","visibility":"hidden"}]}"#;
+        let body = r#"{"models":[{"slug":"gpt-new","display_name":"New","context_window":128000,"input_modalities":["text","image"],"supported_reasoning_levels":[{"effort":"minimal"},{"effort":"xhigh"}]},{"id":"gpt-other"},{"slug":"gpt-hidden","visibility":"hidden"}]}"#;
         write!(socket, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
     });
     let secret = Secret::new("opaque-access-token".to_owned());
@@ -65,6 +65,14 @@ async fn codex_catalog_uses_account_and_excludes_hidden_models() {
     assert_eq!(result.models[0].context_window_tokens, Some(128000));
     assert_eq!(result.models[1].id, "gpt-other");
     assert_eq!(result.models[0].supported_efforts, ["minimal", "xhigh"]);
+    assert_eq!(result.models[0].accepts_images, Some(true));
+    assert_eq!(result.models[1].accepts_images, None);
+    let openrouter =
+        serde_json::json!({"id": "vendor/text", "architecture": {"input_modalities": ["text"]}});
+    assert_eq!(
+        parse_model(&openrouter).unwrap().accepts_images,
+        Some(false)
+    );
 }
 
 #[tokio::test]

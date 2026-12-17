@@ -55,13 +55,7 @@ impl Runtime {
     /// The route model's limits from Hull's built-in entry and the saved provider catalogue.
     pub(super) async fn route_model_limits(&self, route: &Route) -> Option<ModelLimits> {
         let built_in = model_info(&route.model);
-        let listed = match self.cached_route_models(route.id.clone()).await {
-            Ok(Some(crate::RouteModels {
-                outcome: crate::RouteModelDiscovery::Complete { models },
-                ..
-            })) => models.into_iter().find(|model| model.id == route.model),
-            _ => None,
-        };
+        let listed = self.listed_model(&route.id, &route.model).await;
         let windows = [
             built_in.map(|model| model.context_window_tokens),
             listed

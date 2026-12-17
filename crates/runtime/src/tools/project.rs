@@ -461,7 +461,7 @@ pub(crate) fn project_file_read_schema() -> hull_core::ToolSchema {
         "project.read_file",
         serde_json::json!({
             "type": "object",
-            "description": "Read UTF-8 project text. Path-only returns the full read for small files and the first bounded page for oversized files. Continue a page by passing its next_offset (max_bytes is optional, up to 65536). Offsets are bytes at UTF-8 boundaries; page ends round down to a boundary. Paged responses include exact coverage and a full observed-content hash, not an atomic snapshot: a hash does not make unread bytes safe to replace. A page authorizes one project.edit of text inside it in a later tool round of the same run; replace_all needs the whole file.",
+            "description": "Read UTF-8 project text, or see a PNG or JPEG as an image. Path-only returns the full read for small files and the first bounded page for oversized files. Continue a page by passing its next_offset (max_bytes is optional, up to 65536). Offsets are bytes at UTF-8 boundaries; page ends round down to a boundary. Paged responses include exact coverage and a full observed-content hash, not an atomic snapshot: a hash does not make unread bytes safe to replace. A page authorizes one project.edit of text inside it in a later tool round of the same run; replace_all needs the whole file.",
             "properties": {
                 "path": {"type": "string", "description": "Path relative to your working folder unless absolute. Parent components and symlinks are followed."},
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},

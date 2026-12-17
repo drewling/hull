@@ -184,6 +184,10 @@ pub(super) fn parse_model(value: &Value) -> Result<ProviderModel, ProviderError>
         max_output_tokens: positive("/max_tokens")
             .or_else(|| positive("/top_provider/max_completion_tokens")),
         pricing,
+        accepts_images: ["/architecture/input_modalities", "/input_modalities"]
+            .iter()
+            .find_map(|pointer| value.pointer(pointer)?.as_array())
+            .map(|types| types.iter().any(|kind| kind == "image")),
         supported_efforts: ordered_efforts(
             value
                 .get("supported_reasoning_levels")
