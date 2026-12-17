@@ -314,7 +314,7 @@ impl TranscriptView {
         } else if let Some(error) = self.error {
             error
         } else if self.fragment_progress().is_some() {
-            "A large transcript message is incomplete. Use Load next chunk to continue."
+            "Loading a large message…"
         } else if self.target.project.is_none() {
             "Start a conversation with Hull."
         } else {
@@ -1582,10 +1582,6 @@ fn sha256_span(text: &str) -> Option<(usize, usize)> {
         let ends_token = end == bytes.len() || !bytes[end].is_ascii_hexdigit();
         (is_hex && starts_token && ends_token).then_some((start, end))
     })
-}
-
-pub(super) fn transcript_truncation_notice(has_more: bool) -> Option<&'static str> {
-    has_more.then_some("More transcript entries are available.")
 }
 
 pub(super) fn message_text(message: &Message) -> String {

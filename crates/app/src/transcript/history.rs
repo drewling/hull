@@ -24,7 +24,7 @@ impl TranscriptView {
         self.error = None;
         self.failed_page = None;
         self.sync_error_toast(cx);
-        self.load_task = Some(cx.spawn(async move |this, cx| {
+        let task = cx.spawn(async move |this, cx| {
             let result = data.load_seat_transcript_runs(target).await;
             #[cfg(test)]
             super::tests::wait_descriptor_read((target.project, target.seat)).await;
@@ -33,7 +33,7 @@ impl TranscriptView {
                 if this.target != target {
                     return;
                 }
-                this.load_task = None;
+                this.load_tasks.remove(&None);
                 match result {
                     Ok(descriptors) => {
                         this.apply_run_descriptors(descriptors, cx);
@@ -84,14 +84,11 @@ impl TranscriptView {
                         let loading = |this: &Self| {
                             this.loaded_runs
                                 .iter()
-                                .find(|loaded| loaded.page_load_state.is_loading())
-                                .map(|loaded| loaded.metadata.run)
+                                .any(|loaded| loaded.page_load_state.is_loading())
                         };
-                        let current = loading(this);
-                        this.pending_run_refreshes
-                            .retain(|run| Some(*run) != current);
-                        // A run with nothing saved yet starts no load, so go on to the next.
-                        while loading(this).is_none() && !this.pending_run_refreshes.is_empty() {
+                        // Refreshes wait for a page already loading, which may be an earlier
+                        // one. A run with nothing saved yet starts no load, so go on to the next.
+                        while !loading(this) && !this.pending_run_refreshes.is_empty() {
                             let run = this.pending_run_refreshes.remove(0);
                             this.refresh_run_content(run, cx);
                         }
@@ -120,7 +117,8 @@ impl TranscriptView {
                 cx.notify();
             })
             .ok();
-        }));
+        });
+        self.load_tasks.insert(None, task);
         self.rebuild_find(cx);
         cx.notify();
     }
@@ -334,15 +332,23 @@ impl TranscriptView {
         // Dropping shifts the rows above the reading position, so read it again.
         let top = self.reading_row();
         let reload = self.loaded_runs.iter().find_map(|loaded| {
-            let first = self.page_rows(loaded, loaded.resident.start)?.start;
-            let last = self
-                .page_rows(loaded, loaded.resident.end.checked_sub(1)?)?
-                .end;
+            // A page of only hidden messages has no rows; the run's own rows stand in for it.
+            let run = loaded.metadata.run;
+            let first = self
+                .page_rows(loaded, loaded.resident.start)
+                .map(|rows| rows.start)
+                .or_else(|| self.rows.iter().position(|row| row.run == run))?;
+            let last = loaded
+                .resident
+                .end
+                .checked_sub(1)
+                .and_then(|page| self.page_rows(loaded, page))
+                .map(|rows| rows.end)
+                .or_else(|| Some(self.rows.iter().rposition(|row| row.run == run)? + 1))?;
             let earlier = loaded
                 .earlier_page()
                 .filter(|_| first.abs_diff(top) < NEARBY_ROWS);
-            let later = (loaded.resident.end < loaded.pages.len()
-                && last.abs_diff(top) < NEARBY_ROWS)
+            let later = (last.abs_diff(top) < NEARBY_ROWS)
                 .then(|| loaded.next_page())
                 .flatten();
             earlier
@@ -817,10 +823,12 @@ impl TranscriptView {
         else {
             return;
         };
+        // Once the first page is loaded, a load from the start is only the page just above the
+        // ones in memory. Any other would append the first page again after the last.
         if loaded.page_load_state.is_loading()
             || (loaded.page_load_state.first_page_loaded()
                 && cursor.is_none()
-                && loaded.resident.start == 0)
+                && loaded.resident.start != 1)
         {
             return;
         }
@@ -832,7 +840,7 @@ impl TranscriptView {
         self.error = None;
         self.failed_page = None;
         self.sync_error_toast(cx);
-        self.load_task = Some(cx.spawn(async move |this, cx| {
+        let task = cx.spawn(async move |this, cx| {
             let result = async {
                 let cursor = if let Some(cursor) = cursor.filter(|_| refreshing) {
                     let first = data.load_transcript_page(target, run, None).await?;
@@ -863,7 +871,7 @@ impl TranscriptView {
                 if this.target != target {
                     return;
                 }
-                this.load_task = None;
+                this.load_tasks.remove(&Some(run));
                 match result {
                     Ok((requested_cursor, page)) => {
                         if let Err(error) =
@@ -902,14 +910,25 @@ impl TranscriptView {
                 this.rebuild_find(cx);
                 if this.error.is_none() {
                     this.settle_working_set(Some(run), cx);
+                    let fragment = this
+                        .loaded_runs
+                        .iter()
+                        .find(|loaded| loaded.metadata.run == run)
+                        .and_then(|loaded| loaded.fragment_cursor);
                     if this.follow_tail_run == Some(run) {
                         this.advance_tail(run, cx);
+                    } else if fragment.is_some() {
+                        // A message arrives in parts; fetch the rest without waiting on a scroll.
+                        this.load_run_page(run, fragment, cx);
+                    } else {
+                        this.load_more_at_end(cx);
                     }
                 }
                 cx.notify();
             })
             .ok();
-        }));
+        });
+        self.load_tasks.insert(Some(run), task);
         self.rebuild_find(cx);
         cx.notify();
     }
@@ -1027,18 +1046,28 @@ impl TranscriptView {
         }
     }
 
-    pub(super) fn load_next_page(&mut self, cx: &mut Context<Self>) {
-        if self.error.is_some() {
-            return;
-        }
-        let Some(loaded) = self.pageable_run() else {
-            self.load_history(cx);
+    /// A chat read at its newest rows loads the page after them, so its latest messages
+    /// always arrive without a button.
+    /// Only the run that ends the chat pages on, and not while the run list reloads: that reload
+    /// queues the newest rows itself.
+    pub(super) fn load_more_at_end(&mut self, cx: &mut Context<Self>) {
+        let last = self.rows.last().map(|row| row.run);
+        // A chat with no rows yet is still assembling its first message.
+        let Some(run) = last.or_else(|| self.pageable_run().map(|loaded| loaded.metadata.run))
+        else {
             return;
         };
-        let run = loaded.metadata.run;
-        let cursor = loaded.next_page();
-        if cursor.is_some() {
-            self.load_run_page(run, cursor, cx);
+        let next = self
+            .loaded_runs
+            .iter()
+            .find(|loaded| loaded.metadata.run == run && !loaded.page_load_state.is_loading())
+            .and_then(LoadedTranscriptRun::next_page);
+        if next.is_some()
+            && self.error.is_none()
+            && !self.load_tasks.contains_key(&None)
+            && (self.list.is_following_tail() || self.list.is_scrolled_to_end() == Some(true))
+        {
+            self.load_run_page(run, next, cx);
         }
     }
 
@@ -1101,7 +1130,7 @@ impl TranscriptView {
             return false;
         };
         let next_cursor = page.next_cursor;
-        let earlier = loaded.is_earlier_page(next_cursor);
+        let earlier = loaded.is_earlier_page(after);
         // A page that starts where the last page in memory starts is that page again, saved with more.
         let reload = loaded.reloads_last_page(after);
         let reloaded_rows = reload
@@ -1213,10 +1242,6 @@ impl TranscriptView {
             })
     }
 
-    pub(super) fn current_cursor(&self) -> Option<TranscriptCursor> {
-        self.pageable_run().and_then(LoadedTranscriptRun::next_page)
-    }
-
     pub(super) fn follow_latest(&mut self, cx: &mut Context<Self>) {
         let scroll_motion = self.scroll_motion.clone();
         scroll_motion.follow_latest(self, cx);
@@ -1239,9 +1264,6 @@ impl TranscriptView {
         if self.current_page_state().is_loading() && self.rows.is_empty() {
             return Some("Loading transcript".to_owned());
         }
-        if self.rows.is_empty() {
-            return None;
-        }
-        transcript_truncation_notice(self.current_cursor().is_some()).map(str::to_owned)
+        None
     }
 }

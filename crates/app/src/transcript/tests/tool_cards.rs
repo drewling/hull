@@ -23,7 +23,7 @@ fn mount_tool_history<'a>(
     };
     let (view, window) = test_cx.add_window_view(move |window, cx| {
         let mut view = TranscriptView::new(host, target, "Hull".into(), None, window, cx);
-        view.load_task = None;
+        view.load_tasks.clear();
         view.history_lookup_allowed = false;
         view.history_load_state = TranscriptHistoryLoadState::Loaded;
         view.initial_history = super::super::InitialHistory::Loaded;

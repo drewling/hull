@@ -129,6 +129,63 @@ fn paged_history_turns() -> Vec<hull_runtime::testing::Turn> {
     vec![tool_calls_turn(&calls), text_turn("end of reply")]
 }
 
+/// A run that grew since its pages were read still takes its first page back as the page above
+/// the ones in memory, though that page's cursor now carries a later high-water mark.
+#[gpui::test]
+async fn a_grown_run_takes_its_first_page_back_above(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let run = RunId::new();
+    let (_executor, host) = open_seeded_host_history(root.path());
+    let target = SeatViewTarget {
+        project: None,
+        seat: SeatId::HULL_LEAD,
+    };
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        TranscriptView::new(host, target, "Hull".into(), None, window, cx)
+    });
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            let mut loaded = super::super::LoadedTranscriptRun::new(
+                hull_runtime::SeatTranscriptRun {
+                    run,
+                    state: None,
+                    task: None,
+                    user_messages: vec![],
+                    started_at: hull_core::Timestamp::now(),
+                    fresh_start: None,
+                },
+                0,
+            );
+            loaded.pages = vec![None, Some(TranscriptCursor::new(None, run, Some(1), 2))];
+            loaded.resident = 1..2;
+            loaded.page_load_state = TranscriptPageLoadState::LoadingNextPage;
+            view.loaded_runs.push(loaded);
+            view.accept_content_page(
+                run,
+                None,
+                hull_core::TranscriptPage {
+                    project: None,
+                    run,
+                    high_water_sequence: Some(3),
+                    blocks: vec![TranscriptMessageBlock {
+                        sequence: 1,
+                        message: Message::from_text(Role::Assistant, "first"),
+                        committed_at: None,
+                    }],
+                    fragment: None,
+                    next_cursor: Some(TranscriptCursor::new(None, run, Some(1), 3)),
+                },
+                cx,
+            )
+            .unwrap();
+            let loaded = &view.loaded_runs[0];
+            assert_eq!((loaded.pages.len(), loaded.resident.clone()), (2, 0..2));
+        });
+    });
+}
+
 /// Finished tool calls fold into one line, so the top visible row of a chat that follows its
 /// latest message can be hundreds of rows above it.
 #[gpui::test]
@@ -137,13 +194,19 @@ async fn a_long_folded_run_settles_at_its_latest_message(test_cx: &mut gpui::Tes
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
-    let mut turns: Vec<_> = (0..6)
-        .flat_map(|_| paged_history_turns().into_iter().take(1))
-        .collect();
-    turns.push(text_turn("end of reply"));
+    // Three long runs, as a busy seat has; each durable event below reloads the latest page.
+    let mut turns = Vec::new();
+    for _ in 0..3 {
+        turns.extend((0..12).flat_map(|_| paged_history_turns().into_iter().take(1)));
+        turns.push(text_turn("end of reply"));
+    }
     let (_executor, host) = send_host_history_with_provider(
         root.path(),
-        &[(RunId::new(), "Read everything")],
+        &[
+            (RunId::new(), "Read everything"),
+            (RunId::new(), "Read it again"),
+            (RunId::new(), "And again"),
+        ],
         ScriptedProvider::new(turns),
     );
     let target = SeatViewTarget {
@@ -154,19 +217,44 @@ async fn a_long_folded_run_settles_at_its_latest_message(test_cx: &mut gpui::Tes
     window
         .condition(&view, |view, _| !view.rows.is_empty())
         .await;
-    view.update(window, |view, cx| view.refresh_from_durable_event(cx));
-    window
-        .condition(&view, |view, _| {
-            view.rows.len() > 100
-                && view.follow_tail_run.is_none()
-                && !view
-                    .loaded_runs
-                    .iter()
-                    .any(|loaded| loaded.page_load_state.is_loading())
-        })
-        .await;
+    for _ in 0..8 {
+        view.update(window, |view, cx| view.refresh_from_durable_event(cx));
+        window
+            .condition(&view, |view, _| {
+                view.rows.len() > 100
+                    && view.follow_tail_run.is_none()
+                    && view.load_tasks.is_empty()
+                    && !view
+                        .loaded_runs
+                        .iter()
+                        .any(|loaded| loaded.page_load_state.is_loading())
+            })
+            .await;
+    }
     view.read_with(window, |view, _| {
-        assert!(view.rows.len() <= super::super::history::MAX_LOADED_ROWS);
+        let keys: std::collections::HashSet<_> = view.rows.iter().map(TranscriptRow::key).collect();
+        assert_eq!(keys.len(), view.rows.len(), "no row is held twice");
+        for loaded in &view.loaded_runs {
+            let starts: std::collections::HashSet<_> = loaded
+                .pages
+                .iter()
+                .map(|page| page.and_then(TranscriptCursor::after_sequence))
+                .collect();
+            assert_eq!(starts.len(), loaded.pages.len(), "no page is listed twice");
+        }
+        assert!(
+            view.rows.len() <= super::super::history::MAX_LOADED_ROWS,
+            "{} rows: {:?}",
+            view.rows.len(),
+            view.loaded_runs
+                .iter()
+                .map(|loaded| (
+                    loaded.descriptor_index,
+                    loaded.resident.clone(),
+                    loaded.pages.len()
+                ))
+                .collect::<Vec<_>>()
+        );
         assert!(
             view.rows.last().is_some_and(|row| matches!(
                 row.message().content(),
@@ -350,199 +438,6 @@ async fn failed_refresh_keeps_sent_host_message_visible(test_cx: &mut gpui::Test
                 .filter(|row| row.run == run && row.message().role() == Role::User)
                 .count(),
             1
-        );
-    });
-}
-
-#[gpui::test]
-async fn stale_load_next_cannot_page_replaced_cursor_or_host(test_cx: &mut gpui::TestAppContext) {
-    use gpui::{InputEvent as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent};
-    test_cx.executor().allow_parking();
-    test_cx.update(crate::theme::init_test_app);
-    let root = tempfile::tempdir().unwrap();
-    let run = RunId::new();
-    let (_executor, host) = send_host_history_with_provider(
-        root.path(),
-        &[(run, "page prompt")],
-        hull_runtime::testing::ScriptedProvider::new(paged_history_turns()),
-    );
-    let (_root_b, _runtime_b, _executor_b, data_b) =
-        crate::runtime_data::test_support::local_project_fixture();
-    let host_b = data_b.host_data();
-    let target = SeatViewTarget {
-        project: None,
-        seat: SeatId::HULL_LEAD,
-    };
-    let (view, window) = test_cx.add_window_view(|window, cx| {
-        TranscriptView::new(host.clone(), target, "Hull".into(), None, window, cx)
-    });
-    window
-        .condition(&view, |view, _| {
-            view.current_cursor().is_some() && !view.current_page_state().is_loading()
-        })
-        .await;
-    let (original, fragment, next) = window.update(|_, cx| {
-        let view = view.read(cx);
-        let original = view.current_cursor().unwrap();
-        let loaded = view
-            .loaded_runs
-            .iter()
-            .find(|loaded| loaded.metadata.run == original.run())
-            .unwrap();
-        (original, loaded.fragment_cursor, loaded.next_cursor)
-    });
-    window.update(|window, cx| window.draw(cx).clear(cx));
-    let load = window.update(|window, _| {
-        gpui_kit::base::test_support::snapshots(window)
-            .into_iter()
-            .find(|item| {
-                item.visible() && matches!(item.label(), Some("Load next page" | "Load next chunk"))
-            })
-            .expect("continuation action")
-            .bounds()
-    });
-    window.update(|window, cx| {
-        window.dispatch_event(
-            MouseDownEvent {
-                position: load.center(),
-                button: MouseButton::Left,
-                modifiers: Modifiers::default(),
-                click_count: 1,
-                first_mouse: false,
-            }
-            .to_platform_input(),
-            cx,
-        );
-        view.update(cx, |view, _| {
-            let loaded = view
-                .loaded_runs
-                .iter_mut()
-                .find(|loaded| loaded.metadata.run == original.run())
-                .unwrap();
-            loaded.fragment_cursor = None;
-            loaded.next_cursor = Some(hull_core::TranscriptCursor::new(
-                original.project(),
-                original.run(),
-                Some(999),
-                1000,
-            ));
-        });
-        window.dispatch_event(
-            MouseUpEvent {
-                position: load.center(),
-                button: MouseButton::Left,
-                modifiers: Modifiers::default(),
-                click_count: 1,
-            }
-            .to_platform_input(),
-            cx,
-        );
-        assert!(
-            !view.read(cx).current_page_state().is_loading(),
-            "stale continuation must not page a replacement cursor"
-        );
-    });
-    window.update(|window, cx| {
-        view.update(cx, |view, _| {
-            let loaded = view
-                .loaded_runs
-                .iter_mut()
-                .find(|loaded| loaded.metadata.run == original.run())
-                .unwrap();
-            loaded.fragment_cursor = fragment;
-            loaded.next_cursor = next;
-        });
-        window.draw(cx).clear(cx);
-    });
-    window.update(|window, cx| {
-        window.dispatch_event(
-            MouseDownEvent {
-                position: load.center(),
-                button: MouseButton::Left,
-                modifiers: Modifiers::default(),
-                click_count: 1,
-                first_mouse: false,
-            }
-            .to_platform_input(),
-            cx,
-        );
-        view.update(cx, |view, _| view.data = host_b.clone());
-        window.dispatch_event(
-            MouseUpEvent {
-                position: load.center(),
-                button: MouseButton::Left,
-                modifiers: Modifiers::default(),
-                click_count: 1,
-            }
-            .to_platform_input(),
-            cx,
-        );
-        assert!(
-            !view.read(cx).current_page_state().is_loading(),
-            "stale continuation must not page a replacement host"
-        );
-    });
-    window.update(|window, cx| {
-        view.update(cx, |view, _| view.data = host.clone());
-        window.draw(cx).clear(cx);
-    });
-    window.update(|window, cx| {
-        window.dispatch_event(
-            MouseDownEvent {
-                position: load.center(),
-                button: MouseButton::Left,
-                modifiers: Modifiers::default(),
-                click_count: 1,
-                first_mouse: false,
-            }
-            .to_platform_input(),
-            cx,
-        );
-        view.update(cx, |view, _| view.target.seat = SeatId::new());
-        window.dispatch_event(
-            MouseUpEvent {
-                position: load.center(),
-                button: MouseButton::Left,
-                modifiers: Modifiers::default(),
-                click_count: 1,
-            }
-            .to_platform_input(),
-            cx,
-        );
-        assert!(
-            !view.read(cx).current_page_state().is_loading(),
-            "stale continuation must not page a replacement target"
-        );
-    });
-    window.update(|window, cx| {
-        view.update(cx, |view, _| view.target = target);
-        window.draw(cx).clear(cx);
-    });
-    window.update(|window, cx| {
-        window.dispatch_event(
-            MouseDownEvent {
-                position: load.center(),
-                button: MouseButton::Left,
-                modifiers: Modifiers::default(),
-                click_count: 1,
-                first_mouse: false,
-            }
-            .to_platform_input(),
-            cx,
-        );
-        window.dispatch_event(
-            MouseUpEvent {
-                position: load.center(),
-                button: MouseButton::Left,
-                modifiers: Modifiers::default(),
-                click_count: 1,
-            }
-            .to_platform_input(),
-            cx,
-        );
-        assert!(
-            view.read(cx).current_page_state().is_loading(),
-            "fresh continuation starts the displayed page"
         );
     });
 }
@@ -1248,7 +1143,7 @@ fn oversized_mixed_message_is_validated_before_one_row_is_inserted(
             view.accept_content_page(run, Some(before_cursor), first, cx)
                 .unwrap();
             assert_eq!(view.loaded_runs[0].next_cursor, Some(before_cursor));
-            assert_eq!(view.current_cursor(), Some(continuation));
+            assert_eq!(view.loaded_runs[0].next_page(), Some(continuation));
             assert!(view.fragment_progress().is_some());
             assert!(!view.rows.iter().any(|row| row.message().id() == large.id()));
             assert!(
@@ -1279,7 +1174,7 @@ fn malformed_oversized_message_stays_hidden_and_keeps_its_cursor(
         for page in [last.clone(), last] {
             let error = view.accept_content_page(run, Some(cursor), page, cx).unwrap_err();
             assert_eq!(error, "This transcript message is incomplete or invalid and remains hidden. Retry to reload it.");
-            assert_eq!(view.current_cursor(), Some(cursor));
+            assert_eq!(view.loaded_runs[0].next_page(), Some(cursor));
             assert_eq!(view.fragment_progress().map(|(offset, _)| offset), cursor.fragment().map(|fragment| fragment.offset));
             assert!(view.rows.iter().all(|row| row.message().id() != large.id()));
         }
@@ -1315,7 +1210,7 @@ async fn cancelling_fragment_page_on_seat_switch_never_publishes_partial_message
     };
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
-            view.load_next_page(cx);
+            // The next part loads as soon as the first arrives.
             assert_eq!(
                 view.current_page_state(),
                 TranscriptPageLoadState::LoadingNextPage
