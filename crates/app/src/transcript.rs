@@ -247,21 +247,15 @@ impl LoadedTranscriptRun {
         }
     }
 
-    /// Where the page loading next begins: past the last page in memory.
-    fn next_page_start(&self) -> Option<TranscriptCursor> {
-        self.pages
-            .get(self.resident.end)
-            .copied()
-            .unwrap_or(self.next_cursor)
-    }
-
-    /// The cursor that loads the page after the ones in memory, or after the one being assembled.
+    /// The cursor that continues the message being assembled, else loads the page after the ones
+    /// in memory.
     fn next_page(&self) -> Option<TranscriptCursor> {
-        if self.resident.end < self.pages.len() {
-            self.next_page_start()
-        } else {
-            self.fragment_cursor.or(self.next_cursor)
-        }
+        self.fragment_cursor.or_else(|| {
+            self.pages
+                .get(self.resident.end)
+                .copied()
+                .unwrap_or(self.next_cursor)
+        })
     }
 
     /// The cursor the last page in memory started after; None for a run with nothing in memory.
@@ -282,8 +276,12 @@ impl LoadedTranscriptRun {
             .is_some_and(|start| start.and_then(TranscriptCursor::after_sequence) == after)
     }
 
-    /// A page before the ones in memory; its cursor is None for the run's first page.
+    /// A page before the ones in memory; its cursor is None for the run's first page. None while
+    /// a message is being assembled, which must finish first.
     fn earlier_page(&self) -> Option<Option<TranscriptCursor>> {
+        if self.fragment_cursor.is_some() {
+            return None;
+        }
         let page = self.resident.start.checked_sub(1)?;
         self.pages.get(page).copied()
     }

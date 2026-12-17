@@ -342,8 +342,7 @@ impl TranscriptView {
             let earlier = loaded
                 .earlier_page()
                 .filter(|_| first.abs_diff(top) < NEARBY_ROWS);
-            let later = (loaded.resident.end < loaded.pages.len()
-                && last.abs_diff(top) < NEARBY_ROWS)
+            let later = (last.abs_diff(top) < NEARBY_ROWS)
                 .then(|| loaded.next_page())
                 .flatten();
             earlier
@@ -905,8 +904,16 @@ impl TranscriptView {
                 this.rebuild_find(cx);
                 if this.error.is_none() {
                     this.settle_working_set(Some(run), cx);
+                    let fragment = this
+                        .loaded_runs
+                        .iter()
+                        .find(|loaded| loaded.metadata.run == run)
+                        .and_then(|loaded| loaded.fragment_cursor);
                     if this.follow_tail_run == Some(run) {
                         this.advance_tail(run, cx);
+                    } else if fragment.is_some() {
+                        // A message arrives in parts; fetch the rest without waiting on a scroll.
+                        this.load_run_page(run, fragment, cx);
                     } else {
                         this.load_more_at_end(cx);
                     }
