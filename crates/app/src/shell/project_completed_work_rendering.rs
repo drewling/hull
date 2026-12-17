@@ -737,6 +737,10 @@ mod preview_tests {
                 "**Check ``a`b``** then run `rm build/** dist/**`",
                 "Check a`b then run rm build/** dist/**",
             ),
+            (
+                "Use \\` to quote `**bold** text`.",
+                "Use ` to quote **bold** text.",
+            ),
             ("**Delete build/** now?**", "Delete build/** now?"),
             ("**Keep `a/**/b` only.** 2**3", "Keep a/**/b only. 2**3"),
         ] {

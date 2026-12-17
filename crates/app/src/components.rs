@@ -580,6 +580,12 @@ fn plain_line(mut rest: &str) -> String {
     let mut chars: Vec<(char, bool)> = Vec::new();
     while let Some(start) = rest.find('`') {
         let (text, code) = rest.split_at(start);
+        if let Some(text) = text.strip_suffix('\\') {
+            // An escaped backtick is only a character.
+            chars.extend(text.chars().chain(['`']).map(|c| (c, false)));
+            rest = &code[1..];
+            continue;
+        }
         chars.extend(text.chars().map(|c| (c, false)));
         let (marks, after) = code.split_at(code.len() - code.trim_start_matches('`').len());
         let end = after.match_indices(marks).map(|(end, _)| end).find(|&end| {
