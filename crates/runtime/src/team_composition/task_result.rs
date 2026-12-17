@@ -240,7 +240,7 @@ fn invalid_cursor() -> ToolOutcome {
 fn not_started() -> ToolOutcome {
     ToolOutcome::Error {
         code: "task_result_unavailable".into(),
-        message: "No seat has started this task yet, so it has no result. Read it again after its seat has worked on it.".into(),
+        message: "This task has no result: no seat has started it, or it is not in this project. Check the task id; if it is right, read it again after its seat has worked on it.".into(),
     }
 }
 
