@@ -240,7 +240,7 @@ fn invalid_cursor() -> ToolOutcome {
 fn unavailable() -> ToolOutcome {
     ToolOutcome::Error {
         code: "task_result_unavailable".into(),
-        message: "the task result could not be read".into(),
+        message: "No seat has started this task yet, so it has no result. Read it again after its seat has worked on it.".into(),
     }
 }
 
