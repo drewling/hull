@@ -908,9 +908,8 @@ fn file_mention_query(text: &str, cursor: usize) -> Option<(std::ops::Range<usiz
     let before = text.get(..cursor)?;
     let at = before.rfind('@')?;
     let query = before.get(at + 1..)?;
-    (is_file_mention_start(before, at)
-        && !query.contains(char::is_whitespace))
-    .then(|| (at..cursor, query.to_owned()))
+    (is_file_mention_start(before, at) && !query.contains(char::is_whitespace))
+        .then(|| (at..cursor, query.to_owned()))
 }
 
 /// Files whose name starts with the query come first, then names and then paths containing it.

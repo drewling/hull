@@ -20,12 +20,18 @@ pub(super) fn expand_context_files(
             pending = after;
             continue;
         }
-        let end = after
-            .find(|character: char| {
-                matches!(character, ')' | ']' | ',')
-            })
-            .unwrap_or(after.len());
-        if end == 0 {
+        let quoted = after.starts_with('"');
+        let after = after.strip_prefix('"').unwrap_or(after);
+        let end = if quoted {
+            after.find('"').ok_or(CommandError::ContextFile)?
+        } else {
+            after
+                .find(|character: char| {
+                    character.is_whitespace() || matches!(character, ')' | ']' | ',')
+                })
+                .unwrap_or(after.len())
+        };
+        if end == 0 && !quoted {
             output.push('@');
             pending = after;
             continue;
@@ -43,7 +49,7 @@ pub(super) fn expand_context_files(
             let Some(last) = after[..reference_end].chars().next_back() else {
                 return Err(CommandError::ContextFile);
             };
-            if reference_end == 0 {
+            if quoted || !matches!(last, '.' | '!' | '?' | ':' | ';') {
                 return Err(CommandError::ContextFile);
             }
             reference_end -= last.len_utf8();
@@ -58,7 +64,7 @@ pub(super) fn expand_context_files(
         output.push_str(&opening);
         output.push_str(&contents);
         output.push_str(closing);
-        pending = &after[reference_end..];
+        pending = &after[reference_end + usize::from(quoted)..];
     }
     output.push_str(pending);
     Ok(output)

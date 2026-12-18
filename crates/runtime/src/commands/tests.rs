@@ -56,13 +56,13 @@ fn context_files_leave_inline_at_text_literal_and_expand_paths_with_spaces() {
     write(
         &project,
         ".agents/commands/triage.md",
-        "Email name@example.com. Read @docs/release notes.md and keep x@y.",
+        r#"Email name@example.com. Read @"docs/release notes.md" and keep $1."#,
     );
     write(&project, "example.com", "must stay private");
     write(&project, "docs/release notes.md", "release details");
     let registry =
         CommandRegistry::discover(Some(&project), Some(&user), &SkillRegistry::default());
-    let invocation = registry.parse("/triage").unwrap().unwrap();
+    let invocation = registry.parse("/triage x@y").unwrap().unwrap();
 
     let expanded = registry.expand(&invocation, Some(&project)).unwrap();
 
