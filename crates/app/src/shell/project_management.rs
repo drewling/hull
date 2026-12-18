@@ -334,8 +334,7 @@ impl AppShell {
         }
     }
 
-    /// Opens a mission or slice and moves focus into the page, so Tab starts at Back
-    /// rather than on the row that opened it, which is no longer drawn.
+    /// Opens a mission or slice, or the project home when it is gone, from a Back button.
     pub(super) fn return_to_scope(
         &mut self,
         scope: hull_core::Scope,
@@ -349,6 +348,8 @@ impl AppShell {
         }
     }
 
+    /// Opens a mission or slice and moves focus into the page, so Tab starts at Back
+    /// rather than on the row that opened it, which is no longer drawn.
     pub(crate) fn open_project_scope(
         &mut self,
         scope: hull_core::Scope,
