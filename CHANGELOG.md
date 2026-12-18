@@ -18,6 +18,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 
 ### Fixed
 
+- A seat working on a mission or slice can ask you a question again. The question waits on that mission and slice until you answer.
 - Failed attachment-only messages can be recovered without losing a newer draft. Switching to a text-only model leaves earlier images saved for later.
 - Inbox alerts and the badge now refresh together after missed changes. Permanently deleting a project clears its saved drafts and project-specific environment credentials.
 - MCP connection tests use the active session. A stalled reconnect leaves local tools available, and you can retry after fixing the configuration or reconnecting to download computer vision support.
