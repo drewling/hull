@@ -44,7 +44,7 @@ impl Runtime {
             .host_mcp
             .read()
             .map_err(|_| RuntimeError::StoreWorkerFailed)?;
-        if context.retired.is_empty() && !context.refresh_failed {
+        if context.retired.is_empty() {
             Ok(())
         } else {
             Err(RuntimeError::McpRefreshUnavailable)
@@ -78,13 +78,7 @@ impl Runtime {
 
     /// Caller holds the host MCP mutation permit and an admitted public-operation token.
     pub(crate) async fn refresh_host_mcp(&self) -> Result<(), RuntimeError> {
-        let result = self.refresh_host_mcp_inner().await;
-        if result.is_err()
-            && let Ok(mut context) = self.inner.host_mcp.write()
-        {
-            context.refresh_failed = true;
-        }
-        result
+        self.refresh_host_mcp_inner().await
     }
 
     async fn refresh_host_mcp_inner(&self) -> Result<(), RuntimeError> {

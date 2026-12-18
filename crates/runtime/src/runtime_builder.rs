@@ -463,7 +463,6 @@ impl Runtime {
                     sessions: Vec::new(),
                     idle_sessions: Vec::new(),
                     retired: Vec::new(),
-                    refresh_failed: false,
                     start_pending: false,
                     last_used: tokio::time::Instant::now(),
                     reaper_running: false,

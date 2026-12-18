@@ -470,23 +470,31 @@ impl Runtime {
         } else {
             context.project()
         };
-        // Project-seat lookup falls through to host MCP tools. Take the reaper gate for every
-        // lookup so a host registration cannot retire between selection and its call starting.
+        // Most calls are local. Only a host MCP registration needs the reaper gate, so a slow
+        // reconnect cannot delay unrelated tools in another seat.
         let mut registration = {
-            let _permit = self
-                .inner
-                .host_mcp_mutation_gate
-                .acquire()
-                .await
-                .map_err(|_| RuntimeError::ShuttingDown)?;
             let registration = self.scope_tool(scope, call.name())?;
-            if matches!(
+            if !matches!(
                 registration.as_ref().map(|tool| &tool.backend),
                 Some(ToolBackend::Mcp { project: None, .. })
             ) {
-                self.touch_host_mcp();
+                registration
+            } else {
+                let _permit = self
+                    .inner
+                    .host_mcp_mutation_gate
+                    .acquire()
+                    .await
+                    .map_err(|_| RuntimeError::ShuttingDown)?;
+                let registration = self.scope_tool(scope, call.name())?;
+                if matches!(
+                    registration.as_ref().map(|tool| &tool.backend),
+                    Some(ToolBackend::Mcp { project: None, .. })
+                ) {
+                    self.touch_host_mcp();
+                }
+                registration
             }
-            registration
         };
         // An idle host server was stopped, or its session ended; a run that prepared its tools
         // earlier connects it again.

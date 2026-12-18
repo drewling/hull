@@ -98,6 +98,9 @@ impl Runtime {
             .ok_or(RuntimeError::McpRegistryChanged)?;
         let saved_enabled = server_enabled(&server);
         let key = name.clone();
+        if let Some(tools) = self.live_host_mcp_tools(&key)? {
+            return Ok(HostMcpTestResult::Connected(tools));
+        }
         if let Some(fields) = server.as_object_mut() {
             fields.insert("enabled".into(), Value::Bool(true));
         }
@@ -130,6 +133,32 @@ impl Runtime {
             }
             Err(failure) => HostMcpTestResult::Failed(failure),
         })
+    }
+
+    /// Returns the catalogue that agents would use when this configured server is already live.
+    fn live_host_mcp_tools(&self, name: &str) -> Result<Option<Vec<String>>, RuntimeError> {
+        let context = self
+            .inner
+            .host_mcp
+            .read()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+        let Some(session) = context
+            .sessions
+            .iter()
+            .find(|session| session.key().server() == name && !session.is_lost())
+        else {
+            return Ok(None);
+        };
+        let mut tools: Vec<_> = context
+            .tools
+            .iter()
+            .filter_map(|(name, tool)| {
+                matches!(&tool.backend, crate::ToolBackend::Mcp { project: None, session: owner, .. } if std::sync::Arc::ptr_eq(owner, session))
+                    .then(|| name.clone())
+            })
+            .collect();
+        tools.sort();
+        Ok(Some(tools))
     }
 
     async fn connect_if_not_live(&self, name: &str, enabled: bool) -> Result<(), RuntimeError> {

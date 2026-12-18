@@ -80,6 +80,18 @@ async fn concurrent_project_registration_reuses_one_host_mcp_child() {
     let (first, second) = starts.await.unwrap();
     first.unwrap();
     second.unwrap();
+    assert!(matches!(
+        runtime.test_host_mcp_server("fixture".into()).await.unwrap(),
+        crate::HostMcpTestResult::Connected(tools) if tools == ["mcp__fixture__echo"]
+    ));
+    assert_eq!(
+        fs::read_to_string(&start_marker)
+            .unwrap_or_default()
+            .lines()
+            .count(),
+        1,
+        "testing a live server reuses the session agents use"
+    );
     let project = ProjectId::new();
     runtime
         .create_project(project, "Concurrent MCP registration".into(), project_root)
