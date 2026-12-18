@@ -1078,6 +1078,7 @@ impl SeatView {
                     .update_in(cx, |view, window, cx| {
                         let target = view.target;
                         let change = match event {
+                            Some(RuntimeChange::Tools { .. }) => return,
                             Some(RuntimeChange::Data { project, .. }) => {
                                 if project.is_some() && project == target.project {
                                     view.file_preview.update(cx, |preview, cx| {

@@ -14,7 +14,8 @@ impl AppShell {
             loop {
                 let change = match changes.recv().await {
                     Ok(
-                        hull_runtime::RuntimeChange::Transcript(_)
+                        hull_runtime::RuntimeChange::Tools { .. }
+                        | hull_runtime::RuntimeChange::Transcript(_)
                         | hull_runtime::RuntimeChange::Todo { .. },
                     ) => continue,
                     Ok(change) => Some(change),
