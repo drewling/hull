@@ -452,6 +452,27 @@ impl StdError for ProviderErrorSource {
 struct OAuthRefreshFailure;
 
 impl ProviderError {
+    /// Keep the status and guidance in chat history, never provider-supplied prose.
+    #[must_use]
+    pub fn response_reason(&self) -> String {
+        let cause = self.response_cause();
+        let reason = match cause {
+            Self::RateLimited {
+                retry_after: Some(wait),
+            } => format!(
+                "Rate limited. Try again in {} seconds.",
+                wait.as_secs().max(1)
+            ),
+            _ => cause.to_string(),
+        };
+        match self {
+            Self::HttpResponse { status, .. } => {
+                format!("The provider returned HTTP {status}. {reason}")
+            }
+            _ => reason,
+        }
+    }
+
     /// The typed cause, without HTTP or stream text supplied by the provider.
     #[must_use]
     pub fn response_cause(&self) -> &Self {

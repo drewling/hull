@@ -898,7 +898,11 @@ async fn failed_host_turn_is_visible_after_scratch_host_reopens(
         TranscriptView::new(data.clone(), target, "Hull".into(), None, window, cx)
     });
     window
-        .condition(&view, |view, _| view.rows.iter().any(|row| row.run == run))
+        .condition(&view, |view, _| {
+            view.loaded_runs
+                .iter()
+                .any(|loaded| loaded.metadata.run == run && !loaded.pages.is_empty())
+        })
         .await;
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
@@ -909,7 +913,11 @@ async fn failed_host_turn_is_visible_after_scratch_host_reopens(
                 .any(|item| item.label().is_some_and(|label| label
                     .starts_with("Response failed.")
                     && label.contains("sign-in"))),
-            "persisted failed state remains visible after reopen"
+            "persisted failed state remains visible after reopen: {:?}",
+            snapshots
+                .iter()
+                .filter_map(|s| s.label())
+                .collect::<Vec<_>>()
         );
     });
     crate::runtime_data::test_support::shutdown_test_host(&mut reopened);

@@ -15,7 +15,7 @@ pub(super) fn turn_failure_message(
 ) -> Option<String> {
     match result {
         Ok(Err(hull_runtime::RuntimeError::Provider(error))) => {
-            Some(provider_failure_message(error.response_cause()))
+            Some(provider_failure_message(error))
         }
         Ok(Err(
             error @ (hull_runtime::RuntimeError::ProviderConfigurationUnavailable
@@ -58,7 +58,7 @@ fn provider_failure_message(error: &hull_runtime::ProviderError) -> String {
             | hull_runtime::FailureKind::ContextWindowExceeded
             | hull_runtime::FailureKind::UnsupportedCapability
     ) {
-        return error.to_string();
+        return error.response_reason();
     }
     format!(
         "{} Check the transcript before sending again.",
@@ -67,7 +67,7 @@ fn provider_failure_message(error: &hull_runtime::ProviderError) -> String {
 }
 
 fn provider_error_message(error: &hull_runtime::ProviderError) -> String {
-    let message = error.to_string();
+    let message = error.response_reason();
     let message = message.trim_end();
     let punctuation = if matches!(message.chars().next_back(), Some('.' | '!' | '?')) {
         ""

@@ -553,7 +553,11 @@ impl TranscriptView {
         });
         if rows.is_empty()
             && loaded.metadata.state == Some(hull_core::RunState::Failed)
-            && loaded.metadata.error.is_some()
+            && !self.rows.iter().any(|row| {
+                row.run == run
+                    && matches!(row.kind, TranscriptRowKind::Block(_))
+                    && transcript_message_for_display(row.message()).is_some()
+            })
         {
             rows.push(TranscriptRow {
                 run,
@@ -1182,7 +1186,9 @@ impl TranscriptView {
                 kind: TranscriptRowKind::Block(block),
             })
             .collect::<Vec<_>>();
-        if !rows.is_empty()
+        if rows
+            .iter()
+            .any(|row| transcript_message_for_display(row.message()).is_some())
             && let Some(status) = self.rows.iter().position(|row| {
                 row.run == run && matches!(row.kind, TranscriptRowKind::TerminalFailure { .. })
             })
