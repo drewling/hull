@@ -163,7 +163,7 @@ jobs:
           if [[ "$TAG" == *-* ]]; then
             release_flags+=(--prerelease)
           fi
-          name=$(awk -v h="## $TAG " 'index($0, h) == 1 {if (sub(/^.* — /, "")) print; exit}' CHANGELOG.md)
+          name=$(awk -v h="## $TAG " -v s=" — " 'index($0, h) == 1 {if (i = index($0, s)) print substr($0, i + length(s)); exit}' CHANGELOG.md)
           gh release create "$TAG" "$RUNNER_TEMP/$archive" "$RUNNER_TEMP/SHA256SUMS.txt" \
             --title "Hull $TAG${name:+ — $name}" --notes-file "$RUNNER_TEMP/notes.md" "${release_flags[@]}"
 
