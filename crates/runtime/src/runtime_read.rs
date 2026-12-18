@@ -2,10 +2,9 @@
 
 use super::{
     DecisionHistoryPage, DecisionId, DecisionInboxFilter, DecisionInboxPage, DecisionReadContext,
-    ProjectId, ProjectListPage, ProjectMissionSnapshot, ProjectRoster, ProjectSeatCursor, RunId,
-    Runtime, RuntimeError, SeatId, StoreError, TaskId,
+    ProjectId, ProjectListPage, ProjectMissionSnapshot, ProjectRoster, RunId, Runtime,
+    RuntimeError, SeatId, StoreError, TaskId,
 };
-use hull_core::ProjectSeatPage;
 /// Files found in a bounded project scan for the composer.
 #[derive(Default)]
 pub struct ProjectFileSuggestions {
@@ -442,17 +441,6 @@ impl Runtime {
         limit: usize,
     ) -> Result<ProjectListPage, RuntimeError> {
         self.store_call(move |store| store.list_projects(offset, limit))
-            .await
-    }
-
-    /// Reads one durable roster page without requiring the complete team to fit in memory.
-    pub async fn project_seat_page(
-        &self,
-        project: ProjectId,
-        after: Option<ProjectSeatCursor>,
-        limit: usize,
-    ) -> Result<ProjectSeatPage, RuntimeError> {
-        self.store_call(move |store| store.project_seat_page(project, after.as_ref(), limit))
             .await
     }
 
