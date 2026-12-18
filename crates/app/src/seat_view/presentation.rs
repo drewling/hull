@@ -15,7 +15,7 @@ pub(super) fn turn_failure_message(
 ) -> Option<String> {
     match result {
         Ok(Err(hull_runtime::RuntimeError::Provider(error))) => {
-            Some(provider_failure_message(error))
+            Some(provider_failure_message(error.response_cause()))
         }
         Ok(Err(
             error @ (hull_runtime::RuntimeError::ProviderConfigurationUnavailable

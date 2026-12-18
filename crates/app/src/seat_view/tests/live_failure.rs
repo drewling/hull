@@ -63,7 +63,7 @@ fn failure_notices_preserve_recovery_guidance_and_safe_provider_details() {
     .expect("provider error notice");
     assert_eq!(
         notice,
-        "Provider error: The provider returned HTTP 503: provider maintenance. Check the transcript before sending again."
+        "Provider error: The provider could not complete the request. Try again in a moment. Check the transcript before sending again."
     );
 
     let notice = turn_failure_message(&Ok(Err(RuntimeError::ProviderRoutePreflight(

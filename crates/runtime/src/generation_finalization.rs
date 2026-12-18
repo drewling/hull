@@ -9,7 +9,7 @@ const MAX_ATTEMPT_FAILURE_DETAIL_CHARS: usize = 1_024;
 /// errors that carry hook output, paths or I/O text are replaced by a fixed sentence.
 pub(super) fn failure_detail(error: Option<&RuntimeError>) -> Option<String> {
     let message = match error? {
-        RuntimeError::Provider(error) => error.to_string(),
+        RuntimeError::Provider(error) => error.response_cause().to_string(),
         RuntimeError::Store(_) => "Hull couldn't update its saved data. Try again, and restart Hull if it keeps failing.".to_owned(),
         RuntimeError::PromptBlocked(_) => "A configured hook blocked this prompt, so the model was not called. Change the prompt or the hook, then try again.".to_owned(),
         RuntimeError::HookFailed(_) => "A configured hook failed, so the run stopped. Fix or disable the hook, then try again.".to_owned(),

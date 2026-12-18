@@ -452,6 +452,17 @@ impl StdError for ProviderErrorSource {
 struct OAuthRefreshFailure;
 
 impl ProviderError {
+    /// The typed cause, without HTTP or stream text supplied by the provider.
+    #[must_use]
+    pub fn response_cause(&self) -> &Self {
+        match self {
+            Self::HttpResponse { source, .. } | Self::Reported { source, .. } => {
+                source.response_cause()
+            }
+            _ => self,
+        }
+    }
+
     /// Marks an HTTP response as an error from an OAuth token refresh.
     #[must_use]
     pub fn oauth_refresh_error(status: u16, message: Option<String>) -> Self {

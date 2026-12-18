@@ -904,9 +904,11 @@ async fn failed_host_turn_is_visible_after_scratch_host_reopens(
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
         assert!(
-            snapshots.iter().any(|item| item
-                .label()
-                .is_some_and(|label| label == "Response failed.")),
+            snapshots
+                .iter()
+                .any(|item| item.label().is_some_and(|label| label
+                    .starts_with("Response failed.")
+                    && label.contains("sign-in"))),
             "persisted failed state remains visible after reopen"
         );
     });
