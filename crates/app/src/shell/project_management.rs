@@ -371,9 +371,6 @@ impl AppShell {
         {
             return;
         }
-        if let Some(results) = &self.completed_results {
-            results.update(cx, |results, cx| results.set_scope(scope, cx));
-        }
         self.set_destination(AppDestination::ProjectScope(scope), cx);
         self.selected_index = None;
         self.started_seat_to_select = None;
