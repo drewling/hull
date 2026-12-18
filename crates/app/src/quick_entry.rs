@@ -740,7 +740,7 @@ impl Render for QuickEntry {
                             .border_color(border)
                             .text_size(px(META_SIZE))
                             .child(div().flex_1().min_w_0().child(message.text))
-                            .when(message.dismissable, |row| {
+                            .when(error, |row| {
                                 row.child(
                                     crate::components::action_button(
                                         format!("{id}-dismiss"),
@@ -753,9 +753,9 @@ impl Render for QuickEntry {
                                         move |entry, _, _, cx| {
                                             // Our own failure goes first; the dictation failure is
                                             // dismissed only when it is the one showing.
-                                            if !(error && entry.error.take().is_some()) {
+                                            if entry.error.take().is_none() {
                                                 entry.composer.update(cx, |composer, cx| {
-                                                    composer.dismiss_dictation_message(error, cx);
+                                                    composer.dismiss_dictation_failure(cx);
                                                 });
                                             }
                                             entry.sync_composer(cx);

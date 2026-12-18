@@ -1,11 +1,9 @@
 use std::{path::Path, sync::Arc};
 
-use hull_core::TranscriptText;
 use sherpa_onnx::{OfflineRecognizer, OfflineRecognizerConfig, OfflineTransducerModelConfig};
 
-use crate::{VoiceError, install::MODEL_FILES, model_directory};
+use crate::{SAMPLE_RATE, VoiceError, install::MODEL_FILES, model_directory};
 
-const TRANSCRIPT_LIMIT_BYTES: u64 = 16 * 1024;
 const THREADS: i32 = 2;
 
 /// Offline Parakeet recognizer, loaded once and shared.
@@ -51,15 +49,14 @@ impl ParakeetTranscriber {
     }
 }
 
-/// Transcribes mono 16-bit samples on a blocking thread.
+/// Transcribes mono 16-bit samples at `SAMPLE_RATE` on a blocking thread. Silence gives empty text.
 ///
 /// # Errors
-/// `TranscriptionFailed` when the engine returns no text or the worker cannot be joined.
+/// `TranscriptionFailed` when the engine returns no result or the worker cannot be joined.
 pub async fn transcribe(
     transcriber: &ParakeetTranscriber,
     samples: Vec<i16>,
-    sample_rate: u32,
-) -> Result<TranscriptText, VoiceError> {
+) -> Result<String, VoiceError> {
     let recognizer = Arc::clone(&transcriber.recognizer);
     tokio::task::spawn_blocking(move || {
         let waveform = samples
@@ -67,11 +64,10 @@ pub async fn transcribe(
             .map(|sample| f32::from(sample) / 32_768.0)
             .collect::<Vec<_>>();
         let stream = recognizer.create_stream();
-        stream.accept_waveform(sample_rate.cast_signed(), &waveform);
+        stream.accept_waveform(SAMPLE_RATE.cast_signed(), &waveform);
         recognizer.decode(&stream);
         let result = stream.get_result().ok_or(VoiceError::TranscriptionFailed)?;
-        TranscriptText::new(result.text.trim(), TRANSCRIPT_LIMIT_BYTES)
-            .map_err(|_| VoiceError::TranscriptionFailed)
+        Ok(result.text.trim().to_owned())
     })
     .await
     .map_err(|_| VoiceError::TranscriptionFailed)?
