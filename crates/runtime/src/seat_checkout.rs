@@ -181,7 +181,10 @@ impl Git<'_> {
         worktree: &Path,
         cancellation: &CancellationToken,
     ) -> Result<Option<String>, String> {
-        if let Some(branch) = current_branch(worktree).await {
+        let branch = self
+            .run(worktree, &["branch", "--show-current"], cancellation)
+            .await?;
+        if !branch.is_empty() {
             return Ok(Some(format!("branch {branch} is checked out")));
         }
         if !self
@@ -191,7 +194,7 @@ impl Git<'_> {
                     "--no-optional-locks",
                     "status",
                     "--porcelain",
-                    "--untracked-files=all",
+                    "--untracked-files=normal",
                     "--ignored=matching",
                 ],
                 cancellation,
@@ -206,14 +209,14 @@ impl Git<'_> {
         let head = self
             .run(worktree, &["rev-parse", "HEAD"], cancellation)
             .await?;
-        if !self
+        if self
             .run(
                 project_root,
                 &["merge-base", "--is-ancestor", &head, "HEAD"],
                 cancellation,
             )
             .await
-            .is_ok()
+            .is_err()
         {
             return Ok(Some(
                 "commits the project's current commit lacks".to_owned(),
