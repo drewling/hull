@@ -437,6 +437,7 @@ fn run_worker(
     let output_runtime = context.runtime.clone();
     let output_run = context.run.run;
     let output_reader = output_runtime.clone();
+    let summary_calls = calls.clone();
     let deadline = Rc::new(Cell::new(Instant::now() + TOOL_RESULT_LIMIT));
     let script_deadline = deadline.clone();
     let images = Rc::new(RefCell::new(Vec::new()));
@@ -515,7 +516,14 @@ fn run_worker(
         },
     );
     (
-        result.map(|output| retain_output(&output_runtime, output_run, output)),
+        result.map(|output| {
+            retain_output(
+                &output_runtime,
+                output_run,
+                output,
+                call_summary(&summary_calls).len(),
+            )
+        }),
         images.take(),
     )
 }
@@ -604,8 +612,13 @@ fn images_from(outcome: &ToolOutcome) -> Vec<ContentBlock> {
 }
 
 /// Calls have already run by now, so oversized output is cut, never rejected.
-fn retain_output(runtime: &crate::Runtime, run: RunId, mut output: String) -> String {
-    if output.len() > MAX_OUTPUT_BYTES {
+fn retain_output(
+    runtime: &crate::Runtime,
+    run: RunId,
+    mut output: String,
+    reserved_bytes: usize,
+) -> String {
+    if output.len().saturating_add(reserved_bytes) > MAX_OUTPUT_BYTES {
         let total = output.len();
         let id = {
             let mut cache = runtime
@@ -635,16 +648,42 @@ fn retain_output(runtime: &crate::Runtime, run: RunId, mut output: String) -> St
             }
             id
         };
-        let mut end = MAX_OUTPUT_BYTES;
-        while !output.is_char_boundary(end) {
-            end -= 1;
-        }
-        output.truncate(end);
-        output.push_str(&format!(
-            "\n[Output truncated to the first {MAX_OUTPUT_BYTES} of {total} bytes. The tool calls below already ran; do not rerun them. Use codeOutput(\"{id}\", {MAX_OUTPUT_BYTES}, {OUTPUT_PAGE_BYTES}) before it expires to read up to the first {} bytes.]",
+        return truncate_retained_output(
+            output,
+            &id,
+            reserved_bytes,
             total.min(OUTPUT_CACHE_BYTES),
-        ));
+        );
     }
+    output
+}
+
+fn truncate_retained_output(
+    mut output: String,
+    id: &str,
+    reserved_bytes: usize,
+    retained_limit: usize,
+) -> String {
+    let total = output.len();
+    let visible_limit = MAX_OUTPUT_BYTES.saturating_sub(reserved_bytes);
+    let marker = |end| {
+        format!(
+            "\n[Output truncated to the first {end} of {total} bytes. The tool calls below already ran; do not rerun them. Use codeOutput(\"{id}\", {end}, {OUTPUT_PAGE_BYTES}) before it expires to read up to the first {retained_limit} bytes.]"
+        )
+    };
+    let mut end = visible_limit;
+    loop {
+        let mut next = visible_limit.saturating_sub(marker(end).len());
+        while next > 0 && !output.is_char_boundary(next) {
+            next -= 1;
+        }
+        if next == end {
+            break;
+        }
+        end = next;
+    }
+    output.truncate(end);
+    output.push_str(&marker(end));
     output
 }
 
@@ -660,36 +699,59 @@ fn read_cached_output(
         .code_outputs
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
-    cache.entries.retain(|entry| entry.expires > Instant::now());
+    Ok(read_cached_output_from(&mut cache, run, id, offset, max_bytes, Instant::now()).to_string())
+}
+
+fn read_cached_output_from(
+    cache: &mut OutputCache,
+    run: RunId,
+    id: String,
+    offset: usize,
+    max_bytes: usize,
+    now: Instant,
+) -> Value {
+    cache.entries.retain(|entry| entry.expires > now);
     cache.bytes = cache.entries.iter().map(|entry| entry.text.len()).sum();
     let Some(entry) = cache
         .entries
         .iter()
         .find(|entry| entry.id == id && entry.run == run)
     else {
-        return Ok(serde_json::json!({"status":"error", "detail":{"code":"output_expired", "message":"That Code Mode output expired or belongs to another run."}}).to_string());
+        return serde_json::json!({"status":"error", "detail":{"code":"output_expired", "message":"That Code Mode output expired or belongs to another run."}});
     };
-    if offset >= entry.text.len() {
-        return Ok(
-            serde_json::json!({"status":"success", "detail":{"content":[]}, "next_offset": null})
-                .to_string(),
-        );
+    if offset == entry.text.len() {
+        return serde_json::json!({"status":"success", "detail":{"content":[]}, "next_offset": null});
     }
-    let max_bytes = max_bytes.clamp(1, OUTPUT_PAGE_BYTES);
-    let mut end = (offset + max_bytes).min(entry.text.len());
-    while !entry.text.is_char_boundary(end) {
-        end -= 1;
-    }
-    let mut start = offset.min(entry.text.len());
-    while start < end && !entry.text.is_char_boundary(start) {
-        start += 1;
-    }
-    Ok(serde_json::json!({
+    let (start, end) = match output_page_bounds(&entry.text, offset, max_bytes) {
+        Ok(bounds) => bounds,
+        Err(message) => {
+            return serde_json::json!({"status":"error", "detail":{"code":"invalid_output_page", "message":message}});
+        }
+    };
+    serde_json::json!({
         "status": "success",
         "detail": {"content": [{"type":"text", "value":{"text": &entry.text[start..end]}}]},
         "next_offset": (end < entry.text.len()).then_some(end)
     })
-    .to_string())
+}
+
+fn output_page_bounds(
+    text: &str,
+    offset: usize,
+    max_bytes: usize,
+) -> Result<(usize, usize), &'static str> {
+    if offset > text.len() || !text.is_char_boundary(offset) {
+        return Err("offset must point to a UTF-8 character boundary in this result.");
+    }
+    let max_bytes = max_bytes.clamp(1, OUTPUT_PAGE_BYTES);
+    let mut end = (offset + max_bytes).min(text.len());
+    while end > offset && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    if end == offset && offset < text.len() {
+        return Err("maxBytes is too small for the next UTF-8 character.");
+    }
+    Ok((offset, end))
 }
 
 struct RunFailure {
@@ -840,5 +902,48 @@ mod tests {
             ],
         });
         assert_eq!(images, vec![image("first"), image("second")]);
+    }
+
+    #[test]
+    fn retained_output_pages_are_scoped_and_expire() {
+        let run = RunId::new();
+        let now = Instant::now();
+        let mut cache = OutputCache {
+            entries: [StoredOutput {
+                id: "retained".into(),
+                run,
+                expires: now + OUTPUT_EXPIRY,
+                text: "before😀after".into(),
+            }]
+            .into(),
+            bytes: "before😀after".len(),
+        };
+        let page = read_cached_output_from(&mut cache, run, "retained".into(), 6, 32, now);
+        assert_eq!(page["detail"]["content"][0]["value"]["text"], "😀after");
+        assert_eq!(page["next_offset"], serde_json::Value::Null);
+        let invalid = read_cached_output_from(&mut cache, run, "retained".into(), 7, 1, now);
+        assert_eq!(invalid["detail"]["code"], "invalid_output_page");
+        let wrong_run =
+            read_cached_output_from(&mut cache, RunId::new(), "retained".into(), 0, 8, now);
+        assert_eq!(wrong_run["detail"]["code"], "output_expired");
+        let expired = read_cached_output_from(
+            &mut cache,
+            run,
+            "retained".into(),
+            0,
+            8,
+            now + OUTPUT_EXPIRY,
+        );
+        assert_eq!(expired["detail"]["code"], "output_expired");
+    }
+
+    #[test]
+    fn retained_marker_resumes_from_the_actual_utf8_boundary() {
+        let output = format!("{}😀{}", "x".repeat(MAX_OUTPUT_BYTES), "tail");
+        let visible = truncate_retained_output(output, "retained", 32, OUTPUT_CACHE_BYTES);
+        let marker = visible.rsplit_once("codeOutput(\"retained\", ").unwrap().1;
+        let offset = marker.split(',').next().unwrap().parse::<usize>().unwrap();
+        assert!(visible.is_char_boundary(offset));
+        assert!(visible.len() <= MAX_OUTPUT_BYTES - 32);
     }
 }
