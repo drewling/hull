@@ -1,8 +1,7 @@
 use super::{
     MAX_ROUTINE_LIST_LIMIT, ProjectId, RoutineDefinition, RoutineId, RoutineListItem,
-    RoutineListPage, RoutineSchedulerPage, Store, StoreError, TransactionBehavior, has_active_run,
-    latest_terminal_run, load_routine_optional, params, parse_timestamp, routine_project_optional,
-    validate_project_exists,
+    RoutineListPage, RoutineSchedulerPage, Store, StoreError, TransactionBehavior, decode_routine,
+    load_routine_optional, params, parse_id, routine_project_optional, validate_project_exists,
 };
 use hull_core::Occurrence;
 use rusqlite::OptionalExtension;
@@ -109,7 +108,7 @@ impl Store {
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
             validate_project_exists(&transaction, project)?;
             let mut statement = transaction.prepare(
-                "SELECT definition_json,deleted_at FROM routines WHERE project_id=?1
+                "SELECT definition_json,deleted_at,routine_id FROM routines WHERE project_id=?1
                  ORDER BY deleted_at IS NOT NULL,updated_at DESC,routine_id LIMIT ?2 OFFSET ?3",
             )?;
             let mut rows =
@@ -121,18 +120,13 @@ impl Store {
                     has_more = true;
                     break;
                 }
-                let definition: RoutineDefinition =
-                    serde_json::from_str(&row.get::<_, String>(0)?)?;
-                routines.push(RoutineListItem {
-                    last_run: latest_terminal_run(&transaction, project, definition.id)?,
-                    has_active_run: has_active_run(&transaction, project, definition.id)?,
-                    definition,
-                    deleted_at: row
-                        .get::<_, Option<String>>(1)?
-                        .as_deref()
-                        .map(parse_timestamp)
-                        .transpose()?,
-                });
+                routines.push(decode_routine(
+                    &transaction,
+                    project,
+                    parse_id(&row.get::<_, String>(2)?)?,
+                    &row.get::<_, String>(0)?,
+                    row.get::<_, Option<String>>(1)?.as_deref(),
+                )?);
             }
             drop(rows);
             drop(statement);
@@ -195,6 +189,7 @@ impl Store {
                     deleted_at: None,
                     last_run: None,
                     has_active_run: false,
+                    has_scheduled_occurrence: false,
                 });
             }
             drop(rows);

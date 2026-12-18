@@ -1,5 +1,8 @@
 use super::{RoutinePagingState, one_off_schedule, run_now_blocked_reason};
-use hull_core::{Recurrence, Timestamp};
+use hull_core::{
+    MissedRunPolicy, PinnedRoutineWork, ProjectId, Recurrence, RoutineDefinition, RoutineId,
+    RoutineRevision, Scope, SeatId, Timestamp,
+};
 
 async fn wait_for_routine_view_idle(
     window: &mut gpui::VisualTestContext,
@@ -184,5 +187,35 @@ fn one_off_schedule_rejects_dst_gaps_and_uses_the_earlier_fold() {
         Ok(Recurrence::OneOff {
             at: Timestamp::from_utc("2027-11-07T05:30:00Z".parse().unwrap()).unwrap(),
         })
+    );
+}
+
+#[test]
+fn one_off_next_label_distinguishes_a_scheduled_occurrence_from_an_expired_deadline() {
+    let project = ProjectId::new();
+    let routine = RoutineId::new();
+    let definition = RoutineDefinition {
+        id: routine,
+        revision: RoutineRevision::FIRST,
+        scope: Scope::of_project(project),
+        target: SeatId::new(),
+        work: PinnedRoutineWork {
+            outcome: "One-time review".into(),
+            done_condition: "Done".into(),
+            instruction: "Review".into(),
+        },
+        recurrence: hull_core::Recurrence::OneOff {
+            at: Timestamp::from_utc(jiff::Timestamp::now() - jiff::SignedDuration::from_hours(48))
+                .unwrap(),
+        },
+        enabled: true,
+        missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
+        paused_ranges: Vec::new(),
+        next_due: None,
+    };
+    assert_eq!(super::presentation::next_run_label(&definition, true), "—");
+    assert_eq!(
+        super::presentation::next_run_label(&definition, false),
+        "Expired"
     );
 }

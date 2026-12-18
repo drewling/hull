@@ -48,6 +48,8 @@ pub struct RoutineListItem {
     pub last_run: Option<RoutineLastRun>,
     /// An occurrence that has not reached a terminal state.
     pub has_active_run: bool,
+    /// A scheduled occurrence for this exact routine revision.
+    pub has_scheduled_occurrence: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

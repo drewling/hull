@@ -23,6 +23,7 @@ Row menu (tooltip "More, M"): Run now, Pause or Resume, Edit, divider, Delete in
 | Empty | Calendar icon, "No routines yet", "Schedule work to run on its own, like a daily review."; New routine stays in the header |
 | Loading | Skeleton rows, accessible label "Loading routines…" |
 | Error | "Couldn't load routines." with ghost Retry; paging failure "Couldn't load more routines." inline with Retry at the list end |
+| One-time schedule | Shows its full local date and time after an early Run now. A scheduled occurrence for the current revision leaves the next-run cell blank because its result is shown alongside it. An unrun deadline after its catch-up window reads "Expired". |
 | Partial or unknown | Seat gone reads "Seat removed"; no stored schedule reads "Next run pending"; a time that does not exist in its zone reads "Time unresolved" with the reason in the tooltip |
 | Long and narrow | Name truncates; line 2 stacks into two short lines, never clips |
 | Edit form | Existing dialog: name (required, "Add a name for this routine."), frequency, seat, "Time" with a "local time" suffix and "Time zone: {zone}" under it (unknown zone uses the local offset, never raw UTC); Save primary, ghost Cancel, Discard draft confirm |

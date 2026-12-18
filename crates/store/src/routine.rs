@@ -524,6 +524,29 @@ fn has_active_run(
         .map_err(StoreError::from)
 }
 
+fn has_scheduled_occurrence(
+    transaction: &Transaction<'_>,
+    project: ProjectId,
+    routine: RoutineId,
+    revision: RoutineRevision,
+) -> Result<bool, StoreError> {
+    let revision = i64::try_from(revision.get()).map_err(|source| {
+        StoreError::caused(
+            StoreError::Read(crate::ReadErrorKind::LimitExceeded),
+            source,
+        )
+    })?;
+    transaction
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM routine_occurrences
+             WHERE project_id=?1 AND routine_id=?2 AND revision=?3
+               AND command_id LIKE 'scheduled:%')",
+            params![project.to_string(), routine.to_string(), revision],
+            |row| row.get(0),
+        )
+        .map_err(StoreError::from)
+}
+
 fn load_routine_optional(
     transaction: &rusqlite::Transaction<'_>,
     project: ProjectId,
@@ -549,10 +572,17 @@ fn decode_routine(
     definition: &str,
     deleted_at: Option<&str>,
 ) -> Result<RoutineListItem, StoreError> {
+    let definition = serde_json::from_str::<RoutineDefinition>(definition)?;
     Ok(RoutineListItem {
         last_run: latest_terminal_run(transaction, project, routine)?,
         has_active_run: has_active_run(transaction, project, routine)?,
-        definition: serde_json::from_str(definition)?,
+        has_scheduled_occurrence: has_scheduled_occurrence(
+            transaction,
+            project,
+            routine,
+            definition.revision,
+        )?,
+        definition,
         deleted_at: deleted_at.map(parse_timestamp).transpose()?,
     })
 }

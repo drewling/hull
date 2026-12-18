@@ -106,9 +106,25 @@ pub(in crate::routines_view) fn weekday_label(monday_one_offset: i8) -> &'static
         .unwrap_or("Day")
 }
 
-pub(in crate::routines_view) fn next_run_label(routine: &RoutineDefinition) -> String {
+pub(in crate::routines_view) fn next_run_label(
+    routine: &RoutineDefinition,
+    has_scheduled_occurrence: bool,
+) -> String {
+    if let hull_core::Recurrence::OneOff { at } = routine.recurrence {
+        if at > Timestamp::now() {
+            return format!("Next: {}", one_off_date_label(at));
+        }
+    }
     let Some(due) = routine.next_due.as_ref() else {
-        return "Next run pending".to_owned();
+        return if matches!(routine.recurrence, hull_core::Recurrence::OneOff { .. }) {
+            if has_scheduled_occurrence {
+                "—".to_owned()
+            } else {
+                "Expired".to_owned()
+            }
+        } else {
+            "Next run pending".to_owned()
+        };
     };
     let identity = match &due.nominal {
         NominalScheduledOccurrenceKey::OneOff {
@@ -130,12 +146,7 @@ pub(in crate::routines_view) fn next_run_label(routine: &RoutineDefinition) -> S
     };
     match &due.nominal {
         NominalScheduledOccurrenceKey::OneOff { .. } => {
-            let at_utc = resolved_at.as_utc();
-            format!(
-                "Next: {} {}",
-                at_utc.to_zoned(TimeZone::system()).strftime("%a %-I:%M %p"),
-                local_zone_label_at(at_utc)
-            )
+            format!("Next: {}", one_off_date_label(resolved_at))
         }
         NominalScheduledOccurrenceKey::Recurring {
             local, zone_name, ..
@@ -150,6 +161,17 @@ pub(in crate::routines_view) fn next_run_label(routine: &RoutineDefinition) -> S
             )
         }
     }
+}
+
+fn one_off_date_label(at: Timestamp) -> String {
+    let at_utc = at.as_utc();
+    format!(
+        "{} {}",
+        at_utc
+            .to_zoned(TimeZone::system())
+            .strftime("%a, %b %-d at %-I:%M %p"),
+        local_zone_label_at(at_utc)
+    )
 }
 
 pub(in crate::routines_view) fn next_run_tooltip(routine: &RoutineDefinition) -> Option<String> {

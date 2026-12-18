@@ -242,6 +242,7 @@ pub(crate) struct RoutinesViewState {
     pub rows: Vec<RoutineDefinition>,
     pub last_runs: HashMap<RoutineId, Option<hull_core::RoutineLastRun>>,
     pub active_runs: HashSet<RoutineId>,
+    pub scheduled_occurrences: HashSet<RoutineId>,
     pub loading: bool,
     pub error: bool,
     pub next_offset: Option<usize>,
@@ -269,6 +270,7 @@ impl RoutinesViewState {
         self.rows.clear();
         self.last_runs.clear();
         self.active_runs.clear();
+        self.scheduled_occurrences.clear();
         self.loading = true;
         self.error = false;
         self.next_offset = None;
@@ -341,6 +343,9 @@ impl RoutinesViewState {
             self.last_runs.insert(item.definition.id, item.last_run);
             if item.has_active_run {
                 self.active_runs.insert(item.definition.id);
+            }
+            if item.has_scheduled_occurrence {
+                self.scheduled_occurrences.insert(item.definition.id);
             }
             self.rows.push(item.definition);
         }
