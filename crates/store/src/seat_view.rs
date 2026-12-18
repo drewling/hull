@@ -236,6 +236,28 @@ pub(crate) fn seat_view_page_in_transaction(
     if !exists {
         return Err(StoreError::Project(crate::ProjectErrorKind::NotFound));
     }
+    if after.is_none()
+        && transaction.query_row(
+            "SELECT COUNT(*) <= ?2 FROM seats WHERE project_id=?1",
+            rusqlite::params![
+                project.to_string(),
+                i64::try_from(limit).map_err(|error| StoreError::caused(
+                    StoreError::Read(crate::ReadErrorKind::LimitExceeded),
+                    error
+                ))?
+            ],
+            |row| row.get::<_, bool>(0),
+        )?
+    {
+        let snapshot = seat_view_snapshot_in_transaction(transaction, project, limit)?;
+        return Ok(hull_core::SeatViewPage {
+            project: snapshot.project,
+            observed_at: snapshot.observed_at,
+            availability: snapshot.availability,
+            seats: snapshot.seats,
+            next_cursor: None,
+        });
+    }
     let mut statement = transaction.prepare("SELECT seats.id,seats.name,seats.icon,pods.id,pods.name,seats.created_at FROM seats LEFT JOIN pods ON pods.id=seats.pod_id WHERE seats.project_id=?1 AND (?2 IS NULL OR seats.created_at>?2 OR (seats.created_at=?2 AND seats.id>?3)) ORDER BY seats.created_at,seats.id LIMIT ?4")?;
     let rows = statement.query_map(
         rusqlite::params![

@@ -1011,7 +1011,7 @@ async fn hull_chat_and_seats_see_a_local_image_by_path() {
     assert_eq!(widths.max(), Some(3_000));
     assert!(fs::read(&path).unwrap() == original);
 
-    // A model listed as text-only is told so, and its history gains no image.
+    // A text-only route retains history but does not send its old images.
     let run = runtime
         .run_record(Some(project), seat_run.unwrap())
         .await
@@ -1046,6 +1046,46 @@ async fn hull_chat_and_seats_see_a_local_image_by_path() {
     };
     assert_eq!(code, "images_unsupported");
     assert!(message.contains(&run.model), "{message}");
-    assert_eq!(images.len(), 1, "only the image read before");
+    assert!(
+        images.is_empty(),
+        "old images stay out of the text-only request"
+    );
+
+    let task = TaskId::new();
+    runtime
+        .create_task(project, task, "new image".into(), teammate)
+        .await
+        .unwrap();
+    let error = runtime
+        .send_to_seat_with_cancellation(
+            crate::DeliverSeatMessageInput {
+                seat: teammate,
+                message: Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![
+                        ContentBlock::Text {
+                            text: "Look at this".into(),
+                        },
+                        ContentBlock::Image {
+                            artifact: small.clone(),
+                        },
+                    ],
+                ),
+                execution: crate::SeatMessageExecution {
+                    run: RunId::new(),
+                    work: Some((Scope::of_project(project), task)),
+                    route,
+                    max_output_tokens: None,
+                },
+            },
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap()
+        .wait_for_completion()
+        .await
+        .unwrap_err();
+    assert!(matches!(error, RuntimeError::ImagesUnsupported { .. }));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

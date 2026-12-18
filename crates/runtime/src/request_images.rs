@@ -21,11 +21,6 @@ impl Runtime {
         messages: &[Message],
         loaded: &[LoadedAttachment],
     ) -> Result<Vec<LoadedAttachment>, RuntimeError> {
-        if image_count(messages) > 0 && !self.accepts_images(&route.id, &route.model).await {
-            return Err(RuntimeError::ImagesUnsupported {
-                model: route.model.clone(),
-            });
-        }
         let attachments = self.load_image_attachments(messages, loaded).await?;
         let Some(limits) = adapter.image_limits(route, image_count(messages)) else {
             return Ok(attachments);
@@ -56,10 +51,17 @@ impl Runtime {
             .await
             .is_none_or(|listed| listed.accepts_images != Some(false))
     }
+
+    /// Projects saved messages for this route without altering the persisted transcript.
+    pub(crate) async fn project_images_for_route(&self, route: &Route, messages: &mut [Message]) {
+        if !self.accepts_images(&route.id, &route.model).await {
+            remove_images(messages);
+        }
+    }
 }
 
 /// Image blocks the request sends, counting an image cited twice twice.
-fn image_count(messages: &[Message]) -> usize {
+pub(crate) fn image_count(messages: &[Message]) -> usize {
     fn count(blocks: &[ContentBlock]) -> usize {
         blocks
             .iter()
@@ -77,6 +79,14 @@ fn image_count(messages: &[Message]) -> usize {
         .iter()
         .map(|message| count(message.content()))
         .sum()
+}
+
+/// Projects saved history for a known text-only model. The original persisted messages retain
+/// their images so a later vision-capable route can receive them.
+fn remove_images(messages: &mut [Message]) {
+    for message in messages {
+        message.remove_images();
+    }
 }
 
 fn image_format(media_type: Option<&str>) -> Option<ImageFormat> {

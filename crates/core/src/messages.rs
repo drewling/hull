@@ -374,6 +374,23 @@ impl Message {
         mark(Arc::make_mut(&mut self.content), unavailable);
     }
 
+    /// Removes images from this transient copy while leaving the saved message unchanged.
+    pub fn remove_images(&mut self) {
+        fn remove(blocks: &mut Vec<ContentBlock>) {
+            blocks.retain_mut(|block| match block {
+                ContentBlock::Image { .. } => false,
+                ContentBlock::ToolResult(result) => {
+                    if let ToolOutcome::Success { content } = &mut result.outcome {
+                        remove(content);
+                    }
+                    true
+                }
+                _ => true,
+            });
+        }
+        remove(Arc::make_mut(&mut self.content));
+    }
+
     #[must_use]
     pub fn content(&self) -> &[ContentBlock] {
         &self.content

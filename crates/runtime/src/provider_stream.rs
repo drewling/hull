@@ -74,7 +74,7 @@ impl Runtime {
         include_saved_plan: bool,
         loaded_images: &[(hull_core::ArtifactRef, Arc<[u8]>)],
     ) -> Result<ProviderTurn, (RuntimeError, Box<ProviderTurn>)> {
-        let messages = match crate::provider_dispatch::prepare_dispatch(
+        let mut messages = match crate::provider_dispatch::prepare_dispatch(
             self,
             messages,
             include_saved_plan,
@@ -85,6 +85,7 @@ impl Runtime {
             Ok(messages) => messages,
             Err(error) => return Err((error, Box::new(empty_turn()))),
         };
+        self.project_images_for_route(&route, &mut messages).await;
         let images = match self
             .load_request_attachments(&*adapter, &route, &messages, loaded_images)
             .await

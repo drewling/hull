@@ -319,6 +319,7 @@ impl Runtime {
                         stop_continuation.as_ref(),
                     );
                     conversation = full_projection;
+                    self.project_images_for_route(&route, &mut conversation).await;
                     images = self
                         .load_request_attachments(&*provider.adapter, &route, &conversation, &images)
                         .await?;
