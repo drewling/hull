@@ -18,6 +18,17 @@ pub enum WorkOutcomeAudience {
     Team,
 }
 
+impl WorkOutcomeAudience {
+    /// The stored and serialized name.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Team => "team",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CreateWorkInput {
     pub task: TaskId,

@@ -154,7 +154,7 @@ fn persist_declaration(
             declaration.result,
             serde_json::to_string(&Actor::Seat(declaration.owner))?,
             timestamp_text(declared_at),
-            audience.map(|audience| match audience { WorkOutcomeAudience::User => "user", WorkOutcomeAudience::Team => "team" }),
+            audience.map(WorkOutcomeAudience::as_str),
         ],
     )?;
     crate::work_activity::append_work_activity(
