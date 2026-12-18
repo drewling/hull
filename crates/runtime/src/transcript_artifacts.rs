@@ -78,10 +78,11 @@ impl Runtime {
         artifact: ArtifactRef,
     ) -> Result<Arc<[u8]>, RuntimeError> {
         let root = self.inner.artifact_root.clone();
-        self.blocking_call(move || {
-            read_attachment(&root, &artifact).ok_or(RuntimeError::AttachmentUnavailable)
-        })
-        .await?
+        Ok(self
+            .blocking_call(move || {
+                read_attachment(&root, &artifact).ok_or(RuntimeError::AttachmentUnavailable)
+            })
+            .await?)
     }
 
     async fn store_attachment(
