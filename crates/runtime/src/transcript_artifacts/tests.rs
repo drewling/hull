@@ -1,4 +1,4 @@
-use super::{image_artifacts, write_artifact};
+use super::{MAX_INLINE_FILE_BYTES, image_artifacts, write_artifact};
 use crate::{LOCAL_FILE_ATTACHMENT_MEDIA_TYPE, Runtime, RuntimeError};
 use hull_core::{
     ArtifactRef, ContentBlock, ContentHash, Message, MessageId, ProjectRelativePath, Role,
@@ -156,7 +156,7 @@ async fn file_attachment_preserves_and_verifies_original_bytes() {
 async fn large_file_attachment_stays_local_at_its_durable_path() {
     let directory = tempfile::tempdir().unwrap();
     let runtime = crate::tests::test_runtime(directory.path());
-    let bytes = vec![b'x'; crate::MAX_INLINE_FILE_BYTES + 1];
+    let bytes = vec![b'x'; MAX_INLINE_FILE_BYTES + 1];
 
     let artifact = runtime.write_file_attachment(bytes.clone()).await.unwrap();
 

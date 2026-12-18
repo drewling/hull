@@ -73,6 +73,17 @@ impl Runtime {
         self.inner.artifact_root.join(artifact.path.as_str())
     }
 
+    pub async fn load_attachment_bytes(
+        &self,
+        artifact: ArtifactRef,
+    ) -> Result<Arc<[u8]>, RuntimeError> {
+        let root = self.inner.artifact_root.clone();
+        self.blocking_call(move || {
+            read_attachment(&root, &artifact).ok_or(RuntimeError::AttachmentUnavailable)
+        })
+        .await?
+    }
+
     async fn store_attachment(
         &self,
         bytes: impl AsRef<[u8]> + Send + 'static,
@@ -138,6 +149,7 @@ impl Runtime {
         {
             for block in message.content() {
                 if let ContentBlock::File { artifact, .. } = block
+                    && artifact.media_type.as_deref() != Some(LOCAL_FILE_ATTACHMENT_MEDIA_TYPE)
                     && !artifacts.contains(artifact)
                 {
                     artifacts.push(artifact.clone());

@@ -546,15 +546,21 @@ async fn composer_message(runtime: &hull_runtime::Runtime, message: &Message) ->
             hull_core::ContentBlock::File { artifact, name } => (artifact, Some(name)),
             _ => continue,
         };
-        let one = Message::new(message.id(), Role::User, vec![block.clone()]);
         let display_name = name.cloned().unwrap_or_else(|| "image".to_owned());
-        let Some(bytes) = runtime
-            .load_image_attachments(&[one], &[])
-            .await
-            .ok()
-            .and_then(|files| files.into_iter().find(|(file, _)| file == artifact))
-            .map(|(_, bytes)| bytes)
-        else {
+        let bytes = if artifact.media_type.as_deref()
+            == Some(hull_runtime::LOCAL_FILE_ATTACHMENT_MEDIA_TYPE)
+        {
+            runtime.load_attachment_bytes(artifact.clone()).await.ok()
+        } else {
+            let one = Message::new(message.id(), Role::User, vec![block.clone()]);
+            runtime
+                .load_image_attachments(&[one], &[])
+                .await
+                .ok()
+                .and_then(|files| files.into_iter().find(|(file, _)| file == artifact))
+                .map(|(_, bytes)| bytes)
+        };
+        let Some(bytes) = bytes else {
             missing_files.push(display_name);
             continue;
         };
