@@ -194,7 +194,6 @@ pub struct Message {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 struct MessageNotes {
-    reply_group: Option<Arc<[crate::TaskId]>>,
     sender_label: Option<String>,
     display_text: Option<String>,
     /// The readable reasoning summary the model shared before this message; never sent back.
@@ -205,8 +204,6 @@ struct MessageNotes {
 /// The stored shape of a [`Message`].
 #[derive(Serialize, Deserialize)]
 struct MessageRepr {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    reply_group: Option<Arc<[crate::TaskId]>>,
     id: MessageId,
     role: Role,
     content: Arc<[ContentBlock]>,
@@ -223,7 +220,6 @@ struct MessageRepr {
 impl From<MessageRepr> for Message {
     fn from(repr: MessageRepr) -> Self {
         let notes = MessageNotes {
-            reply_group: repr.reply_group,
             sender_label: repr.sender_label,
             display_text: repr.display_text,
             reasoning_summary: repr.reasoning_summary,
@@ -245,7 +241,6 @@ impl From<Message> for MessageRepr {
             id: message.id,
             role: message.role,
             content: message.content,
-            reply_group: notes.reply_group,
             sender_label: notes.sender_label,
             display_text: notes.display_text,
             reasoning_summary: notes.reasoning_summary,
@@ -277,16 +272,6 @@ impl Message {
 
     fn notes_mut(&mut self) -> &mut MessageNotes {
         self.notes.get_or_insert_default()
-    }
-
-    /// Other assignment replies Hull is waiting for, kept out of provider text.
-    pub fn set_reply_group(&mut self, tasks: &[crate::TaskId]) {
-        self.notes_mut().reply_group = Some(tasks.into());
-    }
-
-    #[must_use]
-    pub fn reply_group(&self) -> Option<&[crate::TaskId]> {
-        self.notes.as_ref()?.reply_group.as_deref()
     }
 
     /// Attaches the reasoning summary shown with this message; blank summaries are dropped.
@@ -398,4 +383,25 @@ pub struct ToolSchema {
     pub version: u32,
     pub schema: JsonValue,
     pub schema_hash: ContentHash,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_legacy_reply_group_without_writing_it_again() {
+        let message = Message::from_text(Role::User, "saved reply");
+        let mut stored = serde_json::to_value(&message).unwrap();
+        stored
+            .as_object_mut()
+            .unwrap()
+            .insert("reply_group".into(), serde_json::json!([]));
+
+        let read: Message = serde_json::from_value(stored).unwrap();
+        assert!(serde_json::to_value(read)
+            .unwrap()
+            .get("reply_group")
+            .is_none());
+    }
 }
