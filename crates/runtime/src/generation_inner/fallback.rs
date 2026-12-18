@@ -20,7 +20,7 @@ pub(super) fn connection_retry_delay(error: &ProviderError, retry: u8) -> Option
         return None;
     }
     let delay = Duration::from_secs(5_u64 << retry);
-    match error {
+    match error.response_cause() {
         error if error.failure_kind() == FailureKind::Transient => Some(delay),
         ProviderError::RateLimited { retry_after } => Some(retry_after.unwrap_or(delay).max(delay)),
         _ => None,
@@ -83,6 +83,20 @@ mod tests {
                 },
                 0,
             ),
+            Some(Duration::from_secs(60))
+        );
+    }
+
+    #[test]
+    fn retry_after_survives_a_reported_response_wrapper() {
+        let error = ProviderError::Reported {
+            message: "busy".into(),
+            source: Box::new(ProviderError::RateLimited {
+                retry_after: Some(Duration::from_secs(60)),
+            }),
+        };
+        assert_eq!(
+            connection_retry_delay(&error, 0),
             Some(Duration::from_secs(60))
         );
     }

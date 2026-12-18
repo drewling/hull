@@ -585,11 +585,11 @@ impl Runtime {
                             if !activity_started
                                 && !cancellation.is_cancelled()
                                 && let RuntimeError::Provider(provider_failure) = &error
-                                && let Some(delay) = fallback::connection_retry_delay(
+                            {
+                            if let Some(delay) = fallback::connection_retry_delay(
                                     provider_failure,
                                     connection_retries,
-                                )
-                            {
+                                ) {
                                 let started = *recovery_started
                                     .get_or_insert_with(tokio::time::Instant::now);
                                 if started.elapsed().saturating_add(delay) > fallback::MAX_RECOVERY_TIME {
@@ -613,10 +613,7 @@ impl Runtime {
                                     }
                                 }
                             }
-                            if !activity_started
-                                && !cancellation.is_cancelled()
-                                && let RuntimeError::Provider(provider_failure) = &error
-                                && (matches!(provider_failure.failure_kind(),
+                            if (matches!(provider_failure.failure_kind(),
                                         hull_providers::FailureKind::RateLimited
                                             | hull_providers::FailureKind::Transient)
                                     || matches!(provider_failure, ProviderError::MaxTokens { .. }))
@@ -656,6 +653,7 @@ impl Runtime {
                                 last_context_tokens = None;
                                 final_landing = final_landing_turn;
                                 continue 'generation_turns;
+                            }
                             }
                             // Out of output tokens after tool work: one text-only turn over the
                             // saved results. The cut-off tool call never completed, so it is dropped.
