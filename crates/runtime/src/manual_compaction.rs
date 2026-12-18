@@ -166,9 +166,7 @@ impl Runtime {
                     route: input.route.clone(),
                     messages: Vec::new(),
                     tools: Arc::default(),
-                    max_output_tokens: Some(
-                        input.limits.summary_output.min(input.limits.max_output),
-                    ),
+                    max_output_tokens: Some(input.limits.summary_output),
                     effort: input.effort,
                     images,
                 },

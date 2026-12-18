@@ -72,7 +72,6 @@ impl Runtime {
         publish_provisional: bool,
         dispatch_context: (Option<hull_core::ProjectId>, hull_core::SeatId),
         include_saved_plan: bool,
-        max_text_bytes: Option<usize>,
         loaded_images: &[(hull_core::ArtifactRef, Arc<[u8]>)],
     ) -> Result<ProviderTurn, (RuntimeError, Box<ProviderTurn>)> {
         let messages = match crate::provider_dispatch::prepare_dispatch(
@@ -119,15 +118,8 @@ impl Runtime {
                 |run| run.output_sequence.clone(),
             ),
         });
-        self.collect_provider_stream(
-            adapter,
-            request,
-            cancellation,
-            publication,
-            max_text_bytes,
-            false,
-        )
-        .await
+        self.collect_provider_stream(adapter, request, cancellation, publication, None, false)
+            .await
     }
 
     async fn publish_provisional(

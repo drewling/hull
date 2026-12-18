@@ -59,7 +59,6 @@ pub(super) async fn run(
             true,
             (input.context.project(), input.context.owner),
             input.call_kind != super::turn_loop::CallKind::Landing,
-            None,
             input.images,
         )
         .await;

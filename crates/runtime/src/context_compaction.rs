@@ -91,7 +91,8 @@ impl CompactionLimits {
             output_reserve: configured_output.map_or(max_output, |tokens| tokens.min(max_output)),
             max_output,
             recent_target: (context_window / 10).max(TARGET_RECENT_TOKENS.min(context_window / 4)),
-            summary_output: 4_000,
+            // A sixteenth of the window keeps a long chat's decisions and file names.
+            summary_output: (context_window / 16).min(max_output),
         }
     }
 
@@ -114,9 +115,8 @@ impl CompactionLimits {
 
     /// Most a summary request may send. It asks for far less output than a normal turn.
     fn summary_input_limit(self) -> u32 {
-        let output = self.summary_output.min(self.max_output);
         (self.context_window / 8 * 7)
-            .saturating_sub(output)
+            .saturating_sub(self.summary_output)
             .max(self.full_window_input())
     }
 
@@ -473,7 +473,7 @@ impl Runtime {
             cancellation,
             dispatch_context,
         } = request;
-        let summary_output_limit = limits.summary_output.min(limits.max_output);
+        let summary_output_limit = limits.summary_output;
         // What the seat read last, it may not have said anything about yet, so those results are
         // shortened only when the summary request would not fit.
         let newer = older.len() / 2;
@@ -544,7 +544,6 @@ impl Runtime {
                 false,
                 dispatch_context,
                 false,
-                Some(16 * 1024),
                 &images,
             )
             .await;
