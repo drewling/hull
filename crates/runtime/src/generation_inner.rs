@@ -321,7 +321,9 @@ impl Runtime {
                     conversation = full_projection;
                     self.project_request_attachments(&route, &mut conversation).await;
                     images = self
-                        .load_request_attachments(&*provider.adapter, &route, &mut conversation, &images)
+                        .load_request_attachments(&*provider.adapter, &route, &mut conversation, &images, |id| {
+                            current_transcript_ids.contains(&id) || messages.iter().any(|message| message.id() == id)
+                        })
                         .await?;
                     let has_existing_summary = prompt_history
                         .iter()

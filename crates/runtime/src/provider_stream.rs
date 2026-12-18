@@ -88,7 +88,7 @@ impl Runtime {
         self.project_request_attachments(&route, &mut messages)
             .await;
         let images = match self
-            .load_request_attachments(&*adapter, &route, &mut messages, loaded_images)
+            .load_request_attachments(&*adapter, &route, &mut messages, loaded_images, |_| true)
             .await
         {
             Ok(images) => images,

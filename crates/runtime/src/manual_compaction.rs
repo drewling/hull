@@ -159,7 +159,13 @@ impl Runtime {
         self.project_request_attachments(input.route, &mut input.history)
             .await;
         let images = self
-            .load_request_attachments(&*input.adapter, input.route, &mut input.history, &images)
+            .load_request_attachments(
+                &*input.adapter,
+                input.route,
+                &mut input.history,
+                &images,
+                |_| false,
+            )
             .await?;
         let (older, _) = split_for_compaction(
             SplitRequest {
