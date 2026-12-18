@@ -55,6 +55,7 @@ pub(super) async fn seed_result(
         target,
         "Checklist reviewed.".into(),
         vec![evidence],
+        hull_core::WorkOutcomeAudience::User,
     )?;
     store.finish_run(run, RunState::Completed, target, None)?;
     Ok(())

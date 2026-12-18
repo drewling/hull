@@ -9,6 +9,7 @@ use super::{
     validate_run_attempt_owner, validate_work_not_cancelled, work_scope,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use hull_core::WorkOutcomeAudience;
 
 struct WorkOutcomeDeclaration {
     task: TaskId,
@@ -17,6 +18,7 @@ struct WorkOutcomeDeclaration {
     owner: SeatId,
     result: String,
     evidence: Vec<ArtifactRef>,
+    audience: WorkOutcomeAudience,
 }
 
 fn validate_result(result: &str, evidence: &[ArtifactRef]) -> Result<(), StoreError> {
@@ -55,6 +57,7 @@ impl Store {
         owner: SeatId,
         result: String,
         evidence: Vec<ArtifactRef>,
+        audience: WorkOutcomeAudience,
     ) -> Result<(), StoreError> {
         validate_result(&result, &evidence)?;
         let declaration = WorkOutcomeDeclaration {
@@ -64,6 +67,7 @@ impl Store {
             owner,
             result,
             evidence,
+            audience,
         };
         self.with_connection(|connection| {
             let transaction =
@@ -144,13 +148,14 @@ fn persist_declaration(
         &declaration.evidence,
     )?;
     transaction.execute(
-        "UPDATE tasks SET outcome_revision=?2,outcome_source_task_id=?1,outcome_result=?3,outcome_actor_json=?4,outcome_declared_at=?5,state='completed' WHERE id=?1",
+        "UPDATE tasks SET outcome_revision=?2,outcome_source_task_id=?1,outcome_result=?3,outcome_actor_json=?4,outcome_declared_at=?5,outcome_audience=?6,state='completed' WHERE id=?1",
         params![
             declaration.task.to_string(),
             i64::try_from(revision).map_err(|source| StoreError::caused(StoreError::Persistence(crate::PersistenceError::MalformedRecord), source))?,
             declaration.result,
             serde_json::to_string(&Actor::Seat(declaration.owner))?,
             timestamp_text(declared_at),
+            match declaration.audience { WorkOutcomeAudience::User => "user", WorkOutcomeAudience::Team => "team" },
         ],
     )?;
     crate::work_activity::append_work_activity(

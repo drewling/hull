@@ -10,6 +10,20 @@ pub const MAX_DUE_WAKE_PAGE_SIZE: usize = 500;
 /// Number of completed results displayed per Project Home page.
 pub const PROJECT_COMPLETED_WORK_PAGE_SIZE: usize = 5;
 
+/// Whether a declared result belongs in Project Home's Delivered list.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkOutcomeAudience {
+    User,
+    Team,
+}
+
+impl Default for WorkOutcomeAudience {
+    fn default() -> Self {
+        Self::Team
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CreateWorkInput {
     pub task: TaskId,

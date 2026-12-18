@@ -2,7 +2,7 @@ use super::{ToolRegistration, schema};
 use crate::runtime_error::RuntimeStoreFailure;
 use crate::{ContentBlock, Runtime, RuntimeError, ToolExecutionContext};
 use hull_core::TaskState;
-use hull_core::{ArtifactRef, ProjectId, RunTarget, TaskId, ToolCall, ToolOutcome};
+use hull_core::{ArtifactRef, ProjectId, RunTarget, TaskId, ToolCall, ToolOutcome, WorkOutcomeAudience};
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
 
@@ -34,6 +34,8 @@ struct CompleteWorkArguments {
     result: String,
     #[serde(default)]
     evidence: Vec<ArtifactRef>,
+    #[serde(default)]
+    audience: WorkOutcomeAudience,
 }
 
 #[derive(Deserialize)]
@@ -48,6 +50,7 @@ enum WorkOutcomeDeclaration {
     Completion {
         result: String,
         evidence: Vec<ArtifactRef>,
+        audience: WorkOutcomeAudience,
     },
     Cancellation {
         reason: String,
@@ -145,6 +148,7 @@ pub(crate) async fn complete_work(
         WorkOutcomeDeclaration::Completion {
             result: arguments.result,
             evidence: arguments.evidence,
+            audience: arguments.audience,
         },
     )
     .await;
@@ -230,7 +234,7 @@ async fn record_work_outcome(
         };
     }
     let result = match declaration {
-        WorkOutcomeDeclaration::Completion { result, evidence } => {
+        WorkOutcomeDeclaration::Completion { result, evidence, audience } => {
             runtime
                 .store_change(Some(project), None, move |store| {
                     store.declare_work_completed(
@@ -240,6 +244,7 @@ async fn record_work_outcome(
                         context.run.owner,
                         result,
                         evidence,
+                        audience,
                     )
                 })
                 .await
@@ -271,7 +276,7 @@ fn bounded_arguments(arguments: &serde_json::Value, text_field: &str) -> bool {
     };
     if object
         .keys()
-        .any(|key| key != text_field && key != "evidence")
+        .any(|key| key != text_field && key != "evidence" && key != "audience")
     {
         return false;
     }
@@ -287,6 +292,7 @@ fn bounded_arguments(arguments: &serde_json::Value, text_field: &str) -> bool {
     !text.trim().is_empty()
         && !text.contains('\0')
         && evidence.iter().all(serde_json::Value::is_object)
+        && object.get("audience").is_none_or(|value| matches!(value.as_str(), Some("user" | "team")))
 }
 
 fn valid_arguments(arguments: &CompleteWorkArguments) -> bool {
@@ -363,7 +369,8 @@ pub(crate) fn project_complete_work_schema() -> hull_core::ToolSchema {
                         "required": ["path", "content_hash", "media_type"],
                         "additionalProperties": false
                     }
-                }
+                },
+                "audience": {"type": "string", "enum": ["user", "team"], "description": "Use user only when this result itself is a requested deliverable or independently requested part. Use team for an internal handoff, review or check. Omit it for team work."}
             },
             "required": ["result"],
             "additionalProperties": false
