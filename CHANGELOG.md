@@ -12,7 +12,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 
 ### Fixed
 
-- Stop seat and Stop team also stop background commands. Updates and Keep awake now account for commands that outlive a turn. Hull retries a failed completion message without running the command again.
+- Stop seat and Stop team also stop background commands. Updates and Keep awake now account for commands that outlive a turn. Hull retries a failed completion message without running the command again; if it still fails, the seat shows as failed and its next turn tries again.
 - An interrupted routine shows as interrupted and can run again at its next scheduled time.
 - Search results outside a seat’s working folder open the matching file, even when another checkout contains a file with the same name.
 - Hull keeps worktrees with ignored files and asks you to finish or stop background commands before removing a seat.
