@@ -163,15 +163,7 @@ impl TranscriptView {
             {
                 return Self::render_initial_loading_content(cx);
             }
-            if self.run_waiting() {
-                return Self::render_waiting(
-                    "transcript-run-waiting-status",
-                    "Hull is working".into(),
-                    "Working…".into(),
-                    cx,
-                );
-            }
-            if self.tool_activity_active() {
+            if self.run_waiting() || self.tool_activity_active() {
                 let description = self
                     .tool_activity
                     .as_ref()
@@ -180,10 +172,15 @@ impl TranscriptView {
                     || "Hull is working".to_owned(),
                     |text| format!("Hull: {text}"),
                 );
+                let (id, fallback) = if self.run_waiting() {
+                    ("transcript-run-waiting-status", "Working…")
+                } else {
+                    ("transcript-tool-activity-status", "Using a tool…")
+                };
                 return Self::render_waiting(
-                    "transcript-tool-activity-status",
+                    id,
                     label.into(),
-                    description.unwrap_or_else(|| "Using a tool…".into()).into(),
+                    description.unwrap_or_else(|| fallback.into()).into(),
                     cx,
                 );
             }
@@ -369,11 +366,10 @@ impl TranscriptView {
             .tool_activity
             .as_ref()
             .filter(|activity| self.run == Some(activity.run));
-        let activity_description = activity.and_then(|activity| {
-            (activity.phase == hull_runtime::ToolActivityPhase::Active)
-                .then(|| activity.description.clone())
-                .flatten()
-        });
+        let activity_description = activity.and_then(|activity| activity.description.clone());
+        let retrying = activity_description.is_some()
+            && activity
+                .is_some_and(|activity| activity.phase == hull_runtime::ToolActivityPhase::Pending);
         let activity_visible = self.run_waiting()
             || activity.is_some_and(|activity| {
                 activity.phase != hull_runtime::ToolActivityPhase::Finished
@@ -541,7 +537,14 @@ impl TranscriptView {
                                 unloaded_runs: &unloaded_runs,
                                 rows: &rows,
                                 row_index: index,
-                                live_step,
+                                live_step: live_step.map(|(start, label)| {
+                                    let step = if retrying {
+                                        activity_description.as_deref().unwrap_or(label)
+                                    } else {
+                                        label
+                                    };
+                                    (start, step)
+                                }),
                                 assistant_name: &assistant_name,
                                 find: find_results.as_deref(),
                                 window,

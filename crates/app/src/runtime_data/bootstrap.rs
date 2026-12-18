@@ -224,12 +224,15 @@ impl RuntimeHostData {
                 Ok(folders) => {
                     let runtime = self.runtime.clone();
                     let (project, seat) = origin;
-                    self.executor
+                    match self
+                        .executor
                         .spawn(async move { runtime.seat_working_directory(project, seat).await })
                         .await
-                        .map_err(|error| error.to_string())?
-                        .map_err(|error| error.to_string())
-                        .map(|directory| folders.resolve(&directory, &path))
+                    {
+                        Ok(Ok(directory)) => Ok(folders.resolve(&directory, &path)),
+                        Ok(Err(error)) => Err(error.to_string()),
+                        Err(error) => Err(error.to_string()),
+                    }
                 }
                 Err(error) => Err(error.clone()),
             }
