@@ -193,6 +193,10 @@ pub enum RuntimeError {
     EmptyResponse,
     #[error("An attached file is missing, changed or unreadable. Attach it again.")]
     AttachmentUnavailable,
+    #[error(
+        "Attachments are too large for {model}: {names}. Remove one or more files, then try again."
+    )]
+    AttachmentsTooLarge { model: String, names: String },
     #[error("{model} takes only text. Choose a model that can see images, then try again.")]
     ImagesUnsupported { model: String },
     #[error(

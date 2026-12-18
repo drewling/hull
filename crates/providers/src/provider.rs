@@ -108,9 +108,9 @@ pub struct ImageLimits {
 }
 
 /// Raw image bytes one Claude request may carry: about 29 MB as base64.
-const CLAUDE_IMAGE_BUDGET: usize = 22_000_000;
+pub const CLAUDE_ATTACHMENT_BUDGET: usize = 22_000_000;
 // However many images a request carries, together they stay inside the budget.
-const _: () = assert!(ImageLimits::claude(4).max_bytes * 4 <= CLAUDE_IMAGE_BUDGET);
+const _: () = assert!(ImageLimits::claude(4).max_bytes * 4 <= CLAUDE_ATTACHMENT_BUDGET);
 const _: () = assert!(ImageLimits::claude(1).max_bytes == 7_500_000);
 
 // The largest square OpenAI gets is inside its limit, so every other shape is too.
@@ -130,7 +130,7 @@ impl ImageLimits {
     #[must_use]
     pub const fn claude(image_count: usize) -> Self {
         // 10 MB as base64 each, and together under the 32 MB request limit with room for text.
-        let share = CLAUDE_IMAGE_BUDGET / if image_count == 0 { 1 } else { image_count };
+        let share = CLAUDE_ATTACHMENT_BUDGET / if image_count == 0 { 1 } else { image_count };
         Self {
             max_side: if image_count > 20 { 3_000 } else { 8_000 },
             max_bytes: if share < 7_500_000 { share } else { 7_500_000 },
@@ -498,6 +498,11 @@ pub trait Provider: Send + Sync {
     /// Limits on each image in a request that sends `image_count` of them. `None` means the
     /// provider resizes oversized images itself or its limits are unknown, so they go unchanged.
     fn image_limits(&self, _route: &Route, _image_count: usize) -> Option<ImageLimits> {
+        None
+    }
+
+    /// Total raw attachment bytes accepted in one request. `None` means the limit is unknown.
+    fn attachment_budget(&self, _route: &Route) -> Option<usize> {
         None
     }
 

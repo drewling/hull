@@ -18,10 +18,10 @@ pub use catalog::{
     calculate_usage_cost, model_info, model_info_for, models_for_provider,
 };
 pub use provider::{
-    ImageLimits, ModelListCompleteness, Provider, ProviderEffort, ProviderError, ProviderEvent,
-    ProviderFuture, ProviderModel, ProviderModelList, ProviderModelPricing,
-    ProviderRateLimitWindow, ProviderRequest, ProviderSearchResult, ProviderStream,
-    RateLimitWindowKind,
+    CLAUDE_ATTACHMENT_BUDGET, ImageLimits, ModelListCompleteness, Provider, ProviderEffort,
+    ProviderError, ProviderEvent, ProviderFuture, ProviderModel, ProviderModelList,
+    ProviderModelPricing, ProviderRateLimitWindow, ProviderRequest, ProviderSearchResult,
+    ProviderStream, RateLimitWindowKind,
 };
 pub(crate) use route::parse_retry_after;
 pub use route::{CredentialRef, FailureKind, ProviderId, Route, RouteId};

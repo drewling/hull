@@ -22,28 +22,38 @@ impl Runtime {
         loaded: &[LoadedAttachment],
     ) -> Result<Vec<LoadedAttachment>, RuntimeError> {
         let attachments = self.load_image_attachments(messages, loaded).await?;
-        let Some(limits) = adapter.image_limits(route, image_count(messages)) else {
-            return Ok(attachments);
-        };
-        futures_util::stream::iter(attachments)
-            .map(|(artifact, bytes)| {
-                let model = route.model.clone();
-                self.blocking_call(move || {
-                    let Some(format) = image_format(artifact.media_type.as_deref()) else {
-                        return Ok((artifact, bytes));
-                    };
-                    let resized = fit(&bytes, format, limits).map_err(|error| {
-                        RuntimeError::ImagePreparation {
-                            model,
-                            reason: error.to_string(),
-                        }
-                    })?;
-                    Ok((artifact, resized.unwrap_or(bytes)))
+        let attachments = if let Some(limits) = adapter.image_limits(route, image_count(messages)) {
+            futures_util::stream::iter(attachments)
+                .map(|(artifact, bytes)| {
+                    let model = route.model.clone();
+                    self.blocking_call(move || {
+                        let Some(format) = image_format(artifact.media_type.as_deref()) else {
+                            return Ok((artifact, bytes));
+                        };
+                        let resized = fit(&bytes, format, limits).map_err(|error| {
+                            RuntimeError::ImagePreparation {
+                                model,
+                                reason: error.to_string(),
+                            }
+                        })?;
+                        Ok((artifact, resized.unwrap_or(bytes)))
+                    })
                 })
-            })
-            .buffered(PARALLEL_RESIZES)
-            .try_collect()
-            .await
+                .buffered(PARALLEL_RESIZES)
+                .try_collect()
+                .await?
+        } else {
+            attachments
+        };
+        if let Some(budget) = adapter.attachment_budget(route) {
+            attachment_budget(&attachments, messages, budget).map_err(|names| {
+                RuntimeError::AttachmentsTooLarge {
+                    model: route.model.clone(),
+                    names,
+                }
+            })?;
+        }
+        Ok(attachments)
     }
 
     pub(crate) async fn accepts_images(&self, route: &RouteId, model: &str) -> bool {
@@ -70,6 +80,62 @@ impl Runtime {
             });
         }
     }
+}
+
+fn attachment_budget(
+    attachments: &[LoadedAttachment],
+    messages: &[Message],
+    budget: usize,
+) -> Result<(), String> {
+    let size = attachments
+        .iter()
+        .map(|(_, bytes)| bytes.len())
+        .sum::<usize>();
+    if size <= budget {
+        return Ok(());
+    }
+    let names = attachment_names(messages, attachments).join(", ");
+    Err(if names.is_empty() {
+        "earlier attachments".into()
+    } else {
+        names
+    })
+}
+
+fn attachment_names(messages: &[Message], attachments: &[LoadedAttachment]) -> Vec<String> {
+    fn names(blocks: &[ContentBlock], attachments: &[LoadedAttachment], output: &mut Vec<String>) {
+        for block in blocks {
+            match block {
+                ContentBlock::File { artifact, name }
+                    if attachments
+                        .iter()
+                        .any(|(candidate, _)| candidate == artifact) =>
+                {
+                    output.push(name.clone())
+                }
+                ContentBlock::Image { artifact }
+                    if attachments
+                        .iter()
+                        .any(|(candidate, _)| candidate == artifact) =>
+                {
+                    output.push(artifact.path.to_string())
+                }
+                ContentBlock::ToolResult(result) => {
+                    if let ToolOutcome::Success { content } = result.outcome() {
+                        names(content, attachments, output);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut output = Vec::new();
+    for message in messages {
+        names(message.content(), attachments, &mut output);
+    }
+    output.sort();
+    output.dedup();
+    output
 }
 
 /// Image blocks the request sends, counting an image cited twice twice.
@@ -136,4 +202,44 @@ fn decode(mut decoder: impl ImageDecoder) -> ImageResult<DynamicImage> {
     let mut image = DynamicImage::from_decoder(decoder)?;
     image.apply_orientation(orientation);
     Ok(image)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hull_core::{ArtifactRef, ContentHash, MessageId, ProjectRelativePath, Role};
+
+    fn attachment(path: &str) -> ArtifactRef {
+        ArtifactRef {
+            path: ProjectRelativePath::new(path).unwrap(),
+            content_hash: ContentHash::sha256(path.as_bytes()),
+            media_type: Some("application/pdf".into()),
+        }
+    }
+
+    #[test]
+    fn attachment_budget_names_the_files_that_exceed_it() {
+        let report = attachment("attachments/report");
+        let appendix = attachment("attachments/appendix");
+        let messages = vec![Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![
+                ContentBlock::File {
+                    artifact: report.clone(),
+                    name: "report.pdf".into(),
+                },
+                ContentBlock::File {
+                    artifact: appendix.clone(),
+                    name: "appendix.pdf".into(),
+                },
+            ],
+        )];
+        let attachments = vec![(report, vec![0; 4].into()), (appendix, vec![0; 4].into())];
+
+        assert_eq!(
+            attachment_budget(&attachments, &messages, 7),
+            Err("appendix.pdf, report.pdf".into())
+        );
+    }
 }
