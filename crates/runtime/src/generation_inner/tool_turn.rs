@@ -17,7 +17,6 @@ pub(super) struct ToolTurnInput<'a> {
 }
 
 pub(super) struct ToolTurnState<'a> {
-    pub(super) transcript_sequence: &'a mut u64,
     pub(super) compaction_history: &'a mut Vec<Message>,
     pub(super) current_transcript_ids: &'a mut HashSet<MessageId>,
     pub(super) conversation: &'a mut Vec<Message>,
@@ -52,7 +51,6 @@ pub(super) async fn run(
         cancellation,
     } = input;
     let ToolTurnState {
-        transcript_sequence,
         compaction_history,
         current_transcript_ids,
         conversation,
@@ -81,7 +79,6 @@ pub(super) async fn run(
     let assistant_message = Message::new(MessageId::new(), Role::Assistant, assistant_content)
         .with_reasoning_summary(&turn.reasoning);
     let assistant_message_id = assistant_message.id();
-    *transcript_sequence = transcript_sequence.saturating_add(1);
     runtime
         .persist_transcript(run, attempt, assistant_message.clone())
         .await?;
@@ -193,7 +190,6 @@ pub(super) async fn run(
             Role::Tool,
             vec![ContentBlock::ToolResult(tool_result)],
         );
-        *transcript_sequence = transcript_sequence.saturating_add(1);
         runtime
             .persist_transcript(run, attempt, result_message.clone())
             .await?;

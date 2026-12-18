@@ -134,7 +134,7 @@ pub(super) async fn prepare(
         .load_generation_chat_history(history_project, history_seat)
         .await?;
 
-    let ((admission, fresh), transcript_history, prior_transcript_sequence) =
+    let ((admission, fresh), transcript_history) =
         prepare_first_admission(runtime, &input, &routes, wake_admission).await?;
     if fresh {
         prior_chat_history.clear();
@@ -209,7 +209,6 @@ pub(super) async fn prepare(
         context,
         transcript_history,
         prior_chat_history,
-        prior_transcript_sequence,
         default_system_message,
         cancellation: active_run.cancellation.clone(),
     }))
@@ -268,7 +267,7 @@ async fn prepare_first_admission(
     input: &GenerateInnerInput,
     routes: &PreparedGenerationRoutes,
     wake_admission: Option<(hull_core::WakeId, Option<String>)>,
-) -> Result<((hull_core::RunContext, bool), Vec<Message>, u64), RuntimeError> {
+) -> Result<((hull_core::RunContext, bool), Vec<Message>), RuntimeError> {
     let initial_user_turn = if input.persist_user_turn {
         input
             .messages
@@ -312,10 +311,5 @@ async fn prepare_first_admission(
         })
         .await?;
 
-    let prior_transcript_sequence = u64::from(initial_user_turn.is_some());
-    Ok((
-        decision,
-        initial_user_turn.into_iter().collect(),
-        prior_transcript_sequence,
-    ))
+    Ok((decision, initial_user_turn.into_iter().collect()))
 }

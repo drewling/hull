@@ -14,7 +14,6 @@ pub(super) struct ProviderResponseInput<'a> {
 }
 
 pub(super) struct ProviderResponseState<'a> {
-    pub(super) transcript_sequence: &'a mut u64,
     pub(super) conversation: &'a [Message],
     pub(super) final_text: &'a mut String,
     pub(super) final_reasoning: &'a mut String,
@@ -47,7 +46,6 @@ pub(super) async fn run(
         cancellation,
     } = input;
     let ProviderResponseState {
-        transcript_sequence,
         conversation,
         final_text,
         final_reasoning,
@@ -72,7 +70,6 @@ pub(super) async fn run(
                 )
             };
             let note = Message::from_text(Role::System, notice);
-            *transcript_sequence = transcript_sequence.saturating_add(1);
             runtime.persist_transcript(run, attempt, note).await?;
         }
         *final_text = turn.text;
@@ -122,7 +119,6 @@ pub(super) async fn run(
                     text: feedback.clone(),
                 }],
             );
-            *transcript_sequence = transcript_sequence.saturating_add(1);
             runtime.persist_transcript(run, attempt, note).await?;
             // Providers lift system messages above the conversation. Keep this feedback after the draft.
             let revision =

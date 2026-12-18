@@ -15,7 +15,6 @@ pub(super) struct GenerationActivation {
     pub(super) context: RunContext,
     pub(super) transcript_history: Vec<Message>,
     pub(super) prior_chat_history: Vec<Message>,
-    pub(super) prior_transcript_sequence: u64,
     pub(super) default_system_message: Message,
     pub(super) cancellation: CancellationToken,
 }
