@@ -1,11 +1,14 @@
 use std::{
     cell::{Cell, RefCell},
+    collections::VecDeque,
     rc::Rc,
     sync::{Arc, Mutex, PoisonError},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
-use hull_core::{ContentBlock, ProviderCallId, ToolCall, ToolCallId, ToolOutcome, ToolSchema};
+use hull_core::{
+    ContentBlock, ProviderCallId, RunId, ToolCall, ToolCallId, ToolOutcome, ToolSchema,
+};
 use rquickjs::{CatchResultExt, Context, Function, Promise, Runtime as JsRuntime};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
@@ -20,6 +23,10 @@ const MAX_OUTPUT_BYTES: usize = 64 * 1024;
 const MAX_SCRIPT_BYTES: usize = 64 * 1024;
 const MAX_CALLS: usize = 32;
 const MEMORY_LIMIT: usize = 32 * 1024 * 1024;
+const OUTPUT_CACHE_BYTES: usize = 4 * MAX_OUTPUT_BYTES;
+const OUTPUT_PAGE_BYTES: usize = 32 * 1024;
+const OUTPUT_EXPIRY: Duration = Duration::from_secs(10 * 60);
+const MAX_NESTED_IMAGES: usize = 4;
 
 /// Tools the model must call directly, never from code.
 const DIRECT_ONLY: [&str; 5] = [
@@ -30,7 +37,20 @@ const DIRECT_ONLY: [&str; 5] = [
     "send_message",
 ];
 
-const DESCRIPTION: &str = "Run JavaScript (an async function body; await and return work) to call tools as tools[\"tool.name\"](arguments). Chain calls and filter results in code, then return or text(value) only what you need: intermediate results never enter the conversation. A call never throws when the tool fails; it returns {status, detail}: status \"success\" (detail.content has the raw result and text has its text-block strings), \"error\" (detail.code, detail.message), \"denied\" or \"cancelled\". Check it, for example `const r = await tools[\"x\"](a); if (r.status !== \"success\") return r.detail; return r.text;`. Use toolSchema(name) for the full argument guidance of one listed tool. Images arrive separately. Parse only a complete JSON text block, never a substring of a stringified response. A script may start at most 32 tool calls. Further calls return tool_limit and are listed as not started. For computer use, refresh window state after each change and use only tokens from the latest read of that window. tools[name] is undefined for a name not listed here. Calls use the same authorization and hooks as direct calls. Ask, complete, answer decisions and send messages must be called directly. A call that runs out of time ends the script with its outcome unknown. Browser timers such as setTimeout are unavailable.";
+const DESCRIPTION: &str = "Run JavaScript (an async function body; await and return work) to call tools as tools[\"tool.name\"](arguments). Chain calls and filter results in code, then return or text(value) only what you need: intermediate results never enter the conversation. A call never throws when the tool fails; it returns {status, detail}: status \"success\" (detail.content has the raw result, text has its text-block strings, and json parses one complete JSON text block when present), \"error\" (detail.code, detail.message), \"denied\" or \"cancelled\". Check it, for example `const r = await tools[\"x\"](a); if (r.status !== \"success\") return r.detail; return r.text;`. Use toolSchema(name) for the full argument guidance of one listed tool. If output names a retained result, call codeOutput(id, offset, maxBytes) to read its next text page without rerunning the script. Images arrive separately. A script may start at most 32 tool calls. Further calls return tool_limit and are listed as not started. For computer use, refresh window state after each change and use only tokens from the latest read of that window. tools[name] is undefined for a name not listed here. Calls use the same authorization and hooks as direct calls. Ask, complete, answer decisions and send messages must be called directly. A call that runs out of time ends the script with its outcome unknown. Browser timers such as setTimeout are unavailable.";
+
+#[derive(Default)]
+pub(crate) struct OutputCache {
+    entries: VecDeque<StoredOutput>,
+    bytes: usize,
+}
+
+struct StoredOutput {
+    id: String,
+    run: RunId,
+    expires: Instant,
+    text: String,
+}
 
 /// The `code_mode` schema. Tools in `code_only` are not offered directly, so each gets a
 /// one-line signature here. Types repeated across tools are named once and a field nearly
@@ -276,17 +296,19 @@ pub(super) async fn execute(
     let code = code.to_owned();
     context.code_mode_scope = Some(call.id());
     let names = state.available_tools.clone();
-    let schemas = context
-        .runtime
-        .scope_tools(context.run.project())
-        .map(|tools| {
-            tools
-                .into_values()
-                .map(|tool| tool.schema().clone())
-                .filter(|schema| names.contains(&schema.name))
-                .collect()
-        })
-        .unwrap_or_default();
+    let schemas = match context.runtime.scope_tools(context.run.project()) {
+        Ok(tools) => tools
+            .into_values()
+            .map(|tool| tool.schema().clone())
+            .filter(|schema| names.contains(&schema.name))
+            .collect(),
+        Err(error) => {
+            return tool_error(
+                "code_mode_unavailable",
+                format!("Code mode could not load this turn's tool guidance: {error}"),
+            );
+        }
+    };
     let child = cancellation.child_token();
     let _cancel_on_drop = child.clone().drop_guard();
     let stopped = child.clone();
@@ -311,11 +333,24 @@ pub(super) async fn execute(
     };
     match result {
         _ if cancellation.is_cancelled() => ToolOutcome::Cancelled,
-        Ok((Ok(output), images)) if !stopped.is_cancelled() => {
+        Ok((Ok(output), mut images)) if !stopped.is_cancelled() => {
             if let Some(outcome) = refused_call_outcome(&calls, &output) {
                 return outcome;
             }
-            let mut outcome = tool_success(format!("{output}{}", call_summary(&calls)));
+            let omitted = images.len().saturating_sub(MAX_NESTED_IMAGES);
+            images.truncate(MAX_NESTED_IMAGES);
+            let omitted = if omitted == 0 {
+                String::new()
+            } else {
+                let indexes = ((MAX_NESTED_IMAGES + 1)..=images.len() + omitted)
+                    .map(|index| index.to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!(
+                    "\nImage {indexes} omitted (Code Mode returns its first {MAX_NESTED_IMAGES} images)."
+                )
+            };
+            let mut outcome = tool_success(format!("{output}{omitted}{}", call_summary(&calls)));
             if let ToolOutcome::Success { content } = &mut outcome {
                 content.extend(images);
             }
@@ -399,6 +434,9 @@ fn run_worker(
     names.retain(|name| !DIRECT_ONLY.contains(&name.as_str()));
     let available = names.clone();
     let handle = tokio::runtime::Handle::current();
+    let output_runtime = context.runtime.clone();
+    let output_run = context.run.run;
+    let output_reader = output_runtime.clone();
     let deadline = Rc::new(Cell::new(Instant::now() + TOOL_RESULT_LIMIT));
     let script_deadline = deadline.clone();
     let images = Rc::new(RefCell::new(Vec::new()));
@@ -408,6 +446,9 @@ fn run_worker(
         &names,
         &schemas,
         (cancellation.clone(), deadline),
+        move |id, offset, max_bytes| {
+            read_cached_output(&output_reader, output_run, id, offset, max_bytes)
+        },
         move |name, arguments| {
             // A script that catches a stopped call's error must not start another.
             if cancellation.is_cancelled() {
@@ -473,7 +514,10 @@ fn run_worker(
             })
         },
     );
-    (result, images.take())
+    (
+        result.map(|output| retain_output(&output_runtime, output_run, output)),
+        images.take(),
+    )
 }
 
 async fn invoke(
@@ -560,19 +604,92 @@ fn images_from(outcome: &ToolOutcome) -> Vec<ContentBlock> {
 }
 
 /// Calls have already run by now, so oversized output is cut, never rejected.
-fn truncate_output(mut output: String) -> String {
+fn retain_output(runtime: &crate::Runtime, run: RunId, mut output: String) -> String {
     if output.len() > MAX_OUTPUT_BYTES {
         let total = output.len();
+        let id = {
+            let mut cache = runtime
+                .inner
+                .code_outputs
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            cache.entries.retain(|entry| entry.expires > Instant::now());
+            cache.bytes = cache.entries.iter().map(|entry| entry.text.len()).sum();
+            let mut retained_end = total.min(OUTPUT_CACHE_BYTES);
+            while !output.is_char_boundary(retained_end) {
+                retained_end -= 1;
+            }
+            let retained = output[..retained_end].to_owned();
+            let id = uuid::Uuid::now_v7().to_string();
+            cache.bytes += retained.len();
+            cache.entries.push_back(StoredOutput {
+                id: id.clone(),
+                run,
+                expires: Instant::now() + OUTPUT_EXPIRY,
+                text: retained,
+            });
+            while cache.bytes > OUTPUT_CACHE_BYTES {
+                if let Some(entry) = cache.entries.pop_front() {
+                    cache.bytes -= entry.text.len();
+                }
+            }
+            id
+        };
         let mut end = MAX_OUTPUT_BYTES;
         while !output.is_char_boundary(end) {
             end -= 1;
         }
         output.truncate(end);
         output.push_str(&format!(
-            "\n[Output truncated to the first {MAX_OUTPUT_BYTES} of {total} bytes. The tool calls below already ran; do not rerun them. Return less, or only the part you need, from a new script that does not repeat them.]"
+            "\n[Output truncated to the first {MAX_OUTPUT_BYTES} of {total} bytes. The tool calls below already ran; do not rerun them. Use codeOutput(\"{id}\", {MAX_OUTPUT_BYTES}, {OUTPUT_PAGE_BYTES}) before it expires to read up to the first {} bytes.]",
+            total.min(OUTPUT_CACHE_BYTES),
         ));
     }
     output
+}
+
+fn read_cached_output(
+    runtime: &crate::Runtime,
+    run: RunId,
+    id: String,
+    offset: usize,
+    max_bytes: usize,
+) -> Result<String, String> {
+    let mut cache = runtime
+        .inner
+        .code_outputs
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    cache.entries.retain(|entry| entry.expires > Instant::now());
+    cache.bytes = cache.entries.iter().map(|entry| entry.text.len()).sum();
+    let Some(entry) = cache
+        .entries
+        .iter()
+        .find(|entry| entry.id == id && entry.run == run)
+    else {
+        return Ok(serde_json::json!({"status":"error", "detail":{"code":"output_expired", "message":"That Code Mode output expired or belongs to another run."}}).to_string());
+    };
+    if offset >= entry.text.len() {
+        return Ok(
+            serde_json::json!({"status":"success", "detail":{"content":[]}, "next_offset": null})
+                .to_string(),
+        );
+    }
+    let max_bytes = max_bytes.clamp(1, OUTPUT_PAGE_BYTES);
+    let mut end = (offset + max_bytes).min(entry.text.len());
+    while !entry.text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let mut start = offset.min(entry.text.len());
+    while start < end && !entry.text.is_char_boundary(start) {
+        start += 1;
+    }
+    Ok(serde_json::json!({
+        "status": "success",
+        "detail": {"content": [{"type":"text", "value":{"text": &entry.text[start..end]}}]},
+        "next_offset": (end < entry.text.len()).then_some(end)
+    })
+    .to_string())
 }
 
 struct RunFailure {
@@ -594,6 +711,7 @@ fn run(
     tools: &[String],
     schemas: &[ToolSchema],
     (cancellation, deadline): (CancellationToken, Rc<Cell<Instant>>),
+    read_output: impl Fn(String, usize, usize) -> Result<String, String> + 'static,
     invoke: impl Fn(String, String) -> Result<String, String> + 'static,
 ) -> Result<String, RunFailure> {
     if code.len() > MAX_SCRIPT_BYTES {
@@ -614,6 +732,11 @@ fn run(
         ctx.globals()
             .set("__tool", bridge)
             .map_err(|error| error.to_string())?;
+        let output_reader = Function::new(ctx.clone(), move |id: String, offset: usize, max_bytes: usize| {
+            read_output(id, offset, max_bytes).map_err(|_| rquickjs::Error::Unknown)
+        })
+        .map_err(|error| error.to_string())?;
+        ctx.globals().set("__code_output", output_reader).map_err(|error| error.to_string())?;
         let names = serde_json::to_string(tools).map_err(|error| error.to_string())?;
         let schemas = serde_json::to_string(
             &schemas
@@ -628,12 +751,14 @@ const TOOL_SCHEMAS = {schemas};
 const output = [];
 globalThis.text = value => output.push(typeof value === 'string' ? value : JSON.stringify(value));
 globalThis.toolSchema = name => TOOL_SCHEMAS[name];
+globalThis.codeOutput = (id, offset = 0, maxBytes = {OUTPUT_PAGE_BYTES}) => toolResult(__code_output(id, offset, maxBytes));
 const known = new Set(ALL_TOOLS);
 const toolResult = value => {{
   const result = JSON.parse(value);
   if (result.status === 'success') result.text = result.detail.content
     .filter(block => block.type === 'text')
     .map(block => block.value.text);
+  if (result.text?.length === 1) {{ try {{ result.json = JSON.parse(result.text[0]); }} catch {{}} }}
   return result;
 }};
 globalThis.tools = new Proxy(Object.create(null), {{
@@ -656,7 +781,6 @@ globalThis.tools = new Proxy(Object.create(null), {{
         let output = ctx
             .eval::<String, _>("output.join('\\n')")
             .map_err(|error| error.to_string())?;
-        let output = truncate_output(output);
         match result {
             Ok(()) => Ok(output),
             Err(message) => Err(RunFailure { message, output }),
@@ -680,14 +804,20 @@ mod tests {
             }),
         );
         let output = run(
-            "const result = await tools.example({when: 'soon'}); return {text: result.text, format: toolSchema('example').properties.when.format, outside: toolSchema('other') === undefined};",
+            "const result = await tools.example({when: 'soon'}); const page = codeOutput('retained', 3, 4); return {text: result.text, parsed: result.json.label, page: page.text, format: toolSchema('example').properties.when.format, outside: toolSchema('other') === undefined};",
             &["example".into()],
             &[schema],
             (CancellationToken::new(), Rc::new(Cell::new(Instant::now() + TOOL_RESULT_LIMIT))),
-            |_, _| Ok(r#"{"status":"success","detail":{"content":[{"type":"text","value":{"text":"readable"}},{"type":"file","value":{"artifact":{"path":"x","content_hash":"x"},"name":"raw"}}]}}"#.into()),
+            |id, offset, max| {
+                assert_eq!((id.as_str(), offset, max), ("retained", 3, 4));
+                Ok(r#"{"status":"success","detail":{"content":[{"type":"text","value":{"text":"tail"}}]}}"#.into())
+            },
+            |_, _| Ok(r#"{"status":"success","detail":{"content":[{"type":"text","value":{"text":"{\"label\":\"readable\"}"}},{"type":"file","value":{"artifact":{"path":"x","content_hash":"x"},"name":"raw"}}]}}"#.into()),
         )
         .unwrap_or_else(|failure| panic!("{}", failure.message));
-        assert!(output.contains("readable") && output.contains("date-time"));
+        assert!(
+            output.contains("readable") && output.contains("tail") && output.contains("date-time")
+        );
         assert!(output.contains("\"outside\":true"));
     }
 
@@ -701,7 +831,13 @@ mod tests {
             },
         };
         let images = images_from(&ToolOutcome::Success {
-            content: vec![image("first"), ContentBlock::Text { text: "note".into() }, image("second")],
+            content: vec![
+                image("first"),
+                ContentBlock::Text {
+                    text: "note".into(),
+                },
+                image("second"),
+            ],
         });
         assert_eq!(images, vec![image("first"), image("second")]);
     }
