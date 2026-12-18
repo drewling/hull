@@ -226,6 +226,26 @@ fn glob_patterns_reject_parent_components_and_absolute_paths() {
 }
 
 #[test]
+fn grep_accepts_path_like_regular_expressions() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::write(temp.path().join("routes.txt"), "/api/users\n../parent\n").unwrap();
+    assert_eq!(
+        grep_sync(
+            temp.path(),
+            None,
+            r"/api/users|\.\./parent",
+            None,
+            false,
+            0,
+            "content",
+            250,
+        )
+        .unwrap(),
+        "routes.txt:1:/api/users\nroutes.txt:2:../parent"
+    );
+}
+
+#[test]
 fn searches_outside_the_working_folder_return_an_absolute_path() {
     let temp = tempfile::tempdir().unwrap();
     let working = temp.path().join("working");
