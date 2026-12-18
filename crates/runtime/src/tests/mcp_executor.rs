@@ -242,3 +242,43 @@ async fn host_and_project_mcp_calls_share_hook_validation_and_cancellation() {
         assert!(logged_texts(&case.log).is_empty());
     }
 }
+
+#[tokio::test]
+async fn local_tool_dispatch_does_not_wait_for_host_mcp_reconnect() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        tool_then_done("shell", serde_json::json!({"command": "true"})),
+        vec![ToolRegistration::host_shell()],
+    );
+    let permit = runtime
+        .inner
+        .host_mcp_mutation_gate
+        .acquire()
+        .await
+        .unwrap();
+    let run = RunId::new();
+    let delivery = timeout(
+        Duration::from_secs(1),
+        runtime.send_to_seat_with_cancellation(
+            crate::DeliverSeatMessageInput {
+                seat: runtime.hull_seat_id(),
+                message: Message::from_text(Role::User, "run the local tool"),
+                execution: crate::SeatMessageExecution {
+                    run,
+                    work: None,
+                    route: RouteId::from("scripted-route"),
+                    max_output_tokens: Some(64),
+                },
+            },
+            CancellationToken::new(),
+        ),
+    )
+    .await
+    .expect("a local tool must not queue behind host MCP reconnect")
+    .unwrap();
+    delivery.admitted.await.unwrap().unwrap();
+    delivery.completion.await.unwrap().unwrap();
+    drop(permit);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
