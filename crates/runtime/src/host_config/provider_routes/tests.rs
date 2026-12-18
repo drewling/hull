@@ -320,15 +320,13 @@ fn initializes_default_oauth_routes_and_never_overwrites_existing_config() {
     assert_eq!(config["routes"][0]["auth"], "openai_siwc");
     assert_eq!(config["routes"][0]["effort"], "low");
     assert!(config["routes"][0]["max_output_tokens"].is_null());
-    assert_eq!(config["routes"][0]["connect_timeout_seconds"], 10);
-    assert_eq!(config["routes"][0]["stream_idle_timeout_seconds"], 600);
+    assert!(config["routes"][0]["connect_timeout_seconds"].is_null());
     assert_eq!(config["routes"][1]["endpoint"], "https://api.anthropic.com");
     assert_eq!(config["routes"][1]["model"], "claude-haiku-5-5");
     assert_eq!(config["routes"][1]["auth"], "anthropic_subscription_oauth");
     assert_eq!(config["routes"][1]["effort"], "low");
     assert!(config["routes"][1]["max_output_tokens"].is_null());
-    assert_eq!(config["routes"][1]["connect_timeout_seconds"], 10);
-    assert_eq!(config["routes"][1]["stream_idle_timeout_seconds"], 600);
+    assert!(config["routes"][1]["connect_timeout_seconds"].is_null());
     let profiles = configured_oauth_profiles(&data_dir).unwrap();
     assert_eq!(profiles.len(), 2);
 
@@ -417,7 +415,7 @@ fn shared_oauth_route_uses_base_profile_and_follows_its_sign_out() {
     let directory = tempfile::tempdir().unwrap();
     fs::write(
         host_provider_routes_path(directory.path()),
-        r#"{"default_route":"main","routes":[{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6","auth":"openai_siwc","max_output_tokens":8192},{"id":"other","provider_id":"openai-other","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6.1-sol","auth":"openai_siwc","credential_route":"main","max_output_tokens":32768}]}"#,
+        r#"{"default_route":"main","routes":[{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6","auth":"openai_siwc","max_output_tokens":8192,"connect_timeout_seconds":10,"stream_idle_timeout_seconds":600},{"id":"other","provider_id":"openai-other","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6.1-sol","auth":"openai_siwc","credential_route":"main","max_output_tokens":32768,"connect_timeout_seconds":30,"stream_idle_timeout_seconds":null}]}"#,
     ).unwrap();
     let auth = directory.path().join("provider-auth.json");
     fs::write(
@@ -427,19 +425,52 @@ fn shared_oauth_route_uses_base_profile_and_follows_its_sign_out() {
     .unwrap();
     let routes = load_host_provider_routes(directory.path()).unwrap();
     assert_eq!(routes.route_summaries.len(), 2);
-    // The old seed's cap on a sign-in route is dropped; a cap the user chose stays.
+    // Loading drops the old seed's cap and copied default timeouts from the file; values the user
+    // chose stay.
     let caps: Vec<_> = routes
         .request_defaults
         .iter()
         .map(|(_, defaults)| defaults.max_output_tokens)
         .collect();
     assert_eq!(caps, [None, Some(32768)]);
+    let saved: serde_json::Value =
+        serde_json::from_slice(&fs::read(host_provider_routes_path(directory.path())).unwrap())
+            .unwrap();
+    let main = saved["routes"][0].as_object().unwrap();
+    for field in [
+        "max_output_tokens",
+        "connect_timeout_seconds",
+        "stream_idle_timeout_seconds",
+    ] {
+        assert!(!main.contains_key(field), "{field}");
+    }
+    assert_eq!(saved["routes"][1]["max_output_tokens"], 32768);
+    assert_eq!(saved["routes"][1]["connect_timeout_seconds"], 30);
+    assert!(saved["routes"][1]["stream_idle_timeout_seconds"].is_null());
+    assert!(
+        saved["routes"][1]
+            .as_object()
+            .unwrap()
+            .contains_key("stream_idle_timeout_seconds")
+    );
     assert!(
         routes
             .route_summaries
             .iter()
             .all(|route| route.has_credential_metadata)
     );
+    // A symlinked file is never rewritten, but its routes still load.
+    let linked = tempfile::tempdir().unwrap();
+    let original = directory.path().join("routes-original.json");
+    fs::write(
+        &original,
+        r#"{"default_route":"main","routes":[{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6","auth":"openai_siwc","max_output_tokens":8192}]}"#,
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(&original, host_provider_routes_path(linked.path())).unwrap();
+    let linked_routes = load_host_provider_routes(linked.path()).unwrap();
+    assert_eq!(linked_routes.route_summaries.len(), 1);
+    assert!(fs::read_to_string(&original).unwrap().contains("8192"));
     let profiles = super::configured_oauth_profiles(directory.path()).unwrap();
     assert_eq!(profiles.len(), 1);
     assert_eq!(profiles[0].route_id, "main");

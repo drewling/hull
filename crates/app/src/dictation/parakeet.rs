@@ -16,12 +16,12 @@ use gpui::{App, Context};
 use gpui_component::speech::{
     RecognitionSession, SpeechError, SpeechRecognizer, SpeechSink, SpeechState,
 };
-use hull_voice::{ParakeetTranscriber, VoiceError, transcribe};
-use tokio::{runtime::Handle, sync::Mutex as AsyncMutex, time::Instant};
+use hull_voice::{ParakeetTranscriber, VoiceError, take_piece, transcribe};
+use tokio::{runtime::Handle, sync::Mutex as AsyncMutex, task::JoinHandle, time::Instant};
 
-/// Transcribing a full minute can take a while, and the default wait would cut it off.
+/// Earlier minutes are decoded while recording, so stopping waits for at most the last minute or
+/// so; that can still outlast the default wait.
 const TRANSCRIPTION_WAIT: Duration = Duration::from_secs(120);
-const SAMPLE_RATE: u32 = 16_000;
 /// The loaded model holds about 650 MB, so it goes once dictation stops for this long.
 const IDLE_UNLOAD: Duration = Duration::from_secs(180);
 
@@ -54,20 +54,21 @@ impl SharedModel {
         root: &Path,
         samples: Vec<i16>,
     ) -> Result<String, VoiceError> {
-        let mut loaded = self.loaded.lock().await;
-        let transcriber = match loaded.take() {
-            Some(loaded) => loaded.transcriber,
-            None => ParakeetTranscriber::load(root).await?,
+        let mut guard = self.loaded.lock().await;
+        let loaded = match guard.take() {
+            Some(loaded) => guard.insert(loaded),
+            None => guard.insert(Loaded {
+                transcriber: ParakeetTranscriber::load(root).await?,
+                last_used: Instant::now(),
+            }),
         };
-        let text = transcribe(&transcriber, samples, SAMPLE_RATE).await;
+        // The model stays in place while it decodes, so a cancelled piece cannot drop it.
+        let text = transcribe(&loaded.transcriber, samples).await;
         let last_used = Instant::now();
-        *loaded = Some(Loaded {
-            transcriber,
-            last_used,
-        });
-        drop(loaded);
+        loaded.last_used = last_used;
+        drop(guard);
         tokio::spawn(self.unload_when_idle(last_used + IDLE_UNLOAD));
-        Ok(text?.as_str().to_owned())
+        text
     }
 
     /// Drops the model at `deadline` unless a later recording used it.
@@ -120,6 +121,7 @@ impl SpeechRecognizer for Parakeet {
         sink.ready(cx);
         Ok(Box::new(Session {
             samples: Vec::new(),
+            pieces: Vec::new(),
             sink,
             root: self.root.clone(),
             executor: self.executor.clone(),
@@ -129,35 +131,64 @@ impl SpeechRecognizer for Parakeet {
 }
 
 struct Session {
+    /// Audio not yet sent for recognition.
     samples: Vec<i16>,
+    /// Earlier pieces of the recording, in order, each being or already transcribed. A cancelled
+    /// recording lets them finish, so the shared model still unloads when idle.
+    pieces: Vec<JoinHandle<Result<String, VoiceError>>>,
     sink: SpeechSink,
     root: PathBuf,
     executor: Handle,
     model: Arc<SharedModel>,
 }
 
+impl Session {
+    /// Loads the model on first use, then transcribes `samples` after the pieces before it.
+    fn transcribe(&self, samples: Vec<i16>) -> JoinHandle<Result<String, VoiceError>> {
+        let (root, model) = (self.root.clone(), Arc::clone(&self.model));
+        self.executor
+            .spawn(async move { model.transcribe(&root, samples).await })
+    }
+}
+
 impl RecognitionSession for Session {
     fn push_audio(&mut self, samples: &[i16], _: &mut App) {
         self.samples.extend_from_slice(samples);
+        while let Some(piece) = take_piece(&mut self.samples) {
+            let job = self.transcribe(piece);
+            self.pieces.push(job);
+        }
     }
 
-    /// Loads the model on first use, then transcribes everything recorded in one pass.
     fn finish(&mut self, cx: &mut App) {
-        let samples = std::mem::take(&mut self.samples);
-        let (root, model) = (self.root.clone(), Arc::clone(&self.model));
-        let job = self
-            .executor
-            .spawn(async move { model.transcribe(&root, samples).await });
+        let rest = std::mem::take(&mut self.samples);
+        let last = self.transcribe(rest);
+        let mut pieces = std::mem::take(&mut self.pieces);
+        pieces.push(last);
         let sink = self.sink.clone();
         cx.spawn(async move |cx| {
-            let outcome = job.await;
-            cx.update(|cx| match outcome {
-                Ok(Ok(text)) => {
-                    sink.phrase(text, cx);
+            let mut text = Vec::with_capacity(pieces.len());
+            let mut failure = None;
+            for piece in pieces {
+                match piece.await {
+                    Ok(Ok(piece)) if piece.is_empty() => {}
+                    Ok(Ok(piece)) => text.push(piece),
+                    Ok(Err(error)) => failure = Some(SpeechError::recognizer(error)),
+                    Err(error) => failure = Some(SpeechError::recognizer(error)),
+                }
+                if failure.is_some() {
+                    break;
+                }
+            }
+            if text.is_empty() && failure.is_none() {
+                failure = Some(SpeechError::recognizer(VoiceError::TranscriptionFailed));
+            }
+            cx.update(|cx| match failure {
+                Some(error) => sink.error(error, cx),
+                None => {
+                    sink.phrase(text.join(" "), cx);
                     sink.finish(cx);
                 }
-                Ok(Err(error)) => sink.error(SpeechError::recognizer(error), cx),
-                Err(error) => sink.error(SpeechError::recognizer(error), cx),
             });
         })
         .detach();

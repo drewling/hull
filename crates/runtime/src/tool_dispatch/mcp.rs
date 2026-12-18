@@ -56,7 +56,7 @@ pub(super) async fn invoke_registered_mcp(
                     Ok(artifact) => hull_core::ContentBlock::Image { artifact },
                     Err(_) => hull_core::ContentBlock::Text {
                         text: format!(
-                            "[{media_type} image left out: only PNG or JPEG up to 5 MiB]"
+                            "[{media_type} image left out: only PNG or JPEG up to 32 MiB]"
                         ),
                     },
                 },

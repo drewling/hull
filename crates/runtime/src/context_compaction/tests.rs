@@ -140,6 +140,33 @@ fn a_small_model_keeps_room_for_input() {
     }
 }
 
+#[test]
+fn the_summary_budget_scales_with_the_window_within_the_output_limit() {
+    for (window, output, summary) in [
+        (32_000, 32_000, 4_000),
+        (272_000, 128_000, 17_000),
+        (1_000_000, 32_000, 32_000),
+        (1_000_000, 128_000, 62_500),
+    ] {
+        for configured in [None, Some(8_192)] {
+            let limits = CompactionLimits::new(
+                Some(ModelLimits {
+                    context_window: window,
+                    max_output: Some(output),
+                }),
+                configured,
+            );
+            assert_eq!(limits.summary_output, summary, "{window}");
+            // The summary never takes more than half the room for input, and its request fits.
+            assert!(limits.kept_limit() >= limits.input_limit() / 2, "{window}");
+            assert!(
+                limits.summary_input_limit() + limits.summary_output <= window,
+                "{window} {configured:?}"
+            );
+        }
+    }
+}
+
 #[tokio::test]
 async fn split_uses_provider_count_and_keeps_recent_history_under_target() {
     let history = (0..8)

@@ -34,35 +34,40 @@ async fn instruction_loaders_do_not_adopt_a_replaced_project_root() {
     );
 }
 
+/// Instructions earlier files already used, so one file within the per-file bound reaches the
+/// combined budget.
+const SPENT: usize = 1_000;
+const REMAINING: usize = MAX_INSTRUCTION_BYTES - SPENT;
+
 #[tokio::test]
 async fn instruction_files_obey_combined_byte_budget_and_pinned_hash() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("seat.md");
-    let content = format!("{}end", "x".repeat(MAX_INSTRUCTION_BYTES));
+    let content = format!("{}end", "x".repeat(REMAINING));
     tokio::fs::write(&path, content.as_bytes()).await.unwrap();
-    let mut budget = 0;
+    let mut budget = SPENT;
     let loaded = read_instruction_file(path.clone(), None, &mut budget)
         .await
         .unwrap();
     assert!(loaded.truncated);
-    assert_eq!(loaded.text.len(), MAX_INSTRUCTION_BYTES);
+    assert_eq!(loaded.text.len(), REMAINING);
     assert_eq!(budget, MAX_INSTRUCTION_BYTES);
 
     let seat_path = hull_core::ProjectRelativePath::new("seat.md").unwrap();
     let expected = ContentHash::sha256(content.as_bytes());
-    let mut pinned_budget = 0;
+    let mut pinned_budget = SPENT;
     let loaded =
         load_project_instruction_source(root.path(), &seat_path, &expected, &mut pinned_budget)
             .await
             .unwrap();
     assert!(loaded.truncated);
-    assert_eq!(loaded.text.len(), MAX_INSTRUCTION_BYTES);
+    assert_eq!(loaded.text.len(), REMAINING);
 
-    let changed_tail = format!("{}new", "x".repeat(MAX_INSTRUCTION_BYTES));
+    let changed_tail = format!("{}new", "x".repeat(REMAINING));
     tokio::fs::write(&path, changed_tail.as_bytes())
         .await
         .unwrap();
-    let mut stale_budget = 0;
+    let mut stale_budget = SPENT;
     assert!(matches!(
         load_project_instruction_source(root.path(), &seat_path, &expected, &mut stale_budget)
             .await,
@@ -74,19 +79,19 @@ async fn instruction_files_obey_combined_byte_budget_and_pinned_hash() {
 async fn instruction_truncation_preserves_utf8_without_hiding_malformed_bytes() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("AGENTS.md");
-    let content = format!("{}é", "x".repeat(MAX_INSTRUCTION_BYTES - 1));
+    let content = format!("{}é", "x".repeat(REMAINING - 1));
     tokio::fs::write(&path, content.as_bytes()).await.unwrap();
-    let loaded = read_instruction_file(path.clone(), None, &mut 0)
+    let loaded = read_instruction_file(path.clone(), None, &mut { SPENT })
         .await
         .unwrap();
     assert!(loaded.truncated);
-    assert_eq!(loaded.text.len(), MAX_INSTRUCTION_BYTES - 1);
+    assert_eq!(loaded.text.len(), REMAINING - 1);
 
-    let mut invalid = vec![b'x'; MAX_INSTRUCTION_BYTES + 1];
+    let mut invalid = vec![b'x'; REMAINING + 1];
     invalid[1] = 0xff;
     tokio::fs::write(&path, invalid).await.unwrap();
     assert!(matches!(
-        read_instruction_file(path, None, &mut 0).await,
+        read_instruction_file(path, None, &mut { SPENT }).await,
         Err(RuntimeError::ContextSourceUnavailable)
     ));
 }

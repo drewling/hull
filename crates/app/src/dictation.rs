@@ -5,11 +5,7 @@
 //!
 //! The composer and the Inbox answer each own one.
 
-use std::{
-    ops::Range,
-    path::PathBuf,
-    time::{Duration, Instant},
-};
+use std::{ops::Range, path::PathBuf, time::Duration};
 
 use gpui::{
     App, AppContext as _, Context, Entity, KeyDownEvent, KeyUpEvent, Subscription, Task, Window,
@@ -48,7 +44,6 @@ mod parakeet {
     }
 }
 
-pub(crate) const MAX_RECORDING: Duration = Duration::from_secs(60);
 const MODEL_POLL_INTERVAL: Duration = Duration::from_secs(2);
 
 pub(crate) fn hold_to_talk_enabled(cx: &App) -> bool {
@@ -73,9 +68,7 @@ pub(crate) struct Dictation {
     hold: DictateKeyPhase,
     hold_chord: Option<gpui::Keystroke>,
     hold_task: Option<Task<()>>,
-    started: Option<Instant>,
     message: Option<String>,
-    notice: Option<String>,
     model_missing: bool,
     model_confirmed_missing: bool,
     _subscriptions: [Subscription; 3],
@@ -154,7 +147,8 @@ impl Dictation {
         cx: &mut Context<Self>,
     ) -> Self {
         let events = cx.subscribe_in(&speech, window, Self::on_speech_event);
-        let progress = cx.observe(&speech, Self::on_speech_progress);
+        // Level updates from the microphone redraw the meter.
+        let progress = cx.observe(&speech, |_, _, cx| cx.notify());
         let blur = cx.observe_window_activation(window, |this, window, cx| {
             if !window.is_window_active() {
                 this.release_hold(cx);
@@ -170,9 +164,7 @@ impl Dictation {
             hold: DictateKeyPhase::Idle,
             hold_chord: None,
             hold_task: None,
-            started: None,
             message: None,
-            notice: None,
             model_missing: false,
             model_confirmed_missing: false,
             _subscriptions: [events, progress, blur],
@@ -239,19 +231,9 @@ impl Dictation {
         }
     }
 
-    pub(crate) fn clear_notice(&mut self, cx: &mut Context<Self>) {
-        if self.notice.take().is_some() {
-            cx.notify();
-        }
-    }
-
     /// A failure to show, such as a missing model or an unavailable microphone.
     pub(crate) fn message(&self) -> Option<&str> {
         self.message.as_deref()
-    }
-
-    pub(crate) fn notice(&self) -> Option<&str> {
-        self.notice.as_deref()
     }
 
     fn live_draft(&self, cx: &App) -> Option<&Draft> {
@@ -290,19 +272,11 @@ impl Dictation {
         }
         match self.control_state(cx) {
             VoiceControlState::Starting => Some("Preparing microphone…".to_owned()),
-            VoiceControlState::Recording => {
-                let seconds = self
-                    .started
-                    .map_or(0, |started| started.elapsed().as_secs());
-                let remaining = MAX_RECORDING.as_secs().saturating_sub(seconds);
-                Some(if remaining <= 5 {
-                    format!("Listening. {remaining}s left")
-                } else if self.hold == DictateKeyPhase::Holding {
-                    "Listening. Release to insert.".to_owned()
-                } else {
-                    "Listening. Click to stop.".to_owned()
-                })
-            }
+            VoiceControlState::Recording => Some(if self.hold == DictateKeyPhase::Holding {
+                "Listening. Release to insert.".to_owned()
+            } else {
+                "Listening. Click to stop.".to_owned()
+            }),
             VoiceControlState::Transcribing => Some("Transcribing…".to_owned()),
             VoiceControlState::Draft => {
                 Some("Voice draft · editable. Send remains a separate action.".to_owned())
@@ -330,7 +304,6 @@ impl Dictation {
         let editor = self.editor.read(cx);
         self.pinned = Some((editor.selected_range(), editor.value().to_string()));
         self.message = None;
-        self.notice = None;
         self.speech.update(cx, |speech, cx| speech.start(cx));
         cx.notify();
     }
@@ -513,21 +486,6 @@ impl Dictation {
         self.hold_task = None;
     }
 
-    /// Stops at the recording limit. Level updates from the microphone drive this check.
-    fn on_speech_progress(&mut self, _: Entity<SpeechState>, cx: &mut Context<Self>) {
-        let over_limit = self
-            .started
-            .is_some_and(|started| started.elapsed() >= MAX_RECORDING);
-        if over_limit && self.speech.read(cx).status() == SpeechStatus::Recording {
-            self.notice = Some(format!(
-                "Stopped at {} seconds. Dictate again to continue.",
-                MAX_RECORDING.as_secs()
-            ));
-            self.stop(cx);
-        }
-        cx.notify();
-    }
-
     fn on_speech_event(
         &mut self,
         _: &Entity<SpeechState>,
@@ -536,8 +494,7 @@ impl Dictation {
         cx: &mut Context<Self>,
     ) {
         match event {
-            SpeechEvent::Started => self.started = Some(Instant::now()),
-            SpeechEvent::Partial(_) => {}
+            SpeechEvent::Started | SpeechEvent::Partial(_) => {}
             SpeechEvent::Final(text) => self.insert(text.trim(), window, cx),
             SpeechEvent::Cancelled => self.pinned = None,
             SpeechEvent::Error(error) => {

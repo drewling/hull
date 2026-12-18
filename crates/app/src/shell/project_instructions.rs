@@ -137,7 +137,7 @@ impl Render for ProjectInstructionsDialog {
                     InstructionsError::Changed => {
                         "This file changed on disk. Reload or overwrite with this draft."
                     }
-                    InstructionsError::TooLarge => "Instructions are over 32 KB.",
+                    InstructionsError::TooLarge => "Instructions are over 1 MiB.",
                     InstructionsError::Failed => "Couldn’t read or save the project instructions.",
                 };
                 body.child(instructions_error(

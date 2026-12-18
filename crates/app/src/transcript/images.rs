@@ -19,8 +19,6 @@ const THUMBNAIL_HEIGHT: f32 = 240.;
 /// Lightbox room kept around the image, and below it for its caption.
 const LIGHTBOX_MARGIN: f32 = 64.;
 const CAPTION_HEIGHT: f32 = 28.;
-/// Larger local files are left as links rather than read into memory.
-const MAX_IMAGE_BYTES: u64 = 32 * 1024 * 1024;
 /// Images with more pixels than this are not decoded: 8K by 5K.
 const MAX_IMAGE_PIXELS: u64 = 40_000_000;
 /// The only local files a Markdown image may name; others stay links.
@@ -170,7 +168,9 @@ impl TranscriptView {
                     else {
                         return Err("This image is not a local file.".to_owned());
                     };
-                    data.seat_image_file(seat, path, MAX_IMAGE_BYTES).await
+                    // Larger local files show their alt text and are not read.
+                    data.seat_image_file(seat, path, hull_runtime::MAX_IMAGE_BYTES as u64)
+                        .await
                 }
             }
         }
@@ -411,24 +411,29 @@ pub(super) fn markdown_image(
     }
 }
 
-/// Opens the lightbox for a Markdown image's local file. False when `url` is not one.
-pub(super) fn open_markdown_image(
-    weak: &gpui::WeakEntity<TranscriptView>,
-    url: &str,
-    window: &mut Window,
-    cx: &mut App,
-) -> bool {
-    let Some(view) = weak.upgrade() else {
-        return false;
-    };
-    let key = view.read(cx).shown_key(url);
-    if !matches!(
-        view.read(cx).message_images.get(&key),
-        Some(Thumbnail::Ready(..))
-    ) {
-        return false;
+/// A Markdown image's local file as the same thumbnail a sent image has, once it has loaded.
+/// Until then, and for remote images, the Markdown view draws it from `markdown_image`.
+pub(super) fn markdown_thumbnail(
+    weak: gpui::WeakEntity<TranscriptView>,
+) -> impl Fn(&gpui::SharedUri, &SharedString, &App) -> Option<gpui::AnyElement> + 'static {
+    move |url, alt, cx| {
+        let view = weak.upgrade()?;
+        let url = url.to_string();
+        let key = view.read(cx).shown_key(&url);
+        let Some(Thumbnail::Ready(image, size)) = view.read(cx).message_images.get(&key) else {
+            return None;
+        };
+        let id: SharedString = format!("transcript-markdown-image-{url}").into();
+        let label: SharedString = if alt.trim().is_empty() {
+            "Open image".into()
+        } else {
+            format!("Open image: {}", alt.trim()).into()
+        };
+        let origin = ImageOrigin::Shown(key, url);
+        Some(
+            thumbnail_button(id, origin, (image, *size), &weak, cx)
+                .accessibility_label(label)
+                .into_any_element(),
+        )
     }
-    let origin = ImageOrigin::Shown(key, url.to_owned());
-    view.update(cx, |this, cx| this.open_image(origin, window, cx));
-    true
 }

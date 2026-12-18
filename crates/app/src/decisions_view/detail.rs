@@ -464,12 +464,11 @@ impl DecisionsView {
             );
         }
         let dictation = self.dictation.read(cx);
-        let status = self.state.answer_status.clone().or_else(|| {
-            dictation
-                .message()
-                .or_else(|| dictation.notice())
-                .map(str::to_owned)
-        });
+        let status = self
+            .state
+            .answer_status
+            .clone()
+            .or_else(|| dictation.message().map(str::to_owned));
         if let Some(status) = status.filter(|_| !self.state.can_retry_answer()) {
             content = content.child(self.render_answer_status(&status, cx));
         }

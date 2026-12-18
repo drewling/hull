@@ -1,6 +1,6 @@
 //! Shows the model a local PNG or JPEG, stored as an attachment like any other tool image.
 use super::open;
-use crate::{Runtime, RuntimeError, request_images, transcript_artifacts::MAX_ATTACHMENT_BYTES};
+use crate::{Runtime, RuntimeError, request_images, transcript_artifacts::MAX_IMAGE_BYTES};
 use hull_core::{ContentBlock, RunContext, ToolOutcome};
 use hull_providers::RouteId;
 use image::ImageFormat;
@@ -73,13 +73,13 @@ fn load(path: &Path) -> Option<Result<LocalImage, String>> {
     let format = image::guess_format(&bytes)
         .ok()
         .filter(|format| matches!(format, ImageFormat::Png | ImageFormat::Jpeg))?;
-    let rest = (MAX_ATTACHMENT_BYTES + 1 - bytes.len()) as u64;
+    let rest = (MAX_IMAGE_BYTES + 1 - bytes.len()) as u64;
     if let Err(error) = file.take(rest).read_to_end(&mut bytes) {
         return Some(Err(error.to_string()));
     }
-    if bytes.len() > MAX_ATTACHMENT_BYTES {
+    if bytes.len() > MAX_IMAGE_BYTES {
         return Some(Err(
-            "it is larger than 5 MiB. Save a smaller copy and read that.".to_owned(),
+            "it is larger than 32 MiB. Save a smaller copy and read that.".to_owned(),
         ));
     }
     Some(

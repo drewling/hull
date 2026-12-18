@@ -156,7 +156,7 @@ impl Render for InstructionsView {
             InstructionsError::Changed => {
                 "These instructions changed elsewhere. Reload to see them."
             }
-            InstructionsError::TooLarge => "Instructions are over 32 KB.",
+            InstructionsError::TooLarge => "Instructions are over 1 MiB.",
             InstructionsError::Failed if self.loaded.is_none() => "Couldn’t read the instructions.",
             InstructionsError::Failed => "Couldn’t save the instructions.",
         });

@@ -142,7 +142,7 @@ async fn file_attachment_preserves_and_verifies_original_bytes() {
             .is_err()
     );
     let error = runtime
-        .write_file_attachment(vec![0; 5 * 1024 * 1024 + 1])
+        .write_file_attachment(vec![0; crate::MAX_FILE_BYTES + 1])
         .await
         .unwrap_err();
     assert!(matches!(error, RuntimeError::FileTooLarge));

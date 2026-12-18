@@ -12,7 +12,9 @@ mod instruction_file;
 pub(super) use generation::{is_instruction_warning, prepare_generation_instructions};
 use instruction_file::read_instruction_file;
 
-pub const MAX_INSTRUCTION_BYTES: usize = 32 * 1024;
+/// Instructions from every file together, a memory bound rather than a model limit: a
+/// repository's instruction files fit many times over.
+pub const MAX_INSTRUCTION_BYTES: usize = 1024 * 1024;
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct PromptContextOptions {
@@ -572,7 +574,7 @@ pub(crate) async fn resolve_working_directory(
 
 fn truncation_diagnostic(path: &Path) -> String {
     format!(
-        "{} was truncated at the combined {MAX_INSTRUCTION_BYTES}-byte instruction limit.",
+        "{} was truncated at the combined 1 MiB instruction limit.",
         path.display()
     )
 }

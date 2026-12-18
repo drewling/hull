@@ -22,8 +22,8 @@ pub(super) struct ComposerMessage {
 /// A composer message for a parent that shows its own, rather than toasts.
 pub(crate) struct InlineMessage {
     pub text: String,
+    /// Only a failure can be dismissed.
     pub error: bool,
-    pub dismissable: bool,
 }
 
 #[cfg(test)]
@@ -141,7 +141,6 @@ impl Composer {
             .status
             .notice
             .clone()
-            .or_else(|| dictation?.notice().map(str::to_owned))
             .or_else(|| {
                 matches!(
                     self.voice_state(cx),
@@ -160,33 +159,22 @@ impl Composer {
 
     /// The failure, then the notice, a parent with `inline_messages` shows below the composer.
     pub(crate) fn inline_messages(&self, cx: &App) -> Vec<InlineMessage> {
-        let dictation = self.dictation.as_ref().map(|dictation| dictation.read(cx));
         let [error, notice] = self.messages(cx);
         let error = error.map(|message| InlineMessage {
             text: message.text,
             error: true,
-            dismissable: true,
         });
         let notice = notice.map(|message| InlineMessage {
             text: message.text,
             error: false,
-            // A draft's status line is not a dismissable message.
-            dismissable: self.status.notice.is_none()
-                && dictation.is_some_and(|dictation| dictation.notice().is_some()),
         });
         error.into_iter().chain(notice).collect()
     }
 
-    /// Dismisses the dictation failure or notice a parent shows inline.
-    pub(crate) fn dismiss_dictation_message(&mut self, error: bool, cx: &mut Context<Self>) {
+    /// Dismisses the dictation failure a parent shows inline.
+    pub(crate) fn dismiss_dictation_failure(&mut self, cx: &mut Context<Self>) {
         if let Some(dictation) = &self.dictation {
-            dictation.update(cx, |dictation, cx| {
-                if error {
-                    dictation.clear_message(cx);
-                } else {
-                    dictation.clear_notice(cx);
-                }
-            });
+            dictation.update(cx, |dictation, cx| dictation.clear_message(cx));
         }
     }
 

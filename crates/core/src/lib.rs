@@ -20,7 +20,6 @@ pub mod sign_in_page;
 pub mod todo;
 pub mod usage;
 pub mod user_profile;
-pub mod voice;
 pub mod work;
 pub mod workflows;
 
@@ -88,7 +87,6 @@ pub use user_profile::{
     ProfileEvidence, ProfileEvidenceSource, USER_PROFILE_MAX_BYTES, USER_PROFILE_MAX_EVIDENCE,
     UserProfileSnapshot,
 };
-pub use voice::{InvalidTranscriptText, TranscriptText};
 pub use work::{
     ClearedResults, CreateWorkInput, DueWakePage, MAX_DUE_WAKE_PAGE_SIZE,
     PROJECT_COMPLETED_WORK_PAGE_SIZE, PROJECT_COMPLETED_WORK_PREVIEW_CHARACTER_LIMIT,

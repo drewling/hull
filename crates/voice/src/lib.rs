@@ -15,6 +15,35 @@ pub use install::{
 #[cfg(feature = "transcribe")]
 pub use transcribe::{ParakeetTranscriber, transcribe};
 
+/// Samples per second the recognizer takes.
+pub const SAMPLE_RATE: u32 = 16_000;
+const SAMPLES_PER_SECOND: usize = SAMPLE_RATE as usize;
+/// Recognition slows sharply past a minute of audio (8 s for one minute, 72 s for six), so a
+/// recording is decoded a minute at a time while it is still being made.
+const PIECE: usize = 60 * SAMPLES_PER_SECOND;
+/// The cut falls at the quietest 20 ms in a piece's last 10 s, so it rarely splits a word.
+const CUT_SEARCH: usize = 10 * SAMPLES_PER_SECOND;
+const CUT_FRAME: usize = SAMPLES_PER_SECOND / 50;
+
+/// Splits off the recording's first piece once a full one has arrived.
+#[must_use]
+pub fn take_piece(samples: &mut Vec<i16>) -> Option<Vec<i16>> {
+    if samples.len() < PIECE {
+        return None;
+    }
+    let cut = (PIECE - CUT_SEARCH..PIECE)
+        .step_by(CUT_FRAME)
+        .min_by_key(|&at| {
+            samples[at..at + CUT_FRAME]
+                .iter()
+                .map(|sample| u64::from(sample.unsigned_abs()))
+                .sum::<u64>()
+        })
+        .map_or(PIECE, |at| at + CUT_FRAME / 2);
+    let rest = samples.split_off(cut);
+    Some(std::mem::replace(samples, rest))
+}
+
 #[derive(Debug, Error)]
 pub enum VoiceError {
     #[error("the local voice model is not installed")]
@@ -43,4 +72,22 @@ pub enum VoiceError {
     Cancelled,
     #[error("voice model installer worker failed: {0}")]
     Worker(#[from] tokio::task::JoinError),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_recordings_split_at_the_quietest_point_near_each_minute() {
+        let mut samples = vec![1_000_i16; PIECE * 2 + 5];
+        let quiet = PIECE - 3 * SAMPLES_PER_SECOND;
+        samples[quiet..quiet + CUT_FRAME].fill(0);
+        let first = take_piece(&mut samples).unwrap();
+        assert_eq!(first.len(), quiet + CUT_FRAME / 2);
+        let second = take_piece(&mut samples).unwrap();
+        assert!((PIECE - CUT_SEARCH..=PIECE).contains(&second.len()));
+        assert_eq!(take_piece(&mut samples), None);
+        assert_eq!(first.len() + second.len() + samples.len(), PIECE * 2 + 5);
+    }
 }
