@@ -341,18 +341,47 @@ impl Runtime {
         owner: hull_core::SeatId,
         ending_run: Option<hull_core::RunId>,
     ) {
-        let mut delays = [1, 3, 10].into_iter();
-        while self
+        if self
             .deliver_shell_completions(project, owner, ending_run)
             .await
         {
-            let Some(seconds) = delays.next() else {
-                tracing::error!(%owner, "Background command result still pending. Delivery will retry on the next turn.");
-                break;
-            };
-            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(seconds);
-            tokio::time::sleep_until(deadline).await;
+            self.retry_shell_completions(project, owner);
         }
+    }
+
+    /// Retries a failed completion write after the ending turn has released its active slot.
+    fn retry_shell_completions(
+        &self,
+        project: Option<hull_core::ProjectId>,
+        owner: hull_core::SeatId,
+    ) {
+        let Ok(operation) = self.begin_public_operation() else {
+            return;
+        };
+        let runtime = self.clone();
+        let shutdown = self.inner.routine_scheduler_stop.clone();
+        drop(tokio::spawn(async move {
+            let _operation = operation;
+            for seconds in [1, 3, 10, 30, 60] {
+                let matches = |scope, seat| scope == project && seat == owner;
+                let Some(cancellation) = runtime.inner.shell_tasks.wake_cancellation(matches)
+                else {
+                    return;
+                };
+                tokio::select! {
+                    () = shutdown.cancelled() => return,
+                    () = cancellation.cancelled() => continue,
+                    () = tokio::time::sleep(std::time::Duration::from_secs(seconds)) => {},
+                }
+                if !runtime
+                    .deliver_shell_completions(project, owner, None)
+                    .await
+                {
+                    return;
+                }
+            }
+            tracing::error!(%owner, "Background command result remains pending after bounded delivery retries.");
+        }));
     }
 
     /// Returns whether any claims need another attempt. Saved groups never re-enter the batch.

@@ -490,6 +490,17 @@ impl ShellTasks {
             .map(|task| task.run)
     }
 
+    pub(super) fn wake_cancellation(
+        &self,
+        matches: impl Fn(Option<ProjectId>, SeatId) -> bool,
+    ) -> Option<CancellationToken> {
+        self.tasks.lock().ok()?.values().find_map(|task| {
+            (matches(task.owner_project, task.owner)
+                && task.state.lock().is_ok_and(|state| state.outstanding()))
+            .then(|| task.cancellation.clone())
+        })
+    }
+
     /// Release a failed claim for retry. Only a committed message settles the wake.
     pub(super) fn finish_delivery(&self, id: &str, saved: bool) {
         let Ok(tasks) = self.tasks.lock() else { return };
@@ -610,23 +621,7 @@ impl ShellTasks {
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
-        for task in &tasks {
-            if let Ok(mut state) = task.state.lock() {
-                state.announced = true;
-            }
-            task.cancellation.cancel();
-        }
-        for task in tasks {
-            let mut join = task.join.lock().await;
-            if let Some(join) = join.take()
-                && let Err(error) = join.await
-            {
-                tracing::warn!(
-                    cancelled = error.is_cancelled(),
-                    "shell task join failed during stop"
-                );
-            }
-        }
+        Self::cancel_and_join(tasks, "stop").await;
     }
 
     /// Shutdown owns every shell worker, including retained completed commands.
@@ -636,6 +631,10 @@ impl ShellTasks {
             .lock()
             .map(|tasks| tasks.values().cloned().collect::<Vec<_>>())
             .unwrap_or_default();
+        Self::cancel_and_join(tasks, "shutdown").await;
+    }
+
+    async fn cancel_and_join(tasks: Vec<Arc<ShellTask>>, operation: &'static str) {
         for task in &tasks {
             if let Ok(mut state) = task.state.lock() {
                 state.announced = true;
@@ -649,7 +648,8 @@ impl ShellTasks {
             {
                 tracing::warn!(
                     cancelled = error.is_cancelled(),
-                    "shell task join failed during shutdown"
+                    %operation,
+                    "shell task join failed"
                 );
             }
         }
