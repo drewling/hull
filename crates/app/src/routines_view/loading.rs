@@ -144,18 +144,6 @@ impl RoutinesView {
             this.update(cx, |view, cx| {
                 if view.state.apply(outcome) {
                     view.load_task = None;
-                    let selection = view.selection;
-                    let last_runs = &view.state.last_runs;
-                    view.accepted_runs.retain(|routine, accepted| {
-                        accepted.selection == selection
-                            && !last_runs
-                                .get(routine)
-                                .copied()
-                                .flatten()
-                                .is_some_and(|run| {
-                                    run.routine == *routine && run.occurrence == accepted.occurrence
-                                })
-                    });
                     let draft_rebased = view.conflict_draft.as_mut().is_some_and(|draft| {
                         if let Some(current) = view
                             .state

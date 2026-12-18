@@ -96,6 +96,9 @@ impl Store {
                 return Err(StoreError::Command(crate::CommandErrorKind::Conflict("a caller-supplied routine run identifier is already in use")));
             }
 
+            if record.has_active_run {
+                return Err(StoreError::Command(crate::CommandErrorKind::Conflict("this routine is already queued or running")));
+            }
             let occurrence_json = serde_json::to_string(&occurrence)?;
             let now = Timestamp::now();
             transaction.execute(
@@ -177,20 +180,7 @@ impl Store {
             validate_seat_membership(&transaction, project, definition.target)?;
 
             // A run that is still active keeps this time from starting a second one.
-            let occurrence = match input.occurrence {
-                Some(occurrence)
-                    if !transaction.query_row(
-                        "SELECT EXISTS(SELECT 1 FROM routine_occurrences
-                         WHERE project_id=?1 AND routine_id=?2
-                           AND disposition IN ('pending','running'))",
-                        params![project.to_string(), routine.to_string()],
-                        |row| row.get::<_, bool>(0),
-                    )? =>
-                {
-                    Some(occurrence)
-                }
-                _ => None,
-            };
+            let occurrence = input.occurrence.filter(|_| !record.has_active_run);
 
             let mut advanced = record.definition;
             advanced.next_due = input.following_due;

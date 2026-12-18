@@ -508,6 +508,22 @@ fn latest_terminal_run(
         .transpose()
 }
 
+fn has_active_run(
+    transaction: &Transaction<'_>,
+    project: ProjectId,
+    routine: RoutineId,
+) -> Result<bool, StoreError> {
+    transaction
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM routine_occurrences
+             WHERE project_id=?1 AND routine_id=?2
+               AND disposition IN ('pending','running'))",
+            params![project.to_string(), routine.to_string()],
+            |row| row.get(0),
+        )
+        .map_err(StoreError::from)
+}
+
 fn load_routine_optional(
     transaction: &rusqlite::Transaction<'_>,
     project: ProjectId,
@@ -535,6 +551,7 @@ fn decode_routine(
 ) -> Result<RoutineListItem, StoreError> {
     Ok(RoutineListItem {
         last_run: latest_terminal_run(transaction, project, routine)?,
+        has_active_run: has_active_run(transaction, project, routine)?,
         definition: serde_json::from_str(definition)?,
         deleted_at: deleted_at.map(parse_timestamp).transpose()?,
     })

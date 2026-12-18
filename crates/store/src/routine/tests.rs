@@ -104,6 +104,41 @@ impl Fixture {
     }
 }
 
+#[test]
+fn routine_list_keeps_an_active_run_now_visible_after_reopen() {
+    let fixture = fixture();
+    fixture.run_now(fixture.input.clone()).unwrap();
+    assert!(
+        fixture
+            .store
+            .list_routines(fixture.project, 0, 1)
+            .unwrap()
+            .routines[0]
+            .has_active_run
+    );
+
+    let mut duplicate = fixture.input.clone();
+    duplicate.id = OccurrenceId::new();
+    duplicate.task = Some(TaskId::new());
+    duplicate.wake = Some(WakeId::new());
+    duplicate.key = OccurrenceKey::RunNow {
+        command: CommandId::new(),
+    };
+    assert!(matches!(
+        fixture.run_now(duplicate),
+        Err(StoreError::Command(crate::CommandErrorKind::Conflict(_)))
+    ));
+    drop(fixture.store);
+    let reopened = Store::open(&fixture.database).unwrap();
+    assert!(
+        reopened
+            .list_routines(fixture.project, 0, 1)
+            .unwrap()
+            .routines[0]
+            .has_active_run
+    );
+}
+
 fn start_routine_run(fixture: &Fixture) -> (Occurrence, RunId, SeatId) {
     let outcome = fixture.run_now(fixture.input.clone()).unwrap();
     let routine = fixture

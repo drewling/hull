@@ -46,6 +46,8 @@ pub struct RoutineListItem {
     pub definition: RoutineDefinition,
     pub deleted_at: Option<Timestamp>,
     pub last_run: Option<RoutineLastRun>,
+    /// An occurrence that has not reached a terminal state.
+    pub has_active_run: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

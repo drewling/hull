@@ -110,13 +110,7 @@ impl RoutinesView {
         {
             return;
         }
-        let last_run = self.state.last_runs.get(&routine.id).copied().flatten();
-        let queued = accepted_run_is_queued(
-            self.accepted_runs.get(&routine.id).copied(),
-            self.selection,
-            routine.id,
-            last_run,
-        );
+        let queued = self.state.active_runs.contains(&routine.id);
         if run_now_blocked_reason(self.commands_blocked(), queued).is_some() {
             return;
         }
@@ -347,14 +341,6 @@ impl RoutinesView {
         }
         self.edit_base_state = EditBaseState::Current;
         let selection = self.selection;
-        let accepted_run = match &command {
-            PendingCommand::RunNow(input) => Some(AcceptedRoutineRun {
-                selection,
-                routine: input.routine,
-                occurrence: input.id,
-            }),
-            _ => None,
-        };
         let data = self.data.clone();
         let window_handle = self.window_handle;
         let editor_intent = self
@@ -399,10 +385,6 @@ impl RoutinesView {
                                 view.editor_open = false;
                                 closed_owner = view.editor_dialog.take().and_then(|(owner, _)| owner);
                             }
-                        }
-                        if let Some(accepted_run) = accepted_run {
-                            view.accepted_runs
-                                .insert(accepted_run.routine, accepted_run);
                         }
                         view.clear_resolved_conflict_draft(edited_routine);
                         view.reload(cx);

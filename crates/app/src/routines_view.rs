@@ -76,7 +76,6 @@ pub(crate) struct RoutinesView {
     declared_result_focus: FocusHandle,
     declared_result_task: Option<Task<()>>,
     pending_command: Option<PendingCommand>,
-    accepted_runs: HashMap<RoutineId, AcceptedRoutineRun>,
     mutation_busy: bool,
     mutation_error: Option<Rc<str>>,
     save_failure: Option<Rc<()>>,
@@ -115,27 +114,6 @@ pub(crate) struct RoutinesView {
     frequency_change: FrequencyChange,
     #[cfg(test)]
     routine_load_gate: Option<std::sync::Arc<(tokio::sync::Notify, tokio::sync::Notify)>>,
-}
-
-#[derive(Clone, Copy)]
-struct AcceptedRoutineRun {
-    selection: ProjectSelection,
-    routine: RoutineId,
-    occurrence: OccurrenceId,
-}
-
-fn accepted_run_is_queued(
-    accepted_run: Option<AcceptedRoutineRun>,
-    selection: ProjectSelection,
-    routine: RoutineId,
-    last_run: Option<hull_core::RoutineLastRun>,
-) -> bool {
-    accepted_run.is_some_and(|accepted| {
-        accepted.selection == selection
-            && accepted.routine == routine
-            && !last_run
-                .is_some_and(|run| run.routine == routine && run.occurrence == accepted.occurrence)
-    })
 }
 
 fn run_now_blocked_reason(command_busy: bool, queued: bool) -> Option<&'static str> {
@@ -471,7 +449,6 @@ impl RoutinesView {
             declared_result_focus: cx.focus_handle(),
             declared_result_task: None,
             pending_command: None,
-            accepted_runs: HashMap::new(),
             mutation_busy: false,
             mutation_error: None,
             save_failure: None,
@@ -544,7 +521,6 @@ impl RoutinesView {
             self.list_scroll = gpui::ScrollHandle::new();
             self.state = RoutinesViewState::default();
             self.pending_command = None;
-            self.accepted_runs.clear();
             self.confirm_delete = None;
             if let Some((Some(owner), _)) = self.delete_dialog.take() {
                 window.close_owned_dialog(&owner, cx);

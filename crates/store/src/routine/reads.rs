@@ -1,6 +1,6 @@
 use super::{
     MAX_ROUTINE_LIST_LIMIT, ProjectId, RoutineDefinition, RoutineId, RoutineListItem,
-    RoutineListPage, RoutineSchedulerPage, Store, StoreError, TransactionBehavior,
+    RoutineListPage, RoutineSchedulerPage, Store, StoreError, TransactionBehavior, has_active_run,
     latest_terminal_run, load_routine_optional, params, parse_timestamp, routine_project_optional,
     validate_project_exists,
 };
@@ -125,6 +125,7 @@ impl Store {
                     serde_json::from_str(&row.get::<_, String>(0)?)?;
                 routines.push(RoutineListItem {
                     last_run: latest_terminal_run(&transaction, project, definition.id)?,
+                    has_active_run: has_active_run(&transaction, project, definition.id)?,
                     definition,
                     deleted_at: row
                         .get::<_, Option<String>>(1)?
@@ -193,6 +194,7 @@ impl Store {
                     definition,
                     deleted_at: None,
                     last_run: None,
+                    has_active_run: false,
                 });
             }
             drop(rows);
