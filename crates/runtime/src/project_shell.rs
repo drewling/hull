@@ -671,11 +671,13 @@ fn shell_task_outcome(
             code: "shell_output_unavailable".into(),
             message: "shell output is incomplete; do not rerun the command".into(),
         },
-        Err(shell::ShellTaskAccessError::Missing | shell::ShellTaskAccessError::Unavailable) => {
-            ToolOutcome::Error {
-                code: "shell_task_unavailable".into(),
-                message: "shell task state could not be read".into(),
-            }
-        }
+        Err(shell::ShellTaskAccessError::Missing) => ToolOutcome::Error {
+            code: "shell_task_not_found".into(),
+            message: "no shell task has this task_id; check the id. A finished task is kept only for a while, so do not rerun a command that already ran".into(),
+        },
+        Err(shell::ShellTaskAccessError::Unavailable) => ToolOutcome::Error {
+            code: "shell_task_unavailable".into(),
+            message: "shell task state could not be read; do not rerun the command".into(),
+        },
     }
 }

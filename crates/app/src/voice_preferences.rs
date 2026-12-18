@@ -375,10 +375,30 @@ pub(crate) fn has_queued_seat_drafts(path: &Path) -> bool {
         .is_some_and(|pending| pending.keys().any(|(queued, _)| queued == path))
 }
 
+/// Check on the UI thread just before quitting. Another writer may have dequeued a new edit
+/// while the final flush was returning to the UI.
+pub(crate) fn drafts_saved() -> bool {
+    let _file = match FILE_WRITE.try_lock() {
+        Ok(guard) => guard,
+        Err(std::sync::TryLockError::WouldBlock) => return false,
+        Err(std::sync::TryLockError::Poisoned(error)) => error.into_inner(),
+    };
+    pending_drafts().as_ref().is_none_or(HashMap::is_empty)
+}
+
 /// Writes every queued draft of `path` in one update. On failure they stay queued, except where a
 /// newer draft arrived meanwhile, so the next save retries them.
 pub(crate) fn write_queued_seat_drafts(path: &Path) -> Result<(), String> {
     let _file = FILE_WRITE.lock().unwrap_or_else(PoisonError::into_inner);
+    write_queued_seat_drafts_locked(path)
+}
+
+fn write_queued_seat_drafts_locked(path: &Path) -> Result<(), String> {
+    let queued = take_queued_seat_drafts_locked(path);
+    write_taken_seat_drafts_locked(path, queued)
+}
+
+fn take_queued_seat_drafts_locked(path: &Path) -> Vec<(DraftKey, SeatComposerDraft)> {
     let mut queued = Vec::new();
     if let Some(pending) = pending_drafts().as_mut() {
         let keys: Vec<_> = pending
@@ -388,6 +408,13 @@ pub(crate) fn write_queued_seat_drafts(path: &Path) -> Result<(), String> {
             .collect();
         queued.extend(keys.iter().filter_map(|key| pending.remove_entry(key)));
     }
+    queued
+}
+
+fn write_taken_seat_drafts_locked(
+    path: &Path,
+    queued: Vec<(DraftKey, SeatComposerDraft)>,
+) -> Result<(), String> {
     if queued.is_empty() {
         return Ok(());
     }
@@ -408,16 +435,19 @@ pub(crate) fn write_queued_seat_drafts(path: &Path) -> Result<(), String> {
 }
 
 /// Writes the queued drafts of every preferences file, for quitting.
-pub(crate) fn write_all_queued_seat_drafts() {
+pub(crate) fn write_all_queued_seat_drafts() -> Result<(), String> {
+    // Take the same lock as a background writer before looking at the queue. A writer may have
+    // removed its entries but not committed them yet.
+    let _file = FILE_WRITE.lock().unwrap_or_else(PoisonError::into_inner);
     let paths: std::collections::HashSet<PathBuf> = pending_drafts()
         .as_ref()
         .map(|pending| pending.keys().map(|(path, _)| path.clone()).collect())
         .unwrap_or_default();
-    for path in paths {
-        if let Err(error) = write_queued_seat_drafts(&path) {
-            tracing::warn!(%error, "failed to save seat composer drafts on quit");
-        }
-    }
+    // Write every file even when one fails, so one bad file does not cost the others' drafts.
+    paths
+        .into_iter()
+        .map(|path| write_queued_seat_drafts_locked(&path))
+        .fold(Ok(()), Result::and)
 }
 
 fn apply_draft(
@@ -649,7 +679,7 @@ mod tests {
         );
         let mut preferences = VoicePreferences::load(data);
         preferences.set_keep_awake(true).unwrap();
-        write_queued_seat_drafts(&path).unwrap();
+        write_all_queued_seat_drafts().unwrap();
         assert!(!has_queued_seat_drafts(&path));
         assert!(VoicePreferences::load(data).keep_awake);
         // A send clears the draft; the older typed text still queued must not come back.
@@ -659,6 +689,59 @@ mod tests {
         assert_eq!(
             load_seat_composer_draft(&path, data, None, seat).unwrap(),
             None
+        );
+    }
+
+    #[test]
+    fn final_draft_save_waits_for_a_writer_that_already_dequeued_the_draft() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("preferences.json");
+        let seat = hull_core::SeatId::new();
+        let draft = SeatComposerDraft {
+            text: "typed just before quit".into(),
+            ..SeatComposerDraft::default()
+        };
+        queue_seat_composer_draft(&path, Some(root.path()), None, seat, draft.clone());
+
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let writer = std::thread::spawn({
+            let path = path.clone();
+            move || {
+                let _file = FILE_WRITE.lock().unwrap();
+                let queued = take_queued_seat_drafts_locked(&path);
+                ready_tx.send(()).unwrap();
+                release_rx.recv().unwrap();
+                write_taken_seat_drafts_locked(&path, queued).unwrap();
+            }
+        });
+        ready_rx.recv().unwrap();
+        assert!(!drafts_saved());
+
+        let (final_saved, final_save) = std::sync::mpsc::channel();
+        let saver = std::thread::spawn(move || {
+            final_saved.send(write_all_queued_seat_drafts()).unwrap();
+        });
+        queue_seat_composer_draft(
+            &path,
+            Some(root.path()),
+            None,
+            seat,
+            SeatComposerDraft {
+                text: "latest edit".into(),
+                ..SeatComposerDraft::default()
+            },
+        );
+        release_tx.send(()).unwrap();
+        writer.join().unwrap();
+        final_save.recv().unwrap().unwrap();
+        saver.join().unwrap();
+        assert_eq!(
+            load_seat_composer_draft(&path, Some(root.path()), None, seat).unwrap(),
+            Some(SeatComposerDraft {
+                text: "latest edit".into(),
+                ..SeatComposerDraft::default()
+            })
         );
     }
 }

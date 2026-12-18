@@ -603,3 +603,74 @@ async fn only_failed_shell_wakes_can_be_claimed_again_until_retries_run_out() {
     stop.await;
     assert!(tasks.take_completions(owner).is_empty());
 }
+
+#[test]
+fn an_unannounced_wake_survives_retention_when_another_command_finishes() {
+    let tasks = ShellTasks::default();
+    let owner = owner();
+    let finish = || {
+        let run = RunId::new();
+        let handle = tasks
+            .start(
+                None,
+                (None, owner),
+                (run, ToolCallId::new()),
+                tempfile::tempfile().unwrap(),
+                "true",
+                true,
+                vec![],
+            )
+            .unwrap();
+        tasks.run_ended(run, false);
+        assert!(tasks.finish(
+            &handle.id,
+            ShellTaskCompletion {
+                status: "completed",
+                exit_code: Some(0),
+                detail: None,
+                cleanup_complete: Some(true),
+            }
+        ));
+        handle.id
+    };
+    let first = finish();
+    let age = || {
+        let task = tasks.tasks.lock().unwrap().get(&first).cloned().unwrap();
+        task.state.lock().unwrap().retained_since =
+            Some(std::time::Instant::now() - WAKE_TASK_RETENTION);
+    };
+    age();
+    let second = finish();
+    let completions = tasks.take_completions(owner);
+    assert_eq!(completions.len(), 2);
+    assert_eq!(completions[0].id, first);
+    tasks.finish_delivery(&first, true);
+    tasks.finish_delivery(&second, true);
+    assert!(tasks.take_completions(owner).is_empty());
+    finish();
+    assert!(
+        tasks
+            .read(&first, None, owner, RunId::new(), 0, MAX_READ_BYTES)
+            .is_ok()
+    );
+    age();
+    let pending = finish();
+    assert!(matches!(
+        tasks.read(&first, None, owner, RunId::new(), 0, MAX_READ_BYTES),
+        Err(ShellTaskAccessError::Missing)
+    ));
+
+    // Fill the registry without opening a thousand temp files.
+    {
+        let mut registry = tasks.tasks.lock().unwrap();
+        let unread = registry.get(&pending).unwrap().clone();
+        for i in registry.len()..MAX_REGISTERED_TASKS {
+            registry.insert(i.to_string(), unread.clone());
+        }
+    }
+    finish();
+    let registry = tasks.tasks.lock().unwrap();
+    assert_eq!(registry.len(), MAX_REGISTERED_TASKS);
+    assert!(registry.contains_key(&pending));
+    assert!(!registry.contains_key(&second));
+}

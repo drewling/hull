@@ -600,6 +600,87 @@ async fn code_mode_keeps_oversized_output_and_the_effects_of_its_calls() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
+#[tokio::test]
+async fn code_mode_can_edit_or_patch_a_file_after_reading_it() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    fs::create_dir_all(&project_root).unwrap();
+    let path = project_root.join("notes.txt");
+    fs::write(&path, "one\ntwo\n").unwrap();
+    let project = ProjectId::new();
+    let (seat, task, run) = (SeatId::new(), TaskId::new(), RunId::new());
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "edit-in-code",
+            "code_mode",
+            serde_json::json!({
+                "code": r#"await tools["project.read_file"]({path:"notes.txt"}); return await tools["project.edit"]({path:"notes.txt", old_string:"one", new_string:"ONE"});"#
+            }),
+        ),
+        tool_turn(
+            "patch-in-code",
+            "code_mode",
+            serde_json::json!({
+                "code": r#"await tools["project.read_file"]({path:"notes.txt"}); return await tools["project.apply_patch"]({patch:"*** Begin Patch\n*** Update File: notes.txt\n@@\n-two\n+TWO\n*** End Patch"});"#
+            }),
+        ),
+        text_turn("done"),
+    ]));
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        provider,
+        host_tool_registrations(project, &project_root, root.path()),
+    );
+    create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
+    run_task(&runtime, run, project, task, seat, "update the file", 64)
+        .await
+        .unwrap();
+    assert_file_contents(&path, "ONE\nTWO\n");
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn one_code_mode_script_cannot_edit_from_another_scripts_read() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    fs::create_dir_all(&project_root).unwrap();
+    let path = project_root.join("notes.txt");
+    fs::write(&path, "before\n").unwrap();
+    let project = ProjectId::new();
+    let (seat, task, run) = (SeatId::new(), TaskId::new(), RunId::new());
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_calls_turn(&[
+            (
+                "read-in-code",
+                "code_mode",
+                serde_json::json!({"code": r#"return await tools["project.read_file"]({path:"notes.txt"});"#}),
+            ),
+            (
+                "edit-in-other-code",
+                "code_mode",
+                serde_json::json!({"code": r#"return await tools["project.edit"]({path:"notes.txt", old_string:"before", new_string:"after"});"#}),
+            ),
+        ]),
+        text_turn("done"),
+    ]));
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        provider,
+        host_tool_registrations(project, &project_root, root.path()),
+    );
+    create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
+    run_task(&runtime, run, project, task, seat, "update the file", 64)
+        .await
+        .unwrap();
+    assert_file_contents(&path, "before\n");
+    let transcript = runtime.load_transcript_history(run).await.unwrap();
+    assert!(transcript.iter().flat_map(|message| message.content()).any(|block| matches!(
+        block,
+        ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Success { content } if content.iter().any(|block| matches!(block, ContentBlock::Text { text } if text.contains("read_required"))))
+    )));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
 async fn tool_error_for(
     tool: &str,
     arguments: serde_json::Value,

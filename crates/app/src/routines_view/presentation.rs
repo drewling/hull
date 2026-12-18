@@ -11,9 +11,8 @@ pub(super) use editor::{
     EditorKeyAction, editor_key_action, one_off_schedule, parse_clock, recurrence_time,
     recurring_schedule,
 };
-use labels::{
-    last_run_failed, next_run_label, next_run_tooltip, recurrence_label, render_last_run,
-};
+pub(super) use labels::next_run_label;
+use labels::{last_run_failed, next_run_tooltip, recurrence_label, render_last_run};
 use rows::{RoutineRowContent, render_schedule, render_seat, routine_row_content};
 
 const ROUTINE_NEW_BUTTON_WIDTH: f32 = 112.0;
@@ -71,12 +70,7 @@ impl RoutinesView {
         let next = self.render_next_run_cell(routine, cx);
         let result_last_run = last_run;
         let result_available = result_last_run.is_some_and(|run| run.has_declared_result);
-        let queued = accepted_run_is_queued(
-            self.accepted_runs.get(&routine.id).copied(),
-            self.selection,
-            routine.id,
-            last_run,
-        );
+        let queued = self.state.active_manual_runs.contains(&routine.id);
         let command_busy = self.commands_blocked();
         let run_now_blocked_reason = run_now_blocked_reason(command_busy, queued);
         let one_off = matches!(routine.recurrence, hull_core::Recurrence::OneOff { .. });
@@ -149,21 +143,17 @@ impl RoutinesView {
         cx: &gpui::App,
     ) -> gpui::AnyElement {
         let theme = cx.hull_theme();
-        let already_ran = self
-            .state
-            .last_runs
-            .get(&routine.id)
-            .is_some_and(Option::is_some);
-        if !routine.enabled
-            || (matches!(routine.recurrence, hull_core::Recurrence::OneOff { .. }) && already_ran)
-        {
+        if !routine.enabled {
             return div()
                 .text_size(px(META_SIZE))
                 .text_color(theme.text_muted)
                 .child("—")
                 .into_any_element();
         }
-        let next = next_run_label(routine);
+        let next = next_run_label(
+            routine,
+            self.state.scheduled_occurrences.contains(&routine.id),
+        );
         let next = next.strip_prefix("Next: ").unwrap_or(&next).to_owned();
         div()
             .id(format!("routine-next-{}", routine.id))

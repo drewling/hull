@@ -83,6 +83,14 @@ fn scheduled_nominal_key_creates_only_one_atomic_run() {
             .next_due,
         None
     );
+    assert!(
+        fixture
+            .store
+            .list_routines(fixture.project, 0, 1)
+            .unwrap()
+            .routines[0]
+            .has_scheduled_occurrence
+    );
 
     assert!(matches!(
         fixture.admit_scheduled(input.clone()),

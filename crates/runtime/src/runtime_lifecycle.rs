@@ -53,7 +53,7 @@ impl Runtime {
         })
     }
 
-    /// The distinct seats with a run executing now, each with its project (`None` for Hull chat).
+    /// The distinct seats working on a turn or background command, each with its project (`None` for Hull chat).
     #[must_use]
     pub fn working_seats(&self) -> Vec<(Option<ProjectId>, SeatId)> {
         let active = self
@@ -65,6 +65,8 @@ impl Runtime {
             .values()
             .map(|run| (run.project, run.owner))
             .collect();
+        drop(active);
+        seats.extend(self.inner.shell_tasks.outstanding_seats());
         seats.sort_unstable();
         seats.dedup();
         seats

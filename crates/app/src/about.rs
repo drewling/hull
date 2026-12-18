@@ -180,7 +180,7 @@ impl AboutWindow {
             .disabled(!enabled)
             .on_click(move |_, _, cx| {
                 updater.update(cx, |updater, cx| {
-                    if updater.update().is_some() {
+                    if updater.phase() == Phase::Available {
                         updater.install(cx);
                     } else {
                         updater.check_now(cx);

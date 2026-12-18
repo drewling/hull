@@ -284,7 +284,7 @@ mod tests {
         );
         assert!(tool_arguments_match(
             &schema,
-            &json!({"depth":5,"max_entries":500})
+            &json!({"depth":5,"max_entries":500,"offset":500})
         ));
         assert_eq!(
             tool_arguments_error(&schema, &json!({"path":42})).unwrap(),

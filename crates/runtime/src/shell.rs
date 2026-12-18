@@ -12,6 +12,8 @@ use tokio_util::sync::CancellationToken;
 
 pub(super) const MAX_ACTIVE_TASKS: usize = 128;
 pub(super) const MAX_READ_BYTES: usize = 64 * 1024;
+// Each registered command holds an open output file, even when delivery fails.
+const MAX_REGISTERED_TASKS: usize = 1024;
 const WAKE_TASK_RETENTION: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 
 #[derive(Clone)]
@@ -68,13 +70,15 @@ struct ShellTaskState {
     last_stream: String,
     at_line_start: bool,
     active_permit: Option<OwnedSemaphorePermit>,
-    finished_at: Option<std::time::Instant>,
+    /// Set when the command finishes and reset once its completion message is saved; retention
+    /// counts from here.
+    retained_since: Option<std::time::Instant>,
 }
 
 impl ShellTaskState {
     fn outstanding(&self) -> bool {
         self.wake
-            && (self.finished_at.is_none()
+            && (self.retained_since.is_none()
                 || (!self.announced && !self.undelivered)
                 || self.saving.is_some())
     }
@@ -175,6 +179,21 @@ impl ShellTasks {
         mut redactions: Vec<String>,
     ) -> Result<ShellTaskHandle, ()> {
         let mut tasks = self.tasks.lock().map_err(|_| ())?;
+        if tasks.len() >= MAX_REGISTERED_TASKS {
+            // Never evict a pending wake or a command still owned by a foreground call.
+            let oldest = tasks
+                .iter()
+                .filter_map(|(id, task)| {
+                    let state = task.state.lock().ok()?;
+                    (state.wake && state.announced && state.run_over && state.saving.is_none())
+                        .then_some((state.retained_since?, id))
+                })
+                .min_by_key(|(at, _)| *at)
+                .ok_or(())?
+                .1
+                .clone();
+            tasks.remove(&oldest);
+        }
         redactions.sort_by_key(|value| std::cmp::Reverse(value.len()));
         let id = hull_core::CommandId::new().to_string();
         let task = Arc::new(ShellTask {
@@ -213,7 +232,7 @@ impl ShellTasks {
                 last_stream: "stdout".to_owned(),
                 at_line_start: true,
                 active_permit: None,
-                finished_at: None,
+                retained_since: None,
             }),
             join: AsyncMutex::new(None),
         });
@@ -280,7 +299,7 @@ impl ShellTasks {
         let Ok(mut state) = task.state.lock() else {
             return false;
         };
-        if state.finished_at.is_some() || task.cancellation.is_cancelled() {
+        if state.retained_since.is_some() || task.cancellation.is_cancelled() {
             return false;
         }
         state.wake = true;
@@ -299,7 +318,7 @@ impl ShellTasks {
                 !state.wake
                     || !state.announced
                     || state
-                        .finished_at
+                        .retained_since
                         .is_none_or(|at| at.elapsed() < WAKE_TASK_RETENTION)
             })
         });
@@ -323,7 +342,7 @@ impl ShellTasks {
             completion.detail
         };
         state.cleanup_complete = completion.cleanup_complete;
-        state.finished_at = Some(std::time::Instant::now());
+        state.retained_since = Some(std::time::Instant::now());
         // Stopping the command wakes nobody.
         state.announced |= state.status == "cancelled";
         let wakes = state.wake && !state.announced;
@@ -504,6 +523,12 @@ impl ShellTasks {
             .collect()
     }
 
+    pub(super) fn outstanding_seats(&self) -> impl Iterator<Item = crate::SeatKey> {
+        self.outstanding_tasks(|_, _| true)
+            .into_iter()
+            .map(|task| (task.owner_project, task.owner))
+    }
+
     pub(super) fn outstanding_run(
         &self,
         matches: impl Fn(Option<ProjectId>, SeatId) -> bool,
@@ -530,7 +555,11 @@ impl ShellTasks {
         if let Some(task) = tasks.get(id)
             && let Ok(mut state) = task.state.lock()
         {
-            state.announced |= saved;
+            if saved {
+                // Give the queued message a full retention window even after a long wait.
+                state.announced = true;
+                state.retained_since = Some(std::time::Instant::now());
+            }
             if let Some(done) = state.saving.take() {
                 done.cancel();
             }
@@ -544,7 +573,7 @@ impl ShellTasks {
             let mut state = task.state.lock().unwrap_or_else(PoisonError::into_inner);
             state.undelivered = state.wake
                 && state.run_over
-                && state.finished_at.is_some()
+                && state.retained_since.is_some()
                 && !state.announced
                 && state.saving.is_none();
         }
@@ -576,14 +605,14 @@ impl ShellTasks {
                     || !state.run_over
                     || state.announced
                     || state.saving.is_some()
-                    || state.finished_at.is_none()
+                    || state.retained_since.is_none()
                 {
                     return None;
                 }
                 state.saving = Some(CancellationToken::new());
                 state.undelivered = false;
                 Some((
-                    state.finished_at,
+                    state.retained_since,
                     ShellCompletion {
                         id: id.clone(),
                         run: task.run,

@@ -4,8 +4,8 @@ use super::occurrence_input::{
 };
 use super::{
     AdmitScheduledOccurrenceInput, Store, StoreError, Timestamp, TransactionBehavior,
-    decode_routine, load_routine, routine_project, routine_task_title, timestamp_text,
-    validate_routine_definition, validate_scope_parents, validate_seat_membership,
+    decode_routine, has_unfinished_occurrence, load_routine, routine_project, routine_task_title,
+    timestamp_text, validate_routine_definition, validate_scope_parents, validate_seat_membership,
 };
 use hull_core::{Occurrence, RoutineDefinition};
 use rusqlite::{Transaction, params};
@@ -96,6 +96,9 @@ impl Store {
                 return Err(StoreError::Command(crate::CommandErrorKind::Conflict("a caller-supplied routine run identifier is already in use")));
             }
 
+            if record.has_active_manual_run {
+                return Err(StoreError::Command(crate::CommandErrorKind::Conflict("this routine is already queued or running")));
+            }
             let occurrence_json = serde_json::to_string(&occurrence)?;
             let now = Timestamp::now();
             transaction.execute(
@@ -177,20 +180,8 @@ impl Store {
             validate_seat_membership(&transaction, project, definition.target)?;
 
             // A run that is still active keeps this time from starting a second one.
-            let occurrence = match input.occurrence {
-                Some(occurrence)
-                    if !transaction.query_row(
-                        "SELECT EXISTS(SELECT 1 FROM routine_occurrences
-                         WHERE project_id=?1 AND routine_id=?2
-                           AND disposition IN ('pending','running'))",
-                        params![project.to_string(), routine.to_string()],
-                        |row| row.get::<_, bool>(0),
-                    )? =>
-                {
-                    Some(occurrence)
-                }
-                _ => None,
-            };
+            let has_unfinished_occurrence = has_unfinished_occurrence(&transaction, project, routine)?;
+            let occurrence = input.occurrence.filter(|_| !has_unfinished_occurrence);
 
             let mut advanced = record.definition;
             advanced.next_due = input.following_due;

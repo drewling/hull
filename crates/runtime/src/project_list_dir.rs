@@ -18,12 +18,13 @@ const COLLAPSED_DIRS: [&str; 5] = [".git", "node_modules", "target", "dist", ".v
 pub(crate) fn schema() -> ToolSchema {
     let schema = serde_json::json!({
         "type": "object",
-        "description": "List a directory relative to your working folder by default; absolute paths, parent components, and symlinks are followed. Pass project_id to select another project; otherwise use the current project. If the listing is incomplete, narrow the path and retry.",
+        "description": "List a directory relative to your working folder by default; absolute paths, parent components, and symlinks are followed. Pass project_id to select another project; otherwise use the current project. When the response gives a next offset, pass it unchanged to continue. If the listing is incomplete, narrow the path and retry.",
         "properties": {
             "project_id": {"type": "string"},
             "path": {"type": "string", "description": "Directory path relative to your working folder unless absolute."},
             "depth": {"type": "integer", "minimum": 1, "maximum": MAX_DEPTH, "description": "Directory levels to list, from 1 to 5 (default 2)."},
-            "max_entries": {"type": "integer", "minimum": 1, "maximum": DEFAULT_ENTRIES, "description": "Maximum entries to return, from 1 to 500. The response reports omitted entries. Scans also stop at a disclosed entry/time budget."}
+            "max_entries": {"type": "integer", "minimum": 1, "maximum": DEFAULT_ENTRIES, "description": "Maximum entries to return, from 1 to 500. The response reports omitted entries. Scans also stop at a disclosed entry/time budget."},
+            "offset": {"type": "integer", "minimum": 0, "maximum": crate::filesystem_scan::max_scan_entries(), "description": "Number of sorted entries to skip. Pass the next offset from the previous response unchanged."}
         },
         "additionalProperties": false
     });
@@ -126,10 +127,18 @@ async fn list_dir(root: PathBuf, call: &ToolCall, cancellation: CancellationToke
         .and_then(serde_json::Value::as_str)
         .map(str::to_owned);
     let depth = bounded_limit(args.get("depth"), 2).min(MAX_DEPTH);
-    let limit = bounded_limit(args.get("max_entries"), DEFAULT_ENTRIES).max(1);
+    let limit = bounded_limit(args.get("max_entries"), DEFAULT_ENTRIES).clamp(1, DEFAULT_ENTRIES);
+    let offset = bounded_limit(args.get("offset"), 0);
     let scan_cancellation = cancellation.clone();
     match tokio::task::spawn_blocking(move || {
-        list_dir_sync(&root, path.as_deref(), depth, limit, scan_cancellation)
+        list_dir_sync(
+            &root,
+            path.as_deref(),
+            depth,
+            offset,
+            limit,
+            scan_cancellation,
+        )
     })
     .await
     {
@@ -146,6 +155,7 @@ fn list_dir_sync(
     root: &Path,
     selected: Option<&str>,
     depth: usize,
+    offset: usize,
     limit: usize,
     cancellation: CancellationToken,
 ) -> Result<String, ()> {
@@ -154,24 +164,14 @@ fn list_dir_sync(
         .filter(|selected| !selected.is_empty() && *selected != ".")
         .unwrap_or(".");
     let (entries, incomplete, budget_reached) = scan_directory(&base, depth, cancellation)?;
-    let end = limit.min(entries.len());
-    let truncated = entries.len() - end;
-    let mut lines = entries[..end].to_vec();
-    if truncated > 0 {
-        let guidance = if budget_reached {
-            "list a narrower path to see more"
-        } else if limit < DEFAULT_ENTRIES {
-            "increase max_entries to see more"
-        } else {
-            "list a narrower path to see more"
-        };
-        if incomplete || budget_reached {
-            lines.push(format!(
-                "[At least {truncated} scanned entries omitted; {guidance}]"
-            ));
-        } else {
-            lines.push(format!("[{truncated} entries omitted; {guidance}]"));
-        }
+    let offset = offset.min(entries.len());
+    let next_offset = (offset + limit).min(entries.len());
+    let mut lines = entries[offset..next_offset].to_vec();
+    if next_offset < entries.len() {
+        let remaining = entries.len() - next_offset;
+        lines.push(format!(
+            "[{remaining} more. Continue with offset {next_offset}.]"
+        ));
     }
     if budget_reached {
         lines.push(format!(
@@ -185,7 +185,9 @@ fn list_dir_sync(
                 .into(),
         );
     }
-    Ok(if lines.is_empty() {
+    Ok(if lines.is_empty() && offset > 0 {
+        format!("{heading}/ (no more entries)")
+    } else if lines.is_empty() {
         format!("{heading}/ (empty)")
     } else {
         format!("{heading}/\n{}", lines.join("\n"))
@@ -337,23 +339,71 @@ pub(crate) mod tests {
 
     use std::{fs, path::Path};
 
-    fn scan(root: &Path, selected: Option<&str>, depth: usize, limit: usize) -> Result<String, ()> {
+    fn scan(
+        root: &Path,
+        selected: Option<&str>,
+        depth: usize,
+        offset: usize,
+        limit: usize,
+    ) -> Result<String, ()> {
         super::list_dir_sync(
             &fs::canonicalize(root).map_err(|_| ())?,
             selected,
             depth,
+            offset,
             limit,
             tokio_util::sync::CancellationToken::new(),
         )
     }
 
     pub(crate) fn assert_budget_exhaustion(root: &Path, entries: usize) {
-        let output = scan(root, None, 2, entries + 1).unwrap();
-
+        let output = scan(root, None, 2, 0, entries + 1).unwrap();
         assert!(
             output.contains("incomplete: scan budget reached"),
             "got: {output}"
         );
         assert!(output.lines().count() < entries + 1);
+
+        let page = scan(root, None, 2, 0, 10).unwrap();
+        assert!(
+            page.contains("more. Continue with offset 10.]"),
+            "got: {page}"
+        );
+        assert!(
+            page.contains("incomplete: scan budget reached"),
+            "got: {page}"
+        );
+    }
+
+    #[test]
+    fn pages_a_flat_directory_without_gaps_or_duplicates() {
+        let temp = tempfile::tempdir().unwrap();
+        for index in 0..501 {
+            fs::write(temp.path().join(format!("entry-{index:03}")), "").unwrap();
+        }
+
+        let first = scan(temp.path(), None, 1, 0, 500).unwrap();
+        let second = scan(temp.path(), None, 1, 500, 500).unwrap();
+        assert!(first.contains("[1 more. Continue with offset 500.]"));
+        assert!(!first.contains("incomplete"));
+        assert!(!second.contains("Continue"));
+        assert!(!second.contains("incomplete"));
+
+        let listed = [&first, &second]
+            .into_iter()
+            .flat_map(|page| page.lines().skip(1))
+            .filter(|line| !line.starts_with('['))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            listed,
+            (0..501)
+                .map(|index| format!("entry-{index:03}"))
+                .collect::<Vec<_>>()
+        );
+
+        assert_eq!(
+            scan(temp.path(), None, 1, 999, 500).unwrap(),
+            "./ (no more entries)"
+        );
     }
 }

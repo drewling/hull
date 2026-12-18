@@ -163,6 +163,7 @@ pub(super) async fn run(
                         tool_round,
                         effect: effect.clone(),
                         code_mode,
+                        code_mode_scope: None,
                         run: context.clone(),
                         attempt,
                         assistant_message: assistant_message_id,
