@@ -58,7 +58,7 @@ fn provider_failure_message(error: &hull_runtime::ProviderError) -> String {
             | hull_runtime::FailureKind::ContextWindowExceeded
             | hull_runtime::FailureKind::UnsupportedCapability
     ) {
-        return error.response_reason();
+        return error.to_string();
     }
     format!(
         "{} Check the transcript before sending again.",
@@ -67,7 +67,7 @@ fn provider_failure_message(error: &hull_runtime::ProviderError) -> String {
 }
 
 fn provider_error_message(error: &hull_runtime::ProviderError) -> String {
-    let message = error.response_reason();
+    let message = error.to_string();
     let message = message.trim_end();
     let punctuation = if matches!(message.chars().next_back(), Some('.' | '!' | '?')) {
         ""
