@@ -207,7 +207,7 @@ impl RuntimeHostData {
     }
 
     /// Where a path a seat wrote points: absolute and `~/` paths as they are, anything else
-    /// under the seat's project root. Returns the seat's folders when it has a project.
+    /// under its saved working directory. Returns the seat's folders when it has a project.
     pub(crate) async fn resolve_seat_path(
         &self,
         origin: Option<(ProjectId, SeatId)>,
@@ -220,10 +220,19 @@ impl RuntimeHostData {
         let result = if path.is_absolute() || path.starts_with("~") {
             self.resolve_user_file_path(None, path).await
         } else {
-            folders
-                .as_ref()
-                .map(|folders| folders.resolve(folders.root(), &path))
-                .map_err(Clone::clone)
+            match &folders {
+                Ok(folders) => {
+                    let runtime = self.runtime.clone();
+                    let (project, seat) = origin;
+                    self.executor
+                        .spawn(async move { runtime.seat_working_directory(project, seat).await })
+                        .await
+                        .map_err(|error| error.to_string())?
+                        .map_err(|error| error.to_string())
+                        .map(|directory| folders.resolve(&directory, &path))
+                }
+                Err(error) => Err(error.clone()),
+            }
         };
         (result, folders.ok())
     }
