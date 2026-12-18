@@ -22,6 +22,7 @@ pub(super) enum CompletedResultsPage {
 
 pub(super) struct CompletedResults {
     pub(super) selection: ProjectSelection,
+    pub(super) scope: hull_core::Scope,
     pub(super) data: RuntimeProjectData,
     pub(super) items: CompletedResultsPage,
     pub(super) offset: usize,
@@ -107,6 +108,7 @@ impl CompletedResults {
     ) -> Self {
         Self {
             selection,
+            scope: hull_core::Scope::of_project(selection.project()),
             data,
             items: CompletedResultsPage::Loading,
             offset: 0,
@@ -242,7 +244,7 @@ impl CompletedResults {
         let retry = cx.weak_entity();
         let offset = self.offset;
         window.push_toast(crate::toast_stack::Notice::error()
-            .id1::<Self>(key).message("Couldn’t load completed results.")
+            .id1::<Self>(key).message("Couldn’t load results.")
             .with_dismiss("completed-results-dismiss")
             .on_dismiss(move |_, cx| {
                 dismiss.update(cx, |view, cx| {
@@ -408,6 +410,15 @@ impl CompletedResults {
         self.request_page(self.offset, cx);
     }
 
+    pub(super) fn set_scope(&mut self, scope: hull_core::Scope, cx: &mut Context<Self>) {
+        if self.scope == scope {
+            return;
+        }
+        self.scope = scope;
+        self.offset = 0;
+        self.refresh(cx);
+    }
+
     fn request_page(&mut self, offset: usize, cx: &mut Context<Self>) {
         if self.accepting.is_some() {
             return;
@@ -423,14 +434,18 @@ impl CompletedResults {
             self.items = CompletedResultsPage::Loading;
         }
         let selection = self.selection;
+        let scope = self.scope;
         let data = self.data.clone();
         let cleared = self.cleared.clone();
         self.sync_load_toast(cx);
         cx.notify();
         self.task = Some(cx.spawn(async move |this, cx| {
-            let result = data.completed_work_page(offset, cleared).await;
+            let result = data.completed_work_page(scope, offset, cleared).await;
             this.update(cx, |view, cx| {
-                if view.selection != selection || view.loading_offset != Some(offset) {
+                if view.selection != selection
+                    || view.scope != scope
+                    || view.loading_offset != Some(offset)
+                {
                     return;
                 }
                 view.loading_offset = None;
