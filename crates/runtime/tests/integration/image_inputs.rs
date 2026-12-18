@@ -106,6 +106,7 @@ async fn oversized_images_in_history_fit_claude_and_reach_other_providers_unchan
             text_turn("few"),
             vec![Err(ProviderError::Transient)],
             text_turn("many"),
+            text_turn("large"),
         ],
         vec![text_turn("seen")],
     )
@@ -150,6 +151,30 @@ async fn oversized_images_in_history_fit_claude_and_reach_other_providers_unchan
     }
     assert_eq!((claude.request_count(), other.request_count()), (3, 2));
 
+    // A full-resolution screenshot over 5 MiB is stored whole, and Claude gets a copy in its limit.
+    let mut seed = 1_u32;
+    let noise = image::RgbImage::from_fn(2_400, 1_600, |_, _| {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        image::Rgb(seed.to_be_bytes()[..3].try_into().unwrap())
+    });
+    let mut large = Vec::new();
+    noise
+        .write_to(&mut Cursor::new(&mut large), ImageFormat::Png)
+        .unwrap();
+    assert!(large.len() > 7_500_000, "{}", large.len());
+    let large = runtime
+        .write_image_attachment(large, "image/png".into())
+        .await
+        .unwrap();
+    let block = vec![ContentBlock::Image {
+        artifact: large.clone(),
+    }];
+    send(&runtime, "claude", block).await.unwrap();
+    let copy = sent(&claude, &[large]).remove(0);
+    assert!(copy.len() <= 7_500_000);
+    image::load_from_memory_with_format(&copy, ImageFormat::Png).unwrap();
+    assert_eq!(claude.request_count(), 4);
+
     // An image Hull cannot prepare stops before the request, and another provider still answers.
     let broken = runtime
         .write_image_attachment(b"\x89PNG\r\n\x1a\nbroken".to_vec(), "image/png".into())
@@ -160,7 +185,7 @@ async fn oversized_images_in_history_fit_claude_and_reach_other_providers_unchan
     let message = error.to_string();
     assert!(message.contains("couldn't prepare an image"), "{message}");
     assert!(message.contains("Choose a model from another provider"));
-    assert_eq!((claude.request_count(), other.request_count()), (3, 2));
+    assert_eq!((claude.request_count(), other.request_count()), (4, 2));
     send(&runtime, "other", text("go on")).await.unwrap();
 
     let cited = artifacts.iter().cloned();

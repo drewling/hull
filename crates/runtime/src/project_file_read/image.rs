@@ -79,7 +79,7 @@ fn load(path: &Path) -> Option<Result<LocalImage, String>> {
     }
     if bytes.len() > MAX_ATTACHMENT_BYTES {
         return Some(Err(
-            "it is larger than 5 MiB. Save a smaller copy and read that.".to_owned(),
+            "it is larger than 32 MiB. Save a smaller copy and read that.".to_owned(),
         ));
     }
     Some(

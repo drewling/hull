@@ -258,7 +258,7 @@ pub enum RuntimeError {
     HullInstructionsIo(#[source] std::io::Error),
     #[error("seat turn limit must be greater than zero")]
     InvalidSeatTurnLimit,
-    #[error("File exceeds 5 MiB. Choose a smaller file.")]
+    #[error("File exceeds 32 MiB. Choose a smaller file.")]
     FileTooLarge,
     #[error("could not read file: {0}")]
     UserFileRead(#[source] std::io::Error),

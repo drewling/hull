@@ -14,7 +14,8 @@ use std::{
     sync::Arc,
 };
 
-pub(crate) const MAX_ATTACHMENT_BYTES: usize = 5 * 1024 * 1024;
+/// Most an attachment or image may hold. Each provider gets images resized to its own limits.
+pub const MAX_ATTACHMENT_BYTES: usize = 32 * 1024 * 1024;
 
 pub(crate) type LoadedAttachment = (ArtifactRef, Arc<[u8]>);
 
@@ -23,7 +24,8 @@ impl Runtime {
     /// owner, so a shared buffer is written without a copy.
     ///
     /// # Errors
-    /// Returns an error if the image is invalid, exceeds 5 MiB, or cannot be stored.
+    /// Returns an error if the image is invalid, exceeds `MAX_ATTACHMENT_BYTES`, or cannot be
+    /// stored.
     pub async fn write_image_attachment(
         &self,
         bytes: impl AsRef<[u8]> + Send + 'static,
@@ -34,7 +36,7 @@ impl Runtime {
             "image/jpeg" => bytes.as_ref().starts_with(&[0xff, 0xd8, 0xff]),
             _ => false,
         };
-        if !valid || bytes.as_ref().len() > MAX_ATTACHMENT_BYTES {
+        if !valid {
             return Err(RuntimeError::ArtifactWrite);
         }
         let mut artifact = self.write_file_attachment(bytes).await?;
@@ -45,7 +47,7 @@ impl Runtime {
     /// Stores a user-selected file as an opaque attachment.
     ///
     /// # Errors
-    /// Returns an error if the file exceeds 5 MiB or cannot be stored.
+    /// Returns an error if the file exceeds `MAX_ATTACHMENT_BYTES` or cannot be stored.
     pub async fn write_file_attachment(
         &self,
         bytes: impl AsRef<[u8]> + Send + 'static,

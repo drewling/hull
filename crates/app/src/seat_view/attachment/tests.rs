@@ -31,7 +31,7 @@ fn file_attachments_preserve_bytes_and_accept_utf8_without_extension_restriction
     ));
 
     let large = directory.path().join("large.weird");
-    std::fs::write(&large, vec![0xff; 5 * 1024 * 1024 + 1]).unwrap();
+    std::fs::write(&large, vec![0xff; hull_runtime::MAX_ATTACHMENT_BYTES + 1]).unwrap();
     assert_eq!(read_attachment(&large), Err(AttachmentError::FileTooLarge));
 
     let non_file = directory.path().join("folder.txt");
@@ -40,11 +40,11 @@ fn file_attachments_preserve_bytes_and_accept_utf8_without_extension_restriction
 }
 
 #[test]
-fn image_attachments_accept_png_and_jpeg_with_a_five_mib_limit() {
+fn image_attachments_accept_png_and_jpeg_up_to_the_attachment_limit() {
     let directory = tempfile::tempdir().unwrap();
     let png = directory.path().join("image.png");
     let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
-    bytes.resize(5 * 1024 * 1024, 0);
+    bytes.resize(hull_runtime::MAX_ATTACHMENT_BYTES, 0);
     std::fs::write(&png, &bytes).unwrap();
     assert!(
         matches!(read_attachment(&png).unwrap().contents, AttachmentContent::Image { media_type, bytes: image } if media_type == "image/png" && *image == *bytes)
@@ -59,7 +59,7 @@ fn image_attachments_accept_png_and_jpeg_with_a_five_mib_limit() {
         AttachmentContent::Image { media_type, .. } if media_type == "image/jpeg"
     ));
     let mut bytes = vec![0xff, 0xd8, 0xff];
-    bytes.resize(5 * 1024 * 1024 + 1, 0);
+    bytes.resize(hull_runtime::MAX_ATTACHMENT_BYTES + 1, 0);
     std::fs::write(&jpeg, bytes).unwrap();
     assert_eq!(read_attachment(&jpeg), Err(AttachmentError::FileTooLarge));
 }
@@ -84,7 +84,10 @@ fn a_batch_names_each_failed_file_and_keeps_the_rest_in_order() {
     };
     let paths = vec![
         write("a.txt", b"a".to_vec()),
-        write("big.bin", vec![0xff; 5 * 1024 * 1024 + 1]),
+        write(
+            "big.bin",
+            vec![0xff; hull_runtime::MAX_ATTACHMENT_BYTES + 1],
+        ),
         directory.path().join("missing.txt"),
         write("b.txt", b"b".to_vec()),
     ];
@@ -97,6 +100,6 @@ fn a_batch_names_each_failed_file_and_keeps_the_rest_in_order() {
     assert_eq!(names, ["a.txt", "b.txt"]);
     let failures = results.iter().filter_map(|result| result.as_ref().err());
     let message = failure_message(failures).unwrap();
-    assert_eq!(message, "big.bin: over 5 MiB · missing.txt: unreadable");
+    assert_eq!(message, "big.bin: over 32 MiB · missing.txt: unreadable");
     assert!(!message.contains(directory.path().to_str().unwrap()));
 }

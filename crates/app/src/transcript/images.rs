@@ -19,8 +19,6 @@ const THUMBNAIL_HEIGHT: f32 = 240.;
 /// Lightbox room kept around the image, and below it for its caption.
 const LIGHTBOX_MARGIN: f32 = 64.;
 const CAPTION_HEIGHT: f32 = 28.;
-/// Larger local files are left as links rather than read into memory.
-const MAX_IMAGE_BYTES: u64 = 32 * 1024 * 1024;
 /// Images with more pixels than this are not decoded: 8K by 5K.
 const MAX_IMAGE_PIXELS: u64 = 40_000_000;
 /// The only local files a Markdown image may name; others stay links.
@@ -170,7 +168,9 @@ impl TranscriptView {
                     else {
                         return Err("This image is not a local file.".to_owned());
                     };
-                    data.seat_image_file(seat, path, MAX_IMAGE_BYTES).await
+                    // Larger local files are left as links rather than read into memory.
+                    data.seat_image_file(seat, path, hull_runtime::MAX_ATTACHMENT_BYTES as u64)
+                        .await
                 }
             }
         }

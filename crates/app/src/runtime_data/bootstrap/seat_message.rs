@@ -118,7 +118,8 @@ impl super::RuntimeHostData {
             .await
             .map_err(|_| "Hull stopped before the image could be attached.".to_owned())?
             .map_err(|_| {
-                "The image could not be attached. Choose a PNG or JPEG of at most 5 MiB.".to_owned()
+                "The image could not be attached. Choose a PNG or JPEG of at most 32 MiB."
+                    .to_owned()
             })
     }
 
@@ -133,7 +134,7 @@ impl super::RuntimeHostData {
             .map_err(|_| "Hull stopped before the file could be attached.".to_owned())?
             .map_err(|error| match error {
                 hull_runtime::RuntimeError::FileTooLarge => {
-                    "File exceeds 5 MiB. Choose a smaller file.".to_owned()
+                    "File exceeds 32 MiB. Choose a smaller file.".to_owned()
                 }
                 _ => "The file could not be attached.".to_owned(),
             })
