@@ -234,6 +234,7 @@ impl Store {
         seat: SeatId,
         run: RunId,
         owner: SeatId,
+        has_background_work: impl FnOnce() -> bool,
     ) -> Result<(), StoreError> {
         self.with_connection(|connection| {
             let transaction =
@@ -253,7 +254,8 @@ impl Store {
             if lead || seat == owner {
                 return Err(StoreError::Team(crate::TeamErrorKind::LeadSeatRemoval));
             }
-            if running {
+            // Admission and run completion cannot cross this transaction while we check detached work.
+            if running || has_background_work() {
                 return Err(StoreError::Team(crate::TeamErrorKind::SeatRunning));
             }
             let mut statement = transaction.prepare(

@@ -845,19 +845,16 @@ pub(super) async fn remove_seat(
         return invalid_arguments();
     };
     let seat = arguments.seat;
-    if runtime.background_run(project, Some(seat)).is_some() {
-        return tool_error(
-            "seat_busy",
-            "Wait for this seat's background command or stop the seat before removing it.",
-        );
-    }
+    let host = runtime.clone();
     let checkout = runtime
         .store_call(move |store| store.seat_working_directory(project, seat))
         .await
         .map(|folder| folder.checkout);
     if let Err(error) = runtime
         .store_change_with_team_definition(project, Some(project), None, move |store| {
-            store.remove_seat_for_run_owner(project, seat, run, owner)
+            store.remove_seat_for_run_owner(project, seat, run, owner, || {
+                host.background_run(project, Some(seat)).is_some()
+            })
         })
         .await
     {
@@ -1029,7 +1026,7 @@ fn team_failure(error: RuntimeError, fallback: &str) -> ToolOutcome {
             hull_store::TeamErrorKind::SeatRunning,
         ))) => tool_error(
             "seat_running",
-            "the seat is running; wait until it is idle, then remove it",
+            "Wait for the seat and its background commands to finish or stop the seat before removing it.",
         ),
         RuntimeError::Store(RuntimeStoreFailure(crate::StoreError::Team(
             hull_store::TeamErrorKind::LeadSeatRemoval,
