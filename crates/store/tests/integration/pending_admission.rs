@@ -374,7 +374,7 @@ fn concurrent_final_replies_settle_a_request_once() {
 }
 
 #[test]
-fn waiting_hull_admits_both_final_answers_once_after_reopen() {
+fn waiting_hull_admits_each_final_answer_after_reopen() {
     let dir = TempDir::new().unwrap();
     let store = open_store(&dir);
     let project = ProjectId::new();
@@ -431,9 +431,6 @@ fn waiting_hull_admits_both_final_answers_once_after_reopen() {
     let (a, quick) = assign(run.id, "Quick");
     let (c, stopped) = assign(run.id, "Stopped");
     store
-        .group_hull_assignments(run.id, &[(a, None), (c, None)])
-        .unwrap();
-    store
         .finish_run(run.id, RunState::Completed, hull, None)
         .unwrap();
 
@@ -459,9 +456,6 @@ fn waiting_hull_admits_both_final_answers_once_after_reopen() {
     assert!(store.waiting_hull_assignment(a).unwrap());
     let (b, slow) = assign(edit.id, "Slow");
     store
-        .group_hull_assignments(edit.id, &[(b, Some(a))])
-        .unwrap();
-    store
         .begin_run(&NewRun {
             id: RunId::new(),
             target: RunTarget::Project { project, task: c },
@@ -475,7 +469,7 @@ fn waiting_hull_admits_both_final_answers_once_after_reopen() {
         .unwrap();
     assert_eq!(
         store.pending_hull_reply(&framed(&store, &quick)).unwrap(),
-        None
+        Some(framed(&store, &quick))
     );
     let update = PendingMessage {
         id: MessageId::new(),
@@ -486,10 +480,6 @@ fn waiting_hull_admits_both_final_answers_once_after_reopen() {
     assert_eq!(store.pending_hull_reply(&plain).unwrap(), Some(plain));
     drop(store);
     let store = open_store(&dir);
-    assert_eq!(
-        store.waiting_hull_reply(project, c).unwrap(),
-        Some(quick.clone())
-    );
     let sender = RunId::new();
     store
         .begin_run(&NewRun {
@@ -508,14 +498,9 @@ fn waiting_hull_admits_both_final_answers_once_after_reopen() {
         .unwrap()
         .unwrap();
     assert!(matches!(combined.content(), [ContentBlock::Text { text }]
-        if text.contains(r#"Quick on Group for "Read Quick.csv""#)
-            && text.contains(r#"Slow on Group for "Read Slow.csv""#)
-            && text.contains(&format!("final=true from run_id {sender}"))
-            && text.matches("Same").count() == 2));
-    assert_eq!(
-        combined.display_text(),
-        Some("Group / Quick: Same\n\nGroup / Slow: Same")
-    );
+        if text.contains(r#"Slow on Group for "Read Slow.csv""#)
+            && text.contains(&format!("final=true from run_id {sender}"))));
+    assert_eq!(combined.display_text(), Some("Group / Slow: Same"));
     let next = NewRun {
         id: RunId::new(),
         ..run

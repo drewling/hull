@@ -1,6 +1,6 @@
-use crate::runtime_error::RuntimeStoreFailure;
 use crate::{Runtime, RuntimeError};
 use hull_core::{ArtifactRef, AttemptId, ProjectId, RunContext, RunId, RunState, SeatId, TaskId};
+use hull_store::RunWorkCompletion;
 
 const MAX_ATTEMPT_FAILURE_DETAIL_CHARS: usize = 1_024;
 
@@ -63,33 +63,17 @@ pub(super) async fn persist_terminal_state(
         .err()
 }
 
-pub(super) async fn source_work_to_complete(
+pub(super) async fn work_completion(
     runtime: &Runtime,
     project: ProjectId,
     task: TaskId,
     run: RunId,
     attempt: AttemptId,
     owner: SeatId,
-) -> Result<Option<hull_core::TaskId>, RuntimeError> {
-    if !runtime
-        .store_call(move |store| store.work_needs_completion(project, task, owner))
-        .await?
-    {
-        return Ok(None);
-    }
-    let source_task = match runtime
-        .store_call(move |store| store.run_source_task(run, attempt, owner))
+) -> Result<RunWorkCompletion, RuntimeError> {
+    runtime
+        .store_call(move |store| store.run_work_completion(project, task, run, attempt, owner))
         .await
-    {
-        Ok(item) => item,
-        Err(RuntimeError::Store(RuntimeStoreFailure(hull_store::StoreError::Work(
-            hull_store::WorkErrorKind::WrongOwner,
-        )))) => {
-            return Ok(None);
-        }
-        Err(error) => return Err(error),
-    };
-    Ok(source_task.filter(|source_task| *source_task == task))
 }
 
 /// What to tell a model that ended without an answer its work still needs, or `None` when a blank
@@ -102,20 +86,11 @@ pub(super) async fn missing_answer(
     attempt: AttemptId,
     owner: SeatId,
 ) -> Result<Option<&'static str>, RuntimeError> {
-    if source_work_to_complete(runtime, project, task, run, attempt, owner)
-        .await?
-        .is_none()
-    {
-        return Ok(None);
-    }
-    runtime
-        .store_call(move |store| {
-            if store.reply_needs_no_answer(run, task, owner)? {
-                return Ok(None);
-            }
-            Ok(Some("Your last response was empty, and someone is still waiting for your answer. Reply now with the result, or with what is done and what you are still waiting for. An empty reply ends this work as failed."))
-        })
-        .await
+    Ok(matches!(
+        work_completion(runtime, project, task, run, attempt, owner).await?,
+        RunWorkCompletion::AnswerNeeded(_)
+    )
+    .then_some("Your last response was empty, and someone is still waiting for your answer. Reply now with the result, or with what is done and what you are still waiting for. An empty reply ends this work as failed."))
 }
 
 #[cfg(test)]

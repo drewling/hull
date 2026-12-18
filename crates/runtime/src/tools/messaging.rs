@@ -12,38 +12,6 @@ use hull_core::{
 use hull_store::{PendingMessage, StoreError};
 use serde::Deserialize;
 
-#[derive(Default)]
-pub(crate) struct Handoff {
-    assignments: Vec<(TaskId, Option<TaskId>)>,
-}
-
-impl Handoff {
-    pub(crate) fn sent(&mut self, task: TaskId, continue_task: Option<TaskId>) {
-        self.assignments.push((task, continue_task));
-    }
-
-    pub(crate) async fn group(
-        &mut self,
-        runtime: &Runtime,
-        context: &hull_core::RunContext,
-    ) -> Result<(), RuntimeError> {
-        if context.project().is_none()
-            && (self.assignments.len() > 1
-                || self
-                    .assignments
-                    .first()
-                    .is_some_and(|(_, prior)| prior.is_some()))
-        {
-            let tasks = std::mem::take(&mut self.assignments);
-            let run = context.run;
-            runtime
-                .store_call(move |store| store.group_hull_assignments(run, &tasks))
-                .await?;
-        }
-        Ok(())
-    }
-}
-
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum SendMessageFailure {
     Failed,
@@ -83,8 +51,6 @@ struct SendMessageArguments {
     interrupt: bool,
     #[serde(default)]
     no_reply: bool,
-    #[serde(default)]
-    continue_task_id: Option<TaskId>,
     #[serde(rename = "final", default)]
     is_final: bool,
 }
@@ -136,7 +102,6 @@ pub(crate) fn tool_schema() -> ToolSchema {
                 "no_reply": {"type": "boolean", "description": "Set true for information or an urgent stop that needs no answer. Can be combined with interrupt."},
                 "final": {"type": "boolean", "description": "True only when this message is your complete final answer to the sender's request, so no automatic answer follows. Leave unset for updates and questions."},
                 "wait_for_reply": {"type": "boolean", "description": "For project work, set true on the last assignment only when waiting is all that remains. When replying to Hull, set true for a question needing an immediate answer. Omit for progress, which arrives with the final result."},
-                "continue_task_id": {"type": "string", "description": "In Hull chat, when a follow-up extends the same handoff, pass the earlier assignment task ID on the last new request with wait_for_reply=true. Omit for unrelated work."}
             },
             "required": ["text"],
             "additionalProperties": false
@@ -179,9 +144,6 @@ pub(crate) async fn send_message(
             let hint = match error.path().to_string().as_str() {
                 "project_id" => "Use the exact `project_id` from list_projects.",
                 "seat_id" => "Use the exact `seat_id` from project.list_seats.",
-                "continue_task_id" => {
-                    "Use the earlier send_message task ID for `continue_task_id`."
-                }
                 "mission_id" => "Use a valid `mission_id`.",
                 "slice_id" => "Use a valid `slice_id`.",
                 _ => "Supply `text` as a string and check the send_message arguments.",
@@ -216,27 +178,6 @@ pub(crate) async fn send_message(
             "invalid_message",
             "no_reply cannot be combined with wait_for_reply or final.",
         );
-    }
-    if let Some(task) = arguments.continue_task_id {
-        if context.run.project().is_some() || !arguments.wait_for_reply {
-            return tool_error(
-                "invalid_message",
-                "Use continue_task_id only in Hull chat on the last assignment with wait_for_reply=true.",
-            );
-        }
-        match runtime
-            .store_call(move |store| store.waiting_hull_assignment(task))
-            .await
-        {
-            Ok(true) => (),
-            Ok(false) => {
-                return tool_error(
-                    "invalid_message",
-                    "continue_task_id is not an outstanding Hull assignment.",
-                );
-            }
-            Err(_) => return tool_error("send_failed", "The message was not saved."),
-        }
     }
     let project = context.run.project();
     let (target, name_project) = match (
@@ -332,11 +273,9 @@ pub(crate) async fn send_message(
                         owed.iter().any(|(task, ..)| *task != owed[0].0)
                     });
             let wait_for_reply = arguments.wait_for_reply && work.is_some() && !answers_first;
-            if let Some((_, task)) = work.filter(|_| !arguments.no_reply) {
+            if work.filter(|_| !arguments.no_reply).is_some() {
                 context.effect.get_or_init(|| super::TurnEffect::Assigned {
-                    task,
                     wait: wait_for_reply,
-                    continue_task: arguments.continue_task_id,
                 });
             }
             let recipient = if arguments.seat_id.is_some() {
@@ -1086,20 +1025,10 @@ impl Runtime {
             answer,
             ..
         } = reply;
-        let Some((first, request)) = requests.first() else {
+        let Some((_, request)) = requests.first() else {
             return;
         };
         let Some(answer) = answer else {
-            // A stopped assignment no longer holds back the other answers in its group.
-            let task = *first;
-            match self
-                .store_call(move |store| store.waiting_hull_reply(project, task))
-                .await
-            {
-                Ok(Some(pending)) => self.spawn_delivery(pending),
-                Ok(None) => (),
-                Err(error) => tracing::warn!(%error, "waiting reply could not be read"),
-            }
             return;
         };
         let target = if to == self.hull_seat_id() {

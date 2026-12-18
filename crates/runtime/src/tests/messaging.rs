@@ -58,15 +58,6 @@ async fn send_message_reports_failure_without_resending() {
         matches!(outcome, ToolOutcome::Error { ref code, ref message }
         if code == "send_failed" && message == "Message sending did not complete. Do not automatically resend.")
     );
-    let unlinked = hull_core::ToolCall::new(
-        hull_core::ToolCallId::new(),
-        "send_message",
-        serde_json::json!({"to":"Garden lead", "text":"Add basil", "continue_task_id":hull_core::TaskId::new()}),
-    ).unwrap();
-    assert!(matches!(
-        crate::tools::messaging::send_message(&runtime, context.clone(), &unlinked).await,
-        ToolOutcome::Error { ref code, ref message } if code == "invalid_message" && message.contains("wait_for_reply")
-    ));
     let invalid = hull_core::ToolCall::new(
         hull_core::ToolCallId::new(),
         "send_message",

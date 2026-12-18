@@ -70,6 +70,14 @@ pub struct RunOutcome {
     pub reply: Option<String>,
 }
 
+/// Whether a running turn's source work may be completed without another answer.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RunWorkCompletion {
+    NotNeeded,
+    AnswerNeeded(TaskId),
+    Ready(TaskId),
+}
+
 pub(super) fn insert_pending_in_transaction(
     transaction: &rusqlite::Transaction<'_>,
     message: &PendingMessage,
@@ -247,48 +255,20 @@ fn sender_label(
     })
 }
 
-// Stopped assignments no longer hold up their siblings, whether Hull is busy or idle.
-fn hull_group_ready(
-    connection: &rusqlite::Connection,
-    tasks: &[TaskId],
-) -> Result<bool, StoreError> {
-    Ok(connection.query_row(
-        "SELECT NOT EXISTS(
-            SELECT 1 FROM tasks t WHERE t.requester_seat=?1 AND t.id IN (SELECT value FROM json_each(?2))
-            AND t.reply_message_id IS NULL AND t.state!='cancelled' AND NOT EXISTS(
-                SELECT 1 FROM runs r WHERE r.rowid=(SELECT rowid FROM runs WHERE task_id=t.id
-                ORDER BY started_at DESC, rowid DESC LIMIT 1) AND r.state IN ('cancelled','interrupted')))",
-        params![SeatId::HULL_LEAD.to_string(), serde_json::to_string(tasks)?],
-        |row| row.get(0),
-    )?)
-}
-
-/// Whether a message waiting for Hull can be read now, and the assignments whose answers are read
-/// with it. Only an answer in a grouped handoff waits, until the rest of its group has arrived.
-/// One answer can settle several assignments, so any group it completes lets it through.
-fn ready_hull_group(
+/// The assignments settled by a saved reply. One reply can settle several assignments.
+fn reply_assignments(
     connection: &rusqlite::Connection,
     id: MessageId,
-) -> Result<Option<Vec<TaskId>>, StoreError> {
+) -> Result<Vec<TaskId>, StoreError> {
     let mut statement = connection
-        .prepare("SELECT input_json FROM tasks WHERE reply_message_id=?1 AND requester_seat=?2")?;
-    let inputs = statement
+        .prepare("SELECT id FROM tasks WHERE reply_message_id=?1 AND requester_seat=?2")?;
+    statement
         .query_map(
             params![id.to_string(), SeatId::HULL_LEAD.to_string()],
-            |row| row.get::<_, Option<String>>(0),
+            |row| row.get::<_, String>(0),
         )?
-        .collect::<Result<Vec<_>, _>>()?;
-    let alone = inputs.is_empty();
-    for input in inputs {
-        let input: Vec<Message> = serde_json::from_str(input.as_deref().unwrap_or("[]"))?;
-        let Some(group) = input.first().and_then(Message::reply_group) else {
-            return Ok(Some(Vec::new()));
-        };
-        if hull_group_ready(connection, group)? {
-            return Ok(Some(group.to_vec()));
-        }
-    }
-    Ok(alone.then(Vec::new))
+        .map(|row| parse_id(&row?))
+        .collect()
 }
 
 /// A wait belongs to the accepted assignments in one Hull tool turn. Only final replies
@@ -307,9 +287,10 @@ pub(super) fn hull_reply(
     if !pending {
         return Ok(None);
     }
-    let Some(tasks) = ready_hull_group(connection, id)? else {
+    let tasks = reply_assignments(connection, id)?;
+    if tasks.is_empty() {
         return Ok(None);
-    };
+    }
     let mut statement = connection.prepare(
         "SELECT p.id,p.from_seat,p.text,p.display_text,t.title
          FROM tasks t JOIN pending_messages p ON p.id=t.reply_message_id AND p.seat_id=t.requester_seat
@@ -354,20 +335,6 @@ pub(super) fn hull_reply(
             .with_display_text(display.join("\n\n")),
         ids,
     )))
-}
-
-fn hull_assignment_input(
-    connection: &rusqlite::Connection,
-    task: TaskId,
-) -> Result<Vec<Message>, StoreError> {
-    let json: Option<String> = connection
-        .query_row(
-            "SELECT input_json FROM tasks WHERE id=?1 AND requester_seat=?2",
-            params![task.to_string(), SeatId::HULL_LEAD.to_string()],
-            |row| row.get(0),
-        )
-        .optional()?;
-    Ok(serde_json::from_str(json.as_deref().unwrap_or("[]"))?)
 }
 
 impl Store {
@@ -417,17 +384,12 @@ impl Store {
         seat: SeatId,
     ) -> Result<bool, StoreError> {
         self.with_connection(|connection| {
-            for row in Self::read_pending(connection, project, Some(seat))? {
-                if project.is_some() || ready_hull_group(connection, row.id)?.is_some() {
-                    return Ok(true);
-                }
-            }
-            Ok(false)
+            Ok(!Self::read_pending(connection, project, Some(seat))?.is_empty())
         })
     }
 
     /// Attaches every message from another seat that is waiting for this running seat, including
-    /// requests and final answers. Hull reads the answers of one grouped handoff together.
+    /// requests and final answers.
     ///
     /// # Errors
     /// Rolls back the whole batch if the attempt changed or a transcript write failed.
@@ -447,10 +409,6 @@ impl Store {
             let pending = Self::read_pending(&transaction, context.project(), Some(context.owner))?;
             let mut claimed = Vec::with_capacity(pending.len());
             for row in pending {
-                if context.project().is_none() && ready_hull_group(&transaction, row.id)?.is_none()
-                {
-                    continue;
-                }
                 let (mut text, sender) = framed_pending_text(&transaction, &row)?;
                 let mut display = row.display_text;
                 if let Some((_, task)) = row.work {
@@ -488,60 +446,6 @@ impl Store {
         })
     }
 
-    /// Remember the tasks in a single handoff on their saved assignment inputs, outside provider content.
-    ///
-    /// # Errors
-    /// Fails if the run no longer owns Hull or the assignments cannot be saved.
-    pub fn group_hull_assignments(
-        &self,
-        run: RunId,
-        assignments: &[(TaskId, Option<TaskId>)],
-    ) -> Result<(), StoreError> {
-        self.with_connection(|connection| {
-            let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            crate::runs::validate_live_message_sender(&tx, run, SeatId::HULL_LEAD)?;
-            let mut tasks = Vec::new();
-            for (_, continued) in assignments {
-                let Some(continued) = continued else { continue };
-                let input = hull_assignment_input(&tx, *continued)?;
-                if let Some(group) = input.first().and_then(Message::reply_group) {
-                    for task in group {
-                        if !tasks.contains(task) {
-                            tasks.push(*task);
-                        }
-                    }
-                } else if !tasks.contains(continued) {
-                    tasks.push(*continued);
-                }
-            }
-            for (task, _) in assignments {
-                if !tasks.contains(task) {
-                    tasks.push(*task);
-                }
-            }
-            if tasks.len() < 2 {
-                tx.commit()?;
-                return Ok(());
-            }
-            for task in &tasks {
-                let mut input = hull_assignment_input(&tx, *task)?;
-                let first = input.first_mut().ok_or(StoreError::Work(
-                    crate::WorkErrorKind::InvalidExecutionInput,
-                ))?;
-                first.set_reply_group(&tasks);
-                tx.execute(
-                    "UPDATE tasks SET input_json=?2 WHERE id=?1",
-                    params![
-                        task.to_string(),
-                        crate::work_creation::task_input_json(&input)?
-                    ],
-                )?;
-            }
-            tx.commit()?;
-            Ok(())
-        })
-    }
-
     /// Whether a Hull assignment can be extended by a later related handoff.
     ///
     /// # Errors
@@ -563,48 +467,6 @@ impl Store {
                 |row| row.get(0),
             ).map_err(StoreError::from)
         })
-    }
-
-    /// An earlier reply may be waiting on a seat that has just stopped.
-    ///
-    /// # Errors
-    /// Returns an error if the assignment or its pending replies cannot be read.
-    pub fn waiting_hull_reply(
-        &self,
-        project: ProjectId,
-        task: TaskId,
-    ) -> Result<Option<PendingMessage>, StoreError> {
-        let (_, input) = self.task_input_and_scope(project, task)?;
-        let Some(group) = input
-            .as_deref()
-            .and_then(|messages| messages.first())
-            .and_then(Message::reply_group)
-        else {
-            return Ok(None);
-        };
-        let id: Option<MessageId> = self.with_connection(|connection| {
-            let mut query = connection.prepare(
-                "SELECT p.id FROM tasks t JOIN pending_messages p ON p.id=t.reply_message_id
-                WHERE t.id=?1 AND t.requester_seat=?2 AND p.seat_id=t.requester_seat",
-            )?;
-            for member in group {
-                let id: Option<String> = query
-                    .query_row(
-                        params![member.to_string(), SeatId::HULL_LEAD.to_string()],
-                        |row| row.get(0),
-                    )
-                    .optional()?;
-                if let Some(id) = id {
-                    return Ok(Some(parse_id(&id)?));
-                }
-            }
-            Ok(None)
-        })?;
-        let Some(id) = id else { return Ok(None) };
-        Ok(self
-            .pending_messages(None)?
-            .into_iter()
-            .find(|pending| pending.id == id))
     }
 
     /// Prepares one complete reply. Earlier arrivals stay pending until the last answer.
@@ -1064,6 +926,39 @@ impl Store {
         })
     }
 
+    /// Reads the source work's completion state once for both an empty-response reminder and
+    /// final persistence.
+    ///
+    /// # Errors
+    /// Returns an error when the run, work, or reply obligation cannot be read.
+    pub fn run_work_completion(
+        &self,
+        project: ProjectId,
+        task: TaskId,
+        run: RunId,
+        attempt: crate::AttemptId,
+        owner: SeatId,
+    ) -> Result<RunWorkCompletion, StoreError> {
+        if !self.work_needs_completion(project, task, owner)? {
+            return Ok(RunWorkCompletion::NotNeeded);
+        }
+        let source = match self.run_source_task(run, attempt, owner) {
+            Ok(source) => source,
+            Err(StoreError::Work(crate::WorkErrorKind::WrongOwner)) => {
+                return Ok(RunWorkCompletion::NotNeeded);
+            }
+            Err(error) => return Err(error),
+        };
+        if source != Some(task) {
+            return Ok(RunWorkCompletion::NotNeeded);
+        }
+        Ok(if self.reply_needs_no_answer(run, task, owner)? {
+            RunWorkCompletion::Ready(task)
+        } else {
+            RunWorkCompletion::AnswerNeeded(task)
+        })
+    }
+
     /// What `run`'s answer to `request` depends on, read without its transcript: whether it asked
     /// the user a question that was not withdrawn, the reason it later withdrew one, whether it handed work to another seat whose reply had not
     /// reached it, so a later turn answers, and its final reply, or else the result it declared for `task`.
@@ -1277,7 +1172,7 @@ mod tests {
     }
 
     #[test]
-    fn hull_reads_waiting_answers_once_and_a_grouped_handoff_only_when_complete() {
+    fn hull_reads_each_saved_answer_once() {
         let (_directory, store) = open_store();
         let project = ProjectId::new();
         let sender = SeatId::new();
@@ -1298,10 +1193,7 @@ mod tests {
             .unwrap();
         let tasks = [TaskId::new(), TaskId::new(), TaskId::new(), TaskId::new()];
         let replies = tasks.map(|task| {
-            let mut input = Message::from_text(Role::User, "check");
-            if tasks[2..].contains(&task) {
-                input.set_reply_group(&tasks[2..]);
-            }
+            let input = Message::from_text(Role::User, "check");
             store
                 .create_task_with_input(crate::CreateTaskWithInput {
                     project,
@@ -1346,7 +1238,7 @@ mod tests {
         };
         assert_eq!(
             claim().iter().map(Message::id).collect::<Vec<_>>(),
-            [replies[0].id, replies[1].id]
+            [replies[0].id, replies[1].id, replies[3].id,]
         );
         assert!(claim().is_empty());
         assert!(
@@ -1357,7 +1249,7 @@ mod tests {
         let received = claim();
         assert_eq!(
             received.iter().map(Message::id).collect::<Vec<_>>(),
-            [replies[2].id, replies[3].id]
+            [replies[2].id]
         );
         assert!(claim().is_empty());
         assert!(store.pending_messages(None).unwrap().is_empty());
