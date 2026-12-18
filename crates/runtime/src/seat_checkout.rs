@@ -93,33 +93,20 @@ impl Git<'_> {
                 return format!("Its checkout at {} was kept: {error}", checkout.display());
             }
         };
-        // A branch belongs to whoever made it. Leave it checked out for handoff.
-        if let Some(branch) = current_branch(&worktree).await {
-            return format!(
-                "Its worktree at {} was kept because branch {branch} is checked out in it.",
-                worktree.display()
-            );
-        }
-        // A detached HEAD may be the only reference to the seat's commits.
-        let merged = match self
-            .run(&worktree, &["rev-parse", "HEAD"], cancellation)
+        match self
+            .protection_reason(project_root, &worktree, cancellation)
             .await
         {
-            Ok(head) => self
-                .run(
-                    project_root,
-                    &["merge-base", "--is-ancestor", &head, "HEAD"],
-                    cancellation,
-                )
-                .await
-                .is_ok(),
-            Err(_) => false,
-        };
-        if !merged {
-            return format!(
-                "Its worktree at {} was kept because it has commits the project's current commit lacks.",
-                worktree.display()
-            );
+            Ok(Some(reason)) => {
+                return format!(
+                    "Its worktree at {} was kept because {reason}.",
+                    worktree.display()
+                );
+            }
+            Ok(None) => {}
+            Err(error) => {
+                return format!("Its worktree at {} was kept: {error}", worktree.display());
+            }
         }
         let remove = [
             OsString::from("worktree"),
@@ -173,40 +160,66 @@ impl Git<'_> {
                 .find_map(|(name, checkout)| checkout.starts_with(path).then_some(name));
             let reason = if let Some(name) = active_seat {
                 format!("active seat {name}")
-            } else if let Some(branch) = fields
-                .clone()
-                .find_map(|line| line.strip_prefix("branch refs/heads/"))
-            {
-                format!("branch {branch} is checked out")
-            } else if !self
-                .run(
-                    path,
-                    &[
-                        "--no-optional-locks",
-                        "status",
-                        "--porcelain",
-                        "--untracked-files=normal",
-                    ],
-                    cancellation,
-                )
-                .await?
-                .is_empty()
-            {
-                "uncommitted or untracked files".to_owned()
-            } else if let Some(head) = fields.find_map(|line| line.strip_prefix("HEAD "))
-                && !self
-                    .run(root, &["rev-list", "-1", head, "^HEAD"], cancellation)
-                    .await?
-                    .is_empty()
-            {
-                "commits the project's current commit lacks".to_owned()
             } else {
-                "no current protection reason found".to_owned()
+                match self.protection_reason(root, path, cancellation).await {
+                    Ok(Some(reason)) => reason,
+                    Ok(None) => "no current protection reason found".to_owned(),
+                    Err(error) => format!("could not verify whether local work is safe: {error}"),
+                }
             };
             worktrees
                 .push(serde_json::json!({"path":path,"active_seat":active_seat,"reason":reason}));
         }
         Ok(worktrees)
+    }
+
+    /// The reasons a checkout must stay in place. Both removal and inspection use this so Git's
+    /// ignored files get the same protection as visible local work.
+    async fn protection_reason(
+        &self,
+        project_root: &Path,
+        worktree: &Path,
+        cancellation: &CancellationToken,
+    ) -> Result<Option<String>, String> {
+        if let Some(branch) = current_branch(worktree).await {
+            return Ok(Some(format!("branch {branch} is checked out")));
+        }
+        if !self
+            .run(
+                worktree,
+                &[
+                    "--no-optional-locks",
+                    "status",
+                    "--porcelain",
+                    "--untracked-files=all",
+                    "--ignored=matching",
+                ],
+                cancellation,
+            )
+            .await?
+            .is_empty()
+        {
+            return Ok(Some(
+                "local uncommitted, untracked, or ignored files".to_owned(),
+            ));
+        }
+        let head = self
+            .run(worktree, &["rev-parse", "HEAD"], cancellation)
+            .await?;
+        if !self
+            .run(
+                project_root,
+                &["merge-base", "--is-ancestor", &head, "HEAD"],
+                cancellation,
+            )
+            .await
+            .is_ok()
+        {
+            return Ok(Some(
+                "commits the project's current commit lacks".to_owned(),
+            ));
+        }
+        Ok(None)
     }
 
     async fn run(
