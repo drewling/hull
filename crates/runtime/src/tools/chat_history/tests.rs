@@ -142,7 +142,7 @@ async fn search_skips_empty_batches_without_hiding_a_later_match() {
                 route_id: "route".into(),
                 model: "model".into(),
             })?;
-            for _ in 0..u16::from(super::SCAN_RECORDS) * u16::from(super::SCAN_BATCHES) {
+            for _ in 0..super::SCAN_RECORDS * u16::from(super::SCAN_BATCHES) {
                 store.append_transcript(
                     run,
                     AttemptId::FIRST,
@@ -156,7 +156,7 @@ async fn search_skips_empty_batches_without_hiding_a_later_match() {
                     &Message::from_text(Role::Assistant, format!("needle {index}")),
                 )?;
             }
-            for _ in 0..u16::from(super::SCAN_RECORDS) * 3 {
+            for _ in 0..super::SCAN_RECORDS * 3 {
                 store.append_transcript(
                     run,
                     AttemptId::FIRST,
@@ -197,6 +197,14 @@ async fn search_skips_empty_batches_without_hiding_a_later_match() {
     let missing = page(&runtime, Some(project), json!({"query":"missing"})).await;
     assert!(missing["matches"].as_array().unwrap().is_empty());
     assert!(missing["next_cursor"].is_string());
+    let end = page(
+        &runtime,
+        Some(project),
+        json!({"query":"missing","cursor":missing["next_cursor"]}),
+    )
+    .await;
+    assert!(end["matches"].as_array().unwrap().is_empty());
+    assert!(end["next_cursor"].is_null());
 }
 
 #[tokio::test]

@@ -1,10 +1,7 @@
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
-    sync::{
-        Arc, Mutex, PoisonError,
-        atomic::{AtomicUsize, Ordering},
-    },
+    sync::{Arc, Mutex, PoisonError},
     time::Instant,
 };
 
@@ -399,7 +396,6 @@ fn run_worker(
     names.retain(|name| !DIRECT_ONLY.contains(&name.as_str()));
     let available = names.clone();
     let handle = tokio::runtime::Handle::current();
-    let count = AtomicUsize::new(0);
     let deadline = Rc::new(Cell::new(Instant::now() + TOOL_RESULT_LIMIT));
     let script_deadline = deadline.clone();
     // ponytail: only the latest nested image reaches the model; keep all if scripts need several.
@@ -413,14 +409,6 @@ fn run_worker(
             // A script that catches a stopped call's error must not start another.
             if cancellation.is_cancelled() {
                 return Err("the script was stopped".into());
-            }
-            if count.fetch_add(1, Ordering::Relaxed) >= MAX_CALLS {
-                calls.lock().unwrap_or_else(PoisonError::into_inner).refused += 1;
-                return serde_json::to_string(&tool_error(
-                    "tool_limit",
-                    "Code mode permits at most 32 tool calls.",
-                ))
-                .map_err(|error| error.to_string());
             }
             if !available.contains(&name) {
                 return serde_json::to_string(&if DIRECT_ONLY.contains(&name.as_str()) {
@@ -441,6 +429,14 @@ fn run_worker(
             // Listed as unknown until it returns, so a stall still shows the call was started.
             let index = {
                 let mut calls = calls.lock().unwrap_or_else(PoisonError::into_inner);
+                if calls.started.len() >= MAX_CALLS {
+                    calls.refused += 1;
+                    return serde_json::to_string(&tool_error(
+                        "tool_limit",
+                        "Code mode permits at most 32 tool calls.",
+                    ))
+                    .map_err(|error| error.to_string());
+                }
                 calls.started.push(format!("{name}: unknown"));
                 calls.started.len() - 1
             };
