@@ -380,8 +380,8 @@ fn refused_call_outcome(calls: &Mutex<CallLog>, output: &str) -> Option<ToolOutc
         tool_error(
             "tool_limit",
             format!(
-                "Code mode started {MAX_CALLS} tool calls and refused {refused} more. The script did not complete successfully.{}{}",
-                if output.is_empty() { String::new() } else { format!("\nScript output before the refusal:\n{output}") },
+                "Code mode started {MAX_CALLS} tool calls and refused {refused} more. Check tool effects before retrying.{}{}",
+                if output.is_empty() { String::new() } else { format!("\nScript output:\n{output}") },
                 call_summary(calls),
             ),
         )
@@ -415,7 +415,7 @@ fn run_worker(
                 return Err("the script was stopped".into());
             }
             if count.fetch_add(1, Ordering::Relaxed) >= MAX_CALLS {
-                record_refused_call(&calls);
+                calls.lock().unwrap_or_else(PoisonError::into_inner).refused += 1;
                 return serde_json::to_string(&tool_error(
                     "tool_limit",
                     "Code mode permits at most 32 tool calls.",
@@ -478,10 +478,6 @@ fn run_worker(
     );
     let image = image.take();
     (result, image)
-}
-
-fn record_refused_call(calls: &Mutex<CallLog>) {
-    calls.lock().unwrap_or_else(PoisonError::into_inner).refused += 1;
 }
 
 async fn invoke(
@@ -583,6 +579,15 @@ struct RunFailure {
     output: String,
 }
 
+impl From<String> for RunFailure {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            output: String::new(),
+        }
+    }
+}
+
 fn run(
     code: &str,
     tools: &[String],
@@ -590,29 +595,25 @@ fn run(
     invoke: impl Fn(String, String) -> Result<String, String> + 'static,
 ) -> Result<String, RunFailure> {
     if code.len() > MAX_SCRIPT_BYTES {
-        return Err(RunFailure {
-            message: "Code is too long.".into(),
-            output: String::new(),
-        });
+        return Err("Code is too long.".to_owned().into());
     }
-    let runtime = JsRuntime::new().map_err(run_failure)?;
+    let runtime = JsRuntime::new().map_err(|error| error.to_string())?;
     runtime.set_memory_limit(MEMORY_LIMIT);
     runtime.set_max_stack_size(1024 * 1024);
     runtime.set_interrupt_handler(Some(Box::new(move || {
         cancellation.is_cancelled() || Instant::now() >= deadline.get()
     })));
-    let context = Context::full(&runtime).map_err(run_failure)?;
+    let context = Context::full(&runtime).map_err(|error| error.to_string())?;
     context.with(|ctx| {
-        let result = (|| {
-            let bridge = Function::new(ctx.clone(), move |name: String, args: String| {
+        let bridge = Function::new(ctx.clone(), move |name: String, args: String| {
             invoke(name, args).map_err(|_| rquickjs::Error::Unknown)
         })
+        .map_err(|error| error.to_string())?;
+        ctx.globals()
+            .set("__tool", bridge)
             .map_err(|error| error.to_string())?;
-            ctx.globals()
-                .set("__tool", bridge)
-                .map_err(|error| error.to_string())?;
-            let names = serde_json::to_string(tools).map_err(|error| error.to_string())?;
-            let prelude = format!(
+        let names = serde_json::to_string(tools).map_err(|error| error.to_string())?;
+        let prelude = format!(
             r#"globalThis.ALL_TOOLS = {names};
 const output = [];
 globalThis.text = value => output.push(typeof value === 'string' ? value : JSON.stringify(value));
@@ -623,86 +624,24 @@ globalThis.tools = new Proxy(Object.create(null), {{
   ownKeys: () => ALL_TOOLS,
   getOwnPropertyDescriptor: (_, name) => known.has(name) ? {{ configurable: true, enumerable: true, value: undefined }} : undefined
 }});"#
-            );
-            ctx.eval::<(), _>(prelude)
-                .map_err(|error| error.to_string())?;
-            let script = format!("(async () => {{ {code}\n }})()");
-            let promise = ctx
-                .eval::<Promise<'_>, _>(script)
-                .catch(&ctx)
-                .map_err(|error| error.to_string())?;
-            let value = promise
-                .finish::<rquickjs::Value<'_>>()
-                .catch(&ctx)
-                .map_err(|error| error.to_string())?;
-            ctx.globals()
-                .set("__result", value)
-                .map_err(|error| error.to_string())?;
-            ctx.eval::<(), _>("if (__result !== undefined) text(__result)")
-                .catch(&ctx)
-                .map_err(|error| error.to_string())
-        })();
+        );
+        ctx.eval::<(), _>(prelude)
+            .map_err(|error| error.to_string())?;
+        let script = format!("(async () => {{ {code}\n }})()");
+        let result = ctx
+            .eval::<Promise<'_>, _>(script)
+            .and_then(|promise| promise.finish::<rquickjs::Value<'_>>())
+            .and_then(|value| ctx.globals().set("__result", value))
+            .and_then(|()| ctx.eval::<(), _>("if (__result !== undefined) text(__result)"))
+            .catch(&ctx)
+            .map_err(|error| error.to_string());
         let output = ctx
-            .eval::<String, _>("typeof output === 'undefined' ? '' : output.join('\\n')")
-            .unwrap_or_default();
+            .eval::<String, _>("output.join('\\n')")
+            .map_err(|error| error.to_string())?;
+        let output = truncate_output(output);
         match result {
-            Ok(()) => Ok(truncate_output(output)),
-            Err(message) => Err(RunFailure {
-                message,
-                output: truncate_output(output),
-            }),
+            Ok(()) => Ok(output),
+            Err(message) => Err(RunFailure { message, output }),
         }
     })
-}
-
-fn run_failure(error: rquickjs::Error) -> RunFailure {
-    RunFailure {
-        message: error.to_string(),
-        output: String::new(),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::{cell::Cell, rc::Rc, sync::Mutex, time::Instant};
-
-    use tokio_util::sync::CancellationToken;
-
-    use super::{CallLog, MAX_CALLS, call_summary, record_refused_call, run};
-
-    #[test]
-    fn reports_calls_refused_after_the_limit() {
-        let calls = Mutex::new(CallLog {
-            started: (0..MAX_CALLS)
-                .map(|index| format!("call-{index}: success"))
-                .collect(),
-            refused: 0,
-        });
-        for _ in 0..3 {
-            record_refused_call(&calls);
-        }
-
-        let summary = call_summary(&calls);
-        assert!(summary.contains("3 of 35 did not succeed"));
-        assert!(summary.contains("3 calls were not started (call limit)"));
-    }
-
-    #[test]
-    fn retains_emitted_text_when_the_script_throws() {
-        let failure = run(
-            "text('kept'); throw new Error('failed');",
-            &[],
-            (
-                CancellationToken::new(),
-                Rc::new(Cell::new(
-                    Instant::now() + std::time::Duration::from_secs(1),
-                )),
-            ),
-            |_, _| unreachable!(),
-        )
-        .unwrap_err();
-
-        assert_eq!(failure.output, "kept");
-        assert!(failure.message.contains("failed"));
-    }
 }

@@ -542,6 +542,20 @@ async fn code_mode_keeps_oversized_output_and_the_effects_of_its_calls() {
                 "code":"await tools[\"project.write_file\"]({path:\"made.txt\", content:\"done\", expected_hash:null}); return 'x'.repeat(100000);"
             }),
         ),
+        tool_turn(
+            "throw",
+            "code_mode",
+            serde_json::json!({
+                "code":r#"text('kept'); const hidden = 'private'; await tools["project.write_file"]({path:"once.txt", content:"once", expected_hash:null}); throw new Error("late failure");"#
+            }),
+        ),
+        tool_turn(
+            "limit",
+            "code_mode",
+            serde_json::json!({
+                "code":r#"for (let i=0; i<35; i++) await tools["project.read_file"]({path:"made.txt"});"#
+            }),
+        ),
         text_turn("ok"),
     ]));
     let runtime = test_runtime_with_tools(
@@ -554,14 +568,14 @@ async fn code_mode_keeps_oversized_output_and_the_effects_of_its_calls() {
         .await
         .unwrap();
     let transcript = runtime.load_transcript_history(run).await.unwrap();
-    let outcome = transcript
+    let mut outcomes = transcript
         .iter()
         .flat_map(|message| message.content())
-        .find_map(|block| match block {
+        .filter_map(|block| match block {
             ContentBlock::ToolResult(result) => Some(result.outcome().clone()),
             _ => None,
-        })
-        .unwrap();
+        });
+    let outcome = outcomes.next().unwrap();
     let text = format!("{outcome:?}");
     assert!(matches!(outcome, ToolOutcome::Success { .. }), "{text}");
     assert!(
@@ -569,6 +583,20 @@ async fn code_mode_keeps_oversized_output_and_the_effects_of_its_calls() {
         "{text}"
     );
     assert_file_contents(&project_root.join("made.txt"), "done");
+    let failure = format!("{:?}", outcomes.next().unwrap());
+    assert!(
+        failure.contains("kept") && failure.contains("late failure"),
+        "{failure}"
+    );
+    assert!(!failure.contains("private"));
+    assert_eq!(failure.matches("project.write_file: success").count(), 1);
+    assert_file_contents(&project_root.join("once.txt"), "once");
+    let ToolOutcome::Error { code, message } = outcomes.next().unwrap() else {
+        panic!("refused calls must fail the script")
+    };
+    assert_eq!(code, "tool_limit");
+    assert_eq!(message.matches("project.read_file: success").count(), 32);
+    assert!(message.contains("3 calls were not started"), "{message}");
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
