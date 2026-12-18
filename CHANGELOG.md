@@ -2,6 +2,18 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.21 (2026-12-18) — Special Delivery
+
+### Improved
+
+- Delivered can show a report and the parts you requested separately, while the team's internal checks stay in chat.
+- Hull releases now have names alongside their version numbers on GitHub and the changelog page.
+
+### Fixed
+
+- Mission and slice rows keep showing the finished result when you page through Delivered. Dismissing a result also updates its row.
+- Claude checks the combined size of images and files before sending. If older attachments no longer fit, Hull leaves them out of the request and keeps the originals in chat.
+
 ## v0.1.1-beta.20 (2026-12-18)
 
 ### New
