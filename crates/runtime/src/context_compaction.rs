@@ -1,6 +1,6 @@
 //! Prompt-only history compaction helpers. Durable transcript messages are never rewritten here.
 
-use crate::{Runtime, RuntimeError};
+use crate::{Runtime, RuntimeError, request_images::KeepAttachments};
 use hull_core::{
     AttemptId, ContentBlock, Message, MessageId, Role, RunId, TokenUsage, ToolOutcome, ToolResult,
     ToolSchema,
@@ -490,10 +490,14 @@ impl Runtime {
         let (request_messages, images) = loop {
             let mut messages = build_summary_request(&older, &request, what_to_keep.as_deref())
                 .map_err(|error| Box::new(SummaryFailure { error, usage: None }))?;
-            self.project_request_attachments(&route, &mut messages)
-                .await;
             let images = self
-                .load_request_attachments(&*adapter, &route, &mut messages, &[], |_| false)
+                .load_request_attachments(
+                    &*adapter,
+                    &route,
+                    &mut messages,
+                    &[],
+                    KeepAttachments::None,
+                )
                 .await
                 .map_err(|error| Box::new(SummaryFailure { error, usage: None }))?;
             let size = count_request_input(

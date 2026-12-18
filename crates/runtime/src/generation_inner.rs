@@ -4,7 +4,7 @@ use super::{
     generation_activation, generation_finalization, generation_payload, hook_runtime, hooks,
     loop_stop, prompt_context, turn_loop,
 };
-use crate::provider_usage::ResponseSource;
+use crate::{provider_usage::ResponseSource, request_images::KeepAttachments};
 
 mod context;
 mod fallback;
@@ -323,14 +323,13 @@ impl Runtime {
                         stop_continuation.as_ref(),
                     );
                     conversation = full_projection;
-                    self.project_request_attachments(&route, &mut conversation).await;
                     images = self
                         .load_request_attachments(
                             &*provider.adapter,
                             &route,
                             &mut conversation,
                             &images,
-                            current_message,
+                            KeepAttachments::Turn(&current_message),
                         )
                         .await?;
                     let has_existing_summary = prompt_history
@@ -465,17 +464,13 @@ impl Runtime {
                                 todo_nudge.as_ref().map(|(nudge, anchor)| (nudge, *anchor)),
                                 stop_continuation.as_ref(),
                             );
-                            // Compaction rebuilds prompt copies from saved history. Reapply the
-                            // outbound attachment projection before counting or sending it.
-                            self.project_request_attachments(&route, &mut compacted)
-                                .await;
                             images = self
                                 .load_request_attachments(
                                     &*provider.adapter,
                                     &route,
                                     &mut compacted,
                                     &images,
-                                    current_message,
+                                    KeepAttachments::Turn(&current_message),
                                 )
                                 .await?;
                             let compacted_size = context_compaction::count_request_input(

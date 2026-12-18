@@ -3,7 +3,7 @@
 
 use crate::{Runtime, RuntimeError, transcript_artifacts::LoadedAttachment};
 use futures_util::{StreamExt, TryStreamExt};
-use hull_core::{ContentBlock, Message, ToolOutcome};
+use hull_core::{ContentBlock, Message, MessageId, ToolOutcome};
 use hull_providers::{ImageLimits, Provider, Route, RouteId};
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, ImageResult, Limits};
 use std::{io::Cursor, sync::Arc};
@@ -11,17 +11,30 @@ use std::{io::Cursor, sync::Arc};
 /// Images resized at once. A decoded screenshot can take 60 MB.
 const PARALLEL_RESIZES: usize = 4;
 
+/// Which attachments a request keeps when together they exceed the provider's budget.
+pub(crate) enum KeepAttachments<'a> {
+    /// The turn being answered must fit whole; older history gives way, newest kept first.
+    Turn(&'a (dyn Fn(MessageId) -> bool + Sync)),
+    /// A summary request: any attachment that does not fit gives way.
+    None,
+    /// Dispatch of a conversation already fitted for this route when it was counted, so the
+    /// budget is not applied again.
+    Fitted,
+}
+
 impl Runtime {
-    /// Loads what the messages cite, as this route's provider accepts it. Every request and token
-    /// count goes through here. Passing the result back as `loaded` reuses resized copies.
+    /// Projects and loads what the messages cite, as this route's provider accepts it. Every
+    /// request and token count goes through here. Passing the result back as `loaded` reuses
+    /// resized copies.
     pub(super) async fn load_request_attachments(
         &self,
         adapter: &dyn Provider,
         route: &Route,
         messages: &mut [Message],
         loaded: &[LoadedAttachment],
-        current: impl Fn(hull_core::MessageId) -> bool,
+        keep: KeepAttachments<'_>,
     ) -> Result<Vec<LoadedAttachment>, RuntimeError> {
+        self.project_request_attachments(route, messages).await;
         let attachments = self.load_image_attachments(messages, loaded).await?;
         let Some(limits) = adapter.image_limits(route, image_count(messages)) else {
             return Ok(attachments);
@@ -45,11 +58,16 @@ impl Runtime {
             .buffered(PARALLEL_RESIZES)
             .try_collect()
             .await?;
+        let current: &dyn Fn(MessageId) -> bool = match keep {
+            KeepAttachments::Turn(current) => current,
+            KeepAttachments::None => &|_| false,
+            KeepAttachments::Fitted => return Ok(attachments),
+        };
         if let Some(budget) = limits.attachment_budget {
             fit_attachments(messages, &attachments, budget, current).map_err(|names| {
                 RuntimeError::AttachmentsTooLarge {
                     model: route.model.clone(),
-                    names,
+                    names: names.join(", "),
                 }
             })?;
         }
@@ -63,11 +81,7 @@ impl Runtime {
     }
 
     /// Projects saved messages for this route without altering the persisted transcript.
-    pub(crate) async fn project_request_attachments(
-        &self,
-        route: &Route,
-        messages: &mut [Message],
-    ) {
+    async fn project_request_attachments(&self, route: &Route, messages: &mut [Message]) {
         let images = self.accepts_images(&route.id, &route.model).await;
         for message in messages {
             message.project_attachments(|block| match block {
@@ -82,19 +96,19 @@ impl Runtime {
     }
 }
 
-/// Reserve the current turn first, then keep the most recent history that fits.
-/// Identical files can occur in both, and each reference costs another copy on the wire.
+/// Reserve the current turn first, then keep the most recent history that fits. Identical files
+/// can occur in both, and each reference costs another copy on the wire. Fails with the names of
+/// the current-turn attachments that do not fit.
 fn fit_attachments(
     messages: &mut [Message],
     attachments: &[LoadedAttachment],
     mut remaining: usize,
-    current: impl Fn(hull_core::MessageId) -> bool,
-) -> Result<(), String> {
+    current: &dyn Fn(MessageId) -> bool,
+) -> Result<(), Vec<String>> {
     if attachments.is_empty() {
         return Ok(());
     }
-    let mut names = Vec::new();
-    let mut oversized = false;
+    let mut overflow = Vec::new();
     for required in [true, false] {
         for message in messages
             .iter_mut()
@@ -104,30 +118,28 @@ fn fit_attachments(
             message.project_attachments(|block| {
                 let (artifact, name) = match block {
                     ContentBlock::File { artifact, name } => (artifact, name.as_str()),
-                    ContentBlock::Image { artifact } => (artifact, artifact.path.as_str()),
+                    // The composer's name for an image, which keeps no file name.
+                    ContentBlock::Image { artifact } => (artifact, "image"),
                     _ => return None,
                 };
                 let (_, bytes) = attachments
                     .iter()
                     .find(|(candidate, _)| candidate == artifact)?;
-                if required {
-                    names.push(name.to_owned());
-                }
                 if let Some(left) = remaining.checked_sub(bytes.len()) {
                     remaining = left;
                     None
                 } else if required {
-                    oversized = true;
+                    overflow.push(name.to_owned());
                     None
                 } else {
                     Some("[Earlier attachment omitted to fit the model’s request limit.]".into())
                 }
             });
         }
-        if oversized {
-            names.sort();
-            names.dedup();
-            return Err(names.join(", "));
+        if !overflow.is_empty() {
+            overflow.sort();
+            overflow.dedup();
+            return Err(overflow);
         }
     }
     Ok(())
@@ -202,7 +214,7 @@ fn decode(mut decoder: impl ImageDecoder) -> ImageResult<DynamicImage> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hull_core::{ArtifactRef, ContentHash, MessageId, ProjectRelativePath, Role};
+    use hull_core::{ArtifactRef, ContentHash, ProjectRelativePath, Role};
 
     fn attachment(path: &str) -> ArtifactRef {
         ArtifactRef {
@@ -233,8 +245,8 @@ mod tests {
         let attachments = vec![(report, vec![0; 4].into()), (appendix, vec![0; 4].into())];
 
         assert_eq!(
-            fit_attachments(&mut messages, &attachments, 7, |_| true),
-            Err("appendix.pdf, report.pdf".into())
+            fit_attachments(&mut messages, &attachments, 7, &|_| true),
+            Err(vec!["appendix.pdf".to_owned()])
         );
     }
 
@@ -251,7 +263,7 @@ mod tests {
             Message::new(current, Role::User, vec![file.clone()]),
         ];
         let attachments = [(report, vec![0; 4].into())];
-        fit_attachments(&mut messages, &attachments, 4, |id| id == current).unwrap();
+        fit_attachments(&mut messages, &attachments, 4, &|id| id == current).unwrap();
         assert!(matches!(messages[0].content(), [ContentBlock::Text { .. }]));
         assert_eq!(messages[1].content(), &[file]);
     }
