@@ -46,7 +46,7 @@ pub struct RoutineListItem {
     pub definition: RoutineDefinition,
     pub deleted_at: Option<Timestamp>,
     pub last_run: Option<RoutineLastRun>,
-    /// An occurrence that has not reached a terminal state.
+    /// A manual Run now occurrence that has not reached a terminal state.
     pub has_active_run: bool,
     /// A scheduled occurrence for this exact routine revision.
     pub has_scheduled_occurrence: bool,

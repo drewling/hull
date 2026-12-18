@@ -139,6 +139,33 @@ fn routine_list_keeps_an_active_run_now_visible_after_reopen() {
     );
 }
 
+#[test]
+fn a_scheduled_run_does_not_block_run_now() {
+    let fixture = fixture();
+    let due = fixture
+        .store
+        .routine_with_project(fixture.input.routine)
+        .unwrap()
+        .unwrap()
+        .1
+        .definition
+        .next_due
+        .unwrap();
+    fixture
+        .admit_scheduled(scheduled_input(&fixture, due, Timestamp::now()))
+        .unwrap();
+
+    assert!(
+        !fixture
+            .store
+            .list_routines(fixture.project, 0, 1)
+            .unwrap()
+            .routines[0]
+            .has_active_run
+    );
+    fixture.run_now(fixture.input.clone()).unwrap();
+}
+
 fn start_routine_run(fixture: &Fixture) -> (Occurrence, RunId, SeatId) {
     let outcome = fixture.run_now(fixture.input.clone()).unwrap();
     let routine = fixture

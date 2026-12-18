@@ -524,6 +524,23 @@ fn has_active_run(
         .map_err(StoreError::from)
 }
 
+fn has_active_run_now(
+    transaction: &Transaction<'_>,
+    project: ProjectId,
+    routine: RoutineId,
+) -> Result<bool, StoreError> {
+    transaction
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM routine_occurrences
+             WHERE project_id=?1 AND routine_id=?2
+               AND disposition IN ('pending','running')
+               AND command_id NOT LIKE 'scheduled:%')",
+            params![project.to_string(), routine.to_string()],
+            |row| row.get(0),
+        )
+        .map_err(StoreError::from)
+}
+
 fn has_scheduled_occurrence(
     transaction: &Transaction<'_>,
     project: ProjectId,
@@ -575,7 +592,7 @@ fn decode_routine(
     let definition = serde_json::from_str::<RoutineDefinition>(definition)?;
     Ok(RoutineListItem {
         last_run: latest_terminal_run(transaction, project, routine)?,
-        has_active_run: has_active_run(transaction, project, routine)?,
+        has_active_run: has_active_run_now(transaction, project, routine)?,
         has_scheduled_occurrence: has_scheduled_occurrence(
             transaction,
             project,
