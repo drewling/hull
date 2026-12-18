@@ -19,6 +19,7 @@ type CompletedWorkRow = (
     String,
     Option<String>,
     Option<String>,
+    Option<String>,
 );
 
 impl Store {
@@ -56,9 +57,13 @@ fn load_completed_work_page(
             "WITH deliveries AS (
              -- A reply can finish the owner's open request from Hull chat. Keep the result on
              -- the reply, but display it under the request's title and scope. Any task that
-             -- continues that request stays visible, as it did before replies were relabeled.
+             -- continues that request qualifies for delivery too.
              SELECT t.rowid AS task_row, t.id, t.accepted_at, t.outcome_declared_at,
                     label.rowid AS title_row, label.mission_id AS mission, label.slice_id AS slice,
+                    -- Rank public results before dismissal so clearing a revision never
+                    -- revives its predecessor.
+                    ROW_NUMBER() OVER (PARTITION BY label.slice_id, CASE WHEN label.slice_id IS NULL THEN t.id END
+                        ORDER BY t.outcome_declared_at DESC,t.id DESC) AS newest_in_slice,
                     CASE WHEN ?6 IS NULL THEN label.mission_id ELSE label.slice_id END AS summary_scope
              FROM (SELECT *, rowid, reply_message_id IS NOT NULL
                           AND reply_message_id IS json_extract(input_json,'$[0].id') AS reply
@@ -74,21 +79,23 @@ fn load_completed_work_page(
                        AND NOT t.reply)
                    )
                ))
-               AND (?4 IS NULL OR t.outcome_declared_at > ?4)
-               AND t.id NOT IN (SELECT value FROM json_each(?5))
+               AND (?6 IS NULL OR label.mission_id=?6) AND (?7 IS NULL OR label.slice_id=?7)
              ), visible AS (
              SELECT task_row,title_row,mission,slice,summary_scope,MAX(outcome_declared_at) OVER () AS latest,
                     ROW_NUMBER() OVER (ORDER BY accepted_at IS NOT NULL,outcome_declared_at DESC,id DESC) AS position,
                     ROW_NUMBER() OVER (PARTITION BY summary_scope
                         ORDER BY accepted_at IS NOT NULL,outcome_declared_at DESC,id DESC) AS in_scope
-             FROM deliveries WHERE (?6 IS NULL OR mission=?6) AND (?7 IS NULL OR slice=?7)
+             FROM deliveries WHERE newest_in_slice=1
+               AND (?4 IS NULL OR outcome_declared_at > ?4)
+               AND id NOT IN (SELECT value FROM json_each(?5))
              )
              SELECT tasks.rowid,tasks.id,tasks.revision,octet_length(label.title),tasks.accepted_at,tasks.outcome_revision,
                     octet_length(tasks.outcome_result),tasks.outcome_source_task_id,tasks.outcome_actor_json,latest,mission,slice,
                     position > ?3 AND position <= ?3 + ?2 AS on_page,
                     ?7 IS NULL AND summary_scope IS NOT NULL AND in_scope=1 AS summary,
-                    title_row
+                    title_row, slices.name
              FROM visible JOIN tasks ON tasks.rowid=task_row JOIN tasks label ON label.rowid=title_row
+             LEFT JOIN slices ON slices.id=visible.slice
              WHERE on_page OR summary ORDER BY position",
         )?;
         statement
@@ -123,6 +130,7 @@ fn load_completed_work_page(
                             row.get(9)?,
                             row.get(10)?,
                             row.get(11)?,
+                            row.get(15)?,
                         ),
                     ))
                 },
@@ -169,6 +177,7 @@ fn parse_completed_work_row(
         latest_delivery,
         mission,
         slice,
+        slice_name,
     ) = row;
     let scope = Scope::new(
         project,
@@ -189,8 +198,10 @@ fn parse_completed_work_row(
             crate::PersistenceError::MalformedRecord,
         ))?;
     let limit = PROJECT_COMPLETED_WORK_PREVIEW_CHARACTER_LIMIT;
-    let (title, title_truncated) =
-        read_preview(transaction, title_row, "title", title_bytes, limit)?;
+    let (title, title_truncated) = match slice_name {
+        Some(name) => (name, false),
+        None => read_preview(transaction, title_row, "title", title_bytes, limit)?,
+    };
     let accepted_at = accepted_at
         .map(|value| parse_timestamp(&value))
         .transpose()?;
@@ -311,6 +322,7 @@ mod tests {
             })
             .unwrap();
         let scoped = Scope::new(project, Some(mission), None).unwrap();
+        let lead_scope = std::cell::Cell::new(scoped);
         let start = |owner, requester, origin, notice: bool| {
             let task = TaskId::new();
             let message = crate::PendingMessage {
@@ -334,7 +346,7 @@ mod tests {
             let work = hull_core::CreateWorkInput {
                 task,
                 scope: if owner == lead && !notice {
-                    scoped
+                    lead_scope.get()
                 } else {
                     Scope::of_project(project)
                 },
@@ -458,5 +470,58 @@ mod tests {
             .unwrap();
         assert_eq!(reply.title, "Research");
         assert_eq!(reply.scope, scoped);
+
+        let slice = hull_core::SliceId::new();
+        store
+            .create_slice(hull_core::CreateSliceInput {
+                parent: scoped,
+                slice,
+                name: "Reorder list".into(),
+            })
+            .unwrap();
+        let list = Scope::new(project, Some(mission), Some(slice)).unwrap();
+        lead_scope.set(list);
+        let original = deliver(lead, SeatId::HULL_LEAD, None, false, Some(User));
+        store.accept_task(original, Actor::User).unwrap();
+        let update = deliver(lead, SeatId::HULL_LEAD, None, false, Some(User));
+        deliver(lead, SeatId::HULL_LEAD, None, false, Some(Team));
+        for scope in [home, scoped, list] {
+            let page = store.project_completed_work(scope, 0, &cleared).unwrap();
+            let mut cards = page.items.iter().filter(|item| item.scope == list);
+            let card = cards.next().unwrap();
+            assert_eq!(card.task, update);
+            assert_eq!(card.title, "Reorder list");
+            assert!(cards.next().is_none());
+            if scope != list {
+                assert_eq!(page.summaries, [(list, "Reorder list".into())]);
+            }
+        }
+        let dismissed = hull_core::ClearedResults {
+            tasks: vec![update],
+            through: None,
+        };
+        assert!(
+            store
+                .project_completed_work(list, 0, &dismissed)
+                .unwrap()
+                .items
+                .is_empty()
+        );
+        let through = store
+            .project_completed_work(list, 0, &cleared)
+            .unwrap()
+            .items[0]
+            .latest_delivery;
+        let through = hull_core::ClearedResults {
+            tasks: vec![],
+            through: Some(through),
+        };
+        assert!(
+            store
+                .project_completed_work(list, 0, &through)
+                .unwrap()
+                .items
+                .is_empty()
+        );
     }
 }
