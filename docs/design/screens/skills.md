@@ -4,6 +4,7 @@ Primary action: Inspect a skill or start an addition; installing requires an exp
 
 ## Layout
 Skills shows a title and description, filter, Discover skills action, result count, completeness notice and rows with name, description, scope/status and enabled switch. Manage skill folders opens a dialog to add or remove User and Project folders; removing a folder leaves its files in place.
+The filter, command palette and slash suggestions match names and descriptions. Exact names come first. Words may be reordered or hyphenated, and longer words tolerate a single typo. Choosing a suggestion fills the composer. Typing a space after a slash command starts its arguments.
 A skill row opens its details: description, status, source, View definition, Reveal in Finder for file-backed definitions, and Delete definition when allowed. Confirming deletion removes only that SKILL.md.
 Discover shows Back to skills, filter, Manage repositories and Add repository. Suggestions are not registered until Add and scan; scans start only on an explicit action. Candidate rows show source metadata and an add preview.
 Choose a registered User or current Project Skills folder. Show the sanitized destination resolved by Hull and install status before confirmation. Ellipsize the parent from the start when needed; show the complete final component, wrapping it as needed. Keep the full destination available as an accessible label and tooltip. The body scrolls while the footer stays pinned; existing targets are never overwritten.

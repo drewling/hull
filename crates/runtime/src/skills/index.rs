@@ -53,11 +53,11 @@ impl SkillRegistry {
     }
 
     /// Returns the metadata-only index supplied to the model: every skill's name and description,
-    /// so a skill the user names can always be matched.
+    /// so a task can match a skill even when the user forgets its name.
     #[must_use]
     pub fn model_index(&self) -> String {
         let mut index = String::from(
-            "Available skills. When the user names one, as `/name` or in words, load it with the skill tool first and follow it. Use skill without a name to list metadata:\n",
+            "Available skills. Load and follow skills the user names (including `/name`) or whose descriptions clearly fit the task. Use the skill tool first. Skip weak matches and avoid guessing between ambiguous choices.\n",
         );
         for entry in self
             .entries

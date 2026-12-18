@@ -7,7 +7,6 @@ use std::collections::HashMap;
 use crate::keymap::{self, ActionId, KeymapState};
 
 const MAX_VISIBLE_SEATS: usize = 50;
-const MIN_PROMPT_COMMAND_MATCH_SCORE: i32 = 200;
 const NO_PROJECT_REASON: &str = "Open a project folder first.";
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -787,6 +786,7 @@ pub fn rank_results(items: &[PaletteResult], query: &str) -> Vec<PaletteResult> 
         return items.to_vec();
     }
 
+    let command_query = query.to_lowercase();
     let mut scored = items
         .iter()
         .enumerate()
@@ -804,7 +804,11 @@ pub fn rank_results(items: &[PaletteResult], query: &str) -> Vec<PaletteResult> 
             };
             let label = item.label.to_lowercase();
             let detail = item.detail.to_lowercase();
-            let score = direct_command_query.then_some(1_000).or_else(|| {
+            let score = if direct_command_query {
+                1_000
+            } else if let PaletteResultId::PromptCommand(name) = &item.id {
+                crate::command_origin::command_score(name, &detail, &command_query)?
+            } else {
                 words.iter().try_fold(0, |total, word| {
                     let label_tier = if label == *word {
                         Some(5)
@@ -828,13 +832,8 @@ pub fn rank_results(items: &[PaletteResult], query: &str) -> Vec<PaletteResult> 
                         None
                     }?;
                     Some(total + label_tier * 100)
-                })
-            })?;
-            if matches!(&item.id, PaletteResultId::PromptCommand(_))
-                && score < MIN_PROMPT_COMMAND_MATCH_SCORE
-            {
-                return None;
-            }
+                })?
+            };
             Some((
                 !item.availability.is_available(),
                 order,
