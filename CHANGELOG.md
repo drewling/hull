@@ -7,7 +7,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 ### Improved
 
 - Dictate for as long as you like. There is no 60-second limit or countdown, and a several-minute recording comes back in full a few seconds after you stop.
-- Attach images and files up to 32 MB, so a full-resolution screenshot goes through. Each model still gets a copy sized to what it accepts.
+- Attach images up to 32 MB, so a full-resolution screenshot goes through. Each model still gets a copy sized to what it accepts.
 - Long chats keep more after they are summarized: the summary grows with the model's context window instead of stopping at 4,000 tokens.
 - Project instructions are no longer cut at 32 KB. AGENTS.md, CLAUDE.md and Hull instructions load in full up to 1 MB.
 - An image a seat shows in its reply looks like one you sent, with the same border, and you can Tab to it and open it with Return or Space.

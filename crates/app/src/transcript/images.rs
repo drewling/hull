@@ -168,8 +168,8 @@ impl TranscriptView {
                     else {
                         return Err("This image is not a local file.".to_owned());
                     };
-                    // Larger local files are left as links rather than read into memory.
-                    data.seat_image_file(seat, path, hull_runtime::MAX_ATTACHMENT_BYTES as u64)
+                    // Larger local files show their alt text and are not read.
+                    data.seat_image_file(seat, path, hull_runtime::MAX_IMAGE_BYTES as u64)
                         .await
                 }
             }

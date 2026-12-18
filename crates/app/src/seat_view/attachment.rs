@@ -19,13 +19,15 @@ use super::SeatView;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum AttachmentError {
     FileTooLarge,
+    ImageTooLarge,
     ReadFailed,
 }
 
 impl AttachmentError {
     pub(crate) fn message(self) -> &'static str {
         match self {
-            Self::FileTooLarge => "over 32 MiB",
+            Self::FileTooLarge => "over 5 MiB",
+            Self::ImageTooLarge => "over 32 MiB",
             Self::ReadFailed => "unreadable",
         }
     }
@@ -59,7 +61,7 @@ pub(crate) fn read_attachment(path: &Path) -> Result<PendingAttachment, Attachme
         return Err(AttachmentError::ReadFailed);
     }
     let mut bytes = Vec::new();
-    file.take(hull_runtime::MAX_ATTACHMENT_BYTES as u64 + 1)
+    file.take(hull_runtime::MAX_IMAGE_BYTES as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| AttachmentError::ReadFailed)?;
     classify(safe_basename(path), bytes)
@@ -71,7 +73,7 @@ pub(crate) fn attachment_prompt_options() -> PathPromptOptions {
         files: true,
         directories: false,
         multiple: true,
-        prompt: Some("Files up to 32 MiB.".into()),
+        prompt: Some("Images up to 32 MiB, other files up to 5 MiB.".into()),
     }
 }
 
@@ -97,11 +99,8 @@ fn read_paths(paths: &[PathBuf]) -> Vec<Result<PendingAttachment, AttachmentFail
         .collect()
 }
 
-/// An image when the bytes are a PNG or JPEG, otherwise a file; both stop at 32 MiB.
+/// An image when the bytes are a PNG or JPEG, up to 32 MiB; otherwise a file, up to 5 MiB.
 fn classify(display_name: String, bytes: Vec<u8>) -> Result<PendingAttachment, AttachmentError> {
-    if bytes.len() > hull_runtime::MAX_ATTACHMENT_BYTES {
-        return Err(AttachmentError::FileTooLarge);
-    }
     let media_type = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         Some("image/png")
     } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
@@ -109,6 +108,15 @@ fn classify(display_name: String, bytes: Vec<u8>) -> Result<PendingAttachment, A
     } else {
         None
     };
+    match media_type {
+        Some(_) if bytes.len() > hull_runtime::MAX_IMAGE_BYTES => {
+            return Err(AttachmentError::ImageTooLarge);
+        }
+        None if bytes.len() > hull_runtime::MAX_FILE_BYTES => {
+            return Err(AttachmentError::FileTooLarge);
+        }
+        _ => {}
+    }
     let contents = if let Some(media_type) = media_type {
         AttachmentContent::Image {
             media_type: media_type.to_owned(),

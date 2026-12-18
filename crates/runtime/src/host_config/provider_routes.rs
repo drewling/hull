@@ -329,7 +329,10 @@ fn load_host_provider_routes_with_sources(
         -> Result<OpenAiSiwcSessionManager, hull_providers::adapters::OAuthError>,
     openrouter_credentials: &Arc<dyn CredentialSource>,
 ) -> Result<HostProviderRoutes, HostProviderConfigError> {
-    drop_copied_defaults(data_dir)?;
+    if let Err(error) = drop_copied_defaults(data_dir) {
+        // A symlinked, read-only or invalid file still loads, or reports its own error, below.
+        tracing::warn!(%error, "provider routes kept their copied defaults");
+    }
     let Some((file, _)) = read_routes(&host_provider_routes_path(data_dir))? else {
         return Ok(HostProviderRoutes::empty());
     };

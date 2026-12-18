@@ -134,7 +134,7 @@ impl super::RuntimeHostData {
             .map_err(|_| "Hull stopped before the file could be attached.".to_owned())?
             .map_err(|error| match error {
                 hull_runtime::RuntimeError::FileTooLarge => {
-                    "File exceeds 32 MiB. Choose a smaller file.".to_owned()
+                    "File exceeds 5 MiB. Choose a smaller file.".to_owned()
                 }
                 _ => "The file could not be attached.".to_owned(),
             })

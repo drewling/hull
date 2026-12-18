@@ -143,7 +143,7 @@ fn a_small_model_keeps_room_for_input() {
 #[test]
 fn the_summary_budget_scales_with_the_window_within_the_output_limit() {
     for (window, output, summary) in [
-        (32_000, 32_000, 2_000),
+        (32_000, 32_000, 4_000),
         (272_000, 128_000, 17_000),
         (1_000_000, 32_000, 32_000),
     ] {

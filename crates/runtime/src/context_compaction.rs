@@ -91,8 +91,9 @@ impl CompactionLimits {
             output_reserve: configured_output.map_or(max_output, |tokens| tokens.min(max_output)),
             max_output,
             recent_target: (context_window / 10).max(TARGET_RECENT_TOKENS.min(context_window / 4)),
-            // A sixteenth of the window keeps a long chat's decisions and file names.
-            summary_output: (context_window / 16).min(max_output),
+            // A sixteenth of the window keeps a long chat's decisions and file names; small and
+            // unknown windows keep the 4,000 tokens they always had.
+            summary_output: (context_window / 16).max(4_000).min(max_output),
         }
     }
 

@@ -54,18 +54,19 @@ impl SharedModel {
         root: &Path,
         samples: Vec<i16>,
     ) -> Result<String, VoiceError> {
-        let mut loaded = self.loaded.lock().await;
-        let transcriber = match loaded.take() {
-            Some(loaded) => loaded.transcriber,
-            None => ParakeetTranscriber::load(root).await?,
+        let mut guard = self.loaded.lock().await;
+        let loaded = match guard.take() {
+            Some(loaded) => guard.insert(loaded),
+            None => guard.insert(Loaded {
+                transcriber: ParakeetTranscriber::load(root).await?,
+                last_used: Instant::now(),
+            }),
         };
-        let text = transcribe(&transcriber, samples).await;
+        // The model stays in place while it decodes, so a cancelled piece cannot drop it.
+        let text = transcribe(&loaded.transcriber, samples).await;
         let last_used = Instant::now();
-        *loaded = Some(Loaded {
-            transcriber,
-            last_used,
-        });
-        drop(loaded);
+        loaded.last_used = last_used;
+        drop(guard);
         tokio::spawn(self.unload_when_idle(last_used + IDLE_UNLOAD));
         text
     }

@@ -14,8 +14,10 @@ use std::{
     sync::Arc,
 };
 
-/// Most an attachment or image may hold. Each provider gets images resized to its own limits.
-pub const MAX_ATTACHMENT_BYTES: usize = 32 * 1024 * 1024;
+/// Most an image may hold. Each provider gets a copy resized to its own limits.
+pub const MAX_IMAGE_BYTES: usize = 32 * 1024 * 1024;
+/// Most any other attached file may hold. Providers receive it unchanged.
+pub const MAX_FILE_BYTES: usize = 5 * 1024 * 1024;
 
 pub(crate) type LoadedAttachment = (ArtifactRef, Arc<[u8]>);
 
@@ -24,8 +26,7 @@ impl Runtime {
     /// owner, so a shared buffer is written without a copy.
     ///
     /// # Errors
-    /// Returns an error if the image is invalid, exceeds `MAX_ATTACHMENT_BYTES`, or cannot be
-    /// stored.
+    /// Returns an error if the image is invalid, exceeds `MAX_IMAGE_BYTES`, or cannot be stored.
     pub async fn write_image_attachment(
         &self,
         bytes: impl AsRef<[u8]> + Send + 'static,
@@ -36,10 +37,10 @@ impl Runtime {
             "image/jpeg" => bytes.as_ref().starts_with(&[0xff, 0xd8, 0xff]),
             _ => false,
         };
-        if !valid {
+        if !valid || bytes.as_ref().len() > MAX_IMAGE_BYTES {
             return Err(RuntimeError::ArtifactWrite);
         }
-        let mut artifact = self.write_file_attachment(bytes).await?;
+        let mut artifact = self.store_attachment(bytes).await?;
         artifact.media_type = Some(media_type);
         Ok(artifact)
     }
@@ -47,14 +48,21 @@ impl Runtime {
     /// Stores a user-selected file as an opaque attachment.
     ///
     /// # Errors
-    /// Returns an error if the file exceeds `MAX_ATTACHMENT_BYTES` or cannot be stored.
+    /// Returns an error if the file exceeds `MAX_FILE_BYTES` or cannot be stored.
     pub async fn write_file_attachment(
         &self,
         bytes: impl AsRef<[u8]> + Send + 'static,
     ) -> Result<ArtifactRef, RuntimeError> {
-        if bytes.as_ref().len() > MAX_ATTACHMENT_BYTES {
+        if bytes.as_ref().len() > MAX_FILE_BYTES {
             return Err(RuntimeError::FileTooLarge);
         }
+        self.store_attachment(bytes).await
+    }
+
+    async fn store_attachment(
+        &self,
+        bytes: impl AsRef<[u8]> + Send + 'static,
+    ) -> Result<ArtifactRef, RuntimeError> {
         let path = ProjectRelativePath::new(format!("attachments/{}", uuid::Uuid::now_v7()))
             .map_err(artifact_write_cause)?;
         let content_hash = ContentHash::sha256(bytes.as_ref());
@@ -381,10 +389,10 @@ fn read_attachment(root: &Path, artifact: &ArtifactRef) -> Option<Arc<[u8]>> {
     }
     let file = crate::workflows::open_artifact_file(root, artifact).ok()?;
     let mut bytes = Vec::new();
-    file.take((MAX_ATTACHMENT_BYTES + 1) as u64)
+    file.take((MAX_IMAGE_BYTES + 1) as u64)
         .read_to_end(&mut bytes)
         .ok()?;
-    if bytes.len() > MAX_ATTACHMENT_BYTES || ContentHash::sha256(&bytes) != artifact.content_hash {
+    if bytes.len() > MAX_IMAGE_BYTES || ContentHash::sha256(&bytes) != artifact.content_hash {
         return None;
     }
     Some(Arc::from(bytes))
