@@ -13,7 +13,7 @@ fn grep_sync(
     context: usize,
     mode: &str,
     limit: usize,
-) -> Result<String, ()> {
+) -> Result<String, super::SearchError> {
     super::grep_sync(
         &std::fs::canonicalize(root).unwrap(),
         path,
@@ -32,7 +32,7 @@ fn glob_sync(
     path: Option<&str>,
     pattern: &str,
     limit: usize,
-) -> Result<String, ()> {
+) -> Result<String, super::SearchError> {
     super::glob_sync(
         &std::fs::canonicalize(root).unwrap(),
         path,
@@ -223,6 +223,42 @@ fn glob_patterns_reject_parent_components_and_absolute_paths() {
     assert!(compile_relative_glob("../secret").is_err());
     assert!(compile_relative_glob("src/../../secret").is_err());
     assert!(compile_relative_glob("/etc/passwd").is_err());
+}
+
+#[tokio::test]
+async fn search_reports_the_argument_that_needs_fixing() {
+    let invalid_regex = super::run_scan(
+        tokio_util::sync::CancellationToken::new(),
+        |_| Err(super::SearchError::Pattern),
+        "search_failed",
+        "project search could not be completed",
+    )
+    .await;
+    let invalid_glob = super::run_scan(
+        tokio_util::sync::CancellationToken::new(),
+        |_| Err(super::SearchError::Glob),
+        "glob_failed",
+        "project glob could not be completed",
+    )
+    .await;
+    let invalid_path = super::run_scan(
+        tokio_util::sync::CancellationToken::new(),
+        |_| Err(super::SearchError::Path),
+        "search_failed",
+        "project search could not be completed",
+    )
+    .await;
+
+    for (outcome, expected) in [
+        (invalid_regex, "`pattern`"),
+        (invalid_glob, "`glob`"),
+        (invalid_path, "`path`"),
+    ] {
+        let hull_core::ToolOutcome::Error { message, .. } = outcome else {
+            panic!("expected error");
+        };
+        assert!(message.contains(expected), "got: {message}");
+    }
 }
 
 #[test]
