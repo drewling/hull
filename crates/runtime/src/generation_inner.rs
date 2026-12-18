@@ -76,7 +76,6 @@ impl Runtime {
             context,
             transcript_history,
             mut prior_chat_history,
-            prior_transcript_sequence,
             default_system_message,
             cancellation,
         } = activation;
@@ -105,7 +104,6 @@ impl Runtime {
                 &messages,
                 &transcript_history,
             );
-            let mut transcript_sequence = prior_transcript_sequence;
             let mut compaction_hooks = hook_runtime::AutomaticCompactionHooks::default();
             let configured_limit = if pre_dispatch_error.is_some() {
                 SeatTurnLimit::Unlimited
@@ -249,7 +247,6 @@ impl Runtime {
                         delivered_answer = None;
                     }
                     for message in steered.into_iter().chain(incoming) {
-                        transcript_sequence = transcript_sequence.saturating_add(1);
                         current_transcript_ids.insert(message.id());
                         compaction_history.push(message);
                     }
@@ -511,7 +508,6 @@ impl Runtime {
                                 }
                                 return Err(error);
                             }
-                            transcript_sequence = transcript_sequence.saturating_add(1);
                             compaction_history.push(summary_message.clone());
                             conversation = compacted;
                             last_context_tokens = None;
@@ -598,7 +594,6 @@ impl Runtime {
                                     self, run, &route, &next_route,
                                     crate::provider_error_class::provider_error_class(provider_failure),
                                 ).await?;
-                                transcript_sequence = transcript_sequence.saturating_add(1);
                                 route = next_route;
                                 provider = next_provider;
                                 // The next provider gets the originals, not copies made for this one.
@@ -618,7 +613,6 @@ impl Runtime {
                                 && matches!(&error, RuntimeError::Provider(ProviderError::MaxTokens { .. }))
                             {
                                 let note = Message::from_text(Role::System, "Your last response stopped at the output limit, and no tool call in it ran. Tools are now unavailable. Using the tool results above, reply briefly: give the answer if the evidence supports it, otherwise say what finished and what is still missing.");
-                                transcript_sequence = transcript_sequence.saturating_add(1);
                                 self.persist_transcript(run, attempt, note.clone()).await?;
                                 compaction_history.push(note.clone());
                                 current_transcript_ids.insert(note.id());
@@ -649,7 +643,6 @@ impl Runtime {
                     {
                         answer_requested = true;
                         let note = Message::from_text(Role::System, request);
-                        transcript_sequence = transcript_sequence.saturating_add(1);
                         self.persist_transcript(run, attempt, note.clone()).await?;
                         current_transcript_ids.insert(note.id());
                         compaction_history.push(note);
@@ -668,7 +661,6 @@ impl Runtime {
                                 cancellation: &cancellation,
                             },
                             response::ProviderResponseState {
-                                transcript_sequence: &mut transcript_sequence,
                                 conversation: &conversation,
                                 final_text: &mut final_text,
                                 final_reasoning: &mut final_reasoning,
@@ -710,7 +702,6 @@ impl Runtime {
                             cancellation: &cancellation,
                         },
                         tool_turn::ToolTurnState {
-                            transcript_sequence: &mut transcript_sequence,
                             compaction_history: &mut compaction_history,
                             current_transcript_ids: &mut current_transcript_ids,
                             conversation: &mut conversation,
