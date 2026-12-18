@@ -1166,8 +1166,8 @@ async fn image_open_failure_and_provider_rejection_preserve_the_composer_draft(
         window.draw(cx).clear(cx);
         gpui_kit::base::test_support::snapshots(window)
             .into_iter()
-            .find(|item| item.visible() && item.label() == Some("Copy message"))
-            .expect("an attachment alone changes recovery to Copy message")
+            .find(|item| item.visible() && item.label() == Some("Copy text and add files"))
+            .expect("mixed recovery names both actions")
             .bounds()
     });
     window.simulate_click(copy.center(), Modifiers::default());
