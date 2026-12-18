@@ -2665,6 +2665,7 @@ async fn a_request_waits_for_the_command_its_turn_left_running() {
             runtime.has_outstanding_work(),
             "update must wait for the detached command"
         );
+        assert_eq!(runtime.working_seats(), [(Some(ids.project), ids.bravo)]);
         if stop {
             runtime.stop_seat(ids.project, ids.alpha).await.unwrap();
             assert!(
@@ -2674,6 +2675,7 @@ async fn a_request_waits_for_the_command_its_turn_left_running() {
             );
             runtime.stop_project(ids.project).await.unwrap();
             assert!(runtime.background_run(ids.project, None).is_none());
+            assert!(runtime.working_seats().is_empty());
             std::fs::write(root.path().join("go"), "").unwrap();
             runtime
                 .queue_seat_message(

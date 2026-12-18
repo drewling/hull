@@ -504,6 +504,12 @@ impl ShellTasks {
             .collect()
     }
 
+    pub(super) fn outstanding_seats(&self) -> impl Iterator<Item = crate::SeatKey> {
+        self.outstanding_tasks(|_, _| true)
+            .into_iter()
+            .map(|task| (task.owner_project, task.owner))
+    }
+
     pub(super) fn outstanding_run(
         &self,
         matches: impl Fn(Option<ProjectId>, SeatId) -> bool,

@@ -8,7 +8,7 @@ Sidebar, top to bottom: **Hull** conversation, **Inbox** (global count), then **
 
 - One rolled-up needs-you count sits on the open project row; seats carry no waiting badges. [Project home](screens/project-home.md) lists questions under Needs you and missions in their own section.
 - Seat rows are one line: the seat role, then the current task in muted text when there is one. A status dot only for a seat confirmed working.
-- Agents manage the team, so the tree only displays it. The one manual team control is a seat's provider and model. Stopping work, for one seat or the whole team (Stop team), is a run control rather than team management, and is always allowed while something runs. Keep the same Stop controls available for background commands after the turn ends, until delivery or cancellation.
+- Agents manage the team, so the tree only displays it. The one manual team control is a seat's provider and model. Stopping work, for one seat or the whole team (Stop team), is a run control rather than team management, and is always allowed while something runs. Keep the same Stop controls available for background commands after the turn ends, until delivery or cancellation. The [menu bar status](previews/menu-bar-and-quit-hint-light.png) counts each working seat once, including seats with those commands.
 - Unknown values (cost, count, status) show as unknown or loading, never as zero.
 
 - Open Hull chat with ⌘⇧H. Use ⌘1–9 for active projects in sidebar order and ⌥⌘1–9 for seats in the selected project. ⌘K finds projects and current seats by name and shows their shortcuts. Archived projects have no numbers.
