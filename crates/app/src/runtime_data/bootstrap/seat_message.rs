@@ -547,9 +547,7 @@ async fn composer_message(runtime: &hull_runtime::Runtime, message: &Message) ->
             _ => continue,
         };
         let display_name = name.cloned().unwrap_or_else(|| "image".to_owned());
-        let bytes = if artifact.media_type.as_deref()
-            == Some(hull_runtime::LOCAL_FILE_ATTACHMENT_MEDIA_TYPE)
-        {
+        let bytes = if artifact.is_local_file() {
             runtime.load_attachment_bytes(artifact.clone()).await.ok()
         } else {
             let one = Message::new(message.id(), Role::User, vec![block.clone()]);

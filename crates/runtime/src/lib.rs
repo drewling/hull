@@ -121,7 +121,7 @@ mod tool_activity;
 mod tool_dispatch;
 mod tool_schema;
 mod transcript_artifacts;
-pub use transcript_artifacts::{LOCAL_FILE_ATTACHMENT_MEDIA_TYPE, MAX_FILE_BYTES, MAX_IMAGE_BYTES};
+pub use transcript_artifacts::{MAX_FILE_BYTES, MAX_IMAGE_BYTES};
 mod turn_loop;
 pub mod update;
 mod user_profile;

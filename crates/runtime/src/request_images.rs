@@ -62,7 +62,7 @@ impl Runtime {
         for message in messages {
             message.project_attachments(|block| match block {
                 ContentBlock::Image { .. } if !images => Some("[Earlier image omitted on this text-only model.]".into()),
-                ContentBlock::File { artifact, name } if artifact.media_type.as_deref() == Some(crate::LOCAL_FILE_ATTACHMENT_MEDIA_TYPE) => {
+                ContentBlock::File { artifact, name } if artifact.is_local_file() => {
                     let path = self.attachment_path(artifact);
                     Some(format!("Local attachment {name:?} at {path:?}. Read only relevant ranges with project.read_file or extract selected PDF pages with PDFKit via shell."))
                 }

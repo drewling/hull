@@ -134,3 +134,13 @@ pub struct ArtifactRef {
     pub content_hash: ContentHash,
     pub media_type: Option<String>,
 }
+
+impl ArtifactRef {
+    /// Marks a durable attachment the model reads through the local file tool, never inline.
+    pub const LOCAL_FILE_MEDIA_TYPE: &str = "application/x-hull-local-file";
+
+    #[must_use]
+    pub fn is_local_file(&self) -> bool {
+        self.media_type.as_deref() == Some(Self::LOCAL_FILE_MEDIA_TYPE)
+    }
+}

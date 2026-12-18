@@ -18,10 +18,9 @@ use std::{
 pub const MAX_IMAGE_BYTES: usize = 32 * 1024 * 1024;
 /// Most any other attached file may hold. Providers receive it unchanged.
 pub const MAX_FILE_BYTES: usize = 32 * 1024 * 1024;
-/// Text files at or below this size are included directly in a provider request.
-pub const MAX_INLINE_FILE_BYTES: usize = 64 * 1024;
-/// The media type marks a durable file that the model reads through the local file tool.
-pub const LOCAL_FILE_ATTACHMENT_MEDIA_TYPE: &str = "application/x-hull-local-file";
+/// Attached files at or below this size go directly into a provider request; larger ones stay
+/// local for the model to read.
+pub(crate) const MAX_INLINE_FILE_BYTES: usize = 64 * 1024;
 
 pub(crate) type LoadedAttachment = (ArtifactRef, Arc<[u8]>);
 
@@ -64,7 +63,7 @@ impl Runtime {
         let local = bytes.as_ref().len() > MAX_INLINE_FILE_BYTES;
         let mut artifact = self.store_attachment(bytes).await?;
         if local {
-            artifact.media_type = Some(LOCAL_FILE_ATTACHMENT_MEDIA_TYPE.into());
+            artifact.media_type = Some(ArtifactRef::LOCAL_FILE_MEDIA_TYPE.into());
         }
         Ok(artifact)
     }
@@ -156,7 +155,7 @@ impl Runtime {
         {
             for block in message.content() {
                 if let ContentBlock::File { artifact, .. } = block
-                    && artifact.media_type.as_deref() != Some(LOCAL_FILE_ATTACHMENT_MEDIA_TYPE)
+                    && !artifact.is_local_file()
                     && !artifacts.contains(artifact)
                 {
                     artifacts.push(artifact.clone());
@@ -420,7 +419,7 @@ fn read_attachment(root: &Path, artifact: &ArtifactRef) -> Option<Arc<[u8]>> {
             "image/png"
                 | "image/jpeg"
                 | "application/octet-stream"
-                | "application/x-hull-local-file"
+                | ArtifactRef::LOCAL_FILE_MEDIA_TYPE
         )
     ) {
         return None;
