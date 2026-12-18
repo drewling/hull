@@ -9,7 +9,7 @@ use gpui::{
     Styled, StyledImage as _, Window, div, img, px,
 };
 use gpui_component::{button::Button, button::ButtonVariants as _};
-use hull_core::{ArtifactRef, ContentBlock, Message, MessageId, ToolOutcome};
+use hull_core::{ArtifactRef, ContentBlock, Message, MessageId, Role};
 
 use super::TranscriptView;
 use crate::{dialogs::WindowDialogExt as _, theme::ActiveHullTheme as _};
@@ -54,24 +54,10 @@ pub(super) type MessageImages = Rc<HashMap<SharedString, Thumbnail>>;
 
 /// The images a message carries, in order.
 pub(super) fn message_images(message: &Message) -> impl Iterator<Item = &ArtifactRef> {
-    fn collect<'a>(blocks: &'a [ContentBlock], artifacts: &mut Vec<&'a ArtifactRef>) {
-        for block in blocks {
-            match block {
-                ContentBlock::Image { artifact } => artifacts.push(artifact),
-                ContentBlock::ToolResult(result) => {
-                    if let ToolOutcome::Success { content } = result.outcome() {
-                        collect(content, artifacts);
-                    }
-                }
-                ContentBlock::Text { .. }
-                | ContentBlock::File { .. }
-                | ContentBlock::ToolCall(_) => {}
-            }
-        }
-    }
-
     let mut artifacts = Vec::new();
-    collect(message.content(), &mut artifacts);
+    for block in message.content() {
+        block.visit_images(&mut |artifact| artifacts.push(artifact));
+    }
     artifacts.into_iter()
 }
 
@@ -386,6 +372,14 @@ pub(super) fn render_message_images(
                 .into_any_element(),
         });
     }
+    if any && message.role() == Role::Tool {
+        row = row.child(
+            div()
+                .text_size(px(crate::theme::META_SIZE))
+                .text_color(theme.text_muted)
+                .child("Saved image"),
+        );
+    }
     any.then_some(row)
 }
 
@@ -468,11 +462,12 @@ mod tests {
             content_hash: ContentHash::sha256(b"saved image"),
             media_type: Some("image/png".into()),
         };
+        let call_id = ToolCallId::new();
         let message = Message::new(
             MessageId::new(),
             Role::Tool,
             vec![ContentBlock::ToolResult(ToolResult::new(
-                ToolCallId::new(),
+                call_id,
                 ToolOutcome::Success {
                     content: vec![ContentBlock::ToolResult(ToolResult::new(
                         ToolCallId::new(),
@@ -486,6 +481,15 @@ mod tests {
             ))],
         );
 
-        assert_eq!(message_images(&message).collect::<Vec<_>>(), [&artifact]);
+        let run = hull_core::RunId::new();
+        let mut pairs = super::super::TranscriptToolPairs::default();
+        pairs.results.insert(
+            (run, call_id),
+            super::super::Pairing::Result { row: 1, block: 0 },
+        );
+        let visible =
+            super::super::transcript_message_without_paired_results(&message, run, &pairs).unwrap();
+        assert_eq!(visible.id(), message.id());
+        assert_eq!(message_images(&visible).collect::<Vec<_>>(), [&artifact]);
     }
 }

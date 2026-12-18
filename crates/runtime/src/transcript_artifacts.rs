@@ -387,30 +387,14 @@ pub(super) fn image_artifacts(messages: &[Message]) -> Vec<ArtifactRef> {
 
 /// Adds the images a user or tool message cites that `artifacts` does not hold yet.
 pub(super) fn push_image_artifacts(message: &Message, artifacts: &mut Vec<ArtifactRef>) {
-    fn collect(blocks: &[ContentBlock], artifacts: &mut Vec<ArtifactRef>) {
-        for block in blocks {
-            let artifact = match block {
-                ContentBlock::Image { artifact } => Some(artifact),
-                ContentBlock::ToolResult(result) => {
-                    if let ToolOutcome::Success { content } = result.outcome() {
-                        collect(content, artifacts);
-                    }
-                    None
-                }
-                ContentBlock::Text { .. }
-                | ContentBlock::File { .. }
-                | ContentBlock::ToolCall(_) => None,
-            };
-            if let Some(artifact) = artifact
-                && !artifacts.contains(artifact)
-            {
-                artifacts.push(artifact.clone());
-            }
-        }
-    }
-
     if matches!(message.role(), Role::User | Role::Tool) {
-        collect(message.content(), artifacts);
+        for block in message.content() {
+            block.visit_images(&mut |artifact| {
+                if !artifacts.contains(artifact) {
+                    artifacts.push(artifact.clone());
+                }
+            });
+        }
     }
 }
 

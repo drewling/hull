@@ -23,6 +23,23 @@ pub enum ContentBlock {
     ToolResult(ToolResult),
 }
 
+impl ContentBlock {
+    /// Visit saved images in display order, including nested tool results.
+    pub fn visit_images<'a>(&'a self, visit: &mut impl FnMut(&'a ArtifactRef)) {
+        match self {
+            Self::Image { artifact } => visit(artifact),
+            Self::ToolResult(result) => {
+                if let ToolOutcome::Success { content } = result.outcome() {
+                    for block in content {
+                        block.visit_images(visit);
+                    }
+                }
+            }
+            Self::Text { .. } | Self::File { .. } | Self::ToolCall(_) => {}
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct ToolCall {
     id: ToolCallId,

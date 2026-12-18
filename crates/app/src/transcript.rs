@@ -517,23 +517,25 @@ fn transcript_message_without_paired_results<'a>(
     {
         return Some(Cow::Borrowed(message));
     }
-    let remaining = message
-        .content()
-        .iter()
-        .filter(|block| !paired(block))
-        .count();
-    if remaining == message.content().len() {
+    if !message.content().iter().any(paired) {
         return Some(Cow::Borrowed(message));
     }
-    if remaining == 0 {
+    let mut content = Vec::new();
+    for block in message.content() {
+        if paired(block) {
+            // The tool group already shows the text. Keep saved images on their original row.
+            block.visit_images(&mut |artifact| {
+                content.push(ContentBlock::Image {
+                    artifact: artifact.clone(),
+                })
+            });
+        } else {
+            content.push(block.clone());
+        }
+    }
+    if content.is_empty() {
         return None;
     }
-    let content = message
-        .content()
-        .iter()
-        .filter(|block| !paired(block))
-        .cloned()
-        .collect::<Vec<_>>();
     let mut visible = Message::new(message.id(), message.role(), content);
     if let Some(summary) = message.reasoning_summary() {
         visible = visible.with_reasoning_summary(summary);
