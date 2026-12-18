@@ -136,7 +136,7 @@ impl Runtime {
                 // is another full copy of it that every concurrent seat would otherwise keep.
                 drop((transcript_history, raw_projected_transcript, projected_transcript, prior_chat_history));
                 let mut todo_nudge = None;
-                let mut plan_watch = crate::todo::PlanWatch::new(self, project);
+                let mut plan_watch = crate::todo::PlanWatch::new(self, project, owner);
 
                 // A `/skill` word loads that skill once before the model's first call. The
                 // user's message stays exactly as typed.
