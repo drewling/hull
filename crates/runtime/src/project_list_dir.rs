@@ -24,7 +24,7 @@ pub(crate) fn schema() -> ToolSchema {
             "path": {"type": "string", "description": "Directory path relative to your working folder unless absolute."},
             "depth": {"type": "integer", "minimum": 1, "maximum": MAX_DEPTH, "description": "Directory levels to list, from 1 to 5 (default 2)."},
             "max_entries": {"type": "integer", "minimum": 1, "maximum": DEFAULT_ENTRIES, "description": "Maximum entries to return, from 1 to 500. The response reports omitted entries. Scans also stop at a disclosed entry/time budget."},
-            "offset": {"type": "integer", "minimum": 0, "description": "Number of sorted entries to skip. Pass the next offset from the previous response unchanged."}
+            "offset": {"type": "integer", "minimum": 0, "maximum": crate::filesystem_scan::max_scan_entries(), "description": "Number of sorted entries to skip. Pass the next offset from the previous response unchanged."}
         },
         "additionalProperties": false
     });
