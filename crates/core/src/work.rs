@@ -151,6 +151,7 @@ pub struct ClearedResults {
 /// Bounded Project Home row. Full outcome content is read through WorkOutcomePage.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ProjectCompletedWorkItem {
+    pub scope: Scope,
     /// Newest delivery across the snapshot, including other pages.
     pub latest_delivery: Timestamp,
     pub task: TaskId,
