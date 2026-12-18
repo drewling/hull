@@ -18,12 +18,6 @@ pub enum WorkOutcomeAudience {
     Team,
 }
 
-impl Default for WorkOutcomeAudience {
-    fn default() -> Self {
-        Self::Team
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CreateWorkInput {
     pub task: TaskId,

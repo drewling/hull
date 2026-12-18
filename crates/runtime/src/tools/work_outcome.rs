@@ -2,7 +2,9 @@ use super::{ToolRegistration, schema};
 use crate::runtime_error::RuntimeStoreFailure;
 use crate::{ContentBlock, Runtime, RuntimeError, ToolExecutionContext};
 use hull_core::TaskState;
-use hull_core::{ArtifactRef, ProjectId, RunTarget, TaskId, ToolCall, ToolOutcome, WorkOutcomeAudience};
+use hull_core::{
+    ArtifactRef, ProjectId, RunTarget, TaskId, ToolCall, ToolOutcome, WorkOutcomeAudience,
+};
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
 
@@ -34,8 +36,7 @@ struct CompleteWorkArguments {
     result: String,
     #[serde(default)]
     evidence: Vec<ArtifactRef>,
-    #[serde(default)]
-    audience: WorkOutcomeAudience,
+    audience: Option<WorkOutcomeAudience>,
 }
 
 #[derive(Deserialize)]
@@ -50,7 +51,7 @@ enum WorkOutcomeDeclaration {
     Completion {
         result: String,
         evidence: Vec<ArtifactRef>,
-        audience: WorkOutcomeAudience,
+        audience: Option<WorkOutcomeAudience>,
     },
     Cancellation {
         reason: String,
@@ -234,7 +235,11 @@ async fn record_work_outcome(
         };
     }
     let result = match declaration {
-        WorkOutcomeDeclaration::Completion { result, evidence, audience } => {
+        WorkOutcomeDeclaration::Completion {
+            result,
+            evidence,
+            audience,
+        } => {
             runtime
                 .store_change(Some(project), None, move |store| {
                     store.declare_work_completed(
@@ -292,7 +297,9 @@ fn bounded_arguments(arguments: &serde_json::Value, text_field: &str) -> bool {
     !text.trim().is_empty()
         && !text.contains('\0')
         && evidence.iter().all(serde_json::Value::is_object)
-        && object.get("audience").is_none_or(|value| matches!(value.as_str(), Some("user" | "team")))
+        && object
+            .get("audience")
+            .is_none_or(serde_json::Value::is_string)
 }
 
 fn valid_arguments(arguments: &CompleteWorkArguments) -> bool {
@@ -353,7 +360,7 @@ pub(crate) fn project_complete_work_schema() -> hull_core::ToolSchema {
         "project.complete_work",
         serde_json::json!({
             "type": "object",
-            "description": "Declare the delivered result of this task and close its final active assignment. Call it with the deliverable as the result when the requested outcome, or an independently useful part of it, is delivered; never for progress, a plan, or an explanation of why work stopped. The result returns to the sender automatically unless you already replied with final=true. If explicit delivery was requested or you passed the work on, send the result with send_message final=true first. The result becomes your final answer, so do not restate it, and no further tools can run. This is not user acceptance. Do not use when another assignment is pending or blocked.",
+            "description": "Declare the delivered result of this task and close its final active assignment. Call it with the deliverable as the result when the requested outcome, or an independently useful part of it, is delivered; never for an ordinary chat reply, progress, a plan, or an explanation of why work stopped. The result returns to the sender automatically unless you already replied with final=true. If explicit delivery was requested or you passed the work on, send the result with send_message final=true first. The result becomes your final answer, so do not restate it, and no further tools can run. This is not user acceptance. Do not use when another assignment is pending or blocked.",
             "properties": {
                 "result": {"type": "string", "description": "Start with one short sentence saying what changed for the user. Include necessary evidence and limitations below it. Keep internal handoffs and progress logs in chat."},
                 "evidence": {
@@ -370,7 +377,7 @@ pub(crate) fn project_complete_work_schema() -> hull_core::ToolSchema {
                         "additionalProperties": false
                     }
                 },
-                "audience": {"type": "string", "enum": ["user", "team"], "description": "Use user only when this result itself is a requested deliverable or independently requested part. Use team for an internal handoff, review or check. Omit it for team work."}
+                "audience": {"type": "string", "enum": ["user", "team"], "description": "Use user for a result the user requested separately, including a delegated part. Use team for internal handoffs, checks and summaries of another delivery. Omit to infer from the requester."}
             },
             "required": ["result"],
             "additionalProperties": false

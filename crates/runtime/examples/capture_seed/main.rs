@@ -650,7 +650,7 @@ async fn seed_completed_result(
         seat,
         outcome,
         vec![conversation, archive],
-        hull_core::WorkOutcomeAudience::User,
+        None,
     )?;
     store.finish_run(run, RunState::Completed, seat, None)?;
     fs::write(

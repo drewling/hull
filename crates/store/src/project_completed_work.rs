@@ -66,29 +66,20 @@ fn load_completed_work_page(
                     outcome_source_task_id,outcome_actor_json,MAX(outcome_declared_at) OVER (),mission_id,slice_id
              FROM tasks WHERE project_id=?1 AND state='completed' AND outcome_revision IS NOT NULL
                AND (?6 IS NULL OR mission_id=?6) AND (?7 IS NULL OR slice_id=?7)
-               -- A reply which exactly echoes its completed request has one user-facing result.
-               AND (accepted_at IS NOT NULL OR reply_message_id IS NULL
-                    OR reply_message_id IS NOT json_extract(input_json,'$[0].id')
-                    OR NOT EXISTS (
-                        SELECT 1 FROM tasks AS request
-                        WHERE request.project_id=?1 AND request.id<>tasks.id
-                          AND request.reply_message_id=tasks.reply_message_id
-                          AND request.state='completed' AND request.outcome_result=tasks.outcome_result
-                    ))
-               -- Direct work and routines have no requesting seat. An assignment from Hull
-               -- represents a user request unless it was born settled (a notice or reply).
-               AND (accepted_at IS NOT NULL OR requester_seat IS NULL
-                    OR (requester_seat=?8 AND reply_message_id IS NULL)
-                    OR outcome_audience='user'
-                    OR (outcome_audience IS NULL AND requester_seat=?8 AND reply_message_id IS NOT json_extract(input_json,'$[0].id'))
-                    -- A delegated answer can continue the original request on its owner's seat.
-                    -- Prefer the original if it already carries a declared outcome.
-                    OR EXISTS (
+               -- A settled notice or reply is not a separate request. A delegated answer
+               -- can finish the original on its owner's seat if it has no result yet.
+               AND (accepted_at IS NOT NULL OR (
+                   outcome_audience IS NOT 'team' AND (
+                     ((requester_seat IS NULL OR requester_seat=?8 OR outcome_audience='user')
+                       AND (reply_message_id IS NULL OR reply_message_id IS NOT json_extract(input_json,'$[0].id')))
+                     OR EXISTS (
                         SELECT 1 FROM tasks AS request
                         WHERE request.id=tasks.origin_task AND request.project_id=?1
-                          AND tasks.outcome_audience IS NULL AND request.owner=tasks.owner AND request.requester_seat=?8
+                          AND request.owner=tasks.owner AND request.requester_seat=?8
                           AND request.outcome_revision IS NULL
-                    ))
+                     )
+                   )
+               ))
                AND (?4 IS NULL OR outcome_declared_at > ?4)
                AND id NOT IN (SELECT value FROM json_each(?5))
              ORDER BY accepted_at IS NOT NULL,outcome_declared_at DESC,id DESC LIMIT ?2 OFFSET ?3",
@@ -277,7 +268,7 @@ mod tests {
         store
             .create_seat(project, worker, "Research", "research")
             .unwrap();
-        let deliver = |owner: SeatId, requester: SeatId, origin: Option<TaskId>, notice: bool| {
+        let deliver = |owner, requester, origin, notice: bool, audience| {
             let task = TaskId::new();
             let message = crate::PendingMessage {
                 id: MessageId::new(),
@@ -337,7 +328,7 @@ mod tests {
                     owner,
                     "Report".into(),
                     Vec::new(),
-                    hull_core::WorkOutcomeAudience::Team,
+                    audience,
                 )
                 .unwrap();
             store
@@ -345,11 +336,13 @@ mod tests {
                 .unwrap();
             task
         };
-        let request = deliver(lead, SeatId::HULL_LEAD, None, false);
-        let part = deliver(worker, SeatId::HULL_LEAD, None, false);
-        let internal = deliver(worker, lead, Some(request), false);
-        deliver(lead, worker, Some(request), true);
-        deliver(worker, SeatId::HULL_LEAD, None, true);
+        use hull_core::WorkOutcomeAudience::{Team, User};
+        let request = deliver(lead, SeatId::HULL_LEAD, None, false, None);
+        let part = deliver(worker, lead, Some(request), false, Some(User));
+        let internal = deliver(worker, lead, Some(request), false, None);
+        deliver(worker, SeatId::HULL_LEAD, None, false, Some(Team));
+        deliver(lead, worker, Some(request), true, Some(User));
+        deliver(worker, SeatId::HULL_LEAD, None, true, None);
         let page = store
             .project_completed_work(Scope::of_project(project), 2, 0, &Default::default())
             .unwrap();

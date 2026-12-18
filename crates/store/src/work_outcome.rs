@@ -8,8 +8,8 @@ use super::{
     increment_work_revision, parse_id, timestamp_text, validate_evidence_obligation,
     validate_run_attempt_owner, validate_work_not_cancelled, work_scope,
 };
-use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use hull_core::WorkOutcomeAudience;
+use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 struct WorkOutcomeDeclaration {
     task: TaskId,
@@ -18,7 +18,6 @@ struct WorkOutcomeDeclaration {
     owner: SeatId,
     result: String,
     evidence: Vec<ArtifactRef>,
-    audience: WorkOutcomeAudience,
 }
 
 fn validate_result(result: &str, evidence: &[ArtifactRef]) -> Result<(), StoreError> {
@@ -57,7 +56,7 @@ impl Store {
         owner: SeatId,
         result: String,
         evidence: Vec<ArtifactRef>,
-        audience: WorkOutcomeAudience,
+        audience: Option<WorkOutcomeAudience>,
     ) -> Result<(), StoreError> {
         validate_result(&result, &evidence)?;
         let declaration = WorkOutcomeDeclaration {
@@ -67,7 +66,6 @@ impl Store {
             owner,
             result,
             evidence,
-            audience,
         };
         self.with_connection(|connection| {
             let transaction =
@@ -75,7 +73,7 @@ impl Store {
             let scope = work_scope(&transaction, declaration.task)?;
             let project = scope.project();
             validate_declaration(&transaction, &declaration, project)?;
-            persist_declaration(&transaction, &declaration)?;
+            persist_declaration(&transaction, &declaration, audience)?;
             transaction.commit()?;
             Ok(())
         })
@@ -138,6 +136,7 @@ fn validate_active_declaration(
 fn persist_declaration(
     transaction: &rusqlite::Transaction<'_>,
     declaration: &WorkOutcomeDeclaration,
+    audience: Option<WorkOutcomeAudience>,
 ) -> Result<(), StoreError> {
     let revision = increment_work_revision(transaction, declaration.task)?;
     let declared_at = Timestamp::now();
@@ -155,7 +154,7 @@ fn persist_declaration(
             declaration.result,
             serde_json::to_string(&Actor::Seat(declaration.owner))?,
             timestamp_text(declared_at),
-            match declaration.audience { WorkOutcomeAudience::User => "user", WorkOutcomeAudience::Team => "team" },
+            audience.map(|audience| match audience { WorkOutcomeAudience::User => "user", WorkOutcomeAudience::Team => "team" }),
         ],
     )?;
     crate::work_activity::append_work_activity(

@@ -4,7 +4,6 @@ use super::{
     work_scope,
 };
 use rusqlite::{Transaction, TransactionBehavior, params};
-use hull_core::WorkOutcomeAudience;
 
 impl Store {
     /// Records an owner-attributed cancellation declaration for active work.
@@ -39,7 +38,6 @@ impl Store {
             owner,
             result: reason,
             evidence,
-            audience: WorkOutcomeAudience::Team,
         };
         self.with_connection(|connection| {
             let transaction =
