@@ -6,7 +6,7 @@ use super::{
     ProjectHomeSection, spacing,
 };
 
-const PROJECT_HOME_MISSION_ROW_HEIGHT: f32 = 48.0;
+const PROJECT_HOME_MISSION_ROW_HEIGHT: f32 = 56.0;
 use crate::components::empty_state_note;
 use crate::hull_row::HullRow;
 use crate::theme::ActiveHullTheme as _;
@@ -222,6 +222,10 @@ pub(super) fn project_home_missions(
             )
             .read(cx)
             .clone();
+        let goal = mission
+            .goal
+            .as_deref()
+            .filter(|goal| !goal.trim().is_empty());
         let label = if waiting == 0 {
             mission.name.clone()
         } else {
@@ -253,9 +257,23 @@ pub(super) fn project_home_missions(
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .truncate()
-                                .text_color(theme.accent)
-                                .child(mission.name.clone()),
+                                .flex()
+                                .flex_col()
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .text_color(theme.accent)
+                                        .child(mission.name.clone()),
+                                )
+                                .when_some(goal, |content, goal| {
+                                    content.child(
+                                        div()
+                                            .truncate()
+                                            .text_size(px(META_SIZE))
+                                            .text_color(theme.text_muted)
+                                            .child(goal.to_owned()),
+                                    )
+                                }),
                         )
                         .when(waiting > 0, |row| {
                             row.child(

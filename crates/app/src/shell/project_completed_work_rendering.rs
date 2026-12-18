@@ -94,11 +94,19 @@ fn render_ready(
             |row| row.child(action("Restore cleared", Default::default())),
         )
         .when_some(items.first(), |row, item| {
+            let scoped = model.scope.mission().is_some();
             row.child(action(
-                "Clear all",
-                hull_core::ClearedResults {
-                    through: Some(item.latest_delivery),
-                    tasks: vec![],
+                if scoped { "Clear shown" } else { "Clear all" },
+                if scoped {
+                    hull_core::ClearedResults {
+                        through: None,
+                        tasks: items.iter().map(|item| item.task).collect(),
+                    }
+                } else {
+                    hull_core::ClearedResults {
+                        through: Some(item.latest_delivery),
+                        tasks: vec![],
+                    }
                 },
             ))
         });
