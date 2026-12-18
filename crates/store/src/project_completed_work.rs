@@ -250,7 +250,7 @@ pub(crate) fn read_preview(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hull_core::{Message, Role};
+    use hull_core::{AttemptId, ContentBlock, Message, MessageId, Role, RunId};
 
     #[test]
     fn only_request_outcomes_fill_the_delivery_page() {
@@ -268,27 +268,69 @@ mod tests {
             .unwrap();
         let deliver = |owner: SeatId, requester: SeatId, origin: Option<TaskId>, notice: bool| {
             let task = TaskId::new();
-            let input = Message::from_text(Role::User, "Research");
-            let reply = notice.then(|| input.id().to_string());
-            store
-                .create_task_with_input(crate::CreateTaskWithInput {
-                    project,
-                    task,
-                    owner,
-                    title: "Research".into(),
-                    input: vec![input],
+            let message = crate::PendingMessage {
+                id: MessageId::new(),
+                seat: owner,
+                work: Some((project, task)),
+                from_seat: requester,
+                text: "Research".into(),
+                display_text: None,
+                created_at: hull_core::Timestamp::now(),
+                user_message: None,
+            };
+            let (text, sender) = store
+                .with_connection(|connection| {
+                    crate::pending_messages::framed_pending_text(
+                        &connection.unchecked_transaction()?,
+                        &message,
+                    )
                 })
                 .unwrap();
-            store.with_connection(|connection| {
-                connection.execute(
-                    "UPDATE tasks SET requester_seat=?2, origin_task=?3, reply_message_id=?4,
-                     state='completed', outcome_revision=1, outcome_source_task_id=id,
-                     outcome_result='Report', outcome_actor_json=?5, outcome_declared_at=?6 WHERE id=?1",
-                    params![task.to_string(), requester.to_string(), origin.map(|id|id.to_string()), reply,
-                        serde_json::to_string(&Actor::Seat(owner)).unwrap(), hull_core::Timestamp::now().to_string()],
-                )?;
-                Ok(())
-            }).unwrap();
+            let work = hull_core::CreateWorkInput {
+                task,
+                scope: Scope::of_project(project),
+                title: "Research".into(),
+                outcome: "Research".into(),
+                done_condition: "Reported".into(),
+                owner,
+                input: vec![
+                    Message::new(message.id, Role::User, vec![ContentBlock::Text { text }])
+                        .with_sender_label(sender),
+                ],
+            };
+            if notice {
+                // A notice is born settled.
+                store
+                    .insert_final_reply_message(&message, Some((&work, origin)), &[])
+                    .unwrap();
+            } else {
+                store
+                    .insert_pending_message(&message, Some((&work, origin)))
+                    .unwrap();
+            }
+            let run = RunId::new();
+            store
+                .begin_run(&hull_core::NewRun {
+                    id: run,
+                    target: hull_core::RunTarget::Project { project, task },
+                    seat: owner,
+                    route_id: "route".into(),
+                    model: "model".into(),
+                })
+                .unwrap();
+            store
+                .declare_work_completed(
+                    task,
+                    run,
+                    AttemptId::FIRST,
+                    owner,
+                    "Report".into(),
+                    Vec::new(),
+                )
+                .unwrap();
+            store
+                .finish_run(run, hull_core::RunState::Completed, owner, None)
+                .unwrap();
             task
         };
         let request = deliver(lead, SeatId::HULL_LEAD, None, false);
