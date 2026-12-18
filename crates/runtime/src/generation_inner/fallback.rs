@@ -79,11 +79,11 @@ mod tests {
         assert_eq!(
             connection_retry_delay(
                 &ProviderError::RateLimited {
-                    retry_after: Some(Duration::from_secs(60)),
+                    retry_after: Some(Duration::from_secs(1)),
                 },
                 0,
             ),
-            Some(Duration::from_secs(60))
+            Some(Duration::from_secs(5))
         );
     }
 
