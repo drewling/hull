@@ -220,6 +220,7 @@ impl Runtime {
     /// Returns an error if work cannot be stopped or the Store cannot remove the project.
     pub async fn delete_project(&self, project: ProjectId) -> Result<(), RuntimeError> {
         self.stop_project(project).await?;
+        self.delete_project_secrets(project).await?;
         let _operation = self.begin_public_operation()?;
         self.store_change(None, None, move |store| store.delete_project(project))
             .await?;

@@ -270,6 +270,19 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         self.end_project_terminals(project, cx);
+        if let Some(data_dir) = self
+            .host_runtime_data()
+            .and_then(|data| data.data_dir().map(std::path::Path::to_path_buf))
+        {
+            let path = crate::voice_preferences::preferences_path(Some(&data_dir));
+            if crate::voice_preferences::remove_project_seat_composer_drafts(
+                &path, &data_dir, project,
+            )
+            .is_err()
+            {
+                tracing::warn!(%project, "could not remove deleted project drafts");
+            }
+        }
         if self.runtime_data.as_ref().map(|data| data.project()) == Some(project) {
             self.reset_project_event_consumer();
             self.runtime_data = None;

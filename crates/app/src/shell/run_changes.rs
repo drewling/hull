@@ -41,7 +41,9 @@ impl AppShell {
                         }
                         None => {
                             if let Some(data) = shell.host_runtime_data() {
-                                shell.refresh_decision_notifications(data, true, cx);
+                                // A lagged receiver has already established the baseline. Keep it
+                                // so the rescan can dismiss answered questions and announce new ones.
+                                shell.refresh_decision_notifications(data, false, cx);
                             }
                             drop(shell.refresh_data_change((None, None), true, window, cx));
                             shell.refresh_run_change(None, cx)

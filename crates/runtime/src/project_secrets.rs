@@ -25,6 +25,20 @@ pub(crate) fn load(project: ProjectId) -> Result<BTreeMap<String, String>, Runti
 }
 
 impl Runtime {
+    pub(crate) async fn delete_project_secrets(
+        &self,
+        project: ProjectId,
+    ) -> Result<(), RuntimeError> {
+        self.blocking_call(move || {
+            for service in [service(project), legacy_service(project)] {
+                hull_keychain::delete_credentials(&service)
+                    .map_err(|_| RuntimeError::ProjectSecretsUnavailable)?;
+            }
+            Ok(())
+        })
+        .await
+    }
+
     /// Checks a portable environment name and a value that can be passed to a process.
     pub fn validate_project_secret(name: &str, value: &str) -> Result<(), RuntimeError> {
         if name.is_empty()
