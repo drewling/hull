@@ -49,6 +49,30 @@ fn malformed_quotes_missing_arguments_and_escaping_context_files_fail_closed() {
 }
 
 #[test]
+fn context_files_leave_inline_at_text_literal_and_expand_paths_with_spaces() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    let user = temp.path().join("user");
+    write(
+        &project,
+        ".agents/commands/triage.md",
+        "Email name@example.com. Read @docs/release notes.md and keep x@y.",
+    );
+    write(&project, "example.com", "must stay private");
+    write(&project, "docs/release notes.md", "release details");
+    let registry =
+        CommandRegistry::discover(Some(&project), Some(&user), &SkillRegistry::default());
+    let invocation = registry.parse("/triage").unwrap().unwrap();
+
+    let expanded = registry.expand(&invocation, Some(&project)).unwrap();
+
+    assert!(expanded.instruction_layer.contains("name@example.com"));
+    assert!(expanded.instruction_layer.contains("x@y"));
+    assert!(expanded.instruction_layer.contains("release details"));
+    assert!(!expanded.instruction_layer.contains("must stay private"));
+}
+
+#[test]
 fn oversized_command_file_is_rejected_when_invoked_but_still_listed() {
     let temp = tempfile::tempdir().unwrap();
     let project = temp.path().join("project");

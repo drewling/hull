@@ -1,4 +1,4 @@
-use super::{CommandError, read_project_file};
+use super::{CommandError, is_file_mention_start, read_project_file};
 
 use std::{fs, path::Path};
 
@@ -15,9 +15,14 @@ pub(super) fn expand_context_files(
     while let Some(start) = pending.find('@') {
         output.push_str(&pending[..start]);
         let after = &pending[start + 1..];
+        if !is_file_mention_start(pending, start) {
+            output.push('@');
+            pending = after;
+            continue;
+        }
         let end = after
             .find(|character: char| {
-                character.is_whitespace() || matches!(character, ')' | ']' | ',')
+                matches!(character, ')' | ']' | ',')
             })
             .unwrap_or(after.len());
         if end == 0 {
@@ -38,7 +43,7 @@ pub(super) fn expand_context_files(
             let Some(last) = after[..reference_end].chars().next_back() else {
                 return Err(CommandError::ContextFile);
             };
-            if !matches!(last, '.' | '!' | '?' | ':' | ';') {
+            if reference_end == 0 {
                 return Err(CommandError::ContextFile);
             }
             reference_end -= last.len_utf8();
