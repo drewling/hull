@@ -295,8 +295,9 @@ async fn status(runtime: &Runtime, project: ProjectId) -> Result<Value, CliError
     let mut after: Option<ProjectSeatCursor> = None;
     loop {
         let page = runtime.seat_view_page(project, after, ROSTER_LIMIT).await?;
-        seat_count += page.seats.len();
+        seat_count += page.snapshot.seats.len();
         running_seats += page
+            .snapshot
             .seats
             .iter()
             .filter(|seat| seat.execution == hull_core::ExecutionState::Running)

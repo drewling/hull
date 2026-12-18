@@ -93,10 +93,8 @@ pub struct SeatViewSnapshot {
 /// One bounded durable seat projection page.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SeatViewPage {
-    pub project: ProjectId,
-    pub observed_at: Timestamp,
-    pub availability: Result<(), ViewError>,
-    pub seats: Vec<SeatView>,
+    #[serde(flatten)]
+    pub snapshot: SeatViewSnapshot,
     pub next_cursor: Option<crate::ProjectSeatCursor>,
 }
 

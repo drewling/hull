@@ -1,8 +1,7 @@
 use super::{
-    MAX_SEAT_VIEW_LIMIT, MAX_TRANSCRIPT_PAGE_BYTES, MAX_TRANSCRIPT_PAGE_LIMIT, ProjectId,
-    SeatViewSnapshot, Store, StoreError, TransactionBehavior, TranscriptCursor,
-    TranscriptMessageBlock, TranscriptPage, parse_id, seat_view_page_in_transaction,
-    seat_view_snapshot_in_transaction,
+    MAX_TRANSCRIPT_PAGE_BYTES, MAX_TRANSCRIPT_PAGE_LIMIT, ProjectId, SeatViewSnapshot, Store,
+    StoreError, TransactionBehavior, TranscriptCursor, TranscriptMessageBlock, TranscriptPage,
+    parse_id, seat_view_page_in_transaction,
 };
 use rusqlite::{OptionalExtension, params};
 
@@ -35,16 +34,11 @@ impl Store {
         project: ProjectId,
         limit: usize,
     ) -> Result<SeatViewSnapshot, StoreError> {
-        if limit == 0 || limit > MAX_SEAT_VIEW_LIMIT {
+        let page = self.seat_view_page(project, None, limit)?;
+        if page.next_cursor.is_some() {
             return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
         }
-        self.with_connection(|connection| {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
-            let snapshot = seat_view_snapshot_in_transaction(&transaction, project, limit)?;
-            transaction.commit()?;
-            Ok(snapshot)
-        })
+        Ok(page.snapshot)
     }
 
     /// Returns one bounded transcript page from a coherent `SQLite` snapshot.
