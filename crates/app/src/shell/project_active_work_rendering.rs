@@ -196,6 +196,7 @@ pub(super) fn project_home_needs_you(
 /// One row per mission; the name is the link and the whole row opens the mission's scope view.
 pub(super) fn project_home_missions(
     model: &ProjectHomeModel,
+    results: Option<&gpui::Entity<super::completed_results::CompletedResults>>,
     view: &gpui::WeakEntity<super::project_home_view::ProjectHomeView>,
     scroll: &gpui::ScrollHandle,
     row_focus: &std::collections::HashMap<ProjectHomeRow, gpui::FocusHandle>,
@@ -222,9 +223,11 @@ pub(super) fn project_home_missions(
             )
             .read(cx)
             .clone();
-        let goal = mission
-            .goal
+        let scope = hull_core::Scope::new(model.project, Some(mission.id), None).ok()?;
+        let summary = super::project_home_rendering::scope_summary(model, scope, results, cx);
+        let goal = summary
             .as_deref()
+            .or(mission.goal.as_deref())
             .filter(|goal| !goal.trim().is_empty());
         let label = if waiting == 0 {
             mission.name.clone()

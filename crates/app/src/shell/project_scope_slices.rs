@@ -7,6 +7,7 @@ const PROJECT_SCOPE_SLICE_ROW_HEIGHT: f32 = 52.0;
 pub(super) fn project_scope_slices(
     model: Option<&ProjectHomeModel>,
     scope: hull_core::Scope,
+    results: Option<&gpui::Entity<super::completed_results::CompletedResults>>,
     shell: &gpui::WeakEntity<AppShell>,
     window: &mut gpui::Window,
     cx: &mut gpui::App,
@@ -36,10 +37,8 @@ pub(super) fn project_scope_slices(
             continue;
         };
         let waiting = slice.needs_you_count;
-        let goal = mission
-            .goal
-            .as_deref()
-            .filter(|goal| !goal.trim().is_empty());
+        let summary = super::project_home_rendering::scope_summary(model, slice_scope, results, cx);
+        let goal = summary.as_deref();
         let accessible_label = if waiting == 0 {
             goal.map_or_else(
                 || format!("Open slice {}", slice.name),

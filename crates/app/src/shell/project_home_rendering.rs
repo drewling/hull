@@ -112,6 +112,29 @@ pub(super) fn project_home_view(
         .into_any_element()
 }
 
+/// Summarize the same work and deliveries the user can open on this page.
+pub(super) fn scope_summary(
+    model: &ProjectHomeModel,
+    scope: hull_core::Scope,
+    results: Option<&gpui::Entity<super::completed_results::CompletedResults>>,
+    cx: &gpui::App,
+) -> Option<String> {
+    if let ProjectHomeSection::Ready(work) = &model.active_work
+        && let Some(item) = work
+            .items
+            .iter()
+            .find(|item| item.scope.is_some_and(|s| scope.contains(s)))
+    {
+        return Some(item.title.clone());
+    }
+    let results = results?.read(cx);
+    let super::completed_results::CompletedResultsPage::Ready(page) = &results.items else {
+        return None;
+    };
+    let item = page.items.iter().find(|item| scope.contains(item.scope))?;
+    Some(format!("Delivered · {}", item.title))
+}
+
 pub(super) fn project_scope_view(
     model: Option<&ProjectHomeModel>,
     scope: hull_core::Scope,
@@ -291,7 +314,14 @@ pub(super) fn project_scope_view(
                 .child(heading),
         );
         let slices = if scope.slice().is_none() {
-            super::project_scope_slices::project_scope_slices(model, scope, shell, window, cx)
+            super::project_scope_slices::project_scope_slices(
+                model,
+                scope,
+                completed_results.as_ref(),
+                shell,
+                window,
+                cx,
+            )
         } else {
             None
         };
@@ -795,6 +825,7 @@ fn project_home_sections(
             );
         super::project_active_work_rendering::project_home_missions(
             model,
+            input.completed_results,
             &input.view,
             input.scroll,
             input.row_focus,
