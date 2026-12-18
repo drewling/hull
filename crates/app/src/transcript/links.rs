@@ -452,7 +452,8 @@ pub(crate) fn safe_external_file(path: &Path) -> Option<PathBuf> {
         return None;
     }
     let metadata = canonical.metadata().ok()?;
-    (metadata.is_file() && metadata.permissions().mode() & 0o111 == 0).then_some(canonical)
+    (metadata.is_dir() || (metadata.is_file() && metadata.permissions().mode() & 0o111 == 0))
+        .then_some(canonical)
 }
 
 #[cfg(test)]
@@ -590,6 +591,15 @@ mod tests {
         symlink(&executable, &link).unwrap();
         assert!(super::safe_external_file(&executable).is_none());
         assert!(super::safe_external_file(&link).is_none());
+    }
+
+    #[test]
+    fn system_open_allows_folders() {
+        let directory = tempfile::tempdir().unwrap();
+        assert_eq!(
+            super::safe_external_file(directory.path()),
+            directory.path().canonicalize().ok()
+        );
     }
 
     #[test]

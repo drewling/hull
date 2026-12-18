@@ -9,7 +9,7 @@ use gpui::{
     Styled, StyledImage as _, Window, div, img, px,
 };
 use gpui_component::{button::Button, button::ButtonVariants as _};
-use hull_core::{ArtifactRef, ContentBlock, Message, MessageId};
+use hull_core::{ArtifactRef, ContentBlock, Message, MessageId, ToolOutcome};
 
 use super::TranscriptView;
 use crate::{dialogs::WindowDialogExt as _, theme::ActiveHullTheme as _};
@@ -54,10 +54,25 @@ pub(super) type MessageImages = Rc<HashMap<SharedString, Thumbnail>>;
 
 /// The images a message carries, in order.
 pub(super) fn message_images(message: &Message) -> impl Iterator<Item = &ArtifactRef> {
-    message.content().iter().filter_map(|block| match block {
-        ContentBlock::Image { artifact } => Some(artifact),
-        _ => None,
-    })
+    fn collect<'a>(blocks: &'a [ContentBlock], artifacts: &mut Vec<&'a ArtifactRef>) {
+        for block in blocks {
+            match block {
+                ContentBlock::Image { artifact } => artifacts.push(artifact),
+                ContentBlock::ToolResult(result) => {
+                    if let ToolOutcome::Success { content } = result.outcome() {
+                        collect(content, artifacts);
+                    }
+                }
+                ContentBlock::Text { .. }
+                | ContentBlock::File { .. }
+                | ContentBlock::ToolCall(_) => {}
+            }
+        }
+    }
+
+    let mut artifacts = Vec::new();
+    collect(message.content(), &mut artifacts);
+    artifacts.into_iter()
 }
 
 impl TranscriptView {
@@ -435,5 +450,42 @@ pub(super) fn markdown_thumbnail(
                 .accessibility_label(label)
                 .into_any_element(),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::message_images;
+    use hull_core::{
+        ArtifactRef, ContentBlock, ContentHash, Message, MessageId, ProjectRelativePath, Role,
+        ToolCallId, ToolOutcome, ToolResult,
+    };
+
+    #[test]
+    fn tool_result_images_reach_the_transcript_thumbnail_and_click_path() {
+        let artifact = ArtifactRef {
+            path: ProjectRelativePath::new("saved/image.png").unwrap(),
+            content_hash: ContentHash::sha256(b"saved image"),
+            media_type: Some("image/png".into()),
+        };
+        let message = Message::new(
+            MessageId::new(),
+            Role::Tool,
+            vec![ContentBlock::ToolResult(ToolResult::new(
+                ToolCallId::new(),
+                ToolOutcome::Success {
+                    content: vec![ContentBlock::ToolResult(ToolResult::new(
+                        ToolCallId::new(),
+                        ToolOutcome::Success {
+                            content: vec![ContentBlock::Image {
+                                artifact: artifact.clone(),
+                            }],
+                        },
+                    ))],
+                },
+            ))],
+        );
+
+        assert_eq!(message_images(&message).collect::<Vec<_>>(), [&artifact]);
     }
 }
