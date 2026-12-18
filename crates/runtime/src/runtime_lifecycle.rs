@@ -212,7 +212,7 @@ impl Runtime {
             .map_err(|_| RuntimeError::StoreWorkerFailed)?
             .take();
         self.inner.store_workers.wait().await;
-        self.inner.shell_tasks.stop(|_, _| true).await;
+        self.inner.shell_tasks.shutdown().await;
         self.close_host_mcp_sessions().await?;
         drop(store);
         Ok(())

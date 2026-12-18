@@ -594,16 +594,18 @@ impl ShellTasks {
         }
     }
 
-    /// Suppress wakes before joining. Another worker of this seat can be saving a
-    /// batch containing the finished command, so join the whole scope before draining messages.
-    pub(super) async fn stop(&self, matches: impl Fn(Option<ProjectId>, SeatId) -> bool) {
+    /// Suppress and stop the waking commands for these seats before their messages are drained.
+    pub(super) async fn stop_wakes(&self, matches: impl Fn(Option<ProjectId>, SeatId) -> bool) {
         let tasks = self
             .tasks
             .lock()
             .map(|tasks| {
                 tasks
                     .values()
-                    .filter(|task| matches(task.owner_project, task.owner))
+                    .filter(|task| {
+                        matches(task.owner_project, task.owner)
+                            && task.state.lock().is_ok_and(|state| state.outstanding())
+                    })
                     .cloned()
                     .collect::<Vec<_>>()
             })
@@ -622,6 +624,32 @@ impl ShellTasks {
                 tracing::warn!(
                     cancelled = error.is_cancelled(),
                     "shell task join failed during stop"
+                );
+            }
+        }
+    }
+
+    /// Shutdown owns every shell worker, including retained completed commands.
+    pub(super) async fn shutdown(&self) {
+        let tasks = self
+            .tasks
+            .lock()
+            .map(|tasks| tasks.values().cloned().collect::<Vec<_>>())
+            .unwrap_or_default();
+        for task in &tasks {
+            if let Ok(mut state) = task.state.lock() {
+                state.announced = true;
+            }
+            task.cancellation.cancel();
+        }
+        for task in tasks {
+            let mut join = task.join.lock().await;
+            if let Some(join) = join.take()
+                && let Err(error) = join.await
+            {
+                tracing::warn!(
+                    cancelled = error.is_cancelled(),
+                    "shell task join failed during shutdown"
                 );
             }
         }

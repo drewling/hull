@@ -481,6 +481,31 @@ async fn finishing_a_run_cancels_and_removes_its_background_handles() {
     ));
 }
 
+#[tokio::test]
+async fn stopping_a_project_only_cancels_outstanding_waking_commands() {
+    let tasks = ShellTasks::default();
+    let project = Some(ProjectId::new());
+    let owner = owner();
+    let foreground = start_task(&tasks, project, owner, RunId::new());
+    let waking = tasks
+        .start(
+            project,
+            (project, owner),
+            (RunId::new(), ToolCallId::new()),
+            tempfile::tempfile().unwrap(),
+            "test command",
+            true,
+            Vec::new(),
+        )
+        .unwrap();
+    tasks
+        .stop_wakes(|scope, seat| scope == project && seat == owner)
+        .await;
+
+    assert!(!foreground.cancellation.is_cancelled());
+    assert!(waking.cancellation.is_cancelled());
+}
+
 #[test]
 fn live_output_shows_the_latest_output_of_the_running_call() {
     let tasks = ShellTasks::default();
