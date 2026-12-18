@@ -283,7 +283,7 @@ pub(super) async fn execute(
     let stopped = child.clone();
     let workers = context.runtime.inner.store_workers.clone();
     // Shared so a lost worker still reports the calls it made.
-    let calls = Arc::new(Mutex::new(Vec::new()));
+    let calls = Arc::new(Mutex::new(CallLog::default()));
     let worker = workers.spawn_blocking({
         let calls = calls.clone();
         move || {
@@ -303,6 +303,9 @@ pub(super) async fn execute(
     match result {
         _ if cancellation.is_cancelled() => ToolOutcome::Cancelled,
         Ok((Ok(output), image)) if !stopped.is_cancelled() => {
+            if let Some(outcome) = refused_call_outcome(&calls, &output) {
+                return outcome;
+            }
             let mut outcome = tool_success(format!("{output}{}", call_summary(&calls)));
             if let (ToolOutcome::Success { content }, Some(image)) = (&mut outcome, image) {
                 content.push(image);
@@ -334,33 +337,64 @@ pub(super) async fn execute(
     }
 }
 
+#[derive(Default)]
+struct CallLog {
+    started: Vec<String>,
+    refused: usize,
+}
+
 /// The calls made so far, one per line, or nothing when the script made none.
-fn call_summary(calls: &Mutex<Vec<String>>) -> String {
+fn call_summary(calls: &Mutex<CallLog>) -> String {
     let calls = calls.lock().unwrap_or_else(PoisonError::into_inner);
     let unsuccessful = calls
+        .started
         .iter()
         .filter(|call| !call.ends_with(": success"))
-        .count();
-    if calls.is_empty() {
+        .count()
+        + calls.refused;
+    let total = calls.started.len() + calls.refused;
+    if total == 0 {
         String::new()
     } else if unsuccessful == 0 {
-        format!("\nTool calls:\n{}", calls.join("\n"))
+        format!("\nTool calls:\n{}", calls.started.join("\n"))
     } else {
         format!(
-            "\nTool calls ({unsuccessful} of {} did not succeed; the script finishing does not mean they did):\n{}",
-            calls.len(),
-            calls.join("\n")
+            "\nTool calls ({unsuccessful} of {total} did not succeed; the script finishing does not mean they did):\n{}{}",
+            calls.started.join("\n"),
+            if calls.refused == 0 {
+                String::new()
+            } else {
+                format!(
+                    "\n{} call{} not started (call limit)",
+                    calls.refused,
+                    if calls.refused == 1 { " was" } else { "s were" }
+                )
+            },
         )
     }
+}
+
+fn refused_call_outcome(calls: &Mutex<CallLog>, output: &str) -> Option<ToolOutcome> {
+    let refused = calls.lock().unwrap_or_else(PoisonError::into_inner).refused;
+    (refused > 0).then(|| {
+        tool_error(
+            "tool_limit",
+            format!(
+                "Code mode started {MAX_CALLS} tool calls and refused {refused} more. The script did not complete successfully.{}{}",
+                if output.is_empty() { String::new() } else { format!("\nScript output before the refusal:\n{output}") },
+                call_summary(calls),
+            ),
+        )
+    })
 }
 
 fn run_worker(
     context: ToolExecutionContext,
     provider_id: ProviderCallId,
     input: (String, Vec<String>),
-    (cancellation, calls): (CancellationToken, Arc<Mutex<Vec<String>>>),
+    (cancellation, calls): (CancellationToken, Arc<Mutex<CallLog>>),
     native_search: Option<NativeSearchContext>,
-) -> (Result<String, String>, Option<ContentBlock>) {
+) -> (Result<String, RunFailure>, Option<ContentBlock>) {
     let (code, mut names) = input;
     names.retain(|name| !DIRECT_ONLY.contains(&name.as_str()));
     let available = names.clone();
@@ -381,7 +415,7 @@ fn run_worker(
                 return Err("the script was stopped".into());
             }
             if count.fetch_add(1, Ordering::Relaxed) >= MAX_CALLS {
-                record_refused_call(&calls, &name);
+                record_refused_call(&calls);
                 return serde_json::to_string(&tool_error(
                     "tool_limit",
                     "Code mode permits at most 32 tool calls.",
@@ -407,8 +441,8 @@ fn run_worker(
             // Listed as unknown until it returns, so a stall still shows the call was started.
             let index = {
                 let mut calls = calls.lock().unwrap_or_else(PoisonError::into_inner);
-                calls.push(format!("{name}: unknown"));
-                calls.len() - 1
+                calls.started.push(format!("{name}: unknown"));
+                calls.started.len() - 1
             };
             let result = handle.block_on(invoke(
                 context.clone(),
@@ -429,6 +463,7 @@ fn run_worker(
             if let Some(entry) = calls
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
+                .started
                 .get_mut(index)
             {
                 *entry = format!("{name}: {status}");
@@ -445,11 +480,8 @@ fn run_worker(
     (result, image)
 }
 
-fn record_refused_call(calls: &Mutex<Vec<String>>, name: &str) {
-    calls
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .push(format!("{name}: not started (call limit)"));
+fn record_refused_call(calls: &Mutex<CallLog>) {
+    calls.lock().unwrap_or_else(PoisonError::into_inner).refused += 1;
 }
 
 async fn invoke(
@@ -636,22 +668,23 @@ mod tests {
 
     use tokio_util::sync::CancellationToken;
 
-    use super::{MAX_CALLS, call_summary, record_refused_call, run};
+    use super::{CallLog, MAX_CALLS, call_summary, record_refused_call, run};
 
     #[test]
     fn reports_calls_refused_after_the_limit() {
-        let calls = Mutex::new(
-            (0..MAX_CALLS)
+        let calls = Mutex::new(CallLog {
+            started: (0..MAX_CALLS)
                 .map(|index| format!("call-{index}: success"))
                 .collect(),
-        );
-        for index in 0..3 {
-            record_refused_call(&calls, &format!("call-{}", MAX_CALLS + index));
+            refused: 0,
+        });
+        for _ in 0..3 {
+            record_refused_call(&calls);
         }
 
         let summary = call_summary(&calls);
         assert!(summary.contains("3 of 35 did not succeed"));
-        assert!(summary.contains("call-34: not started (call limit)"));
+        assert!(summary.contains("3 calls were not started (call limit)"));
     }
 
     #[test]
