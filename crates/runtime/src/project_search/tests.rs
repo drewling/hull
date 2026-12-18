@@ -226,6 +226,39 @@ fn glob_patterns_reject_parent_components_and_absolute_paths() {
 }
 
 #[test]
+fn searches_outside_the_working_folder_return_an_absolute_path() {
+    let temp = tempfile::tempdir().unwrap();
+    let working = temp.path().join("working");
+    let sibling = temp.path().join("sibling");
+    fs::create_dir(&working).unwrap();
+    fs::create_dir(&sibling).unwrap();
+    fs::write(sibling.join("same.txt"), "needle").unwrap();
+
+    let expected = fs::canonicalize(sibling.join("same.txt"))
+        .unwrap()
+        .to_string_lossy()
+        .replace('\\', "/");
+    assert_eq!(
+        grep_sync(
+            &working,
+            Some("../sibling"),
+            "needle",
+            None,
+            false,
+            0,
+            "files_with_matches",
+            250,
+        )
+        .unwrap(),
+        expected
+    );
+    assert_eq!(
+        glob_sync(&working, Some("../sibling"), "*.txt", 250).unwrap(),
+        expected
+    );
+}
+
+#[test]
 fn grep_shows_the_match_in_a_line_longer_than_the_display_limit() {
     let temp = tempfile::tempdir().unwrap();
     let line = format!("{}needle{}", "界".repeat(700), "b".repeat(700));

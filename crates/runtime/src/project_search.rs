@@ -234,9 +234,10 @@ fn grep_sync(
             if !metadata.is_file() {
                 return;
             }
-            if glob_matcher.as_ref().is_some_and(|matcher| {
-                !matcher.is_match(relative_display(&canonical_root, &base, entry.path()))
-            }) {
+            if glob_matcher
+                .as_ref()
+                .is_some_and(|matcher| !matcher.is_match(path_relative_to(&base, entry.path())))
+            {
                 return;
             }
             if metadata.len() > crate::MAX_PROJECT_FILE_BYTES as u64 {
@@ -432,17 +433,21 @@ fn resolve_base(root: &Path, path: Option<&str>) -> Result<(PathBuf, PathBuf), (
     Ok((canonical_root, resolved))
 }
 
-fn relative_display(root: &Path, base: &Path, path: &Path) -> String {
-    let relative = path
-        .strip_prefix(root)
-        .or_else(|_| path.strip_prefix(base))
-        .unwrap_or(path);
+fn relative_display(root: &Path, _base: &Path, path: &Path) -> String {
+    let relative = path.strip_prefix(root).unwrap_or(path);
     let relative = if relative.as_os_str().is_empty() {
         path.file_name().map(Path::new).unwrap_or(path)
     } else {
         relative
     };
     relative.to_string_lossy().replace('\\', "/")
+}
+
+pub(super) fn path_relative_to(base: &Path, path: &Path) -> String {
+    path.strip_prefix(base)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace('\\', "/")
 }
 
 fn truncate_line(line: &str) -> String {
