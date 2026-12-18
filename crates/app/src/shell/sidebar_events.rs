@@ -238,7 +238,7 @@ impl AppShell {
         }
         window.remove_toast::<DeleteFailureToast>(cx);
         let Some(data) = self.host_runtime_data() else {
-            self.show_delete_failure(false, window, cx);
+            self.show_delete_failure(None, window, cx);
             return;
         };
         let window_handle = self.window_handle;
@@ -253,16 +253,7 @@ impl AppShell {
                     shell.project_command_task = None;
                     match result {
                         Ok(()) => shell.finish_delete_project(project, window, cx),
-                        Err(error) => shell.show_delete_failure(
-                            matches!(
-                                error,
-                                crate::runtime_data::ProjectCommandError::Runtime(
-                                    hull_runtime::RuntimeError::ProjectSecretRestoreFailed
-                                )
-                            ),
-                            window,
-                            cx,
-                        ),
+                        Err(error) => shell.show_delete_failure(Some(&error), window, cx),
                     }
                 })
                 .ok();

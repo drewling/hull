@@ -29,7 +29,6 @@ pub(crate) fn load(project: ProjectId) -> Result<BTreeMap<String, String>, Runti
 
 impl Runtime {
     pub(crate) async fn delete_project_data(&self, project: ProjectId) -> Result<(), RuntimeError> {
-        let runtime = self.clone();
         crate::store_workers::call(&self.inner.store_workers, self.inner.store.clone(), move |store| {
             let _guard = EDIT.lock().map_err(|_| RuntimeError::ProjectSecretsUnavailable)?;
             let mut removed = Vec::new();
@@ -58,9 +57,10 @@ impl Runtime {
                     RuntimeError::ProjectSecretRestoreFailed
                 });
             }
-            runtime.notify_project_team_definition_change(None);
             Ok(())
-        }).await
+        }).await?;
+        self.notify_project_team_definition_change(None);
+        Ok(())
     }
 
     /// Checks a portable environment name and a value that can be passed to a process.
