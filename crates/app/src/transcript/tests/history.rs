@@ -850,7 +850,7 @@ async fn rapid_seat_switch_keeps_the_final_transcript(test_cx: &mut gpui::TestAp
 async fn failed_host_turn_is_visible_after_scratch_host_reopens(
     test_cx: &mut gpui::TestAppContext,
 ) {
-    use std::io::{Read, Write};
+    use std::io::Write;
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
@@ -863,11 +863,7 @@ async fn failed_host_turn_is_visible_after_scratch_host_reopens(
     .unwrap();
     let server = std::thread::spawn(move || {
         let (mut socket, _) = listener.accept().unwrap();
-        socket
-            .set_read_timeout(Some(std::time::Duration::from_secs(5)))
-            .unwrap();
-        let mut buffer = [0; 4096];
-        assert_ne!(socket.read(&mut buffer).unwrap(), 0);
+        crate::runtime_data::test_support::read_provider_request(&mut socket);
         let body = "{}";
         write!(socket, "HTTP/1.1 401 Unauthorized\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
     });

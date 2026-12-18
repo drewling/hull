@@ -1,5 +1,5 @@
 use super::*;
-use std::io::{Read, Write};
+use std::io::Write;
 use std::net::TcpListener;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -23,40 +23,17 @@ async fn two_failed_runs_keep_both_recovery_actions_without_resending(
     let server = std::thread::spawn(move || {
         for index in 0..2 {
             let (mut socket, _) = listener.accept().unwrap();
-            socket
-                .set_read_timeout(Some(std::time::Duration::from_secs(5)))
-                .unwrap();
-            let mut bytes = Vec::new();
-            let mut buffer = [0; 4096];
-            loop {
-                let count = socket.read(&mut buffer).unwrap();
-                assert_ne!(count, 0);
-                bytes.extend_from_slice(&buffer[..count]);
-                let request = String::from_utf8_lossy(&bytes);
-                if let Some((head, body)) = request.split_once("\r\n\r\n") {
-                    let length = head
-                        .lines()
-                        .find_map(|line| {
-                            line.to_ascii_lowercase()
-                                .strip_prefix("content-length:")?
-                                .trim()
-                                .parse::<usize>()
-                                .ok()
-                        })
-                        .unwrap_or(0);
-                    if body.len() >= length {
-                        break;
-                    }
-                }
-            }
+            crate::runtime_data::test_support::read_provider_request(&mut socket);
             server_requests.fetch_add(1, Ordering::Release);
             if index == 0 {
                 wait.recv_timeout(std::time::Duration::from_secs(5))
                     .unwrap();
-                write!(socket, "HTTP/1.1 401 Unauthorized\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{{}}").unwrap();
-            } else {
-                write!(socket, "HTTP/1.1 401 Unauthorized\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{{}}").unwrap();
             }
+            write!(
+                socket,
+                "HTTP/1.1 401 Unauthorized\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{{}}"
+            )
+            .unwrap();
         }
     });
     let mut host =
