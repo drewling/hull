@@ -23,8 +23,8 @@ const DEFAULT_RESULTS: usize = 250;
 const MAX_LINE_CHARS: usize = 500;
 const MAX_DISCLOSED_OVERSIZED_PATHS: usize = 5;
 
-#[derive(Clone, Copy)]
-pub(super) enum SearchError {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SearchError {
     Pattern,
     Glob,
     Path,
@@ -268,18 +268,18 @@ fn grep_sync(
             }
             if glob_matcher
                 .as_ref()
-                .is_some_and(|matcher| !matcher.is_match(path_relative_to(&base, entry.path())))
+                .is_some_and(|matcher| !matcher.is_match(relative_display(&base, entry.path())))
             {
                 return;
             }
             if metadata.len() > crate::MAX_PROJECT_FILE_BYTES as u64 {
                 oversized_file_count += 1;
                 if oversized_paths.len() < MAX_DISCLOSED_OVERSIZED_PATHS {
-                    oversized_paths.push(relative_display(&canonical_root, &base, entry.path()));
+                    oversized_paths.push(relative_display(&canonical_root, entry.path()));
                 }
                 return;
             }
-            let shown_path = relative_display(&canonical_root, &base, entry.path());
+            let shown_path = relative_display(&canonical_root, entry.path());
             match mode {
                 "content" => {
                     let mut sink = ContentSink {
@@ -466,7 +466,7 @@ fn resolve_base(root: &Path, path: Option<&str>) -> Result<(PathBuf, PathBuf), (
     Ok((canonical_root, resolved))
 }
 
-fn relative_display(root: &Path, _base: &Path, path: &Path) -> String {
+fn relative_display(root: &Path, path: &Path) -> String {
     let relative = path.strip_prefix(root).unwrap_or(path);
     let relative = if relative.as_os_str().is_empty() {
         path.file_name().map(Path::new).unwrap_or(path)
@@ -474,13 +474,6 @@ fn relative_display(root: &Path, _base: &Path, path: &Path) -> String {
         relative
     };
     relative.to_string_lossy().replace('\\', "/")
-}
-
-pub(super) fn path_relative_to(base: &Path, path: &Path) -> String {
-    path.strip_prefix(base)
-        .unwrap_or(path)
-        .to_string_lossy()
-        .replace('\\', "/")
 }
 
 fn truncate_line(line: &str) -> String {

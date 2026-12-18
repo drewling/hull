@@ -1,7 +1,6 @@
 //! Newest-first path globbing with a caller-selected result window.
 use super::{
-    SearchError, compile_relative_glob, path_relative_to, relative_display, resolve_base,
-    walk_budgeted, walker,
+    SearchError, compile_relative_glob, relative_display, resolve_base, walk_budgeted, walker,
 };
 use crate::filesystem_scan::scan_budget_description;
 use std::{fs, path::Path};
@@ -28,10 +27,10 @@ pub(super) fn glob_sync(
             if !metadata.is_file() {
                 return;
             }
-            if !matcher.is_match(path_relative_to(&base, entry.path())) {
+            if !matcher.is_match(relative_display(&base, entry.path())) {
                 return;
             }
-            let relative = relative_display(&canonical_root, &base, entry.path());
+            let relative = relative_display(&canonical_root, entry.path());
             let modified = metadata.modified().ok();
             *incomplete |= modified.is_none();
             matched_files.push((modified, relative));
