@@ -243,7 +243,7 @@ async fn provider_failure_after_admission_does_not_redispatch_a_host_wake() {
     let root = tempfile::tempdir().unwrap();
     let provider = Arc::new(ScriptedProvider::new(vec![
         scripted_question(),
-        vec![Err(ProviderError::Transient)],
+        vec![Err(ProviderError::InvalidRequest)],
     ]));
     let runtime = scripted_host_runtime(root.path(), provider.clone()).await;
     runtime

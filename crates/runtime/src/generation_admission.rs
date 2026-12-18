@@ -111,11 +111,8 @@ pub(super) async fn prepare(
 
     add_portable_instructions(runtime, &mut input).await?;
 
-    if input.use_seat_model_selection {
-        if !route_resolved {
-            prepare_seat_model_selection(runtime, &mut input, &mut route_registry).await?;
-        }
-        apply_selected_route_request_defaults(&mut input, &route_registry);
+    if input.use_seat_model_selection && !route_resolved {
+        prepare_seat_model_selection(runtime, &mut input, &mut route_registry).await?;
     }
 
     let routes = generation_setup::prepare_generation_routes(
@@ -124,6 +121,10 @@ pub(super) async fn prepare(
             .route_id
             .as_ref()
             .ok_or(RuntimeError::SeatModelRouteUnavailable)?,
+        &crate::ProviderRequestDefaults {
+            effort: input.effort.take(),
+            max_output_tokens: input.max_output_tokens,
+        },
     )?;
 
     let (history_project, history_seat) = match input.work {
@@ -153,8 +154,6 @@ pub(super) async fn prepare(
     let GenerateInnerInput {
         work,
         messages,
-        max_output_tokens,
-        effort,
         admission_receipt,
         ..
     } = input;
@@ -164,7 +163,7 @@ pub(super) async fn prepare(
         route,
         provider,
         fallbacks,
-        ..
+        defaults,
     } = routes;
     if crate::request_images::image_count(&messages) > 0
         && !runtime.accepts_images(&route.id, &route.model).await
@@ -201,8 +200,8 @@ pub(super) async fn prepare(
         attempt,
         scope,
         messages,
-        max_output_tokens,
-        effort,
+        max_output_tokens: defaults.max_output_tokens,
+        effort: defaults.effort,
         route,
         provider,
         fallbacks,
@@ -236,30 +235,6 @@ async fn prepare_seat_model_selection(
     let route = runtime.resolve_seat_route(registry, project, owner).await?;
     input.route_id = Some(hull_providers::RouteId::from(route.route_id.as_str()));
     Ok(())
-}
-
-fn apply_selected_route_request_defaults(
-    input: &mut GenerateInnerInput,
-    route_registry: &crate::RouteRegistry,
-) {
-    let Some(settings) = route_registry.host_settings.as_ref() else {
-        return;
-    };
-    if let Some((_, defaults)) = settings
-        .request_defaults
-        .iter()
-        .find(|(configured_route, _)| {
-            input
-                .route_id
-                .as_ref()
-                .is_some_and(|route| configured_route == route)
-        })
-    {
-        if input.effort.is_none() {
-            input.effort.clone_from(&defaults.effort);
-        }
-        input.max_output_tokens = input.max_output_tokens.or(defaults.max_output_tokens);
-    }
 }
 
 async fn prepare_first_admission(
