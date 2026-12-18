@@ -130,28 +130,73 @@ fn grep_and_glob_stop_when_scan_cancellation_is_requested() {
 }
 
 #[test]
-fn grep_discloses_oversized_file_instead_of_reporting_no_matches() {
+fn grep_searches_large_files_in_every_output_mode() {
     let temp = tempfile::tempdir().unwrap();
-    let path = temp.path().join("oversized.txt");
-    let mut contents = vec![b'x'; crate::MAX_PROJECT_FILE_BYTES + 1];
-    contents.extend_from_slice(b"\nneedle\n");
+    let path = temp.path().join("large.txt");
+    let lines = 1_500_000;
+    let mut contents = b"x\n".repeat(lines);
+    contents.extend_from_slice(b"needle\n");
     fs::write(path, contents).unwrap();
 
-    let output = grep_sync(
-        temp.path(),
-        None,
-        "needle",
-        None,
-        false,
-        0,
-        "files_with_matches",
-        250,
+    assert_eq!(
+        grep_sync(
+            temp.path(),
+            None,
+            "needle",
+            None,
+            false,
+            0,
+            "files_with_matches",
+            250,
+        )
+        .unwrap(),
+        "large.txt"
+    );
+    assert_eq!(
+        grep_sync(temp.path(), None, "needle", None, false, 0, "count", 250).unwrap(),
+        "large.txt:1"
+    );
+    assert_eq!(
+        grep_sync(temp.path(), None, "needle", None, false, 0, "content", 250).unwrap(),
+        format!("large.txt:{}:needle", lines + 1)
+    );
+}
+
+#[test]
+fn grep_reports_an_incomplete_scan_for_a_line_over_the_memory_limit() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::write(
+        temp.path().join("long.txt"),
+        "x".repeat(crate::MAX_PROJECT_FILE_BYTES + 1),
     )
     .unwrap();
 
-    assert!(output.contains("oversized.txt"), "got: {output}");
+    let output = grep_sync(temp.path(), None, "needle", None, false, 0, "content", 250).unwrap();
+
+    assert!(output.contains("Search incomplete"), "got: {output}");
     assert!(output.contains("matches may be missing"), "got: {output}");
-    assert_ne!(output, "No matches.");
+}
+
+#[test]
+fn cancellation_interrupts_a_single_file_read() {
+    struct CancellingReader(tokio_util::sync::CancellationToken);
+
+    impl std::io::Read for CancellingReader {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            self.0.cancel();
+            buffer[0] = b'x';
+            Ok(1)
+        }
+    }
+
+    let cancellation = tokio_util::sync::CancellationToken::new();
+    let mut reader = super::CancellableReader {
+        file: CancellingReader(cancellation.clone()),
+        cancellation: &cancellation,
+    };
+    assert_eq!(std::io::Read::read(&mut reader, &mut [0]).unwrap(), 1);
+    let error = std::io::Read::read(&mut reader, &mut [0]).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::Other);
 }
 
 #[cfg(unix)]
