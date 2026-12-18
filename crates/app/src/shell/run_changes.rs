@@ -31,6 +31,9 @@ impl AppShell {
                             shell.refresh_run_change(Some(change), cx)
                         }
                         Some(hull_runtime::RuntimeChange::Data { project, decision }) => {
+                            if decision.is_some() || project.is_none() {
+                                shell.refresh_inbox_count(cx);
+                            }
                             shell.refresh_data_change((project, decision), false, window, cx)
                         }
                         // A saved todo cannot change a waiting question, so it skips the scan.
@@ -38,6 +41,7 @@ impl AppShell {
                             shell.refresh_data_change((project, None), false, window, cx)
                         }
                         None => {
+                            shell.refresh_inbox_count(cx);
                             drop(shell.refresh_data_change((None, None), true, window, cx));
                             shell.refresh_run_change(None, cx)
                         }
@@ -152,7 +156,6 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) -> Option<(RuntimeProjectData, gpui::AnyWindowHandle)> {
         let (project, decision) = change;
-        self.refresh_inbox_count(cx);
         let projects = project.map(|project| [project]);
         if let Some(inbox) = &self.inbox {
             if conservative {
