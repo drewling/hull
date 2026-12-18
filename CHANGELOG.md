@@ -11,7 +11,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 
 ### Fixed
 
-- The menu bar counts a seat as working while its background command runs. When a command finishes while the seat is busy, its output stays available for an hour after Hull queues the result, subject to the limit of 1,024 shell tasks.
+- The menu bar counts a seat as working while its background command runs. When a command finishes while the seat is busy, its output stays available for an hour after Hull queues the result.
 - Running a one-time routine early keeps its scheduled date visible. Hull also shows when a missed run has expired.
 - Run now stays disabled for a pending request when you switch projects or reopen Hull. You can use it again once the run ends.
 - Check for Updates refreshes an offer you already have. After a failed download, Try again checks for the latest version.
