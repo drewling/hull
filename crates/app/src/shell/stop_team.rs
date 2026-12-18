@@ -22,15 +22,12 @@ impl AppShell {
         {
             return StopTeamState::Stopping(project);
         }
-        let running = self.snapshot.seats.iter().any(|seat| {
-            seat.project == project && app_seat_status_for_view(seat) == AppSeatStatus::Running
+        let stoppable = self.snapshot.seats.iter().any(|seat| {
+            seat.project == project
+                && (app_seat_status_for_view(seat) == AppSeatStatus::Running
+                    || seat.background_run.is_some())
         });
-        if running
-            || self
-                .runtime_data
-                .as_ref()
-                .is_some_and(|data| data.runtime.background_run(project, None).is_some())
-        {
+        if stoppable {
             StopTeamState::Ready(project)
         } else {
             StopTeamState::Hidden

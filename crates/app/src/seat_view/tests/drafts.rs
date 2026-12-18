@@ -563,6 +563,7 @@ fn seat_view_with_route(route: Result<Option<String>, ViewError>) -> RuntimeSeat
         attention: SeatAttention::None,
         current_task: Ok(None),
         current_run: Ok(None),
+        background_run: None,
         route_label: route,
         last_activity: LastActivity::Unknown,
         usage: UsageTotals::empty(UsageSubject::Seat(seat)),

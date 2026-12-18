@@ -68,6 +68,7 @@ fn realistic_fixture_seats() -> Vec<SeatView> {
             }),
             current_task: Ok(None),
             current_run: Ok(None),
+            background_run: None,
             route_label: Err(ViewError::Unknown),
             last_activity: LastActivity::At(
                 Timestamp::from_utc(

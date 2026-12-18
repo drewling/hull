@@ -2662,7 +2662,7 @@ async fn a_request_waits_for_the_command_its_turn_left_running() {
         .await
         .unwrap();
         assert!(
-            runtime.has_active_runs(),
+            runtime.has_outstanding_work(),
             "update must wait for the detached command"
         );
         if stop {
@@ -2687,7 +2687,7 @@ async fn a_request_waits_for_the_command_its_turn_left_running() {
                 .await
                 .unwrap();
             tokio::time::timeout(within, async {
-                while provider.request_count() < 3 || runtime.has_active_runs() {
+                while provider.request_count() < 3 || runtime.has_outstanding_work() {
                     tokio::task::yield_now().await;
                 }
             })

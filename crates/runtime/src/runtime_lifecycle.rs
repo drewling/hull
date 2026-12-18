@@ -21,7 +21,7 @@ pub enum ShutdownMode {
 impl Runtime {
     /// Whether a turn, background command or its delivery still needs Hull awake.
     #[must_use]
-    pub fn has_active_runs(&self) -> bool {
+    pub fn has_outstanding_work(&self) -> bool {
         self.inner
             .shell_tasks
             .outstanding_run(|_, _| true)
@@ -47,7 +47,7 @@ impl Runtime {
 
     /// The originating run of a background command still stoppable in this project.
     #[must_use]
-    pub fn background_run(&self, project: ProjectId, seat: Option<SeatId>) -> Option<RunId> {
+    pub(crate) fn background_run(&self, project: ProjectId, seat: Option<SeatId>) -> Option<RunId> {
         self.inner.shell_tasks.outstanding_run(|scope, owner| {
             scope == Some(project) && seat.is_none_or(|id| id == owner)
         })

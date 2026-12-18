@@ -215,7 +215,7 @@ async fn install_and_restart(
         .map_err(|error| error.to_string())?
         .map_err(|error| error.to_string())?;
     let mut waiting = false;
-    while host.runtime.has_active_runs() {
+    while host.runtime.has_outstanding_work() {
         if !waiting {
             waiting = true;
             this.update(cx, |this, cx| this.set_phase(Phase::WaitingForAgents, cx))

@@ -97,6 +97,7 @@ fn snapshot(project: ProjectId, usages: Vec<hull_core::UsageTotals>) -> SeatView
                 attention: SeatAttention::None,
                 current_task: Ok(None),
                 current_run: Ok(None),
+                background_run: None,
                 route_label: Err(ViewError::Unknown),
                 last_activity: LastActivity::Unknown,
                 usage,

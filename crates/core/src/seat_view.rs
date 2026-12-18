@@ -73,6 +73,8 @@ pub struct SeatView {
     pub attention: SeatAttention,
     pub current_task: Result<Option<SeatTaskSummary>, ViewError>,
     pub current_run: Result<Option<RunId>, ViewError>,
+    /// The run whose background command the seat can still stop after that run ended.
+    pub background_run: Option<RunId>,
     pub route_label: Result<Option<String>, ViewError>,
     pub last_activity: LastActivity,
     pub usage: UsageTotals,

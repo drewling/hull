@@ -129,6 +129,8 @@ fn project_seat_view(
         attention,
         current_task,
         current_run,
+        // Background commands live in Runtime, which fills this in.
+        background_run: None,
         route_label,
         last_activity,
         usage,
