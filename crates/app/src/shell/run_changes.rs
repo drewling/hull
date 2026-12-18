@@ -8,7 +8,8 @@ impl AppShell {
     ) {
         let mut changes = data.subscribe_changes();
         let window_handle = self.window_handle;
-        self.refresh_decision_notifications(data.clone(), true, cx);
+        self.actionable_decisions = None;
+        self.refresh_inbox_count(cx);
         self.run_change_task = Some(cx.spawn(async move |this, cx| {
             loop {
                 let change = match changes.recv().await {
@@ -30,9 +31,6 @@ impl AppShell {
                             shell.refresh_run_change(Some(change), cx)
                         }
                         Some(hull_runtime::RuntimeChange::Data { project, decision }) => {
-                            if let Some(data) = shell.host_runtime_data() {
-                                shell.refresh_decision_notifications(data, false, cx);
-                            }
                             shell.refresh_data_change((project, decision), false, window, cx)
                         }
                         // A saved todo cannot change a waiting question, so it skips the scan.
@@ -40,11 +38,6 @@ impl AppShell {
                             shell.refresh_data_change((project, None), false, window, cx)
                         }
                         None => {
-                            if let Some(data) = shell.host_runtime_data() {
-                                // A lagged receiver has already established the baseline. Keep it
-                                // so the rescan can dismiss answered questions and announce new ones.
-                                shell.refresh_decision_notifications(data, false, cx);
-                            }
                             drop(shell.refresh_data_change((None, None), true, window, cx));
                             shell.refresh_run_change(None, cx)
                         }
@@ -65,41 +58,16 @@ impl AppShell {
         }));
     }
 
-    pub(super) fn refresh_decision_notifications(
+    pub(super) fn reconcile_decision_notifications(
         &mut self,
-        data: crate::runtime_data::RuntimeHostData,
-        baseline: bool,
+        current: std::collections::HashSet<(Option<hull_core::ProjectId>, hull_core::DecisionId)>,
         cx: &mut Context<Self>,
     ) {
-        if baseline {
-            self.actionable_decisions = None;
-        }
-        drop(self.decision_notification_task.take());
         let window = self.window_handle;
-        self.decision_notification_task = Some(cx.spawn(async move |this, cx| {
-            let result = async {
-                let projects = crate::sidebar::load_consistent_project_window(&data, None).await?
-                    .projects.into_iter().map(|project| project.id).collect::<Vec<_>>();
-                let mut after = None;
-                let mut decisions = std::collections::HashSet::new();
-                loop {
-                    let page = data.load_inbox(CommandId::new(), crate::runtime_data::InboxQuery {
-                        projects: projects.clone(), include_host: true,
-                    }, hull_runtime::DecisionInboxFilter::WaitingOnYou, after).await.result?;
-                    decisions.extend(page.decisions.into_iter().map(|snapshot| {
-                        (snapshot.request.scope.project(), snapshot.request.id)
-                    }));
-                    after = page.next_after_id;
-                    if after.is_none() { break; }
-                }
-                Ok::<_, crate::runtime_data::ProjectLoadError>(decisions)
-            }.await;
-            // A closed window no longer needs notifications.
-            cx.update_window(window, |_, window, app| {
-                this.update(app, |shell, cx| {
-                    drop(shell.decision_notification_task.take());
-                    let Ok(current) = result else { return; };
-                    if let Some(previous) = shell.actionable_decisions.replace(current.clone()) {
+        let shell = cx.weak_entity();
+        cx.update_window(window, |_, window, app| {
+            shell.update(app, |shell, cx| {
+                if let Some(previous) = shell.actionable_decisions.replace(current.clone()) {
                         for (project, decision) in previous.difference(&current) {
                             let scope = project.map_or_else(|| "host".to_owned(), |id| id.to_string());
                             cx.dismiss_system_notification(&format!("hull-decision-{scope}-{decision}")).detach();
@@ -117,11 +85,10 @@ impl AppShell {
                                 });
                             }
                         }
-                    }
-                    cx.notify();
-                }).ok();
+                }
+                cx.notify();
             }).ok();
-        }));
+        }).ok();
     }
 
     pub(super) fn refresh_change_home(

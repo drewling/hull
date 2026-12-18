@@ -1,4 +1,7 @@
 use gpui::{Context, Task};
+use hull_core::{CommandId, DecisionId, ProjectId};
+use hull_runtime::DecisionInboxFilter;
+use std::collections::HashSet;
 
 use crate::{
     decisions::InboxCountState,
@@ -8,6 +11,7 @@ use crate::{
 
 pub(crate) struct WorkspaceInboxCount {
     pub(crate) state: InboxCountState,
+    pub(crate) decisions: Option<HashSet<(Option<ProjectId>, DecisionId)>>,
     task: Option<Task<()>>,
 }
 
@@ -15,6 +19,7 @@ impl Default for WorkspaceInboxCount {
     fn default() -> Self {
         Self {
             state: InboxCountState::Loading,
+            decisions: None,
             task: None,
         }
     }
@@ -23,7 +28,9 @@ impl Default for WorkspaceInboxCount {
 impl WorkspaceInboxCount {
     pub(crate) fn fail(&mut self, cx: &mut Context<Self>) {
         drop(self.task.take());
-        self.state = InboxCountState::Failed;
+        if self.decisions.is_none() {
+            self.state = InboxCountState::Failed;
+        }
         cx.notify();
     }
 
@@ -34,19 +41,49 @@ impl WorkspaceInboxCount {
             self.state = InboxCountState::Loading;
         }
         self.task = Some(cx.spawn(async move |this, cx| {
-            let count = match load_consistent_project_window(&data, None).await {
-                Ok(window) => data
-                    .load_inbox_count(InboxQuery {
-                        projects: window.projects.iter().map(|project| project.id).collect(),
-                        include_host: true,
-                    })
-                    .await
-                    .ok(),
+            let decisions = match load_consistent_project_window(&data, None).await {
+                Ok(window) => {
+                    let mut after = None;
+                    let mut decisions = HashSet::new();
+                    loop {
+                        let page = data
+                            .load_inbox(
+                                CommandId::new(),
+                                InboxQuery {
+                                    projects: window
+                                        .projects
+                                        .iter()
+                                        .map(|project| project.id)
+                                        .collect(),
+                                    include_host: true,
+                                },
+                                DecisionInboxFilter::WaitingOnYou,
+                                after,
+                            )
+                            .await
+                            .result;
+                        let Ok(page) = page else {
+                            break None;
+                        };
+                        decisions.extend(page.decisions.into_iter().map(|snapshot| {
+                            (snapshot.request.scope.project(), snapshot.request.id)
+                        }));
+                        after = page.next_after_id;
+                        if after.is_none() {
+                            break Some(decisions);
+                        }
+                    }
+                }
                 Err(_) => None,
             };
             // The workspace may have closed while the read was in flight.
             this.update(cx, |this, cx| {
-                this.state = count.map_or(InboxCountState::Failed, InboxCountState::Ready);
+                if let Some(decisions) = decisions {
+                    this.state = InboxCountState::Ready(decisions.len());
+                    this.decisions = Some(decisions);
+                } else if this.decisions.is_none() {
+                    this.state = InboxCountState::Failed;
+                }
                 cx.notify();
             })
             .ok();

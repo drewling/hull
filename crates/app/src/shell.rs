@@ -505,8 +505,13 @@ impl AppShell {
         }
         let workspace_inbox_count =
             cx.new(|_| crate::decisions_view::WorkspaceInboxCount::default());
-        cx.observe(&workspace_inbox_count, |_, _, cx| cx.notify())
-            .detach();
+        cx.observe(&workspace_inbox_count, |shell, count, cx| {
+            if let Some(decisions) = count.read(cx).decisions.clone() {
+                shell.reconcile_decision_notifications(decisions, cx);
+            }
+            cx.notify();
+        })
+        .detach();
         let mut shell = Self {
             inbox: None,
             inbox_subscription: None,
