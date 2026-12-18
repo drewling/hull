@@ -163,10 +163,9 @@ impl Runtime {
         let mut tools: Vec<_> = context
             .tools
             .iter()
-            .filter_map(|(name, tool)| {
+            .filter(|(_, tool)| {
                 matches!(&tool.backend, crate::ToolBackend::Mcp { project: None, session: owner, .. } if std::sync::Arc::ptr_eq(owner, session))
-                    .then(|| name.clone())
-            })
+            }).map(|(name, _)| name.clone())
             .collect();
         tools.sort();
         Ok(Some(tools))

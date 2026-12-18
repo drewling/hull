@@ -1193,7 +1193,8 @@ async fn image_open_failure_and_provider_rejection_preserve_the_composer_draft(
     window.simulate_click(remove.center(), Modifiers::default());
     window
         .condition(&view, |view, _| {
-            selected_attachment(view).is_some_and(|attachment| attachment.display_name == "draft.png")
+            selected_attachment(view)
+                .is_some_and(|attachment| attachment.display_name == "draft.png")
         })
         .await;
     assert_eq!(

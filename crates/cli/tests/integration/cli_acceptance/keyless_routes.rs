@@ -440,7 +440,7 @@ async fn mcp_client_submits_work_to_the_open_app_and_reads_the_answer() {
             "tools/call",
             tool("list_projects", serde_json::json!({ "offset": 0 })),
         )
-            .await,
+        .await,
     );
     assert!(projects.to_string().contains(&project.to_string()));
     let submitted = text(
