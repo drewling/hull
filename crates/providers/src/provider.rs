@@ -107,6 +107,12 @@ pub struct ImageLimits {
     pub max_bytes: usize,
 }
 
+/// Raw image bytes one Claude request may carry: about 29 MB as base64.
+const CLAUDE_IMAGE_BUDGET: usize = 22_000_000;
+// However many images a request carries, together they stay inside the budget.
+const _: () = assert!(ImageLimits::claude(4).max_bytes * 4 <= CLAUDE_IMAGE_BUDGET);
+const _: () = assert!(ImageLimits::claude(1).max_bytes == 7_500_000);
+
 // The largest square OpenAI gets is inside its limit, so every other shape is too.
 const _: () = assert!(ImageLimits::OPENAI.max_side.div_ceil(32).pow(2) <= 30_000);
 
@@ -123,10 +129,11 @@ impl ImageLimits {
     /// <https://platform.claude.com/docs/en/build-with-claude/vision#request-limits>
     #[must_use]
     pub const fn claude(image_count: usize) -> Self {
+        // 10 MB as base64 each, and together under the 32 MB request limit with room for text.
+        let share = CLAUDE_IMAGE_BUDGET / if image_count == 0 { 1 } else { image_count };
         Self {
             max_side: if image_count > 20 { 3_000 } else { 8_000 },
-            // 10 MB as base64.
-            max_bytes: 7_500_000,
+            max_bytes: if share < 7_500_000 { share } else { 7_500_000 },
         }
     }
 }
