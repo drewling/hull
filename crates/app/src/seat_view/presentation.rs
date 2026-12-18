@@ -430,6 +430,7 @@ impl SeatView {
 
     fn restore_failed_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some((failed, _)) = self.failed_sent_drafts.first() {
+            let failed = failed.clone();
             let has_attachment = !self
                 .data
                 .composer_attachments()
@@ -462,6 +463,18 @@ impl SeatView {
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(
                     failed.content.text().to_string(),
                 ));
+                self.data.composer_attachments().add(
+                    self.target.project,
+                    self.target.seat,
+                    failed.attachments,
+                    self.schedule_selected,
+                );
+                self.failed_sent_drafts.remove(0);
+                let shown = self.failed_sent_drafts.first().map(|(draft, _)| draft.run);
+                self.transcript.update(cx, |transcript, cx| {
+                    transcript.live_failure = shown;
+                    cx.notify();
+                });
             }
             cx.notify();
         }
