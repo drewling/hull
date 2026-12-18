@@ -54,38 +54,39 @@ fn load_completed_work_page(
     let rows = {
         let mut statement = transaction.prepare(
             "WITH deliveries AS (
-             -- A reply can finish the owner's original assignment. Keep the result on
-             -- the reply, but display it under the request's title and scope.
+             -- A reply can finish the owner's open request from Hull chat. Keep the result on
+             -- the reply, but display it under the request's title and scope. Any task that
+             -- continues that request stays visible, as it did before replies were relabeled.
              SELECT t.rowid AS task_row, t.id, t.accepted_at, t.outcome_declared_at,
-                    COALESCE(request.rowid,t.rowid) AS title_row,
-                    CASE WHEN request.rowid IS NULL THEN t.mission_id ELSE request.mission_id END AS mission,
-                    CASE WHEN request.rowid IS NULL THEN t.slice_id ELSE request.slice_id END AS slice
-             FROM tasks t LEFT JOIN tasks request
-               ON request.id=t.origin_task AND request.project_id=t.project_id
+                    label.rowid AS title_row, label.mission_id AS mission, label.slice_id AS slice,
+                    CASE WHEN ?6 IS NULL THEN label.mission_id ELSE label.slice_id END AS summary_scope
+             FROM (SELECT *, rowid, reply_message_id IS NOT NULL
+                          AND reply_message_id IS json_extract(input_json,'$[0].id') AS reply
+                   FROM tasks WHERE project_id=?1 AND state='completed' AND outcome_revision IS NOT NULL) t
+             LEFT JOIN tasks request
+               ON request.id=t.origin_task AND request.project_id=?1
               AND request.owner=t.owner AND request.requester_seat=?8 AND request.outcome_revision IS NULL
-              AND t.reply_message_id=json_extract(t.input_json,'$[0].id')
-             WHERE t.project_id=?1 AND t.state='completed' AND t.outcome_revision IS NOT NULL
-               AND (t.accepted_at IS NOT NULL OR (
+             JOIN tasks label ON label.rowid=COALESCE(CASE WHEN t.reply THEN request.rowid END,t.rowid)
+             WHERE (t.accepted_at IS NOT NULL OR (
                    t.outcome_audience IS NOT 'team' AND (
-                     request.rowid IS NOT NULL OR (
-                       (t.requester_seat IS NULL OR t.requester_seat=?8 OR t.outcome_audience='user')
-                       AND (t.reply_message_id IS NULL OR t.reply_message_id IS NOT json_extract(t.input_json,'$[0].id'))
-                     )
+                     request.rowid IS NOT NULL
+                     OR ((t.requester_seat IS NULL OR t.requester_seat=?8 OR t.outcome_audience='user')
+                       AND NOT t.reply)
                    )
                ))
                AND (?4 IS NULL OR t.outcome_declared_at > ?4)
                AND t.id NOT IN (SELECT value FROM json_each(?5))
              ), visible AS (
-             SELECT task_row,title_row,mission,slice,MAX(outcome_declared_at) OVER () AS latest,
+             SELECT task_row,title_row,mission,slice,summary_scope,MAX(outcome_declared_at) OVER () AS latest,
                     ROW_NUMBER() OVER (ORDER BY accepted_at IS NOT NULL,outcome_declared_at DESC,id DESC) AS position,
-                    ROW_NUMBER() OVER (PARTITION BY CASE WHEN ?6 IS NULL THEN mission ELSE slice END
+                    ROW_NUMBER() OVER (PARTITION BY summary_scope
                         ORDER BY accepted_at IS NOT NULL,outcome_declared_at DESC,id DESC) AS in_scope
              FROM deliveries WHERE (?6 IS NULL OR mission=?6) AND (?7 IS NULL OR slice=?7)
              )
              SELECT tasks.rowid,tasks.id,tasks.revision,octet_length(label.title),tasks.accepted_at,tasks.outcome_revision,
                     octet_length(tasks.outcome_result),tasks.outcome_source_task_id,tasks.outcome_actor_json,latest,mission,slice,
                     position > ?3 AND position <= ?3 + ?2 AS on_page,
-                    ?7 IS NULL AND (CASE WHEN ?6 IS NULL THEN mission ELSE slice END) IS NOT NULL AND in_scope=1 AS summary,
+                    ?7 IS NULL AND summary_scope IS NOT NULL AND in_scope=1 AS summary,
                     title_row
              FROM visible JOIN tasks ON tasks.rowid=task_row JOIN tasks label ON label.rowid=title_row
              WHERE on_page OR summary ORDER BY position",
@@ -286,7 +287,7 @@ mod tests {
     use hull_core::{AttemptId, ContentBlock, Message, MessageId, Role, RunId};
 
     #[test]
-    fn only_request_outcomes_fill_the_delivery_page() {
+    fn delivered_shows_requests_and_what_continues_them() {
         let root = tempfile::tempdir().unwrap();
         let store = Store::open(root.path().join("store.sqlite")).unwrap();
         let project = ProjectId::new();
@@ -439,11 +440,23 @@ mod tests {
         store
             .finish_run(run, hull_core::RunState::Completed, lead, None)
             .unwrap();
+        // Work that continues the open request stays visible; a reply also takes its label.
+        let continuation = deliver(lead, worker, Some(assignment), false, None);
         let reply = deliver(lead, worker, Some(assignment), true, Some(User));
         let mission_page = store.project_completed_work(scoped, 0, &cleared).unwrap();
-        assert_eq!(mission_page.items.len(), 1);
-        assert_eq!(mission_page.items[0].task, reply);
-        assert_eq!(mission_page.items[0].title, "Research");
-        assert_eq!(mission_page.items[0].scope, scoped);
+        assert_eq!(mission_page.items.len(), 2);
+        assert!(
+            mission_page
+                .items
+                .iter()
+                .any(|item| item.task == continuation)
+        );
+        let reply = mission_page
+            .items
+            .iter()
+            .find(|item| item.task == reply)
+            .unwrap();
+        assert_eq!(reply.title, "Research");
+        assert_eq!(reply.scope, scoped);
     }
 }
