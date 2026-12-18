@@ -554,38 +554,35 @@ impl TranscriptView {
                             let rendered = rows.get(index).map_or_else(
                                 || div().into_any(),
                                 |row| {
-                                    if matches!(
-                                        &row.kind,
-                                        TranscriptRowKind::TerminalFailure { .. }
-                                    ) {
-                                        let Some((notice, _)) = terminal_notices.get(&row.run)
-                                        else {
-                                            return div().into_any();
-                                        };
-                                        return div()
-                                            .id(format!("run-failure-{}", row.run))
-                                            .role(gpui::Role::Status)
-                                            .aria_label(notice)
-                                            .px(px(crate::theme::spacing::MD))
-                                            .text_color(render_context.cx.hull_theme().status_error)
-                                            .text_size(px(crate::theme::META_SIZE))
-                                            .child(notice.clone())
-                                            .test_support()
-                                            .into_any();
-                                    }
-                                    let Some(display_message) =
-                                        transcript_message_for_display(row.message())
-                                    else {
-                                        return div().w_full().h(px(0.)).min_h_0().into_any();
-                                    };
-                                    let display_message = display_message.as_ref();
-                                    let rendered = match &row.kind {
-                                        TranscriptRowKind::Prompt {
-                                            index,
-                                            started_at,
-                                            fresh_start,
-                                            ..
-                                        } => {
+                                    let display_message =
+                                        transcript_message_for_display(row.message());
+                                    let rendered = match (&row.kind, display_message.as_deref()) {
+                                        // A failed run with nothing else to show is just its notice.
+                                        (TranscriptRowKind::TerminalFailure { .. }, _) => {
+                                            return terminal_notices.get(&row.run).map_or_else(
+                                                || div().into_any(),
+                                                |(notice, interrupted)| {
+                                                    render_run_notice(
+                                                        row.run,
+                                                        notice,
+                                                        *interrupted,
+                                                        render_context.cx,
+                                                    )
+                                                },
+                                            );
+                                        }
+                                        (_, None) => {
+                                            return div().w_full().h(px(0.)).min_h_0().into_any();
+                                        }
+                                        (
+                                            TranscriptRowKind::Prompt {
+                                                index,
+                                                started_at,
+                                                fresh_start,
+                                                ..
+                                            },
+                                            Some(display_message),
+                                        ) => {
                                             let prompt = render_message_row(
                                                 display_message,
                                                 row.key(),
@@ -607,7 +604,10 @@ impl TranscriptView {
                                                 None => prompt.into_any(),
                                             }
                                         }
-                                        TranscriptRowKind::Block(block) => render_message_row(
+                                        (
+                                            TranscriptRowKind::Block(block),
+                                            Some(display_message),
+                                        ) => render_message_row(
                                             display_message,
                                             row.key(),
                                             block.sequence,
@@ -616,7 +616,6 @@ impl TranscriptView {
                                             &render_context,
                                         )
                                         .into_any(),
-                                        TranscriptRowKind::TerminalFailure { .. } => unreachable!(),
                                     };
                                     let last_visible = !rows
                                         .iter()
@@ -630,36 +629,12 @@ impl TranscriptView {
                                     {
                                         div()
                                             .child(rendered)
-                                            .child(
-                                                div()
-                                                    .id(format!("run-failure-{}", row.run))
-                                                    .role(gpui::Role::Status)
-                                                    .aria_label(notice)
-                                                    .px(px(crate::theme::spacing::MD))
-                                                    .when(*interrupted, |notice| {
-                                                        notice
-                                                            .h(px(crate::theme::CONTROL_HEIGHT))
-                                                            .flex()
-                                                            .items_center()
-                                                            .text_color(
-                                                                render_context
-                                                                    .cx
-                                                                    .hull_theme()
-                                                                    .text_muted,
-                                                            )
-                                                    })
-                                                    .when(!*interrupted, |notice| {
-                                                        notice.text_color(
-                                                            render_context
-                                                                .cx
-                                                                .hull_theme()
-                                                                .status_error,
-                                                        )
-                                                    })
-                                                    .text_size(px(crate::theme::META_SIZE))
-                                                    .child(notice.clone())
-                                                    .test_support(),
-                                            )
+                                            .child(render_run_notice(
+                                                row.run,
+                                                notice,
+                                                *interrupted,
+                                                render_context.cx,
+                                            ))
                                             .into_any()
                                     } else {
                                         rendered
@@ -1690,4 +1665,31 @@ fn visible_tool_error(code: &str, message: &str) -> String {
         return "This tool is unavailable for the current request.".to_owned();
     }
     redact_embedded_urls(message)
+}
+
+/// How a failed, interrupted or stopped run ends in the transcript.
+fn render_run_notice(
+    run: RunId,
+    notice: &str,
+    interrupted: bool,
+    cx: &gpui::App,
+) -> gpui::AnyElement {
+    let theme = cx.hull_theme();
+    div()
+        .id(format!("run-failure-{run}"))
+        .role(gpui::Role::Status)
+        .aria_label(notice.to_owned())
+        .px(px(crate::theme::spacing::MD))
+        .when(interrupted, |notice| {
+            notice
+                .h(px(crate::theme::CONTROL_HEIGHT))
+                .flex()
+                .items_center()
+                .text_color(theme.text_muted)
+        })
+        .when(!interrupted, |notice| notice.text_color(theme.status_error))
+        .text_size(px(crate::theme::META_SIZE))
+        .child(notice.to_owned())
+        .test_support()
+        .into_any_element()
 }

@@ -996,14 +996,23 @@ fn terminal_history_displays_failed_interrupted_and_stopped_runs(
     });
     window.update(|window, cx| {
         let actual: Vec<_> = view.read(cx).rows.iter().map(|row| row.run).collect();
-        assert!(actual.contains(&ids[3]), "the empty failed run has a status row");
+        // The empty failed run was loaded as the oldest.
+        assert_eq!(
+            actual,
+            [ids[3], ids[0], ids[1], ids[2]],
+            "older messages precede newer messages"
+        );
         let messages: Vec<_> = view
             .read(cx)
             .rows
             .iter()
+            .skip(1)
             .map(|row| message_text(row.message()))
             .collect();
-        assert!(messages.contains(&"".to_owned()), "status row has no visible message");
+        assert_eq!(
+            messages,
+            ["older message", "middle message", "partial reply"]
+        );
         window.draw(cx).clear(cx);
         let failures = gpui_kit::base::test_support::snapshots(window)
             .iter()
