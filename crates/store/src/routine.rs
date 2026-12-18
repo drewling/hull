@@ -458,10 +458,10 @@ fn latest_terminal_run(
              FROM routine_occurrences o
              JOIN runs r ON r.id=json_extract(o.occurrence_json,'$.run')
              WHERE o.project_id=?1 AND o.routine_id=?2
-               AND (o.disposition IN ('completed','cancelled','failed')
-                    AND json_extract(o.occurrence_json,'$.finished_at') IS NOT NULL
-                    OR o.disposition='interrupted'
-                    AND json_extract(o.occurrence_json,'$.started_at') IS NOT NULL)
+               AND ((o.disposition IN ('completed','cancelled','failed')
+                     AND json_extract(o.occurrence_json,'$.finished_at') IS NOT NULL)
+                    OR (o.disposition='interrupted'
+                        AND json_extract(o.occurrence_json,'$.started_at') IS NOT NULL))
              ORDER BY COALESCE(json_extract(o.occurrence_json,'$.finished_at'),
                                json_extract(o.occurrence_json,'$.started_at')) DESC,
                       o.occurrence_id DESC
