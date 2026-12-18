@@ -545,7 +545,7 @@ impl SeatView {
                     target,
                     path,
                     lines,
-                } if view.target == *target => {
+                } if view.active && view.target == *target => {
                     view.file_preview.update(cx, |preview, cx| {
                         preview.request_file(path.clone(), lines.clone(), window, cx);
                     });
@@ -944,13 +944,7 @@ impl SeatView {
                 editor.set_value(draft.content(), window, cx);
             });
             self.composer_error = error.map(Into::into);
-        }
-        if target_changed {
-            if let Some(todo) = &self.todo_view {
-                todo.update(cx, |todo, cx| todo.set_popup_open(false, window, cx));
-            }
-            self.todo_open = false;
-            self.todo_popup_focus = None;
+            self.close_work_plan(cx);
             self.todo_view = (target.project.is_none() || project_seat.is_some()).then(|| {
                 let attention = project_seat
                     .as_ref()
@@ -1155,8 +1149,12 @@ impl SeatView {
         self.docked_composer_top.take();
         self.transcript
             .update(cx, |transcript, cx| transcript.set_active(active, cx));
-        self.file_preview
-            .update(cx, |preview, _| preview.set_active(active));
+        self.file_preview.update(cx, |preview, _| {
+            preview.set_active(active);
+            if !active {
+                preview.reset_panel();
+            }
+        });
         if active {
             self.unread = false;
             self.restore_effort_retry_toast(cx);
@@ -1181,18 +1179,7 @@ impl SeatView {
                         .ok();
                 });
             }
-            self.todo_open = false;
-            self.todo_popup_focus = None;
-            if let Some(todo) = self.todo_view.clone() {
-                let window = self.window_handle;
-                cx.defer(move |cx| {
-                    window
-                        .update(cx, |_, window, cx| {
-                            todo.update(cx, |todo, cx| todo.set_popup_open(false, window, cx));
-                        })
-                        .ok();
-                });
-            }
+            self.close_work_plan(cx);
             self.command_task = None;
             // Only the shown view opens a Terminal, so the shell never gets a session for a
             // view that already left.
@@ -1372,6 +1359,21 @@ impl SeatView {
         self.transcript.update(cx, |transcript, cx| {
             transcript.refresh_questions(decisions, cx);
         });
+    }
+
+    fn close_work_plan(&mut self, cx: &mut Context<Self>) {
+        self.todo_open = false;
+        self.todo_popup_focus = None;
+        if let Some(todo) = self.todo_view.clone() {
+            let window = self.window_handle;
+            cx.defer(move |cx| {
+                window
+                    .update(cx, |_, window, cx| {
+                        todo.update(cx, |todo, cx| todo.set_popup_open(false, window, cx));
+                    })
+                    .ok();
+            });
+        }
     }
 
     fn work_plan_changed(

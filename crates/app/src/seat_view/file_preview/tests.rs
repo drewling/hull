@@ -197,6 +197,24 @@ async fn file_viewer_retries_and_restores_the_draft_after_narrow_close(
             "closing a quickly reopened viewer restores composer focus"
         );
     });
+    window.update(|window, cx| {
+        view.update(cx, |seat, cx| {
+            seat.file_preview.update(cx, |panel, cx| {
+                panel.open_project_files(window, cx);
+                assert!(panel.is_open());
+                panel.request_file(path, None, window, cx);
+            });
+            seat.set_active(false, cx);
+            seat.set_active(true, cx);
+        });
+    });
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let panel = view.read(cx).file_preview.read(cx);
+        assert!(!panel.is_open());
+        assert!(panel.file_request_task.is_none());
+        assert_eq!(view.read(cx).editor.read(cx).value(), "Keep this draft");
+    });
     executor
         .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
         .unwrap();
