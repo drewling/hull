@@ -33,7 +33,7 @@ const DIRECT_ONLY: [&str; 5] = [
     "send_message",
 ];
 
-const DESCRIPTION: &str = "Run JavaScript (an async function body; await and return work) to call tools as tools[\"tool.name\"](arguments). Chain calls and filter results in code, then return or text(value) only what you need: intermediate results never enter the conversation. A call never throws when the tool fails; it returns {status, detail}: status \"success\" (detail.content has the result), \"error\" (detail.code, detail.message), \"denied\" or \"cancelled\". Check it, for example `const r = await tools[\"x\"](a); if (r.status !== \"success\") return r.detail; return r.detail.content.filter(b => b.type === \"text\").map(b => b.value.text);`. Images arrive separately. Only text blocks have value.text. Parse only a complete JSON text block, never a substring of a stringified response. For computer use, refresh window state after each change and use only tokens from the latest read of that window. tools[name] is undefined for a name not listed here. Calls use the same authorization and hooks as direct calls. Ask, complete, answer decisions and send messages must be called directly. A call that runs out of time ends the script with its outcome unknown. Browser timers such as setTimeout are unavailable.";
+const DESCRIPTION: &str = "Run JavaScript (an async function body; await and return work) to call tools as tools[\"tool.name\"](arguments). Chain calls and filter results in code, then return or text(value) only what you need: intermediate results never enter the conversation. A call never throws when the tool fails; it returns {status, detail}: status \"success\" (detail.content has the result), \"error\" (detail.code, detail.message), \"denied\" or \"cancelled\". Check it, for example `const r = await tools[\"x\"](a); if (r.status !== \"success\") return r.detail; return r.detail.content.filter(b => b.type === \"text\").map(b => b.value.text);`. Images arrive separately. Only text blocks have value.text. Parse only a complete JSON text block, never a substring of a stringified response. A script may start at most 32 tool calls. Further calls return tool_limit and are listed as not started. For computer use, refresh window state after each change and use only tokens from the latest read of that window. tools[name] is undefined for a name not listed here. Calls use the same authorization and hooks as direct calls. Ask, complete, answer decisions and send messages must be called directly. A call that runs out of time ends the script with its outcome unknown. Browser timers such as setTimeout are unavailable.";
 
 /// The `code_mode` schema. Tools in `code_only` are not offered directly, so each gets a
 /// one-line signature here. Types repeated across tools are named once and a field nearly
@@ -310,11 +310,16 @@ pub(super) async fn execute(
             outcome
         }
         Ok((Err(error), _)) if !stopped.is_cancelled() => {
-            let detail: String = error.chars().take(512).collect();
+            let detail: String = error.message.chars().take(512).collect();
+            let output = if error.output.is_empty() {
+                String::new()
+            } else {
+                format!("\nOutput before failure:\n{}", error.output)
+            };
             tool_error(
                 "code_mode_failed",
                 format!(
-                    "Code execution failed: {detail}. Check tool effects before retrying.{}",
+                    "Code execution failed: {detail}.{output}\nCheck tool effects before retrying.{}",
                     call_summary(&calls)
                 ),
             )
@@ -376,6 +381,7 @@ fn run_worker(
                 return Err("the script was stopped".into());
             }
             if count.fetch_add(1, Ordering::Relaxed) >= MAX_CALLS {
+                record_refused_call(&calls, &name);
                 return serde_json::to_string(&tool_error(
                     "tool_limit",
                     "Code mode permits at most 32 tool calls.",
@@ -437,6 +443,13 @@ fn run_worker(
     );
     let image = image.take();
     (result, image)
+}
+
+fn record_refused_call(calls: &Mutex<Vec<String>>, name: &str) {
+    calls
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(format!("{name}: not started (call limit)"));
 }
 
 async fn invoke(
@@ -533,32 +546,41 @@ fn truncate_output(mut output: String) -> String {
     output
 }
 
+struct RunFailure {
+    message: String,
+    output: String,
+}
+
 fn run(
     code: &str,
     tools: &[String],
     (cancellation, deadline): (CancellationToken, Rc<Cell<Instant>>),
     invoke: impl Fn(String, String) -> Result<String, String> + 'static,
-) -> Result<String, String> {
+) -> Result<String, RunFailure> {
     if code.len() > MAX_SCRIPT_BYTES {
-        return Err("Code is too long.".into());
+        return Err(RunFailure {
+            message: "Code is too long.".into(),
+            output: String::new(),
+        });
     }
-    let runtime = JsRuntime::new().map_err(|error| error.to_string())?;
+    let runtime = JsRuntime::new().map_err(run_failure)?;
     runtime.set_memory_limit(MEMORY_LIMIT);
     runtime.set_max_stack_size(1024 * 1024);
     runtime.set_interrupt_handler(Some(Box::new(move || {
         cancellation.is_cancelled() || Instant::now() >= deadline.get()
     })));
-    let context = Context::full(&runtime).map_err(|error| error.to_string())?;
+    let context = Context::full(&runtime).map_err(run_failure)?;
     context.with(|ctx| {
-        let bridge = Function::new(ctx.clone(), move |name: String, args: String| {
+        let result = (|| {
+            let bridge = Function::new(ctx.clone(), move |name: String, args: String| {
             invoke(name, args).map_err(|_| rquickjs::Error::Unknown)
         })
-        .map_err(|error| error.to_string())?;
-        ctx.globals()
-            .set("__tool", bridge)
             .map_err(|error| error.to_string())?;
-        let names = serde_json::to_string(tools).map_err(|error| error.to_string())?;
-        let prelude = format!(
+            ctx.globals()
+                .set("__tool", bridge)
+                .map_err(|error| error.to_string())?;
+            let names = serde_json::to_string(tools).map_err(|error| error.to_string())?;
+            let prelude = format!(
             r#"globalThis.ALL_TOOLS = {names};
 const output = [];
 globalThis.text = value => output.push(typeof value === 'string' ? value : JSON.stringify(value));
@@ -569,27 +591,85 @@ globalThis.tools = new Proxy(Object.create(null), {{
   ownKeys: () => ALL_TOOLS,
   getOwnPropertyDescriptor: (_, name) => known.has(name) ? {{ configurable: true, enumerable: true, value: undefined }} : undefined
 }});"#
-        );
-        ctx.eval::<(), _>(prelude)
-            .map_err(|error| error.to_string())?;
-        let script = format!("(async () => {{ {code}\n }})()");
-        let promise = ctx
-            .eval::<Promise<'_>, _>(script)
-            .catch(&ctx)
-            .map_err(|error| error.to_string())?;
-        let value = promise
-            .finish::<rquickjs::Value<'_>>()
-            .catch(&ctx)
-            .map_err(|error| error.to_string())?;
-        ctx.globals()
-            .set("__result", value)
-            .map_err(|error| error.to_string())?;
-        ctx.eval::<(), _>("if (__result !== undefined) text(__result)")
-            .catch(&ctx)
-            .map_err(|error| error.to_string())?;
+            );
+            ctx.eval::<(), _>(prelude)
+                .map_err(|error| error.to_string())?;
+            let script = format!("(async () => {{ {code}\n }})()");
+            let promise = ctx
+                .eval::<Promise<'_>, _>(script)
+                .catch(&ctx)
+                .map_err(|error| error.to_string())?;
+            let value = promise
+                .finish::<rquickjs::Value<'_>>()
+                .catch(&ctx)
+                .map_err(|error| error.to_string())?;
+            ctx.globals()
+                .set("__result", value)
+                .map_err(|error| error.to_string())?;
+            ctx.eval::<(), _>("if (__result !== undefined) text(__result)")
+                .catch(&ctx)
+                .map_err(|error| error.to_string())
+        })();
         let output = ctx
-            .eval::<String, _>("output.join('\\n')")
-            .map_err(|error| error.to_string())?;
-        Ok(truncate_output(output))
+            .eval::<String, _>("typeof output === 'undefined' ? '' : output.join('\\n')")
+            .unwrap_or_default();
+        match result {
+            Ok(()) => Ok(truncate_output(output)),
+            Err(message) => Err(RunFailure {
+                message,
+                output: truncate_output(output),
+            }),
+        }
     })
+}
+
+fn run_failure(error: rquickjs::Error) -> RunFailure {
+    RunFailure {
+        message: error.to_string(),
+        output: String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::Cell, rc::Rc, sync::Mutex, time::Instant};
+
+    use tokio_util::sync::CancellationToken;
+
+    use super::{MAX_CALLS, call_summary, record_refused_call, run};
+
+    #[test]
+    fn reports_calls_refused_after_the_limit() {
+        let calls = Mutex::new(
+            (0..MAX_CALLS)
+                .map(|index| format!("call-{index}: success"))
+                .collect(),
+        );
+        for index in 0..3 {
+            record_refused_call(&calls, &format!("call-{}", MAX_CALLS + index));
+        }
+
+        let summary = call_summary(&calls);
+        assert!(summary.contains("3 of 35 did not succeed"));
+        assert!(summary.contains("call-34: not started (call limit)"));
+    }
+
+    #[test]
+    fn retains_emitted_text_when_the_script_throws() {
+        let failure = run(
+            "text('kept'); throw new Error('failed');",
+            &[],
+            (
+                CancellationToken::new(),
+                Rc::new(Cell::new(
+                    Instant::now() + std::time::Duration::from_secs(1),
+                )),
+            ),
+            |_, _| unreachable!(),
+        )
+        .unwrap_err();
+
+        assert_eq!(failure.output, "kept");
+        assert!(failure.message.contains("failed"));
+    }
 }
