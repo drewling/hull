@@ -62,7 +62,9 @@ pub(crate) fn host_mcp_servers(
     let servers =
         with_builtin_mcp_servers(crate::host_mcp_registry::read_host_mcp_registry(data_dir)?);
     #[cfg(target_os = "macos")]
-    start_cua_perception_setup(&servers, data_dir);
+    if let Some(server) = servers.get("computer-use") {
+        start_cua_perception_setup(server, data_dir);
+    }
     Ok(load_host_mcp_servers(servers))
 }
 
@@ -70,50 +72,23 @@ pub(crate) fn host_mcp_servers(
 /// computer-use server needs. Each call returns at once; macOS shows its own prompt only while
 /// access is undecided, and the user answers it in System Settings.
 #[cfg(target_os = "macos")]
-fn start_cua_perception_setup(servers: &BTreeMap<String, serde_json::Value>, data_dir: &Path) {
-    let computer_use = &servers.get("computer-use").cloned().unwrap_or_default();
+pub(super) fn start_cua_perception_setup(computer_use: &serde_json::Value, data_dir: &Path) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static STARTED: AtomicBool = AtomicBool::new(false);
     if let Some(driver) = cua_driver()
         && computer_use["command"] == driver.to_string_lossy().as_ref()
         && computer_use["enabled"] != false
+        && !STARTED.swap(true, Ordering::AcqRel)
     {
-        static SETUP: std::sync::Mutex<CuaPerceptionSetup> =
-            std::sync::Mutex::new(CuaPerceptionSetup::Ready);
         let data_dir = data_dir.to_owned();
-        let start = {
-            let mut setup = SETUP
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if matches!(*setup, CuaPerceptionSetup::Ready) {
-                *setup = CuaPerceptionSetup::Installing;
-                true
-            } else {
-                false
+        std::thread::spawn(move || {
+            request_screen_access();
+            if let Err(error) = install_cua_perception(&driver, &data_dir) {
+                tracing::warn!(%error, "could not install Cua Perception");
+                STARTED.store(false, Ordering::Release);
             }
-        };
-        if start {
-            std::thread::spawn(move || {
-                request_screen_access();
-                let result = install_cua_perception(&driver, &data_dir);
-                if let Err(error) = &result {
-                    tracing::warn!(%error, "could not install Cua Perception");
-                }
-                *SETUP
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner) = if result.is_ok() {
-                    CuaPerceptionSetup::Installed
-                } else {
-                    CuaPerceptionSetup::Ready
-                };
-            });
-        }
+        });
     }
-}
-
-#[cfg(target_os = "macos")]
-enum CuaPerceptionSetup {
-    Ready,
-    Installing,
-    Installed,
 }
 
 #[cfg(target_os = "macos")]

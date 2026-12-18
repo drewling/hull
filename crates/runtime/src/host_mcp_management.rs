@@ -97,6 +97,10 @@ impl Runtime {
             .remove(&name)
             .ok_or(RuntimeError::McpRegistryChanged)?;
         let saved_enabled = server_enabled(&server);
+        #[cfg(target_os = "macos")]
+        if saved_enabled && name == "computer-use" {
+            crate::project_mcp_config::start_cua_perception_setup(&server, &directory);
+        }
         if !saved_enabled {
             server
                 .as_object_mut()
