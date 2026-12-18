@@ -152,7 +152,7 @@ impl Git<'_> {
             if path.parent() != Some(owned.as_path()) {
                 continue;
             }
-            if fields.clone().any(|line| line.starts_with("prunable ")) {
+            if fields.any(|line| line.starts_with("prunable ")) {
                 continue;
             }
             let active_seat = active
@@ -209,20 +209,21 @@ impl Git<'_> {
         let head = self
             .run(worktree, &["rev-parse", "HEAD"], cancellation)
             .await?;
-        if self
-            .run(
+        let contained = self
+            .output(
                 project_root,
                 &["merge-base", "--is-ancestor", &head, "HEAD"],
                 cancellation,
             )
-            .await
-            .is_err()
-        {
-            return Ok(Some(
+            .await?;
+        // Exit 1 means not an ancestor; any other failure means Git could not tell.
+        match contained.status.code() {
+            Some(0) => Ok(None),
+            Some(1) => Ok(Some(
                 "commits the project's current commit lacks".to_owned(),
-            ));
+            )),
+            _ => Err(failure_text(&contained)),
         }
-        Ok(None)
     }
 
     async fn run(
@@ -231,6 +232,19 @@ impl Git<'_> {
         arguments: &[impl AsRef<std::ffi::OsStr>],
         cancellation: &CancellationToken,
     ) -> Result<String, String> {
+        let output = self.output(directory, arguments, cancellation).await?;
+        if output.status.success() {
+            return Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned());
+        }
+        Err(failure_text(&output))
+    }
+
+    async fn output(
+        &self,
+        directory: &Path,
+        arguments: &[impl AsRef<std::ffi::OsStr>],
+        cancellation: &CancellationToken,
+    ) -> Result<std::process::Output, String> {
         let mut command = Command::new("git");
         command
             .arg("-C")
@@ -253,16 +267,19 @@ impl Git<'_> {
             },
         )
         .map_err(|_| "git could not start".to_owned())?;
-        let output = tokio::select! {
-            output = child.wait_with_output() => output.map_err(|error| format!("git failed: {error}"))?,
-            () = cancellation.cancelled() => return Err("cancelled".to_owned()),
-        };
-        if output.status.success() {
-            return Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned());
+        tokio::select! {
+            output = child.wait_with_output() => output.map_err(|error| format!("git failed: {error}")),
+            () = cancellation.cancelled() => Err("cancelled".to_owned()),
         }
-        let error = String::from_utf8_lossy(&output.stderr);
-        Err(error.trim().chars().take(300).collect())
     }
+}
+
+fn failure_text(output: &std::process::Output) -> String {
+    String::from_utf8_lossy(&output.stderr)
+        .trim()
+        .chars()
+        .take(300)
+        .collect()
 }
 
 /// The branch checked out in a seat's worktree, read from the worktree's own `HEAD` so a
