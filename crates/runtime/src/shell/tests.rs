@@ -14,7 +14,7 @@ fn start_task(
     let handle = tasks
         .start(
             project,
-            owner,
+            (project, owner),
             (run, hull_core::ToolCallId::new()),
             tempfile::tempfile().unwrap(),
             "test command",
@@ -46,7 +46,7 @@ async fn background_task_admission_waits_for_capacity_and_keeps_completed_reads(
     let queued = tasks
         .start(
             project,
-            owner,
+            (project, owner),
             (run, hull_core::ToolCallId::new()),
             tempfile::tempfile().unwrap(),
             "test command",
@@ -112,7 +112,7 @@ async fn cancelled_queued_task_keeps_its_completion_record() {
     let queued = tasks
         .start(
             project,
-            owner,
+            (project, owner),
             (run, hull_core::ToolCallId::new()),
             tempfile::tempfile().unwrap(),
             "test command",
@@ -258,7 +258,7 @@ fn secret_output_is_redacted_across_streaming_chunks() {
     let handle = tasks
         .start(
             project,
-            owner,
+            (project, owner),
             (run, hull_core::ToolCallId::new()),
             tempfile::tempfile().unwrap(),
             "printf token-value",
@@ -488,7 +488,7 @@ fn live_output_shows_the_latest_output_of_the_running_call() {
     let handle = tasks
         .start(
             project,
-            owner,
+            (project, owner),
             (run, call),
             tempfile::tempfile().unwrap(),
             "test command",
@@ -536,7 +536,7 @@ fn only_failed_shell_wakes_can_be_claimed_again() {
         let handle = tasks
             .start(
                 None,
-                owner,
+                (None, owner),
                 (run, ToolCallId::new()),
                 tempfile::tempfile().unwrap(),
                 "true",

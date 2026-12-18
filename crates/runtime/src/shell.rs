@@ -67,7 +67,15 @@ struct ShellTaskState {
     finished_at: Option<std::time::Instant>,
 }
 
+impl ShellTaskState {
+    fn outstanding(&self) -> bool {
+        self.wake && (self.finished_at.is_none() || !self.announced || self.saving)
+    }
+}
+
 struct ShellTask {
+    // A command can target another project. Its originating seat still owns the wake.
+    owner_project: Option<ProjectId>,
     project: Option<ProjectId>,
     owner: SeatId,
     run: RunId,
@@ -152,7 +160,7 @@ impl ShellTasks {
     pub(super) fn start(
         &self,
         project: Option<ProjectId>,
-        owner: SeatId,
+        (owner_project, owner): crate::SeatKey,
         (run, call): (RunId, ToolCallId),
         output: std::fs::File,
         command: &str,
@@ -163,6 +171,7 @@ impl ShellTasks {
         redactions.sort_by_key(|value| std::cmp::Reverse(value.len()));
         let id = hull_core::CommandId::new().to_string();
         let task = Arc::new(ShellTask {
+            owner_project,
             project,
             owner,
             run,
@@ -460,13 +469,25 @@ impl ShellTasks {
         let Ok(tasks) = self.tasks.lock() else {
             return false;
         };
-        tasks.values().filter(|task| task.run == run).any(|task| {
-            task.state.lock().is_ok_and(|state| {
-                state.wake
-                    && state.status != "cancelled"
-                    && (state.finished_at.is_none() || !state.announced)
+        tasks
+            .values()
+            .filter(|task| task.run == run)
+            .any(|task| task.state.lock().is_ok_and(|state| state.outstanding()))
+    }
+
+    pub(super) fn outstanding_run(
+        &self,
+        matches: impl Fn(Option<ProjectId>, SeatId) -> bool,
+    ) -> Option<RunId> {
+        self.tasks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+            .find(|task| {
+                matches(task.owner_project, task.owner)
+                    && task.state.lock().map_or(true, |state| state.outstanding())
             })
-        })
+            .map(|task| task.run)
     }
 
     /// Release a failed claim for retry. Only a committed message settles the wake.

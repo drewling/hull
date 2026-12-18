@@ -102,7 +102,7 @@ impl Runtime {
                 let manager = self.inner.shell_tasks.clone();
                 let Ok(handle) = manager.start(
                     project,
-                    context.owner,
+                    (context.project(), context.owner),
                     (context.run, call.id()),
                     output,
                     command,

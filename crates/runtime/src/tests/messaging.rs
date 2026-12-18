@@ -2661,6 +2661,10 @@ async fn a_request_waits_for_the_command_its_turn_left_running() {
         })
         .await
         .unwrap();
+        assert!(
+            runtime.has_active_runs(),
+            "update must wait for the detached command"
+        );
         std::fs::write(root.path().join("go"), "").unwrap();
         tokio::time::timeout(within, async {
             while provider.request_count() < 4 {
