@@ -23,30 +23,29 @@ impl Runtime {
         current: impl Fn(hull_core::MessageId) -> bool,
     ) -> Result<Vec<LoadedAttachment>, RuntimeError> {
         let attachments = self.load_image_attachments(messages, loaded).await?;
-        let attachments = if let Some(limits) = adapter.image_limits(route, image_count(messages)) {
-            futures_util::stream::iter(attachments)
-                .map(|(artifact, bytes)| {
-                    let model = route.model.clone();
-                    self.blocking_call(move || {
-                        let Some(format) = image_format(artifact.media_type.as_deref()) else {
-                            return Ok((artifact, bytes));
-                        };
-                        let resized = fit(&bytes, format, limits).map_err(|error| {
-                            RuntimeError::ImagePreparation {
-                                model,
-                                reason: error.to_string(),
-                            }
-                        })?;
-                        Ok((artifact, resized.unwrap_or(bytes)))
-                    })
-                })
-                .buffered(PARALLEL_RESIZES)
-                .try_collect()
-                .await?
-        } else {
-            attachments
+        let Some(limits) = adapter.image_limits(route, image_count(messages)) else {
+            return Ok(attachments);
         };
-        if let Some(budget) = adapter.attachment_budget(route) {
+        let attachments: Vec<_> = futures_util::stream::iter(attachments)
+            .map(|(artifact, bytes)| {
+                let model = route.model.clone();
+                self.blocking_call(move || {
+                    let Some(format) = image_format(artifact.media_type.as_deref()) else {
+                        return Ok((artifact, bytes));
+                    };
+                    let resized = fit(&bytes, format, limits).map_err(|error| {
+                        RuntimeError::ImagePreparation {
+                            model,
+                            reason: error.to_string(),
+                        }
+                    })?;
+                    Ok((artifact, resized.unwrap_or(bytes)))
+                })
+            })
+            .buffered(PARALLEL_RESIZES)
+            .try_collect()
+            .await?;
+        if let Some(budget) = limits.attachment_budget {
             fit_attachments(messages, &attachments, budget, current).map_err(|names| {
                 RuntimeError::AttachmentsTooLarge {
                     model: route.model.clone(),

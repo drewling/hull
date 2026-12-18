@@ -228,10 +228,6 @@ impl Provider for AnthropicAdapter {
         Some(ImageLimits::claude(image_count))
     }
 
-    fn attachment_budget(&self, _route: &Route) -> Option<usize> {
-        Some(crate::CLAUDE_ATTACHMENT_BUDGET)
-    }
-
     fn list_models(
         &self,
         route: &Route,
