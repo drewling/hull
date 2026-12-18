@@ -1,7 +1,9 @@
 use crate::Runtime;
 use crate::project_file_write::{ProjectMutationEntryIdentity, ProjectMutationTarget};
 use crate::project_mutation::ProjectMutationWriteError;
-use hull_core::{ContentHash, ProjectId, RunContext, RunId, SeatId, ToolCall, ToolOutcome};
+use hull_core::{
+    ContentHash, ProjectId, RunContext, RunId, SeatId, ToolCall, ToolCallId, ToolOutcome,
+};
 use sha2::{Digest, Sha256};
 use std::{
     collections::VecDeque,
@@ -13,7 +15,7 @@ use std::{
 use tokio_util::sync::CancellationToken;
 
 const MAX_READ_LEDGER_ENTRIES: usize = 4096;
-type ReadReceiptKey = (ProjectId, SeatId, RunId, u64, String);
+type ReadReceiptKey = (ProjectId, SeatId, RunId, u64, Option<ToolCallId>, String);
 
 #[derive(Default)]
 pub(super) struct ReadLedger {
@@ -44,6 +46,7 @@ impl ReadLedger {
         seat: SeatId,
         run: RunId,
         edit_round: u64,
+        code_mode_scope: Option<ToolCallId>,
         path: &str,
     ) -> Result<ReadReceipt, &'static str> {
         let (key, receipt) = self
@@ -54,21 +57,20 @@ impl ReadLedger {
                     && key.1 == seat
                     && key.2 == run
                     && key.3 <= edit_round
-                    && key.4 == path
+                    && key.5 == path
+                    && (key.3 != edit_round || key.4 == code_mode_scope)
             })
             .max_by_key(|(key, _)| key.3)
-            .ok_or("read this file with project.read_file in this run, using this exact path, then edit it in your next response. A read from an earlier run, another path to the file, or shell output does not count")?;
+            .ok_or("read this file with project.read_file in this run, using this exact path, then edit it in a later response or later in the same code_mode script. A read from an earlier run, another path to the file, or shell output does not count")?;
         if key.3 == edit_round && !receipt.usable_in_same_round {
-            return Err(
-                "the file was read in this response. Use that result in your next response without rereading",
-            );
+            return Err("the file was read in this response. Use that result in a later response");
         }
         Ok(receipt.clone())
     }
 
     fn remove_path_receipts(&mut self, project: ProjectId, seat: SeatId, run: RunId, path: &str) {
         self.receipts.retain(|(key, _)| {
-            !(key.0 == project && key.1 == seat && key.2 == run && key.4 == path)
+            !(key.0 == project && key.1 == seat && key.2 == run && key.5 == path)
         });
     }
 }
@@ -88,6 +90,7 @@ pub(super) fn read_receipt(
     seat: SeatId,
     run: RunId,
     edit_round: u64,
+    code_mode_scope: Option<ToolCallId>,
     path: &str,
 ) -> Result<ReadReceipt, &'static str> {
     runtime
@@ -95,7 +98,7 @@ pub(super) fn read_receipt(
         .project_file_reads
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .receipt_for_edit(project, seat, run, edit_round, path)
+        .receipt_for_edit(project, seat, run, edit_round, code_mode_scope, path)
 }
 
 pub(super) fn invalidate_read(
@@ -123,6 +126,7 @@ pub(super) async fn edit(
     root: PathBuf,
     run: &RunContext,
     tool_round: u64,
+    code_mode_scope: Option<ToolCallId>,
     call: &ToolCall,
     cancellation: CancellationToken,
 ) -> ToolOutcome {
@@ -153,11 +157,18 @@ pub(super) async fn edit(
         return error("invalid_edit", "old_string must be non-empty");
     }
 
-    let read_receipt =
-        match read_receipt(runtime, project, run.owner, run.run, tool_round, &raw_path) {
-            Ok(receipt) => receipt,
-            Err(message) => return error("read_required", message),
-        };
+    let read_receipt = match read_receipt(
+        runtime,
+        project,
+        run.owner,
+        run.run,
+        tool_round,
+        code_mode_scope,
+        &raw_path,
+    ) {
+        Ok(receipt) => receipt,
+        Err(message) => return error("read_required", message),
+    };
     let whole_file_read = read_receipt.page_range.is_none();
     let resolve_root = root.clone();
     let resolve_path = raw_path.clone();
@@ -317,7 +328,14 @@ pub(super) async fn edit(
                 // The agent saw the whole file and wrote this content, so it may edit again.
                 record_read(
                     runtime,
-                    (project, run.owner, run.run, tool_round, raw_path.clone()),
+                    (
+                        project,
+                        run.owner,
+                        run.run,
+                        tool_round,
+                        code_mode_scope,
+                        raw_path.clone(),
+                    ),
                     ReadReceipt {
                         hash: written.new_hash,
                         page_range: None,

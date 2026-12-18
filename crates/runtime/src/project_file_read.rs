@@ -1,5 +1,7 @@
 use crate::{MAX_PROJECT_FILE_BYTES, Runtime, RuntimeError};
-use hull_core::{ContentHash, ProjectId, ProjectRelativePath, RunContext, ToolCall, ToolOutcome};
+use hull_core::{
+    ContentHash, ProjectId, ProjectRelativePath, RunContext, ToolCall, ToolCallId, ToolOutcome,
+};
 use std::{
     io::{Read, Seek},
     path::{Path, PathBuf},
@@ -23,6 +25,7 @@ impl Runtime {
         root: PathBuf,
         context: &RunContext,
         tool_round: u64,
+        code_mode_scope: Option<ToolCallId>,
         call: &ToolCall,
         cancellation: CancellationToken,
     ) -> Result<ToolOutcome, RuntimeError> {
@@ -61,7 +64,14 @@ impl Runtime {
         }
         let identity = target.map(|target| target.identity);
         let owner = context.owner;
-        let key = (project, owner, context.run, tool_round, path.clone());
+        let key = (
+            project,
+            owner,
+            context.run,
+            tool_round,
+            code_mode_scope,
+            path.clone(),
+        );
         let result = if paged {
             let request = match paging::Request::parse(call.arguments()) {
                 Ok(request) => request,
@@ -104,7 +114,7 @@ impl Runtime {
                     hash: hash.clone(),
                     page_range,
                     identity: identity.clone(),
-                    usable_in_same_round: false,
+                    usable_in_same_round: code_mode_scope.is_some(),
                 },
             );
         }

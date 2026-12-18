@@ -1,5 +1,6 @@
 use hull_core::{
-    AttemptId, ContentHash, MessageId, ProjectId, RunContext, ToolCall, ToolOutcome, ToolSchema,
+    AttemptId, ContentHash, MessageId, ProjectId, RunContext, ToolCall, ToolCallId, ToolOutcome,
+    ToolSchema,
 };
 use hull_mcp::McpSession;
 use hull_providers::{Provider, ProviderError, ProviderSearchResult, Route};
@@ -226,6 +227,8 @@ pub struct ToolExecutionContext {
     pub(crate) tool_round: u64,
     pub(crate) effect: Arc<std::sync::OnceLock<TurnEffect>>,
     pub(crate) code_mode: Option<Arc<code_mode::CodeModeContext>>,
+    /// The enclosing script, used to distinguish ordered nested calls from sibling tool calls.
+    pub(crate) code_mode_scope: Option<ToolCallId>,
     pub run: RunContext,
     pub attempt: AttemptId,
     /// Persisted assistant proposal containing this tool call.
@@ -948,6 +951,7 @@ impl RuntimeTool for FileReadTool {
                     root,
                     &context.run,
                     context.tool_round,
+                    context.code_mode_scope,
                     &call,
                     cancellation,
                 )
@@ -1038,6 +1042,7 @@ impl RuntimeTool for FileEditTool {
                 root,
                 &context.run,
                 context.tool_round,
+                context.code_mode_scope,
                 &call,
                 cancellation,
             )
@@ -1175,6 +1180,7 @@ impl RuntimeTool for PatchTool {
                     root,
                     &context.run,
                     context.tool_round,
+                    context.code_mode_scope,
                     &call,
                     cancellation,
                 )

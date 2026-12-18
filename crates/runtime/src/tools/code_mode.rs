@@ -246,7 +246,7 @@ pub(crate) struct CodeModeContext {
 }
 
 pub(super) async fn execute(
-    context: ToolExecutionContext,
+    mut context: ToolExecutionContext,
     call: &ToolCall,
     cancellation: CancellationToken,
     native_search: Option<NativeSearchContext>,
@@ -274,6 +274,7 @@ pub(super) async fn execute(
         );
     };
     let code = code.to_owned();
+    context.code_mode_scope = Some(call.id());
     let names = state.available_tools.clone();
     let child = cancellation.child_token();
     let _cancel_on_drop = child.clone().drop_guard();

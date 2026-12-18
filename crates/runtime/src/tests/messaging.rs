@@ -45,6 +45,7 @@ async fn send_message_reports_failure_without_resending() {
         tool_round: 0,
         effect: Default::default(),
         code_mode: None,
+        code_mode_scope: None,
     };
     let call = hull_core::ToolCall::new(
         hull_core::ToolCallId::new(),
@@ -99,6 +100,7 @@ async fn send_message_identifies_invalid_project_and_seat_ids_before_delivery() 
         tool_round: 0,
         effect: Default::default(),
         code_mode: None,
+        code_mode_scope: None,
     };
     for arguments in [
         serde_json::json!({"project_id": ProjectId::new(), "text":"Investigate"}),
