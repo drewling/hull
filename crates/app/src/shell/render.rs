@@ -720,6 +720,7 @@ impl AppShell {
                 self.project_home.as_ref(),
                 scope,
                 &scroll,
+                self.completed_results.clone(),
                 &cx.entity().downgrade(),
                 window,
                 cx,

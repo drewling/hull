@@ -116,6 +116,7 @@ pub(super) fn project_scope_view(
     model: Option<&ProjectHomeModel>,
     scope: hull_core::Scope,
     scroll: &gpui::ScrollHandle,
+    completed_results: Option<gpui::Entity<super::completed_results::CompletedResults>>,
     shell: &gpui::WeakEntity<AppShell>,
     window: &mut gpui::Window,
     cx: &mut gpui::App,
@@ -317,6 +318,9 @@ pub(super) fn project_scope_view(
                     ))
                 }
             }
+        }
+        if let Some(results) = completed_results {
+            content = content.child(results);
         }
         if scope.slice().is_none() {
             content = content.child(mission_usage_line(model, scope, idle, cx));

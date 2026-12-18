@@ -558,6 +558,16 @@ impl AppShell {
     }
 
     pub(crate) fn show_project_home(&mut self, cx: &mut Context<Self>) {
+        if let (Some(project), Some(results)) = (
+            self.runtime_data
+                .as_ref()
+                .map(super::RuntimeProjectData::project),
+            &self.completed_results,
+        ) {
+            results.update(cx, |results, cx| {
+                results.set_scope(hull_core::Scope::of_project(project), cx)
+            });
+        }
         self.set_destination(AppDestination::ProjectHome, cx);
         cx.notify();
     }
