@@ -156,7 +156,7 @@ impl SeatView {
     fn active_stop_error(&self) -> Option<String> {
         self.stop_error
             .as_ref()
-            .filter(|(target, run, _)| *target == self.target && Some(*run) == self.active_run())
+            .filter(|(target, run, _)| *target == self.target && Some(*run) == self.stoppable_run())
             .map(|(_, _, message)| message.clone())
     }
 
@@ -290,7 +290,7 @@ impl SeatView {
             host_unavailable: false,
             notice,
             sending: self.composer_sending,
-            stop_active: self.active_run().is_some(),
+            stop_active: self.stoppable_run().is_some(),
             stop_disabled: self.stop_requested_for.is_some(),
             context_usage: Some(self.context_usage),
             context_window_tokens: picker.and_then(|picker| picker.context_window_tokens()),
@@ -402,7 +402,7 @@ impl SeatView {
                 self.save_effort(route.clone(), effort.clone(), window, cx);
             }
             ComposerEvent::Stop => {
-                if let Some(run) = self.active_run() {
+                if let Some(run) = self.stoppable_run() {
                     self.stop_run(self.target, run, super::StopKind::Stop, cx);
                 }
             }

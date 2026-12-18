@@ -14,7 +14,7 @@ fn start_task(
     let handle = tasks
         .start(
             project,
-            owner,
+            (project, owner),
             (run, hull_core::ToolCallId::new()),
             tempfile::tempfile().unwrap(),
             "test command",
@@ -46,7 +46,7 @@ async fn background_task_admission_waits_for_capacity_and_keeps_completed_reads(
     let queued = tasks
         .start(
             project,
-            owner,
+            (project, owner),
             (run, hull_core::ToolCallId::new()),
             tempfile::tempfile().unwrap(),
             "test command",
@@ -112,7 +112,7 @@ async fn cancelled_queued_task_keeps_its_completion_record() {
     let queued = tasks
         .start(
             project,
-            owner,
+            (project, owner),
             (run, hull_core::ToolCallId::new()),
             tempfile::tempfile().unwrap(),
             "test command",
@@ -258,7 +258,7 @@ fn secret_output_is_redacted_across_streaming_chunks() {
     let handle = tasks
         .start(
             project,
-            owner,
+            (project, owner),
             (run, hull_core::ToolCallId::new()),
             tempfile::tempfile().unwrap(),
             "printf token-value",
@@ -481,6 +481,31 @@ async fn finishing_a_run_cancels_and_removes_its_background_handles() {
     ));
 }
 
+#[tokio::test]
+async fn stopping_a_project_only_cancels_outstanding_waking_commands() {
+    let tasks = ShellTasks::default();
+    let project = Some(ProjectId::new());
+    let owner = owner();
+    let foreground = start_task(&tasks, project, owner, RunId::new());
+    let waking = tasks
+        .start(
+            project,
+            (project, owner),
+            (RunId::new(), ToolCallId::new()),
+            tempfile::tempfile().unwrap(),
+            "test command",
+            true,
+            Vec::new(),
+        )
+        .unwrap();
+    tasks
+        .stop_wakes(|scope, seat| scope == project && seat == owner)
+        .await;
+
+    assert!(!foreground.cancellation.is_cancelled());
+    assert!(waking.cancellation.is_cancelled());
+}
+
 #[test]
 fn live_output_shows_the_latest_output_of_the_running_call() {
     let tasks = ShellTasks::default();
@@ -488,7 +513,7 @@ fn live_output_shows_the_latest_output_of_the_running_call() {
     let handle = tasks
         .start(
             project,
-            owner,
+            (project, owner),
             (run, call),
             tempfile::tempfile().unwrap(),
             "test command",
@@ -525,4 +550,56 @@ fn live_output_shows_the_latest_output_of_the_running_call() {
             .is_none()
     );
     assert!(tasks.live_output(RunId::new(), call).is_none());
+}
+
+#[tokio::test]
+async fn only_failed_shell_wakes_can_be_claimed_again_until_retries_run_out() {
+    let tasks = ShellTasks::default();
+    let owner = owner();
+    for _ in 0..2 {
+        let run = RunId::new();
+        let handle = tasks
+            .start(
+                None,
+                (None, owner),
+                (run, ToolCallId::new()),
+                tempfile::tempfile().unwrap(),
+                "true",
+                true,
+                vec![],
+            )
+            .unwrap();
+        tasks.run_ended(run, false);
+        tasks.finish(
+            &handle.id,
+            ShellTaskCompletion {
+                status: "completed",
+                exit_code: Some(0),
+                detail: None,
+                cleanup_complete: Some(true),
+            },
+        );
+    }
+    let claims = tasks.take_completions(owner);
+    assert_eq!(claims.len(), 2);
+    assert!(tasks.take_completions(owner).is_empty());
+    tasks.finish_delivery(&claims[0].id, true);
+    tasks.finish_delivery(&claims[1].id, false);
+    assert!(!tasks.waiting_for(claims[0].run));
+    assert!(tasks.waiting_for(claims[1].run));
+    // Retries ran out: the claim stops holding Hull awake and its seat shows the failure until
+    // its next turn claims it again.
+    tasks.give_up_delivery(owner);
+    assert!(tasks.outstanding_run(|_, seat| seat == owner).is_none());
+    assert!(tasks.undelivered(None, owner));
+    let retry = tasks.take_completions(owner);
+    assert_eq!(retry.len(), 1);
+    assert_eq!(retry[0].id, claims[1].id);
+    assert!(!tasks.undelivered(None, owner));
+    let stop = tasks.stop_wakes(|_, seat| seat == owner);
+    tokio::pin!(stop);
+    assert!(futures_util::poll!(&mut stop).is_pending());
+    tasks.finish_delivery(&retry[0].id, false);
+    stop.await;
+    assert!(tasks.take_completions(owner).is_empty());
 }

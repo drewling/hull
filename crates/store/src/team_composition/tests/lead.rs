@@ -731,7 +731,7 @@ fn removing_a_sender_keeps_a_queued_recipient_brief() {
         .insert_pending_message(&pending, Some((&work, None)))
         .unwrap();
     store
-        .remove_seat_for_run_owner(project, sender, authority.run, lead)
+        .remove_seat_for_run_owner(project, sender, authority.run, lead, || false)
         .unwrap();
     let input = store.task_input(project, task).unwrap().unwrap();
     let text: Vec<_> = input[0]

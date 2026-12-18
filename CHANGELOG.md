@@ -2,6 +2,22 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.18 (2026-12-17)
+
+### Improved
+
+- Seats search further back in chat before asking for another page of results.
+- File searches accept text such as `/api/users` and explain which argument to correct when a search fails.
+- Code Mode keeps text a script shared before it failed and reports how many calls it refused after the 32-call limit.
+
+### Fixed
+
+- Stop seat and Stop team also stop background commands. Updates and Keep awake now account for commands that outlive a turn. Hull retries a failed completion message without running the command again; if it still fails, the seat shows as failed and its next turn tries again.
+- An interrupted routine shows as interrupted and can run again at its next scheduled time.
+- Search results outside a seat’s working folder open the matching file, even when another checkout contains a file with the same name.
+- Hull keeps worktrees with ignored files and asks you to finish or stop background commands before removing a seat.
+- Slash commands leave email addresses alone. Use `@"release notes.md"` to include a file with spaces in its name.
+
 ## v0.1.1-beta.17 (2026-12-17)
 
 ### Improved

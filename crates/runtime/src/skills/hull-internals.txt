@@ -5,7 +5,7 @@ Use this when the user asks why Hull behaved a certain way, or before you rely o
 ## Messages
 - send_message confirms acceptance. A busy seat reads everything waiting for it before its next model call, after current tools finish, including new requests and results for other work. One final answer then goes to everyone whose request joined that turn, so cover each of them. Users can take back their own unread messages.
 - A message for a seat waiting on shell run moves that command to the background after about two seconds, so the seat can read it. The command keeps going and wakes the seat once when it exits. Stopping that run stops the command too. A request the command's run was serving stays open until the turn that reads the result answers it.
-- Any other tool that returns nothing for five and a half minutes (five for an MCP tool) is stopped, so waiting messages reach the seat. In code_mode the limit applies to each call, and a call that hits it ends the script. The result lists what finished and marks that call unknown: it may still have acted, so check its effects before repeating it. Hull never repeats it.
+- Any other tool that returns nothing for five and a half minutes (five for an MCP tool) is stopped, so waiting messages reach the seat. In code_mode a script can start 32 calls. The time limit applies to each call, and a call that hits it ends the script. The result lists what finished and marks that call unknown: it may still have acted, so check its effects before repeating it. Hull never repeats it.
 - Your final answer normally returns automatically. For explicit delivery, use send_message with final=true once. If you delegated, verify the result and report it to the original requester. Progress updates to Hull arrive with the result. Skip acknowledgements.
 - A saved message the seat has not started on survives a restart and is delivered when Hull reopens.
 
@@ -16,7 +16,7 @@ Use this when the user asks why Hull behaved a certain way, or before you rely o
 ## Shared state
 - Hull chat, leads and seats share one store and agent loop, but each seat has its own transcript. A seat cannot see another seat's conversation, so put what the recipient needs in the message or a project file.
 - A lead sees a seat's work through project.list_active_work (state only, not output or proof of completion), project.read_task_result (the latest result text of a task) and project.read_work_outcome (its declared completion). Another seat's tool calls are not visible to you.
-- search_chat_history matches past user and assistant text, including text cleared from your context, never tool calls or results. A project run searches its project's seats; Hull chat searches all. Each call scans 64 records and returns at most 50 matches: pass next_cursor as cursor to continue, even after an empty page.
+- search_chat_history matches past user and assistant text, including text cleared from your context, never tool calls or results. A project run searches its project's seats; Hull chat searches all. A call skips empty batches, scanning up to 512 records for at most 50 matches. Pass next_cursor as cursor to continue, even after an empty page.
 
 ## Folders and paths
 - The project root is the folder the project was opened from. File tools (project.read_file, write_file, edit, apply_patch, grep, glob) resolve relative paths against your working directory (your checkout until you set one), the same folder shell runs in; absolute paths work anywhere. project_id aims a project tool at another project.

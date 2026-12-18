@@ -53,6 +53,7 @@ pub struct RoutineListItem {
 pub enum RoutineLastRunState {
     Ok,
     Failed,
+    Interrupted,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

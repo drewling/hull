@@ -660,6 +660,44 @@ async fn skipped_routine_time_stays_skipped_after_reopen_and_the_next_one_runs()
             resolution: hull_core::OccurrenceResolution::Resolved { scheduled_for, .. },
         } if scheduled_for == at("2026-01-02T09:00:00Z")
     ));
-    reopened.shutdown(ShutdownMode::Drain).await?;
+    // Simulate losing Hull during two consecutive scheduled runs. Each restart leaves
+    // the interrupted occurrence alone and admits exactly the following day.
+    let mut current = reopened;
+    let mut occurrence = started;
+    for due in ["2026-01-03T09:00:00Z", "2026-01-04T09:00:00Z"] {
+        current.shutdown(ShutdownMode::Drain).await?;
+        drop(current);
+        hull_store::Store::open(directory.path().join("hull.sqlite"))?.begin_run(
+            &hull_core::NewRun {
+                id: hull_core::RunId::new(),
+                target: hull_core::RunTarget::Project {
+                    project,
+                    task: occurrence.task.unwrap(),
+                },
+                seat,
+                route_id: "route".into(),
+                model: "model".into(),
+            },
+        )?;
+        current = Runtime::open_local(directory.path()).await?;
+        let record = current.routine(project, routine).await?.unwrap();
+        let last = record.last_run.unwrap();
+        assert_eq!(last.occurrence, occurrence.id);
+        assert_eq!(last.state, hull_core::RoutineLastRunState::Interrupted);
+        assert_eq!(
+            record.definition.next_due.unwrap().resolved_at,
+            Some(at(due))
+        );
+        let input = current
+            .prepare_scheduled_occurrence(project, routine, at(due))
+            .await?
+            .unwrap();
+        occurrence = current
+            .admit_scheduled_occurrence(project, input)
+            .await?
+            .unwrap();
+        assert_ne!(occurrence.id, last.occurrence);
+    }
+    current.shutdown(ShutdownMode::Drain).await?;
     Ok(())
 }

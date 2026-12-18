@@ -23,6 +23,36 @@ const DEFAULT_RESULTS: usize = 250;
 const MAX_LINE_CHARS: usize = 500;
 const MAX_DISCLOSED_OVERSIZED_PATHS: usize = 5;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SearchError {
+    Pattern,
+    Glob(&'static str),
+    Path,
+    Failed,
+}
+
+impl SearchError {
+    fn outcome(self, failure_code: &'static str, failure_message: &'static str) -> ToolOutcome {
+        match self {
+            Self::Pattern => tool_error(
+                "invalid_pattern",
+                "Invalid `pattern`: use a valid regular expression.",
+            ),
+            Self::Glob(field) => tool_error(
+                "invalid_glob",
+                format!(
+                    "Invalid `{field}`. Use a relative glob such as **/*.rs without parent components."
+                ),
+            ),
+            Self::Path => tool_error(
+                "invalid_path",
+                "Invalid `path`: use an existing file or directory.",
+            ),
+            Self::Failed => tool_error(failure_code, failure_message),
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 enum SearchAuthorization {
     CurrentRunProject(Option<ProjectId>),
@@ -176,13 +206,14 @@ async fn run_scan<F>(
     failure_message: &'static str,
 ) -> ToolOutcome
 where
-    F: FnOnce(CancellationToken) -> Result<String, ()> + Send + 'static,
+    F: FnOnce(CancellationToken) -> Result<String, SearchError> + Send + 'static,
 {
     let scan_cancellation = cancellation.clone();
     match tokio::task::spawn_blocking(move || scan(scan_cancellation)).await {
         Ok(Ok(text)) => success(text),
-        Ok(Err(())) if cancellation.is_cancelled() => ToolOutcome::Cancelled,
-        _ => tool_error(failure_code, failure_message),
+        Ok(Err(_)) if cancellation.is_cancelled() => ToolOutcome::Cancelled,
+        Ok(Err(error)) => error.outcome(failure_code, failure_message),
+        Err(_) => tool_error(failure_code, failure_message),
     }
 }
 
@@ -201,13 +232,16 @@ fn grep_sync(
     mode: &str,
     limit: usize,
     cancellation: CancellationToken,
-) -> Result<String, ()> {
-    let (canonical_root, base) = resolve_base(root, path)?;
+) -> Result<String, SearchError> {
+    let (canonical_root, base) = resolve_base(root, path).map_err(|_| SearchError::Path)?;
     let matcher = RegexMatcherBuilder::new()
         .case_insensitive(case_insensitive)
         .build(pattern)
-        .map_err(|_| ())?;
-    let glob_matcher = glob_pattern.map(compile_relative_glob).transpose()?;
+        .map_err(|_| SearchError::Pattern)?;
+    let glob_matcher = glob_pattern
+        .map(compile_relative_glob)
+        .transpose()
+        .map_err(|_| SearchError::Glob("glob"))?;
     let mut searcher_builder = SearcherBuilder::new();
     searcher_builder
         .line_number(true)
@@ -234,19 +268,20 @@ fn grep_sync(
             if !metadata.is_file() {
                 return;
             }
-            if glob_matcher.as_ref().is_some_and(|matcher| {
-                !matcher.is_match(relative_display(&canonical_root, &base, entry.path()))
-            }) {
+            if glob_matcher
+                .as_ref()
+                .is_some_and(|matcher| !matcher.is_match(relative_display(&base, entry.path())))
+            {
                 return;
             }
             if metadata.len() > crate::MAX_PROJECT_FILE_BYTES as u64 {
                 oversized_file_count += 1;
                 if oversized_paths.len() < MAX_DISCLOSED_OVERSIZED_PATHS {
-                    oversized_paths.push(relative_display(&canonical_root, &base, entry.path()));
+                    oversized_paths.push(relative_display(&canonical_root, entry.path()));
                 }
                 return;
             }
-            let shown_path = relative_display(&canonical_root, &base, entry.path());
+            let shown_path = relative_display(&canonical_root, entry.path());
             match mode {
                 "content" => {
                     let mut sink = ContentSink {
@@ -286,7 +321,8 @@ fn grep_sync(
                     }
                 }
             }
-        })?;
+        })
+        .map_err(|_| SearchError::Failed)?;
     if omitted > 0 {
         if incomplete || oversized_file_count > 0 || budget_reached {
             output.push(format!("[At least {omitted} scanned results omitted]"));
@@ -432,11 +468,8 @@ fn resolve_base(root: &Path, path: Option<&str>) -> Result<(PathBuf, PathBuf), (
     Ok((canonical_root, resolved))
 }
 
-fn relative_display(root: &Path, base: &Path, path: &Path) -> String {
-    let relative = path
-        .strip_prefix(root)
-        .or_else(|_| path.strip_prefix(base))
-        .unwrap_or(path);
+fn relative_display(root: &Path, path: &Path) -> String {
+    let relative = path.strip_prefix(root).unwrap_or(path);
     let relative = if relative.as_os_str().is_empty() {
         path.file_name().map(Path::new).unwrap_or(path)
     } else {

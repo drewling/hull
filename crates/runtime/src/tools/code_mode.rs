@@ -1,10 +1,7 @@
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
-    sync::{
-        Arc, Mutex, PoisonError,
-        atomic::{AtomicUsize, Ordering},
-    },
+    sync::{Arc, Mutex, PoisonError},
     time::Instant,
 };
 
@@ -33,7 +30,7 @@ const DIRECT_ONLY: [&str; 5] = [
     "send_message",
 ];
 
-const DESCRIPTION: &str = "Run JavaScript (an async function body; await and return work) to call tools as tools[\"tool.name\"](arguments). Chain calls and filter results in code, then return or text(value) only what you need: intermediate results never enter the conversation. A call never throws when the tool fails; it returns {status, detail}: status \"success\" (detail.content has the result), \"error\" (detail.code, detail.message), \"denied\" or \"cancelled\". Check it, for example `const r = await tools[\"x\"](a); if (r.status !== \"success\") return r.detail; return r.detail.content.filter(b => b.type === \"text\").map(b => b.value.text);`. Images arrive separately. Only text blocks have value.text. Parse only a complete JSON text block, never a substring of a stringified response. For computer use, refresh window state after each change and use only tokens from the latest read of that window. tools[name] is undefined for a name not listed here. Calls use the same authorization and hooks as direct calls. Ask, complete, answer decisions and send messages must be called directly. A call that runs out of time ends the script with its outcome unknown. Browser timers such as setTimeout are unavailable.";
+const DESCRIPTION: &str = "Run JavaScript (an async function body; await and return work) to call tools as tools[\"tool.name\"](arguments). Chain calls and filter results in code, then return or text(value) only what you need: intermediate results never enter the conversation. A call never throws when the tool fails; it returns {status, detail}: status \"success\" (detail.content has the result), \"error\" (detail.code, detail.message), \"denied\" or \"cancelled\". Check it, for example `const r = await tools[\"x\"](a); if (r.status !== \"success\") return r.detail; return r.detail.content.filter(b => b.type === \"text\").map(b => b.value.text);`. Images arrive separately. Only text blocks have value.text. Parse only a complete JSON text block, never a substring of a stringified response. A script may start at most 32 tool calls. Further calls return tool_limit and are listed as not started. For computer use, refresh window state after each change and use only tokens from the latest read of that window. tools[name] is undefined for a name not listed here. Calls use the same authorization and hooks as direct calls. Ask, complete, answer decisions and send messages must be called directly. A call that runs out of time ends the script with its outcome unknown. Browser timers such as setTimeout are unavailable.";
 
 /// The `code_mode` schema. Tools in `code_only` are not offered directly, so each gets a
 /// one-line signature here. Types repeated across tools are named once and a field nearly
@@ -283,7 +280,7 @@ pub(super) async fn execute(
     let stopped = child.clone();
     let workers = context.runtime.inner.store_workers.clone();
     // Shared so a lost worker still reports the calls it made.
-    let calls = Arc::new(Mutex::new(Vec::new()));
+    let calls = Arc::new(Mutex::new(CallLog::default()));
     let worker = workers.spawn_blocking({
         let calls = calls.clone();
         move || {
@@ -303,6 +300,9 @@ pub(super) async fn execute(
     match result {
         _ if cancellation.is_cancelled() => ToolOutcome::Cancelled,
         Ok((Ok(output), image)) if !stopped.is_cancelled() => {
+            if let Some(outcome) = refused_call_outcome(&calls, &output) {
+                return outcome;
+            }
             let mut outcome = tool_success(format!("{output}{}", call_summary(&calls)));
             if let (ToolOutcome::Success { content }, Some(image)) = (&mut outcome, image) {
                 content.push(image);
@@ -310,11 +310,16 @@ pub(super) async fn execute(
             outcome
         }
         Ok((Err(error), _)) if !stopped.is_cancelled() => {
-            let detail: String = error.chars().take(512).collect();
+            let detail: String = error.message.trim_end().chars().take(512).collect();
+            let output = if error.output.is_empty() {
+                String::new()
+            } else {
+                format!("\nOutput before failure:\n{}", error.output)
+            };
             tool_error(
                 "code_mode_failed",
                 format!(
-                    "Code execution failed: {detail}. Check tool effects before retrying.{}",
+                    "Code execution failed: {detail}{output}\nCheck tool effects before retrying.{}",
                     call_summary(&calls)
                 ),
             )
@@ -329,38 +334,59 @@ pub(super) async fn execute(
     }
 }
 
+#[derive(Default)]
+struct CallLog {
+    started: Vec<String>,
+    refused: usize,
+}
+
 /// The calls made so far, one per line, or nothing when the script made none.
-fn call_summary(calls: &Mutex<Vec<String>>) -> String {
+fn call_summary(calls: &Mutex<CallLog>) -> String {
     let calls = calls.lock().unwrap_or_else(PoisonError::into_inner);
     let unsuccessful = calls
+        .started
         .iter()
         .filter(|call| !call.ends_with(": success"))
-        .count();
-    if calls.is_empty() {
+        .count()
+        + calls.refused;
+    let total = calls.started.len() + calls.refused;
+    if total == 0 {
         String::new()
     } else if unsuccessful == 0 {
-        format!("\nTool calls:\n{}", calls.join("\n"))
+        format!("\nTool calls:\n{}", calls.started.join("\n"))
     } else {
         format!(
-            "\nTool calls ({unsuccessful} of {} did not succeed; the script finishing does not mean they did):\n{}",
-            calls.len(),
-            calls.join("\n")
+            "\nTool calls ({unsuccessful} of {total} did not succeed; the script finishing does not mean they did):\n{}{}",
+            calls.started.join("\n"),
+            if calls.refused == 0 {
+                String::new()
+            } else {
+                format!(
+                    "\n{} call{} not started (call limit)",
+                    calls.refused,
+                    if calls.refused == 1 { " was" } else { "s were" }
+                )
+            },
         )
     }
+}
+
+fn refused_call_outcome(calls: &Mutex<CallLog>, output: &str) -> Option<ToolOutcome> {
+    let refused = calls.lock().unwrap_or_else(PoisonError::into_inner).refused;
+    (refused > 0).then(|| tool_error("tool_limit", format!("{output}{}", call_summary(calls))))
 }
 
 fn run_worker(
     context: ToolExecutionContext,
     provider_id: ProviderCallId,
     input: (String, Vec<String>),
-    (cancellation, calls): (CancellationToken, Arc<Mutex<Vec<String>>>),
+    (cancellation, calls): (CancellationToken, Arc<Mutex<CallLog>>),
     native_search: Option<NativeSearchContext>,
-) -> (Result<String, String>, Option<ContentBlock>) {
+) -> (Result<String, RunFailure>, Option<ContentBlock>) {
     let (code, mut names) = input;
     names.retain(|name| !DIRECT_ONLY.contains(&name.as_str()));
     let available = names.clone();
     let handle = tokio::runtime::Handle::current();
-    let count = AtomicUsize::new(0);
     let deadline = Rc::new(Cell::new(Instant::now() + TOOL_RESULT_LIMIT));
     let script_deadline = deadline.clone();
     // ponytail: only the latest nested image reaches the model; keep all if scripts need several.
@@ -374,13 +400,6 @@ fn run_worker(
             // A script that catches a stopped call's error must not start another.
             if cancellation.is_cancelled() {
                 return Err("the script was stopped".into());
-            }
-            if count.fetch_add(1, Ordering::Relaxed) >= MAX_CALLS {
-                return serde_json::to_string(&tool_error(
-                    "tool_limit",
-                    "Code mode permits at most 32 tool calls.",
-                ))
-                .map_err(|error| error.to_string());
             }
             if !available.contains(&name) {
                 return serde_json::to_string(&if DIRECT_ONLY.contains(&name.as_str()) {
@@ -401,8 +420,16 @@ fn run_worker(
             // Listed as unknown until it returns, so a stall still shows the call was started.
             let index = {
                 let mut calls = calls.lock().unwrap_or_else(PoisonError::into_inner);
-                calls.push(format!("{name}: unknown"));
-                calls.len() - 1
+                if calls.started.len() >= MAX_CALLS {
+                    calls.refused += 1;
+                    return serde_json::to_string(&tool_error(
+                        "tool_limit",
+                        format!("Code mode permits at most {MAX_CALLS} tool calls."),
+                    ))
+                    .map_err(|error| error.to_string());
+                }
+                calls.started.push(format!("{name}: unknown"));
+                calls.started.len() - 1
             };
             let result = handle.block_on(invoke(
                 context.clone(),
@@ -423,6 +450,7 @@ fn run_worker(
             if let Some(entry) = calls
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
+                .started
                 .get_mut(index)
             {
                 *entry = format!("{name}: {status}");
@@ -533,14 +561,28 @@ fn truncate_output(mut output: String) -> String {
     output
 }
 
+struct RunFailure {
+    message: String,
+    output: String,
+}
+
+impl From<String> for RunFailure {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            output: String::new(),
+        }
+    }
+}
+
 fn run(
     code: &str,
     tools: &[String],
     (cancellation, deadline): (CancellationToken, Rc<Cell<Instant>>),
     invoke: impl Fn(String, String) -> Result<String, String> + 'static,
-) -> Result<String, String> {
+) -> Result<String, RunFailure> {
     if code.len() > MAX_SCRIPT_BYTES {
-        return Err("Code is too long.".into());
+        return Err("Code is too long.".to_owned().into());
     }
     let runtime = JsRuntime::new().map_err(|error| error.to_string())?;
     runtime.set_memory_limit(MEMORY_LIMIT);
@@ -573,23 +615,20 @@ globalThis.tools = new Proxy(Object.create(null), {{
         ctx.eval::<(), _>(prelude)
             .map_err(|error| error.to_string())?;
         let script = format!("(async () => {{ {code}\n }})()");
-        let promise = ctx
+        let result = ctx
             .eval::<Promise<'_>, _>(script)
+            .and_then(|promise| promise.finish::<rquickjs::Value<'_>>())
+            .and_then(|value| ctx.globals().set("__result", value))
+            .and_then(|()| ctx.eval::<(), _>("if (__result !== undefined) text(__result)"))
             .catch(&ctx)
-            .map_err(|error| error.to_string())?;
-        let value = promise
-            .finish::<rquickjs::Value<'_>>()
-            .catch(&ctx)
-            .map_err(|error| error.to_string())?;
-        ctx.globals()
-            .set("__result", value)
-            .map_err(|error| error.to_string())?;
-        ctx.eval::<(), _>("if (__result !== undefined) text(__result)")
-            .catch(&ctx)
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| error.to_string());
         let output = ctx
             .eval::<String, _>("output.join('\\n')")
             .map_err(|error| error.to_string())?;
-        Ok(truncate_output(output))
+        let output = truncate_output(output);
+        match result {
+            Ok(()) => Ok(output),
+            Err(message) => Err(RunFailure { message, output }),
+        }
     })
 }

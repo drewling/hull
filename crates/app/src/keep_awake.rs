@@ -45,7 +45,7 @@ pub(crate) fn start(cx: &mut App) {
                     .is_some_and(|preferences| preferences.keep_awake)
                     && cx
                         .try_global::<RuntimeHostGlobal>()
-                        .is_some_and(|host| host.0.data().runtime.has_active_runs())
+                        .is_some_and(|host| host.0.data().runtime.has_outstanding_work())
             });
             let wanted = wanted && on_external_power();
             match (wanted, held.take()) {

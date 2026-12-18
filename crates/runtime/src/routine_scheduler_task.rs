@@ -38,7 +38,7 @@ impl crate::Runtime {
             .map_err(|_| crate::RuntimeError::StoreWorkerFailed)?;
         let weak = Arc::downgrade(&self.inner);
         let changed = Arc::clone(&self.inner.routine_scheduler_changed);
-        let stop = self.inner.routine_scheduler_stop.clone();
+        let stop = self.inner.shutdown.clone();
         let contexts = contexts.map(Arc::downgrade);
         *task = Some(handle.spawn(async move {
             scheduler_loop(weak, contexts, changed, stop).await;
@@ -53,7 +53,7 @@ impl crate::Runtime {
             .lock()
             .map_err(|_| crate::RuntimeError::StoreWorkerFailed)?
             .take();
-        self.inner.routine_scheduler_stop.cancel();
+        self.inner.shutdown.cancel();
         if let Some(task) = task {
             task.await
                 .map_err(|_| crate::RuntimeError::StoreWorkerFailed)?;

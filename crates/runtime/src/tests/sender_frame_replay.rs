@@ -319,7 +319,7 @@ async fn a_removed_sender_is_named_once_after_reopen() {
                 route_id: "lead-route".into(),
                 model: "scripted".into(),
             })?;
-            store.remove_seat_for_run_owner(project, sender, run, lead)?;
+            store.remove_seat_for_run_owner(project, sender, run, lead, || false)?;
             store.finish_run(run, hull_core::RunState::Completed, lead, None)
         })
         .await

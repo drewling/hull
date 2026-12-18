@@ -5,7 +5,7 @@ use gpui::{
 };
 use gpui_component::{ElementExt as _, FocusableExt as _, Icon, button::Button};
 use gpui_kit::TestSupportExt;
-use hull_runtime::commands::{CommandEntry, CommandRegistry};
+use hull_runtime::commands::{CommandEntry, CommandRegistry, is_file_mention_start};
 
 use crate::components::{ActionVariant, MenuStyle as _, variant_button};
 use crate::theme::{ActiveHullTheme as _, INLINE_ICON_SIZE, META_SIZE, spacing};
@@ -908,12 +908,8 @@ fn file_mention_query(text: &str, cursor: usize) -> Option<(std::ops::Range<usiz
     let before = text.get(..cursor)?;
     let at = before.rfind('@')?;
     let query = before.get(at + 1..)?;
-    (before[..at]
-        .chars()
-        .next_back()
-        .is_none_or(char::is_whitespace)
-        && !query.contains(char::is_whitespace))
-    .then(|| (at..cursor, query.to_owned()))
+    (is_file_mention_start(before, at) && !query.contains(char::is_whitespace))
+        .then(|| (at..cursor, query.to_owned()))
 }
 
 /// Files whose name starts with the query come first, then names and then paths containing it.

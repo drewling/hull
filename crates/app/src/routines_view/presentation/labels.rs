@@ -172,6 +172,7 @@ pub(in crate::routines_view) fn last_run_display(
     let state = match last_run.state {
         hull_core::RoutineLastRunState::Ok => "Succeeded",
         hull_core::RoutineLastRunState::Failed => "Failed",
+        hull_core::RoutineLastRunState::Interrupted => "Interrupted",
     };
     let (compact, full) = crate::format::format_local_timestamp(last_run.at, now, timezone);
     let label = if one_off && last_run.state == hull_core::RoutineLastRunState::Ok {
@@ -182,6 +183,18 @@ pub(in crate::routines_view) fn last_run_display(
     (label, Some(format!("{state} · {full}")))
 }
 
+/// Whether the routine's last run ended without finishing.
+pub(in crate::routines_view) fn last_run_failed(
+    last_run: Option<hull_core::RoutineLastRun>,
+) -> bool {
+    last_run.is_some_and(|run| {
+        matches!(
+            run.state,
+            hull_core::RoutineLastRunState::Failed | hull_core::RoutineLastRunState::Interrupted
+        )
+    })
+}
+
 pub(in crate::routines_view) fn render_last_run(
     last_run: Option<hull_core::RoutineLastRun>,
     routine_id: RoutineId,
@@ -190,8 +203,7 @@ pub(in crate::routines_view) fn render_last_run(
     cx: &gpui::App,
 ) -> impl IntoElement + use<> {
     let theme = cx.hull_theme();
-    let failed =
-        !queued && last_run.is_some_and(|run| run.state == hull_core::RoutineLastRunState::Failed);
+    let failed = !queued && last_run_failed(last_run);
     let (label, full_tooltip) = if queued {
         (
             "Waiting".to_owned(),

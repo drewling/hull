@@ -19,13 +19,38 @@ pub enum ShutdownMode {
 }
 
 impl Runtime {
-    /// Whether any Hull chat, lead or seat run is executing, so an update can wait or warn.
+    /// Whether a turn, background command or its delivery still needs Hull awake.
     #[must_use]
-    pub fn has_active_runs(&self) -> bool {
+    pub fn has_outstanding_work(&self) -> bool {
         self.inner
-            .active
-            .lock()
-            .map_or(true, |active| !active.is_empty())
+            .shell_tasks
+            .outstanding_run(|_, _| true)
+            .is_some()
+            || self
+                .inner
+                .seat_deliveries
+                .lock()
+                .map_or(true, |deliveries| !deliveries.is_empty())
+            || self
+                .inner
+                .queued_seat_messages
+                .lock()
+                .map_or(true, |queues| {
+                    queues.values().any(|queue| !queue.messages.is_empty())
+                })
+            || self
+                .inner
+                .active
+                .lock()
+                .map_or(true, |active| !active.is_empty())
+    }
+
+    /// The originating run of a background command still stoppable in this project.
+    #[must_use]
+    pub(crate) fn background_run(&self, project: ProjectId, seat: Option<SeatId>) -> Option<RunId> {
+        self.inner.shell_tasks.outstanding_run(|scope, owner| {
+            scope == Some(project) && seat.is_none_or(|id| id == owner)
+        })
     }
 
     /// The distinct seats with a run executing now, each with its project (`None` for Hull chat).

@@ -2584,7 +2584,7 @@ async fn joined_requests_and_withdrawn_questions_are_still_answered() {
 /// the command's exit wakes answers it, once.
 #[tokio::test]
 async fn a_request_waits_for_the_command_its_turn_left_running() {
-    for from_hull in [false, true] {
+    for (from_hull, stop) in [(false, false), (true, false), (false, true)] {
         let root = tempfile::tempdir().unwrap();
         let provider = Arc::new(ScriptedProvider::new(vec![
             tool_turn(
@@ -2661,6 +2661,42 @@ async fn a_request_waits_for_the_command_its_turn_left_running() {
         })
         .await
         .unwrap();
+        assert!(
+            runtime.has_outstanding_work(),
+            "update must wait for the detached command"
+        );
+        if stop {
+            runtime.stop_seat(ids.project, ids.alpha).await.unwrap();
+            assert!(
+                runtime
+                    .background_run(ids.project, Some(ids.bravo))
+                    .is_some()
+            );
+            runtime.stop_project(ids.project).await.unwrap();
+            assert!(runtime.background_run(ids.project, None).is_none());
+            std::fs::write(root.path().join("go"), "").unwrap();
+            runtime
+                .queue_seat_message(
+                    (Some(ids.project), ids.bravo),
+                    ids.bravo,
+                    ("new request".into(), None),
+                    None,
+                    None,
+                    Settle::No,
+                )
+                .await
+                .unwrap();
+            tokio::time::timeout(within, async {
+                while provider.request_count() < 3 || runtime.has_outstanding_work() {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+            runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+            assert_eq!(provider.request_count(), 3);
+            continue;
+        }
         std::fs::write(root.path().join("go"), "").unwrap();
         tokio::time::timeout(within, async {
             while provider.request_count() < 4 {

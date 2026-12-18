@@ -114,6 +114,100 @@ async fn search_pages_cleared_task_inputs_and_transcripts_in_caller_scope() {
 }
 
 #[tokio::test]
+async fn search_skips_empty_batches_without_hiding_a_later_match() {
+    let directory = tempfile::tempdir().unwrap();
+    let runtime = Runtime::open_local(directory.path()).await.unwrap();
+    let (project, seat, task, run) = (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
+    runtime
+        .create_project(project, "Search".into(), directory.path().into())
+        .await
+        .unwrap();
+    runtime
+        .create_seat(project, seat, "Builder".into(), "builder".into())
+        .await
+        .unwrap();
+    runtime
+        .store_call(move |store| {
+            store.create_task_with_input(CreateTaskWithInput {
+                project,
+                task,
+                owner: seat,
+                title: "test".into(),
+                input: vec![Message::from_text(Role::User, "start")],
+            })?;
+            store.begin_run(&NewRun {
+                id: run,
+                target: RunTarget::Project { project, task },
+                seat,
+                route_id: "route".into(),
+                model: "model".into(),
+            })?;
+            for _ in 0..super::SCAN_RECORDS * u16::from(super::SCAN_BATCHES) {
+                store.append_transcript(
+                    run,
+                    AttemptId::FIRST,
+                    &Message::from_text(Role::Assistant, "older empty history"),
+                )?;
+            }
+            for index in 0..51 {
+                store.append_transcript(
+                    run,
+                    AttemptId::FIRST,
+                    &Message::from_text(Role::Assistant, format!("needle {index}")),
+                )?;
+            }
+            for _ in 0..super::SCAN_RECORDS * 3 {
+                store.append_transcript(
+                    run,
+                    AttemptId::FIRST,
+                    &Message::from_text(Role::Assistant, "empty batch"),
+                )?;
+            }
+            store.finish_run(run, RunState::Completed, seat, None)
+        })
+        .await
+        .unwrap();
+
+    let first = page(&runtime, Some(project), json!({"query":"needle"})).await;
+    assert_eq!(first["matches"].as_array().unwrap().len(), 50);
+    let second = page(
+        &runtime,
+        Some(project),
+        json!({"query":"needle","cursor":first["next_cursor"]}),
+    )
+    .await;
+    assert_eq!(second["matches"].as_array().unwrap().len(), 1);
+    assert!(second["next_cursor"].is_string());
+    let matches: Vec<_> = first["matches"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(second["matches"].as_array().unwrap())
+        .map(|value| value["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(matches.len(), 51);
+    assert_eq!(
+        matches
+            .iter()
+            .collect::<std::collections::HashSet<_>>()
+            .len(),
+        51
+    );
+
+    let missing = page(&runtime, Some(project), json!({"query":"missing"})).await;
+    assert!(missing["matches"].as_array().unwrap().is_empty());
+    assert!(missing["next_cursor"].is_string());
+    let end = page(
+        &runtime,
+        Some(project),
+        json!({"query":"missing","cursor":missing["next_cursor"]}),
+    )
+    .await;
+    assert!(end["matches"].as_array().unwrap().is_empty());
+    assert!(end["next_cursor"].is_null());
+}
+
+#[tokio::test]
 async fn run_activity_shows_each_call_and_result_in_order_and_enforces_scope() {
     let directory = tempfile::tempdir().unwrap();
     let runtime = Runtime::open_local(directory.path()).await.unwrap();

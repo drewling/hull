@@ -1251,21 +1251,16 @@ impl RuntimeTool for SearchTool {
         let target = args
             .get("project_id")
             .and_then(|value| serde_json::from_value(value.clone()).ok());
-        let safe_pattern = |field: &str| {
+        let valid_pattern = |field: &str| {
             args.get(field)
                 .and_then(serde_json::Value::as_str)
-                .is_some_and(|pattern| {
-                    !pattern.is_empty()
-                        && !Path::new(pattern).is_absolute()
-                        && !pattern.split('/').any(|part| part == "..")
-                        && pattern.len() <= 1024
-                })
+                .is_some_and(|pattern| !pattern.is_empty() && pattern.len() <= 1024)
         };
         (context.project() == Some(self.project) || target == Some(self.project))
             && args.get("path").is_none_or(|path| path.as_str().is_some())
-            && safe_pattern("pattern")
+            && valid_pattern("pattern")
             && (self.schema.name != "project.grep"
-                || args.get("glob").is_none_or(|_| safe_pattern("glob")))
+                || args.get("glob").is_none_or(|_| valid_pattern("glob")))
     }
 
     fn invoke(

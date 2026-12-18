@@ -177,15 +177,31 @@ async fn open_retained_listing_runtime(
 
 #[tokio::test]
 async fn seats_with_worktrees_edit_the_same_file_apart_and_keep_their_work() {
-    check_worktree_cleanup(false).await;
+    check_worktree_cleanup(Before::KeepWork).await;
 }
 
 #[tokio::test]
 async fn removal_keeps_a_seat_branch_and_removes_a_clean_merged_worktree() {
-    check_worktree_cleanup(true).await;
+    check_worktree_cleanup(Before::Branch).await;
 }
 
-async fn check_worktree_cleanup(change_branches: bool) {
+#[tokio::test]
+async fn removal_keeps_an_ignored_file_in_an_otherwise_clean_worktree() {
+    check_worktree_cleanup(Before::BranchAndIgnoredFile).await;
+}
+
+/// What the seats' worktrees hold when the lead removes the team.
+#[derive(Clone, Copy, PartialEq)]
+enum Before {
+    /// Alpha's uncommitted edit and Beta's unmerged commit.
+    KeepWork,
+    /// Alpha on its own branch; Beta clean at the project's commit.
+    Branch,
+    /// As `Branch`, but Beta also holds an ignored file.
+    BranchAndIgnoredFile,
+}
+
+async fn check_worktree_cleanup(before: Before) {
     let data = tempfile::tempdir().unwrap();
     let checkout = tempfile::tempdir().unwrap();
     let root = checkout.path().canonicalize().unwrap().join("repo");
@@ -194,7 +210,8 @@ async fn check_worktree_cleanup(change_branches: bool) {
     git(&root, &["config", "user.email", "test@example.invalid"]);
     git(&root, &["config", "user.name", "Test"]);
     std::fs::write(root.join("notes.txt"), "base\n").unwrap();
-    git(&root, &["add", "notes.txt"]);
+    std::fs::write(root.join(".gitignore"), "local.env\n").unwrap();
+    git(&root, &["add", "notes.txt", ".gitignore"]);
     git(&root, &["commit", "-qm", "base"]);
     // The user's edit in progress, which no seat may touch.
     std::fs::write(root.join("notes.txt"), "user draft\n").unwrap();
@@ -334,23 +351,36 @@ async fn check_worktree_cleanup(change_branches: bool) {
         "main\n"
     );
 
-    if change_branches {
+    if before != Before::KeepWork {
         git(&alpha_folder, &["switch", "-qc", "owner-branch"]);
         git(&alpha_folder, &["restore", "notes.txt"]);
         git(&beta_folder, &["switch", "-q", "--detach", "main"]);
     }
+    if before == Before::BranchAndIgnoredFile {
+        std::fs::write(beta_folder.join("local.env"), "only copy\n").unwrap();
+    }
     // Removal keeps Alpha's uncommitted edit or branch and Beta's unmerged commit, and removes
     // Beta's clean worktree once it is back at the project's commit.
     lead_request(&runtime, project, lead, "Remove the team").await;
-    if change_branches {
-        assert_eq!(branch(&alpha_folder), "owner-branch");
-        assert!(!beta_folder.exists());
-    } else {
-        assert_eq!(
-            std::fs::read_to_string(alpha_folder.join("notes.txt")).unwrap(),
-            "alpha\n"
-        );
-        assert_eq!(git(&beta_folder, &["log", "-1", "--format=%s"]), "beta\n");
+    match before {
+        Before::KeepWork => {
+            assert_eq!(
+                std::fs::read_to_string(alpha_folder.join("notes.txt")).unwrap(),
+                "alpha\n"
+            );
+            assert_eq!(git(&beta_folder, &["log", "-1", "--format=%s"]), "beta\n");
+        }
+        Before::Branch => {
+            assert_eq!(branch(&alpha_folder), "owner-branch");
+            assert!(!beta_folder.exists());
+        }
+        Before::BranchAndIgnoredFile => {
+            assert_eq!(branch(&alpha_folder), "owner-branch");
+            assert_eq!(
+                std::fs::read_to_string(beta_folder.join("local.env")).unwrap(),
+                "only copy\n"
+            );
+        }
     }
     assert!(!git(&root, &["branch", "--list", "hull/*"]).contains("hull/"));
     assert_eq!(
@@ -371,7 +401,8 @@ async fn retained_worktrees_survive_restart_and_listing_only_reads_them() {
     git(&root, &["config", "user.email", "test@example.invalid"]);
     git(&root, &["config", "user.name", "Test"]);
     std::fs::write(root.join("notes.txt"), "base\n").unwrap();
-    git(&root, &["add", "notes.txt"]);
+    std::fs::write(root.join(".gitignore"), "local.env\n").unwrap();
+    git(&root, &["add", "notes.txt", ".gitignore"]);
     git(&root, &["commit", "-qm", "base"]);
 
     let project = ProjectId::new();
@@ -379,10 +410,11 @@ async fn retained_worktrees_survive_restart_and_listing_only_reads_them() {
     std::fs::create_dir_all(&owned).unwrap();
     let active = owned.join("active");
     let dirty = owned.join("dirty");
+    let ignored = owned.join("ignored");
     let unique = owned.join("unique");
     let stale = owned.join("stale");
     let unrelated = checkout.path().canonicalize().unwrap().join("unrelated");
-    for path in [&active, &dirty, &unique, &stale, &unrelated] {
+    for path in [&active, &dirty, &ignored, &unique, &stale, &unrelated] {
         git(
             &root,
             &[
@@ -397,6 +429,7 @@ async fn retained_worktrees_survive_restart_and_listing_only_reads_them() {
     }
     std::fs::write(dirty.join("notes.txt"), "dirty\n").unwrap();
     std::fs::write(dirty.join("untracked.txt"), "kept\n").unwrap();
+    std::fs::write(ignored.join("local.env"), "kept\n").unwrap();
     std::fs::write(unique.join("notes.txt"), "unique\n").unwrap();
     git(&unique, &["commit", "-aqm", "unique"]);
     std::fs::remove_dir_all(&stale).unwrap();
@@ -457,7 +490,7 @@ async fn retained_worktrees_survive_restart_and_listing_only_reads_them() {
                 _ => None,
             })
             .expect("retained worktree result");
-        for path in [&active, &dirty, &unique] {
+        for path in [&active, &dirty, &ignored, &unique] {
             assert!(
                 result.contains(&path.display().to_string()),
                 "missing {}",
@@ -467,7 +500,7 @@ async fn retained_worktrees_survive_restart_and_listing_only_reads_them() {
         assert!(!result.contains(&unrelated.display().to_string()));
         assert!(!result.contains(&stale.display().to_string()));
         assert!(result.contains("active seat Active"));
-        assert!(result.contains("uncommitted or untracked files"));
+        assert!(result.contains("local uncommitted, untracked, or ignored files"));
         assert!(result.contains("commits the project's current commit lacks"));
     });
     assert_eq!(git(&root, &["worktree", "list", "--porcelain"]), before);

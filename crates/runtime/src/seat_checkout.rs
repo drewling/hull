@@ -93,33 +93,20 @@ impl Git<'_> {
                 return format!("Its checkout at {} was kept: {error}", checkout.display());
             }
         };
-        // A branch belongs to whoever made it. Leave it checked out for handoff.
-        if let Some(branch) = current_branch(&worktree).await {
-            return format!(
-                "Its worktree at {} was kept because branch {branch} is checked out in it.",
-                worktree.display()
-            );
-        }
-        // A detached HEAD may be the only reference to the seat's commits.
-        let merged = match self
-            .run(&worktree, &["rev-parse", "HEAD"], cancellation)
+        match self
+            .protection_reason(project_root, &worktree, cancellation)
             .await
         {
-            Ok(head) => self
-                .run(
-                    project_root,
-                    &["merge-base", "--is-ancestor", &head, "HEAD"],
-                    cancellation,
-                )
-                .await
-                .is_ok(),
-            Err(_) => false,
-        };
-        if !merged {
-            return format!(
-                "Its worktree at {} was kept because it has commits the project's current commit lacks.",
-                worktree.display()
-            );
+            Ok(Some(reason)) => {
+                return format!(
+                    "Its worktree at {} was kept because {reason}.",
+                    worktree.display()
+                );
+            }
+            Ok(None) => {}
+            Err(error) => {
+                return format!("Its worktree at {} was kept: {error}", worktree.display());
+            }
         }
         let remove = [
             OsString::from("worktree"),
@@ -165,7 +152,7 @@ impl Git<'_> {
             if path.parent() != Some(owned.as_path()) {
                 continue;
             }
-            if fields.clone().any(|line| line.starts_with("prunable ")) {
+            if fields.any(|line| line.starts_with("prunable ")) {
                 continue;
             }
             let active_seat = active
@@ -173,40 +160,70 @@ impl Git<'_> {
                 .find_map(|(name, checkout)| checkout.starts_with(path).then_some(name));
             let reason = if let Some(name) = active_seat {
                 format!("active seat {name}")
-            } else if let Some(branch) = fields
-                .clone()
-                .find_map(|line| line.strip_prefix("branch refs/heads/"))
-            {
-                format!("branch {branch} is checked out")
-            } else if !self
-                .run(
-                    path,
-                    &[
-                        "--no-optional-locks",
-                        "status",
-                        "--porcelain",
-                        "--untracked-files=normal",
-                    ],
-                    cancellation,
-                )
-                .await?
-                .is_empty()
-            {
-                "uncommitted or untracked files".to_owned()
-            } else if let Some(head) = fields.find_map(|line| line.strip_prefix("HEAD "))
-                && !self
-                    .run(root, &["rev-list", "-1", head, "^HEAD"], cancellation)
-                    .await?
-                    .is_empty()
-            {
-                "commits the project's current commit lacks".to_owned()
             } else {
-                "no current protection reason found".to_owned()
+                match self.protection_reason(root, path, cancellation).await {
+                    Ok(Some(reason)) => reason,
+                    Ok(None) => "no current protection reason found".to_owned(),
+                    Err(error) => format!("could not verify whether local work is safe: {error}"),
+                }
             };
             worktrees
                 .push(serde_json::json!({"path":path,"active_seat":active_seat,"reason":reason}));
         }
         Ok(worktrees)
+    }
+
+    /// The reasons a checkout must stay in place. Both removal and inspection use this so Git's
+    /// ignored files get the same protection as visible local work.
+    async fn protection_reason(
+        &self,
+        project_root: &Path,
+        worktree: &Path,
+        cancellation: &CancellationToken,
+    ) -> Result<Option<String>, String> {
+        let branch = self
+            .run(worktree, &["branch", "--show-current"], cancellation)
+            .await?;
+        if !branch.is_empty() {
+            return Ok(Some(format!("branch {branch} is checked out")));
+        }
+        if !self
+            .run(
+                worktree,
+                &[
+                    "--no-optional-locks",
+                    "status",
+                    "--porcelain",
+                    "--untracked-files=normal",
+                    "--ignored=matching",
+                ],
+                cancellation,
+            )
+            .await?
+            .is_empty()
+        {
+            return Ok(Some(
+                "local uncommitted, untracked, or ignored files".to_owned(),
+            ));
+        }
+        let head = self
+            .run(worktree, &["rev-parse", "HEAD"], cancellation)
+            .await?;
+        let contained = self
+            .output(
+                project_root,
+                &["merge-base", "--is-ancestor", &head, "HEAD"],
+                cancellation,
+            )
+            .await?;
+        // Exit 1 means not an ancestor; any other failure means Git could not tell.
+        match contained.status.code() {
+            Some(0) => Ok(None),
+            Some(1) => Ok(Some(
+                "commits the project's current commit lacks".to_owned(),
+            )),
+            _ => Err(failure_text(&contained)),
+        }
     }
 
     async fn run(
@@ -215,6 +232,19 @@ impl Git<'_> {
         arguments: &[impl AsRef<std::ffi::OsStr>],
         cancellation: &CancellationToken,
     ) -> Result<String, String> {
+        let output = self.output(directory, arguments, cancellation).await?;
+        if output.status.success() {
+            return Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned());
+        }
+        Err(failure_text(&output))
+    }
+
+    async fn output(
+        &self,
+        directory: &Path,
+        arguments: &[impl AsRef<std::ffi::OsStr>],
+        cancellation: &CancellationToken,
+    ) -> Result<std::process::Output, String> {
         let mut command = Command::new("git");
         command
             .arg("-C")
@@ -237,16 +267,19 @@ impl Git<'_> {
             },
         )
         .map_err(|_| "git could not start".to_owned())?;
-        let output = tokio::select! {
-            output = child.wait_with_output() => output.map_err(|error| format!("git failed: {error}"))?,
-            () = cancellation.cancelled() => return Err("cancelled".to_owned()),
-        };
-        if output.status.success() {
-            return Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned());
+        tokio::select! {
+            output = child.wait_with_output() => output.map_err(|error| format!("git failed: {error}")),
+            () = cancellation.cancelled() => Err("cancelled".to_owned()),
         }
-        let error = String::from_utf8_lossy(&output.stderr);
-        Err(error.trim().chars().take(300).collect())
     }
+}
+
+fn failure_text(output: &std::process::Output) -> String {
+    String::from_utf8_lossy(&output.stderr)
+        .trim()
+        .chars()
+        .take(300)
+        .collect()
 }
 
 /// The branch checked out in a seat's worktree, read from the worktree's own `HEAD` so a

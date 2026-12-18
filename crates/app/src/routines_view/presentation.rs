@@ -11,7 +11,9 @@ pub(super) use editor::{
     EditorKeyAction, editor_key_action, one_off_schedule, parse_clock, recurrence_time,
     recurring_schedule,
 };
-use labels::{next_run_label, next_run_tooltip, recurrence_label, render_last_run};
+use labels::{
+    last_run_failed, next_run_label, next_run_tooltip, recurrence_label, render_last_run,
+};
 use rows::{RoutineRowContent, render_schedule, render_seat, routine_row_content};
 
 const ROUTINE_NEW_BUTTON_WIDTH: f32 = 112.0;
@@ -105,9 +107,7 @@ impl RoutinesView {
             },
             last_icon: if queued {
                 gpui_kit::assets::IconName::LoaderCircle
-            } else if result_last_run
-                .is_some_and(|run| run.state == hull_core::RoutineLastRunState::Failed)
-            {
+            } else if last_run_failed(result_last_run) {
                 gpui_kit::assets::IconName::CircleX
             } else if result_last_run.is_some() {
                 gpui_kit::assets::IconName::CircleCheck

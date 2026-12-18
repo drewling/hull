@@ -1,5 +1,7 @@
 //! Newest-first path globbing with a caller-selected result window.
-use super::{compile_relative_glob, relative_display, resolve_base, walk_budgeted, walker};
+use super::{
+    SearchError, compile_relative_glob, relative_display, resolve_base, walk_budgeted, walker,
+};
 use crate::filesystem_scan::scan_budget_description;
 use std::{fs, path::Path};
 
@@ -9,9 +11,9 @@ pub(super) fn glob_sync(
     pattern: &str,
     limit: usize,
     cancellation: tokio_util::sync::CancellationToken,
-) -> Result<String, ()> {
-    let (canonical_root, base) = resolve_base(root, path)?;
-    let matcher = compile_relative_glob(pattern)?;
+) -> Result<String, SearchError> {
+    let (canonical_root, base) = resolve_base(root, path).map_err(|_| SearchError::Path)?;
+    let matcher = compile_relative_glob(pattern).map_err(|_| SearchError::Glob("pattern"))?;
     let mut matched_files = Vec::new();
     let (incomplete, budget_reached) =
         walk_budgeted(walker(&base), cancellation, |entry, incomplete| {
@@ -25,14 +27,15 @@ pub(super) fn glob_sync(
             if !metadata.is_file() {
                 return;
             }
-            let relative = relative_display(&canonical_root, &base, entry.path());
-            if !matcher.is_match(&relative) {
+            if !matcher.is_match(relative_display(&base, entry.path())) {
                 return;
             }
+            let relative = relative_display(&canonical_root, entry.path());
             let modified = metadata.modified().ok();
             *incomplete |= modified.is_none();
             matched_files.push((modified, relative));
-        })?;
+        })
+        .map_err(|_| SearchError::Failed)?;
     matched_files.sort_by(|left, right| right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1)));
     let omitted = matched_files.len().saturating_sub(limit);
     let mut output: Vec<_> = matched_files

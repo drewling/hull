@@ -210,6 +210,7 @@ fn format_routine_item(item: RoutineListItem) -> String {
             let state = match last_run.state {
                 RoutineLastRunState::Ok => "completed",
                 RoutineLastRunState::Failed => "failed",
+                RoutineLastRunState::Interrupted => "interrupted",
             };
             format!("{state} at {} UTC", last_run.at.as_utc())
         },
