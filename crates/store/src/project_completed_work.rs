@@ -84,7 +84,7 @@ fn load_completed_work_page(
                     ROW_NUMBER() OVER (ORDER BY accepted_at IS NOT NULL,outcome_declared_at DESC,id DESC) AS position,
                     ROW_NUMBER() OVER (PARTITION BY summary_scope
                         ORDER BY accepted_at IS NOT NULL,outcome_declared_at DESC,id DESC) AS in_scope
-             FROM deliveries WHERE (version=1 OR accepted_at IS NOT NULL)
+             FROM deliveries WHERE version=1
                AND (?4 IS NULL OR outcome_declared_at > ?4)
                AND id NOT IN (SELECT value FROM json_each(?5))
              )
@@ -481,6 +481,7 @@ mod tests {
         let list = Scope::new(project, Some(mission), Some(slice)).unwrap();
         lead_scope.set(list);
         let original = deliver(lead, SeatId::HULL_LEAD, None, false, Some(User));
+        store.accept_task(original, Actor::User).unwrap();
         let update = deliver(lead, SeatId::HULL_LEAD, None, false, Some(User));
         deliver(lead, SeatId::HULL_LEAD, None, false, Some(Team));
         for scope in [home, scoped, list] {
