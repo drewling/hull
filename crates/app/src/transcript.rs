@@ -319,6 +319,10 @@ enum TranscriptRowKind {
         fresh_start: Option<String>,
     },
     Block(TranscriptMessageBlock),
+    /// A failed run with no user-visible transcript content still needs its safe terminal reason.
+    TerminalFailure {
+        message: Message,
+    },
 }
 
 impl TranscriptRow {
@@ -333,6 +337,9 @@ impl TranscriptRow {
                 run: self.run,
                 sequence: block.sequence,
             },
+            TranscriptRowKind::TerminalFailure { .. } => {
+                TranscriptMessageKey::TerminalFailure { run: self.run }
+            }
         }
     }
 
@@ -340,6 +347,7 @@ impl TranscriptRow {
         match &self.kind {
             TranscriptRowKind::Prompt { message, .. } => message,
             TranscriptRowKind::Block(block) => &block.message,
+            TranscriptRowKind::TerminalFailure { message } => message,
         }
     }
 }
@@ -598,6 +606,9 @@ enum TranscriptMessageKey {
         run: RunId,
         sequence: u64,
     },
+    TerminalFailure {
+        run: RunId,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -612,7 +623,9 @@ enum TranscriptCopyTarget {
 impl TranscriptMessageKey {
     fn run(self) -> RunId {
         match self {
-            Self::Prompt { run, .. } | Self::Block { run, .. } => run,
+            Self::Prompt { run, .. } | Self::Block { run, .. } | Self::TerminalFailure { run } => {
+                run
+            }
         }
     }
 

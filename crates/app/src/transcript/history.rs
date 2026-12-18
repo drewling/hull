@@ -530,28 +530,39 @@ impl TranscriptView {
         else {
             return Vec::new();
         };
-        let Some(task) = loaded.metadata.task else {
-            return Vec::new();
-        };
-        let started_at = loaded.metadata.started_at;
-        loaded
-            .metadata
-            .user_messages
-            .iter()
-            .enumerate()
-            .map(|(index, message)| TranscriptRow {
+        let mut rows = loaded.metadata.task.map_or_else(Vec::new, |task| {
+            let started_at = loaded.metadata.started_at;
+            loaded
+                .metadata
+                .user_messages
+                .iter()
+                .enumerate()
+                .map(|(index, message)| TranscriptRow {
+                    run,
+                    kind: TranscriptRowKind::Prompt {
+                        task,
+                        index,
+                        message: message.clone(),
+                        started_at,
+                        fresh_start: (index == 0)
+                            .then(|| loaded.metadata.fresh_start.clone())
+                            .flatten(),
+                    },
+                })
+                .collect()
+        });
+        if rows.is_empty()
+            && loaded.metadata.state == Some(hull_core::RunState::Failed)
+            && loaded.metadata.error.is_some()
+        {
+            rows.push(TranscriptRow {
                 run,
-                kind: TranscriptRowKind::Prompt {
-                    task,
-                    index,
-                    message: message.clone(),
-                    started_at,
-                    fresh_start: (index == 0)
-                        .then(|| loaded.metadata.fresh_start.clone())
-                        .flatten(),
+                kind: TranscriptRowKind::TerminalFailure {
+                    message: Message::from_text(Role::HookNote, String::new()),
                 },
-            })
-            .collect()
+            });
+        }
+        rows
     }
 
     fn replace_run_prompt_rows(&mut self, run: RunId, cx: &mut Context<Self>) {
@@ -1171,6 +1182,13 @@ impl TranscriptView {
                 kind: TranscriptRowKind::Block(block),
             })
             .collect::<Vec<_>>();
+        if !rows.is_empty()
+            && let Some(status) = self.rows.iter().position(|row| {
+                row.run == run && matches!(row.kind, TranscriptRowKind::TerminalFailure { .. })
+            })
+        {
+            self.replace_rows(status..status + 1, Vec::new());
+        }
         let first_block = self
             .rows
             .iter()

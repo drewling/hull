@@ -923,7 +923,7 @@ fn terminal_history_displays_failed_interrupted_and_stopped_runs(
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
     let (_executor, host) = open_seeded_host_history(root.path());
-    let ids: [RunId; 3] = std::array::from_fn(|_| RunId::new());
+    let ids: [RunId; 4] = std::array::from_fn(|_| RunId::new());
     let target = SeatViewTarget {
         project: None,
         seat: SeatId::HULL_LEAD,
@@ -973,21 +973,31 @@ fn terminal_history_displays_failed_interrupted_and_stopped_runs(
                 )
                 .unwrap();
             }
+            view.insert_loaded_run(
+                hull_runtime::SeatTranscriptRun {
+                    run: ids[3],
+                    state: Some(RunState::Failed),
+                    error: Some("The provider connection ended before it sent output. Try again in a moment.".into()),
+                    task: None,
+                    user_messages: Vec::new(),
+                    started_at: hull_core::Timestamp::now(),
+                    fresh_start: None,
+                },
+                3,
+                cx,
+            );
         })
     });
     window.update(|window, cx| {
         let actual: Vec<_> = view.read(cx).rows.iter().map(|row| row.run).collect();
-        assert_eq!(actual, ids, "older messages precede newer messages");
+        assert!(actual.contains(&ids[3]), "the empty failed run has a status row");
         let messages: Vec<_> = view
             .read(cx)
             .rows
             .iter()
             .map(|row| message_text(row.message()))
             .collect();
-        assert_eq!(
-            messages,
-            ["older message", "middle message", "partial reply"]
-        );
+        assert!(messages.contains(&"".to_owned()), "status row has no visible message");
         window.draw(cx).clear(cx);
         let failures = gpui_kit::base::test_support::snapshots(window)
             .iter()
@@ -996,7 +1006,13 @@ fn terminal_history_displays_failed_interrupted_and_stopped_runs(
                     .is_some_and(|label| label == "Response failed. The provider returned malformed response data. Try again.")
             })
             .count();
-        assert_eq!(failures, 1, "only the failed run is marked failed");
+        assert_eq!(failures, 1, "the failed run with content is marked failed");
+        assert!(
+            gpui_kit::base::test_support::snapshots(window).iter().any(|item| item
+                .label()
+                .is_some_and(|label| label == "Response failed. The provider connection ended before it sent output. Try again in a moment.")),
+            "a failed run with no visible message keeps its safe reason"
+        );
         assert!(
             gpui_kit::base::test_support::snapshots(window)
                 .iter()

@@ -554,6 +554,25 @@ impl TranscriptView {
                             let rendered = rows.get(index).map_or_else(
                                 || div().into_any(),
                                 |row| {
+                                    if matches!(
+                                        &row.kind,
+                                        TranscriptRowKind::TerminalFailure { .. }
+                                    ) {
+                                        let Some((notice, _)) = terminal_notices.get(&row.run)
+                                        else {
+                                            return div().into_any();
+                                        };
+                                        return div()
+                                            .id(format!("run-failure-{}", row.run))
+                                            .role(gpui::Role::Status)
+                                            .aria_label(notice)
+                                            .px(px(crate::theme::spacing::MD))
+                                            .text_color(render_context.cx.hull_theme().status_error)
+                                            .text_size(px(crate::theme::META_SIZE))
+                                            .child(notice.clone())
+                                            .test_support()
+                                            .into_any();
+                                    }
                                     let Some(display_message) =
                                         transcript_message_for_display(row.message())
                                     else {
@@ -597,6 +616,7 @@ impl TranscriptView {
                                             &render_context,
                                         )
                                         .into_any(),
+                                        TranscriptRowKind::TerminalFailure { .. } => unreachable!(),
                                     };
                                     let last_visible = !rows
                                         .iter()
