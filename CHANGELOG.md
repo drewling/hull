@@ -2,6 +2,20 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.17 (2026-12-17)
+
+### Improved
+
+- Dictate for as long as you like. There is no 60-second limit or countdown, and a several-minute recording comes back in full a few seconds after you stop.
+- Attach images and files up to 32 MB, so a full-resolution screenshot goes through. Each model still gets a copy sized to what it accepts.
+- Long chats keep more after they are summarized: the summary grows with the model's context window instead of stopping at 4,000 tokens.
+- Project instructions are no longer cut at 32 KB. AGENTS.md, CLAUDE.md and Hull instructions load in full up to 1 MB.
+- An image a seat shows in its reply looks like one you sent, with the same border, and you can Tab to it and open it with Return or Space.
+
+### Fixed
+
+- Provider routes save only the settings you chose. Hull removes copied default timeouts and the old 8,192-token output cap from your saved routes, which could stop Claude seats partway through a long reply.
+
 ## v0.1.1-beta.16 (2026-12-17)
 
 ### New
