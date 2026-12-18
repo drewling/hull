@@ -119,6 +119,7 @@ impl CompactionLimits {
         (self.context_window / 8 * 7)
             .saturating_sub(self.summary_output)
             .max(self.full_window_input())
+            .min(self.context_window.saturating_sub(self.summary_output))
     }
 
     fn full_window_input(self) -> u32 {

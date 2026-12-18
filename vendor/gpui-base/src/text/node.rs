@@ -3294,9 +3294,11 @@ impl Paragraph {
                 let link_click_handler = node_cx.link_click_handler.clone();
                 let image_link = image.link.as_ref().and_then(|link| node_cx.link(link, cx));
                 let alt = image.alt.clone().unwrap_or_default();
+                // A linked image keeps its link; only an unlinked one gets the custom element.
                 let custom = node_cx
                     .image_element
                     .as_ref()
+                    .filter(|_| image_link.is_none())
                     .and_then(|render| render(&image.url, &alt, cx));
                 let element = custom.unwrap_or_else(|| {
                     img(node_cx.image_source(image))

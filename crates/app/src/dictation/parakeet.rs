@@ -133,7 +133,8 @@ impl SpeechRecognizer for Parakeet {
 struct Session {
     /// Audio not yet sent for recognition.
     samples: Vec<i16>,
-    /// Earlier pieces of the recording, in order, each being or already transcribed.
+    /// Earlier pieces of the recording, in order, each being or already transcribed. A cancelled
+    /// recording lets them finish, so the shared model still unloads when idle.
     pieces: Vec<JoinHandle<Result<String, VoiceError>>>,
     sink: SpeechSink,
     root: PathBuf,
@@ -191,14 +192,5 @@ impl RecognitionSession for Session {
             });
         })
         .detach();
-    }
-}
-
-impl Drop for Session {
-    /// A cancelled recording stops decoding its earlier pieces.
-    fn drop(&mut self) {
-        for piece in &self.pieces {
-            piece.abort();
-        }
     }
 }

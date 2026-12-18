@@ -146,17 +146,24 @@ fn the_summary_budget_scales_with_the_window_within_the_output_limit() {
         (32_000, 32_000, 4_000),
         (272_000, 128_000, 17_000),
         (1_000_000, 32_000, 32_000),
+        (1_000_000, 128_000, 62_500),
     ] {
-        let limits = CompactionLimits::new(
-            Some(ModelLimits {
-                context_window: window,
-                max_output: Some(output),
-            }),
-            None,
-        );
-        assert_eq!(limits.summary_output, summary, "{window}");
-        // The summary never takes more than half the room for input.
-        assert!(limits.kept_limit() >= limits.input_limit() / 2, "{window}");
+        for configured in [None, Some(8_192)] {
+            let limits = CompactionLimits::new(
+                Some(ModelLimits {
+                    context_window: window,
+                    max_output: Some(output),
+                }),
+                configured,
+            );
+            assert_eq!(limits.summary_output, summary, "{window}");
+            // The summary never takes more than half the room for input, and its request fits.
+            assert!(limits.kept_limit() >= limits.input_limit() / 2, "{window}");
+            assert!(
+                limits.summary_input_limit() + limits.summary_output <= window,
+                "{window} {configured:?}"
+            );
+        }
     }
 }
 
