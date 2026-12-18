@@ -15,15 +15,12 @@ impl Store {
     /// # Errors
     ///
     /// Returns an error for invalid request state, project/work scope, actor/owner, or persistence.
-    #[expect(
-        clippy::needless_pass_by_value,
-        reason = "A decision command is submitted as one owned request at the Store boundary."
-    )]
     pub fn create_decision(&self, input: CreateDecisionInput) -> Result<(), StoreError> {
-        create_decision_inner(self, &input, None)
+        create_decision_inner(self, input, None)
     }
 
     /// Persists a decision only while the exact asking attempt is still active for its owner.
+    /// A project run's decision takes its source task's mission or slice scope.
     ///
     /// # Errors
     ///
@@ -38,29 +35,30 @@ impl Store {
             owner: input.owner,
             request: input.request,
         };
-        create_decision_inner(self, &ordinary, Some(source))
+        create_decision_inner(self, ordinary, Some(source))
     }
 }
 
 fn create_decision_inner(
     store: &Store,
-    input: &CreateDecisionInput,
+    mut input: CreateDecisionInput,
     run_binding: Option<DecisionSource>,
 ) -> Result<(), StoreError> {
     store.with_connection(|connection| {
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         if let Some(binding) = run_binding {
-            validate_run_decision_authority(&transaction, binding, input)?;
+            input.request.scope = validate_run_decision_authority(&transaction, binding, &input)?;
         }
-        persist_decision_create(transaction, input, run_binding)
+        persist_decision_create(transaction, &input, run_binding)
     })
 }
 
+/// Checks the asking run's authority and returns the decision's scope: the source task's own.
 fn validate_run_decision_authority(
     transaction: &Transaction<'_>,
     source: DecisionSource,
     input: &CreateDecisionInput,
-) -> Result<(), StoreError> {
+) -> Result<DecisionScope, StoreError> {
     let DecisionSource::ToolCall {
         run,
         attempt,
@@ -79,23 +77,29 @@ fn validate_run_decision_authority(
     {
         return Err(StoreError::Decision(crate::DecisionErrorKind::InvalidState));
     }
-    match (
+    let scope = match (
         record.context.target,
         input.request.scope,
         input.request.origin.task,
     ) {
         (RunTarget::Host, DecisionScope::Host, None) => {
             crate::seat_view::validate_seat_scope(transaction, None, input.owner)?;
+            DecisionScope::Host
         }
         (RunTarget::Project { project, .. }, DecisionScope::Project(scope), origin_task)
             if origin_task == record.source_task_id
                 && scope == hull_core::Scope::of_project(project) =>
         {
+            let scope = match origin_task {
+                Some(task) => crate::work_scope(transaction, task)?,
+                None => scope,
+            };
             crate::validate_scope_parents(transaction, &scope)?;
             crate::validate_seat_membership(transaction, project, input.owner)?;
+            DecisionScope::Project(scope)
         }
         _ => return Err(StoreError::Decision(crate::DecisionErrorKind::InvalidState)),
-    }
+    };
     let message_json: Option<String> = transaction
         .query_row(
             "SELECT message_json FROM transcripts WHERE run_id=?1 AND attempt=?2 AND message_id=?3",
@@ -115,7 +119,7 @@ fn validate_run_decision_authority(
     {
         return Err(StoreError::Decision(crate::DecisionErrorKind::InvalidState));
     }
-    Ok(())
+    Ok(scope)
 }
 
 fn persist_decision_create(

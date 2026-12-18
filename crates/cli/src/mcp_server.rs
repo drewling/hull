@@ -90,8 +90,10 @@ fn tools() -> Value {
     json!([
         {
             "name": "list_projects",
-            "description": "List the Hull projects work can be submitted to.",
-            "inputSchema": { "type": "object", "properties": {} },
+            "description": "List Hull projects that work can be submitted to. When next_offset is present, pass it as offset to continue.",
+            "inputSchema": { "type": "object", "properties": {
+                "offset": { "type": "integer", "minimum": 0, "description": "Optional next_offset from the previous result." }
+            } },
         },
         {
             "name": "submit_work",
@@ -127,7 +129,18 @@ fn command(params: &Value) -> Result<Vec<String>, String> {
             .ok_or_else(|| format!("{name} must be a string"))
     };
     let words: Vec<String> = match params["name"].as_str() {
-        Some("list_projects") => vec!["projects".into()],
+        Some("list_projects") => {
+            let offset = arguments["offset"]
+                .as_u64()
+                .map(usize::try_from)
+                .transpose()
+                .map_err(|_| "offset is too large")?
+                .unwrap_or(0);
+            if arguments.get("offset").is_some_and(|value| !value.is_u64()) {
+                return Err("offset must be a nonnegative integer".into());
+            }
+            vec!["projects".into(), "--offset".into(), offset.to_string()]
+        }
         Some("submit_work") => vec![
             "work".into(),
             "create".into(),

@@ -1981,8 +1981,8 @@ fn delegation(
     }
 }
 
-/// A delegated assignment joins an existing mission through its slice, and a mission or slice
-/// that is foreign or inconsistent saves nothing.
+/// A delegated assignment joins an existing mission through its slice, its question carries
+/// that slice, and a mission or slice that is foreign or inconsistent saves nothing.
 #[tokio::test]
 async fn an_assignment_carries_its_slice_and_rejects_foreign_scope() {
     use hull_core::{CreateMissionInput, CreateSliceInput, MissionId, SliceId};
@@ -1995,7 +1995,14 @@ async fn an_assignment_carries_its_slice_and_rejects_foreign_scope() {
     };
     let runtime = busy_seat_runtime(
         root.path(),
-        Arc::new(ScriptedProvider::new(vec![text_turn("done")])),
+        Arc::new(ScriptedProvider::new(vec![
+            tool_turn(
+                "ask",
+                "project.ask_user",
+                serde_json::json!({"question": "Which slice data?", "options": ["Old", "New"]}),
+            ),
+            text_turn("done"),
+        ])),
         ids,
     )
     .await;
@@ -2081,6 +2088,28 @@ async fn an_assignment_carries_its_slice_and_rejects_foreign_scope() {
     })
     .await
     .expect("the delivered run's usage belongs to the slice's mission");
+    let context = crate::DecisionReadContext::for_local_user_including_host(vec![ids.project]);
+    let asked = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            let page = runtime
+                .decision_inbox_page(&context, crate::DecisionInboxFilter::WaitingOnYou, None, 10)
+                .await
+                .unwrap();
+            if let Some(decision) = page.decisions.into_iter().next() {
+                break decision;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the slice task's question is recorded");
+    assert_eq!(asked.request.origin.task, Some(task));
+    assert_eq!(
+        asked.request.scope,
+        hull_core::DecisionScope::Project(
+            Scope::new(ids.project, Some(mission), Some(slice)).unwrap()
+        )
+    );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 

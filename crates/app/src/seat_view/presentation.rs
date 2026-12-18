@@ -29,6 +29,9 @@ pub(super) fn turn_failure_message(
         Ok(Err(hull_runtime::RuntimeError::AttachmentUnavailable)) => {
             Some("File unavailable. Attach it again.".to_owned())
         }
+        Ok(Err(error @ hull_runtime::RuntimeError::ImagesUnsupported { .. })) => {
+            Some(error.to_string())
+        }
         Ok(Err(error @ hull_runtime::RuntimeError::ImagePreparation { .. })) => {
             Some(error.to_string())
         }
@@ -278,7 +281,16 @@ impl SeatView {
             error_action: error_action_identity.as_ref().map(|action| match action {
                 ComposerErrorAction::SaveDraft(_) => "Retry",
                 ComposerErrorAction::Edit(_) => "Edit",
-                ComposerErrorAction::Copy(_) => "Copy message",
+                ComposerErrorAction::Copy(_) => match self.failed_sent_drafts.first() {
+                    Some((draft, _)) if !draft.attachments.is_empty() => {
+                        if draft.content.text().is_empty() {
+                            "Add files"
+                        } else {
+                            "Copy text and add files"
+                        }
+                    }
+                    _ => "Copy message",
+                },
             }),
             error_action_identity,
             error,
@@ -435,34 +447,40 @@ impl SeatView {
                 .composer_attachments()
                 .get(self.target.project, self.target.seat)
                 .is_empty();
-            if self.can_restore_failed_draft(has_attachment, cx) {
-                let content = failed.content.clone();
-                let text = content.text().to_string();
-                let attachments = failed.attachments.clone();
+            let edit = self.can_restore_failed_draft(has_attachment, cx);
+            let text = failed.content.text().to_string();
+            if !edit {
+                if !text.is_empty() {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
+                }
+                if failed.attachments.is_empty() {
+                    return;
+                }
+            }
+            let (failed, _) = self.failed_sent_drafts.remove(0);
+            if edit {
                 self.latest_submitted_run = None;
                 self.schedule_selected = failed.schedule;
-                self.data.composer_attachments().add(
-                    self.target.project,
-                    self.target.seat,
-                    attachments,
-                    self.schedule_selected,
-                );
-                self.restoring_draft = Some(text.clone());
-                self.editor
-                    .update(cx, |editor, cx| editor.set_value(content, window, cx));
-                self.persist_draft(&text, cx);
-                self.failed_sent_drafts.remove(0);
-                let shown = self.failed_sent_drafts.first().map(|(draft, _)| draft.run);
-                self.transcript.update(cx, |transcript, cx| {
-                    transcript.live_failure = shown;
-                    cx.notify();
-                });
-                self.focus_composer(window, cx);
-            } else {
-                cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                    failed.content.text().to_string(),
-                ));
             }
+            self.data.composer_attachments().add(
+                self.target.project,
+                self.target.seat,
+                failed.attachments,
+                self.schedule_selected,
+            );
+            if edit {
+                self.restoring_draft = Some(text.clone());
+                self.editor.update(cx, |editor, cx| {
+                    editor.set_value(failed.content, window, cx)
+                });
+                self.persist_draft(&text, cx);
+                self.focus_composer(window, cx);
+            }
+            let shown = self.failed_sent_drafts.first().map(|(draft, _)| draft.run);
+            self.transcript.update(cx, |transcript, cx| {
+                transcript.live_failure = shown;
+                cx.notify();
+            });
             cx.notify();
         }
     }

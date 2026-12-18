@@ -62,7 +62,9 @@ pub(crate) fn host_mcp_servers(
     let servers =
         with_builtin_mcp_servers(crate::host_mcp_registry::read_host_mcp_registry(data_dir)?);
     #[cfg(target_os = "macos")]
-    start_cua_perception_setup(&servers, data_dir);
+    if let Some(server) = servers.get("computer-use") {
+        start_cua_perception_setup(server, data_dir);
+    }
     Ok(load_host_mcp_servers(servers))
 }
 
@@ -70,21 +72,21 @@ pub(crate) fn host_mcp_servers(
 /// computer-use server needs. Each call returns at once; macOS shows its own prompt only while
 /// access is undecided, and the user answers it in System Settings.
 #[cfg(target_os = "macos")]
-fn start_cua_perception_setup(servers: &BTreeMap<String, serde_json::Value>, data_dir: &Path) {
-    let computer_use = &servers.get("computer-use").cloned().unwrap_or_default();
+pub(super) fn start_cua_perception_setup(computer_use: &serde_json::Value, data_dir: &Path) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static STARTED: AtomicBool = AtomicBool::new(false);
     if let Some(driver) = cua_driver()
         && computer_use["command"] == driver.to_string_lossy().as_ref()
         && computer_use["enabled"] != false
+        && !STARTED.swap(true, Ordering::AcqRel)
     {
-        static SETUP: std::sync::Once = std::sync::Once::new();
         let data_dir = data_dir.to_owned();
-        SETUP.call_once(|| {
-            std::thread::spawn(move || {
-                request_screen_access();
-                if let Err(error) = install_cua_perception(&driver, &data_dir) {
-                    tracing::warn!(%error, "could not install Cua Perception");
-                }
-            });
+        std::thread::spawn(move || {
+            request_screen_access();
+            if let Err(error) = install_cua_perception(&driver, &data_dir) {
+                tracing::warn!(%error, "could not install Cua Perception");
+                STARTED.store(false, Ordering::Release);
+            }
         });
     }
 }
@@ -144,8 +146,7 @@ struct CuaExtensionStatus {
 }
 
 /// Installs Cua Perception, the local screenshot parser behind computer-use's
-/// `parse_visual_regions`, once per launch when it is missing. ponytail: one attempt per launch
-/// and no progress UI; the tool reports `not_installed` until it lands.
+/// `parse_visual_regions`, when it is missing. Failed downloads retry after a later refresh.
 #[cfg(target_os = "macos")]
 fn install_cua_perception(driver: &Path, data_dir: &Path) -> Result<(), String> {
     let driver = &*driver.to_string_lossy();
@@ -190,8 +191,10 @@ fn install_cua_perception(driver: &Path, data_dir: &Path) -> Result<(), String> 
             "/usr/bin/curl",
             &[
                 "-fsSL",
-                "--retry",
-                "2",
+                "--connect-timeout",
+                "10",
+                "--max-time",
+                "30",
                 "-o",
                 &file,
                 &format!("{CUA_PERCEPTION}{suffix}"),

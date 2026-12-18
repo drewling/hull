@@ -53,6 +53,18 @@ fn scoped_inbox_queries_use_only_the_authorized_project() {
     let second = ProjectId::new();
     let unauthorized = ProjectId::new();
     let authorized = [first, second];
+    let mission = hull_core::MissionId::new();
+    let parent = hull_core::Scope::new(first, Some(mission), None).unwrap();
+    let slice =
+        hull_core::Scope::new(first, Some(mission), Some(hull_core::SliceId::new())).unwrap();
+    assert!(parent.contains(slice));
+    assert!(!slice.contains(parent));
+    assert!(!parent.contains(hull_core::Scope::new(second, Some(mission), None).unwrap()));
+    assert!(
+        !parent.contains(
+            hull_core::Scope::new(first, Some(hull_core::MissionId::new()), None).unwrap()
+        )
+    );
 
     assert_eq!(
         inbox_query_project_ids(&authorized, Some(second)),

@@ -21,6 +21,17 @@ pub(super) struct ProjectHomeViewInput<'a> {
     pub(super) stop_team: super::stop_team::StopTeamState,
 }
 
+/// The quiet arrow button that returns from a mission or slice view to its parent.
+pub(super) fn scope_back_button(
+    id: impl Into<gpui::ElementId>,
+    label: String,
+) -> gpui_component::button::Button {
+    action_button(id, ActionVariant::Quiet, ActionSize::Small)
+        .icon(IconName::ArrowLeft)
+        .label(label.clone())
+        .accessibility_label(label)
+}
+
 pub(super) fn project_home_view(
     input: &ProjectHomeViewInput<'_>,
     shell: &gpui::WeakEntity<AppShell>,
@@ -112,9 +123,34 @@ pub(super) fn project_home_view(
         .into_any_element()
 }
 
+/// Summarize the same work and deliveries the user can open on this page.
+pub(super) fn scope_summary(
+    model: &ProjectHomeModel,
+    scope: hull_core::Scope,
+    results: Option<&gpui::Entity<super::completed_results::CompletedResults>>,
+    cx: &gpui::App,
+) -> Option<String> {
+    if let ProjectHomeSection::Ready(work) = &model.active_work
+        && let Some(item) = work
+            .items
+            .iter()
+            .find(|item| item.scope.is_some_and(|s| scope.contains(s)))
+    {
+        return Some(item.title.clone());
+    }
+    let results = results?.read(cx);
+    let super::completed_results::CompletedResultsPage::Ready(page) = &results.items else {
+        return None;
+    };
+    let item = page.items.iter().find(|item| scope.contains(item.scope))?;
+    Some(format!("Delivered · {}", item.title))
+}
+
 pub(super) fn project_scope_view(
     model: Option<&ProjectHomeModel>,
     scope: hull_core::Scope,
+    scroll: &gpui::ScrollHandle,
+    completed_results: Option<gpui::Entity<super::completed_results::CompletedResults>>,
     shell: &gpui::WeakEntity<AppShell>,
     window: &mut gpui::Window,
     cx: &mut gpui::App,
@@ -131,9 +167,17 @@ pub(super) fn project_scope_view(
                     .find(|item| item.id == mission_id)?;
                 if let Some(slice_id) = scope.slice() {
                     let slice = mission.slices.iter().find(|item| item.id == slice_id)?;
-                    Some((slice.name.as_str(), slice.needs_you_count))
+                    Some((
+                        slice.name.as_str(),
+                        slice.needs_you_count,
+                        mission.goal.as_deref(),
+                    ))
                 } else {
-                    Some((mission.name.as_str(), mission.needs_you_count))
+                    Some((
+                        mission.name.as_str(),
+                        mission.needs_you_count,
+                        mission.goal.as_deref(),
+                    ))
                 }
             }
             _ => None,
@@ -151,47 +195,60 @@ pub(super) fn project_scope_view(
     let project_name = model
         .filter(|model| model.project == scope.project())
         .map_or("project", ProjectHomeModel::project_name);
-    let back_label = format!("Back to {project_name}");
+    let parent_scope = scope
+        .slice()
+        .and_then(|_| hull_core::Scope::new(scope.project(), scope.mission(), None).ok());
+    let back_label = parent_scope.map_or_else(
+        || format!("Back to {project_name}"),
+        |_| "Back to mission".to_owned(),
+    );
     let weak = shell.clone();
     // The back arrow shares the title's left edge; the quiet button's own padding sits outside it.
     let back = h_flex().child(
-        action_button(
-            format!("project-scope-back-{scope:?}"),
-            ActionVariant::Quiet,
-            ActionSize::Small,
-        )
-        .ml(px(-spacing::SM))
-        .icon(IconName::ArrowLeft)
-        .label(back_label.clone())
-        .accessibility_label(back_label)
-        .on_click(move |_, window, cx| {
-            // The view or window may already be closed.
-            weak.update(cx, |shell, cx| {
-                if shell.destination == AppDestination::ProjectScope(scope) {
-                    shell.show_project_home(cx);
-                    shell.main_content_focus.focus(window, cx);
-                }
-            })
-            .ok();
-        }),
+        scope_back_button(format!("project-scope-back-{scope:?}"), back_label)
+            .ml(px(-spacing::SM))
+            .on_click(move |_, window, cx| {
+                // The view or window may already be closed.
+                weak.update(cx, |shell, cx| {
+                    if shell.destination == AppDestination::ProjectScope(scope) {
+                        if let Some(parent_scope) = parent_scope {
+                            shell.return_to_scope(parent_scope, window, cx);
+                            if shell.destination == AppDestination::ProjectScope(parent_scope)
+                                && let Some(focus) =
+                                    shell.project_home_view.read(cx).slice_focus.clone()
+                            {
+                                focus.focus(window, cx);
+                            }
+                        } else {
+                            shell.show_project_home(cx);
+                            let home = shell.project_home_view.read(cx);
+                            scope
+                                .mission()
+                                .and_then(|id| home.row_focus().get(&ProjectHomeRow::Mission(id)))
+                                .unwrap_or(&home.title_focus)
+                                .clone()
+                                .focus(window, cx);
+                        }
+                    }
+                })
+                .ok();
+            }),
     );
     let mut content = div()
         .flex()
         .flex_col()
         .w_full()
         .gap(px(PROJECT_HOME_SECTION_GAP));
-    content = if let Some((name, needs_you_count)) = resolved {
+    content = if let Some((name, needs_you_count, goal)) = resolved {
         let scoped_items = model.and_then(|model| match &model.active_work {
             ProjectHomeSection::Ready(snapshot) => Some(
                 snapshot
                     .items
                     .iter()
                     .filter(|item| {
-                        item.scope.as_ref().is_some_and(|item_scope| {
-                            item_scope.project() == scope.project()
-                                && item_scope.mission() == scope.mission()
-                                && (scope.slice().is_none() || item_scope.slice() == scope.slice())
-                        })
+                        item.scope
+                            .as_ref()
+                            .is_some_and(|item_scope| scope.contains(*item_scope))
                     })
                     .collect::<Vec<_>>(),
             ),
@@ -205,6 +262,17 @@ pub(super) fn project_scope_view(
             .w_full()
             .gap(px(spacing::XS))
             .child(page_title(name.to_owned()))
+            .when_some(
+                goal.filter(|goal| !goal.trim().is_empty()),
+                |heading, goal| {
+                    heading.child(
+                        div()
+                            .text_size(px(META_SIZE))
+                            .text_color(theme.text_muted)
+                            .child(goal.to_owned()),
+                    )
+                },
+            )
             .when(needs_you_count > 0, |heading| {
                 let label = format!("{needs_you_count} waiting on you");
                 heading.child(
@@ -233,7 +301,7 @@ pub(super) fn project_scope_view(
                         .on_click(move |_, window, cx| {
                             weak.update(cx, |shell, cx| {
                                 if shell.destination == AppDestination::ProjectScope(scope) {
-                                    shell.enter_project_inbox(scope.project(), window, cx);
+                                    shell.enter_scope_inbox(scope, window, cx);
                                 }
                             })
                             .ok();
@@ -250,7 +318,14 @@ pub(super) fn project_scope_view(
                 .child(heading),
         );
         let slices = if scope.slice().is_none() {
-            super::project_scope_slices::project_scope_slices(model, scope, shell, window, cx)
+            super::project_scope_slices::project_scope_slices(
+                model,
+                scope,
+                completed_results.as_ref(),
+                shell,
+                window,
+                cx,
+            )
         } else {
             None
         };
@@ -297,6 +372,9 @@ pub(super) fn project_scope_view(
                 }
             }
         }
+        if let Some(results) = completed_results {
+            content = content.child(results);
+        }
         if scope.slice().is_none() {
             content = content.child(mission_usage_line(model, scope, idle, cx));
         }
@@ -338,6 +416,7 @@ pub(super) fn project_scope_view(
     };
     div()
         .id("project-scope-scroll")
+        .track_scroll(scroll)
         .flex_1()
         .h_full()
         .overflow_y_scroll()
@@ -750,6 +829,7 @@ fn project_home_sections(
             );
         super::project_active_work_rendering::project_home_missions(
             model,
+            input.completed_results,
             &input.view,
             input.scroll,
             input.row_focus,
@@ -758,8 +838,8 @@ fn project_home_sections(
         )
     };
     sections
-        .children(input.completed_results.cloned())
         .children(missions)
+        .children(input.completed_results.cloned())
 }
 
 pub(super) fn project_home_section(

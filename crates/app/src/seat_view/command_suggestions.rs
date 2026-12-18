@@ -554,23 +554,27 @@ impl SeatView {
         let mut panel = self.suggestion_list();
         let indices = command_suggestion_indices(registry, query);
         let selected = self.selected_suggestion(&indices);
-        let mut found = false;
-        for source in CommandOrigin::ORDER {
-            let mut heading = false;
-            for (index, entry) in matching_commands(registry, query, source) {
-                if !heading {
-                    panel = panel.child(Self::suggestion_heading(source.heading(), found, cx));
-                    heading = true;
-                }
-                found = true;
-                let highlighted = selected == Some(index)
-                    && self.editor.read(cx).focus_handle(cx).is_focused(window);
-                let row =
-                    Self::render_command_entry(index, entry, highlighted, (text, self.target), cx);
-                panel = panel.child(self.suggestion_item(index, highlighted, row, cx));
+        let mut previous = None;
+        for &index in &indices {
+            let Some(entry) = registry.entries().get(index) else {
+                continue;
+            };
+            let source = CommandOrigin::of(entry);
+            if previous != Some(source) {
+                panel = panel.child(Self::suggestion_heading(
+                    source.heading(),
+                    previous.is_some(),
+                    cx,
+                ));
+                previous = Some(source);
             }
+            let highlighted =
+                selected == Some(index) && self.editor.read(cx).focus_handle(cx).is_focused(window);
+            let row =
+                Self::render_command_entry(index, entry, highlighted, (text, self.target), cx);
+            panel = panel.child(self.suggestion_item(index, highlighted, row, cx));
         }
-        if !found {
+        if indices.is_empty() {
             panel = panel.child(Self::suggestion_status(
                 "command-no-matches",
                 format!("No commands or skills match “{query}”"),
@@ -757,7 +761,7 @@ impl SeatView {
                 )) else {
                     return false;
                 };
-                let scroll_index = command_suggestion_scroll_index(registry, &query, selected);
+                let scroll_index = command_suggestion_scroll_index(registry, &indices, selected);
                 self.select_suggestion(selected, scroll_index, cx);
                 true
             }
@@ -952,44 +956,44 @@ fn file_mention_indices(files: &[String], query: &str) -> Vec<usize> {
         .collect()
 }
 
-fn matching_commands<'a>(
-    registry: &'a CommandRegistry,
-    query: &'a str,
-    origin: CommandOrigin,
-) -> impl Iterator<Item = (usize, &'a CommandEntry)> + 'a {
-    registry
-        .entries()
-        .iter()
-        .enumerate()
-        .filter(move |(_, entry)| {
-            CommandOrigin::of(entry) == origin && entry.name.to_lowercase().starts_with(query)
-        })
-}
-
 fn command_suggestion_indices(registry: &CommandRegistry, query: &str) -> Vec<usize> {
-    CommandOrigin::ORDER
+    let mut groups = CommandOrigin::ORDER.map(|source| {
+        let mut matches = registry
+            .entries()
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| CommandOrigin::of(entry) == source)
+            .filter_map(|(index, entry)| {
+                crate::command_origin::command_score(&entry.name, &entry.description, query)
+                    .map(|score| (score, index))
+            })
+            .collect::<Vec<_>>();
+        matches.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+        matches
+    });
+    groups.sort_by_key(|group| std::cmp::Reverse(group.first().map(|(score, _)| *score)));
+    groups
         .into_iter()
-        .flat_map(|source| matching_commands(registry, query, source).map(|(index, _)| index))
+        .flatten()
+        .map(|(_, index)| index)
         .collect()
 }
 
 fn command_suggestion_scroll_index(
     registry: &CommandRegistry,
-    query: &str,
+    indices: &[usize],
     selected: usize,
 ) -> Option<usize> {
-    let mut item_index = 0;
-    for source in CommandOrigin::ORDER {
-        let mut has_heading = false;
-        for (index, _) in matching_commands(registry, query, source) {
-            if !has_heading {
-                item_index += 1;
-                has_heading = true;
-            }
-            if index == selected {
-                return Some(item_index);
-            }
-            item_index += 1;
+    let mut headings = 0;
+    let mut previous = None;
+    for (position, &index) in indices.iter().enumerate() {
+        let source = CommandOrigin::of(registry.entries().get(index)?);
+        if previous != Some(source) {
+            headings += 1;
+            previous = Some(source);
+        }
+        if index == selected {
+            return Some(position + headings);
         }
     }
     None

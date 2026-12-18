@@ -4,7 +4,7 @@
 use crate::{Runtime, RuntimeError, transcript_artifacts::LoadedAttachment};
 use futures_util::{StreamExt, TryStreamExt};
 use hull_core::{ContentBlock, Message, ToolOutcome};
-use hull_providers::{ImageLimits, Provider, Route};
+use hull_providers::{ImageLimits, Provider, Route, RouteId};
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, ImageResult, Limits};
 use std::{io::Cursor, sync::Arc};
 
@@ -45,10 +45,35 @@ impl Runtime {
             .try_collect()
             .await
     }
+
+    pub(crate) async fn accepts_images(&self, route: &RouteId, model: &str) -> bool {
+        self.listed_model(route, model)
+            .await
+            .is_none_or(|listed| listed.accepts_images != Some(false))
+    }
+
+    /// Projects saved messages for this route without altering the persisted transcript.
+    pub(crate) async fn project_request_attachments(
+        &self,
+        route: &Route,
+        messages: &mut [Message],
+    ) {
+        let images = self.accepts_images(&route.id, &route.model).await;
+        for message in messages {
+            message.project_attachments(|block| match block {
+                ContentBlock::Image { .. } if !images => Some("[Earlier image omitted on this text-only model.]".into()),
+                ContentBlock::File { artifact, name } if artifact.is_local_file() => {
+                    let path = self.attachment_path(artifact);
+                    Some(format!("Local attachment {name:?} at {path:?}. Read only relevant ranges with project.read_file or extract selected PDF pages with PDFKit via shell."))
+                }
+                _ => None,
+            });
+        }
+    }
 }
 
 /// Image blocks the request sends, counting an image cited twice twice.
-fn image_count(messages: &[Message]) -> usize {
+pub(crate) fn image_count(messages: &[Message]) -> usize {
     fn count(blocks: &[ContentBlock]) -> usize {
         blocks
             .iter()

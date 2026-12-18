@@ -36,34 +36,31 @@ pub(crate) fn is_instruction_warning(message: &Message) -> bool {
 pub(crate) async fn prepare_generation_instructions(
     runtime: &Runtime,
     activation: &mut GenerationActivation,
-) -> Result<Vec<Message>, RuntimeError> {
-    let (messages, warnings) = if let Some(scope) = activation.scope {
+) -> Result<Vec<PromptContextLayer>, RuntimeError> {
+    let layers = if let Some(scope) = activation.scope {
         runtime
-            .prompt_instruction_messages(scope.project(), activation.context.owner, true)
+            .project_instruction_layers(scope.project(), activation.context.owner)
             .await?
     } else {
         let data_dir = runtime.global_instructions_dir();
         let instructions =
             super::load_prompt_instructions(None, None, data_dir.as_deref(), None).await?;
-        let warnings = instructions
-            .layers
-            .iter()
-            .filter(|layer| layer.truncated)
-            .map(truncation_warning)
-            .collect();
         let skill_index = runtime
             .skill_model_index(None)
             .await
             .filter(|value| !value.is_empty());
-        let layers = super::ordered_layers(
+        super::ordered_layers(
             super::layer(PromptLayerKind::Base, None, String::new(), false),
             instructions.layers,
             skill_index,
             None,
-        );
-        (super::system_messages(&layers), warnings)
+        )
     };
-    for text in warnings {
+    for text in layers
+        .iter()
+        .filter(|layer| layer.truncated)
+        .map(truncation_warning)
+    {
         if activation.transcript_history.iter().any(|message| {
             is_instruction_warning(message)
                 && matches!(message.content(), [ContentBlock::Text { text: prior }] if prior == &text)
@@ -78,5 +75,5 @@ pub(crate) async fn prepare_generation_instructions(
         activation.prior_transcript_sequence = sequence;
         activation.transcript_history.push(message);
     }
-    Ok(messages)
+    Ok(layers)
 }

@@ -414,7 +414,7 @@ async fn accept_completed_task(
         },
     ] {
         let visible = runtime
-            .visible_completed_work_page(project, 0, cleared)
+            .visible_completed_work_page(hull_core::Scope::of_project(project), 0, cleared)
             .await
             .unwrap();
         assert!(visible.items.iter().all(|item| item.task != task));
@@ -535,6 +535,16 @@ async fn a_declared_result_appears_while_other_work_is_still_open() {
         panic!("expected one card, got {:?}", page.items)
     };
     assert_eq!(item.task, task);
+    assert_eq!(item.scope, hull_core::Scope::of_project(project));
+    let other = hull_core::Scope::new(project, Some(hull_core::MissionId::new()), None).unwrap();
+    assert!(
+        runtime
+            .visible_completed_work_page(other, 0, Default::default())
+            .await
+            .unwrap()
+            .items
+            .is_empty()
+    );
     assert_eq!(item.result_preview.as_deref(), Some("Delivered the report"));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

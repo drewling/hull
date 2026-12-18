@@ -218,7 +218,6 @@ pub struct AppShell {
     mission_usage_refresh: crate::project_home::MissionUsageRefresh,
     project_root_recovery_task: Option<Task<()>>,
     run_change_task: Option<Task<()>>,
-    decision_notification_task: Option<Task<()>>,
     actionable_decisions:
         Option<std::collections::HashSet<(Option<ProjectId>, hull_core::DecisionId)>>,
     _appearance_subscription: Subscription,
@@ -505,8 +504,17 @@ impl AppShell {
         }
         let workspace_inbox_count =
             cx.new(|_| crate::decisions_view::WorkspaceInboxCount::default());
-        cx.observe(&workspace_inbox_count, |_, _, cx| cx.notify())
-            .detach();
+        cx.observe_in(
+            &workspace_inbox_count,
+            window,
+            |shell, count, window, cx| {
+                if let Some(decisions) = count.read(cx).decisions.clone() {
+                    shell.reconcile_decision_notifications(decisions, window, cx);
+                }
+                cx.notify();
+            },
+        )
+        .detach();
         let mut shell = Self {
             inbox: None,
             inbox_subscription: None,
@@ -595,7 +603,6 @@ impl AppShell {
             mission_usage_refresh: crate::project_home::MissionUsageRefresh::default(),
             project_root_recovery_task: None,
             run_change_task: None,
-            decision_notification_task: None,
             actionable_decisions: None,
             _appearance_subscription: appearance_subscription,
             _window_bounds_subscription: window_bounds_subscription,

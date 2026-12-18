@@ -1166,17 +1166,24 @@ async fn image_open_failure_and_provider_rejection_preserve_the_composer_draft(
         window.draw(cx).clear(cx);
         gpui_kit::base::test_support::snapshots(window)
             .into_iter()
-            .find(|item| item.visible() && item.label() == Some("Copy message"))
-            .expect("an attachment alone changes recovery to Copy message")
+            .find(|item| item.visible() && item.label() == Some("Copy text and add files"))
+            .expect("mixed recovery names both actions")
             .bounds()
     });
     window.simulate_click(copy.center(), Modifiers::default());
     window.update(|window, cx| {
         let view = view.read(cx);
         assert!(view.editor.read(cx).value().is_empty());
-        let file = selected_attachment(view).expect("Copy preserves the selected attachment");
-        assert_eq!(file.display_name, "newer.png");
-        assert!(matches!(&file.contents, crate::runtime_data::AttachmentContent::Image { bytes, .. } if **bytes == *newer_image));
+        let attachments = view
+            .data
+            .composer_attachments()
+            .get(view.target.project, view.target.seat);
+        assert_eq!(attachments.len(), 2, "Copy keeps both attachment-only drafts");
+        assert_eq!(attachments[0].display_name, "newer.png");
+        assert!(matches!(&attachments[0].contents, crate::runtime_data::AttachmentContent::Image { bytes, .. } if **bytes == *newer_image));
+        assert_eq!(attachments[1].display_name, "draft.png");
+        assert!(matches!(&attachments[1].contents, crate::runtime_data::AttachmentContent::Image { bytes, .. } if **bytes == *image));
+        assert!(view.failed_sent_drafts.is_empty());
         assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some("Check this"));
         window.draw(cx).clear(cx);
     });
@@ -1185,24 +1192,15 @@ async fn image_open_failure_and_provider_rejection_preserve_the_composer_draft(
         .expect("attachment can be removed");
     window.simulate_click(remove.center(), Modifiers::default());
     window
-        .condition(&view, |view, _| selected_attachment(view).is_none())
-        .await;
-    let edit = window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        gpui_kit::base::test_support::snapshots(window)
-            .into_iter()
-            .find(|item| item.visible() && item.label() == Some("Edit"))
-            .expect("empty composer offers Edit")
-            .bounds()
-    });
-    window.simulate_click(edit.center(), Modifiers::default());
-    window
-        .condition(&view, |view, cx| draft_matches(view, cx))
+        .condition(&view, |view, _| {
+            selected_attachment(view)
+                .is_some_and(|attachment| attachment.display_name == "draft.png")
+        })
         .await;
     assert_eq!(
         fixture.provider.request_count(),
         1,
-        "restoring a draft must not resend it"
+        "recovering a draft must not resend it"
     );
     fixture
         .executor

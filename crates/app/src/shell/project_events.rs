@@ -298,6 +298,9 @@ impl AppShell {
                 cx,
             )
         });
+        if let Some(scope) = scope {
+            results.update(cx, |results, cx| results.set_scope(scope, cx));
+        }
         self.set_completed_results(results, cx);
         self.project_home = Some(home);
         self.sync_project_home_rows(cx);

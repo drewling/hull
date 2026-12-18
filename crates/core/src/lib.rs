@@ -8,6 +8,7 @@ pub mod ids;
 pub mod json_size;
 pub mod mcp;
 pub mod messages;
+pub mod oauth_callback;
 pub mod paths;
 pub mod project;
 pub mod project_folders;
@@ -71,8 +72,9 @@ pub use seat_model::{
 };
 pub use seat_view::{
     AttentionReason, ExecutionState, LastActivity, SeatAttention, SeatPod, SeatTaskSummary,
-    SeatTurnLimit, SeatView, SeatViewSnapshot, TranscriptCursor, TranscriptFragmentCursor,
-    TranscriptJsonFragment, TranscriptMessageBlock, TranscriptPage, TranscriptRecord, ViewError,
+    SeatTurnLimit, SeatView, SeatViewPage, SeatViewSnapshot, TranscriptCursor,
+    TranscriptFragmentCursor, TranscriptJsonFragment, TranscriptMessageBlock, TranscriptPage,
+    TranscriptRecord, ViewError,
 };
 pub use seat_working_directory::SeatWorkingDirectory;
 pub use todo::{

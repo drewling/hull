@@ -173,15 +173,21 @@ impl SkillsView {
         self.snapshot
             .as_ref()
             .map(|snapshot| {
-                snapshot
+                let mut rows = snapshot
                     .definitions
                     .iter()
-                    .filter(|definition| {
-                        query.is_empty()
-                            || definition.name.to_lowercase().contains(query)
-                            || definition.description.to_lowercase().contains(query)
+                    .filter_map(|definition| {
+                        crate::command_origin::command_score(
+                            &definition.name,
+                            &definition.description,
+                            query,
+                        )
+                        .map(|score| (score, definition))
                     })
-                    .cloned()
+                    .collect::<Vec<_>>();
+                rows.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+                rows.into_iter()
+                    .map(|(_, definition)| definition.clone())
                     .collect()
             })
             .unwrap_or_default()

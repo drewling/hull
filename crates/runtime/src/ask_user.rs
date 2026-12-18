@@ -396,6 +396,7 @@ fn build_decision_request(
 
     let (scope, task) = match context.run.target {
         hull_core::RunTarget::Host => (hull_core::DecisionScope::Host, None),
+        // The store narrows this to the source task's mission or slice.
         hull_core::RunTarget::Project { project, task } => (
             hull_core::DecisionScope::Project(hull_core::Scope::of_project(project)),
             Some(task),

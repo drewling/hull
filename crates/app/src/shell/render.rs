@@ -709,9 +709,18 @@ impl AppShell {
             return self.render_project_home_content(window, cx);
         }
         if let AppDestination::ProjectScope(scope) = self.destination {
+            let home = self.project_home_view.read(cx);
+            let scroll = if scope.slice().is_some() {
+                &home.slice_scroll
+            } else {
+                &home.mission_scroll
+            }
+            .clone();
             return project_scope_view(
                 self.project_home.as_ref(),
                 scope,
+                &scroll,
+                self.completed_results.clone(),
                 &cx.entity().downgrade(),
                 window,
                 cx,
@@ -838,6 +847,26 @@ impl AppShell {
                 .min_h_0()
                 .flex()
                 .flex_col()
+                .when_some(inbox.read(cx).mission_scope, |column, scope| {
+                    let label = if scope.slice().is_some() {
+                        "Back to slice"
+                    } else {
+                        "Back to mission"
+                    };
+                    column.child(
+                        div().flex().child(
+                            super::project_home_rendering::scope_back_button(
+                                "scope-inbox-back",
+                                label.to_owned(),
+                            )
+                            .on_click(cx.listener(
+                                move |shell, _, window, cx| {
+                                    shell.return_to_scope(scope, window, cx)
+                                },
+                            )),
+                        ),
+                    )
+                })
                 .child(inbox.clone())
                 .into_any_element();
         }

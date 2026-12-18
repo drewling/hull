@@ -134,7 +134,7 @@ impl super::RuntimeHostData {
             .map_err(|_| "Hull stopped before the file could be attached.".to_owned())?
             .map_err(|error| match error {
                 hull_runtime::RuntimeError::FileTooLarge => {
-                    "File exceeds 5 MiB. Choose a smaller file.".to_owned()
+                    "File exceeds 32 MiB. Choose a smaller file.".to_owned()
                 }
                 _ => "The file could not be attached.".to_owned(),
             })
@@ -546,15 +546,19 @@ async fn composer_message(runtime: &hull_runtime::Runtime, message: &Message) ->
             hull_core::ContentBlock::File { artifact, name } => (artifact, Some(name)),
             _ => continue,
         };
-        let one = Message::new(message.id(), Role::User, vec![block.clone()]);
         let display_name = name.cloned().unwrap_or_else(|| "image".to_owned());
-        let Some(bytes) = runtime
-            .load_image_attachments(&[one], &[])
-            .await
-            .ok()
-            .and_then(|files| files.into_iter().find(|(file, _)| file == artifact))
-            .map(|(_, bytes)| bytes)
-        else {
+        let bytes = if artifact.is_local_file() {
+            runtime.load_attachment_bytes(artifact.clone()).await.ok()
+        } else {
+            let one = Message::new(message.id(), Role::User, vec![block.clone()]);
+            runtime
+                .load_image_attachments(&[one], &[])
+                .await
+                .ok()
+                .and_then(|files| files.into_iter().find(|(file, _)| file == artifact))
+                .map(|(_, bytes)| bytes)
+        };
+        let Some(bytes) = bytes else {
             missing_files.push(display_name);
             continue;
         };

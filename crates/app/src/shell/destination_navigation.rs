@@ -558,6 +558,16 @@ impl AppShell {
     }
 
     pub(crate) fn show_project_home(&mut self, cx: &mut Context<Self>) {
+        if let (Some(project), Some(results)) = (
+            self.runtime_data
+                .as_ref()
+                .map(super::RuntimeProjectData::project),
+            &self.completed_results,
+        ) {
+            results.update(cx, |results, cx| {
+                results.set_scope(hull_core::Scope::of_project(project), cx)
+            });
+        }
         self.set_destination(AppDestination::ProjectHome, cx);
         cx.notify();
     }
@@ -658,10 +668,26 @@ impl AppShell {
         if already_initialized {
             if let Some(inbox) = &self.inbox {
                 inbox.update(cx, |inbox, cx| {
-                    inbox.set_project_scope(Some(project), window, cx)
+                    inbox.set_project_scope(Some(Scope::of_project(project)), window, cx)
                 });
             }
             self.refresh_inbox_count(cx);
+        }
+    }
+
+    pub(super) fn enter_scope_inbox(
+        &mut self,
+        scope: Scope,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_destination(AppDestination::ProjectInbox(scope.project()), cx);
+        self.initialize_inbox(window, cx);
+        if let Some(inbox) = &self.inbox {
+            inbox.update(cx, |inbox, cx| {
+                inbox.set_project_scope(Some(scope), window, cx);
+                inbox.focus(window, cx);
+            });
         }
     }
 

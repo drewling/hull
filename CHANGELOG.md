@@ -2,6 +2,29 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.20 (2026-12-18)
+
+### New
+
+- Open a mission or slice to see its results and answer its questions. Back returns you to the work you were looking at.
+- Attach PDFs and data files up to 32 MiB. Hull keeps a local copy of large files so seats can read the parts they need.
+- Code Mode can compare several images in order, inspect one tool’s arguments and retrieve more output from a completed script without repeating its actions.
+
+### Improved
+
+- Delivered puts results and files first and filters out internal team handoffs. Missions stay within reach when several results arrive.
+- Find installed skills by describing the task in the composer, command palette or Settings. Search also handles reordered words and small typos.
+- The CLI can page through projects and seats, and MCP clients can continue through long project lists.
+
+### Fixed
+
+- A seat working on a mission or slice can ask you a question again. The question waits on that mission and slice until you answer.
+- Failed attachment-only messages can be recovered without losing a newer draft. Switching to a text-only model leaves earlier images saved for later.
+- Inbox alerts and the badge now refresh together after missed changes. Permanently deleting a project clears its saved drafts and project-specific environment credentials.
+- MCP connection tests use the active session. A stalled reconnect leaves local tools available, and you can retry after fixing the configuration or reconnecting to download computer vision support.
+- An idle browser connection no longer blocks sign-in. When instructions alone exceed a model’s input limit, Hull names the files involved.
+- Website and guide downloads skip releases missing the Mac archive or its checksum.
+
 ## v0.1.1-beta.19 (2026-12-18)
 
 ### Improved

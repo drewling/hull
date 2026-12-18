@@ -10,6 +10,7 @@ use hull_core::ProjectId;
 
 struct ArchiveFailureToast;
 struct DeleteFailureToast;
+struct DeleteDraftCleanupToast;
 
 impl AppShell {
     pub(super) fn on_sidebar_event(
@@ -237,7 +238,7 @@ impl AppShell {
         }
         window.remove_toast::<DeleteFailureToast>(cx);
         let Some(data) = self.host_runtime_data() else {
-            self.show_delete_failure(window, cx);
+            self.show_delete_failure(None, window, cx);
             return;
         };
         let window_handle = self.window_handle;
@@ -252,7 +253,7 @@ impl AppShell {
                     shell.project_command_task = None;
                     match result {
                         Ok(()) => shell.finish_delete_project(project, window, cx),
-                        Err(_) => shell.show_delete_failure(window, cx),
+                        Err(error) => shell.show_delete_failure(Some(&error), window, cx),
                     }
                 })
                 .ok();
@@ -270,6 +271,37 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         self.end_project_terminals(project, cx);
+        if let Some(data_dir) = self
+            .host_runtime_data()
+            .and_then(|data| data.data_dir().map(std::path::Path::to_path_buf))
+        {
+            let cleanup = cx.background_spawn(async move {
+                let path = crate::voice_preferences::preferences_path(Some(&data_dir));
+                crate::voice_preferences::remove_project_seat_composer_drafts(
+                    &path, &data_dir, project,
+                )
+            });
+            let window_handle = self.window_handle;
+            cx.spawn(async move |_, cx| {
+                if cleanup.await.is_err() {
+                    tracing::warn!(%project, "could not remove deleted project drafts");
+                    // The window may already be closed.
+                    cx.update_window(window_handle, |_, window, cx| {
+                        window.push_toast(
+                            Notice::error()
+                                .id::<DeleteDraftCleanupToast>()
+                                .message(
+                                    "Project deleted, but its saved draft could not be removed.",
+                                )
+                                .with_dismiss("dismiss-delete-project-draft-error"),
+                            cx,
+                        );
+                    })
+                    .ok();
+                }
+            })
+            .detach();
+        }
         if self.runtime_data.as_ref().map(|data| data.project()) == Some(project) {
             self.reset_project_event_consumer();
             self.runtime_data = None;
@@ -282,11 +314,20 @@ impl AppShell {
         cx.notify();
     }
 
-    fn show_delete_failure(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn show_delete_failure(
+        &mut self,
+        error: Option<&crate::runtime_data::ProjectCommandError>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let message = match error {
+            Some(crate::runtime_data::ProjectCommandError::Runtime(error)) => error.to_string(),
+            _ => "Could not delete the project.".to_owned(),
+        };
         window.push_toast(
             Notice::error()
                 .id::<DeleteFailureToast>()
-                .message("Could not delete the project.")
+                .message(message)
                 .with_dismiss("dismiss-delete-project-error"),
             cx,
         );

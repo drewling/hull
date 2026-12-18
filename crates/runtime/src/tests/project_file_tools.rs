@@ -546,7 +546,7 @@ async fn code_mode_keeps_oversized_output_and_the_effects_of_its_calls() {
             "throw",
             "code_mode",
             serde_json::json!({
-                "code":r#"text('kept'); const hidden = 'private'; await tools["project.write_file"]({path:"once.txt", content:"once", expected_hash:null}); throw new Error("late failure");"#
+                "code":r#"text('kept'); text('x'.repeat(100000)); const hidden = 'private'; await tools["project.write_file"]({path:"once.txt", content:"once", expected_hash:null}); throw new Error("late failure");"#
             }),
         ),
         tool_turn(
@@ -585,9 +585,12 @@ async fn code_mode_keeps_oversized_output_and_the_effects_of_its_calls() {
     assert_file_contents(&project_root.join("made.txt"), "done");
     let failure = format!("{:?}", outcomes.next().unwrap());
     assert!(
-        failure.contains("kept") && failure.contains("late failure"),
+        failure.contains("kept")
+            && failure.contains("late failure")
+            && failure.contains("Output truncated"),
         "{failure}"
     );
+    assert!(failure.len() < 70_000, "failure output must stay capped");
     assert!(!failure.contains("private"));
     assert_eq!(failure.matches("project.write_file: success").count(), 1);
     assert_file_contents(&project_root.join("once.txt"), "once");
@@ -997,7 +1000,12 @@ async fn hull_chat_and_seats_see_a_local_image_by_path() {
         .write_image_attachment(small.into_inner(), "image/png".into())
         .await
         .unwrap();
-    let twenty = vec![ContentBlock::Image { artifact: small }; 20];
+    let twenty = vec![
+        ContentBlock::Image {
+            artifact: small.clone()
+        };
+        20
+    ];
     let (_, outcome, images) =
         read_image_turn(&runtime, &provider, (Some(project), seat), twenty).await;
     assert!(
@@ -1011,7 +1019,7 @@ async fn hull_chat_and_seats_see_a_local_image_by_path() {
     assert_eq!(widths.max(), Some(3_000));
     assert!(fs::read(&path).unwrap() == original);
 
-    // A model listed as text-only is told so, and its history gains no image.
+    // A text-only route retains history but does not send its old images.
     let run = runtime
         .run_record(Some(project), seat_run.unwrap())
         .await
@@ -1046,6 +1054,46 @@ async fn hull_chat_and_seats_see_a_local_image_by_path() {
     };
     assert_eq!(code, "images_unsupported");
     assert!(message.contains(&run.model), "{message}");
-    assert_eq!(images.len(), 1, "only the image read before");
+    assert!(
+        images.is_empty(),
+        "old images stay out of the text-only request"
+    );
+
+    let task = TaskId::new();
+    runtime
+        .create_task(project, task, "new image".into(), teammate)
+        .await
+        .unwrap();
+    let error = runtime
+        .send_to_seat_with_cancellation(
+            crate::DeliverSeatMessageInput {
+                seat: teammate,
+                message: Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![
+                        ContentBlock::Text {
+                            text: "Look at this".into(),
+                        },
+                        ContentBlock::Image {
+                            artifact: small.clone(),
+                        },
+                    ],
+                ),
+                execution: crate::SeatMessageExecution {
+                    run: RunId::new(),
+                    work: Some((Scope::of_project(project), task)),
+                    route,
+                    max_output_tokens: None,
+                },
+            },
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap()
+        .wait_for_completion()
+        .await
+        .unwrap_err();
+    assert!(matches!(error, RuntimeError::ImagesUnsupported { .. }));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

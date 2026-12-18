@@ -166,6 +166,13 @@ pub(super) async fn prepare(
         fallbacks,
         ..
     } = routes;
+    if crate::request_images::image_count(&messages) > 0
+        && !runtime.accepts_images(&route.id, &route.model).await
+    {
+        return Err(RuntimeError::ImagesUnsupported {
+            model: route.model.clone(),
+        });
+    }
     let context = admission;
     let run = context.run;
     let owner = context.owner;

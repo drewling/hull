@@ -254,7 +254,9 @@ impl Render for DecisionsView {
             .border_r_1()
             .border_color(theme.border)
             .child(Self::render_header())
-            .child(self.render_tabs(window, cx))
+            .when(self.mission_scope.is_none(), |list| {
+                list.child(self.render_tabs(window, cx))
+            })
             .child(self.render_list(window, cx).w_full().flex_1().min_h_0());
         let narrow = window.bounds().size.width < px(INBOX_DETAIL_BREAKPOINT);
         let detail = self.render_detail(narrow, window, cx);

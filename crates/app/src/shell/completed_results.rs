@@ -22,6 +22,7 @@ pub(super) enum CompletedResultsPage {
 
 pub(super) struct CompletedResults {
     pub(super) selection: ProjectSelection,
+    pub(super) scope: hull_core::Scope,
     pub(super) data: RuntimeProjectData,
     pub(super) items: CompletedResultsPage,
     pub(super) offset: usize,
@@ -107,6 +108,7 @@ impl CompletedResults {
     ) -> Self {
         Self {
             selection,
+            scope: hull_core::Scope::of_project(selection.project()),
             data,
             items: CompletedResultsPage::Loading,
             offset: 0,
@@ -174,7 +176,8 @@ impl CompletedResults {
         result: &Result<hull_runtime::ProjectCompletedWorkPage, ProjectLoadError>,
         cx: &mut Context<Self>,
     ) {
-        if self.task.is_none()
+        if self.scope.mission().is_none()
+            && self.task.is_none()
             && self.offset == 0
             && self.accepting.is_none()
             && matches!(self.items, CompletedResultsPage::Loading)
@@ -242,7 +245,7 @@ impl CompletedResults {
         let retry = cx.weak_entity();
         let offset = self.offset;
         window.push_toast(crate::toast_stack::Notice::error()
-            .id1::<Self>(key).message("Couldn’t load completed results.")
+            .id1::<Self>(key).message("Couldn’t load results.")
             .with_dismiss("completed-results-dismiss")
             .on_dismiss(move |_, cx| {
                 dismiss.update(cx, |view, cx| {
@@ -408,6 +411,22 @@ impl CompletedResults {
         self.request_page(self.offset, cx);
     }
 
+    pub(super) fn set_scope(&mut self, scope: hull_core::Scope, cx: &mut Context<Self>) {
+        if self.scope == scope {
+            return;
+        }
+        // A page read belongs to its old scope. Let a pending acceptance finish.
+        drop(self.task.take());
+        self.scope = scope;
+        self.items = CompletedResultsPage::Loading;
+        self.offset = 0;
+        self.notice = None;
+        self.undo = None;
+        self.refresh_pending = false;
+        self.refresh(cx);
+        cx.notify();
+    }
+
     fn request_page(&mut self, offset: usize, cx: &mut Context<Self>) {
         if self.accepting.is_some() {
             return;
@@ -423,14 +442,18 @@ impl CompletedResults {
             self.items = CompletedResultsPage::Loading;
         }
         let selection = self.selection;
+        let scope = self.scope;
         let data = self.data.clone();
         let cleared = self.cleared.clone();
         self.sync_load_toast(cx);
         cx.notify();
         self.task = Some(cx.spawn(async move |this, cx| {
-            let result = data.completed_work_page(offset, cleared).await;
+            let result = data.completed_work_page(scope, offset, cleared).await;
             this.update(cx, |view, cx| {
-                if view.selection != selection || view.loading_offset != Some(offset) {
+                if view.selection != selection
+                    || view.scope != scope
+                    || view.loading_offset != Some(offset)
+                {
                     return;
                 }
                 view.loading_offset = None;

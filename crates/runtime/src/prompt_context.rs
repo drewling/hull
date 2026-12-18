@@ -158,12 +158,11 @@ impl Runtime {
         })
     }
 
-    pub(super) async fn prompt_instruction_messages(
+    async fn project_instruction_layers(
         &self,
         project: ProjectId,
         seat: SeatId,
-        include_skills: bool,
-    ) -> Result<(Vec<Message>, Vec<String>), RuntimeError> {
+    ) -> Result<Vec<PromptContextLayer>, RuntimeError> {
         let roster = self.project_roster_internal(project, 1).await?;
         let project_root = project_root(self, &roster.project).await?;
         let (folders, working_directory) =
@@ -180,34 +179,17 @@ impl Runtime {
             seat_source.as_ref(),
         )
         .await?;
-        let warnings = instructions
-            .layers
-            .iter()
-            .filter(|layer| layer.truncated)
-            .map(generation::truncation_warning)
-            .collect::<Vec<_>>();
-        let skill_index = if include_skills {
-            self.skill_model_index(Some(project))
-                .await
-                .filter(|value| !value.is_empty())
-        } else {
-            None
-        };
+        let skill_index = self
+            .skill_model_index(Some(project))
+            .await
+            .filter(|value| !value.is_empty());
         let layers = ordered_layers(
             layer(PromptLayerKind::Base, None, String::new(), false),
             instructions.layers,
             skill_index,
             Some(environment_layer(&folders, &working_directory, &project_root).await),
         );
-        Ok((
-            system_messages(
-                &layers
-                    .into_iter()
-                    .filter(|item| item.kind != PromptLayerKind::Base)
-                    .collect::<Vec<_>>(),
-            ),
-            warnings,
-        ))
+        Ok(layers)
     }
 
     async fn seat_instruction_source(
@@ -429,12 +411,44 @@ async fn append_project_instruction_layers(
     Ok(())
 }
 
-pub(crate) fn system_messages(layers: &[PromptContextLayer]) -> Vec<Message> {
+pub(super) fn system_messages(
+    layers: impl IntoIterator<Item = PromptContextLayer>,
+) -> Vec<Message> {
     layers
-        .iter()
+        .into_iter()
         .filter(|item| !item.content.is_empty())
-        .map(|item| Message::from_text(Role::System, item.content.clone()))
+        .map(|item| Message::from_text(Role::System, item.content))
         .collect()
+}
+
+/// Only recount after a failed turn. History, tool definitions and the skill index
+/// must not be blamed on the user's instruction files.
+pub(super) async fn instruction_budget_error(
+    layers: Vec<PromptContextLayer>,
+    mut count: crate::context_compaction::CountRequest,
+    budget: u32,
+    cancellation: tokio_util::sync::CancellationToken,
+) -> Option<RuntimeError> {
+    let mut files = Vec::new();
+    count.messages = system_messages(layers.into_iter().filter(|layer| {
+        if let Some(path) = &layer.source
+            && !layer.content.is_empty()
+        {
+            files.push(path.display().to_string());
+            true
+        } else {
+            false
+        }
+    }));
+    let size = crate::context_compaction::count_request_input(count, cancellation)
+        .await
+        .ok()?;
+    (size.tokens > budget).then(|| RuntimeError::InstructionsExceedBudget {
+        files: files.join(", "),
+        budget,
+        tokens: size.tokens,
+        estimate: if size.counted { "" } else { "about " },
+    })
 }
 
 fn layer(

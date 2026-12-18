@@ -221,8 +221,7 @@ impl Runtime {
     pub async fn delete_project(&self, project: ProjectId) -> Result<(), RuntimeError> {
         self.stop_project(project).await?;
         let _operation = self.begin_public_operation()?;
-        self.store_change(None, None, move |store| store.delete_project(project))
-            .await?;
+        self.delete_project_data(project).await?;
         self.inner
             .project_roots
             .lock()

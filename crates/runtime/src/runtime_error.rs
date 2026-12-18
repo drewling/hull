@@ -193,6 +193,8 @@ pub enum RuntimeError {
     EmptyResponse,
     #[error("An attached file is missing, changed or unreadable. Attach it again.")]
     AttachmentUnavailable,
+    #[error("{model} takes only text. Choose a model that can see images, then try again.")]
+    ImagesUnsupported { model: String },
     #[error(
         "Hull couldn't prepare an image in this chat for {model} ({reason}). Choose a model from another provider, or rewind to before the image, then try again."
     )]
@@ -225,6 +227,15 @@ pub enum RuntimeError {
     HookFailed(String),
     #[error("provider exceeded the Runtime tool-round limit")]
     ToolRoundLimit,
+    #[error(
+        "Instruction files alone use {estimate}{tokens} tokens, over the model’s {budget}-token input budget. Shorten {files}."
+    )]
+    InstructionsExceedBudget {
+        files: String,
+        budget: u32,
+        tokens: u32,
+        estimate: &'static str,
+    },
     #[error("context cannot fit within the selected model's input budget after compaction")]
     ContextWindowExceeded,
     #[error(
@@ -258,7 +269,7 @@ pub enum RuntimeError {
     HullInstructionsIo(#[source] std::io::Error),
     #[error("seat turn limit must be greater than zero")]
     InvalidSeatTurnLimit,
-    #[error("File exceeds 5 MiB. Choose a smaller file.")]
+    #[error("File exceeds 32 MiB. Choose a smaller file.")]
     FileTooLarge,
     #[error("could not read file: {0}")]
     UserFileRead(#[source] std::io::Error),
@@ -304,6 +315,10 @@ pub enum RuntimeError {
     InvalidProjectSecret,
     #[error("Project secrets are unavailable. Unlock your login Keychain and try again.")]
     ProjectSecretsUnavailable,
+    #[error(
+        "The project was not deleted because its saved environment could not be restored. Unlock your login Keychain before trying again."
+    )]
+    ProjectSecretRestoreFailed,
     #[error("Skills management configuration could not be read or written")]
     SkillConfigurationIo(#[source] std::io::Error),
     #[error("Skills management configuration is invalid or unsafe")]

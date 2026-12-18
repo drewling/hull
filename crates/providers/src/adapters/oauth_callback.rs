@@ -1,5 +1,6 @@
 //! Loopback redirect listener shared by the `OpenAI` and Anthropic sign-in flows.
 
+use hull_core::oauth_callback::{CONNECTION_TIMEOUT, Header, MAX_ATTEMPTS};
 use std::time::Duration;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -9,8 +10,6 @@ use tokio::{
 use url::Url;
 
 const CALLBACK_TIMEOUT: Duration = Duration::from_secs(300);
-const MAX_CALLBACK_BYTES: usize = 8 * 1024;
-const MAX_CALLBACK_ATTEMPTS: usize = 5;
 
 pub(super) struct Callback {
     pub(super) state: String,
@@ -26,12 +25,14 @@ pub(super) async fn wait_for_callback(
     redirect_uri: &str,
 ) -> Option<Callback> {
     timeout(CALLBACK_TIMEOUT, async move {
-        for _ in 0..MAX_CALLBACK_ATTEMPTS {
+        for _ in 0..MAX_ATTEMPTS {
             let (stream, address) = listener.accept().await.ok()?;
             if !address.ip().is_loopback() {
                 continue;
             }
-            if let Ok(callback) = parse_callback(stream, redirect_uri).await {
+            if let Ok(Ok(callback)) =
+                timeout(CONNECTION_TIMEOUT, parse_callback(stream, redirect_uri)).await
+            {
                 return Some(callback);
             }
         }
@@ -61,35 +62,20 @@ async fn parse_callback_request(
     stream: &mut TcpStream,
     redirect_uri: &str,
 ) -> Result<Callback, ()> {
-    let mut request = Vec::new();
-    let mut chunk = [0_u8; 1024];
-    let header_end = loop {
-        if let Some(end) = request.windows(4).position(|window| window == b"\r\n\r\n") {
-            break end;
+    let mut header = Header::default();
+    let mut buffer = [0; 1024];
+    loop {
+        let n = stream.read(&mut buffer).await.map_err(|_| ())?;
+        if let std::ops::ControlFlow::Break(head) = header.push(&buffer[..n]) {
+            return parse_request(head.ok_or(())?, redirect_uri).ok_or(());
         }
-        let room = (MAX_CALLBACK_BYTES - request.len()).min(chunk.len());
-        if room == 0 {
-            return Err(());
-        }
-        match stream.read(&mut chunk[..room]).await {
-            Ok(count) if count > 0 => request.extend_from_slice(&chunk[..count]),
-            _ => return Err(()),
-        }
-    };
-    if header_end + 4 != request.len() {
-        return Err(());
     }
-    parse_request(&request[..header_end], redirect_uri).ok_or(())
 }
 
-fn parse_request(head: &[u8], redirect_uri: &str) -> Option<Callback> {
-    let head = std::str::from_utf8(head).ok()?;
-    let mut lines = head.split("\r\n");
-    let first: Vec<_> = lines.next()?.split_ascii_whitespace().collect();
-    let [method, target, version] = first.as_slice() else {
-        return None;
-    };
-    if *method != "GET" || *version != "HTTP/1.1" || target.starts_with("//") {
+fn parse_request(head: &str, redirect_uri: &str) -> Option<Callback> {
+    let (method, target, version) = hull_core::oauth_callback::request_line(head)?;
+    let lines = head.split("\r\n").skip(1);
+    if method != "GET" || version != "HTTP/1.1" || target.starts_with("//") {
         return None;
     }
     let redirect = Url::parse(redirect_uri).ok()?;
@@ -141,4 +127,30 @@ fn parse_request(head: &[u8], redirect_uri: &str) -> Option<Callback> {
         client_id: present(client_id),
         error,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn idle_browser_connection_leaves_room_for_redirect() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let _idle = tokio::net::TcpStream::connect(address).await.unwrap();
+        let mut redirect = tokio::net::TcpStream::connect(address).await.unwrap();
+        redirect
+            .write_all(
+                format!("GET /callback?code=test&state=valid HTTP/1.1\r\nHost: {address}\r\n\r\n")
+                    .as_bytes(),
+            )
+            .await
+            .unwrap();
+        let uri = format!("http://{address}/callback");
+        let callback = timeout(Duration::from_secs(3), wait_for_callback(listener, &uri))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(callback.state, "valid");
+    }
 }

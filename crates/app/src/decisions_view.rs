@@ -203,6 +203,7 @@ pub(crate) struct DecisionsView {
     state: InboxState,
     data: RuntimeHostData,
     project_scope: Option<ProjectId>,
+    pub(crate) mission_scope: Option<hull_core::Scope>,
     workspace_count: Option<Entity<WorkspaceInboxCount>>,
     scope_reload_after_answer_pending: bool,
     editor: Entity<TextareaState>,
@@ -244,15 +245,20 @@ impl gpui::EventEmitter<OpenRequestingSeat> for DecisionsView {}
 impl DecisionsView {
     pub(crate) fn set_project_scope(
         &mut self,
-        project_scope: Option<ProjectId>,
+        scope: Option<hull_core::Scope>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let project_scope = scope.map(|scope| scope.project());
+        let mission_scope = scope.filter(|scope| scope.mission().is_some());
         let filter_changed = project_scope.is_some() && self.state.filter != InboxTab::NeedsYou;
         if project_scope.is_some() {
             self.state.change_filter(InboxTab::NeedsYou);
         }
-        if self.project_scope == project_scope && !filter_changed {
+        if self.project_scope == project_scope
+            && self.mission_scope == mission_scope
+            && !filter_changed
+        {
             return;
         }
 
@@ -261,6 +267,7 @@ impl DecisionsView {
         self.clear_correction(cx);
         self.recorded_answer = None;
         self.project_scope = project_scope;
+        self.mission_scope = mission_scope;
         self.focus_first_row_pending = true;
         self.close_detail(window, cx);
         self.state.clear_for_project_scope_change();
@@ -475,6 +482,7 @@ impl DecisionsView {
             dictation: cx.new(|cx| Dictation::new(editor.clone(), &data, window, cx)),
             data,
             project_scope,
+            mission_scope: None,
             workspace_count: None,
             scope_reload_after_answer_pending: false,
             editor,

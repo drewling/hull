@@ -16,7 +16,7 @@ pub(in crate::shell) fn render_outcome_status(
 ) -> gpui::AnyElement {
     let theme = cx.hull_theme();
     let message = match detail.error.as_deref() {
-        Some(ContinuationError::Changed) => Some("This result changed. Refresh completed results."),
+        Some(ContinuationError::Changed) => Some("This result changed. Refresh Delivered."),
         Some(ContinuationError::Request) => {
             Some("Couldn't load the next outcome page. Loaded text is preserved.")
         }

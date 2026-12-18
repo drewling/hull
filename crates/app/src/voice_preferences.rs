@@ -352,6 +352,41 @@ pub(crate) fn save_seat_composer_draft(
     update_preferences_locked(path, |preferences| apply_draft(preferences, key, draft))
 }
 
+/// Removes persisted and pending drafts for a deleted project so a reimported project ID cannot
+/// recover the old composer's contents.
+pub(crate) fn remove_project_seat_composer_drafts(
+    path: &Path,
+    data_dir: &Path,
+    project: hull_core::ProjectId,
+) -> Result<(), String> {
+    let prefix = project_draft_prefix(data_dir, project);
+    let _file = FILE_WRITE.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(pending) = pending_drafts().as_mut() {
+        pending.retain(|(queued_path, key), _| queued_path != path || !key.starts_with(&prefix));
+    }
+    update_preferences_locked(path, |preferences| {
+        for name in [
+            "seat_composer_drafts",
+            "seat_command_tokens",
+            "seat_schedule_drafts",
+        ] {
+            let empty = if let Some(values) = preferences.get_mut(name) {
+                let values = values
+                    .as_object_mut()
+                    .ok_or_else(|| format!("{name} must contain a JSON object"))?;
+                values.retain(|key, _| !key.starts_with(&prefix));
+                values.is_empty()
+            } else {
+                false
+            };
+            if empty {
+                preferences.remove(name);
+            }
+        }
+        Ok(())
+    })
+}
+
 /// Remembers the newest draft of a seat for `write_queued_seat_drafts`, so typing does not touch
 /// the disk.
 pub(crate) fn queue_seat_composer_draft(
@@ -517,9 +552,14 @@ fn seat_draft_key(
     seat: hull_core::SeatId,
 ) -> String {
     match project {
-        Some(project) => format!("{}/{project}/{seat}", data_dir.display()),
+        Some(project) => format!("{}{seat}", project_draft_prefix(data_dir, project)),
         None => format!("{}/hull/{seat}", data_dir.display()),
     }
+}
+
+/// The start of every seat draft key in one project.
+fn project_draft_prefix(data_dir: &Path, project: hull_core::ProjectId) -> String {
+    format!("{}/{project}/", data_dir.display())
 }
 
 fn update_preferences(
@@ -689,6 +729,51 @@ mod tests {
         assert_eq!(
             load_seat_composer_draft(&path, data, None, seat).unwrap(),
             None
+        );
+    }
+
+    #[test]
+    fn deleting_a_project_removes_its_saved_and_queued_drafts() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("preferences.json");
+        let project = hull_core::ProjectId::new();
+        let other_project = hull_core::ProjectId::new();
+        let seat = hull_core::SeatId::new();
+        let other_seat = hull_core::SeatId::new();
+        let draft = |text: &str| SeatComposerDraft {
+            text: text.to_owned(),
+            schedule: true,
+            token: Some((0, 1)),
+        };
+        save_seat_composer_draft(&path, Some(root.path()), Some(project), seat, &draft("a"))
+            .unwrap();
+        queue_seat_composer_draft(
+            &path,
+            Some(root.path()),
+            Some(project),
+            seat,
+            draft("queued"),
+        );
+        save_seat_composer_draft(
+            &path,
+            Some(root.path()),
+            Some(other_project),
+            other_seat,
+            &draft("keep"),
+        )
+        .unwrap();
+
+        remove_project_seat_composer_drafts(&path, root.path(), project).unwrap();
+        write_queued_seat_drafts(&path).unwrap();
+
+        assert_eq!(
+            load_seat_composer_draft(&path, Some(root.path()), Some(project), seat).unwrap(),
+            None
+        );
+        assert_eq!(
+            load_seat_composer_draft(&path, Some(root.path()), Some(other_project), other_seat)
+                .unwrap(),
+            Some(draft("keep"))
         );
     }
 

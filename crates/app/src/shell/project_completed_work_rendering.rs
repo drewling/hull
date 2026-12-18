@@ -90,15 +90,24 @@ fn render_ready(
             row.child(action("Undo", filter))
         })
         .when(
-            model.cleared != Default::default() && model.undo.as_ref() != Some(&Default::default()),
+            model.scope.mission().is_none()
+                && model.cleared != Default::default()
+                && model.undo.as_ref() != Some(&Default::default()),
             |row| row.child(action("Restore cleared", Default::default())),
         )
         .when_some(items.first(), |row, item| {
+            let scoped = model.scope.mission().is_some();
             row.child(action(
-                "Clear all",
-                hull_core::ClearedResults {
-                    through: Some(item.latest_delivery),
-                    tasks: vec![],
+                if scoped { "Clear shown" } else { "Clear all" },
+                if scoped {
+                    let mut filter = model.cleared.clone();
+                    filter.tasks.extend(items.iter().map(|item| item.task));
+                    filter
+                } else {
+                    hull_core::ClearedResults {
+                        through: Some(item.latest_delivery),
+                        tasks: vec![],
+                    }
                 },
             ))
         });
@@ -204,14 +213,9 @@ fn render_result_row(
             .gap(px(spacing::XS))
             .px(px(spacing::MD))
             .py(px(spacing::SM))
-            .child(
-                h_flex()
-                    .items_start()
-                    .gap(px(spacing::SM))
-                    .child(div().flex_1().min_w_0().child(title))
-                    .child(div().flex_shrink_0().child(actions)),
-            )
-            .child(result),
+            .child(title)
+            .child(result)
+            .child(actions),
         cx,
     )
     .into_any_element()

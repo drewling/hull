@@ -488,8 +488,10 @@ impl Runtime {
         );
         let mut left_out = 0;
         let (request_messages, images) = loop {
-            let messages = build_summary_request(&older, &request, what_to_keep.as_deref())
+            let mut messages = build_summary_request(&older, &request, what_to_keep.as_deref())
                 .map_err(|error| Box::new(SummaryFailure { error, usage: None }))?;
+            self.project_request_attachments(&route, &mut messages)
+                .await;
             let images = self
                 .load_request_attachments(&*adapter, &route, &messages, &[])
                 .await

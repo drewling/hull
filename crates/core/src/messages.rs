@@ -349,29 +349,38 @@ impl Message {
         self.notes.as_ref()?.covered_up_to
     }
 
-    /// Mark unavailable attachments in a prompt copy without changing the saved message or its notes.
-    pub fn mark_unavailable_attachments(&mut self, unavailable: &[ArtifactRef]) {
-        fn mark(blocks: &mut [ContentBlock], unavailable: &[ArtifactRef]) {
+    /// Replace attachments in a prompt copy, preserving the saved message and its notes.
+    pub fn project_attachments(&mut self, replacement: impl Fn(&ContentBlock) -> Option<String>) {
+        fn project(
+            blocks: &mut [ContentBlock],
+            replacement: &impl Fn(&ContentBlock) -> Option<String>,
+        ) {
             for block in blocks {
                 match block {
-                    ContentBlock::Image { artifact } | ContentBlock::File { artifact, .. }
-                        if unavailable.contains(artifact) =>
-                    {
-                        *block = ContentBlock::Text {
-                            text: "[Earlier attachment unavailable. Ask for it again if needed.]"
-                                .into(),
-                        };
+                    ContentBlock::Image { .. } | ContentBlock::File { .. } => {
+                        if let Some(text) = replacement(block) {
+                            *block = ContentBlock::Text { text };
+                        }
                     }
                     ContentBlock::ToolResult(result) => {
                         if let ToolOutcome::Success { content } = &mut result.outcome {
-                            mark(content, unavailable);
+                            project(content, replacement);
                         }
                     }
                     _ => {}
                 }
             }
         }
-        mark(Arc::make_mut(&mut self.content), unavailable);
+        if self.content.iter().any(|block| {
+            matches!(
+                block,
+                ContentBlock::Image { .. }
+                    | ContentBlock::File { .. }
+                    | ContentBlock::ToolResult(_)
+            )
+        }) {
+            project(Arc::make_mut(&mut self.content), &replacement);
+        }
     }
 
     #[must_use]

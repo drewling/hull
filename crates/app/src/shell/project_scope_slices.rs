@@ -2,11 +2,12 @@ use super::*;
 use crate::hull_row::HullRow;
 use crate::theme::ActiveHullTheme as _;
 
-const PROJECT_SCOPE_SLICE_ROW_HEIGHT: f32 = 36.0;
+const PROJECT_SCOPE_SLICE_ROW_HEIGHT: f32 = 52.0;
 
 pub(super) fn project_scope_slices(
     model: Option<&ProjectHomeModel>,
     scope: hull_core::Scope,
+    results: Option<&gpui::Entity<super::completed_results::CompletedResults>>,
     shell: &gpui::WeakEntity<AppShell>,
     window: &mut gpui::Window,
     cx: &mut gpui::App,
@@ -36,8 +37,13 @@ pub(super) fn project_scope_slices(
             continue;
         };
         let waiting = slice.needs_you_count;
+        let summary = super::project_home_rendering::scope_summary(model, slice_scope, results, cx);
+        let goal = summary.as_deref();
         let accessible_label = if waiting == 0 {
-            format!("Open slice {}", slice.name)
+            goal.map_or_else(
+                || format!("Open slice {}", slice.name),
+                |goal| format!("Open slice {}, {goal}", slice.name),
+            )
         } else {
             format!("Open slice {}, {waiting} waiting on you", slice.name)
         };
@@ -69,9 +75,23 @@ pub(super) fn project_scope_slices(
                         div()
                             .flex_1()
                             .min_w_0()
-                            .truncate()
-                            .text_color(theme.accent)
-                            .child(slice.name.clone()),
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_color(theme.accent)
+                                    .child(slice.name.clone()),
+                            )
+                            .when_some(goal, |content, goal| {
+                                content.child(
+                                    div()
+                                        .truncate()
+                                        .text_size(px(META_SIZE))
+                                        .text_color(theme.text_muted)
+                                        .child(goal.to_owned()),
+                                )
+                            }),
                     )
                     .when(waiting > 0, |row| {
                         row.child(
@@ -87,6 +107,9 @@ pub(super) fn project_scope_slices(
                 // The view or window may already be closed.
                 weak.update(cx, |shell, cx| {
                     if shell.destination == AppDestination::ProjectScope(scope) {
+                        shell
+                            .project_home_view
+                            .update(cx, |view, _| view.slice_focus = Some(focus.clone()));
                         shell.open_project_scope(slice_scope, window, cx);
                     }
                 })

@@ -1,6 +1,7 @@
 use std::{collections::BTreeMap, path::PathBuf};
 
 use hull_core::ContentHash;
+use hull_mcp::SessionKey;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
@@ -77,8 +78,7 @@ impl Runtime {
     }
 
     /// Connects to a saved or built-in host server once, even if disabled, and lists the tools
-    /// seats would get. The test session is closed. An enabled server that was not live is then connected, so the
-    /// recorded status matches.
+    /// seats would get. Enabled servers use the same live session and catalogue as seats.
     ///
     /// # Errors
     /// Returns an error when the registry is unavailable or has no such server; a server that
@@ -97,15 +97,32 @@ impl Runtime {
             .remove(&name)
             .ok_or(RuntimeError::McpRegistryChanged)?;
         let saved_enabled = server_enabled(&server);
-        let key = name.clone();
-        if let Some(fields) = server.as_object_mut() {
-            fields.insert("enabled".into(), Value::Bool(true));
+        #[cfg(target_os = "macos")]
+        if saved_enabled && name == "computer-use" {
+            crate::project_mcp_config::start_cua_perception_setup(&server, &directory);
+        }
+        if !saved_enabled {
+            server
+                .as_object_mut()
+                .ok_or(RuntimeError::McpRegistryChanged)?
+                .insert("enabled".into(), Value::Bool(true));
         }
         let (mut registrations, failures) =
             crate::project_mcp_config::load_host_mcp_servers(BTreeMap::from([(name, server)]));
         let (Some(registration), true) = (registrations.pop(), failures.is_empty()) else {
             return Ok(HostMcpTestResult::Failed(HostMcpTestFailure::InvalidConfig));
         };
+        if saved_enabled {
+            if let Some(tools) = self.live_host_mcp_tools(&registration.key)? {
+                return Ok(HostMcpTestResult::Connected(tools));
+            }
+            self.connect_if_not_live(&registration.key).await?;
+            return Ok(self.live_host_mcp_tools(&registration.key)?.map_or(
+                HostMcpTestResult::Failed(HostMcpTestFailure::CouldNotConnect),
+                HostMcpTestResult::Connected,
+            ));
+        }
+        // Disabled servers are deliberately tested in an isolated session.
         let connected = crate::tools::connect_with_timeout(
             registration,
             self.inner.shell_environment.as_ref(),
@@ -123,27 +140,39 @@ impl Runtime {
                     .map(|tool| tool.name)
                     .collect();
                 tools.sort();
-                // An enabled server that now answers but was not live, such as one that failed
-                // at startup, is connected through the same path a save uses.
-                self.connect_if_not_live(&key, saved_enabled).await?;
                 HostMcpTestResult::Connected(tools)
             }
             Err(failure) => HostMcpTestResult::Failed(failure),
         })
     }
 
-    async fn connect_if_not_live(&self, name: &str, enabled: bool) -> Result<(), RuntimeError> {
-        let live = || -> Result<bool, RuntimeError> {
-            Ok(self
-                .inner
-                .host_mcp
-                .read()
-                .map_err(|_| RuntimeError::StoreWorkerFailed)?
-                .sessions
-                .iter()
-                .any(|session| session.key().server() == name))
+    /// Returns the catalogue that agents would use when this configured server is already live.
+    fn live_host_mcp_tools(&self, key: &SessionKey) -> Result<Option<Vec<String>>, RuntimeError> {
+        let context = self
+            .inner
+            .host_mcp
+            .read()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+        let Some(session) = context
+            .sessions
+            .iter()
+            .find(|session| session.key() == key && !session.is_lost())
+        else {
+            return Ok(None);
         };
-        if !enabled || live()? {
+        let mut tools: Vec<_> = context
+            .tools
+            .iter()
+            .filter(|(_, tool)| {
+                matches!(&tool.backend, crate::ToolBackend::Mcp { project: None, session: owner, .. } if std::sync::Arc::ptr_eq(owner, session))
+            }).map(|(name, _)| name.clone())
+            .collect();
+        tools.sort();
+        Ok(Some(tools))
+    }
+
+    async fn connect_if_not_live(&self, key: &SessionKey) -> Result<(), RuntimeError> {
+        if self.live_host_mcp_tools(key)?.is_some() {
             return Ok(());
         }
         let _permit = self
@@ -154,7 +183,7 @@ impl Runtime {
             .map_err(|_| RuntimeError::ShuttingDown)?;
         self.ensure_host_mcp_refresh_available()?;
         // Another change may have connected it while this waited for the gate.
-        if live()? {
+        if self.live_host_mcp_tools(key)?.is_some() {
             return Ok(());
         }
         self.refresh_host_mcp()
