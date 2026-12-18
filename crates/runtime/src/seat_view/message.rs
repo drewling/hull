@@ -387,6 +387,8 @@ impl Runtime {
             }
             loop {
                 match changes.recv().await {
+                    Ok(crate::RuntimeChange::Transcript(_) | crate::RuntimeChange::Todo { .. }) => {
+                    }
                     Ok(crate::RuntimeChange::Run(change)) if change.owner != owner => {}
                     Ok(crate::RuntimeChange::Data {
                         project: Some(changed),

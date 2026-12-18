@@ -271,12 +271,14 @@ impl Runtime {
                 active.wake_response_observer();
             }
             // Publish inside the tracked worker so a dropped waiter cannot lose the hint.
-            drop(changes.send(crate::RuntimeChange::Run(crate::RunChange {
-                project: context.project(),
-                owner: context.owner,
-                run,
-                state: None,
-            })));
+            drop(
+                changes.send(crate::RuntimeChange::Transcript(crate::RunChange {
+                    project: context.project(),
+                    owner: context.owner,
+                    run,
+                    state: None,
+                })),
+            );
             Ok(())
         })
         .await

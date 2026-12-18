@@ -43,7 +43,7 @@ impl PlanWatch {
         use tokio::sync::broadcast::error::TryRecvError;
         loop {
             match self.changes.try_recv() {
-                Ok(crate::RuntimeChange::Todo { project }) if project == self.project => {
+                Ok(crate::RuntimeChange::Todo { project, .. }) if project == self.project => {
                     self.stale = true;
                 }
                 Ok(_) => {}
@@ -300,6 +300,7 @@ async fn execute_todo_action(
                     let plan = store.replace_seat_todo_plan(input)?;
                     drop(changes.send(crate::RuntimeChange::Todo {
                         project: plan.project,
+                        seat: plan.seat,
                     }));
                     Ok(TodoToolResult::Saved(TodoPlanSaveReceipt {
                         project: plan.project,

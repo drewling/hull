@@ -836,7 +836,7 @@ impl SeatView {
                 scenario.failed_image_edit_seeded = false
             });
         }
-        view.observe_run_changes(cx);
+        view.observe_run_changes(window, cx);
         view.refresh_run_state(cx);
         view.refresh_pull_request(cx);
         view
@@ -1062,46 +1062,56 @@ impl SeatView {
         }));
     }
 
-    fn observe_run_changes(&mut self, cx: &mut Context<Self>) {
+    fn observe_run_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         use hull_runtime::RuntimeChange;
         use tokio::sync::broadcast::error::RecvError;
 
         let mut changes = self.data.subscribe_changes();
-        self.run_change_task = Some(cx.spawn(async move |this, cx| {
+        self.run_change_task = Some(cx.spawn_in(window, async move |this, cx| {
             loop {
-                let change = match changes.recv().await {
-                    Ok(RuntimeChange::Run(change)) => Some(change),
-                    Ok(RuntimeChange::Data { project, .. }) => {
-                        // A folder added or removed elsewhere reaches an open file tree.
-                        let open = this.update(cx, |view, cx| {
-                            if project.is_some() && project == view.target.project {
-                                view.file_preview
-                                    .update(cx, |preview, cx| preview.refresh_project_folders(cx));
-                            }
-                        });
-                        if open.is_err() {
-                            break;
-                        }
-                        continue;
-                    }
-                    Ok(RuntimeChange::Todo { .. }) => continue,
+                let event = match changes.recv().await {
+                    Ok(event) => Some(event),
                     Err(RecvError::Lagged(_)) => None,
                     Err(RecvError::Closed) => break,
                 };
                 if this
-                    .update(cx, |view, cx| {
+                    .update_in(cx, |view, window, cx| {
                         let target = view.target;
-                        if change.is_some_and(|change| {
-                            change.project != target.project || change.owner != target.seat
-                        }) {
-                            return;
-                        }
-                        match change {
-                            Some(change) => view.transcript.update(cx, |transcript, cx| {
-                                transcript.refresh_changed_run(change.run, cx);
-                            }),
-                            None => view.refresh_transcript_for(target, cx),
-                        }
+                        let change = match event {
+                            Some(RuntimeChange::Data { project, .. }) => {
+                                if project.is_some() && project == target.project {
+                                    view.file_preview.update(cx, |preview, cx| {
+                                        preview.refresh_project_folders(cx)
+                                    });
+                                }
+                                return;
+                            }
+                            Some(RuntimeChange::Todo { project, seat }) => {
+                                if target == (SeatViewTarget { project, seat }) {
+                                    view.refresh_todo(window, cx);
+                                }
+                                return;
+                            }
+                            Some(
+                                RuntimeChange::Run(change) | RuntimeChange::Transcript(change),
+                            ) => {
+                                if change.project != target.project || change.owner != target.seat {
+                                    return;
+                                }
+                                view.transcript.update(cx, |transcript, cx| {
+                                    transcript.refresh_changed_run(change.run, cx)
+                                });
+                                if matches!(event, Some(RuntimeChange::Transcript(_))) {
+                                    return;
+                                }
+                                Some(change)
+                            }
+                            None => {
+                                view.refresh_transcript_for(target, cx);
+                                view.refresh_todo(window, cx);
+                                None
+                            }
+                        };
                         view.refresh_run_state(cx);
                         view.refresh_queued_messages(cx);
                         if let Some(change) = change

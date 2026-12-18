@@ -13,6 +13,10 @@ impl AppShell {
         self.run_change_task = Some(cx.spawn(async move |this, cx| {
             loop {
                 let change = match changes.recv().await {
+                    Ok(
+                        hull_runtime::RuntimeChange::Transcript(_)
+                        | hull_runtime::RuntimeChange::Todo { .. },
+                    ) => continue,
                     Ok(change) => Some(change),
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => None,
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => {
@@ -36,10 +40,7 @@ impl AppShell {
                             }
                             shell.refresh_data_change((project, decision), false, window, cx)
                         }
-                        // A saved todo cannot change a waiting question, so it skips the scan.
-                        Some(hull_runtime::RuntimeChange::Todo { project }) => {
-                            shell.refresh_data_change((project, None), false, window, cx)
-                        }
+                        Some(_) => None,
                         None => {
                             shell.refresh_inbox_count(cx);
                             drop(shell.refresh_data_change((None, None), true, window, cx));

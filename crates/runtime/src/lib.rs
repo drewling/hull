@@ -397,7 +397,12 @@ pub enum RuntimeChange {
         decision: Option<DecisionId>,
     },
     /// A seat todo plan was saved. It leaves projects, decisions and questions untouched.
-    Todo { project: Option<ProjectId> },
+    Todo {
+        project: Option<ProjectId>,
+        seat: SeatId,
+    },
+    /// A committed transcript row affects only readers of this conversation.
+    Transcript(RunChange),
     /// A run hint. Only a terminal state is a finalization barrier.
     Run(RunChange),
 }
