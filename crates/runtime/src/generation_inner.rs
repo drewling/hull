@@ -140,7 +140,7 @@ impl Runtime {
 
                 // A `/skill` word loads that skill once before the model's first call. The
                 // user's message stays exactly as typed.
-                let invoked_skill = match messages
+                let skill_call = match messages
                     .iter()
                     .rev()
                     .find(|message| message.role() == Role::User)
@@ -149,21 +149,15 @@ impl Runtime {
                     Some(content) if prepared.schemas.iter().any(|tool| tool.name == "skill") => {
                         match crate::message_helpers::typed_text_with_attachments(content) {
                             Some((text, _)) => {
-                                self.invoked_skill(project, text).await
+                                self.invoked_skill(project, text).await.and_then(skill_load_call)
                             }
                             None => None,
                         }
                     }
                     _ => None,
                 };
-                if let Some(name) = invoked_skill {
-                    let id = hull_core::ToolCallId::new();
-                    let provider_id = hull_core::ProviderCallId::new(format!("call_{}", id.as_uuid().simple()))
-                        .map_err(|_| RuntimeError::InvalidToolArguments)?;
-                    let call = hull_core::ToolCall::new(id, "skill", serde_json::json!({ "name": name }))
-                        .map_err(|_| RuntimeError::InvalidToolArguments)?
-                        .with_provider_call_id(provider_id);
-                    if tool_turn::run(
+                if let Some(call) = skill_call
+                    && tool_turn::run(
                         self,
                         tool_turn::ToolTurnInput {
                             text: String::new(),
@@ -191,9 +185,9 @@ impl Runtime {
                             delivered_answer: &mut delivered_answer,
                             protected_context: &mut protected_context,
                         },
-                    ).await? {
-                        return Ok(());
-                    }
+                    ).await?
+                {
+                    return Ok(());
                 }
                 let mut finishing = false;
                 'generation_turns: loop {
@@ -822,23 +816,24 @@ impl Runtime {
                 && let Some(message) = final_assistant_message
                 && let (Some(project), Some(task)) = (project, task)
             {
-                match generation_finalization::work_completion(
-                    self, project, task, run, attempt, owner,
-                )
-                .await
+                match self
+                    .store_call(move |store| {
+                        store.run_work_completion(project, task, run, attempt, owner)
+                    })
+                    .await
                 {
                     // An explicit completion leaves nothing to complete, and a reply that came back
                     // needs no acknowledgement, so a blank final answer only fails work the run
                     // never finished.
-                    Ok(hull_store::RunWorkCompletion::AnswerNeeded(_))
+                    Ok(hull_store::RunWorkCompletion::AnswerNeeded)
                         if final_text.trim().is_empty() =>
                     {
                         completed = false;
                         finalization_error.get_or_insert(RuntimeError::EmptyResponse);
                     }
                     Ok(
-                        hull_store::RunWorkCompletion::AnswerNeeded(_)
-                        | hull_store::RunWorkCompletion::Ready(_),
+                        hull_store::RunWorkCompletion::AnswerNeeded
+                        | hull_store::RunWorkCompletion::Ready,
                     ) => match self
                         .write_work_evidence_artifact(project, run, &message)
                         .await
@@ -984,4 +979,16 @@ impl Runtime {
             Ok(())
         }
     }
+}
+
+/// The `skill` call that loads a skill the user named before the model's first call.
+fn skill_load_call(name: String) -> Option<hull_core::ToolCall> {
+    let id = hull_core::ToolCallId::new();
+    let provider_id =
+        hull_core::ProviderCallId::new(format!("call_{}", id.as_uuid().simple())).ok()?;
+    Some(
+        hull_core::ToolCall::new(id, "skill", serde_json::json!({ "name": name }))
+            .ok()?
+            .with_provider_call_id(provider_id),
+    )
 }

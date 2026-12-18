@@ -74,8 +74,8 @@ pub struct RunOutcome {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RunWorkCompletion {
     NotNeeded,
-    AnswerNeeded(TaskId),
-    Ready(TaskId),
+    AnswerNeeded,
+    Ready,
 }
 
 pub(super) fn insert_pending_in_transaction(
@@ -838,9 +838,9 @@ impl Store {
             return Ok(RunWorkCompletion::NotNeeded);
         }
         Ok(if self.reply_needs_no_answer(run, task, owner)? {
-            RunWorkCompletion::Ready(task)
+            RunWorkCompletion::Ready
         } else {
-            RunWorkCompletion::AnswerNeeded(task)
+            RunWorkCompletion::AnswerNeeded
         })
     }
 

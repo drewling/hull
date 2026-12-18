@@ -63,19 +63,6 @@ pub(super) async fn persist_terminal_state(
         .err()
 }
 
-pub(super) async fn work_completion(
-    runtime: &Runtime,
-    project: ProjectId,
-    task: TaskId,
-    run: RunId,
-    attempt: AttemptId,
-    owner: SeatId,
-) -> Result<RunWorkCompletion, RuntimeError> {
-    runtime
-        .store_call(move |store| store.run_work_completion(project, task, run, attempt, owner))
-        .await
-}
-
 /// What to tell a model that ended without an answer its work still needs, or `None` when a blank
 /// ending is fine.
 pub(super) async fn missing_answer(
@@ -87,8 +74,10 @@ pub(super) async fn missing_answer(
     owner: SeatId,
 ) -> Result<Option<&'static str>, RuntimeError> {
     Ok(matches!(
-        work_completion(runtime, project, task, run, attempt, owner).await?,
-        RunWorkCompletion::AnswerNeeded(_)
+        runtime
+            .store_call(move |store| store.run_work_completion(project, task, run, attempt, owner))
+            .await?,
+        RunWorkCompletion::AnswerNeeded
     )
     .then_some("Your last response was empty, and someone is still waiting for your answer. Reply now with the result, or with what is done and what you are still waiting for. An empty reply ends this work as failed."))
 }

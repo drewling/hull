@@ -384,6 +384,13 @@ fn trace_wake_completion(wake: crate::WakeId, delivery: crate::WakeDispatchDeliv
     drop(tokio::spawn(async move {
         match completion.await {
             Ok(Ok(())) => tracing::debug!(%wake, %run, "scheduled wake run completed"),
+            // A provider's own message stays out of the log.
+            Ok(Err(crate::RuntimeError::Provider(error))) => tracing::warn!(
+                %wake,
+                %run,
+                failure_class = crate::provider_error_class::provider_error_class(&error),
+                "scheduled wake run failed"
+            ),
             Ok(Err(error)) => tracing::warn!(%wake, %run, %error, "scheduled wake run failed"),
             Err(_) => tracing::warn!(%wake, %run, "scheduled wake completion observer closed"),
         }
