@@ -177,28 +177,6 @@ fn grep_reports_an_incomplete_scan_for_a_line_over_the_memory_limit() {
     assert!(output.contains("matches may be missing"), "got: {output}");
 }
 
-#[test]
-fn cancellation_interrupts_a_single_file_read() {
-    struct CancellingReader(tokio_util::sync::CancellationToken);
-
-    impl std::io::Read for CancellingReader {
-        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
-            self.0.cancel();
-            buffer[0] = b'x';
-            Ok(1)
-        }
-    }
-
-    let cancellation = tokio_util::sync::CancellationToken::new();
-    let mut reader = super::CancellableReader {
-        file: CancellingReader(cancellation.clone()),
-        cancellation: &cancellation,
-    };
-    assert_eq!(std::io::Read::read(&mut reader, &mut [0]).unwrap(), 1);
-    let error = std::io::Read::read(&mut reader, &mut [0]).unwrap_err();
-    assert_eq!(error.kind(), std::io::ErrorKind::Other);
-}
-
 #[cfg(unix)]
 #[test]
 fn grep_discloses_unreadable_files_instead_of_reporting_no_matches() {

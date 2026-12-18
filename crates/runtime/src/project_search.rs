@@ -255,8 +255,10 @@ fn grep_sync(
     let mut searcher = searcher_builder.build();
     let mut output = Vec::new();
     let mut omitted = 0usize;
-    let (incomplete, budget_reached) =
-        walk_budgeted(walker(&base), cancellation.clone(), |entry, incomplete| {
+    let (incomplete, budget_reached) = walk_budgeted(
+        walker(&base),
+        cancellation.clone(),
+        |entry, budget, incomplete| {
             let metadata = match fs::metadata(entry.path()) {
                 Ok(metadata) => metadata,
                 Err(_) => {
@@ -278,10 +280,9 @@ fn grep_sync(
                 *incomplete = true;
                 return;
             };
-            let mut file = CancellableReader {
-                file,
-                cancellation: &cancellation,
-            };
+            let mut file = BudgetedReader { file, budget };
+            // A read stopped by the budget is reported as budget reached, not as unreadable.
+            let mut read_failed = || *incomplete |= budget.status() == ScanStep::Continue;
             match mode {
                 "content" => {
                     let mut sink = ContentSink {
@@ -295,7 +296,7 @@ fn grep_sync(
                         .search_reader(&matcher, &mut file, &mut sink)
                         .is_err()
                     {
-                        *incomplete = true;
+                        read_failed();
                     }
                 }
                 _ => {
@@ -308,7 +309,7 @@ fn grep_sync(
                         .search_reader(&matcher, &mut file, &mut sink)
                         .is_err()
                     {
-                        *incomplete = true;
+                        read_failed();
                         return;
                     }
                     if count > 0 {
@@ -321,8 +322,9 @@ fn grep_sync(
                     }
                 }
             }
-        })
-        .map_err(|_| SearchError::Failed)?;
+        },
+    )
+    .map_err(|_| SearchError::Failed)?;
     if cancellation.is_cancelled() {
         return Err(SearchError::Failed);
     }
@@ -352,17 +354,19 @@ fn grep_sync(
     })
 }
 
-struct CancellableReader<'a, R> {
-    file: R,
-    cancellation: &'a CancellationToken,
+/// Stops a single large file's read once the scan is cancelled or its deadline passes.
+struct BudgetedReader<'a> {
+    file: fs::File,
+    budget: &'a ScanBudget,
 }
 
-impl<R: Read> Read for CancellableReader<'_, R> {
+impl Read for BudgetedReader<'_> {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        if self.cancellation.is_cancelled() {
-            return Err(io::Error::other("search cancelled"));
+        match self.budget.status() {
+            ScanStep::Continue => self.file.read(buffer),
+            ScanStep::LimitReached => Err(io::Error::other("search budget reached")),
+            ScanStep::Cancelled => Err(io::Error::other("search cancelled")),
         }
-        self.file.read(buffer)
     }
 }
 
@@ -385,7 +389,7 @@ pub(crate) fn project_files(root: &Path) -> Result<(PathBuf, Vec<String>, bool),
     walk.filter_entry(|entry| entry.file_name() != ".git");
     let mut files = Vec::new();
     let (incomplete, limit_reached) =
-        walk_budgeted(walk, CancellationToken::new(), |entry, incomplete| {
+        walk_budgeted(walk, CancellationToken::new(), |entry, _, incomplete| {
             if entry.file_type().is_some_and(|kind| kind.is_file()) {
                 if let Some(path) = entry.path().strip_prefix(&root).ok().and_then(Path::to_str) {
                     files.push(path.to_owned());
@@ -400,7 +404,7 @@ pub(crate) fn project_files(root: &Path) -> Result<(PathBuf, Vec<String>, bool),
 fn walk_budgeted(
     walk: WalkBuilder,
     cancellation: CancellationToken,
-    mut visit: impl FnMut(DirEntry, &mut bool),
+    mut visit: impl FnMut(DirEntry, &ScanBudget, &mut bool),
 ) -> Result<(bool, bool), ()> {
     let mut incomplete = false;
     let mut budget_reached = false;
@@ -418,7 +422,10 @@ fn walk_budgeted(
             incomplete = true;
             continue;
         };
-        visit(entry, &mut incomplete);
+        visit(entry, &budget, &mut incomplete);
+    }
+    if budget.status() == ScanStep::LimitReached {
+        budget_reached = true;
     }
     Ok((incomplete, budget_reached))
 }

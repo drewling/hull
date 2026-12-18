@@ -32,16 +32,26 @@ impl ScanBudget {
     }
 
     pub(crate) fn visit_entry(&mut self) -> ScanStep {
-        if self.cancellation.is_cancelled() {
-            return ScanStep::Cancelled;
+        let step = self.status();
+        if step != ScanStep::Continue {
+            return step;
         }
-        if self.visited_entries >= max_scan_entries()
-            || self.started.elapsed() >= max_scan_duration()
-        {
+        if self.visited_entries >= max_scan_entries() {
             return ScanStep::LimitReached;
         }
         self.visited_entries += 1;
         ScanStep::Continue
+    }
+
+    /// Cancellation and the deadline, without counting an entry; long reads within one entry check this.
+    pub(crate) fn status(&self) -> ScanStep {
+        if self.cancellation.is_cancelled() {
+            ScanStep::Cancelled
+        } else if self.started.elapsed() >= max_scan_duration() {
+            ScanStep::LimitReached
+        } else {
+            ScanStep::Continue
+        }
     }
 }
 

@@ -167,7 +167,7 @@ fn list_dir_sync(
     let offset = offset.min(entries.len());
     let next_offset = (offset + limit).min(entries.len());
     let mut lines = entries[offset..next_offset].to_vec();
-    if next_offset < entries.len() && !incomplete && !budget_reached {
+    if next_offset < entries.len() {
         let remaining = entries.len() - next_offset;
         lines.push(format!(
             "[{remaining} more. Continue with offset {next_offset}.]"
@@ -358,12 +358,21 @@ pub(crate) mod tests {
 
     pub(crate) fn assert_budget_exhaustion(root: &Path, entries: usize) {
         let output = scan(root, None, 2, 0, entries + 1).unwrap();
-
         assert!(
             output.contains("incomplete: scan budget reached"),
             "got: {output}"
         );
         assert!(output.lines().count() < entries + 1);
+
+        let page = scan(root, None, 2, 0, 10).unwrap();
+        assert!(
+            page.contains("more. Continue with offset 10.]"),
+            "got: {page}"
+        );
+        assert!(
+            page.contains("incomplete: scan budget reached"),
+            "got: {page}"
+        );
     }
 
     #[test]

@@ -16,7 +16,7 @@ pub(super) fn glob_sync(
     let matcher = compile_relative_glob(pattern).map_err(|_| SearchError::Glob("pattern"))?;
     let mut matched_files = Vec::new();
     let (incomplete, budget_reached) =
-        walk_budgeted(walker(&base), cancellation, |entry, incomplete| {
+        walk_budgeted(walker(&base), cancellation, |entry, _, incomplete| {
             let metadata = match fs::metadata(entry.path()) {
                 Ok(metadata) => metadata,
                 Err(_) => {
