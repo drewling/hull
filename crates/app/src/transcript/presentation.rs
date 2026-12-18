@@ -474,8 +474,10 @@ impl TranscriptView {
                         ),
                         false,
                     ),
-                    Some(hull_core::RunState::Interrupted) => ("Response interrupted.", true),
-                    Some(hull_core::RunState::Cancelled) => ("Stopped", true),
+                    Some(hull_core::RunState::Interrupted) => {
+                        ("Response interrupted.".to_owned(), true)
+                    }
+                    Some(hull_core::RunState::Cancelled) => ("Stopped".to_owned(), true),
                     _ => return None,
                 };
                 Some((loaded.metadata.run, notice))

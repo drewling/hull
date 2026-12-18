@@ -26,7 +26,10 @@ fn provider_errors_map_to_retry_classes_without_exposing_raw_details() {
         FailureKind::Transient
     );
     assert_eq!(
-        ProviderError::StreamEnded.failure_kind(),
+        ProviderError::StreamEnded {
+            after_activity: false,
+        }
+        .failure_kind(),
         FailureKind::Transient
     );
     assert_eq!(

@@ -359,7 +359,12 @@ async fn distinguishes_ended_and_malformed_streams_without_payloads() {
             panic!("expected a stream error");
         };
         match expected {
-            "ended" => assert!(matches!(error, ProviderError::StreamEnded)),
+            "ended" => assert!(matches!(
+                error,
+                ProviderError::StreamEnded {
+                    after_activity: true
+                }
+            )),
             "malformed" => assert!(matches!(error, ProviderError::MalformedResponse)),
             _ => unreachable!(),
         }
