@@ -2318,10 +2318,7 @@ async fn an_urgent_instruction_runs_before_waiting_work_without_dropping_it() {
             ("halt the edit".into(), None),
             None,
             None,
-            Settle::Update {
-                interrupt: true,
-                no_reply: false,
-            },
+            Settle::Interrupt(crate::tools::messaging::Answer::Owed),
         )
         .await
         .unwrap();

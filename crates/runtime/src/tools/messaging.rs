@@ -74,8 +74,12 @@ pub(crate) enum Settle {
     /// A question or other message that needs immediate delivery. The sender's final answer still
     /// goes back automatically.
     No,
-    /// An update can stop the current turn independently of whether it needs an answer.
-    Update { interrupt: bool, no_reply: bool },
+    /// A non-final status update. A reply to Hull waits for the final result it belongs to.
+    Progress,
+    /// Information the recipient reads but owes no answer to, so nothing comes back.
+    Inform,
+    /// Save an urgent instruction before stopping the recipient's current turn.
+    Interrupt(Answer),
     /// The sender's own final answer to the request it was asked, which stops the automatic one.
     Final(std::sync::Arc<std::sync::OnceLock<super::TurnEffect>>),
     /// The seat's own message, read by the turn that answers this open request of its own. Its task
@@ -83,6 +87,12 @@ pub(crate) enum Settle {
     Continue { request: TaskId, title: String },
     /// The automatic answer to these requests, whose task takes the first one's title.
     Request { tasks: Vec<TaskId>, title: String },
+}
+
+/// Whether the recipient of an interrupt owes its sender an answer.
+pub(crate) enum Answer {
+    Owed,
+    NotOwed,
 }
 
 pub(crate) fn tool_schema() -> ToolSchema {
@@ -247,15 +257,20 @@ pub(crate) async fn send_message(
             run: Some(context.run.run),
             mission: arguments.mission_id,
             slice: arguments.slice_id,
-            settles: if arguments.is_final {
+            settles: if arguments.interrupt {
+                Settle::Interrupt(if arguments.no_reply {
+                    Answer::NotOwed
+                } else {
+                    Answer::Owed
+                })
+            } else if arguments.is_final {
                 Settle::Final(context.effect.clone())
-            } else if arguments.wait_for_reply && !arguments.interrupt {
+            } else if arguments.no_reply {
+                Settle::Inform
+            } else if arguments.wait_for_reply {
                 Settle::No
             } else {
-                Settle::Update {
-                    interrupt: arguments.interrupt,
-                    no_reply: arguments.no_reply,
-                }
+                Settle::Progress
             },
         })
         .await
@@ -529,13 +544,7 @@ impl Runtime {
         // run still active at the save, never cancel a replacement after the save.
         let mut recipient;
         let boundary = loop {
-            recipient = if matches!(
-                settles,
-                Settle::Update {
-                    interrupt: true,
-                    ..
-                }
-            ) {
+            recipient = if matches!(settles, Settle::Interrupt(_)) {
                 self.inner
                     .active
                     .lock()
@@ -560,7 +569,7 @@ impl Runtime {
                 break Some(gate);
             }
         };
-        let no_reply = matches!(settles, Settle::Update { no_reply: true, .. });
+        let no_reply = matches!(settles, Settle::Inform | Settle::Interrupt(Answer::NotOwed));
         let stored = message;
         let message = self
             .store_change(project, None, move |store| {
@@ -575,7 +584,7 @@ impl Runtime {
                     }
                 }
                 if project.is_none()
-                    && matches!(settles, Settle::Update { .. })
+                    && matches!(settles, Settle::Progress | Settle::Inform)
                     && let Some((run, expected_name)) = &sender_run
                     && let Some(request) = asked_by_recipient.first()
                 {
@@ -587,7 +596,11 @@ impl Runtime {
                     return Ok(None);
                 }
                 let mut settles_requests = match &settles {
-                    Settle::No | Settle::Update { .. } | Settle::Continue { .. } => Vec::new(),
+                    Settle::No
+                    | Settle::Progress
+                    | Settle::Inform
+                    | Settle::Interrupt(_)
+                    | Settle::Continue { .. } => Vec::new(),
                     Settle::Request { tasks, .. } => tasks.clone(),
                     // A seat may question another seat, but a final answer to the seat that
                     // asked settles what it asked.
