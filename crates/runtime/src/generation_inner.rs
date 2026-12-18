@@ -303,6 +303,10 @@ impl Runtime {
                     // Counting and dispatch share these validated bytes; later rounds reuse what an
                     // earlier round already read and re-read only newly added attachments.
                     'prepare_compaction: {
+                    let current_message = |id| {
+                        current_transcript_ids.contains(&id)
+                            || messages.iter().any(|message| message.id() == id)
+                    };
                     let compaction_limits = context_compaction::CompactionLimits::new(
                         self.route_model_limits(&route).await,
                         max_output_tokens,
@@ -321,9 +325,13 @@ impl Runtime {
                     conversation = full_projection;
                     self.project_request_attachments(&route, &mut conversation).await;
                     images = self
-                        .load_request_attachments(&*provider.adapter, &route, &mut conversation, &images, |id| {
-                            current_transcript_ids.contains(&id) || messages.iter().any(|message| message.id() == id)
-                        })
+                        .load_request_attachments(
+                            &*provider.adapter,
+                            &route,
+                            &mut conversation,
+                            &images,
+                            current_message,
+                        )
                         .await?;
                     let has_existing_summary = prompt_history
                         .iter()
@@ -449,7 +457,7 @@ impl Runtime {
                             let compacted_history = std::iter::once(summary_message.clone())
                                 .chain(recent)
                                 .collect::<Vec<_>>();
-                            let compacted = context_compaction::complete_projection(
+                            let mut compacted = context_compaction::complete_projection(
                                 &protected_context,
                                 &compacted_history,
                                 &messages,
@@ -457,6 +465,19 @@ impl Runtime {
                                 todo_nudge.as_ref().map(|(nudge, anchor)| (nudge, *anchor)),
                                 stop_continuation.as_ref(),
                             );
+                            // Compaction rebuilds prompt copies from saved history. Reapply the
+                            // outbound attachment projection before counting or sending it.
+                            self.project_request_attachments(&route, &mut compacted)
+                                .await;
+                            images = self
+                                .load_request_attachments(
+                                    &*provider.adapter,
+                                    &route,
+                                    &mut compacted,
+                                    &images,
+                                    current_message,
+                                )
+                                .await?;
                             let compacted_size = context_compaction::count_request_input(
                                 context_compaction::CountRequest {
                                     adapter: provider.adapter.clone(),
