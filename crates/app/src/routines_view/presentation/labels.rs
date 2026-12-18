@@ -110,10 +110,10 @@ pub(in crate::routines_view) fn next_run_label(
     routine: &RoutineDefinition,
     has_scheduled_occurrence: bool,
 ) -> String {
-    if let hull_core::Recurrence::OneOff { at } = routine.recurrence {
-        if at > Timestamp::now() {
-            return format!("Next: {}", one_off_date_label(at));
-        }
+    if let hull_core::Recurrence::OneOff { at } = routine.recurrence
+        && at > Timestamp::now()
+    {
+        return format!("Next: {}", one_off_date_label(at));
     }
     let Some(due) = routine.next_due.as_ref() else {
         return if matches!(routine.recurrence, hull_core::Recurrence::OneOff { .. }) {
@@ -228,8 +228,8 @@ pub(in crate::routines_view) fn render_last_run(
     let failed = !queued && last_run_failed(last_run);
     let (label, full_tooltip) = if queued {
         (
-            "Waiting".to_owned(),
-            Some("Run now is waiting. The row updates when the run completes.".to_owned()),
+            "Active".to_owned(),
+            Some("This routine is queued or running.".to_owned()),
         )
     } else {
         last_run_display(last_run, Timestamp::now(), &TimeZone::system(), one_off)

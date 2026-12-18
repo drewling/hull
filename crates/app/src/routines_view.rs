@@ -118,7 +118,7 @@ pub(crate) struct RoutinesView {
 
 fn run_now_blocked_reason(command_busy: bool, queued: bool) -> Option<&'static str> {
     if queued {
-        Some("A Run now request is already waiting for this routine.")
+        Some("This routine is already queued or running.")
     } else if command_busy {
         Some("Finish or retry the current routine change before running another.")
     } else {
