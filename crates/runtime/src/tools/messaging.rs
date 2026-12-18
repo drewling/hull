@@ -108,12 +108,8 @@ pub(crate) enum Settle {
     /// A question or other message that needs immediate delivery. The sender's final answer still
     /// goes back automatically.
     No,
-    /// Save an urgent instruction before stopping the recipient’s current turn.
-    Interrupt,
-    /// A non-final status update. A reply to Hull waits for the final result it belongs to.
-    Progress,
-    /// Information the recipient reads but owes no answer to, so nothing comes back.
-    Inform,
+    /// An update can stop the current turn independently of whether it needs an answer.
+    Update { interrupt: bool, no_reply: bool },
     /// The sender's own final answer to the request it was asked, which stops the automatic one.
     Final(std::sync::Arc<std::sync::OnceLock<super::TurnEffect>>),
     /// The seat's own message, read by the turn that answers this open request of its own. Its task
@@ -137,7 +133,7 @@ pub(crate) fn tool_schema() -> ToolSchema {
                 "slice_id": {"type": "string", "description": "An existing slice of that mission; its mission is implied. Reuse it for revisions: Delivered shows the latest result per slice. Omit for ordinary work."},
                 "text": {"type": "string", "description": "Give the worker their task directly. Omit the instruction to contact that worker. Preserve their exact procedure and reply instructions. Exclude your own checks and other workers’ instructions. For updates or answers, give the message itself."},
                 "interrupt": {"type": "boolean", "description": "Project seats normally read messages at the next model call, after current tools finish. Set true only for a time-critical change that cannot wait, such as an instruction to stop obsolete work. This cancels the recipient’s active turn and runs this message next. Do not use for routine updates or final answers."},
-                "no_reply": {"type": "boolean", "description": "Set true when the recipient only needs to know this: an FYI or a status. Its answer is not sent back to you. Leave unset for a question or an assignment whose result you need."},
+                "no_reply": {"type": "boolean", "description": "Set true for information or an urgent stop that needs no answer. Can be combined with interrupt."},
                 "final": {"type": "boolean", "description": "True only when this message is your complete final answer to the sender's request, so no automatic answer follows. Leave unset for updates and questions."},
                 "wait_for_reply": {"type": "boolean", "description": "For project work, set true on the last assignment only when waiting is all that remains. When replying to Hull, set true for a question needing an immediate answer. Omit for progress, which arrives with the final result."},
                 "continue_task_id": {"type": "string", "description": "In Hull chat, when a follow-up extends the same handoff, pass the earlier assignment task ID on the last new request with wait_for_reply=true. Omit for unrelated work."}
@@ -215,11 +211,10 @@ pub(crate) async fn send_message(
             "wait_for_reply cannot be combined with final.",
         );
     }
-    if arguments.no_reply && (arguments.wait_for_reply || arguments.is_final || arguments.interrupt)
-    {
+    if arguments.no_reply && (arguments.wait_for_reply || arguments.is_final) {
         return tool_error(
             "invalid_message",
-            "no_reply cannot be combined with wait_for_reply, final or interrupt.",
+            "no_reply cannot be combined with wait_for_reply or final.",
         );
     }
     if let Some(task) = arguments.continue_task_id {
@@ -311,16 +306,15 @@ pub(crate) async fn send_message(
             run: Some(context.run.run),
             mission: arguments.mission_id,
             slice: arguments.slice_id,
-            settles: if arguments.interrupt {
-                Settle::Interrupt
-            } else if arguments.is_final {
+            settles: if arguments.is_final {
                 Settle::Final(context.effect.clone())
-            } else if arguments.no_reply {
-                Settle::Inform
-            } else if arguments.wait_for_reply {
+            } else if arguments.wait_for_reply && !arguments.interrupt {
                 Settle::No
             } else {
-                Settle::Progress
+                Settle::Update {
+                    interrupt: arguments.interrupt,
+                    no_reply: arguments.no_reply,
+                }
             },
         })
         .await
@@ -596,7 +590,13 @@ impl Runtime {
         // run still active at the save, never cancel a replacement after the save.
         let mut recipient;
         let boundary = loop {
-            recipient = if matches!(settles, Settle::Interrupt) {
+            recipient = if matches!(
+                settles,
+                Settle::Update {
+                    interrupt: true,
+                    ..
+                }
+            ) {
                 self.inner
                     .active
                     .lock()
@@ -621,6 +621,7 @@ impl Runtime {
                 break Some(gate);
             }
         };
+        let no_reply = matches!(settles, Settle::Update { no_reply: true, .. });
         let stored = message;
         let message = self
             .store_change(project, None, move |store| {
@@ -635,7 +636,7 @@ impl Runtime {
                     }
                 }
                 if project.is_none()
-                    && matches!(settles, Settle::Progress | Settle::Inform)
+                    && matches!(settles, Settle::Update { .. })
                     && let Some((run, expected_name)) = &sender_run
                     && let Some(request) = asked_by_recipient.first()
                 {
@@ -647,11 +648,7 @@ impl Runtime {
                     return Ok(None);
                 }
                 let mut settles_requests = match &settles {
-                    Settle::No
-                    | Settle::Progress
-                    | Settle::Inform
-                    | Settle::Interrupt
-                    | Settle::Continue { .. } => Vec::new(),
+                    Settle::No | Settle::Update { .. } | Settle::Continue { .. } => Vec::new(),
                     Settle::Request { tasks, .. } => tasks.clone(),
                     // A seat may question another seat, but a final answer to the seat that
                     // asked settles what it asked.
@@ -665,7 +662,7 @@ impl Runtime {
                     (Some(request), _) => store.request_origin(*request)?,
                     (None, Settle::Continue { request, .. }) => Some(*request),
                     // The sender's own answer does not wait for it.
-                    (None, Settle::Inform) => None,
+                    (None, _) if no_reply => None,
                     (None, _) => owed.first().map(|(task, _, _)| *task),
                 };
                 if let (Settle::Final(_), Some((run, _))) = (&settles, &sender_run) {
@@ -697,7 +694,7 @@ impl Runtime {
                             &stored,
                             work,
                             (*run, expected_name.as_deref()),
-                            matches!(settles, Settle::Inform),
+                            no_reply,
                         )
                         .map(|_| true)
                 } else if settles_requests.is_empty() {

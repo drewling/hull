@@ -1637,7 +1637,7 @@ async fn a_notice_that_needs_no_reply_never_wakes_its_sender() {
         tool_turn(
             "notice",
             "send_message",
-            serde_json::json!({"to": "Alpha", "text": "The beds moved", "no_reply": true}),
+            serde_json::json!({"to": "Alpha", "text": "The beds moved", "no_reply": true, "interrupt": true}),
         ),
         text_turn("Forty beds"),
         text_turn("Forty beds"),
@@ -2327,7 +2327,10 @@ async fn an_urgent_instruction_runs_before_waiting_work_without_dropping_it() {
             ("halt the edit".into(), None),
             None,
             None,
-            Settle::Interrupt,
+            Settle::Update {
+                interrupt: true,
+                no_reply: false,
+            },
         )
         .await
         .unwrap();
