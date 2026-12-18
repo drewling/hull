@@ -195,10 +195,10 @@ impl AnthropicAdapter {
         } else {
             request.header("x-api-key", secret.expose())
         };
-        // Text, tool schemas and JSON escaping also count against the 32 MB wire limit.
+        // Text, tool schemas and JSON escaping also count against the wire limit.
         let bytes = serde_json::to_vec(&body).map_err(|_| ProviderError::InvalidRequest)?;
         drop(body);
-        if bytes.len() > 32_000_000 {
+        if bytes.len() > crate::provider::CLAUDE_REQUEST_BYTES {
             return Err(ProviderError::ContextWindowExceeded);
         }
         let request = request.body(bytes);

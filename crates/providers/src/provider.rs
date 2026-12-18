@@ -109,10 +109,14 @@ pub struct ImageLimits {
     pub attachment_budget: Option<usize>,
 }
 
+/// Serialized body bytes Claude accepts in one request.
+pub(crate) const CLAUDE_REQUEST_BYTES: usize = 32_000_000;
 /// Raw attachment bytes one Claude request may carry: about 29 MB as base64.
 const CLAUDE_ATTACHMENT_BUDGET: usize = 22_000_000;
-// However many images a request carries, together they stay inside the budget.
+// However many images a request carries, together they stay inside the budget, and the budget
+// as base64 leaves room in the request for text.
 const _: () = assert!(ImageLimits::claude(4).max_bytes * 4 <= CLAUDE_ATTACHMENT_BUDGET);
+const _: () = assert!(CLAUDE_ATTACHMENT_BUDGET.div_ceil(3) * 4 < CLAUDE_REQUEST_BYTES);
 const _: () = assert!(ImageLimits::claude(1).max_bytes == 7_500_000);
 
 // The largest square OpenAI gets is inside its limit, so every other shape is too.
