@@ -64,6 +64,10 @@ impl RuntimeHostData {
         scope: hull_core::Scope,
     ) -> InboxLoadOutcome {
         let runtime = self.runtime.clone();
+        let projects = projects
+            .into_iter()
+            .filter(|project| *project == scope.project())
+            .collect();
         let result = self
             .run_tracked_read(async move {
                 let mut decisions = match DecisionReadContext::for_local_inbox(projects, false) {
