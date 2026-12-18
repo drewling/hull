@@ -37,8 +37,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # GitHub lists same-day prereleases like beta.9 ahead of beta.10.
-          tag=$(gh release list --limit 100 --exclude-drafts --json tagName,publishedAt --jq 'max_by(.publishedAt).tagName')
+          # The website is a macOS download channel, matching the updater's required archive and
+          # checksum. GitHub orders beta.9 after beta.10, so order eligible tags as versions.
+          tag=$(gh api 'repos/drewling/hull/releases?per_page=100' --paginate --jq '
+            .[] | select(.draft | not) |
+            select([.assets[].name] | index("Hull-\(.tag_name)-macos-arm64.zip") and index("SHA256SUMS.txt")) |
+            .tag_name' | sort -V | tail -n 1)
           [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || exit 1
           releases=https://github.com/drewling/hull/releases
           sed -i "s|$releases\">Download|$releases/tag/$tag\">Download|g" website/*.html website/compare/*.html

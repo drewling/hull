@@ -25,6 +25,7 @@ use crate::McpError;
 /// `website/oauth/client.json`.
 const CLIENT_METADATA_URL: &str = "https://drewling.github.io/hull/oauth/client.json";
 const CALLBACK_TIMEOUT: Duration = Duration::from_secs(300);
+const CONNECTION_READ_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_REQUEST_BYTES: usize = 8 * 1024;
 const MAX_CALLBACK_ATTEMPTS: usize = 5;
 
@@ -200,16 +201,9 @@ async fn wait_for_callback(listener: &TcpListener) -> Option<String> {
         if !address.ip().is_loopback() {
             continue;
         }
-        let mut request = Vec::new();
-        let mut chunk = [0_u8; 1024];
-        while !request.windows(4).any(|window| window == b"\r\n\r\n")
-            && request.len() < MAX_REQUEST_BYTES
-        {
-            match stream.read(&mut chunk).await {
-                Ok(count) if count > 0 => request.extend_from_slice(&chunk[..count]),
-                _ => break,
-            }
-        }
+        let Ok(request) = timeout(CONNECTION_READ_TIMEOUT, read_callback_request(&mut stream)).await else {
+            continue;
+        };
         let target = std::str::from_utf8(&request).ok().and_then(callback_target);
         let reply = hull_core::sign_in_page::sign_in_response(target.is_some());
         if let Err(error) = stream.write_all(reply.as_bytes()).await {
@@ -220,6 +214,20 @@ async fn wait_for_callback(listener: &TcpListener) -> Option<String> {
         }
     }
     None
+}
+
+async fn read_callback_request(stream: &mut tokio::net::TcpStream) -> Vec<u8> {
+    let mut request = Vec::new();
+    let mut chunk = [0_u8; 1024];
+    while !request.windows(4).any(|window| window == b"\r\n\r\n")
+        && request.len() < MAX_REQUEST_BYTES
+    {
+        match stream.read(&mut chunk).await {
+            Ok(count) if count > 0 => request.extend_from_slice(&chunk[..count]),
+            _ => break,
+        }
+    }
+    request
 }
 
 fn callback_target(request: &str) -> Option<String> {

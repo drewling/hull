@@ -95,7 +95,9 @@ pub enum CliCommand {
         seat: String,
         limit: Option<SeatTurnLimit>,
     },
-    Projects,
+    Projects {
+        offset: usize,
+    },
     WorkCreate {
         seat: Option<String>,
         project: Option<String>,
@@ -225,8 +227,8 @@ pub async fn execute_with_cancellation(
         CliCommand::SeatTurnLimit { seat, limit } => {
             set_seat_turn_limit(runtime, project?, seat, *limit).await
         }
-        CliCommand::Projects => {
-            let page = runtime.list_projects(0, PROJECT_LIST_LIMIT).await?;
+        CliCommand::Projects { offset } => {
+            let page = runtime.list_projects(*offset, PROJECT_LIST_LIMIT).await?;
             serde_json::to_value(page).map_err(|error| json_error(&error))
         }
         CliCommand::WorkCreate {

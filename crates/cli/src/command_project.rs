@@ -33,7 +33,7 @@ impl ProjectUse {
             CliCommand::Status
             | CliCommand::Seats
             | CliCommand::SeatTranscript { .. }
-            | CliCommand::Projects
+            | CliCommand::Projects { .. }
             | CliCommand::WorkList { .. }
             | CliCommand::WorkStatus { .. }
             | CliCommand::Inbox => Self::Read,

@@ -9,6 +9,8 @@ use tokio::{
 use url::Url;
 
 const CALLBACK_TIMEOUT: Duration = Duration::from_secs(300);
+// One stalled browser connection must leave time for the actual redirect.
+const CONNECTION_READ_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_CALLBACK_BYTES: usize = 8 * 1024;
 const MAX_CALLBACK_ATTEMPTS: usize = 5;
 
@@ -31,7 +33,7 @@ pub(super) async fn wait_for_callback(
             if !address.ip().is_loopback() {
                 continue;
             }
-            if let Ok(callback) = parse_callback(stream, redirect_uri).await {
+            if let Ok(Ok(callback)) = timeout(CONNECTION_READ_TIMEOUT, parse_callback(stream, redirect_uri)).await {
                 return Some(callback);
             }
         }
