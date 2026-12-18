@@ -1,7 +1,7 @@
 use super::widgets::{PROJECT_HOME_MAX_WIDTH, PROJECT_HOME_SECTION_GAP};
 use super::*;
 use crate::components::{
-    action_button, error_state_with_button, page_title, section_heading, ActionSize, ActionVariant,
+    ActionSize, ActionVariant, action_button, error_state_with_button, page_title, section_heading,
 };
 use crate::hull_row::HullRow;
 use crate::theme::ActiveHullTheme as _;
@@ -115,6 +115,7 @@ pub(super) fn project_home_view(
 pub(super) fn project_scope_view(
     model: Option<&ProjectHomeModel>,
     scope: hull_core::Scope,
+    scroll: &gpui::ScrollHandle,
     shell: &gpui::WeakEntity<AppShell>,
     window: &mut gpui::Window,
     cx: &mut gpui::App,
@@ -175,10 +176,22 @@ pub(super) fn project_scope_view(
             weak.update(cx, |shell, cx| {
                 if shell.destination == AppDestination::ProjectScope(scope) {
                     if let Some(parent_scope) = parent_scope {
-                        shell.open_project_scope(parent_scope, window, cx);
+                        shell.return_to_scope(parent_scope, window, cx);
+                        if shell.destination == AppDestination::ProjectScope(parent_scope)
+                            && let Some(focus) =
+                                shell.project_home_view.read(cx).slice_focus.clone()
+                        {
+                            focus.focus(window, cx);
+                        }
                     } else {
                         shell.show_project_home(cx);
-                        shell.main_content_focus.focus(window, cx);
+                        let home = shell.project_home_view.read(cx);
+                        scope
+                            .mission()
+                            .and_then(|id| home.row_focus().get(&ProjectHomeRow::Mission(id)))
+                            .unwrap_or(&home.title_focus)
+                            .clone()
+                            .focus(window, cx);
                     }
                 }
             })
@@ -197,11 +210,9 @@ pub(super) fn project_scope_view(
                     .items
                     .iter()
                     .filter(|item| {
-                        item.scope.as_ref().is_some_and(|item_scope| {
-                            item_scope.project() == scope.project()
-                                && item_scope.mission() == scope.mission()
-                                && (scope.slice().is_none() || item_scope.slice() == scope.slice())
-                        })
+                        item.scope
+                            .as_ref()
+                            .is_some_and(|item_scope| scope.contains(*item_scope))
                     })
                     .collect::<Vec<_>>(),
             ),
@@ -243,7 +254,7 @@ pub(super) fn project_scope_view(
                         .on_click(move |_, window, cx| {
                             weak.update(cx, |shell, cx| {
                                 if shell.destination == AppDestination::ProjectScope(scope) {
-                                    shell.enter_project_inbox(scope.project(), window, cx);
+                                    shell.enter_scope_inbox(scope, window, cx);
                                 }
                             })
                             .ok();
@@ -348,6 +359,7 @@ pub(super) fn project_scope_view(
     };
     div()
         .id("project-scope-scroll")
+        .track_scroll(scroll)
         .flex_1()
         .h_full()
         .overflow_y_scroll()

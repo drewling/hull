@@ -336,6 +336,19 @@ impl AppShell {
 
     /// Opens a mission or slice and moves focus into the page, so Tab starts at Back
     /// rather than on the row that opened it, which is no longer drawn.
+    pub(super) fn return_to_scope(
+        &mut self,
+        scope: hull_core::Scope,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_project_scope(scope, window, cx);
+        if self.destination != AppDestination::ProjectScope(scope) {
+            self.show_project_home(cx);
+            self.main_content_focus.focus(window, cx);
+        }
+    }
+
     pub(crate) fn open_project_scope(
         &mut self,
         scope: hull_core::Scope,

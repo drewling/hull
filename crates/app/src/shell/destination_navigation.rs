@@ -658,10 +658,26 @@ impl AppShell {
         if already_initialized {
             if let Some(inbox) = &self.inbox {
                 inbox.update(cx, |inbox, cx| {
-                    inbox.set_project_scope(Some(project), window, cx)
+                    inbox.set_project_scope(Some(Scope::of_project(project)), window, cx)
                 });
             }
             self.refresh_inbox_count(cx);
+        }
+    }
+
+    pub(super) fn enter_scope_inbox(
+        &mut self,
+        scope: Scope,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_destination(AppDestination::ProjectInbox(scope.project()), cx);
+        self.initialize_inbox(window, cx);
+        if let Some(inbox) = &self.inbox {
+            inbox.update(cx, |inbox, cx| {
+                inbox.set_project_scope(Some(scope), window, cx);
+                inbox.focus(window, cx);
+            });
         }
     }
 

@@ -87,6 +87,9 @@ pub(super) fn project_scope_slices(
                 // The view or window may already be closed.
                 weak.update(cx, |shell, cx| {
                     if shell.destination == AppDestination::ProjectScope(scope) {
+                        shell
+                            .project_home_view
+                            .update(cx, |view, _| view.slice_focus = Some(focus.clone()));
                         shell.open_project_scope(slice_scope, window, cx);
                     }
                 })

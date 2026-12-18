@@ -154,6 +154,7 @@ impl DecisionsView {
         }));
         let filter = self.state.filter;
         let project_scope = self.project_scope;
+        let mission_scope = self.mission_scope;
         let data = self.data.clone();
         let window_handle = self.window_handle;
         let existing_projects = self.state.authorized_projects.clone();
@@ -185,9 +186,13 @@ impl DecisionsView {
                 projects: query_ids.clone(),
                 include_host: project_scope.is_none(),
             };
-            let result = data
-                .load_inbox(request, query(), filter.runtime_filter(), cursor)
-                .await;
+            let result = if let Some(scope) = mission_scope {
+                data.load_scope_questions(request, query_ids.clone(), scope)
+                    .await
+            } else {
+                data.load_inbox(request, query(), filter.runtime_filter(), cursor)
+                    .await
+            };
             #[cfg(feature = "offscreen-capture")]
             let result = if capture_failure || capture_page_failure {
                 let mut failed = result;
@@ -205,7 +210,13 @@ impl DecisionsView {
                     .filter_map(|decision| decision.request.scope.project()),
             )
             .await;
-            let count = if load_count {
+            let count = if mission_scope.is_some() {
+                result
+                    .result
+                    .as_ref()
+                    .ok()
+                    .map(|page| Ok(page.decisions.len()))
+            } else if load_count {
                 Some(data.load_inbox_count(query()).await)
             } else {
                 None
@@ -214,7 +225,10 @@ impl DecisionsView {
             let load_succeeded = result.result.is_ok() && count.as_ref().is_none_or(Result::is_ok);
             let applied = cx.update_window(window_handle, |_, window, app| {
                 let applied = this.update(app, |this, cx| {
-                    if this.project_scope != project_scope || this.state.filter != filter {
+                    if this.project_scope != project_scope
+                        || this.mission_scope != mission_scope
+                        || this.state.filter != filter
+                    {
                         return None;
                     }
                     let disconnected =
@@ -263,6 +277,15 @@ impl DecisionsView {
                     this.notices.disconnected = disconnected;
                     if disconnected {
                         this.state.status = InboxStatus::Disconnected;
+                    }
+                    if mission_scope.is_some()
+                        && this.focus_first_row_pending
+                        && load_succeeded
+                        && this.state.rows.len() == 1
+                        && this.state.selected.is_some()
+                    {
+                        this.detail_open = true;
+                        this.sync_detail_visibility(window, cx);
                     }
                     this.refresh_history(cx);
                     this.schedule_pending_row_focus(window, cx);

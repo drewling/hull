@@ -42,6 +42,14 @@ impl Scope {
         })
     }
 
+    /// Includes work directly in this scope and all its descendants.
+    #[must_use]
+    pub fn contains(self, other: Self) -> bool {
+        self.project == other.project
+            && (self.mission.is_none() || self.mission == other.mission)
+            && (self.slice.is_none() || self.slice == other.slice)
+    }
+
     /// Project-wide scope with no mission or slice.
     #[must_use]
     pub const fn of_project(project: ProjectId) -> Self {

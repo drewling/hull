@@ -18,6 +18,9 @@ pub(super) struct ProjectHomeView {
     row_focus: HashMap<ProjectHomeRow, FocusHandle>,
     pub(super) title_focus: FocusHandle,
     pub(super) scroll: ScrollHandle,
+    pub(super) mission_scroll: ScrollHandle,
+    pub(super) slice_scroll: ScrollHandle,
+    pub(super) slice_focus: Option<FocusHandle>,
 }
 
 impl EventEmitter<OpenProjectHomeRow> for ProjectHomeView {}
@@ -31,6 +34,9 @@ impl ProjectHomeView {
             row_focus: HashMap::new(),
             title_focus: cx.focus_handle().tab_stop(true),
             scroll: ScrollHandle::new(),
+            mission_scroll: ScrollHandle::new(),
+            slice_scroll: ScrollHandle::new(),
+            slice_focus: None,
         }
     }
 

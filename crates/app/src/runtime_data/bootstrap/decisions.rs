@@ -57,6 +57,32 @@ impl RuntimeHostData {
             .await
     }
 
+    pub(crate) async fn load_scope_questions(
+        &self,
+        request: CommandId,
+        projects: Vec<ProjectId>,
+        scope: hull_core::Scope,
+    ) -> InboxLoadOutcome {
+        let runtime = self.runtime.clone();
+        let result = self
+            .run_tracked_read(async move {
+                let mut decisions = match DecisionReadContext::for_local_inbox(projects, false) {
+                    Some(context) => runtime.decision_inbox_waiting(&context).await?,
+                    None => Vec::new(),
+                };
+                decisions.retain(|row| {
+                    matches!(row.request.scope,
+                hull_core::DecisionScope::Project(child) if scope.contains(child))
+                });
+                Ok(DecisionInboxPage {
+                    decisions,
+                    next_after_id: None,
+                })
+            })
+            .await;
+        InboxLoadOutcome { request, result }
+    }
+
     pub async fn load_inbox(
         &self,
         request: CommandId,
