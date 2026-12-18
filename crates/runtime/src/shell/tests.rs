@@ -526,3 +526,46 @@ fn live_output_shows_the_latest_output_of_the_running_call() {
     );
     assert!(tasks.live_output(RunId::new(), call).is_none());
 }
+
+#[test]
+fn only_failed_shell_wakes_can_be_claimed_again() {
+    let tasks = ShellTasks::default();
+    let owner = owner();
+    for _ in 0..2 {
+        let run = RunId::new();
+        let handle = tasks
+            .start(
+                None,
+                owner,
+                (run, ToolCallId::new()),
+                tempfile::tempfile().unwrap(),
+                "true",
+                true,
+                vec![],
+            )
+            .unwrap();
+        tasks.run_ended(run, false);
+        tasks.finish(
+            &handle.id,
+            ShellTaskCompletion {
+                status: "completed",
+                exit_code: Some(0),
+                detail: None,
+                cleanup_complete: Some(true),
+            },
+        );
+    }
+    let claims = tasks.take_completions(owner);
+    assert_eq!(claims.len(), 2);
+    assert!(tasks.take_completions(owner).is_empty());
+    tasks.finish_delivery(&claims[0].id, true);
+    tasks.finish_delivery(&claims[1].id, false);
+    assert!(!tasks.waiting_for(claims[0].run));
+    assert!(tasks.waiting_for(claims[1].run));
+    let retry = tasks.take_completions(owner);
+    assert_eq!(retry.len(), 1);
+    assert_eq!(retry[0].id, claims[1].id);
+    tasks.run_ended(retry[0].run, true);
+    tasks.finish_delivery(&retry[0].id, false);
+    assert!(tasks.take_completions(owner).is_empty());
+}

@@ -341,13 +341,35 @@ impl Runtime {
         owner: hull_core::SeatId,
         ending_run: Option<hull_core::RunId>,
     ) {
+        let mut delays = [1, 3, 10].into_iter();
+        while self
+            .deliver_shell_completions(project, owner, ending_run)
+            .await
+        {
+            let Some(seconds) = delays.next() else {
+                tracing::error!(%owner, "Background command result still pending. Delivery will retry on the next turn.");
+                break;
+            };
+            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(seconds);
+            tokio::time::sleep_until(deadline).await;
+        }
+    }
+
+    /// Returns whether any claims need another attempt. Saved groups never re-enter the batch.
+    async fn deliver_shell_completions(
+        &self,
+        project: Option<hull_core::ProjectId>,
+        owner: hull_core::SeatId,
+        ending_run: Option<hull_core::RunId>,
+    ) -> bool {
         let busy = self.inner.active.lock().is_ok_and(|runs| {
             runs.iter()
                 .any(|(run, active)| active.owner == owner && Some(*run) != ending_run)
         });
         if busy {
-            return;
+            return false;
         }
+        let mut retry = false;
         let completions = self.inner.shell_tasks.take_completions(owner);
         // A result goes to the turn that serves the request of the run that started the command,
         // so that turn answers it. Commands of different requests are told apart.
@@ -355,7 +377,7 @@ impl Runtime {
         for completion in completions {
             let run = completion.run;
             let origin = match project {
-                Some(project) => self
+                Some(project) => match self
                     .store_call(move |store| {
                         let task = store
                             .run_record(Some(project), run)?
@@ -363,12 +385,18 @@ impl Runtime {
                         task.map_or(Ok(None), |task| store.open_request(task, owner))
                     })
                     .await
-                    .inspect_err(
-                        |error| tracing::warn!(%error, "command request could not be read"),
-                    )
-                    .ok()
-                    .flatten()
-                    .map(|(request, _, text)| (request, hull_core::work::work_title(&text))),
+                {
+                    Ok(origin) => origin
+                        .map(|(request, _, text)| (request, hull_core::work::work_title(&text))),
+                    Err(error) => {
+                        tracing::warn!(%error, "command request could not be read");
+                        self.inner
+                            .shell_tasks
+                            .finish_delivery(&completion.id, false);
+                        retry = true;
+                        continue;
+                    }
+                },
                 None => None,
             };
             match groups.iter_mut().find(|(known, _)| *known == origin) {
@@ -412,12 +440,16 @@ impl Runtime {
                 )
                 .await;
             for completion in &completions {
-                self.inner.shell_tasks.message_saved(&completion.id);
+                self.inner
+                    .shell_tasks
+                    .finish_delivery(&completion.id, queued.is_ok());
             }
             if let Err(error) = queued {
+                retry = true;
                 tracing::warn!(?error, "shell command wake could not be delivered");
             }
         }
+        retry
     }
 }
 

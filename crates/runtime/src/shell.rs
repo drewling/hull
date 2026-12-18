@@ -280,6 +280,7 @@ impl ShellTasks {
         tasks.retain(|_, task| {
             task.state.lock().map_or(true, |state| {
                 !state.wake
+                    || !state.announced
                     || state
                         .finished_at
                         .is_none_or(|at| at.elapsed() < WAKE_TASK_RETENTION)
@@ -307,7 +308,8 @@ impl ShellTasks {
         state.cleanup_complete = completion.cleanup_complete;
         state.finished_at = Some(std::time::Instant::now());
         // Stopping the command wakes nobody.
-        let wakes = state.wake && state.status != "cancelled";
+        state.announced |= state.status == "cancelled";
+        let wakes = state.wake && !state.announced;
         let active_permit = state.active_permit.take();
         drop(state);
         drop(active_permit);
@@ -462,18 +464,19 @@ impl ShellTasks {
             task.state.lock().is_ok_and(|state| {
                 state.wake
                     && state.status != "cancelled"
-                    && (state.finished_at.is_none() || !state.announced || state.saving)
+                    && (state.finished_at.is_none() || !state.announced)
             })
         })
     }
 
-    /// The message for a command taken by `take_completions` is saved, or could not be.
-    pub(super) fn message_saved(&self, id: &str) {
+    /// Release a failed claim for retry. Only a committed message settles the wake.
+    pub(super) fn finish_delivery(&self, id: &str, saved: bool) {
         let Ok(tasks) = self.tasks.lock() else { return };
         if let Some(task) = tasks.get(id)
             && let Ok(mut state) = task.state.lock()
         {
             state.saving = false;
+            state.announced |= saved;
         }
     }
 
@@ -488,7 +491,7 @@ impl ShellTasks {
         }
     }
 
-    /// Finished waking commands of runs that have ended, each returned once, so a seat hears
+    /// Finished waking commands of runs that have ended, one claim at a time, so a seat hears
     /// about several of them in one message.
     pub(super) fn take_completions(&self, owner: SeatId) -> Vec<ShellCompletion> {
         let Ok(tasks) = self.tasks.lock() else {
@@ -499,11 +502,15 @@ impl ShellTasks {
             .filter(|(_, task)| task.owner == owner)
             .filter_map(|(id, task)| {
                 let mut state = task.state.lock().ok()?;
-                if !state.wake || !state.run_over || state.announced || state.finished_at.is_none()
+                if !state.wake
+                    || !state.run_over
+                    || state.announced
+                    || state.saving
+                    || state.status == "cancelled"
+                    || state.finished_at.is_none()
                 {
                     return None;
                 }
-                state.announced = true;
                 state.saving = true;
                 Some((
                     state.finished_at,
