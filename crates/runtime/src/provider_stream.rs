@@ -269,7 +269,6 @@ impl Runtime {
                 Err(error) => {
                     tracing::warn!(
                         failure_class = provider_error_class(&error),
-                        provider_error = %error,
                         "provider call failed to start"
                     );
                     return Err((RuntimeError::Provider(error), Box::new(empty_turn())));
@@ -506,7 +505,6 @@ impl Runtime {
                 Some(Err(error)) => {
                     tracing::warn!(
                         failure_class = provider_error_class(&error),
-                        provider_error = %error,
                         "provider stream failed"
                     );
                     return Err((RuntimeError::Provider(error), Box::new(turn)));
