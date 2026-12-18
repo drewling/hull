@@ -13,6 +13,7 @@ pub(crate) struct WorkspaceInboxCount {
     pub(crate) state: InboxCountState,
     pub(crate) decisions: Option<HashSet<(Option<ProjectId>, DecisionId)>>,
     task: Option<Task<()>>,
+    refresh_pending: bool,
 }
 
 impl Default for WorkspaceInboxCount {
@@ -21,6 +22,7 @@ impl Default for WorkspaceInboxCount {
             state: InboxCountState::Loading,
             decisions: None,
             task: None,
+            refresh_pending: false,
         }
     }
 }
@@ -28,6 +30,7 @@ impl Default for WorkspaceInboxCount {
 impl WorkspaceInboxCount {
     pub(crate) fn fail(&mut self, cx: &mut Context<Self>) {
         drop(self.task.take());
+        self.refresh_pending = false;
         if self.decisions.is_none() {
             self.state = InboxCountState::Failed;
         }
@@ -35,7 +38,10 @@ impl WorkspaceInboxCount {
     }
 
     pub(crate) fn refresh(&mut self, data: RuntimeHostData, cx: &mut Context<Self>) {
-        drop(self.task.take());
+        if self.task.is_some() {
+            self.refresh_pending = true;
+            return;
+        }
         // Keep the last count on screen while it rereads, so the row does not blink.
         if !matches!(self.state, InboxCountState::Ready(_)) {
             self.state = InboxCountState::Loading;
@@ -78,11 +84,15 @@ impl WorkspaceInboxCount {
             };
             // The workspace may have closed while the read was in flight.
             this.update(cx, |this, cx| {
+                this.task = None;
                 if let Some(decisions) = decisions {
                     this.state = InboxCountState::Ready(decisions.len());
                     this.decisions = Some(decisions);
                 } else if this.decisions.is_none() {
                     this.state = InboxCountState::Failed;
+                }
+                if std::mem::take(&mut this.refresh_pending) {
+                    this.refresh(data, cx);
                 }
                 cx.notify();
             })

@@ -61,34 +61,31 @@ impl AppShell {
     pub(super) fn reconcile_decision_notifications(
         &mut self,
         current: std::collections::HashSet<(Option<hull_core::ProjectId>, hull_core::DecisionId)>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let window = self.window_handle;
-        let shell = cx.weak_entity();
-        cx.update_window(window, |_, window, app| {
-            shell.update(app, |shell, cx| {
-                if let Some(previous) = shell.actionable_decisions.replace(current.clone()) {
-                        for (project, decision) in previous.difference(&current) {
-                            let scope = project.map_or_else(|| "host".to_owned(), |id| id.to_string());
-                            cx.dismiss_system_notification(&format!("hull-decision-{scope}-{decision}")).detach();
-                        }
-                        for (project, decision) in current.difference(&previous) {
-                            let scope = project.map_or_else(|| "host".to_owned(), |id| id.to_string());
-                            let tag = format!("hull-decision-{scope}-{decision}");
-                            if window.is_window_active() {
-                                cx.dismiss_system_notification(&tag).detach();
-                            } else {
-                                cx.show_system_notification(gpui::SystemNotification {
-                                    tag: tag.into(), title: "Hull needs your input".into(),
-                                    body: "A decision is waiting for your answer. Open Hull to review it.".into(),
-                                    actions: Vec::new(),
-                                });
-                            }
-                        }
+        if let Some(previous) = self.actionable_decisions.replace(current.clone()) {
+            for (project, decision) in previous.difference(&current) {
+                let scope = project.map_or_else(|| "host".to_owned(), |id| id.to_string());
+                cx.dismiss_system_notification(&format!("hull-decision-{scope}-{decision}"))
+                    .detach();
+            }
+            for (project, decision) in current.difference(&previous) {
+                let scope = project.map_or_else(|| "host".to_owned(), |id| id.to_string());
+                let tag = format!("hull-decision-{scope}-{decision}");
+                if window.is_window_active() {
+                    cx.dismiss_system_notification(&tag).detach();
+                } else {
+                    cx.show_system_notification(gpui::SystemNotification {
+                        tag: tag.into(),
+                        title: "Hull needs your input".into(),
+                        body: "A decision is waiting for your answer. Open Hull to review it."
+                            .into(),
+                        actions: Vec::new(),
+                    });
                 }
-                cx.notify();
-            }).ok();
-        }).ok();
+            }
+        }
     }
 
     pub(super) fn refresh_change_home(
