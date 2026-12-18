@@ -2965,6 +2965,7 @@ pub(crate) struct NodeContext {
     pub(crate) code_block_highlighter: Option<Arc<CodeBlockHighlighterFn>>,
     pub(crate) table_actions: Option<Arc<TableActionsFn>>,
     pub(crate) image_source: Option<Arc<super::text_view::ImageSourceFn>>,
+    pub(crate) image_element: Option<Arc<super::text_view::ImageElementFn>>,
     pub(crate) link_click_handler: Option<Arc<LinkClickHandlerFn>>,
     /// Replaces each link before it is drawn; links are kept as written when
     /// `None`.
@@ -3291,20 +3292,14 @@ impl Paragraph {
                     );
                 }
                 let link_click_handler = node_cx.link_click_handler.clone();
-                // An image without a link opens itself.
-                let image_link = match image.link.as_ref() {
-                    Some(link) => node_cx.link(link, cx),
-                    None => node_cx.link(
-                        &LinkMark {
-                            url: image.url.to_string().into(),
-                            identifier: None,
-                            title: None,
-                        },
-                        cx,
-                    ),
-                };
+                let image_link = image.link.as_ref().and_then(|link| node_cx.link(link, cx));
                 let alt = image.alt.clone().unwrap_or_default();
-                let element = img(node_cx.image_source(image))
+                let custom = node_cx
+                    .image_element
+                    .as_ref()
+                    .and_then(|render| render(&image.url, &alt, cx));
+                let element = custom.unwrap_or_else(|| {
+                    img(node_cx.image_source(image))
                     .id(ix)
                     .object_fit(ObjectFit::Contain)
                     .max_w(relative(1.))
@@ -3314,7 +3309,8 @@ impl Paragraph {
                     .when_some(image_link, |this, link| {
                         linked_image(this, link.url, link_click_handler.clone())
                     })
-                    .into_any_element();
+                    .into_any_element()
+                });
                 child_nodes.push(match image.span {
                     Some(span) if node_cx.hit_testable => {
                         PaintedImage::new(element, span.start..span.end).into_any_element()

@@ -522,10 +522,9 @@ fn assistant_text(
 ) -> gpui::AnyElement {
     let weak = weak.clone();
     view.image_source(crate::transcript::images::markdown_image(weak.clone()))
+        .image_element(crate::transcript::images::markdown_thumbnail(weak.clone()))
         .on_link_click(move |url, _, window, cx| {
-            if !crate::transcript::images::open_markdown_image(&weak, url, window, cx) {
-                crate::transcript::links::open_link(&weak, url, None, window, cx);
-            }
+            crate::transcript::links::open_link(&weak, url, None, window, cx);
         })
         .selectable(true)
         .text_size(px(crate::theme::BODY_SIZE))
