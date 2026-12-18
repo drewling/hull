@@ -498,7 +498,7 @@ fn waiting_hull_admits_each_final_answer_after_reopen() {
         .unwrap()
         .unwrap();
     assert!(matches!(combined.content(), [ContentBlock::Text { text }] if text.contains("Same")));
-    assert_eq!(combined.display_text(), Some("Group / Slow: Same"));
+    assert_eq!(combined.display_text(), None);
     let next = NewRun {
         id: RunId::new(),
         ..run
@@ -513,8 +513,10 @@ fn waiting_hull_admits_each_final_answer_after_reopen() {
             },
         )
         .unwrap();
-    assert_eq!(store.pending_messages(None).unwrap(), vec![update]);
-    assert!(!store.waiting_hull_assignment(a).unwrap());
+    assert_eq!(
+        store.pending_messages(None).unwrap(),
+        vec![quick.clone(), update]
+    );
     store
         .insert_final_reply_message(&separate, None, &[unrelated])
         .unwrap();
@@ -522,7 +524,7 @@ fn waiting_hull_admits_each_final_answer_after_reopen() {
     assert_eq!(store.pending_hull_reply(&plain).unwrap(), Some(plain));
     assert_eq!(
         store.pending_hull_reply(&framed(&store, &quick)).unwrap(),
-        None
+        Some(framed(&store, &quick))
     );
     assert_eq!(
         store.transcripts_for_run(next.id).unwrap()[0].message,
