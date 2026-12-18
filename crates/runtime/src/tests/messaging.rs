@@ -2686,7 +2686,13 @@ async fn a_request_waits_for_the_command_its_turn_left_running() {
                 )
                 .await
                 .unwrap();
-            idle(&runtime, 3).await;
+            tokio::time::timeout(within, async {
+                while provider.request_count() < 3 || runtime.has_active_runs() {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
             runtime.shutdown(ShutdownMode::Drain).await.unwrap();
             assert_eq!(provider.request_count(), 3);
             continue;
