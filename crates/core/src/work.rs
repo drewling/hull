@@ -156,6 +156,14 @@ pub struct ClearedResults {
     pub tasks: Vec<TaskId>,
 }
 
+/// The current Delivered page and the first visible result for each child scope.
+#[derive(Clone, Debug)]
+pub struct ProjectCompletedWorkPage {
+    pub items: Vec<ProjectCompletedWorkItem>,
+    pub next_offset: Option<usize>,
+    pub summaries: Vec<(Scope, String)>,
+}
+
 /// Bounded Project Home row. Full outcome content is read through WorkOutcomePage.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ProjectCompletedWorkItem {

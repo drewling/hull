@@ -143,8 +143,9 @@ pub use host_config::{
 };
 pub use hull_core::{
     AwayBriefing, AwayIntervalId, AwayPolicy, AwayPolicyRevision, CommandId, DecisionHistoryPage,
-    PodId, PresenceMode, ProjectCompletedWorkItem, SeatModelRoute, SeatModelSelection,
-    SetPresenceInput, WorkEvidenceArtifactSelection, WorkOutcomeCursor, WorkOutcomePage,
+    PodId, PresenceMode, ProjectCompletedWorkItem, ProjectCompletedWorkPage, SeatModelRoute,
+    SeatModelSelection, SetPresenceInput, WorkEvidenceArtifactSelection, WorkOutcomeCursor,
+    WorkOutcomePage,
 };
 pub use hull_providers::ModelListCompleteness;
 #[cfg(feature = "test-support")]
@@ -157,7 +158,6 @@ pub use hull_providers::{
     ProviderFuture, ProviderId, ProviderModel, ProviderModelPricing, ProviderRequest,
     ProviderStream, Route, RouteId,
 };
-pub use project_active_work::ProjectCompletedWorkPage;
 pub use project_active_work::{
     ActiveWorkSeatFreshness, ProjectActiveWorkItem, ProjectActiveWorkSnapshot,
 };
