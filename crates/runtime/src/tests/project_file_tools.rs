@@ -546,7 +546,7 @@ async fn code_mode_keeps_oversized_output_and_the_effects_of_its_calls() {
             "throw",
             "code_mode",
             serde_json::json!({
-                "code":r#"text('kept'); const hidden = 'private'; await tools["project.write_file"]({path:"once.txt", content:"once", expected_hash:null}); throw new Error("late failure");"#
+                "code":r#"text('kept'); text('x'.repeat(100000)); const hidden = 'private'; await tools["project.write_file"]({path:"once.txt", content:"once", expected_hash:null}); throw new Error("late failure");"#
             }),
         ),
         tool_turn(
@@ -585,9 +585,12 @@ async fn code_mode_keeps_oversized_output_and_the_effects_of_its_calls() {
     assert_file_contents(&project_root.join("made.txt"), "done");
     let failure = format!("{:?}", outcomes.next().unwrap());
     assert!(
-        failure.contains("kept") && failure.contains("late failure"),
+        failure.contains("kept")
+            && failure.contains("late failure")
+            && failure.contains("Output truncated"),
         "{failure}"
     );
+    assert!(failure.len() < 70_000, "failure output must stay capped");
     assert!(!failure.contains("private"));
     assert_eq!(failure.matches("project.write_file: success").count(), 1);
     assert_file_contents(&project_root.join("once.txt"), "once");

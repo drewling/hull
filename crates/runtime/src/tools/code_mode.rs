@@ -42,7 +42,6 @@ const DESCRIPTION: &str = "Run JavaScript (an async function body; await and ret
 #[derive(Default)]
 pub(crate) struct OutputCache {
     entries: VecDeque<StoredOutput>,
-    bytes: usize,
 }
 
 struct StoredOutput {
@@ -445,7 +444,7 @@ fn run_worker(
     let result = run(
         &code,
         &names,
-        &schemas,
+        schemas,
         (cancellation.clone(), deadline),
         move |id, offset, max_bytes| {
             read_cached_output(&output_reader, output_run, id, offset, max_bytes)
@@ -515,17 +514,23 @@ fn run_worker(
             })
         },
     );
-    (
-        result.map(|output| {
-            retain_output(
-                &output_runtime,
-                output_run,
-                output,
-                call_summary(&summary_calls).len(),
-            )
-        }),
-        images.take(),
-    )
+    let reserved_bytes = call_summary(&summary_calls).len();
+    let result = match result {
+        Ok(output) => Ok(retain_output(
+            &output_runtime,
+            output_run,
+            output,
+            reserved_bytes,
+        )),
+        Err(RunFailure { message, output }) => {
+            let reserved_bytes = reserved_bytes + message.len();
+            Err(RunFailure {
+                output: retain_output(&output_runtime, output_run, output, reserved_bytes),
+                message,
+            })
+        }
+    };
+    (result, images.take())
 }
 
 async fn invoke(
@@ -627,24 +632,26 @@ fn retain_output(
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
             cache.entries.retain(|entry| entry.expires > Instant::now());
-            cache.bytes = cache.entries.iter().map(|entry| entry.text.len()).sum();
             let mut retained_end = total.min(OUTPUT_CACHE_BYTES);
             while !output.is_char_boundary(retained_end) {
                 retained_end -= 1;
             }
             let retained = output[..retained_end].to_owned();
             let id = uuid::Uuid::now_v7().to_string();
-            cache.bytes += retained.len();
             cache.entries.push_back(StoredOutput {
                 id: id.clone(),
                 run,
                 expires: Instant::now() + OUTPUT_EXPIRY,
                 text: retained,
             });
-            while cache.bytes > OUTPUT_CACHE_BYTES {
-                if let Some(entry) = cache.entries.pop_front() {
-                    cache.bytes -= entry.text.len();
-                }
+            while cache
+                .entries
+                .iter()
+                .map(|entry| entry.text.len())
+                .sum::<usize>()
+                > OUTPUT_CACHE_BYTES
+            {
+                cache.entries.pop_front();
             }
             id
         };
@@ -693,13 +700,13 @@ fn read_cached_output(
     id: String,
     offset: usize,
     max_bytes: usize,
-) -> Result<String, String> {
+) -> String {
     let mut cache = runtime
         .inner
         .code_outputs
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
-    Ok(read_cached_output_from(&mut cache, run, id, offset, max_bytes, Instant::now()).to_string())
+    read_cached_output_from(&mut cache, run, id, offset, max_bytes, Instant::now()).to_string()
 }
 
 fn read_cached_output_from(
@@ -711,7 +718,6 @@ fn read_cached_output_from(
     now: Instant,
 ) -> Value {
     cache.entries.retain(|entry| entry.expires > now);
-    cache.bytes = cache.entries.iter().map(|entry| entry.text.len()).sum();
     let Some(entry) = cache
         .entries
         .iter()
@@ -771,9 +777,9 @@ impl From<String> for RunFailure {
 fn run(
     code: &str,
     tools: &[String],
-    schemas: &[ToolSchema],
+    schemas: Vec<ToolSchema>,
     (cancellation, deadline): (CancellationToken, Rc<Cell<Instant>>),
-    read_output: impl Fn(String, usize, usize) -> Result<String, String> + 'static,
+    read_output: impl Fn(String, usize, usize) -> String + 'static,
     invoke: impl Fn(String, String) -> Result<String, String> + 'static,
 ) -> Result<String, RunFailure> {
     if code.len() > MAX_SCRIPT_BYTES {
@@ -794,25 +800,19 @@ fn run(
         ctx.globals()
             .set("__tool", bridge)
             .map_err(|error| error.to_string())?;
-        let output_reader = Function::new(ctx.clone(), move |id: String, offset: usize, max_bytes: usize| {
-            read_output(id, offset, max_bytes).map_err(|_| rquickjs::Error::Unknown)
+        let output_reader = Function::new(ctx.clone(), read_output).map_err(|error| error.to_string())?;
+        ctx.globals().set("__code_output", output_reader).map_err(|error| error.to_string())?;
+        let schema_reader = Function::new(ctx.clone(), move |name: String| {
+            schemas.iter().find(|schema| schema.name == name).map(|schema| schema.schema.to_string())
         })
         .map_err(|error| error.to_string())?;
-        ctx.globals().set("__code_output", output_reader).map_err(|error| error.to_string())?;
+        ctx.globals().set("__tool_schema", schema_reader).map_err(|error| error.to_string())?;
         let names = serde_json::to_string(tools).map_err(|error| error.to_string())?;
-        let schemas = serde_json::to_string(
-            &schemas
-                .iter()
-                .map(|schema| (&schema.name, &schema.schema))
-                .collect::<std::collections::BTreeMap<_, _>>(),
-        )
-        .map_err(|error| error.to_string())?;
         let prelude = format!(
             r#"globalThis.ALL_TOOLS = {names};
-const TOOL_SCHEMAS = {schemas};
 const output = [];
 globalThis.text = value => output.push(typeof value === 'string' ? value : JSON.stringify(value));
-globalThis.toolSchema = name => TOOL_SCHEMAS[name];
+globalThis.toolSchema = name => {{ const schema = __tool_schema(String(name)); return schema === undefined ? undefined : JSON.parse(schema); }};
 globalThis.codeOutput = (id, offset = 0, maxBytes = {OUTPUT_PAGE_BYTES}) => toolResult(__code_output(id, offset, maxBytes));
 const known = new Set(ALL_TOOLS);
 const toolResult = value => {{
@@ -868,11 +868,11 @@ mod tests {
         let output = run(
             "const result = await tools.example({when: 'soon'}); const page = codeOutput('retained', 3, 4); return {text: result.text, parsed: result.json.label, page: page.text, format: toolSchema('example').properties.when.format, outside: toolSchema('other') === undefined};",
             &["example".into()],
-            &[schema],
+            vec![schema],
             (CancellationToken::new(), Rc::new(Cell::new(Instant::now() + TOOL_RESULT_LIMIT))),
             |id, offset, max| {
                 assert_eq!((id.as_str(), offset, max), ("retained", 3, 4));
-                Ok(r#"{"status":"success","detail":{"content":[{"type":"text","value":{"text":"tail"}}]}}"#.into())
+                r#"{"status":"success","detail":{"content":[{"type":"text","value":{"text":"tail"}}]}}"#.into()
             },
             |_, _| Ok(r#"{"status":"success","detail":{"content":[{"type":"text","value":{"text":"{\"label\":\"readable\"}"}},{"type":"file","value":{"artifact":{"path":"x","content_hash":"x"},"name":"raw"}}]}}"#.into()),
         )
@@ -916,7 +916,6 @@ mod tests {
                 text: "before😀after".into(),
             }]
             .into(),
-            bytes: "before😀after".len(),
         };
         let page = read_cached_output_from(&mut cache, run, "retained".into(), 6, 32, now);
         assert_eq!(page["detail"]["content"][0]["value"]["text"], "😀after");
