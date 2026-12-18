@@ -636,7 +636,7 @@ fn an_unannounced_wake_survives_retention_when_another_command_finishes() {
     let first = finish();
     let age = || {
         let task = tasks.tasks.lock().unwrap().get(&first).cloned().unwrap();
-        task.state.lock().unwrap().finished_at =
+        task.state.lock().unwrap().retained_since =
             Some(std::time::Instant::now() - WAKE_TASK_RETENTION);
     };
     age();

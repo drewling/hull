@@ -70,13 +70,15 @@ struct ShellTaskState {
     last_stream: String,
     at_line_start: bool,
     active_permit: Option<OwnedSemaphorePermit>,
-    finished_at: Option<std::time::Instant>,
+    /// Set when the command finishes and reset once its completion message is saved; retention
+    /// counts from here.
+    retained_since: Option<std::time::Instant>,
 }
 
 impl ShellTaskState {
     fn outstanding(&self) -> bool {
         self.wake
-            && (self.finished_at.is_none()
+            && (self.retained_since.is_none()
                 || (!self.announced && !self.undelivered)
                 || self.saving.is_some())
     }
@@ -184,7 +186,7 @@ impl ShellTasks {
                 .filter_map(|(id, task)| {
                     let state = task.state.lock().ok()?;
                     (state.wake && state.announced && state.run_over && state.saving.is_none())
-                        .then_some((state.finished_at?, id))
+                        .then_some((state.retained_since?, id))
                 })
                 .min_by_key(|(at, _)| *at)
                 .ok_or(())?
@@ -230,7 +232,7 @@ impl ShellTasks {
                 last_stream: "stdout".to_owned(),
                 at_line_start: true,
                 active_permit: None,
-                finished_at: None,
+                retained_since: None,
             }),
             join: AsyncMutex::new(None),
         });
@@ -297,7 +299,7 @@ impl ShellTasks {
         let Ok(mut state) = task.state.lock() else {
             return false;
         };
-        if state.finished_at.is_some() || task.cancellation.is_cancelled() {
+        if state.retained_since.is_some() || task.cancellation.is_cancelled() {
             return false;
         }
         state.wake = true;
@@ -316,7 +318,7 @@ impl ShellTasks {
                 !state.wake
                     || !state.announced
                     || state
-                        .finished_at
+                        .retained_since
                         .is_none_or(|at| at.elapsed() < WAKE_TASK_RETENTION)
             })
         });
@@ -340,7 +342,7 @@ impl ShellTasks {
             completion.detail
         };
         state.cleanup_complete = completion.cleanup_complete;
-        state.finished_at = Some(std::time::Instant::now());
+        state.retained_since = Some(std::time::Instant::now());
         // Stopping the command wakes nobody.
         state.announced |= state.status == "cancelled";
         let wakes = state.wake && !state.announced;
@@ -556,7 +558,7 @@ impl ShellTasks {
             if saved {
                 // Give the queued message a full retention window even after a long wait.
                 state.announced = true;
-                state.finished_at = Some(std::time::Instant::now());
+                state.retained_since = Some(std::time::Instant::now());
             }
             if let Some(done) = state.saving.take() {
                 done.cancel();
@@ -571,7 +573,7 @@ impl ShellTasks {
             let mut state = task.state.lock().unwrap_or_else(PoisonError::into_inner);
             state.undelivered = state.wake
                 && state.run_over
-                && state.finished_at.is_some()
+                && state.retained_since.is_some()
                 && !state.announced
                 && state.saving.is_none();
         }
@@ -603,14 +605,14 @@ impl ShellTasks {
                     || !state.run_over
                     || state.announced
                     || state.saving.is_some()
-                    || state.finished_at.is_none()
+                    || state.retained_since.is_none()
                 {
                     return None;
                 }
                 state.saving = Some(CancellationToken::new());
                 state.undelivered = false;
                 Some((
-                    state.finished_at,
+                    state.retained_since,
                     ShellCompletion {
                         id: id.clone(),
                         run: task.run,
