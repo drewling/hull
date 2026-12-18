@@ -2,7 +2,7 @@ use crate::{Runtime, RuntimeError};
 use hull_core::{
     ContentBlock, ProjectId, Role, RunId, RunState, SeatId, TaskId, ToolCall, ToolOutcome,
 };
-use hull_store::{ChatHistoryPosition, ChatHistorySource, Store};
+use hull_store::{ChatHistoryCandidate, ChatHistoryPosition, ChatHistorySource, Store};
 use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -285,72 +285,38 @@ fn search_page(
     cursor: Option<Cursor>,
 ) -> Result<ChatHistoryPage, RuntimeError> {
     let mut matches = Vec::new();
+    // Where the next page starts; `None` once history is exhausted.
     let mut next = cursor;
-    for _ in 0..SCAN_BATCHES {
+    'scan: for _ in 0..SCAN_BATCHES {
+        let start = next.take();
         let rows = store
             .chat_history_candidates(
                 project,
                 seat,
-                next.as_ref().map(|cursor| &cursor.position),
+                start.as_ref().map(|cursor| &cursor.position),
                 u32::from(SCAN_RECORDS) + 1,
             )
             .map_err(RuntimeError::from_store)?;
-        let mut after_batch = None;
-        for (index, row) in rows.into_iter().enumerate() {
-            if index == usize::from(SCAN_RECORDS) {
-                after_batch = Some(Cursor {
-                    position: row.position,
-                    skip_blocks: 0,
-                });
-                break;
-            }
-            let skip = next
+        next = rows.get(usize::from(SCAN_RECORDS)).map(|row| Cursor {
+            position: row.position.clone(),
+            skip_blocks: 0,
+        });
+        for row in rows.iter().take(usize::from(SCAN_RECORDS)) {
+            let skip = start
                 .as_ref()
                 .filter(|cursor| cursor.position == row.position)
                 .map_or(0, |cursor| cursor.skip_blocks);
-            let messages = match row.source {
-                ChatHistorySource::Transcript(message) => vec![message],
-                ChatHistorySource::TaskInput(input) => {
-                    let mut authored = Vec::new();
-                    for message in input {
-                        if message.role() == Role::User
-                            && !store
-                                .task_transcript_contains(row.run, message.id())
-                                .map_err(RuntimeError::from_store)?
-                        {
-                            authored.push(message);
-                        }
-                    }
-                    authored
-                }
-            };
-            let blocks = messages
-                .iter()
-                .filter(|message| matches!(message.role(), Role::User | Role::Assistant))
-                .flat_map(|message| {
-                    message
-                        .content()
-                        .iter()
-                        .filter_map(move |block| match block {
-                            ContentBlock::Text { text } => Some((message.role(), text)),
-                            _ => None,
-                        })
-                });
-            for (block, (role, text)) in blocks.enumerate().skip(skip) {
+            let blocks = row_text_blocks(store, row)?;
+            for (block, (role, text)) in blocks.into_iter().enumerate().skip(skip) {
                 let Some(hit) = matcher.find(text) else {
                     continue;
                 };
                 if matches.len() == PAGE_MATCHES {
-                    return Ok(ChatHistoryPage {
-                        matches,
-                        next_cursor: Some(
-                            json!(Cursor {
-                                position: row.position,
-                                skip_blocks: block,
-                            })
-                            .to_string(),
-                        ),
+                    next = Some(Cursor {
+                        position: row.position.clone(),
+                        skip_blocks: block,
                     });
+                    break 'scan;
                 }
                 let excerpt = excerpt(text, hit.start());
                 matches.push(ChatHistoryMatch {
@@ -365,24 +331,51 @@ fn search_page(
                 });
             }
         }
-        let Some(after_batch) = after_batch else {
-            return Ok(ChatHistoryPage {
-                matches,
-                next_cursor: None,
-            });
-        };
-        if !matches.is_empty() {
-            return Ok(ChatHistoryPage {
-                matches,
-                next_cursor: Some(json!(after_batch).to_string()),
-            });
+        if !matches.is_empty() || next.is_none() {
+            break;
         }
-        next = Some(after_batch);
     }
     Ok(ChatHistoryPage {
         matches,
         next_cursor: next.map(|cursor| json!(cursor).to_string()),
     })
+}
+
+/// The user and assistant text blocks a history row adds, in order. A task input adds only the
+/// user messages its transcript does not already hold.
+fn row_text_blocks<'row>(
+    store: &Store,
+    row: &'row ChatHistoryCandidate,
+) -> Result<Vec<(Role, &'row str)>, RuntimeError> {
+    let messages = match &row.source {
+        ChatHistorySource::Transcript(message) => vec![message],
+        ChatHistorySource::TaskInput(input) => {
+            let mut authored = Vec::new();
+            for message in input {
+                if message.role() == Role::User
+                    && !store
+                        .task_transcript_contains(row.run, message.id())
+                        .map_err(RuntimeError::from_store)?
+                {
+                    authored.push(message);
+                }
+            }
+            authored
+        }
+    };
+    Ok(messages
+        .into_iter()
+        .filter(|message| matches!(message.role(), Role::User | Role::Assistant))
+        .flat_map(|message| {
+            message
+                .content()
+                .iter()
+                .filter_map(move |block| match block {
+                    ContentBlock::Text { text } => Some((message.role(), text.as_str())),
+                    _ => None,
+                })
+        })
+        .collect())
 }
 
 fn excerpt(text: &str, hit: usize) -> &str {
