@@ -78,10 +78,6 @@ impl Runtime {
 
     /// Caller holds the host MCP mutation permit and an admitted public-operation token.
     pub(crate) async fn refresh_host_mcp(&self) -> Result<(), RuntimeError> {
-        self.refresh_host_mcp_inner().await
-    }
-
-    async fn refresh_host_mcp_inner(&self) -> Result<(), RuntimeError> {
         let data_dir = self
             .inner
             .hook_config_paths
