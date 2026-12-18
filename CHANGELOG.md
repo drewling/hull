@@ -2,6 +2,22 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.23 (2026-12-18) — Second Wind
+
+### Improved
+
+- If a connection drops before a reply starts, Hull shows when it will retry. You can stop the run or send a correction while it waits. An outage no longer sends Hull through every model on the same connection.
+- Hull can pick up a teammate’s answer while other seats are still working. A seat can also interrupt outdated work with an update that needs no reply.
+- Asking for a skill leaves the seat’s full allowance of tool rounds available for the task.
+- Long runs with frequent tool calls and Work Plan edits do less work to refresh the project view.
+
+### Fixed
+
+- Switching seats closes the file viewer and Work Plan. Returning to a seat keeps its draft and plan intact.
+- Relative file links use the seat’s working folder. Hull flags ambiguous project links and can show saved images from tool results.
+- Failed responses keep their explanation when you switch chats or reopen Hull. Connection failures and invalid responses have separate messages.
+- When Hull switches models, it uses the new model’s settings and recalculates how much conversation fits.
+
 ## v0.1.1-beta.22 (2026-12-18) — The Latest Edition
 
 ### Fixed
