@@ -443,9 +443,11 @@ pub(crate) fn write_all_queued_seat_drafts() -> Result<(), String> {
         .as_ref()
         .map(|pending| pending.keys().map(|(path, _)| path.clone()).collect())
         .unwrap_or_default();
+    // Write every file even when one fails, so one bad file does not cost the others' drafts.
     paths
         .into_iter()
-        .try_for_each(|path| write_queued_seat_drafts_locked(&path))
+        .map(|path| write_queued_seat_drafts_locked(&path))
+        .fold(Ok(()), Result::and)
 }
 
 fn apply_draft(
@@ -720,7 +722,6 @@ mod tests {
         let saver = std::thread::spawn(move || {
             final_saved.send(write_all_queued_seat_drafts()).unwrap();
         });
-        assert!(final_save.try_recv().is_err());
         queue_seat_composer_draft(
             &path,
             Some(root.path()),

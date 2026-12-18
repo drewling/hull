@@ -589,13 +589,16 @@ pub(crate) async fn save_drafts_and_quit(cx: &mut AsyncApp) {
                 .ok()
         });
         let Some(response) = response else {
-            tracing::warn!("could not show draft-save prompt before exit");
-            return;
+            tracing::warn!("could not show draft-save prompt before exit; quitting");
+            break;
         };
         match response.await {
             Ok(0) => continue,
-            Ok(1) => break,
-            _ => return,
+            Ok(_) => break,
+            Err(error) => {
+                tracing::warn!(%error, "draft-save prompt failed before exit; quitting");
+                break;
+            }
         }
     }
     cx.update(|cx| cx.quit());
