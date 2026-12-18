@@ -133,9 +133,17 @@ pub(super) fn project_scope_view(
                     .find(|item| item.id == mission_id)?;
                 if let Some(slice_id) = scope.slice() {
                     let slice = mission.slices.iter().find(|item| item.id == slice_id)?;
-                    Some((slice.name.as_str(), slice.needs_you_count))
+                    Some((
+                        slice.name.as_str(),
+                        slice.needs_you_count,
+                        mission.goal.as_deref(),
+                    ))
                 } else {
-                    Some((mission.name.as_str(), mission.needs_you_count))
+                    Some((
+                        mission.name.as_str(),
+                        mission.needs_you_count,
+                        mission.goal.as_deref(),
+                    ))
                 }
             }
             _ => None,
@@ -204,7 +212,7 @@ pub(super) fn project_scope_view(
         .flex_col()
         .w_full()
         .gap(px(PROJECT_HOME_SECTION_GAP));
-    content = if let Some((name, needs_you_count)) = resolved {
+    content = if let Some((name, needs_you_count, goal)) = resolved {
         let scoped_items = model.and_then(|model| match &model.active_work {
             ProjectHomeSection::Ready(snapshot) => Some(
                 snapshot
@@ -227,6 +235,17 @@ pub(super) fn project_scope_view(
             .w_full()
             .gap(px(spacing::XS))
             .child(page_title(name.to_owned()))
+            .when_some(
+                goal.filter(|goal| !goal.trim().is_empty()),
+                |heading, goal| {
+                    heading.child(
+                        div()
+                            .text_size(px(META_SIZE))
+                            .text_color(theme.text_muted)
+                            .child(goal.to_owned()),
+                    )
+                },
+            )
             .when(needs_you_count > 0, |heading| {
                 let label = format!("{needs_you_count} waiting on you");
                 heading.child(
@@ -784,8 +803,8 @@ fn project_home_sections(
         )
     };
     sections
-        .children(input.completed_results.cloned())
         .children(missions)
+        .children(input.completed_results.cloned())
 }
 
 pub(super) fn project_home_section(

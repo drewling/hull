@@ -2,7 +2,7 @@ use super::*;
 use crate::hull_row::HullRow;
 use crate::theme::ActiveHullTheme as _;
 
-const PROJECT_SCOPE_SLICE_ROW_HEIGHT: f32 = 36.0;
+const PROJECT_SCOPE_SLICE_ROW_HEIGHT: f32 = 52.0;
 
 pub(super) fn project_scope_slices(
     model: Option<&ProjectHomeModel>,
@@ -36,8 +36,15 @@ pub(super) fn project_scope_slices(
             continue;
         };
         let waiting = slice.needs_you_count;
+        let goal = mission
+            .goal
+            .as_deref()
+            .filter(|goal| !goal.trim().is_empty());
         let accessible_label = if waiting == 0 {
-            format!("Open slice {}", slice.name)
+            goal.map_or_else(
+                || format!("Open slice {}", slice.name),
+                |goal| format!("Open slice {}, {goal}", slice.name),
+            )
         } else {
             format!("Open slice {}, {waiting} waiting on you", slice.name)
         };
@@ -69,9 +76,23 @@ pub(super) fn project_scope_slices(
                         div()
                             .flex_1()
                             .min_w_0()
-                            .truncate()
-                            .text_color(theme.accent)
-                            .child(slice.name.clone()),
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_color(theme.accent)
+                                    .child(slice.name.clone()),
+                            )
+                            .when_some(goal, |content, goal| {
+                                content.child(
+                                    div()
+                                        .truncate()
+                                        .text_size(px(META_SIZE))
+                                        .text_color(theme.text_muted)
+                                        .child(goal.to_owned()),
+                                )
+                            }),
                     )
                     .when(waiting > 0, |row| {
                         row.child(

@@ -212,14 +212,9 @@ fn render_result_row(
             .gap(px(spacing::XS))
             .px(px(spacing::MD))
             .py(px(spacing::SM))
-            .child(
-                h_flex()
-                    .items_start()
-                    .gap(px(spacing::SM))
-                    .child(div().flex_1().min_w_0().child(title))
-                    .child(div().flex_shrink_0().child(actions)),
-            )
-            .child(result),
+            .child(title)
+            .child(result)
+            .child(actions),
         cx,
     )
     .into_any_element()
