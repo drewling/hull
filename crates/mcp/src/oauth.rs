@@ -1,5 +1,6 @@
 //! OAuth for Streamable HTTP servers: a file credential store and the loopback browser sign-in.
 
+use hull_core::oauth_callback::{CONNECTION_TIMEOUT, Header, MAX_ATTEMPTS};
 use std::{
     io::{self, Write as _},
     os::unix::fs::DirBuilderExt as _,
@@ -25,9 +26,6 @@ use crate::McpError;
 /// `website/oauth/client.json`.
 const CLIENT_METADATA_URL: &str = "https://drewling.github.io/hull/oauth/client.json";
 const CALLBACK_TIMEOUT: Duration = Duration::from_secs(300);
-const CONNECTION_READ_TIMEOUT: Duration = Duration::from_secs(5);
-const MAX_REQUEST_BYTES: usize = 8 * 1024;
-const MAX_CALLBACK_ATTEMPTS: usize = 5;
 
 /// Tokens for one endpoint, in a private file named by the endpoint's hash so every server
 /// that points at the same URL shares one sign-in.
@@ -196,17 +194,25 @@ pub async fn sign_in(
 
 /// Returns the request target of the first loopback `GET /callback`, answering every request.
 async fn wait_for_callback(listener: &TcpListener) -> Option<String> {
-    for _ in 0..MAX_CALLBACK_ATTEMPTS {
+    for _ in 0..MAX_ATTEMPTS {
         let (mut stream, address) = listener.accept().await.ok()?;
         if !address.ip().is_loopback() {
             continue;
         }
-        let Ok(request) =
-            timeout(CONNECTION_READ_TIMEOUT, read_callback_request(&mut stream)).await
+        let Ok(target) = timeout(CONNECTION_TIMEOUT, async {
+            let mut header = Header::default();
+            let mut buffer = [0; 1024];
+            loop {
+                let n = stream.read(&mut buffer).await.ok()?;
+                if let std::ops::ControlFlow::Break(head) = header.push(&buffer[..n]) {
+                    break head.and_then(callback_target);
+                }
+            }
+        })
+        .await
         else {
             continue;
         };
-        let target = std::str::from_utf8(&request).ok().and_then(callback_target);
         let reply = hull_core::sign_in_page::sign_in_response(target.is_some());
         if let Err(error) = stream.write_all(reply.as_bytes()).await {
             tracing::warn!(kind = ?error.kind(), "could not answer the MCP sign-in callback");
@@ -218,20 +224,6 @@ async fn wait_for_callback(listener: &TcpListener) -> Option<String> {
     None
 }
 
-async fn read_callback_request(stream: &mut tokio::net::TcpStream) -> Vec<u8> {
-    let mut request = Vec::new();
-    let mut chunk = [0_u8; 1024];
-    while !request.windows(4).any(|window| window == b"\r\n\r\n")
-        && request.len() < MAX_REQUEST_BYTES
-    {
-        match stream.read(&mut chunk).await {
-            Ok(count) if count > 0 => request.extend_from_slice(&chunk[..count]),
-            _ => break,
-        }
-    }
-    request
-}
-
 fn callback_target(request: &str) -> Option<String> {
     let (method, target, _) = hull_core::oauth_callback::request_line(request)?;
     let query = target.strip_prefix("/callback?")?;
@@ -241,6 +233,26 @@ fn callback_target(request: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn idle_browser_connection_leaves_room_for_redirect() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let _idle = tokio::net::TcpStream::connect(address).await.unwrap();
+        let mut redirect = tokio::net::TcpStream::connect(address).await.unwrap();
+        redirect
+            .write_all(
+                format!("GET /callback?code=test&state=valid HTTP/1.1\r\nHost: {address}\r\n\r\n")
+                    .as_bytes(),
+            )
+            .await
+            .unwrap();
+        let target = timeout(Duration::from_secs(3), wait_for_callback(&listener))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(target, "/callback?code=test&state=valid");
+    }
 
     #[tokio::test]
     async fn credentials_round_trip_through_a_private_file_and_clear() {
