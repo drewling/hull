@@ -4,7 +4,8 @@ use hull_runtime::commands::{CommandEntry, CommandKind, CommandScope};
 
 /// Higher scores appear first. Search only ranks visible entries, never resolves an invocation.
 pub(crate) fn command_score(name: &str, description: &str, query: &str) -> Option<i32> {
-    let query = query.trim().trim_start_matches('/');
+    let query = query.trim().trim_start_matches('/').to_lowercase();
+    let query = query.as_str();
     if query.is_empty() {
         return Some(0);
     }
@@ -129,6 +130,7 @@ mod tests {
     fn skill_search_ranks_names_before_task_words_and_typos() {
         let score = |query| command_score("aside", "Drive a web-browser checkout", query);
         assert!(score("aside") > score("asi"));
+        assert_eq!(score("/ASI"), score("asi"));
         assert!(score("asi") > score("browser"));
         assert_eq!(score("checkout-web"), score("web checkout"));
         assert!(score("browser") > score("broswer"));

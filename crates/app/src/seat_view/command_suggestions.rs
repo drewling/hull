@@ -964,15 +964,8 @@ fn command_suggestion_indices(registry: &CommandRegistry, query: &str) -> Vec<us
             .enumerate()
             .filter(|(_, entry)| CommandOrigin::of(entry) == source)
             .filter_map(|(index, entry)| {
-                let score = if source == CommandOrigin::BuiltIn {
-                    entry
-                        .name
-                        .starts_with(query)
-                        .then_some(if entry.name == query { 500 } else { 400 })?
-                } else {
-                    crate::command_origin::command_score(&entry.name, &entry.description, query)?
-                };
-                Some((score, index))
+                crate::command_origin::command_score(&entry.name, &entry.description, query)
+                    .map(|score| (score, index))
             })
             .collect::<Vec<_>>();
         matches.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
