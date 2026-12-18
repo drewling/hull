@@ -90,6 +90,16 @@ pub struct SeatViewSnapshot {
     pub seats: Vec<SeatView>,
 }
 
+/// One bounded durable seat projection page.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct SeatViewPage {
+    pub project: ProjectId,
+    pub observed_at: Timestamp,
+    pub availability: Result<(), ViewError>,
+    pub seats: Vec<SeatView>,
+    pub next_cursor: Option<crate::ProjectSeatCursor>,
+}
+
 /// Opaque continuation for a stable, bounded transcript read. The high-water sequence is fixed
 /// by the first page, so later transcript commits do not shift an in-progress pagination session.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

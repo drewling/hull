@@ -137,7 +137,7 @@ fn project_seat_view(
     })
 }
 
-fn seat_view_snapshot_in_transaction(
+pub(crate) fn seat_view_snapshot_in_transaction(
     transaction: &Transaction<'_>,
     project: ProjectId,
     limit: usize,
@@ -213,6 +213,93 @@ fn seat_view_snapshot_in_transaction(
         observed_at,
         availability: Ok(()),
         seats,
+    })
+}
+
+pub(crate) fn seat_view_page_in_transaction(
+    transaction: &Transaction<'_>,
+    project: ProjectId,
+    after: Option<&hull_core::ProjectSeatCursor>,
+    limit: usize,
+) -> Result<hull_core::SeatViewPage, StoreError> {
+    if limit == 0
+        || limit > MAX_SEAT_VIEW_LIMIT
+        || after.is_some_and(|cursor| cursor.project != project)
+    {
+        return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
+    }
+    let exists: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1)",
+        [project.to_string()],
+        |row| row.get(0),
+    )?;
+    if !exists {
+        return Err(StoreError::Project(crate::ProjectErrorKind::NotFound));
+    }
+    let mut statement = transaction.prepare("SELECT seats.id,seats.name,seats.icon,pods.id,pods.name,seats.created_at FROM seats LEFT JOIN pods ON pods.id=seats.pod_id WHERE seats.project_id=?1 AND (?2 IS NULL OR seats.created_at>?2 OR (seats.created_at=?2 AND seats.id>?3)) ORDER BY seats.created_at,seats.id LIMIT ?4")?;
+    let rows = statement.query_map(
+        rusqlite::params![
+            project.to_string(),
+            after.map(|c| c.created_at.as_str()),
+            after.map(|c| c.seat.to_string()),
+            i64::try_from(limit + 1).map_err(|e| StoreError::caused(
+                StoreError::Read(crate::ReadErrorKind::LimitExceeded),
+                e
+            ))?
+        ],
+        |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, Option<String>>(3)?,
+                row.get::<_, Option<String>>(4)?,
+                row.get::<_, String>(5)?,
+            ))
+        },
+    )?;
+    let usage = crate::usage::usage_totals_in(transaction, project, UsageBy::Seat, None)?;
+    let mut seats = Vec::with_capacity(limit);
+    let mut next_cursor = None;
+    for row in rows {
+        let (seat_text, name, icon, pod_id, pod_name, created_at) = row?;
+        if seats.len() == limit {
+            break;
+        }
+        let seat = parse_id::<SeatId>(&seat_text)?;
+        let pod = match (pod_id, pod_name) {
+            (Some(id), Some(name)) => Some(hull_core::SeatPod {
+                id: parse_id(&id)?,
+                name: escape_c0_and_del(&name),
+            }),
+            _ => None,
+        };
+        let totals = usage
+            .iter()
+            .find(|totals| totals.subject == UsageSubject::Seat(seat))
+            .copied()
+            .unwrap_or(UsageTotals::empty(UsageSubject::Seat(seat)));
+        seats.push(project_seat_view(
+            transaction,
+            project,
+            seat,
+            (&name, icon),
+            pod,
+            totals,
+        )?);
+        next_cursor = Some(hull_core::ProjectSeatCursor {
+            project,
+            created_at,
+            seat,
+        });
+    }
+    let has_more: bool = transaction.query_row("SELECT EXISTS(SELECT 1 FROM seats WHERE project_id=?1 AND (?2 IS NULL OR created_at>?2 OR (created_at=?2 AND id>?3)))", rusqlite::params![project.to_string(), next_cursor.as_ref().map(|c| c.created_at.as_str()), next_cursor.as_ref().map(|c| c.seat.to_string())], |row| row.get(0))?;
+    Ok(hull_core::SeatViewPage {
+        project,
+        observed_at: Timestamp::now(),
+        availability: Ok(()),
+        seats,
+        next_cursor: has_more.then_some(next_cursor).flatten(),
     })
 }
 

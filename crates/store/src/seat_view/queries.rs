@@ -1,11 +1,27 @@
 use super::{
     MAX_SEAT_VIEW_LIMIT, MAX_TRANSCRIPT_PAGE_BYTES, MAX_TRANSCRIPT_PAGE_LIMIT, ProjectId,
     SeatViewSnapshot, Store, StoreError, TransactionBehavior, TranscriptCursor,
-    TranscriptMessageBlock, TranscriptPage, parse_id, seat_view_snapshot_in_transaction,
+    TranscriptMessageBlock, TranscriptPage, parse_id, seat_view_page_in_transaction,
+    seat_view_snapshot_in_transaction,
 };
 use rusqlite::{OptionalExtension, params};
 
 impl Store {
+    pub fn seat_view_page(
+        &self,
+        project: ProjectId,
+        after: Option<hull_core::ProjectSeatCursor>,
+        limit: usize,
+    ) -> Result<hull_core::SeatViewPage, StoreError> {
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            let page = seat_view_page_in_transaction(&transaction, project, after.as_ref(), limit)?;
+            transaction.commit()?;
+            Ok(page)
+        })
+    }
+
     /// Returns the complete durable seat projection from one `SQLite` snapshot.
     ///
     /// The snapshot is whole-or-error. Runtime-only control axes remain `Unknown` in this Store

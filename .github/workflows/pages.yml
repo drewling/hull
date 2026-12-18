@@ -47,11 +47,15 @@ jobs:
             add | [.[] | select(.draft | not) | . as $release |
               select([.assets[].name] | index("Hull-\($release.tag_name)-macos-arm64.zip") and index("SHA256SUMS.txt"))] |
             if length == 0 then empty else max_by(.tag_name | version).tag_name end')
-          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || exit 1
           releases=https://github.com/drewling/hull/releases
-          sed -i "s|$releases\">Download|$releases/tag/$tag\">Download|g" website/*.html website/compare/*.html
-          sed -i "s|$releases'|$releases/tag/$tag'|g" 'guide/app/[[...slug]]/layout.tsx'
-          grep -Fq "$releases/tag/$tag" website/index.html
+          if [[ -n "$tag" ]]; then
+            [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || exit 1
+            sed -i "s|$releases\">Download|$releases/tag/$tag\">Download|g" website/*.html website/compare/*.html
+            sed -i "s|$releases'|$releases/tag/$tag'|g" 'guide/app/[[...slug]]/layout.tsx'
+            grep -Fq "$releases/tag/$tag" website/index.html
+          else
+            grep -Fq "$releases\">Download" website/index.html
+          fi
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24

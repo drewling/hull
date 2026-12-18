@@ -69,7 +69,11 @@ enum Command {
     /// Show project, seat and wake counts.
     Status,
     /// List seats.
-    Seats,
+    Seats {
+        /// Continue with the `next_cursor` returned by the previous page.
+        #[arg(long)]
+        cursor: Option<String>,
+    },
     /// List projects.
     Projects {
         /// Continue at the `next_offset` returned by the previous page.
@@ -280,7 +284,7 @@ fn command_request(command: Command) -> Result<CliCommand, ParseError> {
     Ok(match command {
         Command::Run { idle_after_seconds } => CliCommand::Run { idle_after_seconds },
         Command::Status => CliCommand::Status,
-        Command::Seats => CliCommand::Seats,
+        Command::Seats { cursor } => CliCommand::Seats { cursor },
         Command::Projects { offset } => CliCommand::Projects { offset },
         Command::Seat { seat, command } => seat_request(seat, command)?,
         Command::Work { command } => work_request(command)?,

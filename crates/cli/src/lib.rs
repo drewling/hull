@@ -79,7 +79,9 @@ pub enum CliCommand {
         idle_after_seconds: Option<u64>,
     },
     Status,
-    Seats,
+    Seats {
+        cursor: Option<String>,
+    },
     SeatTranscript {
         seat: String,
         cursor: Option<hull_core::TranscriptCursor>,
@@ -207,19 +209,18 @@ pub async fn execute_with_cancellation(
             "run and mcp require the foreground command runner".into(),
         )),
         CliCommand::Status => status(runtime, project?).await,
-        CliCommand::Seats => {
-            let project = project?;
-            let mut seats = Vec::new();
-            let mut after = None;
-            loop {
-                let page = runtime
-                    .project_seat_page(project, after, ROSTER_LIMIT)
-                    .await?;
-                seats.extend(page.seats);
-                let Some(next) = page.next_cursor else { break };
-                after = Some(next);
-            }
-            Ok(json!({ "project": project, "seats": seats }))
+        CliCommand::Seats { cursor } => {
+            let cursor = cursor
+                .as_deref()
+                .map(serde_json::from_str)
+                .transpose()
+                .map_err(|_| CliError("invalid seat cursor JSON".into()))?;
+            serde_json::to_value(
+                runtime
+                    .seat_view_page(project?, cursor, ROSTER_LIMIT)
+                    .await?,
+            )
+            .map_err(|error| json_error(&error))
         }
         CliCommand::SeatTranscript { seat, cursor } => {
             transcript::transcript(runtime, project?, seat, *cursor, cancellation).await
@@ -290,17 +291,19 @@ async fn load_host_routes(data_dir: &Path) -> Result<hull_runtime::HostProviderR
 
 async fn status(runtime: &Runtime, project: ProjectId) -> Result<Value, CliError> {
     let work = runtime.project_work_page(project, None, 1).await?;
-    let mut seat_count = 0;
+    let (mut seat_count, mut running_seats) = (0, 0);
     let mut after: Option<ProjectSeatCursor> = None;
     loop {
-        let page = runtime
-            .project_seat_page(project, after, ROSTER_LIMIT)
-            .await?;
+        let page = runtime.seat_view_page(project, after, ROSTER_LIMIT).await?;
         seat_count += page.seats.len();
+        running_seats += page
+            .seats
+            .iter()
+            .filter(|seat| seat.execution == hull_core::ExecutionState::Running)
+            .count();
         let Some(next) = page.next_cursor else { break };
         after = Some(next);
     }
-    let snapshot = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await;
     let wakes = runtime
         .pending_wakes_due(project, Timestamp::now(), ROSTER_LIMIT)
         .await?;
@@ -308,8 +311,7 @@ async fn status(runtime: &Runtime, project: ProjectId) -> Result<Value, CliError
         "project": project,
         "tasks": work.pending_count,
         "seats": seat_count,
-        "running_seats": snapshot.as_ref().ok().map(|seats| seats.seats.iter().filter(|seat| seat.execution == hull_core::ExecutionState::Running).count()),
-        "running_seats_partial": snapshot.is_err(),
+        "running_seats": running_seats,
         "due_wakes": wakes.len(),
     }))
 }

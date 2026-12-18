@@ -31,7 +31,7 @@ impl ProjectUse {
             }
             CliCommand::Pipe { .. } => Self::Prompt,
             CliCommand::Status
-            | CliCommand::Seats
+            | CliCommand::Seats { .. }
             | CliCommand::SeatTranscript { .. }
             | CliCommand::Projects { .. }
             | CliCommand::WorkList { .. }

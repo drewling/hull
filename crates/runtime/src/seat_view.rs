@@ -315,4 +315,14 @@ impl Runtime {
             snapshot
         })
     }
+
+    pub async fn seat_view_page(
+        &self,
+        project: ProjectId,
+        after: Option<hull_core::ProjectSeatCursor>,
+        limit: usize,
+    ) -> Result<hull_core::SeatViewPage, RuntimeError> {
+        self.store_call(move |store| store.seat_view_page(project, after, limit))
+            .await
+    }
 }
