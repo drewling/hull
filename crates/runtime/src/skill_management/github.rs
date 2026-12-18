@@ -63,7 +63,13 @@ impl Runtime {
             let _: GitHubSkillAgentInstallConfiguration = read_configuration(&path)?;
             write_configuration(&path, &GitHubSkillAgentInstallConfiguration { enabled })
         })
-        .await
+        .await?;
+        drop(
+            self.inner
+                .changes
+                .send(crate::RuntimeChange::Tools { project: None }),
+        );
+        Ok(())
     }
 
     /// Lists user-added public GitHub sources and unpersisted repository suggestions.
@@ -257,11 +263,16 @@ mod tests {
         )
         .unwrap();
         assert!(!runtime.github_skill_agent_install_enabled().await.unwrap());
+        let mut changes = runtime.subscribe_changes();
         runtime
             .set_github_skill_agent_install_enabled(true)
             .await
             .unwrap();
         assert!(runtime.github_skill_agent_install_enabled().await.unwrap());
+        assert!(matches!(
+            changes.recv().await.unwrap(),
+            crate::RuntimeChange::Tools { project: None }
+        ));
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
         drop(runtime);
 

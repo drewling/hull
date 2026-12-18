@@ -266,6 +266,7 @@ impl Runtime {
             project,
             decision: None,
         }));
+        drop(self.inner.changes.send(RuntimeChange::Tools { project }));
         self.inner.routine_scheduler_changed.notify_one();
     }
 

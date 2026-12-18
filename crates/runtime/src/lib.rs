@@ -396,6 +396,8 @@ pub enum RuntimeChange {
         project: Option<ProjectId>,
         decision: Option<DecisionId>,
     },
+    /// The tools offered to a run in this scope may have changed.
+    Tools { project: Option<ProjectId> },
     /// A seat todo plan was saved. It leaves projects, decisions and questions untouched.
     Todo {
         project: Option<ProjectId>,
