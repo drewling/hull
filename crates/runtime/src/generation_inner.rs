@@ -87,9 +87,7 @@ impl Runtime {
             let mut context_window_retry_pending = false;
             let mut context_window_retry_original = None;
             let mut retry_call_kind = None;
-            let mut connection_retries = 0;
-            let mut recovery_started = None;
-            let mut failed_connections = std::collections::HashSet::new();
+            let mut recovery = fallback::RouteRecovery::default();
             let mut final_landing = false;
             // Context size the provider reported for the latest response, when it reported one.
             let mut last_context_tokens: Option<u64> = None;
@@ -564,9 +562,7 @@ impl Runtime {
                     .await
                     {
                         model_call::ProviderCallOutcome::Turn(turn) => {
-                            connection_retries = 0;
-                            recovery_started = None;
-                            failed_connections.clear();
+                            recovery.reset();
                             if let Some(usage) = &turn.tokens {
                                 last_context_tokens = Some(
                                     usage.input
@@ -586,73 +582,47 @@ impl Runtime {
                                 && !cancellation.is_cancelled()
                                 && let RuntimeError::Provider(provider_failure) = &error
                             {
-                                if let Some(delay) = fallback::connection_retry_delay(
-                                    provider_failure,
-                                    connection_retries,
-                                ) {
-                                    let started = *recovery_started
-                                        .get_or_insert_with(tokio::time::Instant::now);
-                                    if started.elapsed().saturating_add(delay) > fallback::MAX_RECOVERY_TIME {
-                                        provider_error = Some(error);
-                                        break;
+                                match recovery.next(provider_failure, &route, attempt, &mut fallbacks) {
+                                    fallback::Recovery::Wait { retry, delay } => {
+                                        self.inner.tool_activity.set_retry(run, Some((retry, delay)));
+                                        tokio::select! {
+                                            () = cancellation.cancelled() => {
+                                                provider_error = Some(RuntimeError::Provider(ProviderError::Cancelled));
+                                                break;
+                                            }
+                                            () = tokio::time::sleep(delay) => {
+                                                self.inner.tool_activity.set_retry(run, None);
+                                                retry_call_kind = Some(call_kind);
+                                                final_landing = final_landing_turn;
+                                                continue 'generation_turns;
+                                            }
+                                        }
                                     }
-                                    connection_retries += 1;
-                                    self.inner
-                                        .tool_activity
-                                        .set_retry(run, Some((connection_retries, delay)));
-                                    tokio::select! {
-                                        () = cancellation.cancelled() => {
+                                    fallback::Recovery::Switch(next) => {
+                                        let (next_route, next_provider, defaults) = *next;
+                                        if cancellation.is_cancelled() {
                                             provider_error = Some(RuntimeError::Provider(ProviderError::Cancelled));
                                             break;
                                         }
-                                        () = tokio::time::sleep(delay) => {
-                                            self.inner.tool_activity.set_retry(run, None);
-                                            retry_call_kind = Some(call_kind);
-                                            final_landing = final_landing_turn;
-                                            continue 'generation_turns;
-                                        }
+                                        attempt = fallback::advance(
+                                            self, run, &route, &next_route,
+                                            crate::provider_error_class::provider_error_class(provider_failure),
+                                        ).await?;
+                                        route = next_route;
+                                        provider = next_provider;
+                                        effort = defaults.effort;
+                                        max_output_tokens = defaults.max_output_tokens;
+                                        // The next provider gets the originals, not copies made for this one.
+                                        images.clear();
+                                        context_window_retry_used = false;
+                                        context_window_retry_pending = false;
+                                        context_window_retry_original = None;
+                                        retry_call_kind = Some(call_kind);
+                                        last_context_tokens = None;
+                                        final_landing = final_landing_turn;
+                                        continue 'generation_turns;
                                     }
-                                }
-                                if (matches!(provider_failure.failure_kind(),
-                                            hull_providers::FailureKind::RateLimited
-                                                | hull_providers::FailureKind::Transient)
-                                        || matches!(provider_failure, ProviderError::MaxTokens { .. }))
-                                    && attempt.get() < 3
-                                    && recovery_started.is_none_or(|started: tokio::time::Instant| {
-                                        started.elapsed() < fallback::MAX_RECOVERY_TIME
-                                    })
-                                    && let Some((next_route, next_provider, defaults)) =
-                                        if matches!(provider_failure, ProviderError::MaxTokens { .. }) {
-                                            fallbacks.next()
-                                        } else {
-                                            failed_connections.insert(fallback::connection(&route));
-                                            fallbacks.find(|(candidate, _, _)| {
-                                                !failed_connections.contains(&fallback::connection(candidate))
-                                            })
-                                        }
-                                {
-                                    recovery_started.get_or_insert_with(tokio::time::Instant::now);
-                                    if cancellation.is_cancelled() {
-                                        provider_error = Some(RuntimeError::Provider(ProviderError::Cancelled));
-                                        break;
-                                    }
-                                    attempt = fallback::advance(
-                                        self, run, &route, &next_route,
-                                        crate::provider_error_class::provider_error_class(provider_failure),
-                                    ).await?;
-                                    route = next_route;
-                                    provider = next_provider;
-                                    effort = defaults.effort;
-                                    max_output_tokens = defaults.max_output_tokens;
-                                    // The next provider gets the originals, not copies made for this one.
-                                    images.clear();
-                                    context_window_retry_used = false;
-                                    context_window_retry_pending = false;
-                                    context_window_retry_original = None;
-                                    retry_call_kind = Some(call_kind);
-                                    last_context_tokens = None;
-                                    final_landing = final_landing_turn;
-                                    continue 'generation_turns;
+                                    fallback::Recovery::Fail => {}
                                 }
                             }
                             // Out of output tokens after tool work: one text-only turn over the

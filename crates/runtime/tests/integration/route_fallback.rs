@@ -138,57 +138,66 @@ async fn connection_backoff_takes_a_correction_or_stop_before_retrying() {
 
 #[tokio::test(start_paused = true)]
 async fn project_task_fallback_preserves_task_lineage_and_records_notice() {
-    let root = tempfile::tempdir().unwrap();
-    let (runtime, primary, fallback) = runtime(
-        root.path(),
-        40,
-        (0..5)
-            .map(|_| vec![Err(ProviderError::Transient)])
-            .collect(),
-        vec![text_turn("Recovered")],
-    )
-    .await;
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let task = TaskId::new();
-    runtime
-        .create_project(project, "Project".into(), root.path().to_path_buf())
-        .await
-        .unwrap();
-    runtime
-        .create_seat(project, seat, "Worker".into(), "worker".into())
-        .await
-        .unwrap();
-    runtime
-        .create_task(project, task, "Work".into(), seat)
-        .await
-        .unwrap();
-    let run = RunId::new();
-    let mut input = message(run, runtime.hull_seat_id());
-    input.seat = seat;
-    input.execution.work = Some((Scope::new(project, None, None).unwrap(), task));
-    runtime
-        .send_to_seat_with_cancellation(input, tokio_util::sync::CancellationToken::new())
-        .await
-        .unwrap()
-        .wait_for_completion()
-        .await
-        .unwrap();
-    let record = runtime
-        .run_record(Some(project), run)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(record.attempt.get(), 2);
-    assert_eq!(record.route_id, "fallback");
-    assert_eq!(record.state, RunState::Completed);
-    assert_eq!((primary.request_count(), fallback.request_count()), (5, 1));
-    let transcript = runtime
-        .transcript_page(Some(project), run, None, 100, 65536)
-        .await
-        .unwrap();
-    assert!(transcript.blocks.iter().flat_map(|block| block.message.content()).any(|content| matches!(content, ContentBlock::Text { text } if text.contains("Hull couldn't get a response from scripted-model"))));
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    // Retries that fit the recovery budget come first; a Retry-After beyond it switches at once.
+    let long_wait = ProviderError::RateLimited {
+        retry_after: Some(Duration::from_secs(300)),
+    };
+    for (failures, primary_requests) in
+        [(vec![ProviderError::Transient; 5], 5), (vec![long_wait], 1)]
+    {
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, primary, fallback) = runtime(
+            root.path(),
+            40,
+            failures.into_iter().map(|error| vec![Err(error)]).collect(),
+            vec![text_turn("Recovered")],
+        )
+        .await;
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        let task = TaskId::new();
+        runtime
+            .create_project(project, "Project".into(), root.path().to_path_buf())
+            .await
+            .unwrap();
+        runtime
+            .create_seat(project, seat, "Worker".into(), "worker".into())
+            .await
+            .unwrap();
+        runtime
+            .create_task(project, task, "Work".into(), seat)
+            .await
+            .unwrap();
+        let run = RunId::new();
+        let mut input = message(run, runtime.hull_seat_id());
+        input.seat = seat;
+        input.execution.work = Some((Scope::new(project, None, None).unwrap(), task));
+        runtime
+            .send_to_seat_with_cancellation(input, tokio_util::sync::CancellationToken::new())
+            .await
+            .unwrap()
+            .wait_for_completion()
+            .await
+            .unwrap();
+        let record = runtime
+            .run_record(Some(project), run)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(record.attempt.get(), 2);
+        assert_eq!(record.route_id, "fallback");
+        assert_eq!(record.state, RunState::Completed);
+        assert_eq!(
+            (primary.request_count(), fallback.request_count()),
+            (primary_requests, 1)
+        );
+        let transcript = runtime
+            .transcript_page(Some(project), run, None, 100, 65536)
+            .await
+            .unwrap();
+        assert!(transcript.blocks.iter().flat_map(|block| block.message.content()).any(|content| matches!(content, ContentBlock::Text { text } if text.contains("Hull couldn't get a response from scripted-model"))));
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
 }
 
 #[tokio::test]
