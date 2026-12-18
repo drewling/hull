@@ -2,6 +2,8 @@ use crate::{Runtime, RuntimeError};
 use hull_core::ProjectId;
 use std::{collections::BTreeMap, sync::Mutex};
 
+type SavedCredential = Option<(String, Vec<u8>)>;
+
 fn service(project: ProjectId) -> String {
     format!("hull.project-environment.{project}")
 }
@@ -25,18 +27,48 @@ pub(crate) fn load(project: ProjectId) -> Result<BTreeMap<String, String>, Runti
 }
 
 impl Runtime {
-    pub(crate) async fn delete_project_secrets(
+    pub(crate) async fn take_project_secrets(
         &self,
         project: ProjectId,
-    ) -> Result<(), RuntimeError> {
+    ) -> Result<(SavedCredential, SavedCredential), RuntimeError> {
         self.blocking_call(move || {
-            for service in [service(project), legacy_service(project)] {
-                hull_keychain::delete_credentials(&service)
-                    .map_err(|_| RuntimeError::ProjectSecretsUnavailable)?;
+            let current = hull_keychain::read_credentials(&service(project))
+                .map_err(|_| RuntimeError::ProjectSecretsUnavailable)?;
+            let legacy = hull_keychain::read_credentials(&legacy_service(project))
+                .map_err(|_| RuntimeError::ProjectSecretsUnavailable)?;
+            for (name, saved) in [
+                (&service(project), &current),
+                (&legacy_service(project), &legacy),
+            ] {
+                if saved.is_some() {
+                    hull_keychain::delete_credentials(name)
+                        .map_err(|_| RuntimeError::ProjectSecretsUnavailable)?;
+                }
             }
-            Ok(())
+            Ok((current, legacy))
         })
         .await
+    }
+
+    pub(crate) async fn restore_project_secrets(
+        &self,
+        project: ProjectId,
+        secrets: (SavedCredential, SavedCredential),
+    ) {
+        let _ = self
+            .blocking_call(move || {
+                for (name, saved) in [
+                    (service(project), secrets.0),
+                    (legacy_service(project), secrets.1),
+                ] {
+                    if let Some((account, value)) = saved {
+                        hull_keychain::write_credentials(&name, &account, &value)
+                            .map_err(|_| RuntimeError::ProjectSecretsUnavailable)?;
+                    }
+                }
+                Ok(())
+            })
+            .await;
     }
 
     /// Checks a portable environment name and a value that can be passed to a process.

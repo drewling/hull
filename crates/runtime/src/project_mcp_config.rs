@@ -76,17 +76,44 @@ fn start_cua_perception_setup(servers: &BTreeMap<String, serde_json::Value>, dat
         && computer_use["command"] == driver.to_string_lossy().as_ref()
         && computer_use["enabled"] != false
     {
-        static SETUP: std::sync::Once = std::sync::Once::new();
+        static SETUP: std::sync::Mutex<CuaPerceptionSetup> =
+            std::sync::Mutex::new(CuaPerceptionSetup::Ready);
         let data_dir = data_dir.to_owned();
-        SETUP.call_once(|| {
+        let start = {
+            let mut setup = SETUP
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if matches!(*setup, CuaPerceptionSetup::Ready) {
+                *setup = CuaPerceptionSetup::Installing;
+                true
+            } else {
+                false
+            }
+        };
+        if start {
             std::thread::spawn(move || {
                 request_screen_access();
-                if let Err(error) = install_cua_perception(&driver, &data_dir) {
+                let result = install_cua_perception(&driver, &data_dir);
+                if let Err(error) = &result {
                     tracing::warn!(%error, "could not install Cua Perception");
                 }
+                *SETUP
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = if result.is_ok() {
+                    CuaPerceptionSetup::Installed
+                } else {
+                    CuaPerceptionSetup::Ready
+                };
             });
-        });
+        }
     }
+}
+
+#[cfg(target_os = "macos")]
+enum CuaPerceptionSetup {
+    Ready,
+    Installing,
+    Installed,
 }
 
 #[cfg(target_os = "macos")]
@@ -144,8 +171,7 @@ struct CuaExtensionStatus {
 }
 
 /// Installs Cua Perception, the local screenshot parser behind computer-use's
-/// `parse_visual_regions`, once per launch when it is missing. ponytail: one attempt per launch
-/// and no progress UI; the tool reports `not_installed` until it lands.
+/// `parse_visual_regions`, when it is missing. Failed downloads retry after a later refresh.
 #[cfg(target_os = "macos")]
 fn install_cua_perception(driver: &Path, data_dir: &Path) -> Result<(), String> {
     let driver = &*driver.to_string_lossy();
@@ -190,8 +216,10 @@ fn install_cua_perception(driver: &Path, data_dir: &Path) -> Result<(), String> 
             "/usr/bin/curl",
             &[
                 "-fsSL",
-                "--retry",
-                "2",
+                "--connect-timeout",
+                "10",
+                "--max-time",
+                "30",
                 "-o",
                 &file,
                 &format!("{CUA_PERCEPTION}{suffix}"),
