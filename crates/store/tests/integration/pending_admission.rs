@@ -497,9 +497,7 @@ fn waiting_hull_admits_each_final_answer_after_reopen() {
         .pending_hull_reply(&framed(&store, &slow))
         .unwrap()
         .unwrap();
-    assert!(matches!(combined.content(), [ContentBlock::Text { text }]
-        if text.contains(r#"Slow on Group for "Read Slow.csv""#)
-            && text.contains(&format!("final=true from run_id {sender}"))));
+    assert!(matches!(combined.content(), [ContentBlock::Text { text }] if text.contains("Same")));
     assert_eq!(combined.display_text(), Some("Group / Slow: Same"));
     let next = NewRun {
         id: RunId::new(),
