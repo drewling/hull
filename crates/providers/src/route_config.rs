@@ -6,8 +6,8 @@ use std::{
 };
 use url::Url;
 
-pub(super) const DEFAULT_CONNECT_TIMEOUT_SECONDS: u64 = 10;
-pub(super) const DEFAULT_STREAM_IDLE_TIMEOUT_SECONDS: u64 = 600;
+pub const DEFAULT_CONNECT_TIMEOUT_SECONDS: u64 = 10;
+pub const DEFAULT_STREAM_IDLE_TIMEOUT_SECONDS: u64 = 600;
 pub const DEFAULT_OPENAI_API_ENDPOINT: &str = "https://api.openai.com/v1";
 pub const DEFAULT_ANTHROPIC_API_ENDPOINT: &str = "https://api.anthropic.com";
 pub const DEFAULT_OPENROUTER_API_ENDPOINT: &str = "https://openrouter.ai/api/v1";

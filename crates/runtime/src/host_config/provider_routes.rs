@@ -11,7 +11,8 @@ use route_config::read_routes;
 pub use runtime_open::{open_host_runtime, open_project_free_host_runtime};
 
 use hull_providers::{
-    CredentialRef, ProviderEffort, ProviderId, Route, RouteId,
+    CredentialRef, DEFAULT_CONNECT_TIMEOUT_SECONDS, DEFAULT_STREAM_IDLE_TIMEOUT_SECONDS,
+    ProviderEffort, ProviderId, Route, RouteId,
     adapters::{
         AnthropicOAuthSessionManager, CredentialSource, EnvCredentialSource, OAuthError,
         OpenAiSiwcSessionManager,
@@ -32,8 +33,6 @@ pub use crate::tools::host_tool_registrations;
 use crate::{ProviderRegistration, Runtime, RuntimeError};
 
 const CONFIG_FILE: &str = "provider-routes.json";
-/// The output cap older Hull wrote into every sign-in route.
-const LEGACY_SEEDED_OUTPUT_CAP: u32 = 8192;
 
 const DEFAULT_OAUTH_ROUTES: &str = r#"{
   "default_route": "openai_siwc",
@@ -45,9 +44,7 @@ const DEFAULT_OAUTH_ROUTES: &str = r#"{
       "endpoint": "https://api.openai.com/v1",
       "model": "OPENAI_DEFAULT_MODEL",
       "auth": "openai_siwc",
-      "effort": "low",
-      "connect_timeout_seconds": 10,
-      "stream_idle_timeout_seconds": 600
+      "effort": "low"
     },
     {
       "id": "anthropic_subscription_oauth",
@@ -56,9 +53,7 @@ const DEFAULT_OAUTH_ROUTES: &str = r#"{
       "endpoint": "https://api.anthropic.com",
       "model": "ANTHROPIC_DEFAULT_MODEL",
       "auth": "anthropic_subscription_oauth",
-      "effort": "low",
-      "connect_timeout_seconds": 10,
-      "stream_idle_timeout_seconds": 600
+      "effort": "low"
     }
   ]
 }"#;
@@ -334,6 +329,7 @@ fn load_host_provider_routes_with_sources(
         -> Result<OpenAiSiwcSessionManager, hull_providers::adapters::OAuthError>,
     openrouter_credentials: &Arc<dyn CredentialSource>,
 ) -> Result<HostProviderRoutes, HostProviderConfigError> {
+    drop_copied_defaults(data_dir)?;
     let Some((file, _)) = read_routes(&host_provider_routes_path(data_dir))? else {
         return Ok(HostProviderRoutes::empty());
     };
@@ -453,10 +449,7 @@ fn load_host_provider_routes_with_sources(
             route_id,
             ProviderRequestDefaults {
                 effort,
-                // Sign-in routes were once seeded with an 8192 cap no one chose.
-                max_output_tokens: entry
-                    .max_output_tokens
-                    .filter(|cap| oauth_provider.is_none() || *cap != LEGACY_SEEDED_OUTPUT_CAP),
+                max_output_tokens: entry.max_output_tokens,
             },
         ));
         routes.push(route);
@@ -469,6 +462,50 @@ fn load_host_provider_routes_with_sources(
         request_defaults,
         route_summaries,
     })
+}
+
+/// Older Hull copied its timeouts into every route it wrote, and seeded sign-in routes with an
+/// 8192-token output cap no one chose. Removes those copies so a route keeps only values someone
+/// set; the defaults live in `hull_providers`.
+fn drop_copied_defaults(data_dir: &Path) -> Result<(), HostProviderConfigError> {
+    let path = host_provider_routes_path(data_dir);
+    if fs::symlink_metadata(&path).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+    {
+        return Ok(());
+    }
+    let mut editor = RouteEditor::open(data_dir)?;
+    let mut changed = false;
+    for route in editor
+        .routes_mut()?
+        .iter_mut()
+        .filter_map(serde_json::Value::as_object_mut)
+    {
+        let sign_in = route
+            .get("auth")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|auth| auth != "api_key");
+        let copied = [
+            (
+                "connect_timeout_seconds",
+                Some(DEFAULT_CONNECT_TIMEOUT_SECONDS),
+            ),
+            (
+                "stream_idle_timeout_seconds",
+                Some(DEFAULT_STREAM_IDLE_TIMEOUT_SECONDS),
+            ),
+            ("max_output_tokens", sign_in.then_some(8192)),
+        ];
+        for (field, value) in copied {
+            if value.is_some() && route.get(field).and_then(serde_json::Value::as_u64) == value {
+                route.remove(field);
+                changed = true;
+            }
+        }
+    }
+    if changed {
+        editor.save()?;
+    }
+    Ok(())
 }
 
 /// Lists route profiles explicitly configured for provider-owned OAuth.

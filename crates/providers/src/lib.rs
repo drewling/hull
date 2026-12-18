@@ -26,8 +26,9 @@ pub use provider::{
 pub(crate) use route::parse_retry_after;
 pub use route::{CredentialRef, FailureKind, ProviderId, Route, RouteId};
 pub use route_config::{
-    DEFAULT_ANTHROPIC_API_ENDPOINT, DEFAULT_OPENAI_API_ENDPOINT, DEFAULT_OPENROUTER_API_ENDPOINT,
-    ProviderKind, RouteAuth, RouteEntry, RouteFile, valid_endpoint,
+    DEFAULT_ANTHROPIC_API_ENDPOINT, DEFAULT_CONNECT_TIMEOUT_SECONDS, DEFAULT_OPENAI_API_ENDPOINT,
+    DEFAULT_OPENROUTER_API_ENDPOINT, DEFAULT_STREAM_IDLE_TIMEOUT_SECONDS, ProviderKind, RouteAuth,
+    RouteEntry, RouteFile, valid_endpoint,
 };
 pub use route_resolver::{RouteSession, resolve_model_discovery_probe, resolve_route};
 pub(crate) use sse::SseDecoder;
