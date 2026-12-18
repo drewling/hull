@@ -269,11 +269,16 @@ pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderE
                     has_media = true;
                 }
                 ContentBlock::File { artifact, name } => {
-                    if ProviderRequest::is_local_file(artifact) {
-                        continue;
-                    }
                     if message.role() != Role::User {
                         return Err(ProviderError::UnsupportedFile);
+                    }
+                    if let Some(path) = request.local_file_path(artifact) {
+                        let part = format!(
+                            "Attached file {name} is available locally at {}. Use project.read_file for the relevant pages or byte ranges.",
+                            path.display()
+                        );
+                        content.push(json!({"type":"text", "text":part}));
+                        continue;
                     }
                     let bytes = request.file(artifact)?;
                     if !bytes.starts_with(b"%PDF-") {

@@ -157,25 +157,10 @@ impl super::RuntimeHostData {
                             .await?,
                     }
                 }
-                super::AttachmentContent::File(_) => {
-                    let artifact = self.write_file_attachment(shared).await?;
-                    if artifact.media_type.as_deref()
-                        == Some(hull_runtime::LOCAL_FILE_ATTACHMENT_MEDIA_TYPE)
-                    {
-                        let path = self.runtime.attachment_path(&artifact);
-                        blocks.push(hull_core::ContentBlock::Text {
-                            text: format!(
-                                "Attached file {} is saved locally at {}. Read only the relevant pages or byte ranges with project.read_file.",
-                                attachment.display_name,
-                                path.display(),
-                            ),
-                        });
-                    }
-                    hull_core::ContentBlock::File {
-                        artifact,
-                        name: attachment.display_name.clone(),
-                    }
-                }
+                super::AttachmentContent::File(_) => hull_core::ContentBlock::File {
+                    artifact: self.write_file_attachment(shared).await?,
+                    name: attachment.display_name.clone(),
+                },
             });
         }
         Ok(blocks)

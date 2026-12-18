@@ -150,16 +150,11 @@ pub struct ProviderRequest {
     max_output_tokens: Option<u32>,
     effort: Option<ProviderEffort>,
     images: Vec<(hull_core::ArtifactRef, Arc<[u8]>)>,
+    local_file_paths: Vec<(hull_core::ArtifactRef, std::path::PathBuf)>,
     cache_key: Option<String>,
 }
 
 impl ProviderRequest {
-    /// A durable local attachment is exposed to the model through a file-tool path, not copied
-    /// into the provider request.
-    pub(crate) fn is_local_file(artifact: &hull_core::ArtifactRef) -> bool {
-        artifact.media_type.as_deref() == Some("application/x-hull-local-file")
-    }
-
     #[must_use]
     pub fn new(
         route: Route,
@@ -175,6 +170,7 @@ impl ProviderRequest {
             max_output_tokens,
             effort: None,
             images: Vec::new(),
+            local_file_paths: Vec::new(),
             cache_key: None,
         }
     }
@@ -197,6 +193,25 @@ impl ProviderRequest {
     pub fn with_images(mut self, images: Vec<(hull_core::ArtifactRef, Arc<[u8]>)>) -> Self {
         self.images = images;
         self
+    }
+
+    #[must_use]
+    pub fn with_local_file_paths(
+        mut self,
+        local_file_paths: Vec<(hull_core::ArtifactRef, std::path::PathBuf)>,
+    ) -> Self {
+        self.local_file_paths = local_file_paths;
+        self
+    }
+
+    pub(crate) fn local_file_path(
+        &self,
+        artifact: &hull_core::ArtifactRef,
+    ) -> Option<&std::path::Path> {
+        self.local_file_paths
+            .iter()
+            .find(|(candidate, _)| candidate == artifact)
+            .map(|(_, path)| path.as_path())
     }
 
     #[cfg(any(test, feature = "test-support"))]

@@ -404,11 +404,15 @@ fn durable_local_file_is_not_sent_to_responses() {
         }],
     );
     let request = request("http://127.0.0.1:1".into(), "openai", vec![message])
-        .with_images(vec![(artifact, bytes.into())]);
+        .with_images(vec![(artifact.clone(), bytes.into())])
+        .with_local_file_paths(vec![(
+            artifact,
+            "/private/hull/attachments/report.csv".into(),
+        )]);
 
     assert_eq!(
         super::request_body(&request, false).unwrap()["input"][0]["content"],
-        json!([])
+        "Attached file report.csv is available locally at /private/hull/attachments/report.csv. Use project.read_file for the relevant pages or byte ranges."
     );
 }
 
