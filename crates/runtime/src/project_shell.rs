@@ -350,6 +350,7 @@ impl Runtime {
     }
 
     /// Retries a failed completion write after the ending turn has released its active slot.
+    /// When the retries run out the seat shows as failed, and its next turn tries again.
     fn retry_shell_completions(
         &self,
         project: Option<hull_core::ProjectId>,
@@ -359,22 +360,14 @@ impl Runtime {
             return;
         };
         let runtime = self.clone();
-        let shutdown = self.inner.routine_scheduler_stop.clone();
+        let shutdown = self.inner.shutdown.clone();
         drop(tokio::spawn(async move {
             let _operation = operation;
-            let mut delays = [1, 3, 10, 30].into_iter();
-            loop {
-                let seconds = delays.next().unwrap_or(60);
-                let matches = |scope, seat| scope == project && seat == owner;
-                let Some(cancellation) = runtime.inner.shell_tasks.wake_cancellation(matches)
-                else {
-                    return;
-                };
+            for seconds in [1, 3, 10, 30, 60] {
                 let deadline =
                     tokio::time::Instant::now() + std::time::Duration::from_secs(seconds);
                 tokio::select! {
                     () = shutdown.cancelled() => return,
-                    () = cancellation.cancelled() => return,
                     () = tokio::time::sleep_until(deadline) => {},
                 }
                 if !runtime
@@ -383,10 +376,13 @@ impl Runtime {
                 {
                     return;
                 }
-                if seconds == 30 {
-                    tracing::error!(%owner, "Background command result still pending. Retrying once per minute.");
-                }
             }
+            runtime.inner.shell_tasks.give_up_delivery(owner);
+            tracing::error!(%owner, "Background command result could not be delivered. The seat's next turn retries it.");
+            drop(runtime.inner.changes.send(crate::RuntimeChange::Data {
+                project,
+                decision: None,
+            }));
         }));
     }
 

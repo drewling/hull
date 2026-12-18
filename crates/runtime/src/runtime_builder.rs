@@ -61,8 +61,9 @@ pub(super) struct RuntimeInner {
     pub(super) run_registered: tokio::sync::Notify,
     pub(super) routine_scheduler_changed: Arc<tokio::sync::Notify>,
     pub(super) routine_scheduler_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
-    /// Cancelled once by shutdown; the scheduler and its profile rewrite stop on it.
-    pub(super) routine_scheduler_stop: CancellationToken,
+    /// Cancelled once by shutdown; the routine scheduler, its profile rewrite and shell result
+    /// retries stop on it.
+    pub(super) shutdown: CancellationToken,
     /// Admission closes under this lock; the tracker holds every admitted operation and turn.
     pub(super) shutting_down: Mutex<bool>,
     pub(super) operations: tokio_util::task::TaskTracker,
@@ -487,7 +488,7 @@ impl Runtime {
                 run_registered: tokio::sync::Notify::new(),
                 routine_scheduler_changed: Arc::new(tokio::sync::Notify::new()),
                 routine_scheduler_task: Mutex::new(None),
-                routine_scheduler_stop: tokio_util::sync::CancellationToken::new(),
+                shutdown: tokio_util::sync::CancellationToken::new(),
                 shutting_down: Mutex::new(false),
                 operations: tokio_util::task::TaskTracker::new(),
                 shell_tasks: Arc::new(shell::ShellTasks::default()),

@@ -553,7 +553,7 @@ fn live_output_shows_the_latest_output_of_the_running_call() {
 }
 
 #[tokio::test]
-async fn only_failed_shell_wakes_can_be_claimed_again() {
+async fn only_failed_shell_wakes_can_be_claimed_again_until_retries_run_out() {
     let tasks = ShellTasks::default();
     let owner = owner();
     for _ in 0..2 {
@@ -587,9 +587,15 @@ async fn only_failed_shell_wakes_can_be_claimed_again() {
     tasks.finish_delivery(&claims[1].id, false);
     assert!(!tasks.waiting_for(claims[0].run));
     assert!(tasks.waiting_for(claims[1].run));
+    // Retries ran out: the claim stops holding Hull awake and its seat shows the failure until
+    // its next turn claims it again.
+    tasks.give_up_delivery(owner);
+    assert!(tasks.outstanding_run(|_, seat| seat == owner).is_none());
+    assert!(tasks.undelivered(None, owner));
     let retry = tasks.take_completions(owner);
     assert_eq!(retry.len(), 1);
     assert_eq!(retry[0].id, claims[1].id);
+    assert!(!tasks.undelivered(None, owner));
     let stop = tasks.stop_wakes(|_, seat| seat == owner);
     tokio::pin!(stop);
     assert!(futures_util::poll!(&mut stop).is_pending());

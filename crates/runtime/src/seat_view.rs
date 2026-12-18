@@ -300,5 +300,17 @@ impl Runtime {
             Ok(snapshot)
         })
         .await
+        .map(|mut snapshot| {
+            let shell_tasks = &self.inner.shell_tasks;
+            for seat in &mut snapshot.seats {
+                // A background command result that could not be told to the seat.
+                if shell_tasks.undelivered(Some(project), seat.seat) {
+                    seat.attention = hull_core::SeatAttention::NeedsAttention {
+                        reason: hull_core::AttentionReason::Failed,
+                    };
+                }
+            }
+            snapshot
+        })
     }
 }

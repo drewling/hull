@@ -2,7 +2,7 @@ use hull_core::{ProjectId, RunId, SeatId, ToolCallId};
 use std::{
     collections::HashMap,
     os::unix::fs::FileExt,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, PoisonError},
 };
 use tokio::{
     sync::{Mutex as AsyncMutex, OwnedSemaphorePermit, Semaphore},
@@ -47,8 +47,12 @@ struct ShellTaskState {
     run_over: bool,
     /// The seat was stopped, or was already told, so nothing more announces this command.
     announced: bool,
-    /// Its message is being saved, so the request it serves is still owed an answer.
+    /// Its message is being saved, so the request it serves is still owed an answer. Cancelled
+    /// once that save settles, saved or not.
     saving: Option<CancellationToken>,
+    /// Retries to tell the seat ran out. Nothing retries it until the seat's next turn ends, and
+    /// the seat shows as failed until then.
+    undelivered: bool,
     status: &'static str,
     exit_code: Option<i32>,
     detail: Option<String>,
@@ -69,7 +73,10 @@ struct ShellTaskState {
 
 impl ShellTaskState {
     fn outstanding(&self) -> bool {
-        self.wake && (self.finished_at.is_none() || !self.announced || self.saving.is_some())
+        self.wake
+            && (self.finished_at.is_none()
+                || (!self.announced && !self.undelivered)
+                || self.saving.is_some())
     }
 }
 
@@ -188,6 +195,7 @@ impl ShellTasks {
                 run_over: false,
                 announced: false,
                 saving: None,
+                undelivered: false,
                 status: "queued",
                 exit_code: None,
                 detail: None,
@@ -475,30 +483,45 @@ impl ShellTasks {
             .any(|task| task.state.lock().is_ok_and(|state| state.outstanding()))
     }
 
+    /// The waking commands of these seats still running or still owed to their seat.
+    fn outstanding_tasks(
+        &self,
+        matches: impl Fn(Option<ProjectId>, SeatId) -> bool,
+    ) -> Vec<Arc<ShellTask>> {
+        self.tasks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+            .filter(|task| {
+                matches(task.owner_project, task.owner)
+                    && task
+                        .state
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .outstanding()
+            })
+            .cloned()
+            .collect()
+    }
+
     pub(super) fn outstanding_run(
         &self,
         matches: impl Fn(Option<ProjectId>, SeatId) -> bool,
     ) -> Option<RunId> {
-        self.tasks
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .values()
-            .find(|task| {
-                matches(task.owner_project, task.owner)
-                    && task.state.lock().map_or(true, |state| state.outstanding())
-            })
-            .map(|task| task.run)
+        self.outstanding_tasks(matches).first().map(|task| task.run)
     }
 
-    pub(super) fn wake_cancellation(
-        &self,
-        matches: impl Fn(Option<ProjectId>, SeatId) -> bool,
-    ) -> Option<CancellationToken> {
-        self.tasks.lock().ok()?.values().find_map(|task| {
-            (matches(task.owner_project, task.owner)
-                && task.state.lock().is_ok_and(|state| state.outstanding()))
-            .then(|| task.cancellation.clone())
-        })
+    /// Whether a finished command of this seat could not be told to it after every retry.
+    pub(super) fn undelivered(&self, project: Option<ProjectId>, owner: SeatId) -> bool {
+        self.tasks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+            .filter(|task| task.owner_project == project && task.owner == owner)
+            .any(|task| {
+                let state = task.state.lock().unwrap_or_else(PoisonError::into_inner);
+                state.undelivered && !state.announced
+            })
     }
 
     /// Release a failed claim for retry. Only a committed message settles the wake.
@@ -511,6 +534,19 @@ impl ShellTasks {
             if let Some(done) = state.saving.take() {
                 done.cancel();
             }
+        }
+    }
+
+    /// Stops retrying the seat's failed claims; its next turn claims them again.
+    pub(super) fn give_up_delivery(&self, owner: SeatId) {
+        let tasks = self.tasks.lock().unwrap_or_else(PoisonError::into_inner);
+        for task in tasks.values().filter(|task| task.owner == owner) {
+            let mut state = task.state.lock().unwrap_or_else(PoisonError::into_inner);
+            state.undelivered = state.wake
+                && state.run_over
+                && state.finished_at.is_some()
+                && !state.announced
+                && state.saving.is_none();
         }
     }
 
@@ -540,12 +576,12 @@ impl ShellTasks {
                     || !state.run_over
                     || state.announced
                     || state.saving.is_some()
-                    || state.status == "cancelled"
                     || state.finished_at.is_none()
                 {
                     return None;
                 }
                 state.saving = Some(CancellationToken::new());
+                state.undelivered = false;
                 Some((
                     state.finished_at,
                     ShellCompletion {
@@ -569,61 +605,27 @@ impl ShellTasks {
     /// Stops the commands that end with their run: all but waking ones, and when the run was
     /// stopped, also those it was waiting for when a message moved them to the background.
     pub(super) async fn finish_run(&self, run: RunId, stopped: bool) {
-        let tasks = self
+        let (ids, tasks): (Vec<_>, Vec<_>) = self
             .tasks
             .lock()
-            .map(|tasks| {
-                tasks
-                    .iter()
-                    .filter(|(_, task)| {
-                        task.run == run
-                            && task
-                                .state
-                                .lock()
-                                .map_or(true, |state| !state.wake || (stopped && state.moved))
-                    })
-                    .map(|(id, task)| (id.clone(), task.clone()))
-                    .collect::<Vec<_>>()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .filter(|(_, task)| {
+                let state = task.state.lock().unwrap_or_else(PoisonError::into_inner);
+                task.run == run && (!state.wake || (stopped && state.moved))
             })
-            .unwrap_or_default();
-        for (_, task) in &tasks {
-            task.cancellation.cancel();
-        }
-        for (_, task) in &tasks {
-            let mut join = task.join.lock().await;
-            if let Some(join) = join.take()
-                && let Err(error) = join.await
-            {
-                tracing::warn!(
-                    cancelled = error.is_cancelled(),
-                    "shell task join failed during run cleanup"
-                );
-            }
-        }
-        if let Ok(mut registered) = self.tasks.lock() {
-            for (id, _) in tasks {
-                registered.remove(&id);
-            }
+            .map(|(id, task)| (id.clone(), task.clone()))
+            .unzip();
+        Self::cancel_and_join(tasks, "run cleanup").await;
+        let mut registered = self.tasks.lock().unwrap_or_else(PoisonError::into_inner);
+        for id in ids {
+            registered.remove(&id);
         }
     }
 
     /// Suppress and stop the waking commands for these seats before their messages are drained.
     pub(super) async fn stop_wakes(&self, matches: impl Fn(Option<ProjectId>, SeatId) -> bool) {
-        let tasks = self
-            .tasks
-            .lock()
-            .map(|tasks| {
-                tasks
-                    .values()
-                    .filter(|task| {
-                        matches(task.owner_project, task.owner)
-                            && task.state.lock().is_ok_and(|state| state.outstanding())
-                    })
-                    .cloned()
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
-        Self::cancel_and_join(tasks, "stop").await;
+        Self::cancel_and_join(self.outstanding_tasks(matches), "stop").await;
     }
 
     /// Shutdown owns every shell worker, including retained completed commands.
