@@ -69,7 +69,7 @@ impl Runtime {
         Ok(artifact)
     }
 
-    pub fn attachment_path(&self, artifact: &ArtifactRef) -> std::path::PathBuf {
+    pub(super) fn attachment_path(&self, artifact: &ArtifactRef) -> std::path::PathBuf {
         self.inner.artifact_root.join(artifact.path.as_str())
     }
 
@@ -78,11 +78,10 @@ impl Runtime {
         artifact: ArtifactRef,
     ) -> Result<Arc<[u8]>, RuntimeError> {
         let root = self.inner.artifact_root.clone();
-        Ok(self
-            .blocking_call(move || {
-                read_attachment(&root, &artifact).ok_or(RuntimeError::AttachmentUnavailable)
-            })
-            .await?)
+        self.blocking_call(move || {
+            read_attachment(&root, &artifact).ok_or(RuntimeError::AttachmentUnavailable)
+        })
+        .await
     }
 
     async fn store_attachment(
@@ -132,7 +131,14 @@ impl Runtime {
                 .iter_mut()
                 .filter(|m| matches!(m.role(), Role::User | Role::Tool))
             {
-                message.mark_unavailable_attachments(&missing);
+                message.project_attachments(|block| match block {
+                    ContentBlock::Image { artifact } | ContentBlock::File { artifact, .. }
+                        if missing.contains(artifact) =>
+                    {
+                        Some("[Earlier attachment unavailable. Ask for it again if needed.]".into())
+                    }
+                    _ => None,
+                });
             }
         }
         Ok(attachments)

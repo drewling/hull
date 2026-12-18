@@ -85,7 +85,8 @@ impl Runtime {
             Ok(messages) => messages,
             Err(error) => return Err((error, Box::new(empty_turn()))),
         };
-        self.project_images_for_route(&route, &mut messages).await;
+        self.project_request_attachments(&route, &mut messages)
+            .await;
         let images = match self
             .load_request_attachments(&*adapter, &route, &messages, loaded_images)
             .await
@@ -93,24 +94,10 @@ impl Runtime {
             Ok(images) => images,
             Err(error) => return Err((error, Box::new(empty_turn()))),
         };
-        let local_file_paths = messages
-            .iter()
-            .flat_map(|message| message.content())
-            .filter_map(|block| match block {
-                hull_core::ContentBlock::File { artifact, .. }
-                    if artifact.media_type.as_deref()
-                        == Some(crate::LOCAL_FILE_ATTACHMENT_MEDIA_TYPE) =>
-                {
-                    Some((artifact.clone(), self.attachment_path(artifact)))
-                }
-                _ => None,
-            })
-            .collect();
         let request = ProviderRequest::new(route, messages, tools, max_output_tokens)
             .with_cache_key(dispatch_context.1.to_string())
             .with_effort(effort)
-            .with_images(images)
-            .with_local_file_paths(local_file_paths);
+            .with_images(images);
         let active = self
             .inner
             .active

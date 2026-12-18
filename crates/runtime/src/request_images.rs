@@ -53,9 +53,21 @@ impl Runtime {
     }
 
     /// Projects saved messages for this route without altering the persisted transcript.
-    pub(crate) async fn project_images_for_route(&self, route: &Route, messages: &mut [Message]) {
-        if !self.accepts_images(&route.id, &route.model).await {
-            remove_images(messages);
+    pub(crate) async fn project_request_attachments(
+        &self,
+        route: &Route,
+        messages: &mut [Message],
+    ) {
+        let images = self.accepts_images(&route.id, &route.model).await;
+        for message in messages {
+            message.project_attachments(|block| match block {
+                ContentBlock::Image { .. } if !images => Some("[Earlier image omitted on this text-only model.]".into()),
+                ContentBlock::File { artifact, name } if artifact.media_type.as_deref() == Some(crate::LOCAL_FILE_ATTACHMENT_MEDIA_TYPE) => {
+                    let path = self.attachment_path(artifact);
+                    Some(format!("Local attachment {name:?} at {path:?}. Read only relevant ranges with project.read_file or extract selected PDF pages with PDFKit via shell."))
+                }
+                _ => None,
+            });
         }
     }
 }
@@ -79,14 +91,6 @@ pub(crate) fn image_count(messages: &[Message]) -> usize {
         .iter()
         .map(|message| count(message.content()))
         .sum()
-}
-
-/// Projects saved history for a known text-only model. The original persisted messages retain
-/// their images so a later vision-capable route can receive them.
-fn remove_images(messages: &mut [Message]) {
-    for message in messages {
-        message.remove_images();
-    }
 }
 
 fn image_format(media_type: Option<&str>) -> Option<ImageFormat> {

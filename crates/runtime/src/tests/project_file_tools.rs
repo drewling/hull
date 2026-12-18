@@ -997,7 +997,12 @@ async fn hull_chat_and_seats_see_a_local_image_by_path() {
         .write_image_attachment(small.into_inner(), "image/png".into())
         .await
         .unwrap();
-    let twenty = vec![ContentBlock::Image { artifact: small }; 20];
+    let twenty = vec![
+        ContentBlock::Image {
+            artifact: small.clone()
+        };
+        20
+    ];
     let (_, outcome, images) =
         read_image_turn(&runtime, &provider, (Some(project), seat), twenty).await;
     assert!(

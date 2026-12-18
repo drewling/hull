@@ -388,35 +388,6 @@ fn user_file_keeps_name_and_bytes_in_responses_input() {
 }
 
 #[test]
-fn durable_local_file_is_not_sent_to_responses() {
-    let bytes = b"local file".to_vec();
-    let artifact = hull_core::ArtifactRef {
-        path: hull_core::ProjectRelativePath::new("attachments/test").unwrap(),
-        content_hash: ContentHash::sha256(&bytes),
-        media_type: Some("application/x-hull-local-file".into()),
-    };
-    let message = Message::new(
-        MessageId::new(),
-        Role::User,
-        vec![ContentBlock::File {
-            artifact: artifact.clone(),
-            name: "report.csv".into(),
-        }],
-    );
-    let request = request("http://127.0.0.1:1".into(), "openai", vec![message])
-        .with_images(vec![(artifact.clone(), bytes.into())])
-        .with_local_file_paths(vec![(
-            artifact,
-            "/private/hull/attachments/report.csv".into(),
-        )]);
-
-    assert_eq!(
-        super::request_body(&request, false).unwrap()["input"][0]["content"],
-        "Attached file report.csv is available locally at /private/hull/attachments/report.csv. Use project.read_file for the relevant pages or byte ranges."
-    );
-}
-
-#[test]
 fn text_and_pdf_files_reach_responses_input_as_text_and_pdf() {
     for (bytes, expected) in [
         (

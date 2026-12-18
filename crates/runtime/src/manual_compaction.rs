@@ -156,7 +156,7 @@ impl Runtime {
         mut input: CompactionPrefixInput<'_>,
     ) -> Result<Vec<Message>, RuntimeError> {
         let images = self.load_history_attachments(&mut input.history).await?;
-        self.project_images_for_route(input.route, &mut input.history)
+        self.project_request_attachments(input.route, &mut input.history)
             .await;
         let images = self
             .load_request_attachments(&*input.adapter, input.route, &input.history, &images)

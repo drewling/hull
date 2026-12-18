@@ -101,10 +101,6 @@ fn request_input(
                     if siwc || message.role() != Role::User {
                         return Err(ProviderError::UnsupportedFile);
                     }
-                    if let Some(path) = request.local_file_path(artifact) {
-                        input.push(json!({"role": "user", "content": format!("Attached file {name} is available locally at {}. Use project.read_file for the relevant pages or byte ranges.", path.display())}));
-                        continue;
-                    }
                     let bytes = request.file(artifact)?;
                     let part = if bytes.starts_with(b"%PDF-") {
                         let data = base64::engine::general_purpose::STANDARD.encode(bytes);
