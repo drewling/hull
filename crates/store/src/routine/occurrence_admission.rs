@@ -5,8 +5,7 @@ use super::occurrence_input::{
 use super::{
     AdmitScheduledOccurrenceInput, Store, StoreError, Timestamp, TransactionBehavior,
     decode_routine, has_active_run, load_routine, routine_project, routine_task_title,
-    timestamp_text,
-    validate_routine_definition, validate_scope_parents, validate_seat_membership,
+    timestamp_text, validate_routine_definition, validate_scope_parents, validate_seat_membership,
 };
 use hull_core::{Occurrence, RoutineDefinition};
 use rusqlite::{Transaction, params};
