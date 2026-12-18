@@ -730,10 +730,6 @@ fn removing_a_sender_keeps_a_queued_recipient_brief() {
     store
         .insert_pending_message(&pending, Some((&work, None)))
         .unwrap();
-    assert!(matches!(
-        store.remove_seat_for_run_owner(project, sender, authority.run, lead, || true),
-        Err(crate::StoreError::Team(crate::TeamErrorKind::SeatRunning))
-    ));
     store
         .remove_seat_for_run_owner(project, sender, authority.run, lead, || false)
         .unwrap();

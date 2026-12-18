@@ -177,20 +177,31 @@ async fn open_retained_listing_runtime(
 
 #[tokio::test]
 async fn seats_with_worktrees_edit_the_same_file_apart_and_keep_their_work() {
-    check_worktree_cleanup(false, false).await;
+    check_worktree_cleanup(Before::KeepWork).await;
 }
 
 #[tokio::test]
 async fn removal_keeps_a_seat_branch_and_removes_a_clean_merged_worktree() {
-    check_worktree_cleanup(true, false).await;
+    check_worktree_cleanup(Before::Branch).await;
 }
 
 #[tokio::test]
 async fn removal_keeps_an_ignored_file_in_an_otherwise_clean_worktree() {
-    check_worktree_cleanup(true, true).await;
+    check_worktree_cleanup(Before::BranchAndIgnoredFile).await;
 }
 
-async fn check_worktree_cleanup(change_branches: bool, ignored_only: bool) {
+/// What the seats' worktrees hold when the lead removes the team.
+#[derive(Clone, Copy, PartialEq)]
+enum Before {
+    /// Alpha's uncommitted edit and Beta's unmerged commit.
+    KeepWork,
+    /// Alpha on its own branch; Beta clean at the project's commit.
+    Branch,
+    /// As `Branch`, but Beta also holds an ignored file.
+    BranchAndIgnoredFile,
+}
+
+async fn check_worktree_cleanup(before: Before) {
     let data = tempfile::tempdir().unwrap();
     let checkout = tempfile::tempdir().unwrap();
     let root = checkout.path().canonicalize().unwrap().join("repo");
@@ -340,33 +351,36 @@ async fn check_worktree_cleanup(change_branches: bool, ignored_only: bool) {
         "main\n"
     );
 
-    if change_branches {
+    if before != Before::KeepWork {
         git(&alpha_folder, &["switch", "-qc", "owner-branch"]);
         git(&alpha_folder, &["restore", "notes.txt"]);
         git(&beta_folder, &["switch", "-q", "--detach", "main"]);
-        if ignored_only {
-            std::fs::write(beta_folder.join("local.env"), "only copy\n").unwrap();
-        }
+    }
+    if before == Before::BranchAndIgnoredFile {
+        std::fs::write(beta_folder.join("local.env"), "only copy\n").unwrap();
     }
     // Removal keeps Alpha's uncommitted edit or branch and Beta's unmerged commit, and removes
     // Beta's clean worktree once it is back at the project's commit.
     lead_request(&runtime, project, lead, "Remove the team").await;
-    if change_branches {
-        assert_eq!(branch(&alpha_folder), "owner-branch");
-        if ignored_only {
+    match before {
+        Before::KeepWork => {
+            assert_eq!(
+                std::fs::read_to_string(alpha_folder.join("notes.txt")).unwrap(),
+                "alpha\n"
+            );
+            assert_eq!(git(&beta_folder, &["log", "-1", "--format=%s"]), "beta\n");
+        }
+        Before::Branch => {
+            assert_eq!(branch(&alpha_folder), "owner-branch");
+            assert!(!beta_folder.exists());
+        }
+        Before::BranchAndIgnoredFile => {
+            assert_eq!(branch(&alpha_folder), "owner-branch");
             assert_eq!(
                 std::fs::read_to_string(beta_folder.join("local.env")).unwrap(),
                 "only copy\n"
             );
-        } else {
-            assert!(!beta_folder.exists());
         }
-    } else {
-        assert_eq!(
-            std::fs::read_to_string(alpha_folder.join("notes.txt")).unwrap(),
-            "alpha\n"
-        );
-        assert_eq!(git(&beta_folder, &["log", "-1", "--format=%s"]), "beta\n");
     }
     assert!(!git(&root, &["branch", "--list", "hull/*"]).contains("hull/"));
     assert_eq!(
