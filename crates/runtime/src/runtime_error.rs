@@ -225,6 +225,15 @@ pub enum RuntimeError {
     HookFailed(String),
     #[error("provider exceeded the Runtime tool-round limit")]
     ToolRoundLimit,
+    #[error(
+        "Instruction files alone use {estimate}{tokens} tokens, over the model’s {budget}-token input budget. Shorten {files}."
+    )]
+    InstructionsExceedBudget {
+        files: String,
+        budget: u32,
+        tokens: u32,
+        estimate: &'static str,
+    },
     #[error("context cannot fit within the selected model's input budget after compaction")]
     ContextWindowExceeded,
     #[error(

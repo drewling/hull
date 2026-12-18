@@ -45,14 +45,14 @@ impl Runtime {
                 .as_ref()
                 .is_some_and(|message| message.user_message.is_none());
         let mut activation = *super::generation_admission::prepare(self, input, active_run).await?;
-        let (prompt_messages, prompt_error) = if activation.cancellation.is_cancelled() {
+        let (prompt_layers, prompt_error) = if activation.cancellation.is_cancelled() {
             (
                 Vec::new(),
                 Some(RuntimeError::Provider(ProviderError::Cancelled)),
             )
         } else {
             match prompt_context::prepare_generation_instructions(self, &mut activation).await {
-                Ok(messages) => (messages, None),
+                Ok(layers) => (layers, None),
                 Err(error) => (Vec::new(), Some(error)),
             }
         };
@@ -100,7 +100,7 @@ impl Runtime {
                 raw_projected_transcript,
                 projected_transcript,
             } = context::prepare_route_context(
-                &prompt_messages,
+                &prompt_context::system_messages(prompt_layers.iter().cloned()),
                 &prior_chat_history,
                 &messages,
                 &transcript_history,
@@ -721,6 +721,41 @@ impl Runtime {
             };
             if let Err(error) = generation_result {
                 provider_error = Some(error);
+            }
+            if matches!(
+                provider_error,
+                Some(
+                    RuntimeError::ContextWindowExceeded
+                        | RuntimeError::PromptExceedsBudget { .. }
+                        | RuntimeError::Provider(ProviderError::ContextWindowExceeded)
+                )
+            ) && prompt_layers
+                .iter()
+                .any(|layer| layer.source.is_some() && !layer.content.is_empty())
+            {
+                let limits = context_compaction::CompactionLimits::new(
+                    self.route_model_limits(&route).await,
+                    max_output_tokens,
+                );
+                let count = context_compaction::CountRequest {
+                    adapter: provider.adapter.clone(),
+                    route: route.clone(),
+                    messages: Vec::new(),
+                    tools: Default::default(),
+                    max_output_tokens,
+                    effort: effort.clone(),
+                    images: Vec::new(),
+                };
+                if let Some(error) = prompt_context::instruction_budget_error(
+                    prompt_layers,
+                    count,
+                    limits.input_limit(),
+                    cancellation.clone(),
+                )
+                .await
+                {
+                    provider_error = Some(error);
+                }
             }
             let provider_cancelled = matches!(
                 provider_error.as_ref(),

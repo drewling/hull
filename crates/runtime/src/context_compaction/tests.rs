@@ -283,3 +283,44 @@ fn pruning_changes_only_prompt_copy_and_preserves_call_ids() {
     );
     assert!(text.contains("characters omitted"));
 }
+
+#[tokio::test]
+async fn instruction_budget_names_only_files_and_excludes_skill_index() {
+    use crate::prompt_context::{
+        PromptContextLayer, PromptLayerKind, TokenMeasurement, instruction_budget_error,
+    };
+    let layers =
+        [Some("AGENTS.md"), None, Some("sub/CLAUDE.md")].map(|source| PromptContextLayer {
+            kind: if source.is_some() {
+                PromptLayerKind::ProjectInstructions
+            } else {
+                PromptLayerKind::Skills
+            },
+            source: source.map(Into::into),
+            content: "12345".into(),
+            truncated: false,
+            token_measurement: TokenMeasurement::Unavailable {
+                reason: String::new(),
+            },
+        });
+    let count = CountRequest {
+        adapter: Arc::new(CountingProvider { started: None }),
+        route: count_route(),
+        messages: Vec::new(),
+        tools: Arc::default(),
+        max_output_tokens: None,
+        effort: None,
+        images: Vec::new(),
+    };
+    assert!(
+        instruction_budget_error(layers.to_vec(), count.clone(), 10, CancellationToken::new())
+            .await
+            .is_none()
+    );
+    let error = instruction_budget_error(layers.into(), count, 9, CancellationToken::new())
+        .await
+        .unwrap();
+    assert!(
+        matches!(error, RuntimeError::InstructionsExceedBudget { files, tokens: 10, .. } if files == "AGENTS.md, sub/CLAUDE.md")
+    );
+}
