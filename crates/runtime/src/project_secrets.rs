@@ -45,12 +45,18 @@ impl Runtime {
                 store.delete_project(project).map_err(RuntimeError::from_store)
             })();
             if let Err(error) = result {
+                let mut restored = true;
                 for (name, (account, value)) in removed {
                     if hull_keychain::write_credentials(&name, &account, &value).is_err() {
                         tracing::error!(%project, "could not restore project credentials after failed deletion");
+                        restored = false;
                     }
                 }
-                return Err(error);
+                return Err(if restored {
+                    error
+                } else {
+                    RuntimeError::ProjectSecretRestoreFailed
+                });
             }
             runtime.notify_project_team_definition_change(None);
             Ok(())

@@ -10,6 +10,7 @@ use hull_core::ProjectId;
 
 struct ArchiveFailureToast;
 struct DeleteFailureToast;
+struct DeleteDraftCleanupToast;
 
 impl AppShell {
     pub(super) fn on_sidebar_event(
@@ -237,7 +238,7 @@ impl AppShell {
         }
         window.remove_toast::<DeleteFailureToast>(cx);
         let Some(data) = self.host_runtime_data() else {
-            self.show_delete_failure(window, cx);
+            self.show_delete_failure(false, window, cx);
             return;
         };
         let window_handle = self.window_handle;
@@ -252,7 +253,16 @@ impl AppShell {
                     shell.project_command_task = None;
                     match result {
                         Ok(()) => shell.finish_delete_project(project, window, cx),
-                        Err(_) => shell.show_delete_failure(window, cx),
+                        Err(error) => shell.show_delete_failure(
+                            matches!(
+                                error,
+                                crate::runtime_data::ProjectCommandError::Runtime(
+                                    hull_runtime::RuntimeError::ProjectSecretRestoreFailed
+                                )
+                            ),
+                            window,
+                            cx,
+                        ),
                     }
                 })
                 .ok();
@@ -270,19 +280,22 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         self.end_project_terminals(project, cx);
-        if let Some(data_dir) = self
+        let draft_cleanup_failed = if let Some(data_dir) = self
             .host_runtime_data()
             .and_then(|data| data.data_dir().map(std::path::Path::to_path_buf))
         {
             let path = crate::voice_preferences::preferences_path(Some(&data_dir));
-            if crate::voice_preferences::remove_project_seat_composer_drafts(
+            let failed = crate::voice_preferences::remove_project_seat_composer_drafts(
                 &path, &data_dir, project,
             )
-            .is_err()
-            {
+            .is_err();
+            if failed {
                 tracing::warn!(%project, "could not remove deleted project drafts");
             }
-        }
+            failed
+        } else {
+            false
+        };
         if self.runtime_data.as_ref().map(|data| data.project()) == Some(project) {
             self.reset_project_event_consumer();
             self.runtime_data = None;
@@ -291,15 +304,33 @@ impl AppShell {
             self.snapshot = crate::view_model::SeatRoster::loading("Hull".to_owned());
             self.open_hull_conversation(window, cx);
         }
+        if draft_cleanup_failed {
+            window.push_toast(
+                Notice::error()
+                    .id::<DeleteDraftCleanupToast>()
+                    .message("Project deleted, but its saved draft could not be removed.")
+                    .with_dismiss("dismiss-delete-project-draft-error"),
+                cx,
+            );
+        }
         self.request_project_list(cx);
         cx.notify();
     }
 
-    fn show_delete_failure(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn show_delete_failure(
+        &mut self,
+        secret_restore_failed: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         window.push_toast(
             Notice::error()
                 .id::<DeleteFailureToast>()
-                .message("Could not delete the project.")
+                .message(if secret_restore_failed {
+                    "Project wasn’t deleted, and its saved environment needs attention. Unlock Keychain, then try again."
+                } else {
+                    "Could not delete the project."
+                })
                 .with_dismiss("dismiss-delete-project-error"),
             cx,
         );

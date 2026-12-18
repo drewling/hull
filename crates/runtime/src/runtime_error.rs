@@ -315,6 +315,10 @@ pub enum RuntimeError {
     InvalidProjectSecret,
     #[error("Project secrets are unavailable. Unlock your login Keychain and try again.")]
     ProjectSecretsUnavailable,
+    #[error(
+        "The project was not deleted because its saved environment could not be restored. Unlock your login Keychain before trying again."
+    )]
+    ProjectSecretRestoreFailed,
     #[error("Skills management configuration could not be read or written")]
     SkillConfigurationIo(#[source] std::io::Error),
     #[error("Skills management configuration is invalid or unsafe")]
