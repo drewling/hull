@@ -27,9 +27,9 @@ impl Runtime {
         };
         let run = self.run_record(context.project(), context.run).await?;
         if let Some(run) = run
-            && let route = RouteId::from(run.route_id.as_str())
-            && let Some(listed) = self.listed_model(&route, &run.model).await
-            && listed.accepts_images == Some(false)
+            && !self
+                .accepts_images(&RouteId::from(run.route_id.as_str()), &run.model)
+                .await
         {
             return Ok(Some(crate::tools::tool_error(
                 "images_unsupported",

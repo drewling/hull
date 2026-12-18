@@ -4,7 +4,7 @@
 use crate::{Runtime, RuntimeError, transcript_artifacts::LoadedAttachment};
 use futures_util::{StreamExt, TryStreamExt};
 use hull_core::{ContentBlock, Message, ToolOutcome};
-use hull_providers::{ImageLimits, Provider, Route};
+use hull_providers::{ImageLimits, Provider, Route, RouteId};
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, ImageResult, Limits};
 use std::{io::Cursor, sync::Arc};
 
@@ -21,6 +21,11 @@ impl Runtime {
         messages: &[Message],
         loaded: &[LoadedAttachment],
     ) -> Result<Vec<LoadedAttachment>, RuntimeError> {
+        if image_count(messages) > 0 && !self.accepts_images(&route.id, &route.model).await {
+            return Err(RuntimeError::ImagesUnsupported {
+                model: route.model.clone(),
+            });
+        }
         let attachments = self.load_image_attachments(messages, loaded).await?;
         let Some(limits) = adapter.image_limits(route, image_count(messages)) else {
             return Ok(attachments);
@@ -44,6 +49,12 @@ impl Runtime {
             .buffered(PARALLEL_RESIZES)
             .try_collect()
             .await
+    }
+
+    pub(crate) async fn accepts_images(&self, route: &RouteId, model: &str) -> bool {
+        self.listed_model(route, model)
+            .await
+            .is_none_or(|listed| listed.accepts_images != Some(false))
     }
 }
 

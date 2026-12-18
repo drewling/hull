@@ -29,6 +29,9 @@ pub(super) fn turn_failure_message(
         Ok(Err(hull_runtime::RuntimeError::AttachmentUnavailable)) => {
             Some("File unavailable. Attach it again.".to_owned())
         }
+        Ok(Err(error @ hull_runtime::RuntimeError::ImagesUnsupported { .. })) => {
+            Some(error.to_string())
+        }
         Ok(Err(error @ hull_runtime::RuntimeError::ImagePreparation { .. })) => {
             Some(error.to_string())
         }
