@@ -594,13 +594,24 @@ impl ShellTasks {
         }
     }
 
-    pub(super) async fn shutdown(&self) {
+    /// Suppress wakes before joining. Another worker of this seat can be saving a
+    /// batch containing the finished command, so join the whole scope before draining messages.
+    pub(super) async fn stop(&self, matches: impl Fn(Option<ProjectId>, SeatId) -> bool) {
         let tasks = self
             .tasks
             .lock()
-            .map(|tasks| tasks.values().cloned().collect::<Vec<_>>())
+            .map(|tasks| {
+                tasks
+                    .values()
+                    .filter(|task| matches(task.owner_project, task.owner))
+                    .cloned()
+                    .collect::<Vec<_>>()
+            })
             .unwrap_or_default();
         for task in &tasks {
+            if let Ok(mut state) = task.state.lock() {
+                state.announced = true;
+            }
             task.cancellation.cancel();
         }
         for task in tasks {
@@ -610,7 +621,7 @@ impl ShellTasks {
             {
                 tracing::warn!(
                     cancelled = error.is_cancelled(),
-                    "shell task join failed during shutdown"
+                    "shell task join failed during stop"
                 );
             }
         }

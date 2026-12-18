@@ -845,6 +845,12 @@ pub(super) async fn remove_seat(
         return invalid_arguments();
     };
     let seat = arguments.seat;
+    if runtime.background_run(project, Some(seat)).is_some() {
+        return tool_error(
+            "seat_busy",
+            "Wait for this seat's background command or stop the seat before removing it.",
+        );
+    }
     let checkout = runtime
         .store_call(move |store| store.seat_working_directory(project, seat))
         .await

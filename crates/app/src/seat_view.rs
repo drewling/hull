@@ -325,9 +325,17 @@ impl SeatView {
         }
     }
 
+    fn stoppable_run(&self) -> Option<RunId> {
+        self.active_run().or_else(|| {
+            self.data
+                .runtime
+                .background_run(self.target.project?, Some(self.target.seat))
+        })
+    }
+
     /// Stops the seat's current run; false when nothing is running.
     pub(crate) fn stop_active_run(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(run) = self.active_run() else {
+        let Some(run) = self.stoppable_run() else {
             return false;
         };
         self.stop_run(self.target, run, StopKind::Stop, cx);

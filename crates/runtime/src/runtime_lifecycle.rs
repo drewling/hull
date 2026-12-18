@@ -45,6 +45,14 @@ impl Runtime {
                 .map_or(true, |active| !active.is_empty())
     }
 
+    /// The originating run of a background command still stoppable in this project.
+    #[must_use]
+    pub fn background_run(&self, project: ProjectId, seat: Option<SeatId>) -> Option<RunId> {
+        self.inner.shell_tasks.outstanding_run(|scope, owner| {
+            scope == Some(project) && seat.is_none_or(|id| id == owner)
+        })
+    }
+
     /// The distinct seats with a run executing now, each with its project (`None` for Hull chat).
     #[must_use]
     pub fn working_seats(&self) -> Vec<(Option<ProjectId>, SeatId)> {
@@ -204,7 +212,7 @@ impl Runtime {
             .map_err(|_| RuntimeError::StoreWorkerFailed)?
             .take();
         self.inner.store_workers.wait().await;
-        self.inner.shell_tasks.shutdown().await;
+        self.inner.shell_tasks.stop(|_, _| true).await;
         self.close_host_mcp_sessions().await?;
         drop(store);
         Ok(())

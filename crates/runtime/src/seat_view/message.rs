@@ -492,6 +492,7 @@ impl Runtime {
         // the runs the previous pass cancelled, so stopped work does not read as waiting to start.
         let mut stopped_tasks = Vec::new();
         loop {
+            self.inner.shell_tasks.stop(matches).await;
             let tasks = std::mem::take(&mut stopped_tasks);
             let stopped = self
                 .store_change(Some(project), None, move |store| {

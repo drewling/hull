@@ -450,7 +450,7 @@ impl Render for SeatView {
                 if event.keystroke.key.eq_ignore_ascii_case("escape")
                     && !event.is_held
                     && event.keystroke.modifiers == gpui::Modifiers::default()
-                    && let Some(run) = this.active_run()
+                    && let Some(run) = this.stoppable_run()
                 {
                     let target = this.target;
                     this.stop_run(target, run, super::StopKind::Stop, cx);
