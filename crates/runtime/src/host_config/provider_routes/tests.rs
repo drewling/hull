@@ -181,6 +181,41 @@ async fn idle_host_mcp_child_stops_and_the_next_run_starts_it_again() {
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
 }
 
+#[tokio::test]
+async fn host_mcp_retries_after_a_temporary_registry_read_failure() {
+    let directory = tempfile::tempdir().unwrap();
+    let data_dir = directory.path().join("data");
+    fs::create_dir_all(&data_dir).unwrap();
+    let fixture = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../mcp/tests/fixtures/server.py");
+    let config = serde_json::json!({
+        "mcpServers": {
+            "fixture": {
+                "command": "python3", "cwd": directory.path(),
+                "args": [fixture.to_string_lossy(), "stdio"]
+            }
+        }
+    });
+    let path = data_dir.join("mcp.json");
+    fs::write(&path, serde_json::to_vec(&config).unwrap()).unwrap();
+    let runtime =
+        super::open_project_free_host_runtime(&data_dir, environment(directory.path()).await)
+            .await
+            .unwrap()
+            .runtime;
+    fs::write(&path, b"{").unwrap();
+    assert!(runtime.start_host_mcp().await.is_err());
+    fs::write(&path, serde_json::to_vec(&config).unwrap()).unwrap();
+    runtime.start_host_mcp().await.unwrap();
+    assert!(
+        runtime
+            .scope_tools(None)
+            .unwrap()
+            .contains_key("mcp__fixture__echo")
+    );
+    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+}
+
 /// An HTTP server that forgets its session (Google Drive, after a while) must not leave every
 /// later call failing: the next run connects a fresh session.
 #[tokio::test]

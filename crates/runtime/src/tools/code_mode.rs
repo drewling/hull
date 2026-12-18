@@ -30,7 +30,7 @@ const DIRECT_ONLY: [&str; 5] = [
     "send_message",
 ];
 
-const DESCRIPTION: &str = "Run JavaScript (an async function body; await and return work) to call tools as tools[\"tool.name\"](arguments). Chain calls and filter results in code, then return or text(value) only what you need: intermediate results never enter the conversation. A call never throws when the tool fails; it returns {status, detail}: status \"success\" (detail.content has the result), \"error\" (detail.code, detail.message), \"denied\" or \"cancelled\". Check it, for example `const r = await tools[\"x\"](a); if (r.status !== \"success\") return r.detail; return r.detail.content.filter(b => b.type === \"text\").map(b => b.value.text);`. Images arrive separately. Only text blocks have value.text. Parse only a complete JSON text block, never a substring of a stringified response. A script may start at most 32 tool calls. Further calls return tool_limit and are listed as not started. For computer use, refresh window state after each change and use only tokens from the latest read of that window. tools[name] is undefined for a name not listed here. Calls use the same authorization and hooks as direct calls. Ask, complete, answer decisions and send messages must be called directly. A call that runs out of time ends the script with its outcome unknown. Browser timers such as setTimeout are unavailable.";
+const DESCRIPTION: &str = "Run JavaScript (an async function body; await and return work) to call tools as tools[\"tool.name\"](arguments). Chain calls and filter results in code, then return or text(value) only what you need: intermediate results never enter the conversation. A call never throws when the tool fails; it returns {status, detail}: status \"success\" (detail.content has the raw result and text has its text-block strings), \"error\" (detail.code, detail.message), \"denied\" or \"cancelled\". Check it, for example `const r = await tools[\"x\"](a); if (r.status !== \"success\") return r.detail; return r.text;`. Use toolSchema(name) for the full argument guidance of one listed tool. Images arrive separately. Parse only a complete JSON text block, never a substring of a stringified response. A script may start at most 32 tool calls. Further calls return tool_limit and are listed as not started. For computer use, refresh window state after each change and use only tokens from the latest read of that window. tools[name] is undefined for a name not listed here. Calls use the same authorization and hooks as direct calls. Ask, complete, answer decisions and send messages must be called directly. A call that runs out of time ends the script with its outcome unknown. Browser timers such as setTimeout are unavailable.";
 
 /// The `code_mode` schema. Tools in `code_only` are not offered directly, so each gets a
 /// one-line signature here. Types repeated across tools are named once and a field nearly
@@ -276,6 +276,17 @@ pub(super) async fn execute(
     let code = code.to_owned();
     context.code_mode_scope = Some(call.id());
     let names = state.available_tools.clone();
+    let schemas = context
+        .runtime
+        .scope_tools(context.run.project())
+        .map(|tools| {
+            tools
+                .into_values()
+                .map(|tool| tool.schema().clone())
+                .filter(|schema| names.contains(&schema.name))
+                .collect()
+        })
+        .unwrap_or_default();
     let child = cancellation.child_token();
     let _cancel_on_drop = child.clone().drop_guard();
     let stopped = child.clone();
@@ -288,7 +299,7 @@ pub(super) async fn execute(
             run_worker(
                 context,
                 provider_id,
-                (code, names),
+                (code, names, schemas),
                 (child, calls),
                 native_search,
             )
@@ -300,13 +311,13 @@ pub(super) async fn execute(
     };
     match result {
         _ if cancellation.is_cancelled() => ToolOutcome::Cancelled,
-        Ok((Ok(output), image)) if !stopped.is_cancelled() => {
+        Ok((Ok(output), images)) if !stopped.is_cancelled() => {
             if let Some(outcome) = refused_call_outcome(&calls, &output) {
                 return outcome;
             }
             let mut outcome = tool_success(format!("{output}{}", call_summary(&calls)));
-            if let (ToolOutcome::Success { content }, Some(image)) = (&mut outcome, image) {
-                content.push(image);
+            if let ToolOutcome::Success { content } = &mut outcome {
+                content.extend(images);
             }
             outcome
         }
@@ -380,22 +391,22 @@ fn refused_call_outcome(calls: &Mutex<CallLog>, output: &str) -> Option<ToolOutc
 fn run_worker(
     context: ToolExecutionContext,
     provider_id: ProviderCallId,
-    input: (String, Vec<String>),
+    input: (String, Vec<String>, Vec<ToolSchema>),
     (cancellation, calls): (CancellationToken, Arc<Mutex<CallLog>>),
     native_search: Option<NativeSearchContext>,
-) -> (Result<String, RunFailure>, Option<ContentBlock>) {
-    let (code, mut names) = input;
+) -> (Result<String, RunFailure>, Vec<ContentBlock>) {
+    let (code, mut names, schemas) = input;
     names.retain(|name| !DIRECT_ONLY.contains(&name.as_str()));
     let available = names.clone();
     let handle = tokio::runtime::Handle::current();
     let deadline = Rc::new(Cell::new(Instant::now() + TOOL_RESULT_LIMIT));
     let script_deadline = deadline.clone();
-    // ponytail: only the latest nested image reaches the model; keep all if scripts need several.
-    let image = Rc::new(RefCell::new(None));
-    let latest_image = image.clone();
+    let images = Rc::new(RefCell::new(Vec::new()));
+    let nested_images = images.clone();
     let result = run(
         &code,
         &names,
+        &schemas,
         (cancellation.clone(), deadline),
         move |name, arguments| {
             // A script that catches a stopped call's error must not start another.
@@ -457,15 +468,12 @@ fn run_worker(
                 *entry = format!("{name}: {status}");
             }
             result.map(|(output, _, nested)| {
-                if nested.is_some() {
-                    *latest_image.borrow_mut() = nested;
-                }
+                nested_images.borrow_mut().extend(nested);
                 output
             })
         },
     );
-    let image = image.take();
-    (result, image)
+    (result, images.take())
 }
 
 async fn invoke(
@@ -474,7 +482,7 @@ async fn invoke(
     input: (String, String),
     cancellation: CancellationToken,
     native_search: Option<NativeSearchContext>,
-) -> Result<(String, &'static str, Option<ContentBlock>), String> {
+) -> Result<(String, &'static str, Vec<ContentBlock>), String> {
     let state = context.code_mode.take().ok_or("code mode unavailable")?;
     let arguments = serde_json::from_str(&input.1).map_err(|error| error.to_string())?;
     let call = ToolCall::new(ToolCallId::new(), input.0, arguments)
@@ -534,16 +542,21 @@ async fn invoke(
         ToolOutcome::Denied { .. } => "denied",
         ToolOutcome::Cancelled => "cancelled",
     };
-    let image = match outcome {
+    let images = images_from(outcome);
+    serde_json::to_string(outcome)
+        .map(|output| (output, status, images))
+        .map_err(|error| error.to_string())
+}
+
+fn images_from(outcome: &ToolOutcome) -> Vec<ContentBlock> {
+    match outcome {
         ToolOutcome::Success { content } => content
             .iter()
-            .rfind(|block| matches!(block, ContentBlock::Image { .. }))
-            .cloned(),
-        _ => None,
-    };
-    serde_json::to_string(outcome)
-        .map(|output| (output, status, image))
-        .map_err(|error| error.to_string())
+            .filter(|block| matches!(block, ContentBlock::Image { .. }))
+            .cloned()
+            .collect(),
+        _ => Vec::new(),
+    }
 }
 
 /// Calls have already run by now, so oversized output is cut, never rejected.
@@ -579,6 +592,7 @@ impl From<String> for RunFailure {
 fn run(
     code: &str,
     tools: &[String],
+    schemas: &[ToolSchema],
     (cancellation, deadline): (CancellationToken, Rc<Cell<Instant>>),
     invoke: impl Fn(String, String) -> Result<String, String> + 'static,
 ) -> Result<String, RunFailure> {
@@ -601,13 +615,29 @@ fn run(
             .set("__tool", bridge)
             .map_err(|error| error.to_string())?;
         let names = serde_json::to_string(tools).map_err(|error| error.to_string())?;
+        let schemas = serde_json::to_string(
+            &schemas
+                .iter()
+                .map(|schema| (&schema.name, &schema.schema))
+                .collect::<std::collections::BTreeMap<_, _>>(),
+        )
+        .map_err(|error| error.to_string())?;
         let prelude = format!(
             r#"globalThis.ALL_TOOLS = {names};
+const TOOL_SCHEMAS = {schemas};
 const output = [];
 globalThis.text = value => output.push(typeof value === 'string' ? value : JSON.stringify(value));
+globalThis.toolSchema = name => TOOL_SCHEMAS[name];
 const known = new Set(ALL_TOOLS);
+const toolResult = value => {{
+  const result = JSON.parse(value);
+  if (result.status === 'success') result.text = result.detail.content
+    .filter(block => block.type === 'text')
+    .map(block => block.value.text);
+  return result;
+}};
 globalThis.tools = new Proxy(Object.create(null), {{
-  get: (_, name) => known.has(name) ? args => JSON.parse(__tool(name, JSON.stringify(args ?? {{}}))) : undefined,
+  get: (_, name) => known.has(name) ? args => toolResult(__tool(name, JSON.stringify(args ?? {{}}))) : undefined,
   has: (_, name) => known.has(name),
   ownKeys: () => ALL_TOOLS,
   getOwnPropertyDescriptor: (_, name) => known.has(name) ? {{ configurable: true, enumerable: true, value: undefined }} : undefined
@@ -632,4 +662,47 @@ globalThis.tools = new Proxy(Object.create(null), {{
             Err(message) => Err(RunFailure { message, output }),
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hull_core::{ArtifactRef, ContentHash, ProjectRelativePath};
+
+    #[test]
+    fn code_mode_exposes_text_and_one_tool_schema() {
+        let schema = tool_schema(
+            "example",
+            serde_json::json!({
+                "type": "object",
+                "properties": {"when": {"type": "string", "format": "date-time"}},
+                "required": ["when"]
+            }),
+        );
+        let output = run(
+            "const result = await tools.example({when: 'soon'}); return {text: result.text, format: toolSchema('example').properties.when.format, outside: toolSchema('other') === undefined};",
+            &["example".into()],
+            &[schema],
+            (CancellationToken::new(), Rc::new(Cell::new(Instant::now() + TOOL_RESULT_LIMIT))),
+            |_, _| Ok(r#"{"status":"success","detail":{"content":[{"type":"text","value":{"text":"readable"}},{"type":"file","value":{"artifact":{"path":"x","content_hash":"x"},"name":"raw"}}]}}"#.into()),
+        )
+        .unwrap_or_else(|failure| panic!("{}", failure.message));
+        assert!(output.contains("readable") && output.contains("date-time"));
+        assert!(output.contains("\"outside\":true"));
+    }
+
+    #[test]
+    fn nested_images_keep_call_order() {
+        let image = |name: &str| ContentBlock::Image {
+            artifact: ArtifactRef {
+                path: ProjectRelativePath::new(format!("images/{name}")).unwrap(),
+                content_hash: ContentHash::sha256(name.as_bytes()),
+                media_type: Some("image/png".into()),
+            },
+        };
+        let images = images_from(&ToolOutcome::Success {
+            content: vec![image("first"), ContentBlock::Text { text: "note".into() }, image("second")],
+        });
+        assert_eq!(images, vec![image("first"), image("second")]);
+    }
 }
