@@ -1256,21 +1256,11 @@ impl RuntimeTool for SearchTool {
                 .and_then(serde_json::Value::as_str)
                 .is_some_and(|pattern| !pattern.is_empty() && pattern.len() <= 1024)
         };
-        let safe_glob = |field: &str| {
-            valid_pattern(field)
-                && args
-                    .get(field)
-                    .and_then(serde_json::Value::as_str)
-                    .is_some_and(|pattern| {
-                        !Path::new(pattern).is_absolute()
-                            && !pattern.split('/').any(|part| part == "..")
-                    })
-        };
         (context.project() == Some(self.project) || target == Some(self.project))
             && args.get("path").is_none_or(|path| path.as_str().is_some())
             && valid_pattern("pattern")
             && (self.schema.name != "project.grep"
-                || args.get("glob").is_none_or(|_| safe_glob("glob")))
+                || args.get("glob").is_none_or(|_| valid_pattern("glob")))
     }
 
     fn invoke(

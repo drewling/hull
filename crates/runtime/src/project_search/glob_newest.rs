@@ -13,7 +13,7 @@ pub(super) fn glob_sync(
     cancellation: tokio_util::sync::CancellationToken,
 ) -> Result<String, SearchError> {
     let (canonical_root, base) = resolve_base(root, path).map_err(|_| SearchError::Path)?;
-    let matcher = compile_relative_glob(pattern).map_err(|_| SearchError::Glob)?;
+    let matcher = compile_relative_glob(pattern).map_err(|_| SearchError::Glob("pattern"))?;
     let mut matched_files = Vec::new();
     let (incomplete, budget_reached) =
         walk_budgeted(walker(&base), cancellation, |entry, incomplete| {

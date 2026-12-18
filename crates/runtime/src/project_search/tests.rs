@@ -227,33 +227,20 @@ fn glob_patterns_reject_parent_components_and_absolute_paths() {
 
 #[tokio::test]
 async fn search_reports_the_argument_that_needs_fixing() {
-    let invalid_regex = super::run_scan(
-        tokio_util::sync::CancellationToken::new(),
-        |_| Err(super::SearchError::Pattern),
-        "search_failed",
-        "project search could not be completed",
-    )
-    .await;
-    let invalid_glob = super::run_scan(
-        tokio_util::sync::CancellationToken::new(),
-        |_| Err(super::SearchError::Glob),
-        "glob_failed",
-        "project glob could not be completed",
-    )
-    .await;
-    let invalid_path = super::run_scan(
-        tokio_util::sync::CancellationToken::new(),
-        |_| Err(super::SearchError::Path),
-        "search_failed",
-        "project search could not be completed",
-    )
-    .await;
-
-    for (outcome, expected) in [
-        (invalid_regex, "`pattern`"),
-        (invalid_glob, "`glob`"),
-        (invalid_path, "`path`"),
+    let temp = tempfile::tempdir().unwrap();
+    for (pattern, glob, path, expected) in [
+        ("[", None, None, "`pattern`"),
+        ("text", Some("../*"), None, "`glob`"),
+        ("text", None, Some("missing"), "`path`"),
     ] {
+        let root = temp.path().to_owned();
+        let outcome = super::run_scan(
+            tokio_util::sync::CancellationToken::new(),
+            move |_| grep_sync(&root, path, pattern, glob, false, 0, "content", 1),
+            "search_failed",
+            "project search could not be completed",
+        )
+        .await;
         let hull_core::ToolOutcome::Error { message, .. } = outcome else {
             panic!("expected error");
         };
@@ -288,6 +275,7 @@ fn searches_outside_the_working_folder_return_an_absolute_path() {
     let sibling = temp.path().join("sibling");
     fs::create_dir(&working).unwrap();
     fs::create_dir(&sibling).unwrap();
+    fs::write(working.join("same.txt"), "wrong copy").unwrap();
     fs::write(sibling.join("same.txt"), "needle").unwrap();
 
     let expected = fs::canonicalize(sibling.join("same.txt"))
@@ -309,7 +297,7 @@ fn searches_outside_the_working_folder_return_an_absolute_path() {
         expected
     );
     assert_eq!(
-        glob_sync(&working, Some("../sibling"), "*.txt", 250).unwrap(),
+        glob_sync(&working, sibling.to_str(), "*.txt", 250).unwrap(),
         expected
     );
 }

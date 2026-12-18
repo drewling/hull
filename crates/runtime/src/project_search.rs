@@ -26,7 +26,7 @@ const MAX_DISCLOSED_OVERSIZED_PATHS: usize = 5;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SearchError {
     Pattern,
-    Glob,
+    Glob(&'static str),
     Path,
     Failed,
 }
@@ -38,9 +38,11 @@ impl SearchError {
                 "invalid_pattern",
                 "Invalid `pattern`: use a valid regular expression.",
             ),
-            Self::Glob => tool_error(
+            Self::Glob(field) => tool_error(
                 "invalid_glob",
-                "Invalid `glob`: use a relative glob without `..` or an absolute path.",
+                format!(
+                    "Invalid `{field}`. Use a relative glob such as **/*.rs without parent components."
+                ),
             ),
             Self::Path => tool_error(
                 "invalid_path",
@@ -239,7 +241,7 @@ fn grep_sync(
     let glob_matcher = glob_pattern
         .map(compile_relative_glob)
         .transpose()
-        .map_err(|_| SearchError::Glob)?;
+        .map_err(|_| SearchError::Glob("glob"))?;
     let mut searcher_builder = SearcherBuilder::new();
     searcher_builder
         .line_number(true)
