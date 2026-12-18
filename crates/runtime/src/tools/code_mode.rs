@@ -373,16 +373,7 @@ fn call_summary(calls: &Mutex<CallLog>) -> String {
 
 fn refused_call_outcome(calls: &Mutex<CallLog>, output: &str) -> Option<ToolOutcome> {
     let refused = calls.lock().unwrap_or_else(PoisonError::into_inner).refused;
-    (refused > 0).then(|| {
-        tool_error(
-            "tool_limit",
-            format!(
-                "Code mode started {MAX_CALLS} tool calls and refused {refused} more. Check tool effects before retrying.{}{}",
-                if output.is_empty() { String::new() } else { format!("\nScript output:\n{output}") },
-                call_summary(calls),
-            ),
-        )
-    })
+    (refused > 0).then(|| tool_error("tool_limit", format!("{output}{}", call_summary(calls))))
 }
 
 fn run_worker(
@@ -433,7 +424,7 @@ fn run_worker(
                     calls.refused += 1;
                     return serde_json::to_string(&tool_error(
                         "tool_limit",
-                        "Code mode permits at most 32 tool calls.",
+                        format!("Code mode permits at most {MAX_CALLS} tool calls."),
                     ))
                     .map_err(|error| error.to_string());
                 }
