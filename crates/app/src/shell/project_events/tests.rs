@@ -71,6 +71,36 @@ fn event_executor() -> tokio::runtime::Runtime {
         .expect("Runtime executor starts")
 }
 
+#[test]
+fn transcript_and_plan_edits_leave_a_project_read_current_until_a_run_commit() {
+    use hull_runtime::{RunChange, RuntimeChange};
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let (events, mut changes) = tokio::sync::broadcast::channel(128);
+    let run = RunChange {
+        project: Some(project),
+        owner: seat,
+        run: hull_core::RunId::new(),
+        state: None,
+    };
+    for _ in 0..109 {
+        events.send(RuntimeChange::Transcript(run)).unwrap();
+    }
+    events
+        .send(RuntimeChange::Todo {
+            project: Some(project),
+            seat,
+        })
+        .unwrap();
+    assert!(!super::project_changed(&mut changes, project).unwrap());
+    events.send(RuntimeChange::Run(run)).unwrap();
+    assert!(super::project_changed(&mut changes, project).unwrap());
+    for _ in 0..129 {
+        events.send(RuntimeChange::Transcript(run)).unwrap();
+    }
+    assert!(super::project_changed(&mut changes, project).unwrap());
+}
+
 #[gpui::test]
 async fn sidebar_opens_seat_by_identity_after_roster_reorders(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();

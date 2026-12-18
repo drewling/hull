@@ -58,15 +58,6 @@ async fn send_message_reports_failure_without_resending() {
         matches!(outcome, ToolOutcome::Error { ref code, ref message }
         if code == "send_failed" && message == "Message sending did not complete. Do not automatically resend.")
     );
-    let unlinked = hull_core::ToolCall::new(
-        hull_core::ToolCallId::new(),
-        "send_message",
-        serde_json::json!({"to":"Garden lead", "text":"Add basil", "continue_task_id":hull_core::TaskId::new()}),
-    ).unwrap();
-    assert!(matches!(
-        crate::tools::messaging::send_message(&runtime, context.clone(), &unlinked).await,
-        ToolOutcome::Error { ref code, ref message } if code == "invalid_message" && message.contains("wait_for_reply")
-    ));
     let invalid = hull_core::ToolCall::new(
         hull_core::ToolCallId::new(),
         "send_message",
@@ -1212,7 +1203,7 @@ async fn a_reply_already_consumed_with_its_group_clears_the_hull_queue_without_a
         .await
         .unwrap();
     assert_eq!(runtime.queued_seat_messages(None, hull).unwrap().len(), 1);
-    // A grouped turn has already consumed this reply's saved row.
+    // Another turn has already read this reply's saved row.
     runtime
         .store_call(move |store| store.delete_pending_message(id))
         .await
@@ -1637,7 +1628,7 @@ async fn a_notice_that_needs_no_reply_never_wakes_its_sender() {
         tool_turn(
             "notice",
             "send_message",
-            serde_json::json!({"to": "Alpha", "text": "The beds moved", "no_reply": true}),
+            serde_json::json!({"to": "Alpha", "text": "The beds moved", "no_reply": true, "interrupt": true}),
         ),
         text_turn("Forty beds"),
         text_turn("Forty beds"),
@@ -2327,7 +2318,7 @@ async fn an_urgent_instruction_runs_before_waiting_work_without_dropping_it() {
             ("halt the edit".into(), None),
             None,
             None,
-            Settle::Interrupt,
+            Settle::Interrupt(crate::tools::messaging::Answer::Owed),
         )
         .await
         .unwrap();

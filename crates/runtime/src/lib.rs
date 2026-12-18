@@ -396,8 +396,15 @@ pub enum RuntimeChange {
         project: Option<ProjectId>,
         decision: Option<DecisionId>,
     },
+    /// The tools offered to a run in this scope may have changed.
+    Tools { project: Option<ProjectId> },
     /// A seat todo plan was saved. It leaves projects, decisions and questions untouched.
-    Todo { project: Option<ProjectId> },
+    Todo {
+        project: Option<ProjectId>,
+        seat: SeatId,
+    },
+    /// A committed transcript row affects only readers of this conversation.
+    Transcript(RunChange),
     /// A run hint. Only a terminal state is a finalization barrier.
     Run(RunChange),
 }

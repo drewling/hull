@@ -9,7 +9,7 @@ use gpui::{
     Styled, StyledImage as _, Window, div, img, px,
 };
 use gpui_component::{button::Button, button::ButtonVariants as _};
-use hull_core::{ArtifactRef, ContentBlock, Message, MessageId};
+use hull_core::{ArtifactRef, ContentBlock, Message, MessageId, Role};
 
 use super::TranscriptView;
 use crate::{dialogs::WindowDialogExt as _, theme::ActiveHullTheme as _};
@@ -54,10 +54,11 @@ pub(super) type MessageImages = Rc<HashMap<SharedString, Thumbnail>>;
 
 /// The images a message carries, in order.
 pub(super) fn message_images(message: &Message) -> impl Iterator<Item = &ArtifactRef> {
-    message.content().iter().filter_map(|block| match block {
-        ContentBlock::Image { artifact } => Some(artifact),
-        _ => None,
-    })
+    let mut artifacts = Vec::new();
+    for block in message.content() {
+        block.visit_images(&mut |artifact| artifacts.push(artifact));
+    }
+    artifacts.into_iter()
 }
 
 impl TranscriptView {
@@ -371,6 +372,14 @@ pub(super) fn render_message_images(
                 .into_any_element(),
         });
     }
+    if any && message.role() == Role::Tool {
+        row = row.child(
+            div()
+                .text_size(px(crate::theme::META_SIZE))
+                .text_color(theme.text_muted)
+                .child("Saved image"),
+        );
+    }
     any.then_some(row)
 }
 
@@ -435,5 +444,52 @@ pub(super) fn markdown_thumbnail(
                 .accessibility_label(label)
                 .into_any_element(),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::message_images;
+    use hull_core::{
+        ArtifactRef, ContentBlock, ContentHash, Message, MessageId, ProjectRelativePath, Role,
+        ToolCallId, ToolOutcome, ToolResult,
+    };
+
+    #[test]
+    fn tool_result_images_reach_the_transcript_thumbnail_and_click_path() {
+        let artifact = ArtifactRef {
+            path: ProjectRelativePath::new("saved/image.png").unwrap(),
+            content_hash: ContentHash::sha256(b"saved image"),
+            media_type: Some("image/png".into()),
+        };
+        let call_id = ToolCallId::new();
+        let message = Message::new(
+            MessageId::new(),
+            Role::Tool,
+            vec![ContentBlock::ToolResult(ToolResult::new(
+                call_id,
+                ToolOutcome::Success {
+                    content: vec![ContentBlock::ToolResult(ToolResult::new(
+                        ToolCallId::new(),
+                        ToolOutcome::Success {
+                            content: vec![ContentBlock::Image {
+                                artifact: artifact.clone(),
+                            }],
+                        },
+                    ))],
+                },
+            ))],
+        );
+
+        let run = hull_core::RunId::new();
+        let mut pairs = super::super::TranscriptToolPairs::default();
+        pairs.results.insert(
+            (run, call_id),
+            super::super::Pairing::Result { row: 1, block: 0 },
+        );
+        let visible =
+            super::super::transcript_message_without_paired_results(&message, run, &pairs).unwrap();
+        assert_eq!(visible.id(), message.id());
+        assert_eq!(message_images(&visible).collect::<Vec<_>>(), [&artifact]);
     }
 }

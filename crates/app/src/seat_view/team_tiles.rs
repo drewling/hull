@@ -229,7 +229,9 @@ impl TeamTiles {
             use tokio::sync::broadcast::error::RecvError;
             loop {
                 let change = match changes.recv().await {
-                    Ok(RuntimeChange::Run(change)) => Some(change),
+                    Ok(RuntimeChange::Run(change) | RuntimeChange::Transcript(change)) => {
+                        Some(change)
+                    }
                     Ok(_) => continue,
                     Err(RecvError::Lagged(_)) => None,
                     Err(RecvError::Closed) => break,

@@ -31,7 +31,7 @@ impl Store {
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
             validate_seat_scope(&transaction, project, seat)?;
             let mut statement = transaction.prepare(
-                "SELECT r.id,r.task_id,wi.input_json,r.state,r.started_at,
+                "SELECT r.id,r.task_id,wi.input_json,r.state,r.error,r.started_at,
                         (SELECT requester_name || ': ' || reason FROM chat_resets WHERE seat_id=?2 AND first_run=r.id)
                    FROM runs r
                    LEFT JOIN tasks wi
@@ -56,14 +56,15 @@ impl Store {
                         row.get::<_, Option<String>>(1)?,
                         row.get::<_, Option<String>>(2)?,
                         row.get::<_, String>(3)?,
-                        row.get::<_, String>(4)?,
-                        row.get::<_, Option<String>>(5)?,
+                        row.get::<_, Option<String>>(4)?,
+                        row.get::<_, String>(5)?,
+                        row.get::<_, Option<String>>(6)?,
                     ))
                 },
             )?;
             let mut sources = Vec::new();
             for row in rows {
-                let (run, task, input, state, started_at, fresh_start) = row?;
+                let (run, task, input, state, error, started_at, fresh_start) = row?;
                 if project.is_some() != task.is_some() {
                     return Err(StoreError::Persistence(
                         crate::PersistenceError::MalformedRecord,
@@ -72,6 +73,7 @@ impl Store {
                 sources.push(SeatTranscriptRunSource {
                     run: parse_id::<RunId>(&run)?,
                     state: parse_run_state(&state)?,
+                    error,
                     task: task.as_deref().map(parse_id::<TaskId>).transpose()?,
                     input: input
                         .map(|input| serde_json::from_str(&input).map_err(StoreError::from))

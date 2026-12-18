@@ -68,11 +68,9 @@ pub(crate) async fn prepare_generation_instructions(
             continue;
         }
         let message = Message::from_text(Role::System, text);
-        let sequence = activation.prior_transcript_sequence.saturating_add(1);
         runtime
             .persist_transcript(activation.context.run, activation.attempt, message.clone())
             .await?;
-        activation.prior_transcript_sequence = sequence;
         activation.transcript_history.push(message);
     }
     Ok(layers)

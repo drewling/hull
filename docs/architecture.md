@@ -31,8 +31,9 @@ The macOS Runtime reads named project secrets through `vendor/hull-keychain`. It
 
 A busy seat reads everything waiting for it before its next model request, after the current
 generation or tool batch: user messages, teammate updates, new requests from Hull or a
-teammate, and results coming back, whichever work they belong to. Hull chat follows the same
-rule, except that the answers of one grouped handoff are read together once all have arrived.
+teammate, and results coming back, whichever work they belong to. Hull chat reads each saved
+answer once. It keeps the original request and later corrections attached so it can report
+incomplete work honestly and incorporate later answers without polling teammates.
 
 A foreground shell command does not hold a message back. Once something is waiting, the command
 has two seconds to finish, then moves to the background and wakes the seat when it exits.

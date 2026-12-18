@@ -22,14 +22,20 @@ const TOOL_NAME: &str = "todo";
 pub(super) struct PlanWatch {
     changes: tokio::sync::broadcast::Receiver<crate::RuntimeChange>,
     project: Option<hull_core::ProjectId>,
+    seat: hull_core::SeatId,
     stale: bool,
 }
 
 impl PlanWatch {
-    pub(super) fn new(runtime: &Runtime, project: Option<hull_core::ProjectId>) -> Self {
+    pub(super) fn new(
+        runtime: &Runtime,
+        project: Option<hull_core::ProjectId>,
+        seat: hull_core::SeatId,
+    ) -> Self {
         Self {
             changes: runtime.subscribe_changes(),
             project,
+            seat,
             stale: true,
         }
     }
@@ -38,12 +44,14 @@ impl PlanWatch {
         self.stale = true;
     }
 
-    /// True when a plan save in this scope (or a missed signal) means the plan must be read again.
+    /// True when a save of this seat's plan (or a missed signal) means the plan must be read again.
     pub(super) fn take_stale(&mut self) -> bool {
         use tokio::sync::broadcast::error::TryRecvError;
         loop {
             match self.changes.try_recv() {
-                Ok(crate::RuntimeChange::Todo { project }) if project == self.project => {
+                Ok(crate::RuntimeChange::Todo { project, seat })
+                    if project == self.project && seat == self.seat =>
+                {
                     self.stale = true;
                 }
                 Ok(_) => {}
@@ -300,6 +308,7 @@ async fn execute_todo_action(
                     let plan = store.replace_seat_todo_plan(input)?;
                     drop(changes.send(crate::RuntimeChange::Todo {
                         project: plan.project,
+                        seat: plan.seat,
                     }));
                     Ok(TodoToolResult::Saved(TodoPlanSaveReceipt {
                         project: plan.project,

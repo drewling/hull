@@ -27,8 +27,8 @@ impl Runtime {
     /// Resolves a link for user confirmation without opening or inspecting the target file.
     /// Relative paths use the originating project's stored root, or the project folder their
     /// first component names; without a project they may start with a project's displayed name,
-    /// which restricts lookup to that project. Unqualified links search all project folders
-    /// and seat checkouts. Absolute paths are unchanged.
+    /// which restricts lookup to that project. An unqualified link must identify one project
+    /// folder. Absolute paths are unchanged.
     ///
     /// # Errors
     /// Returns the project error, or `UserFileRead` when a path without a project exists nowhere.
@@ -70,16 +70,23 @@ impl Runtime {
                     candidates.retain(|(id, _, _)| *id == project);
                     relative = parts.as_path();
                 }
-                candidates
+                let mut matches = candidates
                     .iter()
                     .map(|(_, _, folders)| folders.resolve(folders.root(), relative))
-                    .find(|candidate| candidate.exists())
-                    .ok_or_else(|| {
-                        RuntimeError::UserFileRead(std::io::Error::new(
-                            std::io::ErrorKind::NotFound,
-                            "no project folder contains this file",
-                        ))
-                    })
+                    .filter(|candidate| candidate.exists());
+                let Some(path) = matches.next() else {
+                    return Err(RuntimeError::UserFileRead(std::io::Error::new(
+                        std::io::ErrorKind::NotFound,
+                        "no project folder contains this file",
+                    )));
+                };
+                if matches.any(|candidate| candidate != path) {
+                    return Err(RuntimeError::UserFileRead(std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        "Several project folders contain this file. Use the full file path.",
+                    )));
+                }
+                Ok(path)
             })
             .await
         }

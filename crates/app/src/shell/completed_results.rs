@@ -289,11 +289,8 @@ impl CompletedResults {
         let project = self.selection.project();
         cx.spawn_in(window, async move |_, cx| {
             let resolved = match seat {
-                Some(seat) if !path.is_absolute() && !path.starts_with("~") => data
-                    .seat_folders((project, seat))
-                    .await
-                    .map(|folders| folders.resolve(folders.root(), &path)),
-                _ => data.resolve_user_file_path(Some(project), path).await,
+                Some(seat) => data.resolve_seat_path(Some((project, seat)), path).await.0,
+                None => data.resolve_user_file_path(Some(project), path).await,
             };
             cx.update(|window, cx| match resolved {
                 Ok(path) => crate::transcript::links::open_external_file(path, window, cx),

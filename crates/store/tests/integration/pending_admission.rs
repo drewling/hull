@@ -374,7 +374,7 @@ fn concurrent_final_replies_settle_a_request_once() {
 }
 
 #[test]
-fn waiting_hull_admits_both_final_answers_once_after_reopen() {
+fn waiting_hull_admits_each_final_answer_after_reopen() {
     let dir = TempDir::new().unwrap();
     let store = open_store(&dir);
     let project = ProjectId::new();
@@ -429,23 +429,8 @@ fn waiting_hull_admits_both_final_answers_once_after_reopen() {
         )
     };
     let (a, quick) = assign(run.id, "Quick");
-    let (c, stopped) = assign(run.id, "Stopped");
-    store
-        .group_hull_assignments(run.id, &[(a, None), (c, None)])
-        .unwrap();
     store
         .finish_run(run.id, RunState::Completed, hull, None)
-        .unwrap();
-
-    // An unrelated request between yields must never block this handoff.
-    let other = NewRun {
-        id: RunId::new(),
-        ..run.clone()
-    };
-    store.begin_run(&other).unwrap();
-    let (unrelated, separate) = assign(other.id, "Other");
-    store
-        .finish_run(other.id, RunState::Completed, hull, None)
         .unwrap();
 
     let edit = NewRun {
@@ -456,40 +441,17 @@ fn waiting_hull_admits_both_final_answers_once_after_reopen() {
     store
         .insert_final_reply_message(&quick, None, &[a])
         .unwrap();
-    assert!(store.waiting_hull_assignment(a).unwrap());
     let (b, slow) = assign(edit.id, "Slow");
-    store
-        .group_hull_assignments(edit.id, &[(b, Some(a))])
-        .unwrap();
-    store
-        .begin_run(&NewRun {
-            id: RunId::new(),
-            target: RunTarget::Project { project, task: c },
-            seat: stopped.from_seat,
-            route_id: "route".into(),
-            model: "model".into(),
-        })
-        .unwrap();
     store
         .finish_run(edit.id, RunState::Completed, hull, None)
         .unwrap();
-    assert_eq!(
-        store.pending_hull_reply(&framed(&store, &quick)).unwrap(),
-        None
-    );
     let update = PendingMessage {
         id: MessageId::new(),
         ..quick.clone()
     };
     store.insert_pending_message(&update, None).unwrap();
-    let plain = framed(&store, &update);
-    assert_eq!(store.pending_hull_reply(&plain).unwrap(), Some(plain));
     drop(store);
     let store = open_store(&dir);
-    assert_eq!(
-        store.waiting_hull_reply(project, c).unwrap(),
-        Some(quick.clone())
-    );
     let sender = RunId::new();
     store
         .begin_run(&NewRun {
@@ -503,19 +465,7 @@ fn waiting_hull_admits_both_final_answers_once_after_reopen() {
     store
         .insert_final_reply_message_for_run(&slow, None, (sender, None), &[b])
         .unwrap();
-    let combined = store
-        .pending_hull_reply(&framed(&store, &slow))
-        .unwrap()
-        .unwrap();
-    assert!(matches!(combined.content(), [ContentBlock::Text { text }]
-        if text.contains(r#"Quick on Group for "Read Quick.csv""#)
-            && text.contains(r#"Slow on Group for "Read Slow.csv""#)
-            && text.contains(&format!("final=true from run_id {sender}"))
-            && text.matches("Same").count() == 2));
-    assert_eq!(
-        combined.display_text(),
-        Some("Group / Quick: Same\n\nGroup / Slow: Same")
-    );
+    let reply = framed(&store, &slow);
     let next = NewRun {
         id: RunId::new(),
         ..run
@@ -524,26 +474,19 @@ fn waiting_hull_admits_both_final_answers_once_after_reopen() {
         .admit_generate(
             &next,
             GenerateAdmissionOptions {
-                initial_user_turn: Some(&combined),
+                initial_user_turn: Some(&reply),
                 pending_message: Some(&slow),
                 ..Default::default()
             },
         )
         .unwrap();
-    assert_eq!(store.pending_messages(None).unwrap(), vec![update]);
-    assert!(!store.waiting_hull_assignment(a).unwrap());
-    store
-        .insert_final_reply_message(&separate, None, &[unrelated])
-        .unwrap();
-    let plain = framed(&store, &separate);
-    assert_eq!(store.pending_hull_reply(&plain).unwrap(), Some(plain));
     assert_eq!(
-        store.pending_hull_reply(&framed(&store, &quick)).unwrap(),
-        None
+        store.pending_messages(None).unwrap(),
+        vec![quick.clone(), update]
     );
     assert_eq!(
         store.transcripts_for_run(next.id).unwrap()[0].message,
-        combined
+        reply
     );
 }
 

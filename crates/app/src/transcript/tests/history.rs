@@ -58,6 +58,7 @@ async fn internal_system_messages_in_history_are_not_displayed(test_cx: &mut gpu
                 hull_runtime::SeatTranscriptRun {
                     run,
                     state: None,
+                    error: None,
                     task: None,
                     user_messages: vec![],
                     started_at: hull_core::Timestamp::now(),
@@ -151,6 +152,7 @@ async fn a_grown_run_takes_its_first_page_back_above(test_cx: &mut gpui::TestApp
                 hull_runtime::SeatTranscriptRun {
                     run,
                     state: None,
+                    error: None,
                     task: None,
                     user_messages: vec![],
                     started_at: hull_core::Timestamp::now(),
@@ -208,6 +210,7 @@ async fn a_page_of_hidden_messages_still_leaves_memory(test_cx: &mut gpui::TestA
                 hull_runtime::SeatTranscriptRun {
                     run,
                     state: None,
+                    error: None,
                     task: None,
                     user_messages: vec![],
                     started_at: hull_core::Timestamp::now(),
@@ -847,7 +850,7 @@ async fn rapid_seat_switch_keeps_the_final_transcript(test_cx: &mut gpui::TestAp
 async fn failed_host_turn_is_visible_after_scratch_host_reopens(
     test_cx: &mut gpui::TestAppContext,
 ) {
-    use std::io::{Read, Write};
+    use std::io::Write;
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
@@ -860,11 +863,7 @@ async fn failed_host_turn_is_visible_after_scratch_host_reopens(
     .unwrap();
     let server = std::thread::spawn(move || {
         let (mut socket, _) = listener.accept().unwrap();
-        socket
-            .set_read_timeout(Some(std::time::Duration::from_secs(5)))
-            .unwrap();
-        let mut buffer = [0; 4096];
-        assert_ne!(socket.read(&mut buffer).unwrap(), 0);
+        crate::runtime_data::test_support::read_provider_request(&mut socket);
         let body = "{}";
         write!(socket, "HTTP/1.1 401 Unauthorized\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
     });
@@ -895,16 +894,26 @@ async fn failed_host_turn_is_visible_after_scratch_host_reopens(
         TranscriptView::new(data.clone(), target, "Hull".into(), None, window, cx)
     });
     window
-        .condition(&view, |view, _| view.rows.iter().any(|row| row.run == run))
+        .condition(&view, |view, _| {
+            view.loaded_runs
+                .iter()
+                .any(|loaded| loaded.metadata.run == run && !loaded.pages.is_empty())
+        })
         .await;
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
         assert!(
-            snapshots.iter().any(|item| item
-                .label()
-                .is_some_and(|label| label == "Response failed.")),
-            "persisted failed state remains visible after reopen"
+            snapshots
+                .iter()
+                .any(|item| item.label().is_some_and(|label| label
+                    .starts_with("Response failed.")
+                    && label.contains("sign-in"))),
+            "persisted failed state remains visible after reopen: {:?}",
+            snapshots
+                .iter()
+                .filter_map(|s| s.label())
+                .collect::<Vec<_>>()
         );
     });
     crate::runtime_data::test_support::shutdown_test_host(&mut reopened);
@@ -920,7 +929,7 @@ fn terminal_history_displays_failed_interrupted_and_stopped_runs(
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
     let (_executor, host) = open_seeded_host_history(root.path());
-    let ids: [RunId; 3] = std::array::from_fn(|_| RunId::new());
+    let ids: [RunId; 4] = std::array::from_fn(|_| RunId::new());
     let target = SeatViewTarget {
         project: None,
         seat: SeatId::HULL_LEAD,
@@ -940,6 +949,9 @@ fn terminal_history_displays_failed_interrupted_and_stopped_runs(
                     hull_runtime::SeatTranscriptRun {
                         run,
                         state: Some(state),
+                        error: (state == RunState::Failed).then_some(
+                            "The provider returned malformed response data. Try again.".into(),
+                        ),
                         task: None,
                         user_messages: Vec::new(),
                         started_at: hull_core::Timestamp::now(),
@@ -967,15 +979,34 @@ fn terminal_history_displays_failed_interrupted_and_stopped_runs(
                 )
                 .unwrap();
             }
+            view.insert_loaded_run(
+                hull_runtime::SeatTranscriptRun {
+                    run: ids[3],
+                    state: Some(RunState::Failed),
+                    error: Some("The provider connection ended before it sent output. Try again in a moment.".into()),
+                    task: None,
+                    user_messages: Vec::new(),
+                    started_at: hull_core::Timestamp::now(),
+                    fresh_start: None,
+                },
+                3,
+                cx,
+            );
         })
     });
     window.update(|window, cx| {
         let actual: Vec<_> = view.read(cx).rows.iter().map(|row| row.run).collect();
-        assert_eq!(actual, ids, "older messages precede newer messages");
+        // The empty failed run was loaded as the oldest.
+        assert_eq!(
+            actual,
+            [ids[3], ids[0], ids[1], ids[2]],
+            "older messages precede newer messages"
+        );
         let messages: Vec<_> = view
             .read(cx)
             .rows
             .iter()
+            .skip(1)
             .map(|row| message_text(row.message()))
             .collect();
         assert_eq!(
@@ -987,10 +1018,16 @@ fn terminal_history_displays_failed_interrupted_and_stopped_runs(
             .iter()
             .filter(|item| {
                 item.label()
-                    .is_some_and(|label| label == "Response failed.")
+                    .is_some_and(|label| label == "Response failed. The provider returned malformed response data. Try again.")
             })
             .count();
-        assert_eq!(failures, 1, "only the failed run is marked failed");
+        assert_eq!(failures, 1, "the failed run with content is marked failed");
+        assert!(
+            gpui_kit::base::test_support::snapshots(window).iter().any(|item| item
+                .label()
+                .is_some_and(|label| label == "Response failed. The provider connection ended before it sent output. Try again in a moment.")),
+            "a failed run with no visible message keeps its safe reason"
+        );
         assert!(
             gpui_kit::base::test_support::snapshots(window)
                 .iter()
@@ -1072,6 +1109,7 @@ fn mount_fragment_history(
             hull_runtime::SeatTranscriptRun {
                 run,
                 state: None,
+                error: None,
                 task: None,
                 user_messages: vec![],
                 started_at: hull_core::Timestamp::now(),

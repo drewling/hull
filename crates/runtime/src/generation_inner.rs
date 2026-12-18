@@ -45,38 +45,28 @@ impl Runtime {
                 .as_ref()
                 .is_some_and(|message| message.user_message.is_none());
         let mut activation = *super::generation_admission::prepare(self, input, active_run).await?;
-        let (prompt_layers, prompt_error) = if activation.cancellation.is_cancelled() {
-            (
-                Vec::new(),
-                Some(RuntimeError::Provider(ProviderError::Cancelled)),
-            )
-        } else {
-            match prompt_context::prepare_generation_instructions(self, &mut activation).await {
-                Ok(layers) => (layers, None),
-                Err(error) => (Vec::new(), Some(error)),
+        let mut prompt_layers = Vec::new();
+        let prompt = async {
+            if activation.cancellation.is_cancelled() {
+                return Err(RuntimeError::Provider(ProviderError::Cancelled));
             }
-        };
-        let (prompt_veto, mut pre_dispatch_error) = if prompt_error.is_some() {
-            (None, prompt_error)
-        } else {
-            match setup::prepare(self, &mut activation).await {
-                Ok(result) => result,
-                Err(error) => (None, Some(error)),
-            }
-        };
+            prompt_layers =
+                prompt_context::prepare_generation_instructions(self, &mut activation).await?;
+            setup::prepare(self, &mut activation).await
+        }
+        .await;
         let generation_activation::GenerationActivation {
             mut attempt,
             scope,
             messages,
-            max_output_tokens,
-            effort,
+            mut max_output_tokens,
+            mut effort,
             mut route,
             mut provider,
             mut fallbacks,
             context,
             transcript_history,
             mut prior_chat_history,
-            prior_transcript_sequence,
             default_system_message,
             cancellation,
         } = activation;
@@ -87,68 +77,48 @@ impl Runtime {
         let mut max_turns_stop_requested = false;
         {
             let project = context.project();
-            let mut pre_dispatch_error = pre_dispatch_error.take();
-            let mut prepared = match setup::prepare_tool_schemas(self, project, None).await {
-                Ok(prepared) => prepared,
-                Err(error) => {
-                    pre_dispatch_error.get_or_insert(error);
-                    setup::PreparedTools::default()
-                }
-            };
-            let context::RouteContext {
-                mut conversation,
-                raw_projected_transcript,
-                projected_transcript,
-            } = context::prepare_route_context(
-                &prompt_context::system_messages(prompt_layers.iter().cloned()),
-                &prior_chat_history,
-                &messages,
-                &transcript_history,
-            );
-            let mut transcript_sequence = prior_transcript_sequence;
-            let mut compaction_hooks = hook_runtime::AutomaticCompactionHooks::default();
-            let configured_limit = if pre_dispatch_error.is_some() {
-                SeatTurnLimit::Unlimited
-            } else {
-                match self
-                    .store_call(move |store| store.seat_turn_limit(owner))
-                    .await
-                {
-                    Ok(limit) => limit.unwrap_or(SeatTurnLimit::Unlimited),
-                    Err(error) => {
-                        pre_dispatch_error.get_or_insert(error);
-                        SeatTurnLimit::Unlimited
-                    }
-                }
-            };
-            let turn_limit = match configured_limit {
-                SeatTurnLimit::Limited(limit) => Some(limit),
-                SeatTurnLimit::Unlimited => None,
-            };
-            let mut turn_loop = turn_loop::TurnLoop::new(turn_limit);
             let mut final_text = String::new();
             let mut final_reasoning = String::new();
             let mut yielding_for_reply = false;
             let mut delivered_answer = None;
             let mut claimed_updates = Vec::new();
-            let mut handoff = crate::tools::messaging::Handoff::default();
             let mut provider_error = None;
             let mut context_window_retry_used = false;
             let mut context_window_retry_pending = false;
             let mut context_window_retry_original = None;
             let mut retry_call_kind = None;
+            let mut recovery = fallback::RouteRecovery::default();
             let mut final_landing = false;
             // Context size the provider reported for the latest response, when it reported one.
             let mut last_context_tokens: Option<u64> = None;
             let mut stop_continuation: Option<(MessageId, Vec<Message>)> = None;
             let mut awaiting_user_answer = false;
             let mut answer_requested = false;
-            let generation_result: Result<(), RuntimeError> = if let Some(error) =
-                pre_dispatch_error.take()
-            {
-                Err(error)
-            } else {
-                async {
+            let generation_result: Result<(), RuntimeError> = async {
+                if let Some(reason) = prompt? {
+                    let notice = RuntimeError::PromptBlocked(reason);
+                    final_text = notice.to_string();
+                    // A blocked assignment stays unresolved. A direct chat shows the notice.
+                    return if task.is_some() { Err(notice) } else { Ok(()) };
+                }
+                let mut tool_catalog = setup::ToolCatalogWatch::new(self, project);
+                let mut prepared = setup::prepare_tool_schemas(self, project, None).await?;
+                let turn_limit = self.store_call(move |store| store.seat_turn_limit(owner)).await?;
+                let mut turn_loop = turn_loop::TurnLoop::new(match turn_limit {
+                    Some(SeatTurnLimit::Limited(limit)) => Some(limit),
+                    Some(SeatTurnLimit::Unlimited) | None => None,
+                });
+                let context::RouteContext {
+                    mut conversation,
+                    raw_projected_transcript,
+                    projected_transcript,
+                } = context::prepare_route_context(
+                    &prompt_context::system_messages(prompt_layers.iter().cloned()),
+                    &prior_chat_history,
+                    &messages,
+                    &transcript_history,
+                );
+                let mut compaction_hooks = hook_runtime::AutomaticCompactionHooks::default();
                 let mut images = self.load_history_attachments(&mut prior_chat_history).await?;
                 conversation.insert(0, default_system_message.clone());
                 let (mut protected_context, mut compaction_history) = context::prepare_compaction_context(
@@ -166,11 +136,11 @@ impl Runtime {
                 // is another full copy of it that every concurrent seat would otherwise keep.
                 drop((transcript_history, raw_projected_transcript, projected_transcript, prior_chat_history));
                 let mut todo_nudge = None;
-                let mut plan_watch = crate::todo::PlanWatch::new(self, project);
+                let mut plan_watch = crate::todo::PlanWatch::new(self, project, owner);
 
-                // A `/skill` word loads that skill once, as a tool call of its own, before the
-                // model's first call. The user's message stays exactly as typed.
-                let mut invoked_skill_turn = match messages
+                // A `/skill` word loads that skill once before the model's first call. The
+                // user's message stays exactly as typed.
+                let skill_call = match messages
                     .iter()
                     .rev()
                     .find(|message| message.role() == Role::User)
@@ -179,22 +149,45 @@ impl Runtime {
                     Some(content) if prepared.schemas.iter().any(|tool| tool.name == "skill") => {
                         match crate::message_helpers::typed_text_with_attachments(content) {
                             Some((text, _)) => {
-                                self.invoked_skill(project, text).await.and_then(skill_load_turn)
+                                self.invoked_skill(project, text).await.and_then(skill_load_call)
                             }
                             None => None,
                         }
                     }
                     _ => None,
                 };
-                if let Some(reason) = &prompt_veto {
-                    let notice = RuntimeError::PromptBlocked(reason.clone());
-                    final_text = notice.to_string();
-                    // A blocked assignment stays unresolved; a blocked chat prompt just shows the notice.
-                    return if task.is_some() {
-                        Err(notice)
-                    } else {
-                        Ok(())
-                    };
+                if let Some(call) = skill_call
+                    && tool_turn::run(
+                        self,
+                        tool_turn::ToolTurnInput {
+                            text: String::new(),
+                            reasoning: String::new(),
+                            tool_calls: vec![call],
+                            unrequested_tool_calls: Vec::new(),
+                            tool_round: 0,
+                            attempt,
+                            context: &context,
+                            provider_adapter: &provider.adapter,
+                            route: &route,
+                            request_tool_names: &[],
+                            code_tools: &prepared.code_tools,
+                            cancellation: &cancellation,
+                        },
+                        tool_turn::ToolTurnState {
+                            compaction_history: &mut compaction_history,
+                            current_transcript_ids: &mut current_transcript_ids,
+                            conversation: &mut conversation,
+                            provider_error: &mut provider_error,
+                            awaiting_user_answer: &mut awaiting_user_answer,
+                            final_text: &mut final_text,
+                            final_reasoning: &mut final_reasoning,
+                            yielding_for_reply: &mut yielding_for_reply,
+                            delivered_answer: &mut delivered_answer,
+                            protected_context: &mut protected_context,
+                        },
+                    ).await?
+                {
+                    return Ok(());
                 }
                 let mut finishing = false;
                 'generation_turns: loop {
@@ -249,7 +242,6 @@ impl Runtime {
                         delivered_answer = None;
                     }
                     for message in steered.into_iter().chain(incoming) {
-                        transcript_sequence = transcript_sequence.saturating_add(1);
                         current_transcript_ids.insert(message.id());
                         compaction_history.push(message);
                     }
@@ -293,6 +285,10 @@ impl Runtime {
                                 plan_watch.mark_stale();
                             }
                         }
+                    }
+                    if tool_catalog.take_changed() {
+                        prepared =
+                            setup::prepare_tool_schemas(self, project, Some(&prepared)).await?;
                     }
                     let call_tools = if call_kind == turn_loop::CallKind::Landing {
                         std::sync::Arc::default()
@@ -511,7 +507,6 @@ impl Runtime {
                                 }
                                 return Err(error);
                             }
-                            transcript_sequence = transcript_sequence.saturating_add(1);
                             compaction_history.push(summary_message.clone());
                             conversation = compacted;
                             last_context_tokens = None;
@@ -533,12 +528,7 @@ impl Runtime {
                         .iter()
                         .map(|tool| tool.name.clone())
                         .collect::<Vec<_>>();
-                    let invoked_skill_turn = invoked_skill_turn
-                        .take()
-                        .filter(|_| call_kind == turn_loop::CallKind::ToolEnabled);
-                    let mut turn = if let Some(turn) = invoked_skill_turn {
-                        turn
-                    } else { match model_call::run(
+                    let mut turn = match model_call::run(
                         self,
                         model_call::ProviderCallInput {
                             context: &context,
@@ -566,6 +556,7 @@ impl Runtime {
                     .await
                     {
                         model_call::ProviderCallOutcome::Turn(turn) => {
+                            recovery.reset();
                             if let Some(usage) = &turn.tokens {
                                 last_context_tokens = Some(
                                     usage.input
@@ -584,31 +575,49 @@ impl Runtime {
                             if !activity_started
                                 && !cancellation.is_cancelled()
                                 && let RuntimeError::Provider(provider_failure) = &error
-                                && (matches!(provider_failure.failure_kind(),
-                                        hull_providers::FailureKind::RateLimited
-                                            | hull_providers::FailureKind::Transient)
-                                    || matches!(provider_failure, ProviderError::MaxTokens { .. }))
-                                && let Some((next_route, next_provider)) = fallbacks.next()
                             {
-                                if cancellation.is_cancelled() {
-                                    provider_error = Some(RuntimeError::Provider(ProviderError::Cancelled));
-                                    break;
+                                match recovery.next(provider_failure, &route, attempt, &mut fallbacks) {
+                                    fallback::Recovery::Wait { retry, delay } => {
+                                        self.inner.tool_activity.set_retry(run, Some((retry, delay)));
+                                        tokio::select! {
+                                            () = cancellation.cancelled() => {
+                                                provider_error = Some(RuntimeError::Provider(ProviderError::Cancelled));
+                                                break;
+                                            }
+                                            () = tokio::time::sleep(delay) => {
+                                                self.inner.tool_activity.set_retry(run, None);
+                                                retry_call_kind = Some(call_kind);
+                                                final_landing = final_landing_turn;
+                                                continue 'generation_turns;
+                                            }
+                                        }
+                                    }
+                                    fallback::Recovery::Switch(next) => {
+                                        let (next_route, next_provider, defaults) = *next;
+                                        if cancellation.is_cancelled() {
+                                            provider_error = Some(RuntimeError::Provider(ProviderError::Cancelled));
+                                            break;
+                                        }
+                                        attempt = fallback::advance(
+                                            self, run, &route, &next_route,
+                                            crate::provider_error_class::provider_error_class(provider_failure),
+                                        ).await?;
+                                        route = next_route;
+                                        provider = next_provider;
+                                        effort = defaults.effort;
+                                        max_output_tokens = defaults.max_output_tokens;
+                                        // The next provider gets the originals, not copies made for this one.
+                                        images.clear();
+                                        context_window_retry_used = false;
+                                        context_window_retry_pending = false;
+                                        context_window_retry_original = None;
+                                        retry_call_kind = Some(call_kind);
+                                        last_context_tokens = None;
+                                        final_landing = final_landing_turn;
+                                        continue 'generation_turns;
+                                    }
+                                    fallback::Recovery::Fail => {}
                                 }
-                                attempt = fallback::advance(
-                                    self, run, &route, &next_route,
-                                    crate::provider_error_class::provider_error_class(provider_failure),
-                                ).await?;
-                                transcript_sequence = transcript_sequence.saturating_add(1);
-                                route = next_route;
-                                provider = next_provider;
-                                // The next provider gets the originals, not copies made for this one.
-                                images.clear();
-                                context_window_retry_used = false;
-                                context_window_retry_pending = false;
-                                context_window_retry_original = None;
-                                retry_call_kind = Some(call_kind);
-                                final_landing = final_landing_turn;
-                                continue 'generation_turns;
                             }
                             // Out of output tokens after tool work: one text-only turn over the
                             // saved results. The cut-off tool call never completed, so it is dropped.
@@ -618,7 +627,6 @@ impl Runtime {
                                 && matches!(&error, RuntimeError::Provider(ProviderError::MaxTokens { .. }))
                             {
                                 let note = Message::from_text(Role::System, "Your last response stopped at the output limit, and no tool call in it ran. Tools are now unavailable. Using the tool results above, reply briefly: give the answer if the evidence supports it, otherwise say what finished and what is still missing.");
-                                transcript_sequence = transcript_sequence.saturating_add(1);
                                 self.persist_transcript(run, attempt, note.clone()).await?;
                                 compaction_history.push(note.clone());
                                 current_transcript_ids.insert(note.id());
@@ -629,7 +637,7 @@ impl Runtime {
                             provider_error = Some(error);
                             break;
                         }
-                    } };
+                    };
                     // A blank close after a final send uses the text that actually reached the recipient.
                     if let Some(answer) = delivered_answer.take()
                         && turn.tool_calls.is_empty() && turn.text.trim().is_empty()
@@ -649,7 +657,6 @@ impl Runtime {
                     {
                         answer_requested = true;
                         let note = Message::from_text(Role::System, request);
-                        transcript_sequence = transcript_sequence.saturating_add(1);
                         self.persist_transcript(run, attempt, note.clone()).await?;
                         current_transcript_ids.insert(note.id());
                         compaction_history.push(note);
@@ -668,7 +675,6 @@ impl Runtime {
                                 cancellation: &cancellation,
                             },
                             response::ProviderResponseState {
-                                transcript_sequence: &mut transcript_sequence,
                                 conversation: &conversation,
                                 final_text: &mut final_text,
                                 final_reasoning: &mut final_reasoning,
@@ -692,15 +698,21 @@ impl Runtime {
                             }
                         }
                     }
-                    // Both can add, remove or toggle MCP servers, so the next request must list the new tools.
-                    let refresh_tools = turn
-                        .tool_calls
-                        .iter()
-                        .any(|call| matches!(call.name(), "code_mode" | "mcp_servers"));
+                    let crate::provider_stream::ProviderTurn {
+                        text,
+                        reasoning,
+                        tool_calls,
+                        unrequested_tool_calls,
+                        ..
+                    } = turn;
                     let should_stop_generation = tool_turn::run(
                         self,
                         tool_turn::ToolTurnInput {
-                            turn,
+                            text,
+                            reasoning,
+                            tool_calls,
+                            unrequested_tool_calls,
+                            tool_round: turn_loop.current_tool_round(),
                             attempt,
                             context: &context,
                             provider_adapter: &provider.adapter,
@@ -710,7 +722,6 @@ impl Runtime {
                             cancellation: &cancellation,
                         },
                         tool_turn::ToolTurnState {
-                            transcript_sequence: &mut transcript_sequence,
                             compaction_history: &mut compaction_history,
                             current_transcript_ids: &mut current_transcript_ids,
                             conversation: &mut conversation,
@@ -720,24 +731,17 @@ impl Runtime {
                             final_reasoning: &mut final_reasoning,
                             yielding_for_reply: &mut yielding_for_reply,
                             delivered_answer: &mut delivered_answer,
-                            handoff: &mut handoff,
                             protected_context: &mut protected_context,
-                            turn_loop: &mut turn_loop,
                         },
                     )
                     .await?;
                     if should_stop_generation {
                         break 'generation_turns;
                     }
-                    if refresh_tools {
-                        prepared =
-                            setup::prepare_tool_schemas(self, project, Some(&prepared)).await?;
-                    }
+                    turn_loop.record_tool_round();
                 }
                 Ok(())
-                }
-                .await
-            };
+            }.await;
             if let Err(error) = generation_result {
                 provider_error = Some(error);
             }
@@ -812,28 +816,25 @@ impl Runtime {
                 && let Some(message) = final_assistant_message
                 && let (Some(project), Some(task)) = (project, task)
             {
-                match generation_finalization::source_work_to_complete(
-                    self, project, task, run, attempt, owner,
-                )
-                .await
+                match self
+                    .store_call(move |store| {
+                        store.run_work_completion(project, task, run, attempt, owner)
+                    })
+                    .await
                 {
                     // An explicit completion leaves nothing to complete, and a reply that came back
                     // needs no acknowledgement, so a blank final answer only fails work the run
                     // never finished.
-                    Ok(Some(_))
-                        if final_text.trim().is_empty()
-                            && !matches!(
-                                self.store_call(move |store| {
-                                    store.reply_needs_no_answer(run, task, owner)
-                                })
-                                .await,
-                                Ok(true)
-                            ) =>
+                    Ok(hull_store::RunWorkCompletion::AnswerNeeded)
+                        if final_text.trim().is_empty() =>
                     {
                         completed = false;
                         finalization_error.get_or_insert(RuntimeError::EmptyResponse);
                     }
-                    Ok(Some(_)) => match self
+                    Ok(
+                        hull_store::RunWorkCompletion::AnswerNeeded
+                        | hull_store::RunWorkCompletion::Ready,
+                    ) => match self
                         .write_work_evidence_artifact(project, run, &message)
                         .await
                     {
@@ -843,7 +844,7 @@ impl Runtime {
                             finalization_error.get_or_insert(error);
                         }
                     },
-                    Ok(None) => {}
+                    Ok(hull_store::RunWorkCompletion::NotNeeded) => {}
                     Err(error) => {
                         completed = false;
                         finalization_error.get_or_insert(error);
@@ -980,19 +981,14 @@ impl Runtime {
     }
 }
 
-fn skill_load_turn(name: String) -> Option<crate::provider_stream::ProviderTurn> {
+/// The `skill` call that loads a skill the user named before the model's first call.
+fn skill_load_call(name: String) -> Option<hull_core::ToolCall> {
     let id = hull_core::ToolCallId::new();
     let provider_id =
         hull_core::ProviderCallId::new(format!("call_{}", id.as_uuid().simple())).ok()?;
-    let call = hull_core::ToolCall::new(id, "skill", serde_json::json!({ "name": name }))
-        .ok()?
-        .with_provider_call_id(provider_id);
-    Some(crate::provider_stream::ProviderTurn {
-        text: String::new(),
-        reasoning: String::new(),
-        tokens: None,
-        tool_calls: vec![call],
-        unrequested_tool_calls: Vec::new(),
-        activity_started: true,
-    })
+    Some(
+        hull_core::ToolCall::new(id, "skill", serde_json::json!({ "name": name }))
+            .ok()?
+            .with_provider_call_id(provider_id),
+    )
 }

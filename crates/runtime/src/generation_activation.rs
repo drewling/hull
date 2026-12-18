@@ -1,4 +1,4 @@
-use crate::{DEFAULT_SEAT_SYSTEM_PROMPT, ProviderRegistration, Route};
+use crate::{DEFAULT_SEAT_SYSTEM_PROMPT, ProviderRegistration, ProviderRequestDefaults, Route};
 use hull_core::{AttemptId, ContentBlock, Message, Role, RunContext, Scope};
 use hull_providers::ProviderEffort;
 use tokio_util::sync::CancellationToken;
@@ -11,11 +11,11 @@ pub(super) struct GenerationActivation {
     pub(super) effort: Option<ProviderEffort>,
     pub(super) route: Route,
     pub(super) provider: ProviderRegistration,
-    pub(super) fallbacks: std::vec::IntoIter<(Route, ProviderRegistration)>,
+    pub(super) fallbacks:
+        std::vec::IntoIter<(Route, ProviderRegistration, ProviderRequestDefaults)>,
     pub(super) context: RunContext,
     pub(super) transcript_history: Vec<Message>,
     pub(super) prior_chat_history: Vec<Message>,
-    pub(super) prior_transcript_sequence: u64,
     pub(super) default_system_message: Message,
     pub(super) cancellation: CancellationToken,
 }

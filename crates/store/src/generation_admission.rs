@@ -91,25 +91,6 @@ fn consume_pending_message(
     {
         return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
     }
-    if pending.seat == hull_core::SeatId::HULL_LEAD
-        && pending.from_seat != pending.seat
-        && let Some(initial) = initial_user_turn
-    {
-        // Recheck the whole group under the admission lock. A stopped turn consumes nothing.
-        let invalid = || StoreError::Run(crate::RunErrorKind::InvalidTransition);
-        let (reply, siblings) =
-            crate::pending_messages::hull_reply(transaction, pending.id, initial)?
-                .ok_or_else(invalid)?;
-        if &reply != initial {
-            return Err(invalid());
-        }
-        for sibling in siblings {
-            transaction.execute(
-                "DELETE FROM pending_messages WHERE id=?1 AND seat_id=?2",
-                params![sibling, pending.seat.to_string()],
-            )?;
-        }
-    }
     let changed = transaction.execute(
         "DELETE FROM pending_messages WHERE id=?1 AND seat_id=?2",
         params![pending.id.to_string(), pending.seat.to_string()],

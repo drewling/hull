@@ -993,11 +993,6 @@ fn scoped_message_provider(
             serde_json::json!({"project_id":project, "seat_id":"private", "text":"Skip"}),
         ),
         tool_turn(
-            "bad-task",
-            "send_message",
-            serde_json::json!({"project_id":project, "continue_task_id":"private", "wait_for_reply":true, "text":"Skip"}),
-        ),
-        tool_turn(
             "unknown",
             "send_message",
             serde_json::json!({"project_id":ProjectId::new(), "text":"Skip"}),
@@ -1079,13 +1074,12 @@ async fn project_scoped_message_names_do_not_cross_projects_or_guess() {
             (1, "`project_id` from list_projects"),
             (2, "`project_id` from list_projects"),
             (3, "`seat_id` from project.list_seats"),
-            (4, "`continue_task_id`"),
-            (5, "unknown_project"),
-            (6, "Message accepted for delivery"),
+            (4, "unknown_project"),
+            (5, "Message accepted for delivery"),
+            (6, "unknown_recipient"),
             (7, "unknown_recipient"),
             (8, "unknown_recipient"),
-            (9, "unknown_recipient"),
-            (10, "invalid_message"),
+            (9, "invalid_message"),
         ] {
             let result = requests[index]
                 .messages

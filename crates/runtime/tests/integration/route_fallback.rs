@@ -5,28 +5,42 @@ use hull_runtime::{
     ShutdownMode,
     testing::{ScriptedProvider, Turn, text_turn, tool_turn},
 };
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 async fn runtime(
     root: &std::path::Path,
+    aliases: usize,
     turns: Vec<Turn>,
     fallback_turns: Vec<Turn>,
 ) -> (Runtime, Arc<ScriptedProvider>, Arc<ScriptedProvider>) {
     let primary = Arc::new(ScriptedProvider::new(turns));
     let fallback = Arc::new(ScriptedProvider::new(fallback_turns));
     let providers = [("primary", primary.clone()), ("fallback", fallback.clone())];
-    let routes = providers
+    let mut routes: Vec<_> = providers
         .iter()
         .map(|(name, _)| {
             Route::new(
                 RouteId::from(*name),
                 ProviderId::from(*name),
-                "https://example.invalid",
+                format!("https://{name}.invalid"),
                 "scripted-model",
                 None,
             )
         })
         .collect();
+    for index in 0..aliases {
+        routes.insert(
+            1,
+            Route::new(
+                RouteId::from(format!("alias-{index}").as_str()),
+                ProviderId::from("primary"),
+                "https://primary.invalid/",
+                format!("model-{index}"),
+                None,
+            ),
+        );
+    }
+    let configured_routes = routes.iter().map(|route| route.id.clone()).collect();
     let registrations = providers
         .into_iter()
         .map(|(name, adapter)| ProviderRegistration {
@@ -41,7 +55,18 @@ async fn runtime(
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
             default_route: Some(RouteId::from("primary")),
-            configured_routes: vec![RouteId::from("primary"), RouteId::from("fallback")],
+            configured_routes,
+            request_defaults: [("primary", "low", 250), ("fallback", "high", 900)]
+                .map(|(id, effort, max)| {
+                    (
+                        RouteId::from(id),
+                        hull_runtime::ProviderRequestDefaults {
+                            effort: Some(effort.to_owned()),
+                            max_output_tokens: Some(max),
+                        },
+                    )
+                })
+                .into(),
             ..HostProviderRouteSettings::default()
         })
         .unwrap();
@@ -51,56 +76,128 @@ async fn runtime(
 fn message(run: RunId, seat: SeatId) -> DeliverSeatMessageInput {
     crate::chat_input(seat, "primary", run, "Hello")
 }
-#[tokio::test]
+
+#[tokio::test(start_paused = true)]
+async fn connection_backoff_takes_a_correction_or_stop_before_retrying() {
+    for stop in [true, false] {
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, primary, fallback) = runtime(
+            root.path(),
+            0,
+            vec![vec![Err(ProviderError::Transient)], text_turn("Recovered")],
+            vec![],
+        )
+        .await;
+        let seat = runtime.hull_seat_id();
+        let run = RunId::new();
+        let mut activity = runtime.prepare_tool_activity(run).unwrap();
+        let delivery = runtime
+            .send_to_seat_with_cancellation(
+                message(run, seat),
+                tokio_util::sync::CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        let retry = activity
+            .receiver_mut()
+            .wait_for(|snapshot| snapshot.description.is_some())
+            .await
+            .unwrap()
+            .clone();
+        assert_eq!(retry.description.as_deref(), Some("Retry 1 after 5s"));
+        assert_eq!(primary.request_count(), 1);
+        if stop {
+            runtime.cancel(run).await.unwrap();
+            assert!(delivery.wait_for_completion().await.is_err());
+            assert_eq!(primary.request_count(), 1);
+        } else {
+            let correction = RunId::new();
+            let queued = runtime
+                .send_to_seat_with_cancellation(
+                    crate::chat_input(seat, "primary", correction, "Use the corrected figures"),
+                    tokio_util::sync::CancellationToken::new(),
+                )
+                .await
+                .unwrap();
+            assert!(runtime.steer_queued_seat_message(correction).unwrap());
+            tokio::time::advance(Duration::from_secs(5)).await;
+            delivery.wait_for_completion().await.unwrap();
+            assert!(matches!(
+                queued.admitted.await.unwrap(),
+                Err(hull_runtime::RuntimeError::RunSteered)
+            ));
+            primary.requests(|requests| {
+                assert_eq!(requests.len(), 2);
+                assert_eq!(requests[1].messages.iter().flat_map(|message| message.content()).filter(|block| matches!(block, ContentBlock::Text {text} if text.contains("Use the corrected figures"))).count(), 1);
+            });
+        }
+        assert_eq!(fallback.request_count(), 0);
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn project_task_fallback_preserves_task_lineage_and_records_notice() {
-    let root = tempfile::tempdir().unwrap();
-    let (runtime, primary, fallback) = runtime(
-        root.path(),
-        vec![vec![Err(ProviderError::Transient)]],
-        vec![text_turn("Recovered")],
-    )
-    .await;
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let task = TaskId::new();
-    runtime
-        .create_project(project, "Project".into(), root.path().to_path_buf())
-        .await
-        .unwrap();
-    runtime
-        .create_seat(project, seat, "Worker".into(), "worker".into())
-        .await
-        .unwrap();
-    runtime
-        .create_task(project, task, "Work".into(), seat)
-        .await
-        .unwrap();
-    let run = RunId::new();
-    let mut input = message(run, runtime.hull_seat_id());
-    input.seat = seat;
-    input.execution.work = Some((Scope::new(project, None, None).unwrap(), task));
-    runtime
-        .send_to_seat_with_cancellation(input, tokio_util::sync::CancellationToken::new())
-        .await
-        .unwrap()
-        .wait_for_completion()
-        .await
-        .unwrap();
-    let record = runtime
-        .run_record(Some(project), run)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(record.attempt.get(), 2);
-    assert_eq!(record.route_id, "fallback");
-    assert_eq!(record.state, RunState::Completed);
-    assert_eq!((primary.request_count(), fallback.request_count()), (1, 1));
-    let transcript = runtime
-        .transcript_page(Some(project), run, None, 100, 65536)
-        .await
-        .unwrap();
-    assert!(transcript.blocks.iter().flat_map(|block| block.message.content()).any(|content| matches!(content, ContentBlock::Text { text } if text.contains("Hull couldn't get a response from scripted-model"))));
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    // Retries that fit the recovery budget come first; a Retry-After beyond it switches at once.
+    let long_wait = ProviderError::RateLimited {
+        retry_after: Some(Duration::from_secs(300)),
+    };
+    for (failures, primary_requests) in
+        [(vec![ProviderError::Transient; 5], 5), (vec![long_wait], 1)]
+    {
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, primary, fallback) = runtime(
+            root.path(),
+            40,
+            failures.into_iter().map(|error| vec![Err(error)]).collect(),
+            vec![text_turn("Recovered")],
+        )
+        .await;
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        let task = TaskId::new();
+        runtime
+            .create_project(project, "Project".into(), root.path().to_path_buf())
+            .await
+            .unwrap();
+        runtime
+            .create_seat(project, seat, "Worker".into(), "worker".into())
+            .await
+            .unwrap();
+        runtime
+            .create_task(project, task, "Work".into(), seat)
+            .await
+            .unwrap();
+        let run = RunId::new();
+        let mut input = message(run, runtime.hull_seat_id());
+        input.seat = seat;
+        input.execution.work = Some((Scope::new(project, None, None).unwrap(), task));
+        runtime
+            .send_to_seat_with_cancellation(input, tokio_util::sync::CancellationToken::new())
+            .await
+            .unwrap()
+            .wait_for_completion()
+            .await
+            .unwrap();
+        let record = runtime
+            .run_record(Some(project), run)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(record.attempt.get(), 2);
+        assert_eq!(record.route_id, "fallback");
+        assert_eq!(record.state, RunState::Completed);
+        assert_eq!(
+            (primary.request_count(), fallback.request_count()),
+            (primary_requests, 1)
+        );
+        let transcript = runtime
+            .transcript_page(Some(project), run, None, 100, 65536)
+            .await
+            .unwrap();
+        assert!(transcript.blocks.iter().flat_map(|block| block.message.content()).any(|content| matches!(content, ContentBlock::Text { text } if text.contains("Hull couldn't get a response from scripted-model"))));
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
 }
 
 #[tokio::test]
@@ -108,9 +205,12 @@ async fn fallback_continues_after_earlier_tool_work_without_replaying_it() {
     let root = tempfile::tempdir().unwrap();
     let (runtime, primary, fallback) = runtime(
         root.path(),
+        0,
         vec![
             tool_turn("dispatched", "list_projects", serde_json::json!({})),
-            vec![Err(ProviderError::Transient)],
+            vec![Err(ProviderError::MaxTokens {
+                max_output_tokens: 32,
+            })],
         ],
         vec![text_turn("Recovered")],
     )
@@ -130,7 +230,13 @@ async fn fallback_continues_after_earlier_tool_work_without_replaying_it() {
     let record = runtime.run_record(None, run).await.unwrap().unwrap();
     assert_eq!(record.state, RunState::Completed);
     assert_eq!(record.attempt.get(), 2);
+    primary.requests(|requests| {
+        assert_eq!(requests[1].max_output_tokens, Some(250));
+        assert_eq!(requests[1].effort.as_deref(), Some("low"));
+    });
     fallback.requests(|requests| {
+        assert_eq!(requests[0].max_output_tokens, Some(900));
+        assert_eq!(requests[0].effort.as_deref(), Some("high"));
         let results = requests[0]
             .messages
             .iter()
@@ -159,7 +265,7 @@ async fn fallback_never_replays_an_attempt_after_output_or_tool_activity() {
         let root = tempfile::tempdir().unwrap();
         let expected_calls = turns.len();
         let (runtime, primary, fallback) =
-            runtime(root.path(), turns, vec![text_turn("Recovered")]).await;
+            runtime(root.path(), 0, turns, vec![text_turn("Recovered")]).await;
         let run = RunId::new();
         let _result = runtime
             .send_to_seat_with_cancellation(
@@ -185,6 +291,7 @@ async fn authentication_and_cancellation_do_not_fall_back() {
         let root = tempfile::tempdir().unwrap();
         let (runtime, primary, fallback) = runtime(
             root.path(),
+            0,
             vec![vec![Err(error)]],
             vec![text_turn("Recovered")],
         )
@@ -226,7 +333,7 @@ async fn cancelling_a_held_provider_never_dispatches_fallback() {
             Route::new(
                 RouteId::from(*name),
                 ProviderId::from(*name),
-                "https://example.invalid",
+                format!("https://{name}.invalid"),
                 "scripted-model",
                 None,
             )
@@ -277,7 +384,10 @@ async fn failed_notice_does_not_advance_or_dispatch_the_fallback() {
     let root = tempfile::tempdir().unwrap();
     let (runtime, primary, fallback) = runtime(
         root.path(),
-        vec![vec![Err(ProviderError::Transient)]],
+        0,
+        vec![vec![Err(ProviderError::MaxTokens {
+            max_output_tokens: 32,
+        })]],
         vec![text_turn("Recovered")],
     )
     .await;

@@ -85,6 +85,7 @@ pub(super) struct OpenAiStreamState {
     usage: TokenUsage,
     done: bool,
     completed: bool,
+    activity_seen: bool,
     /// A reasoning summary part has started, so the next one needs a paragraph break.
     summary_started: bool,
 }
@@ -114,6 +115,7 @@ impl OpenAiStreamState {
             usage: TokenUsage::default(),
             done: false,
             completed: false,
+            activity_seen: false,
             summary_started: false,
         }
     }
@@ -147,7 +149,14 @@ impl OpenAiStreamState {
                 Ok(None) => {
                     self.done = true;
                     if !self.completed || !self.tools.is_empty() {
-                        let error = self.protocol_error("stream_end");
+                        self.log_protocol_error("stream_end");
+                        let error = if self.tools.is_empty() {
+                            ProviderError::StreamEnded {
+                                after_activity: self.activity_seen,
+                            }
+                        } else {
+                            ProviderError::UnfinishedToolCall
+                        };
                         self.pending.push_back(Err(error));
                     }
                 }
@@ -170,7 +179,10 @@ impl OpenAiStreamState {
     }
 
     fn consume_event(&mut self, data: &str) -> Result<(), ProviderError> {
-        let event: Value = serde_json::from_str(data).map_err(|_| self.protocol_error("other"))?;
+        let event: Value = serde_json::from_str(data).map_err(|_| {
+            self.log_protocol_error("other");
+            ProviderError::MalformedResponse
+        })?;
         let event_type = event.get("type").and_then(Value::as_str);
 
         let result = (|| {
@@ -182,6 +194,7 @@ impl OpenAiStreamState {
                         .ok_or(ProviderError::Protocol)?;
                     self.pending
                         .push_back(Ok(ProviderEvent::TextDelta(delta.to_owned())));
+                    self.activity_seen = true;
                 }
                 Some("response.reasoning_summary_part.added") => {
                     if std::mem::replace(&mut self.summary_started, true) {
@@ -197,6 +210,7 @@ impl OpenAiStreamState {
                     self.summary_started = true;
                     self.pending
                         .push_back(Ok(ProviderEvent::ReasoningSummaryDelta(delta.to_owned())));
+                    self.activity_seen = true;
                 }
                 Some("response.output_item.added") => self.output_item_added(&event)?,
                 Some("response.function_call_arguments.delta") => {
@@ -210,8 +224,11 @@ impl OpenAiStreamState {
                     if event_type == Some("response.incomplete") {
                         self.tools.clear();
                     }
-                    if self.completed || !self.tools.is_empty() {
+                    if self.completed {
                         return Err(ProviderError::Protocol);
+                    }
+                    if !self.tools.is_empty() {
+                        return Err(ProviderError::UnfinishedToolCall);
                     }
                     if let Some(usage) = event.pointer("/response/usage") {
                         self.usage.input = usage
@@ -294,11 +311,6 @@ impl OpenAiStreamState {
         result
     }
 
-    fn protocol_error(&self, event_type: &str) -> ProviderError {
-        self.log_protocol_error(event_type);
-        ProviderError::Protocol
-    }
-
     fn log_protocol_error(&self, event_type: &str) {
         tracing::debug!(
             event_type = safe_event_type(event_type),
@@ -340,6 +352,7 @@ impl OpenAiStreamState {
             provider_call_id: call_id.clone(),
             name: name.clone(),
         }));
+        self.activity_seen = true;
         self.tools.insert(
             index,
             ActiveTool {

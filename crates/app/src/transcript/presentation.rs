@@ -163,15 +163,7 @@ impl TranscriptView {
             {
                 return Self::render_initial_loading_content(cx);
             }
-            if self.run_waiting() {
-                return Self::render_waiting(
-                    "transcript-run-waiting-status",
-                    "Hull is working".into(),
-                    "Working…".into(),
-                    cx,
-                );
-            }
-            if self.tool_activity_active() {
+            if self.run_waiting() || self.tool_activity_active() {
                 let description = self
                     .tool_activity
                     .as_ref()
@@ -180,10 +172,15 @@ impl TranscriptView {
                     || "Hull is working".to_owned(),
                     |text| format!("Hull: {text}"),
                 );
+                let (id, fallback) = if self.run_waiting() {
+                    ("transcript-run-waiting-status", "Working…")
+                } else {
+                    ("transcript-tool-activity-status", "Using a tool…")
+                };
                 return Self::render_waiting(
-                    "transcript-tool-activity-status",
+                    id,
                     label.into(),
-                    description.unwrap_or_else(|| "Using a tool…".into()).into(),
+                    description.unwrap_or_else(|| fallback.into()).into(),
                     cx,
                 );
             }
@@ -369,11 +366,10 @@ impl TranscriptView {
             .tool_activity
             .as_ref()
             .filter(|activity| self.run == Some(activity.run));
-        let activity_description = activity.and_then(|activity| {
-            (activity.phase == hull_runtime::ToolActivityPhase::Active)
-                .then(|| activity.description.clone())
-                .flatten()
-        });
+        let activity_description = activity.and_then(|activity| activity.description.clone());
+        let retrying = activity_description.is_some()
+            && activity
+                .is_some_and(|activity| activity.phase == hull_runtime::ToolActivityPhase::Pending);
         let activity_visible = self.run_waiting()
             || activity.is_some_and(|activity| {
                 activity.phase != hull_runtime::ToolActivityPhase::Finished
@@ -471,9 +467,17 @@ impl TranscriptView {
                     return None;
                 }
                 let notice = match loaded.metadata.state {
-                    Some(hull_core::RunState::Failed) => ("Response failed.", false),
-                    Some(hull_core::RunState::Interrupted) => ("Response interrupted.", true),
-                    Some(hull_core::RunState::Cancelled) => ("Stopped", true),
+                    Some(hull_core::RunState::Failed) => (
+                        loaded.metadata.error.as_deref().map_or_else(
+                            || "Response failed.".to_owned(),
+                            |error| format!("Response failed. {error}"),
+                        ),
+                        false,
+                    ),
+                    Some(hull_core::RunState::Interrupted) => {
+                        ("Response interrupted.".to_owned(), true)
+                    }
+                    Some(hull_core::RunState::Cancelled) => ("Stopped".to_owned(), true),
                     _ => return None,
                 };
                 Some((loaded.metadata.run, notice))
@@ -535,7 +539,14 @@ impl TranscriptView {
                                 unloaded_runs: &unloaded_runs,
                                 rows: &rows,
                                 row_index: index,
-                                live_step,
+                                live_step: live_step.map(|(start, label)| {
+                                    let step = if retrying {
+                                        activity_description.as_deref().unwrap_or(label)
+                                    } else {
+                                        label
+                                    };
+                                    (start, step)
+                                }),
                                 assistant_name: &assistant_name,
                                 find: find_results.as_deref(),
                                 window,
@@ -543,19 +554,35 @@ impl TranscriptView {
                             let rendered = rows.get(index).map_or_else(
                                 || div().into_any(),
                                 |row| {
-                                    let Some(display_message) =
-                                        transcript_message_for_display(row.message())
-                                    else {
-                                        return div().w_full().h(px(0.)).min_h_0().into_any();
-                                    };
-                                    let display_message = display_message.as_ref();
-                                    let rendered = match &row.kind {
-                                        TranscriptRowKind::Prompt {
-                                            index,
-                                            started_at,
-                                            fresh_start,
-                                            ..
-                                        } => {
+                                    let display_message =
+                                        transcript_message_for_display(row.message());
+                                    let rendered = match (&row.kind, display_message.as_deref()) {
+                                        // A failed run with nothing else to show is just its notice.
+                                        (TranscriptRowKind::TerminalFailure { .. }, _) => {
+                                            return terminal_notices.get(&row.run).map_or_else(
+                                                || div().into_any(),
+                                                |(notice, interrupted)| {
+                                                    render_run_notice(
+                                                        row.run,
+                                                        notice,
+                                                        *interrupted,
+                                                        render_context.cx,
+                                                    )
+                                                },
+                                            );
+                                        }
+                                        (_, None) => {
+                                            return div().w_full().h(px(0.)).min_h_0().into_any();
+                                        }
+                                        (
+                                            TranscriptRowKind::Prompt {
+                                                index,
+                                                started_at,
+                                                fresh_start,
+                                                ..
+                                            },
+                                            Some(display_message),
+                                        ) => {
                                             let prompt = render_message_row(
                                                 display_message,
                                                 row.key(),
@@ -577,7 +604,10 @@ impl TranscriptView {
                                                 None => prompt.into_any(),
                                             }
                                         }
-                                        TranscriptRowKind::Block(block) => render_message_row(
+                                        (
+                                            TranscriptRowKind::Block(block),
+                                            Some(display_message),
+                                        ) => render_message_row(
                                             display_message,
                                             row.key(),
                                             block.sequence,
@@ -599,36 +629,12 @@ impl TranscriptView {
                                     {
                                         div()
                                             .child(rendered)
-                                            .child(
-                                                div()
-                                                    .id(format!("run-failure-{}", row.run))
-                                                    .role(gpui::Role::Status)
-                                                    .aria_label(*notice)
-                                                    .px(px(crate::theme::spacing::MD))
-                                                    .when(*interrupted, |notice| {
-                                                        notice
-                                                            .h(px(crate::theme::CONTROL_HEIGHT))
-                                                            .flex()
-                                                            .items_center()
-                                                            .text_color(
-                                                                render_context
-                                                                    .cx
-                                                                    .hull_theme()
-                                                                    .text_muted,
-                                                            )
-                                                    })
-                                                    .when(!*interrupted, |notice| {
-                                                        notice.text_color(
-                                                            render_context
-                                                                .cx
-                                                                .hull_theme()
-                                                                .status_error,
-                                                        )
-                                                    })
-                                                    .text_size(px(crate::theme::META_SIZE))
-                                                    .child(*notice)
-                                                    .test_support(),
-                                            )
+                                            .child(render_run_notice(
+                                                row.run,
+                                                notice,
+                                                *interrupted,
+                                                render_context.cx,
+                                            ))
                                             .into_any()
                                     } else {
                                         rendered
@@ -1659,4 +1665,31 @@ fn visible_tool_error(code: &str, message: &str) -> String {
         return "This tool is unavailable for the current request.".to_owned();
     }
     redact_embedded_urls(message)
+}
+
+/// How a failed, interrupted or stopped run ends in the transcript.
+fn render_run_notice(
+    run: RunId,
+    notice: &str,
+    interrupted: bool,
+    cx: &gpui::App,
+) -> gpui::AnyElement {
+    let theme = cx.hull_theme();
+    div()
+        .id(format!("run-failure-{run}"))
+        .role(gpui::Role::Status)
+        .aria_label(notice.to_owned())
+        .px(px(crate::theme::spacing::MD))
+        .when(interrupted, |notice| {
+            notice
+                .h(px(crate::theme::CONTROL_HEIGHT))
+                .flex()
+                .items_center()
+                .text_color(theme.text_muted)
+        })
+        .when(!interrupted, |notice| notice.text_color(theme.status_error))
+        .text_size(px(crate::theme::META_SIZE))
+        .child(notice.to_owned())
+        .test_support()
+        .into_any_element()
 }

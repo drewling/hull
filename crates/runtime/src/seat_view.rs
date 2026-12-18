@@ -28,6 +28,8 @@ pub struct EnsureNativeSeatForStart {
 pub struct SeatTranscriptRun {
     pub run: RunId,
     pub state: Option<RunState>,
+    /// Safe terminal error text for a failed run.
+    pub error: Option<String>,
     /// Host runs have no task; their user input is already in the transcript.
     pub task: Option<TaskId>,
     pub user_messages: Vec<Message>,
@@ -196,6 +198,7 @@ impl Runtime {
             runs.push(SeatTranscriptRun {
                 run: source.run,
                 state: Some(source.state),
+                error: source.error,
                 task: source.task,
                 user_messages,
                 started_at: source.started_at,

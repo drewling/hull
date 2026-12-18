@@ -331,6 +331,15 @@ pub enum ProviderError {
     #[error("The provider could not complete the request. Try again in a moment.")]
     Transient,
     #[error(
+        "The provider connection ended {}. Try again in a moment.",
+        if *after_activity { "before the response was complete" } else { "before it sent output" }
+    )]
+    StreamEnded { after_activity: bool },
+    #[error("The provider returned malformed response data. Try again in a moment.")]
+    MalformedResponse,
+    #[error("The provider ended the response with an unfinished tool call. Try again in a moment.")]
+    UnfinishedToolCall,
+    #[error(
         "The provider could not accept this request. Check your provider settings, then try again."
     )]
     InvalidRequest,
@@ -443,6 +452,38 @@ impl StdError for ProviderErrorSource {
 struct OAuthRefreshFailure;
 
 impl ProviderError {
+    /// Keep the status and guidance in chat history, never provider-supplied prose.
+    #[must_use]
+    pub fn response_reason(&self) -> String {
+        let cause = self.response_cause();
+        let reason = match cause {
+            Self::RateLimited {
+                retry_after: Some(wait),
+            } => format!(
+                "Rate limited. Try again in {} seconds.",
+                wait.as_secs().max(1)
+            ),
+            _ => cause.to_string(),
+        };
+        match self {
+            Self::HttpResponse { status, .. } => {
+                format!("The provider returned HTTP {status}. {reason}")
+            }
+            _ => reason,
+        }
+    }
+
+    /// The typed cause, without HTTP or stream text supplied by the provider.
+    #[must_use]
+    pub fn response_cause(&self) -> &Self {
+        match self {
+            Self::HttpResponse { source, .. } | Self::Reported { source, .. } => {
+                source.response_cause()
+            }
+            _ => self,
+        }
+    }
+
     /// Marks an HTTP response as an error from an OAuth token refresh.
     #[must_use]
     pub fn oauth_refresh_error(status: u16, message: Option<String>) -> Self {
@@ -570,7 +611,7 @@ impl ProviderError {
             Self::Authentication | Self::MissingOAuthProfile => FailureKind::Authentication,
             Self::CredentialStateUnavailable => FailureKind::Other,
             Self::RateLimited { .. } => FailureKind::RateLimited,
-            Self::Transient => FailureKind::Transient,
+            Self::Transient | Self::StreamEnded { .. } => FailureKind::Transient,
             Self::InvalidRequest => FailureKind::InvalidRequest,
             Self::ContextWindowExceeded => FailureKind::ContextWindowExceeded,
             Self::UnsupportedCapability | Self::UnsupportedFile => {
@@ -579,6 +620,8 @@ impl ProviderError {
             Self::Cancelled => FailureKind::Cancelled,
             Self::MaxTokens { .. }
             | Self::Protocol
+            | Self::MalformedResponse
+            | Self::UnfinishedToolCall
             | Self::CodexAccountUnavailable
             | Self::ModelCatalogLimit
             | Self::Refused => FailureKind::Other,

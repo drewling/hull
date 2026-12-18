@@ -214,7 +214,6 @@ pub(crate) async fn checked_response(
     let source = match status {
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => ProviderError::Authentication,
         StatusCode::TOO_MANY_REQUESTS => {
-            // ponytail: say when to retry; Hull never retries a rate limit by itself.
             let wait = retry_after.map_or_else(
                 || "Wait a moment, then try again.".to_owned(),
                 |wait| format!("Try again in {}.", wait_text(wait)),

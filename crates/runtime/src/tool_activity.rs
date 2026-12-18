@@ -25,7 +25,7 @@ pub struct ToolActivitySnapshot {
     pub attempt: AttemptId,
     pub sequence: u64,
     pub active_call_count: usize,
-    /// A fixed description for one known dispatched tool; absent for unknown or overlapping calls.
+    /// A known tool or scheduled provider retry. Unknown or overlapping calls have no label.
     pub description: Option<String>,
     pub phase: ToolActivityPhase,
 }
@@ -399,6 +399,18 @@ impl ToolActivityRegistry {
             _ = cancellation.cancelled() => false,
             _ = pending.revoked.cancelled() => false,
             result = result => result.is_ok() && !pending.revoked.is_cancelled() && !cancellation.is_cancelled(),
+        }
+    }
+
+    pub(crate) fn set_retry(&self, run: RunId, retry: Option<(u8, std::time::Duration)>) {
+        let Some(session) = self.session(run) else {
+            return;
+        };
+        let mut state = lock_state(&session.state);
+        if state.snapshot.phase == ToolActivityPhase::Pending {
+            state.snapshot.description =
+                retry.map(|(number, delay)| format!("Retry {number} after {}s", delay.as_secs()));
+            publish(&session.sender, &mut state.snapshot);
         }
     }
 

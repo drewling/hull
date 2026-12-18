@@ -139,6 +139,13 @@ impl Runtime {
             }));
             inner.routine_scheduler_changed.notify_one();
         }
+        if matches!(outcome, hull_core::ProjectCreationOutcome::Created(_)) {
+            drop(
+                inner
+                    .changes
+                    .send(crate::RuntimeChange::Tools { project: None }),
+            );
+        }
         Ok(outcome)
     }
 
@@ -171,7 +178,13 @@ impl Runtime {
         self.store_change(None, None, move |store| {
             store.set_project_archived(project, archived)
         })
-        .await
+        .await?;
+        drop(
+            self.inner
+                .changes
+                .send(crate::RuntimeChange::Tools { project: None }),
+        );
+        Ok(())
     }
 
     /// Changes a project's archived state only if it still matches the observed value.
@@ -202,6 +215,7 @@ impl Runtime {
                     project: None,
                     decision: None,
                 }));
+                drop(changes.send(crate::RuntimeChange::Tools { project: None }));
                 scheduler.notify_one();
             }
             Ok(if applied {
@@ -227,6 +241,12 @@ impl Runtime {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(&project);
+        // Hull chat's project tools depend on whether any project is left.
+        drop(
+            self.inner
+                .changes
+                .send(crate::RuntimeChange::Tools { project: None }),
+        );
         Ok(())
     }
 

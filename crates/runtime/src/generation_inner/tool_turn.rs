@@ -1,12 +1,17 @@
 use super::{NativeSearchContext, Runtime, RuntimeError, ToolOutcome, ToolResult};
-use crate::provider_stream::ProviderTurn;
-use crate::{Provider, Route, turn_loop};
-use hull_core::{AttemptId, ContentBlock, Message, MessageId, Role, RunContext};
+use crate::{Provider, Route};
+use hull_core::{
+    AttemptId, ContentBlock, Message, MessageId, Role, RunContext, ToolCall, ToolCallId,
+};
 use std::collections::HashSet;
 use tokio_util::sync::CancellationToken;
 
 pub(super) struct ToolTurnInput<'a> {
-    pub(super) turn: ProviderTurn,
+    pub(super) text: String,
+    pub(super) reasoning: String,
+    pub(super) tool_calls: Vec<ToolCall>,
+    pub(super) unrequested_tool_calls: Vec<ToolCallId>,
+    pub(super) tool_round: u64,
     pub(super) attempt: AttemptId,
     pub(super) context: &'a RunContext,
     pub(super) provider_adapter: &'a std::sync::Arc<dyn Provider>,
@@ -17,7 +22,6 @@ pub(super) struct ToolTurnInput<'a> {
 }
 
 pub(super) struct ToolTurnState<'a> {
-    pub(super) transcript_sequence: &'a mut u64,
     pub(super) compaction_history: &'a mut Vec<Message>,
     pub(super) current_transcript_ids: &'a mut HashSet<MessageId>,
     pub(super) conversation: &'a mut Vec<Message>,
@@ -25,11 +29,9 @@ pub(super) struct ToolTurnState<'a> {
     pub(super) awaiting_user_answer: &'a mut bool,
     pub(super) final_text: &'a mut String,
     pub(super) final_reasoning: &'a mut String,
-    pub(super) handoff: &'a mut crate::tools::messaging::Handoff,
     pub(super) yielding_for_reply: &'a mut bool,
     pub(super) delivered_answer: &'a mut Option<String>,
     pub(super) protected_context: &'a mut Vec<Message>,
-    pub(super) turn_loop: &'a mut turn_loop::TurnLoop,
 }
 
 #[expect(
@@ -42,7 +44,11 @@ pub(super) async fn run(
     state: ToolTurnState<'_>,
 ) -> Result<bool, RuntimeError> {
     let ToolTurnInput {
-        turn,
+        text,
+        reasoning,
+        tool_calls,
+        unrequested_tool_calls,
+        tool_round,
         attempt,
         context,
         provider_adapter,
@@ -52,7 +58,6 @@ pub(super) async fn run(
         cancellation,
     } = input;
     let ToolTurnState {
-        transcript_sequence,
         compaction_history,
         current_transcript_ids,
         conversation,
@@ -60,37 +65,32 @@ pub(super) async fn run(
         awaiting_user_answer,
         final_text,
         final_reasoning,
-        handoff,
         yielding_for_reply,
         delivered_answer,
         protected_context,
-        turn_loop,
     } = state;
 
     let run = context.run;
-    let narration = turn.text.clone();
+    let narration = text.clone();
     // The answer a successful `project.complete_work` leaves as the run's final reply.
     let mut completed_answer: Option<String> = None;
     let mut wait_for_reply = false;
     let mut all_tools_succeeded = true;
-    let mut assistant_content = Vec::with_capacity(turn.tool_calls.len() + 1);
-    if !turn.text.is_empty() {
-        assistant_content.push(ContentBlock::Text { text: turn.text });
+    let mut assistant_content = Vec::with_capacity(tool_calls.len() + 1);
+    if !text.is_empty() {
+        assistant_content.push(ContentBlock::Text { text });
     }
-    assistant_content.extend(turn.tool_calls.iter().cloned().map(ContentBlock::ToolCall));
+    assistant_content.extend(tool_calls.iter().cloned().map(ContentBlock::ToolCall));
     let assistant_message = Message::new(MessageId::new(), Role::Assistant, assistant_content)
-        .with_reasoning_summary(&turn.reasoning);
+        .with_reasoning_summary(&reasoning);
     let assistant_message_id = assistant_message.id();
-    *transcript_sequence = transcript_sequence.saturating_add(1);
     runtime
         .persist_transcript(run, attempt, assistant_message.clone())
         .await?;
     compaction_history.push(assistant_message.clone());
     current_transcript_ids.insert(assistant_message.id());
     conversation.push(assistant_message);
-    let unrequested_tool_calls = turn.unrequested_tool_calls;
-    let tool_round = turn_loop.current_tool_round();
-    for call in turn.tool_calls {
+    for call in tool_calls {
         let call_id = call.id();
         let effect = std::sync::Arc::<std::sync::OnceLock<crate::tools::TurnEffect>>::default();
         let (code_mode, mut feedback_receiver) = if call.name() == "code_mode" {
@@ -193,7 +193,6 @@ pub(super) async fn run(
             Role::Tool,
             vec![ContentBlock::ToolResult(tool_result)],
         );
-        *transcript_sequence = transcript_sequence.saturating_add(1);
         runtime
             .persist_transcript(run, attempt, result_message.clone())
             .await?;
@@ -250,12 +249,7 @@ pub(super) async fn run(
         }
         if succeeded && let Some(effect) = effect.get() {
             match effect {
-                crate::tools::TurnEffect::Assigned {
-                    task,
-                    wait,
-                    continue_task,
-                } => {
-                    handoff.sent(*task, *continue_task);
+                crate::tools::TurnEffect::Assigned { wait } => {
                     wait_for_reply |= *wait && post_hooks_succeeded;
                 }
                 crate::tools::TurnEffect::FinalReplyDelivered(answer) => {
@@ -303,11 +297,5 @@ pub(super) async fn run(
         || completed_answer.is_some()
         || (wait_for_reply && all_tools_succeeded);
     *yielding_for_reply = wait_for_reply && all_tools_succeeded && completed_answer.is_none();
-    if *yielding_for_reply && !*awaiting_user_answer && provider_error.is_none() {
-        handoff.group(runtime, context).await?;
-    }
-    if !should_stop_generation {
-        turn_loop.record_tool_round();
-    }
     Ok(should_stop_generation)
 }

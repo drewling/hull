@@ -330,6 +330,54 @@ async fn streams_text_usage_and_bearer_auth_from_local_fixture() {
     );
 }
 
+#[tokio::test]
+async fn distinguishes_ended_and_malformed_streams_without_payloads() {
+    for (body, expected) in [
+        (sse(&json!({"type":"response.created"})), "before_output"),
+        (
+            sse(&json!({"type":"response.output_text.delta","delta":"partial"})),
+            "after_output",
+        ),
+        ("data: {not json}\n\n".to_owned(), "malformed"),
+    ] {
+        let (endpoint, _received, server) = fixture("200 OK", "", &body);
+        let adapter = OpenAiAdapter::new(
+            ProviderId::from("openai"),
+            endpoint.clone(),
+            Arc::new(FixtureCredentials),
+        );
+        let events = adapter
+            .stream(
+                request(endpoint, "openai", vec![text(Role::User, "hi")]),
+                CancellationToken::new(),
+            )
+            .await
+            .expect("stream opens")
+            .collect::<Vec<_>>()
+            .await;
+        server.join().expect("fixture joins");
+        let Some(Err(error)) = events.into_iter().last() else {
+            panic!("expected a stream error");
+        };
+        match expected {
+            "before_output" => assert!(matches!(
+                error,
+                ProviderError::StreamEnded {
+                    after_activity: false
+                }
+            )),
+            "after_output" => assert!(matches!(
+                error,
+                ProviderError::StreamEnded {
+                    after_activity: true
+                }
+            )),
+            "malformed" => assert!(matches!(error, ProviderError::MalformedResponse)),
+            _ => unreachable!(),
+        }
+    }
+}
+
 #[test]
 fn user_image_is_sent_as_a_data_url() {
     let bytes = b"image bytes".to_vec();

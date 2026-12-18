@@ -111,11 +111,8 @@ pub(super) async fn prepare(
 
     add_portable_instructions(runtime, &mut input).await?;
 
-    if input.use_seat_model_selection {
-        if !route_resolved {
-            prepare_seat_model_selection(runtime, &mut input, &mut route_registry).await?;
-        }
-        apply_selected_route_request_defaults(&mut input, &route_registry);
+    if input.use_seat_model_selection && !route_resolved {
+        prepare_seat_model_selection(runtime, &mut input, &mut route_registry).await?;
     }
 
     let routes = generation_setup::prepare_generation_routes(
@@ -124,6 +121,10 @@ pub(super) async fn prepare(
             .route_id
             .as_ref()
             .ok_or(RuntimeError::SeatModelRouteUnavailable)?,
+        &crate::ProviderRequestDefaults {
+            effort: input.effort.take(),
+            max_output_tokens: input.max_output_tokens,
+        },
     )?;
 
     let (history_project, history_seat) = match input.work {
@@ -134,7 +135,7 @@ pub(super) async fn prepare(
         .load_generation_chat_history(history_project, history_seat)
         .await?;
 
-    let ((admission, fresh), transcript_history, prior_transcript_sequence) =
+    let ((admission, fresh), transcript_history) =
         prepare_first_admission(runtime, &input, &routes, wake_admission).await?;
     if fresh {
         prior_chat_history.clear();
@@ -153,8 +154,6 @@ pub(super) async fn prepare(
     let GenerateInnerInput {
         work,
         messages,
-        max_output_tokens,
-        effort,
         admission_receipt,
         ..
     } = input;
@@ -164,7 +163,7 @@ pub(super) async fn prepare(
         route,
         provider,
         fallbacks,
-        ..
+        defaults,
     } = routes;
     if crate::request_images::image_count(&messages) > 0
         && !runtime.accepts_images(&route.id, &route.model).await
@@ -201,15 +200,14 @@ pub(super) async fn prepare(
         attempt,
         scope,
         messages,
-        max_output_tokens,
-        effort,
+        max_output_tokens: defaults.max_output_tokens,
+        effort: defaults.effort,
         route,
         provider,
         fallbacks,
         context,
         transcript_history,
         prior_chat_history,
-        prior_transcript_sequence,
         default_system_message,
         cancellation: active_run.cancellation.clone(),
     }))
@@ -239,36 +237,12 @@ async fn prepare_seat_model_selection(
     Ok(())
 }
 
-fn apply_selected_route_request_defaults(
-    input: &mut GenerateInnerInput,
-    route_registry: &crate::RouteRegistry,
-) {
-    let Some(settings) = route_registry.host_settings.as_ref() else {
-        return;
-    };
-    if let Some((_, defaults)) = settings
-        .request_defaults
-        .iter()
-        .find(|(configured_route, _)| {
-            input
-                .route_id
-                .as_ref()
-                .is_some_and(|route| configured_route == route)
-        })
-    {
-        if input.effort.is_none() {
-            input.effort.clone_from(&defaults.effort);
-        }
-        input.max_output_tokens = input.max_output_tokens.or(defaults.max_output_tokens);
-    }
-}
-
 async fn prepare_first_admission(
     runtime: &Runtime,
     input: &GenerateInnerInput,
     routes: &PreparedGenerationRoutes,
     wake_admission: Option<(hull_core::WakeId, Option<String>)>,
-) -> Result<((hull_core::RunContext, bool), Vec<Message>, u64), RuntimeError> {
+) -> Result<((hull_core::RunContext, bool), Vec<Message>), RuntimeError> {
     let initial_user_turn = if input.persist_user_turn {
         input
             .messages
@@ -312,10 +286,5 @@ async fn prepare_first_admission(
         })
         .await?;
 
-    let prior_transcript_sequence = u64::from(initial_user_turn.is_some());
-    Ok((
-        decision,
-        initial_user_turn.into_iter().collect(),
-        prior_transcript_sequence,
-    ))
+    Ok((decision, initial_user_turn.into_iter().collect()))
 }

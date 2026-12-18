@@ -232,9 +232,6 @@ impl FilePreview {
                 ..closing
             }),
         };
-        self.closing = None;
-        self.clear_open_file_state();
-        self.file_request_task = None;
         next.file_viewer_width = self.file_viewer_width;
         next.file_tree_width = self.file_tree_width;
         next.closing = closing.filter(|_| next.file_viewer.is_none());
@@ -255,6 +252,11 @@ impl FilePreview {
         self.data = data;
         self.origin = origin;
         self.project_name = project_name;
+        self.reset_panel();
+        cx.notify();
+    }
+
+    pub(super) fn reset_panel(&mut self) {
         self.file_request_task = None;
         self.clear_open_file_state();
         self.project_folders_task = None;
@@ -264,7 +266,6 @@ impl FilePreview {
         self.project_folders = None;
         self.file_viewer_resize_owner = Rc::new(());
         self.file_viewer_focus = None;
-        cx.notify();
     }
 
     fn clear_open_file_state(&mut self) {
@@ -289,8 +290,16 @@ impl FilePreview {
         drop(self.file_request_task.take());
         self.file_request_task = Some(cx.spawn_in(window, async move |this, cx| {
             let (result, folders) = data.resolve_seat_path(origin, path.clone()).await;
+            let folder = result.as_ref().ok().cloned();
+            let is_folder = cx
+                .background_spawn(async move { folder.is_some_and(|path| path.is_dir()) })
+                .await;
             // The seat or window can close while the project root is loading.
             this.update_in(cx, |this, window, cx| {
+                if is_folder && let Ok(directory) = &result {
+                    crate::transcript::links::open_external_file(directory.clone(), window, cx);
+                    return;
+                }
                 this.project_folders = folders;
                 if this.file_viewer.is_none() && this.file_viewer_focus.is_none() {
                     this.file_viewer_focus = focus;

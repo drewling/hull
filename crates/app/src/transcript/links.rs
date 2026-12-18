@@ -397,8 +397,13 @@ pub(crate) fn open_external_file(path: PathBuf, window: &mut Window, cx: &mut Ap
     if !path.is_absolute() || without_control_and_bidi(label) != label {
         return;
     }
-    if let Some(path) = safe_external_file(&path) {
-        cx.open_with_system(&path);
+    // Finder reveals a folder, so a bundle folder such as an installer package never launches.
+    if let Some((folder, metadata)) = checked_target(&path)
+        && metadata.is_dir()
+    {
+        cx.reveal_path(&folder);
+    } else if let Some(file) = safe_external_file(&path) {
+        cx.open_with_system(&file);
     } else {
         notify_file_unavailable(window, cx);
     }
@@ -417,6 +422,13 @@ pub(crate) fn notify_file_unavailable(window: &mut Window, cx: &mut App) {
 pub(crate) fn safe_external_file(path: &Path) -> Option<PathBuf> {
     use std::os::unix::fs::PermissionsExt as _;
 
+    let (canonical, metadata) = checked_target(path)?;
+    (metadata.is_file() && metadata.permissions().mode() & 0o111 == 0).then_some(canonical)
+}
+
+/// The canonical target, unless its path has control or bidi characters or names a script,
+/// app or installer anywhere along it.
+fn checked_target(path: &Path) -> Option<(PathBuf, std::fs::Metadata)> {
     let canonical = path.canonicalize().ok()?;
     let text = canonical.to_str()?;
     if without_control_and_bidi(text) != text
@@ -452,7 +464,7 @@ pub(crate) fn safe_external_file(path: &Path) -> Option<PathBuf> {
         return None;
     }
     let metadata = canonical.metadata().ok()?;
-    (metadata.is_file() && metadata.permissions().mode() & 0o111 == 0).then_some(canonical)
+    Some((canonical, metadata))
 }
 
 #[cfg(test)]

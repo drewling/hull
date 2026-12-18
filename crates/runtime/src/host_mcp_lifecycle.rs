@@ -164,6 +164,11 @@ impl Runtime {
                 .collect();
             context.start_pending = false;
         }
+        drop(
+            self.inner
+                .changes
+                .send(crate::RuntimeChange::Tools { project: None }),
+        );
         self.start_idle_host_mcp_reaper();
         self.inner
             .mcp_failures

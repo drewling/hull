@@ -56,7 +56,7 @@ fn pipe_cli_provider_failure_exits_nonzero_without_non_error_stderr_noise() {
         let _request = read_http_request(&mut request);
         request
             .write_all(
-                b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
             )
             .unwrap();
     });

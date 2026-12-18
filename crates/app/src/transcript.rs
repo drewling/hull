@@ -319,6 +319,10 @@ enum TranscriptRowKind {
         fresh_start: Option<String>,
     },
     Block(TranscriptMessageBlock),
+    /// A failed run with no user-visible transcript content still needs its safe terminal reason.
+    TerminalFailure {
+        message: Message,
+    },
 }
 
 impl TranscriptRow {
@@ -333,6 +337,9 @@ impl TranscriptRow {
                 run: self.run,
                 sequence: block.sequence,
             },
+            TranscriptRowKind::TerminalFailure { .. } => {
+                TranscriptMessageKey::TerminalFailure { run: self.run }
+            }
         }
     }
 
@@ -340,6 +347,7 @@ impl TranscriptRow {
         match &self.kind {
             TranscriptRowKind::Prompt { message, .. } => message,
             TranscriptRowKind::Block(block) => &block.message,
+            TranscriptRowKind::TerminalFailure { message } => message,
         }
     }
 }
@@ -509,23 +517,25 @@ fn transcript_message_without_paired_results<'a>(
     {
         return Some(Cow::Borrowed(message));
     }
-    let remaining = message
-        .content()
-        .iter()
-        .filter(|block| !paired(block))
-        .count();
-    if remaining == message.content().len() {
+    if !message.content().iter().any(paired) {
         return Some(Cow::Borrowed(message));
     }
-    if remaining == 0 {
+    let mut content = Vec::new();
+    for block in message.content() {
+        if paired(block) {
+            // The tool group already shows the text. Keep saved images on their original row.
+            block.visit_images(&mut |artifact| {
+                content.push(ContentBlock::Image {
+                    artifact: artifact.clone(),
+                })
+            });
+        } else {
+            content.push(block.clone());
+        }
+    }
+    if content.is_empty() {
         return None;
     }
-    let content = message
-        .content()
-        .iter()
-        .filter(|block| !paired(block))
-        .cloned()
-        .collect::<Vec<_>>();
     let mut visible = Message::new(message.id(), message.role(), content);
     if let Some(summary) = message.reasoning_summary() {
         visible = visible.with_reasoning_summary(summary);
@@ -598,6 +608,9 @@ enum TranscriptMessageKey {
         run: RunId,
         sequence: u64,
     },
+    TerminalFailure {
+        run: RunId,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -612,7 +625,9 @@ enum TranscriptCopyTarget {
 impl TranscriptMessageKey {
     fn run(self) -> RunId {
         match self {
-            Self::Prompt { run, .. } | Self::Block { run, .. } => run,
+            Self::Prompt { run, .. } | Self::Block { run, .. } | Self::TerminalFailure { run } => {
+                run
+            }
         }
     }
 
@@ -987,6 +1002,7 @@ impl TranscriptView {
         let metadata = SeatTranscriptRun {
             run: started.run,
             state: Some(hull_core::RunState::Running),
+            error: None,
             task: started.task,
             user_messages: Vec::new(),
             started_at: hull_core::Timestamp::now(),

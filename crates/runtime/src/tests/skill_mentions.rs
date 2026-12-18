@@ -44,17 +44,15 @@ async fn inline_skill_mentions_load_in_hull_chat_and_seat_turns() {
         "---\nname: release-notes\ndescription: Draft release notes.\n---\nSKILL-BODY-MARKER",
     )
     .unwrap();
-    let load = || {
-        tool_turn(
-            "load",
-            "skill",
-            serde_json::json!({"name": "/release-notes"}),
-        )
-    };
+    let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
+    std::fs::write(root.path().join("notes.txt"), "READ-MARKER").unwrap();
     let provider = Arc::new(ScriptedProvider::new(vec![
-        load(),
         text_turn("chat done"),
-        load(),
+        tool_turn(
+            "read",
+            "project.read_file",
+            serde_json::json!({"path":"notes.txt"}),
+        ),
         text_turn("seat done"),
     ]));
     let runtime = test_runtime_with_hooks_and_tools(
@@ -62,7 +60,10 @@ async fn inline_skill_mentions_load_in_hull_chat_and_seat_turns() {
         root.path(),
         root.path(),
         provider.clone(),
-        vec![ToolRegistration::skill(&home)],
+        vec![
+            ToolRegistration::skill(&home),
+            ToolRegistration::project_file_read(project, root.path()),
+        ],
     )
     .await;
 
@@ -85,19 +86,141 @@ async fn inline_skill_mentions_load_in_hull_chat_and_seat_turns() {
     hull.admitted.await.unwrap().unwrap();
     hull.completion.await.unwrap().unwrap();
 
-    let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
-    create_project_and_task(&runtime, project, seat, task).await;
-    run_task(&runtime, RunId::new(), project, task, seat, MESSAGE, 64)
+    runtime
+        .create_project(project, "fixture".into(), root.path().to_owned())
         .await
         .unwrap();
+    create_test_seat(&runtime, project, seat).await;
+    runtime
+        .create_task(project, task, "generate".into(), seat)
+        .await
+        .unwrap();
+    runtime
+        .set_seat_turn_limit(seat, SeatTurnLimit::Limited(1))
+        .await
+        .unwrap();
+    let artifact = runtime
+        .write_file_attachment(b"attachment".to_vec())
+        .await
+        .unwrap();
+    let prompt = Message::new(
+        MessageId::new(),
+        Role::User,
+        vec![
+            ContentBlock::Text {
+                text: MESSAGE.into(),
+            },
+            ContentBlock::File {
+                artifact,
+                name: "alpha.txt".into(),
+            },
+        ],
+    );
+    let result = runtime
+        .generate(
+            seat,
+            crate::SeatMessageExecution {
+                run: RunId::new(),
+                work: Some((Scope::of_project(project), task)),
+                route: RouteId::from("scripted-route"),
+                max_output_tokens: Some(64),
+            },
+            vec![prompt.clone()],
+            None,
+        )
+        .await;
+    // A one-round seat ends with its usual text-only summary after the actual tool call.
+    assert!(
+        matches!(result, Err(RuntimeError::ToolRoundLimit)),
+        "{result:?}"
+    );
 
     provider.requests(|requests| {
-        assert_eq!(requests.len(), 4);
-        for first in [0, 2] {
-            assert!(system_text(&requests[first]).contains("release-notes"));
-            let loaded = skill_result(&requests[first + 1]).expect("skill result");
+        assert_eq!(requests.len(), 3);
+        assert!(requests[1].messages.contains(&prompt));
+        assert!(
+            requests[1]
+                .tools
+                .iter()
+                .any(|tool| tool.name == "project.read_file")
+        );
+        assert!(requests[2].tools.is_empty());
+        let read = requests[2]
+            .messages
+            .iter()
+            .flat_map(Message::content)
+            .find_map(|block| {
+                let ContentBlock::ToolResult(result) = block else {
+                    return None;
+                };
+                let ToolOutcome::Success { content } = result.outcome() else {
+                    return None;
+                };
+                content.iter().find_map(|item| match item {
+                    ContentBlock::Text { text } if text.contains("READ-MARKER") => Some(text),
+                    _ => None,
+                })
+            });
+        assert!(read.is_some(), "the landing request includes the file read");
+
+        for request in requests {
+            assert!(system_text(request).contains("release-notes"));
+            let loaded =
+                skill_result(request).expect("requested skill loaded before the first model call");
             assert!(loaded.contains("SKILL-BODY-MARKER"), "{loaded}");
         }
+    });
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn disabled_inline_skill_uses_the_model_turn_without_loading_it() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("home");
+    let skill_dir = home.join(".agents/skills/private");
+    std::fs::create_dir_all(&skill_dir).unwrap();
+    std::fs::write(
+        skill_dir.join("SKILL.md"),
+        "---\nname: private\ndescription: Private instructions.\ndisable-model-invocation: true\n---\nPRIVATE-SKILL-BODY",
+    )
+    .unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![text_turn("done")]));
+    let runtime = test_runtime_with_hooks_and_tools(
+        root.path(),
+        root.path(),
+        root.path(),
+        provider.clone(),
+        vec![ToolRegistration::skill(&home)],
+    )
+    .await;
+
+    let hull = runtime
+        .send_to_seat_with_cancellation(
+            crate::DeliverSeatMessageInput {
+                seat: runtime.hull_seat_id(),
+                message: Message::from_text(Role::User, "Please run /private"),
+                execution: crate::SeatMessageExecution {
+                    run: RunId::new(),
+                    work: None,
+                    route: RouteId::from("scripted-route"),
+                    max_output_tokens: Some(64),
+                },
+            },
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    hull.admitted.await.unwrap().unwrap();
+    hull.completion.await.unwrap().unwrap();
+
+    provider.requests(|requests| {
+        assert_eq!(requests.len(), 1);
+        assert!(skill_result(&requests[0]).is_none());
+        assert!(!requests[0]
+            .messages
+            .iter()
+            .flat_map(Message::content)
+            .any(|block| matches!(block, ContentBlock::Text { text } if text.contains("PRIVATE-SKILL-BODY"))));
     });
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

@@ -104,7 +104,9 @@ async fn oversized_images_in_history_fit_claude_and_reach_other_providers_unchan
         data.path(),
         vec![
             text_turn("few"),
-            vec![Err(ProviderError::Transient)],
+            vec![Err(ProviderError::MaxTokens {
+                max_output_tokens: 32,
+            })],
             text_turn("many"),
             text_turn("large"),
         ],

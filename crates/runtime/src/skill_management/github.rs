@@ -63,7 +63,13 @@ impl Runtime {
             let _: GitHubSkillAgentInstallConfiguration = read_configuration(&path)?;
             write_configuration(&path, &GitHubSkillAgentInstallConfiguration { enabled })
         })
-        .await
+        .await?;
+        drop(
+            self.inner
+                .changes
+                .send(crate::RuntimeChange::Tools { project: None }),
+        );
+        Ok(())
     }
 
     /// Lists user-added public GitHub sources and unpersisted repository suggestions.

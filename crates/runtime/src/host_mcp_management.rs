@@ -263,7 +263,8 @@ impl Runtime {
             runtime
                 .refresh_host_mcp()
                 .await
-                .map_err(|_| RuntimeError::McpSavedRefreshFailed)
+                .map_err(|_| RuntimeError::McpSavedRefreshFailed)?;
+            Ok(())
         })
         .await
         .map_err(|_| RuntimeError::StoreWorkerFailed)?

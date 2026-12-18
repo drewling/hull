@@ -1,6 +1,6 @@
-use crate::runtime_error::RuntimeStoreFailure;
 use crate::{Runtime, RuntimeError};
 use hull_core::{ArtifactRef, AttemptId, ProjectId, RunContext, RunId, RunState, SeatId, TaskId};
+use hull_store::RunWorkCompletion;
 
 const MAX_ATTEMPT_FAILURE_DETAIL_CHARS: usize = 1_024;
 
@@ -9,7 +9,7 @@ const MAX_ATTEMPT_FAILURE_DETAIL_CHARS: usize = 1_024;
 /// errors that carry hook output, paths or I/O text are replaced by a fixed sentence.
 pub(super) fn failure_detail(error: Option<&RuntimeError>) -> Option<String> {
     let message = match error? {
-        RuntimeError::Provider(error) => error.to_string(),
+        RuntimeError::Provider(error) => error.response_reason(),
         RuntimeError::Store(_) => "Hull couldn't update its saved data. Try again, and restart Hull if it keeps failing.".to_owned(),
         RuntimeError::PromptBlocked(_) => "A configured hook blocked this prompt, so the model was not called. Change the prompt or the hook, then try again.".to_owned(),
         RuntimeError::HookFailed(_) => "A configured hook failed, so the run stopped. Fix or disable the hook, then try again.".to_owned(),
@@ -63,35 +63,6 @@ pub(super) async fn persist_terminal_state(
         .err()
 }
 
-pub(super) async fn source_work_to_complete(
-    runtime: &Runtime,
-    project: ProjectId,
-    task: TaskId,
-    run: RunId,
-    attempt: AttemptId,
-    owner: SeatId,
-) -> Result<Option<hull_core::TaskId>, RuntimeError> {
-    if !runtime
-        .store_call(move |store| store.work_needs_completion(project, task, owner))
-        .await?
-    {
-        return Ok(None);
-    }
-    let source_task = match runtime
-        .store_call(move |store| store.run_source_task(run, attempt, owner))
-        .await
-    {
-        Ok(item) => item,
-        Err(RuntimeError::Store(RuntimeStoreFailure(hull_store::StoreError::Work(
-            hull_store::WorkErrorKind::WrongOwner,
-        )))) => {
-            return Ok(None);
-        }
-        Err(error) => return Err(error),
-    };
-    Ok(source_task.filter(|source_task| *source_task == task))
-}
-
 /// What to tell a model that ended without an answer its work still needs, or `None` when a blank
 /// ending is fine.
 pub(super) async fn missing_answer(
@@ -102,20 +73,13 @@ pub(super) async fn missing_answer(
     attempt: AttemptId,
     owner: SeatId,
 ) -> Result<Option<&'static str>, RuntimeError> {
-    if source_work_to_complete(runtime, project, task, run, attempt, owner)
-        .await?
-        .is_none()
-    {
-        return Ok(None);
-    }
-    runtime
-        .store_call(move |store| {
-            if store.reply_needs_no_answer(run, task, owner)? {
-                return Ok(None);
-            }
-            Ok(Some("Your last response was empty, and someone is still waiting for your answer. Reply now with the result, or with what is done and what you are still waiting for. An empty reply ends this work as failed."))
-        })
-        .await
+    Ok(matches!(
+        runtime
+            .store_call(move |store| store.run_work_completion(project, task, run, attempt, owner))
+            .await?,
+        RunWorkCompletion::AnswerNeeded
+    )
+    .then_some("Your last response was empty, and someone is still waiting for your answer. Reply now with the result, or with what is done and what you are still waiting for. An empty reply ends this work as failed."))
 }
 
 #[cfg(test)]
